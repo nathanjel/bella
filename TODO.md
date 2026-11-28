@@ -682,7 +682,8 @@ means. Order matters: 1 constrains everything after it; 4 is where the next revi
     `invoke` for plain functions (up to 384 bytes a call), measured before it is kept. Not heap frames (a new function
     model) and not larger reservations (an address-space limit undoes them, Question 69).
 
-* **CPython's module locks, with the threads milestone (Question 47: C; D-33).** Port `Lib/importlib/_bootstrap.py:52-480`
+* **CPython's module locks, with the threads milestone (Question 47: C; D-33).** Not before it: CPython's lock text compiled today
+  costs 211 to 394 microseconds a lock cycle against 4 to 8 under CPython, more than tripling a first import (RL-1027). Port `Lib/importlib/_bootstrap.py:52-480`
   (`_WeakValueDictionary`, `_List`, `_BlockingOnManager`, `_DeadlockError`, `_has_deadlocked`, `_ModuleLock`,
   `_DummyModuleLock`, `_ModuleLockManager`, `_get_module_lock`, `_lock_unlock_module`) and `_ImportLockContext` into the
   prelude as CPython's text, `_find_and_load`'s lock with them, on the threads milestone's `_thread`; `_setup` binds
