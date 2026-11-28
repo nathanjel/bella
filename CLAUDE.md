@@ -49,6 +49,8 @@ running it, not by recollection; the conformance harness exists for that.
 * **Reviews are input, not authority.** External reviews live in `docs/reviews/`; every finding
   gets an id, a reproduction and a verdict in `docs/reviews/review-log.md` before anything
   changes. Fix confirmed defects that leave the design intact; take design changes to the author.
+  A defect only an exotic trigger reaches is fixed when the fix is exact, small and free at run
+  time, and otherwise goes to the author by class with a count of use (the log's opening).
 
 ## Commands
 
