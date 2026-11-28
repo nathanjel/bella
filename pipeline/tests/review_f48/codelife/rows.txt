@@ -1,0 +1,41 @@
+code imported
+code nested
+code lambda
+code method
+code generator
+code local
+bf sys getsizeof
+bf sys intern
+bf sys exc_info
+bf sys getrecursionlimit
+bf builtins divmod
+bf builtins repr
+bf math sqrt
+bf time sleep
+bf gc get_stats
+bf cmath sqrt
+bf zlib crc32
+bf binascii hexlify
+bf unicodedata name
+bf _struct pack
+bf _heapq heappush
+bf _bisect bisect_left
+bf _csv reader
+bf _json scanstring
+bf _string formatter_parser
+bf _sha2 sha256
+bf _md5 md5
+bf grp getgrgid
+bf pwd getpwnam
+bf atexit register
+bf _signal getsignal
+bf _locale setlocale
+bf _statistics _normal_dist_inv_cdf
+bf _operator add
+bf _functools reduce
+bf _random Random
+bf _weakref getweakrefcount
+bf _collections deque
+bf posix getpid
+bf _io open
+bf itertools chain

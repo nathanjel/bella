@@ -4486,6 +4486,14 @@ int run_program(int argc, char** argv, ModuleBody main_body, const char* main_fi
                 for (const char* n : {"__package__", "__loader__", "__spec__"}) put(d, n, None());
                 builtins_copy_slot() = static_cast<Dict*>(copy.release().object());
             }
+            {   // _PySys_Create's interp->sysdict_copy (Python/sysmodule.c:4377): sys's dict as its method table made it, which
+                // holds each of sys's functions whatever the program deletes from sys; held to the end, as the builtins' copy is
+                // (D-19; RL-1105)
+                static Dict* sys_functions = static_cast<Dict*>(dict_new().release().object());
+                for (const auto& e : native_modules()["sys"]->dict->entries)
+                    if (!e.key.is_unset() && (is_kind(e.value, Kind::Builtin) || is_kind(e.value, Kind::PyFunction)))
+                        dict_set(sys_functions, e.key, e.value);
+            }
             for (Module* m : runtime_own) {          // the import system's two namespaces as the program finds them (RL-926)
                 const std::string& name = name_arg(m->name.get())->text;
                 if (name == "_frozen_importlib" || name == "_frozen_importlib_external") namespaces_at_start()[m] = dict_copy(m->dict);

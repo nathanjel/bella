@@ -1,0 +1,26 @@
+"""The functions the probe deletes and watches: their code objects die with them under CPython."""
+
+
+def helper() -> int:
+    return 1
+
+
+def outer() -> object:
+    def inner() -> int:
+        return 2
+    return inner
+
+
+lam = lambda: 3  # noqa: E731
+
+
+class K:
+    def method(self) -> int:
+        return 4
+
+
+def gen() -> object:
+    yield 5
+
+
+nested = outer()

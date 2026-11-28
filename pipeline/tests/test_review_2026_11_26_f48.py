@@ -110,6 +110,12 @@ And a registered difference that came back (the author's decision of 2026-11-26,
   exit (`ownmodules`, 132 rows, a module each): the callback of a weak reference that sys holds is called at the exit for
   42 of them under CPython and never compiled (`OWN_MODULES`); for 89 (the modules compiled from Python, which die on both
   sides, and the ones CPython does not free either) the two agree; `marshal` is not ported yet and stops by name.
+* And so do the code objects of compiled functions and the functions of those modules (the author's decision of 2026-11-28,
+  Question 71: A; RL-1014): a weak reference to the code of a function deleted from an imported module, or to `math.sqrt`
+  after `del math.sqrt`, is never cleared, where CPython frees each with its last holder (`codelife`, 41 rows; 4 code
+  objects and 23 functions of 23 modules in `CODE_KINDS` and `C_FUNCTIONS`). A code object that another one holds as a
+  constant, a C function another module holds too, a C type, and the functions of sys and the builtins, which CPython's
+  start-up copies of their dicts hold to the end (RL-1105), agree.
 
 And an exclusion (the author's decision of 2026-11-27, Question 52: A; RL-954, RL-955, RL-1099):
 
@@ -208,10 +214,19 @@ OWN_MODULES = ("atexit", "binascii", "cmath", "gc", "grp", "pwd", "time", "unico
                "_operator", "_random", "_sha1", "_sha2", "_sha3", "_sre", "_stat", "_statistics", "_string", "_struct",
                "_typing", "math", "_hmac", "_frozen_importlib_external", "_imp", "_signal", "_warnings", "_weakref",
                "_tokenize", "_suggestions", "_ast", "_types")
+# and with them their functions, and the code objects of compiled functions (Question 71: A; RL-1014)
+CODE_KINDS = ("imported", "lambda", "method", "generator")
+C_FUNCTIONS = (("math", "sqrt"), ("time", "sleep"), ("gc", "get_stats"), ("cmath", "sqrt"), ("zlib", "crc32"), ("binascii", "hexlify"),
+               ("unicodedata", "name"), ("_struct", "pack"), ("_heapq", "heappush"), ("_bisect", "bisect_left"), ("_csv", "reader"),
+               ("_json", "scanstring"), ("_string", "formatter_parser"), ("_sha2", "sha256"), ("_md5", "md5"), ("grp", "getgrgid"),
+               ("pwd", "getpwnam"), ("atexit", "register"), ("_signal", "getsignal"), ("_locale", "setlocale"),
+               ("_statistics", "_normal_dist_inv_cdf"), ("_operator", "add"), ("_functools", "reduce"))
 # rows that differ as a registered deviation says: what the compiled program prints there
 REGISTERED: dict[tuple[str, tuple[str, ...]], tuple[str, str]] = {
     **{("unchecked", (shape, "1200")): ("D-17", "RecursionError\n") for shape in ("yield from", "for", "*args", "**kwargs", "bound method")},
     **{("ownmodules", (name,)): ("D-19", "the end\n") for name in OWN_MODULES},
+    **{("codelife", ("code", kind)): ("D-19", f"code {kind} dead False\n") for kind in CODE_KINDS},
+    **{("codelife", ("bf", name, attr)): ("D-19", f"{name} {attr} dead False\n") for name, attr in C_FUNCTIONS},
     # FrozenImporter.exec_module runs the compiled body of any module the program has, where CPython's raises ImportError
     # for one that is not frozen (Question 48: A)
     ("entrynames", ("frozen.exec_module", "strsub2")): ("D-34", "helper body runs\nfrozen.exec_module strsub2\nhelper body runs\nreturns None\n"),

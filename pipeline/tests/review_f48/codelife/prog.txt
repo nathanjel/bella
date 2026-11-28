@@ -1,0 +1,53 @@
+"""Question 71 (answered A; RL-1014): the code objects of compiled functions, and the functions of the modules CPython writes
+in C, live to the end of the process (D-19): a weak reference to one is never cleared, where CPython frees a code object with
+its last holder and such a function when its module lets go of it. And the neighbours that agree: a code object another code
+object holds as a constant (a nested function's, a local one's), a C function another module also holds (posix's through os,
+_io's through io), a C type, and sys's and the builtins' functions, which CPython's start-up copies of their dicts hold
+(sysdict_copy and builtins_copy; RL-1105)."""
+import gc
+import importlib
+import sys
+import weakref
+
+import mod
+
+row = sys.argv[1:]
+
+
+def code(kind: str) -> None:
+    if kind == "imported":
+        r = weakref.ref(mod.helper.__code__)
+        del mod.helper
+    elif kind == "nested":
+        r = weakref.ref(mod.nested.__code__)
+        del mod.nested
+    elif kind == "lambda":
+        r = weakref.ref(mod.lam.__code__)
+        del mod.lam
+    elif kind == "method":
+        r = weakref.ref(mod.K.method.__code__)
+        del mod.K.method
+    elif kind == "generator":
+        r = weakref.ref(mod.gen.__code__)
+        del mod.gen
+    else:
+        def local() -> int:
+            return 6
+        r = weakref.ref(local.__code__)
+        del local
+    gc.collect()
+    print("code", kind, "dead", r() is None)
+
+
+def function(name: str, attr: str) -> None:
+    m = importlib.import_module(name)
+    r = weakref.ref(getattr(m, attr))
+    delattr(m, attr)
+    gc.collect()
+    print(name, attr, "dead", r() is None)
+
+
+if row[0] == "code":
+    code(row[1])
+else:
+    function(row[1], row[2])

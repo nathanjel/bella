@@ -757,7 +757,8 @@ author has seen the measurement. In this order:
   RL-1001); ~~Question 45 and E-05~~ (Question 53: worded by the write, v0.48; RL-1017 and RL-1018 are records and a test); Questions 33 and 34 (RL-958 to RL-964); Question 40 (RL-991 to
   RL-997); Question 47 and D-33 (RL-1024 to RL-1031, RL-1065 to RL-1069); ~~what D-17 says of frames CPython enters with no check of the limit~~ (Question 49, answered A on 2026-11-26:
   registered, spec v0.44; RL-980); ~~the entries `decimal` and `datetime` take as Python modules~~ (Question 50, answered B on 2026-11-26: their
-  frames are none a program sees, D-20 lists the rest, spec v0.45; RL-983).
+  frames are none a program sees, D-20 lists the rest, spec v0.45; RL-983); ~~what D-19 says of code objects and the C modules' functions~~ (Question 71, answered A on
+  2026-11-28: D-19 names them, section 8 no longer calls the code invisible, spec v0.65; RL-1014, and RL-1105 fixed with it).
 * ~~**What only a built-in module's state holds, let go of at the exit (RL-987; the class of RL-1070).**~~ Done 2026-11-27
   (`_csv._dialects`, `_struct._cache`, sys's dict cleared last; `modulestate`, 9 rows). D-07 promises that
   which objects are finalised at the exit is CPython's. Measured 2026-11-26: an object with a finaliser given to
@@ -774,6 +775,13 @@ author has seen the measurement. In this order:
   CPython's 120 names with 113 in other places, `vars(sys)` 70 of them with 65 elsewhere (the other 50 are the
   names-baseline's), and `builtins` differs too (RL-492); the F48 row `a45more` `native_direct` is in `OPEN` for it.
   Order the two by CPython's tables, as the other native modules are, a case first.
+* **A prelude's names resolve in the program's builtins (RL-1106, found 2026-11-28).** The preludes that stand for C modules
+  find `len`, `str` and the rest through the builtins module's live dict, so `del builtins.len` makes `print` raise NameError
+  compiled, and a program's replacement would be called where CPython's C calls its own. A sweep first, kept as a test: each
+  builtin a prelude names, deleted and replaced by one that raises, against the entry points a program reaches (print, the io
+  classes, json, re, csv, struct, the collections, pickling's helpers). Then the preludes' namespaces get the builtins as
+  the program began with them (the copy `builtin()` already reads); `bootstrap.py`'s stand-ins for C (SimpleNamespace, the
+  default `__getstate__`) the same, its import text, CPython's Python, keeping the live builtins as CPython's does.
 * ~~**Promises stronger than CPython's** (the author's rule of 2026-11-28, Question 58)~~: done the same day (Question
   65): section 2's tables, section 9, and every "never", "always", "complete", "exactly" and "guarantee" read; the
   promises of that kind were those Questions 58 to 61 corrected, and `__subclasses__()`' "complete" (spec v0.60).
