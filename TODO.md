@@ -663,19 +663,24 @@ means. Order matters: 1 constrains everything after it; 4 is where the next revi
 
 ## Later
 
-* The stack a compiled program needs (the author, 2026-11-22, with Question 28's answer B): "such stack growth might flag
-  a deeper design issue and needs analysis and approach revision at a later stage". The 256 MiB default covers the
-  realistic cases and hides the cause: a compiled Python call is a native call of about 690 bytes of stack, and a walk of
-  nested data through a prelude takes 4 to 8 KiB a level, where CPython keeps the frames of Python calls on the heap and
-  its C walks take 100 to 200 bytes a level. To analyse: where the bytes of a frame go (the guards, the argument arrays,
-  what the lowering keeps alive across a call), whether deep recursion should have frames off the native stack, and
-  whether the preludes' walks should be loops or leaner native code; then revise the approach.
-  Again with Question 42 (2026-11-24, B: other threads' stack is decided with `threading`, not 2 MiB): "later on we need
-  to think about this more as this limit feels artificial and let's me thing that there is something off in the general
-  design". Measured that day (990 was the deepest tried, RL-1002: CPython 3.15.2's json reaches about 57,900 levels on 8 MiB
-  and 14,265 on 2 MiB, its guard a stack-pointer check; compiled 27,891 on 256 MiB): `json.dumps` of nested lists at the default limit reaches 990 levels under CPython in the
-  main thread and in a thread; compiled, 990 on the 256 MiB stack, 800 on 8 MiB and 100 (200 fails) on 2 MiB. The
-  threads milestone decides the threads' size from this analysis, not before it.
+* ~~The stack a compiled program needs: to analyse~~ (the author, 2026-11-22 with Question 28 and 2026-11-24 with Question
+  42: "such stack growth might flag a deeper design issue"). Analysed 2026-11-28 (Question 70: A; RL-1004, RL-1005;
+  design.md's paragraph on the stack): a frame on the native stack is the design and the speed, the limit is in its
+  degree and in a fixed stack per thread. Measured on 256 MiB: a minimal recursive call takes about 720 bytes a level
+  (372,548 levels), a function of 20 statements about 2.3 KiB (114,825), `json.dumps` of nested lists about 9.6 KiB
+  (27,892; CPython's C about 145 bytes, 57,937 on 8 MiB), where CPython's Python frames are on the heap and bounded by the
+  recursion limit alone. Left, in this order:
+  * **Segmented stacks, before the threads milestone (Question 70: A).** At the stack check a call that would overflow
+    runs on a new segment, so depth is bounded by memory and the recursion limit, as in CPython, and a thread needs no
+    stack size (`threading.stack_size` then honoured as CPython's). `on_main_stack` has the mechanism (`makecontext`,
+    `swapcontext`); a C++ exception does not unwind across the switch, so each segment's base catches what reaches it and
+    throws it again on the segment below; the stack watch (RL-624) takes each segment's bounds; signals keep the
+    alternate stack. D-17 narrows when it lands. Two to three days, a case first (C-8-20's and C-8-21's rows deeper).
+  * **Cost items, now (Question 70: A):** frame slots reused by liveness (a frame the size of its deepest expression, not
+    its length: about 80 bytes a statement today; the lowering's pass, no run-time cost, the order live temporaries die in
+    on unwinding kept); `_json`'s walk in C++ (66 times CPython's stack a level today; the encoder and the scanner); a thin
+    `invoke` for plain functions (up to 384 bytes a call), measured before it is kept. Not heap frames (a new function
+    model) and not larger reservations (an address-space limit undoes them, Question 69).
 
 * **CPython's module locks, with the threads milestone (Question 47: C; D-33).** Port `Lib/importlib/_bootstrap.py:52-480`
   (`_WeakValueDictionary`, `_List`, `_BlockingOnManager`, `_DeadlockError`, `_has_deadlocked`, `_ModuleLock`,
