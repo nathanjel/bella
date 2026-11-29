@@ -667,7 +667,10 @@ Ref i_bella_exec(Obj, Args a) {                  // the compiled body, in the mo
     // exec(code, module.__dict__): globals without __builtins__ get the calling frame's, the dict
     if (dict_get(m->dict, Obj::of(N("__builtins__"))).is_unset())
         dict_set(m->dict, Obj::of(N("__builtins__")), Obj::of(builtins_module()->dict));
-    if (name->text == "annotationlib" || name->text == "codeop") {   // a shim's hooks, as the replay's sitecustomize gives them
+    // a shim's hooks, as the replay's sitecustomize gives them: annotationlib's and codeop's, and the three whose rest is [P2+]
+    // (tools/shim_names.py writes them: socket, subprocess, asyncio)
+    static const std::unordered_set<std::string_view> shims = {"annotationlib", "codeop", "socket", "subprocess", "asyncio"};
+    if (shims.contains(name->text)) {
         Ref hooks = own(new Module("_bella"));
         auto* h = static_cast<Module*>(hooks.get().object());
         for (auto [n, fn] : std::initializer_list<std::pair<const char*, NativeFn>>{

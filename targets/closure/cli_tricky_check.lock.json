@@ -4949,7 +4949,7 @@
    "status": "shim",
    "reached_by": "os:lazy:1056",
    "dynamic_unknown_lines": [],
-   "path": "subprocess.py",
+   "path": "runtime/shims/subprocess.py",
    "edges": []
   },
   "sys": {

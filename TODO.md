@@ -118,8 +118,10 @@ means. Order matters: 1 constrains everything after it; 4 is where the next revi
   module: each public name's type, module and callability) agrees but where a deviation, an exclusion or \[P2+\] decides
   otherwise; every \[P1\] row 1c's modules belong to has a case passing compiled; the compiled corpus passes; the six targets
   agree; a full run before the claim. On the day: 21 of 1c's 28 modules agree, `secrets` differs by D-20. To do:
-  * the `asyncio` and `socket` shims (the manifest: the import succeeds, the rest is \[P2+\]), which also unblocks `unittest`
-    and `unittest.async_case`;
+  * ~~the `asyncio` and `socket` shims~~ (2026-11-29, with `subprocess`'s): `tools/shim_names.py` writes each from the pin
+    (`make verify` checks them): the import succeeds, a name CPython's module has stops by name with the spec's row, any other
+    is an AttributeError as CPython's; `unittest.async_case` imports, and an `IsolatedAsyncioTestCase` run stops at
+    `asyncio.Runner` (`pipeline/tests/test_shims.py`);
   * ~~`marshal` and `zipimport` (Questions 33 and 34)~~: \[P2+\] since 2026-11-28 (Question 61: A), decided for the sweep;
   * ~~the names of `sys` that no exclusion or \[P2+\] covers~~: Question 76 answered A (2026-11-29): 14 implemented (C-7-93 to
     C-7-95); the other 20 named by E-01, E-03, E-05 and \[P2+\] (spec v0.69), each stopping with its entry's words;
