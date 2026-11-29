@@ -1,0 +1,205 @@
+# Review F48, RL-1076: the reviewer's sweep of RL-924's class (review A43), kept as a test; it found RL-1075, fixed
+# 2026-11-27. A built-in given an unknown keyword refuses the call before it converts an argument (runs the program's
+# __index__, __int__, __float__ or __bool__), as CPython's argument clinic does: 135 calls. memoryview's hex and cast with
+# their arguments, and three of binascii's functions, stop by name.
+import binascii
+import bisect
+import collections
+import gc
+import hashlib
+import io
+import itertools
+import math
+import os
+import re
+import struct
+import sys
+import zlib
+from collections.abc import Callable
+
+log: list[str] = []
+
+
+class R:
+    def __init__(self, v: int) -> None:
+        self.v = v
+
+    def __index__(self) -> int:
+        log.append("index")
+        return self.v
+
+    def __int__(self) -> int:
+        log.append("int")
+        return self.v
+
+    def __float__(self) -> float:
+        log.append("float")
+        return float(self.v)
+
+    def __bool__(self) -> bool:
+        log.append("bool")
+        return bool(self.v)
+
+
+PAT = re.compile("a")
+OD: collections.OrderedDict[int, int] = collections.OrderedDict([(1, 1), (2, 2)])
+MV = memoryview(b"abcd")
+Z = zlib.compress(b"abc")
+
+CALLS: list[tuple[str, Callable[[], object]]] = [
+    ("bytes.hex kw", lambda: b"ab".hex(bytes_per_sep=R(1), bogus=1)),
+    ("bytes.hex pos", lambda: b"ab".hex(":", R(1), bogus=1)),
+    ("bytearray.hex kw", lambda: bytearray(b"ab").hex(bytes_per_sep=R(1), bogus=1)),
+    ("memoryview.hex kw", lambda: MV.hex(sep=":", bytes_per_sep=R(1), bogus=1)),
+    ("memoryview.hex pos", lambda: MV.hex(":", R(1), bogus=1)),
+    ("memoryview.tolist", lambda: MV.tolist(bogus=1)),
+    ("memoryview.cast", lambda: MV.cast(format="B", shape=[R(4)], bogus=1)),
+    ("hexlify kw", lambda: binascii.hexlify(b"ab", bytes_per_sep=R(1), bogus=1)),
+    ("b2a_hex kw", lambda: binascii.b2a_hex(b"ab", sep=":", bytes_per_sep=R(1), bogus=1)),
+    ("b2a_base64", lambda: binascii.b2a_base64(b"ab", newline=R(1), bogus=1)),
+    ("a2b_base64", lambda: binascii.a2b_base64(b"YQ==", strict_mode=R(0), bogus=1)),
+    ("b2a_uu", lambda: binascii.b2a_uu(b"ab", backtick=R(0), bogus=1)),
+    ("b2a_qp", lambda: binascii.b2a_qp(b"ab", quotetabs=R(0), istext=R(1), header=R(0), bogus=1)),
+    ("a2b_qp", lambda: binascii.a2b_qp(b"ab", header=R(0), bogus=1)),
+    ("crc32 pos", lambda: binascii.crc32(b"ab", R(0), bogus=1)),
+    ("int.to_bytes kw", lambda: (5).to_bytes(length=R(2), byteorder="big", signed=R(0), bogus=1)),
+    ("int.to_bytes pos", lambda: (5).to_bytes(R(2), bogus=1)),
+    ("int.from_bytes", lambda: int.from_bytes(b"a", byteorder="big", signed=R(0), bogus=1)),
+    ("int base", lambda: int("5", base=R(10), bogus=1)),
+    ("round", lambda: round(1.5, ndigits=R(1), bogus=1)),
+    ("float.__round__", lambda: (1.5).__round__(ndigits=R(1), bogus=1)),
+    ("complex", lambda: complex(real=R(1), imag=R(2), bogus=1)),
+    ("bytearray source", lambda: bytearray(source=R(2), bogus=1)),
+    ("bytes source", lambda: bytes(source=R(2), bogus=1)),
+    ("str.split kw", lambda: "a b".split(maxsplit=R(1), bogus=1)),
+    ("str.split pos", lambda: "a b".split(None, R(1), bogus=1)),
+    ("str.rsplit kw", lambda: "a b".rsplit(maxsplit=R(1), bogus=1)),
+    ("bytes.split kw", lambda: b"a b".split(maxsplit=R(1), bogus=1)),
+    ("bytearray.rsplit kw", lambda: bytearray(b"a b").rsplit(maxsplit=R(1), bogus=1)),
+    ("str.splitlines", lambda: "a\nb".splitlines(keepends=R(1), bogus=1)),
+    ("bytes.splitlines", lambda: b"a\nb".splitlines(keepends=R(1), bogus=1)),
+    ("str.expandtabs", lambda: "a\tb".expandtabs(tabsize=R(4), bogus=1)),
+    ("bytes.expandtabs", lambda: b"a\tb".expandtabs(tabsize=R(4), bogus=1)),
+    ("str.replace", lambda: "aa".replace("a", "b", count=R(1), bogus=1)),
+    ("sorted", lambda: sorted([2, 1], reverse=R(0), bogus=1)),
+    ("list.sort", lambda: [2, 1].sort(reverse=R(0), bogus=1)),
+    ("enumerate", lambda: enumerate([1], start=R(1), bogus=1)),
+    ("print", lambda: print("x", flush=R(0), bogus=1)),
+    ("zip", lambda: zip([1], strict=R(1), bogus=1)),
+    ("map", lambda: map(len, [[]], strict=R(0), bogus=1)),
+    ("sum", lambda: sum([1], start=R(1), bogus=1)),
+    ("itertools.batched", lambda: itertools.batched([1, 2], n=R(2), strict=R(0), bogus=1)),
+    ("itertools.combinations", lambda: itertools.combinations(iterable=[1, 2], r=R(1), bogus=1)),
+    ("itertools.combinations_wr", lambda: itertools.combinations_with_replacement(iterable=[1, 2], r=R(1), bogus=1)),
+    ("itertools.permutations", lambda: itertools.permutations(iterable=[1, 2], r=R(1), bogus=1)),
+    ("itertools.product", lambda: itertools.product([1], repeat=R(1), bogus=1)),
+    ("itertools.repeat", lambda: itertools.repeat(object=1, times=R(2), bogus=1)),
+    ("itertools.count", lambda: itertools.count(start=R(1), step=R(1), bogus=1)),
+    ("itertools.tee", lambda: itertools.tee([1], R(2), bogus=1)),
+    ("itertools.accumulate", lambda: itertools.accumulate([1], initial=R(1), bogus=1)),
+    ("itertools.groupby", lambda: itertools.groupby([1], key=None, bogus=1)),
+    ("math.isclose", lambda: math.isclose(1.0, 1.0, rel_tol=R(1), abs_tol=R(0), bogus=1)),
+    ("math.prod", lambda: math.prod([1], start=R(1), bogus=1)),
+    ("struct.unpack_from", lambda: struct.unpack_from("B", buffer=b"ab", offset=R(0), bogus=1)),
+    ("Struct.unpack_from", lambda: struct.Struct("B").unpack_from(buffer=b"ab", offset=R(0), bogus=1)),
+    ("zlib.compress", lambda: zlib.compress(b"a", level=R(1), wbits=R(15), bogus=1)),
+    ("zlib.decompress", lambda: zlib.decompress(Z, wbits=R(15), bufsize=R(64), bogus=1)),
+    ("zlib.compressobj", lambda: zlib.compressobj(level=R(1), method=R(8), wbits=R(15), bogus=1)),
+    ("zlib.decompressobj", lambda: zlib.decompressobj(wbits=R(15), bogus=1)),
+    ("zlib.crc32 pos", lambda: zlib.crc32(b"a", R(0), bogus=1)),
+    ("decompressobj.decompress", lambda: zlib.decompressobj().decompress(Z, max_length=R(0), bogus=1)),
+    ("bisect_left", lambda: bisect.bisect_left([1, 2], 1, lo=R(0), hi=R(2), bogus=1)),
+    ("bisect_right", lambda: bisect.bisect_right([1, 2], 1, lo=R(0), hi=R(2), bogus=1)),
+    ("insort", lambda: bisect.insort([1, 2], 1, lo=R(0), hi=R(2), bogus=1)),
+    ("deque", lambda: collections.deque(iterable=[1], maxlen=R(2), bogus=1)),
+    ("OrderedDict.move_to_end", lambda: OD.move_to_end(key=1, last=R(1), bogus=1)),
+    ("OrderedDict.popitem", lambda: OD.popitem(last=R(1), bogus=1)),
+    ("gc.collect", lambda: gc.collect(generation=R(2), bogus=1)),
+    ("gc.get_objects", lambda: gc.get_objects(generation=R(0), bogus=1)),
+    ("re match", lambda: PAT.match("a", pos=R(0), endpos=R(1), bogus=1)),
+    ("re search", lambda: PAT.search(string="a", pos=R(0), endpos=R(1), bogus=1)),
+    ("re fullmatch", lambda: PAT.fullmatch("a", pos=R(0), endpos=R(1), bogus=1)),
+    ("re findall", lambda: PAT.findall("a", pos=R(0), endpos=R(1), bogus=1)),
+    ("re finditer", lambda: PAT.finditer("a", pos=R(0), endpos=R(1), bogus=1)),
+    ("re sub", lambda: PAT.sub(repl="", string="a", count=R(0), bogus=1)),
+    ("re subn", lambda: PAT.subn(repl="", string="a", count=R(0), bogus=1)),
+    ("re split", lambda: PAT.split(string="a", maxsplit=R(0), bogus=1)),
+    ("re.compile flags", lambda: re.compile("a", flags=R(0), bogus=1)),
+    ("StringIO", lambda: io.StringIO(initial_value="a", newline="\n", bogus=1)),
+    ("BytesIO", lambda: io.BytesIO(initial_bytes=b"a", bogus=1)),
+    ("BufferedReader", lambda: io.BufferedReader(io.BytesIO(b"a"), buffer_size=R(16), bogus=1)),
+    ("TextIOWrapper", lambda: io.TextIOWrapper(io.BytesIO(b"a"), line_buffering=R(0), write_through=R(0), bogus=1)),
+    ("sha256", lambda: hashlib.sha256(b"a", usedforsecurity=R(1), bogus=1)),
+    ("md5", lambda: hashlib.md5(b"a", usedforsecurity=R(1), bogus=1)),
+    ("blake2b", lambda: hashlib.blake2b(b"a", digest_size=R(8), bogus=1)),
+    ("shake hexdigest", lambda: hashlib.shake_128(b"a").hexdigest(length=R(4), bogus=1)),
+    ("os.stat", lambda: os.stat(path=".", follow_symlinks=R(1), bogus=1)),
+    ("os.access", lambda: os.access(path=".", mode=R(0), bogus=1)),
+    ("os.strerror", lambda: os.strerror(code=R(1), bogus=1)),
+    ("os.close", lambda: os.close(fd=R(987654), bogus=1)),
+    ("os.umask", lambda: os.umask(mask=R(18), bogus=1)),
+    ("os.isatty", lambda: os.isatty(fd=R(987654), bogus=1)),
+    ("os.device_encoding", lambda: os.device_encoding(fd=R(987654), bogus=1)),
+    ("os.get_inheritable pos", lambda: os.get_inheritable(R(987654), bogus=1)),
+    ("os.urandom pos", lambda: os.urandom(R(1), bogus=1)),
+    ("os.makedev", lambda: os.makedev(R(1), R(1), bogus=1)),
+    ("sys.getsizeof", lambda: sys.getsizeof(1, default=R(1), bogus=1)),
+    ("str encode", lambda: "a".encode(encoding="utf-8", bogus=1)),
+    ("bytes decode", lambda: b"a".decode(encoding="utf-8", bogus=1)),
+    ("pow mod", lambda: pow(2, 3, mod=R(5), bogus=1)),
+    ("range index", lambda: range(R(3), bogus=1)),
+    ("slice.indices", lambda: slice(1).indices(R(3), bogus=1)),
+    ("int.__round__", lambda: (15).__round__(R(-1), bogus=1)),
+    ("bytes.fromhex", lambda: bytes.fromhex("61", bogus=1)),
+    ("bytes.center pos", lambda: b"a".center(R(3), bogus=1)),
+    ("str.center pos", lambda: "a".center(R(3), bogus=1)),
+    ("str.zfill pos", lambda: "a".zfill(R(3), bogus=1)),
+    ("list.pop pos", lambda: [1].pop(R(0), bogus=1)),
+    ("list.insert pos", lambda: [1].insert(R(0), 2, bogus=1)),
+    ("list.index pos", lambda: [1].index(1, R(0), bogus=1)),
+    ("str.find pos", lambda: "a".find("a", R(0), bogus=1)),
+    ("str.count pos", lambda: "a".count("a", R(0), bogus=1)),
+    ("bytes.find pos", lambda: b"a".find(b"a", R(0), bogus=1)),
+    ("math.ldexp pos", lambda: math.ldexp(1.0, R(1), bogus=1)),
+    ("math.comb pos", lambda: math.comb(R(3), R(1), bogus=1)),
+    ("math.fsum", lambda: math.fsum([R(1)], bogus=1)),
+    ("math.sqrt pos", lambda: math.sqrt(R(4), bogus=1)),
+    ("float.fromhex", lambda: float.fromhex("0x1p0", bogus=1)),
+    ("chr pos", lambda: chr(R(65), bogus=1)),
+    ("hex pos", lambda: hex(R(65), bogus=1)),
+    ("divmod pos", lambda: divmod(R(7), 2, bogus=1)),
+    ("abs pos", lambda: abs(R(7), bogus=1)),
+    ("bool pos", lambda: bool(R(1), bogus=1)),
+    ("float pos", lambda: float(R(1), bogus=1)),
+    ("iter sentinel", lambda: iter([1], bogus=1)),
+    ("max key", lambda: max([1], default=R(1), bogus=1)),
+    ("dict.pop", lambda: {1: 1}.pop(1, bogus=1)),
+    ("dict.get", lambda: {1: 1}.get(1, bogus=1)),
+    ("tuple.index pos", lambda: (1,).index(1, R(0), bogus=1)),
+    ("bytearray.pop pos", lambda: bytearray(b"a").pop(R(0), bogus=1)),
+    ("bytearray.insert pos", lambda: bytearray(b"a").insert(R(0), R(65), bogus=1)),
+    ("bytearray.append pos", lambda: bytearray(b"a").append(R(65), bogus=1)),
+    ("deque.rotate pos", lambda: collections.deque([1]).rotate(R(1), bogus=1)),
+    ("deque.insert pos", lambda: collections.deque([1]).insert(R(0), 2, bogus=1)),
+    ("deque.index pos", lambda: collections.deque([1]).index(1, R(0), bogus=1)),
+]
+
+
+def run(i: int) -> None:
+    label, call = CALLS[i]
+    log.clear()
+    try:
+        call()
+        result = "no error"
+    except Exception as e:
+        result = type(e).__name__
+    print(i, label, "|", result, log)
+
+
+if sys.argv[1] == "count":
+    print(len(CALLS))
+elif sys.argv[1] == "all":
+    for n in range(len(CALLS)):
+        run(n)
+else:
+    run(int(sys.argv[1]))

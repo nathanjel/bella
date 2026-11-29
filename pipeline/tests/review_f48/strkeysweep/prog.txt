@@ -1,0 +1,199 @@
+# Review F48, RL-1076: the reviewer's sweep of RL-947's class (review A45: `dir()` of a module hashed its keys again), kept
+# as a test. Where CPython copies or reads a dict's or a set's entries by their kept hashes, the runtime calls no key's
+# __hash__ or __eq__ again either: 101 operations on dicts, sets, OrderedDicts, modules and objects, each with a str
+# subclass's key and an object's, counting the calls. The rows that need a str subclass's object as a keyword's name stop.
+import collections
+import copy
+import sys
+import types
+from collections.abc import Callable
+
+calls: list[str] = []
+
+
+class K(str):
+    def __hash__(self) -> int:
+        calls.append("hash")
+        return str.__hash__(self)
+
+    def __eq__(self, other: object) -> bool:
+        calls.append("eq")
+        return str.__eq__(self, other)
+
+
+class P:
+    def __init__(self, n: int) -> None:
+        self.n = n
+
+    def __hash__(self) -> int:
+        calls.append("hash")
+        return self.n
+
+    def __eq__(self, other: object) -> bool:
+        calls.append("eq")
+        return isinstance(other, P) and other.n == self.n
+
+
+def keys(kind: str) -> list[object]:
+    return [K("a"), K("b"), K("c")] if kind == "str" else [P(1), P(2), P(3)]
+
+
+def d_of(kind: str) -> dict[object, int]:
+    return {k: i for i, k in enumerate(keys(kind))}
+
+
+def s_of(kind: str) -> set[object]:
+    return set(keys(kind))
+
+
+def module_with(kind: str) -> types.ModuleType:
+    m = types.ModuleType("sample")
+    for k in keys(kind):
+        vars(m)[k] = 1  # type: ignore[index]
+    return m
+
+
+class Plain:
+    pass
+
+
+def object_with(kind: str) -> Plain:
+    o = Plain()
+    for k in keys(kind):
+        o.__dict__[k] = 1  # type: ignore[index]
+    return o
+
+
+def kw(**kwargs: int) -> int:
+    return len(kwargs)
+
+
+OPS: list[tuple[str, Callable[[str], Callable[[], object]]]] = [
+    ("dict(d)", lambda kind: (lambda d=d_of(kind): dict(d))),
+    ("d.copy()", lambda kind: (lambda d=d_of(kind): d.copy())),
+    ("{**d}", lambda kind: (lambda d=d_of(kind): {**d})),
+    ("{**d, **e}", lambda kind: (lambda d=d_of(kind), e=d_of(kind): {**d, **e})),
+    ("d | {}", lambda kind: (lambda d=d_of(kind): d | {})),
+    ("{} | d", lambda kind: (lambda d=d_of(kind): {} | d)),
+    ("d |= e", lambda kind: (lambda d=d_of(kind), e=d_of(kind): d.__ior__(e))),
+    ("{}.update(d)", lambda kind: (lambda d=d_of(kind): {}.update(d))),
+    ("d.update(e)", lambda kind: (lambda d=d_of(kind), e=d_of(kind): d.update(e))),
+    ("set(d)", lambda kind: (lambda d=d_of(kind): set(d))),
+    ("frozenset(d)", lambda kind: (lambda d=d_of(kind): frozenset(d))),
+    ("set(d.keys())", lambda kind: (lambda d=d_of(kind): set(d.keys()))),
+    ("list(d)", lambda kind: (lambda d=d_of(kind): list(d))),
+    ("tuple(d.items())", lambda kind: (lambda d=d_of(kind): tuple(d.items()))),
+    ("dict.fromkeys(d)", lambda kind: (lambda d=d_of(kind): dict.fromkeys(d))),
+    ("dict.fromkeys(s)", lambda kind: (lambda s=s_of(kind): dict.fromkeys(s))),
+    ("dict(d.items())", lambda kind: (lambda d=d_of(kind): dict(d.items()))),
+    ("dict comprehension", lambda kind: (lambda d=d_of(kind): {k: v for k, v in d.items()})),
+    ("d == copy", lambda kind: (lambda d=d_of(kind): d == d.copy())),
+    ("d == e", lambda kind: (lambda d=d_of(kind), e=d_of(kind): d == e)),
+    ("d.keys() == e.keys()", lambda kind: (lambda d=d_of(kind), e=d_of(kind): d.keys() == e.keys())),
+    ("d.keys() & e.keys()", lambda kind: (lambda d=d_of(kind), e=d_of(kind): len(d.keys() & e.keys()))),
+    ("d.keys() | e.keys()", lambda kind: (lambda d=d_of(kind), e=d_of(kind): len(d.keys() | e.keys()))),
+    ("d.keys() - e.keys()", lambda kind: (lambda d=d_of(kind), e=d_of(kind): len(d.keys() - e.keys()))),
+    ("d.keys() ^ e.keys()", lambda kind: (lambda d=d_of(kind), e=d_of(kind): len(d.keys() ^ e.keys()))),
+    ("d.keys().isdisjoint(e)", lambda kind: (lambda d=d_of(kind), e=d_of(kind): d.keys().isdisjoint(e))),
+    ("d.items() == e.items()", lambda kind: (lambda d=d_of(kind), e=d_of(kind): d.items() == e.items())),
+    ("d.items() & e.items()", lambda kind: (lambda d=d_of(kind), e=d_of(kind): len(d.items() & e.items()))),
+    ("repr(d) length", lambda kind: (lambda d=d_of(kind): len(d))),
+    ("d.popitem()", lambda kind: (lambda d=d_of(kind): d.popitem()[1])),
+    ("d.clear()", lambda kind: (lambda d=d_of(kind): d.clear())),
+    ("list(reversed(d))", lambda kind: (lambda d=d_of(kind): len(list(reversed(d))))),
+    ("copy.copy(d)", lambda kind: (lambda d=d_of(kind): copy.copy(d))),
+    ("copy.deepcopy(d)", lambda kind: (lambda d=d_of(kind): len(copy.deepcopy(d)))),
+    ("copy.copy(s)", lambda kind: (lambda s=s_of(kind): copy.copy(s))),
+    ("mappingproxy.copy()", lambda kind: (lambda p=types.MappingProxyType(d_of(kind)): p.copy())),
+    ("mappingproxy | {}", lambda kind: (lambda p=types.MappingProxyType(d_of(kind)): p | {})),
+    ("set(s)", lambda kind: (lambda s=s_of(kind): set(s))),
+    ("frozenset(s)", lambda kind: (lambda s=s_of(kind): frozenset(s))),
+    ("set(frozenset)", lambda kind: (lambda s=frozenset(s_of(kind)): set(s))),
+    ("s.copy()", lambda kind: (lambda s=s_of(kind): s.copy())),
+    ("s | set()", lambda kind: (lambda s=s_of(kind): s | set())),
+    ("s | t", lambda kind: (lambda s=s_of(kind), t=s_of(kind): len(s | t))),
+    ("s & t", lambda kind: (lambda s=s_of(kind), t=s_of(kind): len(s & t))),
+    ("s - t", lambda kind: (lambda s=s_of(kind), t=s_of(kind): len(s - t))),
+    ("s ^ t", lambda kind: (lambda s=s_of(kind), t=s_of(kind): len(s ^ t))),
+    ("s == t", lambda kind: (lambda s=s_of(kind), t=s_of(kind): s == t)),
+    ("s <= t", lambda kind: (lambda s=s_of(kind), t=s_of(kind): s <= t)),
+    ("s < t", lambda kind: (lambda s=s_of(kind), t=s_of(kind): s < t)),
+    ("s.isdisjoint(t)", lambda kind: (lambda s=s_of(kind), t=s_of(kind): s.isdisjoint(t))),
+    ("s.issubset(list)", lambda kind: (lambda s=s_of(kind), t=list(s_of(kind)): s.issubset(t))),
+    ("s.update(t)", lambda kind: (lambda s=s_of(kind), t=s_of(kind): s.update(t))),
+    ("s.update(d)", lambda kind: (lambda s=s_of(kind), d=d_of(kind): s.update(d))),
+    ("s.union(d)", lambda kind: (lambda s=s_of(kind), d=d_of(kind): len(s.union(d)))),
+    ("s.intersection(d)", lambda kind: (lambda s=s_of(kind), d=d_of(kind): len(s.intersection(d)))),
+    ("s.difference(d)", lambda kind: (lambda s=s_of(kind), d=d_of(kind): len(s.difference(d)))),
+    ("s.difference_update(t)", lambda kind: (lambda s=s_of(kind), t=s_of(kind): s.difference_update(t))),
+    ("s.intersection_update(t)", lambda kind: (lambda s=s_of(kind), t=s_of(kind): s.intersection_update(t))),
+    ("s.symmetric_difference_update(t)", lambda kind: (lambda s=s_of(kind), t=s_of(kind): s.symmetric_difference_update(t))),
+    ("s.symmetric_difference(d)", lambda kind: (lambda s=s_of(kind), d=d_of(kind): len(s.symmetric_difference(d)))),
+    ("d.keys() & s", lambda kind: (lambda s=s_of(kind), d=d_of(kind): len(d.keys() & s))),
+    ("s & d.keys()", lambda kind: (lambda s=s_of(kind), d=d_of(kind): len(s & d.keys()))),
+    ("hash(frozenset) twice", lambda kind: (lambda s=frozenset(s_of(kind)): hash(s) == hash(s))),
+    ("hash(tuple)", lambda kind: (lambda t=tuple(keys(kind)): hash(t) == hash(t))),
+    ("s.pop()", lambda kind: (lambda s=s_of(kind): s.pop() is None)),
+    ("s.clear()", lambda kind: (lambda s=s_of(kind): s.clear())),
+    ("list(s)", lambda kind: (lambda s=s_of(kind): len(list(s)))),
+    ("OrderedDict(d)", lambda kind: (lambda d=d_of(kind): len(collections.OrderedDict(d)))),
+    ("OrderedDict.copy()", lambda kind: (lambda d=collections.OrderedDict(d_of(kind)): len(d.copy()))),
+    ("OrderedDict == OrderedDict", lambda kind: (lambda d=collections.OrderedDict(d_of(kind)), e=collections.OrderedDict(d_of(kind)): d == e)),
+    ("list(OrderedDict)", lambda kind: (lambda d=collections.OrderedDict(d_of(kind)): len(list(d)))),
+    ("list(reversed(OrderedDict))", lambda kind: (lambda d=collections.OrderedDict(d_of(kind)): len(list(reversed(d))))),
+    ("OrderedDict.popitem()", lambda kind: (lambda d=collections.OrderedDict(d_of(kind)): d.popitem()[1])),
+    ("OrderedDict.items()", lambda kind: (lambda d=collections.OrderedDict(d_of(kind)): len(list(d.items())))),
+    ("dict(OrderedDict)", lambda kind: (lambda d=collections.OrderedDict(d_of(kind)): len(dict(d)))),
+    ("defaultdict(int, d)", lambda kind: (lambda d=d_of(kind): len(collections.defaultdict(int, d)))),
+    ("defaultdict.copy()", lambda kind: (lambda d=collections.defaultdict(int, d_of(kind)): len(d.copy()))),
+    ("Counter(d)", lambda kind: (lambda d=d_of(kind): len(collections.Counter(d)))),
+    ("Counter(list)", lambda kind: (lambda d=keys(kind): len(collections.Counter(d)))),
+    ("deque(d)", lambda kind: (lambda d=d_of(kind): len(collections.deque(d)))),
+    ("ChainMap(d) keys", lambda kind: (lambda d=d_of(kind): len(list(collections.ChainMap(d))))),
+    ("dir(module)", lambda kind: (lambda m=module_with(kind): len(dir(m)) > 0)),
+    ("module.__dir__()", lambda kind: (lambda m=module_with(kind): len(m.__dir__()) > 0)),
+    ("vars(module).copy()", lambda kind: (lambda m=module_with(kind): len(vars(m).copy()) > 0)),
+    ("list(vars(module))", lambda kind: (lambda m=module_with(kind): len(list(vars(m))) > 0)),
+    ("dir(object)", lambda kind: (lambda o=object_with(kind): len(dir(o)) > 0)),
+    ("object.__dir__()", lambda kind: (lambda o=object_with(kind): len(o.__dir__()) > 0)),
+    ("vars(object).copy()", lambda kind: (lambda o=object_with(kind): len(vars(o).copy()))),
+    ("copy.copy(object)", lambda kind: (lambda o=object_with(kind): len(vars(copy.copy(o))))),
+    ("object.__reduce_ex__(2)", lambda kind: (lambda o=object_with(kind): len(o.__reduce_ex__(2)))),
+    ("object.__getstate__()", lambda kind: (lambda o=object_with(kind): len(o.__getstate__()))),  # type: ignore[arg-type]
+    ("SimpleNamespace(**d) str", lambda kind: (lambda d=d_of("str"): len(vars(types.SimpleNamespace(**d))))),  # type: ignore[misc]
+    ("f(**d) str", lambda kind: (lambda d=d_of("str"): kw(**d))),  # type: ignore[misc]
+    ("dict(**d) str", lambda kind: (lambda d=d_of("str"): len(dict(**d)))),  # type: ignore[misc]
+    ("dict(d, **e) str", lambda kind: (lambda d=d_of(kind), e=d_of("str"): len(dict(d, **e)))),  # type: ignore[misc]
+    ("format_map str", lambda kind: (lambda d=d_of("str"): "{a}".format_map(d))),  # type: ignore[arg-type]
+    ("percent format str", lambda kind: (lambda d=d_of("str"): "%(a)s" % d)),
+    ("sorted(d) str", lambda kind: (lambda d=d_of("str"): len(sorted(d)))),  # type: ignore[type-var]
+    ("zip dict", lambda kind: (lambda d=d_of(kind): len(dict(zip(list(d), range(3)))))),
+    ("list * then set", lambda kind: (lambda d=keys(kind): len(set(d * 2)))),
+    ("max(d, key=id) none", lambda kind: (lambda d=d_of(kind): len(list(enumerate(d))))),
+]
+
+
+def run(i: int, kind: str) -> None:
+    label, make = OPS[i]
+    try:
+        call = make(kind)
+    except Exception as e:
+        print(i, kind, label, "| setup", type(e).__name__)
+        return
+    calls.clear()
+    try:
+        result: object = call()
+        said = "ok"
+    except Exception as e:
+        result = None
+        said = type(e).__name__
+    counted = (calls.count("hash"), calls.count("eq"))
+    print(i, kind, label, "| hash, eq", counted, said, result if isinstance(result, (bool, int, str)) else "")
+
+
+if sys.argv[1] == "all":
+    for n in range(len(OPS)):
+        for which in ("str", "object"):
+            run(n, which)
+else:
+    run(int(sys.argv[1]), sys.argv[2])
