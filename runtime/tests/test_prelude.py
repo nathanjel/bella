@@ -421,8 +421,8 @@ def test_type_methods_check_their_receiver_a9_2() -> None:
 
 def _bootstrap(find: Any) -> Any:
     """runtime/prelude/bootstrap.py under CPython, as `_frozen_importlib`, with the runtime's
-    primitives stood in for: what the compiled runtime gives it, for the spec it builds."""
-    source = (PRELUDE / "bootstrap.py").read_text(encoding="utf-8")
+    primitives stood in for: what the compiled runtime gives it, for the spec it builds. bootstrap_c.py, the C's types it
+    reads (SimpleNamespace for a spec's loader state), runs next in the same namespace, as the runtime runs it."""
     module = types.ModuleType("_frozen_importlib")
     import _imp  # noqa: PLC0415
     import _warnings  # noqa: PLC0415
@@ -436,7 +436,9 @@ def _bootstrap(find: Any) -> Any:
                            _str_text=lambda value: str.__str__(str(value)),
                            _own_dict=lambda value: value.__dict__, _tp_name=lambda value: type(value).__name__,   # the struct's dict, tp_name
                            _type_fullname=lambda value: type(value).__qualname__, _class_fullname=lambda cls: cls.__qualname__)
-    exec(compile(source, "bootstrap.py", "exec"), module.__dict__)  # noqa: S102  # the module under test
+    for name in ("bootstrap.py", "bootstrap_c.py"):
+        source = (PRELUDE / name).read_text(encoding="utf-8")
+        exec(compile(source, name, "exec"), module.__dict__)  # noqa: S102  # the module under test
     return module
 
 

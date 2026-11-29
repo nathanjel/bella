@@ -16,7 +16,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-from pipeline.tests.test_repr_text import ITS_OWN_AGAIN, ITS_OWN_PYTHON, STANDS_FOR_C
+from pipeline.tests.test_repr_text import ITS_OWN_PYTHON
 from pipeline.tests.test_review_2026_11_19 import same
 
 PRELUDE = Path(__file__).resolve().parent.parent.parent / "runtime" / "prelude"
@@ -495,20 +495,15 @@ print(repr(node))
 
 def _c_lines(path: Path) -> list[tuple[int, str]]:
     """The lines of a prelude that stand for C: not the stand-ins a file defines for CPython's run of it (the block under
-    `except NameError`), not importlib's own Python in bootstrap.py, not comments."""
+    `except NameError`), not comments. importlib's own Python (bootstrap.py, bootstrap_external.py) is not a prelude here."""
     out: list[tuple[int, str]] = []
     stand_in = False
-    stands_for_c = path.name != "bootstrap.py"
     for number, line in enumerate(path.read_text(encoding="utf-8").split("\n"), 1):
-        if path.name == "bootstrap.py" and line.startswith(STANDS_FOR_C):
-            stands_for_c = True
-        elif path.name == "bootstrap.py" and line.startswith(ITS_OWN_AGAIN):
-            stands_for_c = False
         if line.startswith("except NameError"):
             stand_in = True
         elif stand_in and line and line[0] not in " \t":
             stand_in = False
-        if stands_for_c and not stand_in and not line.lstrip().startswith("#"):
+        if not stand_in and not line.lstrip().startswith("#"):
             out.append((number, line.split("  #")[0]))
     return out
 
@@ -522,7 +517,7 @@ def test_no_prelude_reads_a_types_name_as_an_attribute() -> None:
     metaclass answers; the C reads tp_name. The runtime gives the names: _tp_name, _type_name, _class_name, _type_fullname,
     _class_fullname. What is left reads an attribute because the C does (PyObject_GetAttr). build_class.py, which CPython
     runs for the evaluators, reads the names with type's own getters since review A35 (RL-794)."""
-    allowed = {"_warnings.py": 1, "_functools.py": 1, "_typing.py": 1, "bootstrap.py": 1}
+    allowed = {"_warnings.py": 1, "_functools.py": 1, "_typing.py": 1, "bootstrap_c.py": 1}
     found: dict[str, int] = {}
     for path in _preludes():
         for _number, code in _c_lines(path):

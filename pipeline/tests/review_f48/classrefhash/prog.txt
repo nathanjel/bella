@@ -43,6 +43,17 @@ elif row == "subclass":
         pass
     print(hash(Ref(KS)))
     print(hash(weakref.ref(KS)))
+elif row == "pretender":                         # isinstance(x, type) is True, but x is no class: its own hash
+    class Pretender:
+        @property
+        def __class__(self) -> type:  # type: ignore[override]
+            return type
+
+        def __hash__(self) -> int:
+            return 7
+
+    p = Pretender()
+    print(isinstance(p, type), hash(weakref.ref(p)))
 else:
     accept = [False]
 

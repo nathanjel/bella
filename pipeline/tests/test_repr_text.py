@@ -30,13 +30,13 @@ HERE = Path(__file__).resolve().parent
 PRELUDE = HERE.parent.parent / "runtime" / "prelude"
 # rows that stop by name: the facility they need is not written
 STOPS = {2: "a subclass of str as a keyword's name"}
-# the files that are CPython's own Python (importlib's), where a repr is joined as CPython's file joins it
-ITS_OWN_PYTHON = {"bootstrap_external.py"}
-# bootstrap.py: the C's types written in Python begin at the first marker, and importlib's own Python has the part between
+# the files that are CPython's own Python (importlib's), where a repr is joined as CPython's file joins it; the C's types
+# bootstrap.py once held after it are in bootstrap_c.py (Question 74)
+ITS_OWN_PYTHON = {"bootstrap.py", "bootstrap_external.py"}
+# the heads of the C's types written in Python, which bootstrap.py no longer has
 STANDS_FOR_C = ("# ---- types.GenericAlias ----", "# ---- structseq (Objects/structseq.c)")
-ITS_OWN_AGAIN = "# bella: _bootstrap_external's source loader"
 # where the C writes the result of PyObject_Repr with PyUnicodeWriter_WriteStr, the prelude calls repr() and then _str_text
-WRITTEN_AS_STR = {"bootstrap.py": 3, "_typing.py": 3, "_ast.py": 2}
+WRITTEN_AS_STR = {"bootstrap_c.py": 3, "_typing.py": 3, "_ast.py": 2}
 
 
 def _run(command: list[str], folder: Path) -> tuple[int, str]:
@@ -75,20 +75,14 @@ def test_the_text_of_a_repr_is_its_characters() -> None:
 def test_a_prelude_takes_a_repr_as_text() -> None:
     """The rule in the source: repr() is called only where the C hands its result to PyUnicodeWriter_WriteStr, in a
     stand-in for CPython's run of the file, or in importlib's own Python; everywhere else it is _repr_text()."""
+    heads = [line for line in (PRELUDE / "bootstrap.py").read_text(encoding="utf-8").split("\n") if line.startswith(STANDS_FOR_C)]
+    assert not heads, heads                      # importlib's own Python only: the C's types are in bootstrap_c.py
     found: dict[str, int] = {}
     for path in sorted(PRELUDE.glob("*.py")):
         if path.name in ITS_OWN_PYTHON:
             continue
-        lines = path.read_text(encoding="utf-8").split("\n")
-        stands_for_c = path.name != "bootstrap.py"   # that file begins and goes on with importlib's own Python
-        for line in lines:
-            if path.name == "bootstrap.py" and line.startswith(STANDS_FOR_C):
-                stands_for_c = True
-            elif path.name == "bootstrap.py" and line.startswith(ITS_OWN_AGAIN):
-                stands_for_c = False
+        for line in path.read_text(encoding="utf-8").split("\n"):
             code = line.split("#")[0]
-            if not stands_for_c:
-                continue
             calls = len(re.findall(r"(?<![\w.])repr\(", code)) + len(re.findall(r"![rs]\}", code))
             if calls and "return str.__str__(repr(value))" not in code:
                 found[path.name] = found.get(path.name, 0) + calls

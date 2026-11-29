@@ -1232,9 +1232,11 @@ Ref i_hash_of(Obj, Args a) {
     return int_from_i64(hash_of(a.pos(0)));
 }
 // weakref_hash of a class's basic reference, the one _abc's look-ups hash too: the class's kept hash, read or filled
-// (ClassObject::reference_hash, RL-938); one that raises is not kept (review F48, RL-1047)
+// (ClassObject::reference_hash, RL-938); one that raises is not kept (review F48, RL-1047). None for an object that is no
+// class by its own type (PyType_Check), whatever its __class__ says: its reference hashes it as any other's
 Ref i_class_reference_hash(Obj, Args a) {
     positional_only(a, "_class_reference_hash", 1, 1);
+    if (!is_kind(a.pos(0), Kind::Class)) return none_ref();
     auto* cls = static_cast<ClassObject*>(a.pos(0).object());
     if (cls->reference_hash == -1) cls->reference_hash = hash_of(a.pos(0));
     return int_from_i64(cls->reference_hash);

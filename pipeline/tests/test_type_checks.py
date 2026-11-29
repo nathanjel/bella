@@ -16,6 +16,7 @@ Run under pytest or directly: python3 -m pipeline.tests.test_type_checks
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -492,11 +493,15 @@ def test_a_type_test_does_not_ask_the_objects_class() -> None:
 
 def test_no_prelude_asks_isinstance_where_the_c_tests_the_type() -> None:
     """The three calls that stay are the ones that stand for PyObject_IsInstance, or CPython's stand-in; the two files of
-    importlib's own Python keep theirs."""
+    importlib's own Python keep theirs. A string's text is no call (GenericAlias's message names isinstance())."""
     prelude = Path(__file__).resolve().parents[2] / "runtime" / "prelude"
     kept = {"_collections.py": 1, "match.py": 1, "iterating.py": 1}
+
+    def calls(line: str) -> bool:
+        return "isinstance(" in re.sub(r"'[^']*'|\"[^\"]*\"", "''", line.split("#")[0]) and '"""' not in line
+
     found = {p.name: n for p in sorted(prelude.glob("*.py")) if p.name not in ("bootstrap.py", "bootstrap_external.py")
-             if (n := sum(1 for line in p.read_text(encoding="utf-8").splitlines() if "isinstance(" in line.split("#")[0] and '"""' not in line))}
+             if (n := sum(1 for line in p.read_text(encoding="utf-8").splitlines() if calls(line)))}
     assert found == kept, found
 
 
