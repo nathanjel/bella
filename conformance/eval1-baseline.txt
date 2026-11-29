@@ -65,6 +65,7 @@ C-3-78_a_slot_a_class_declares_again.py
 C-3-79_the_order_of_a_displays_stores.py
 C-3-80_the_order_of_a_patterns_stores.py
 C-3-90_the_layout_sizes.py
+C-3-91_template_strings.py
 C-6-01_int_exactness.py
 C-6-02_float_int_exact_comparison.py
 C-6-03_container_order.py
@@ -158,6 +159,10 @@ C-7-92_a_struct_made_and_initialised.py
 C-7-93_the_display_and_breakpoint_hooks.py
 C-7-94_the_facts_of_the_build.py
 C-7-95_the_exceptions_each_thread_handles.py
+C-7-96_secrets.py
+C-7-97_uuid.py
+C-7-98_unittests_loader_and_runner.py
+C-7-99_loggings_handlers_and_formatters.py
 C-8-01_partially_initialised_module.py
 C-8-02_builtins_fallthrough.py
 C-8-04_import_at_statement_position.py

@@ -125,7 +125,8 @@ means. Order matters: 1 constrains everything after it; 4 is where the next revi
   * ~~`marshal` and `zipimport` (Questions 33 and 34)~~: \[P2+\] since 2026-11-28 (Question 61: A), decided for the sweep;
   * ~~the names of `sys` that no exclusion or \[P2+\] covers~~: Question 76 answered A (2026-11-29): 14 implemented (C-7-93 to
     C-7-95); the other 20 named by E-01, E-03, E-05 and \[P2+\] (spec v0.69), each stopping with its entry's words;
-  * cases for t-strings, `secrets`, `uuid`, `unittest`'s runner and loader, `logging`'s handlers and formatters;
+  * ~~cases for t-strings, `secrets`, `uuid`, `unittest`'s runner and loader, `logging`'s handlers and formatters~~: C-3-91,
+    C-7-96 to C-7-99 (2026-11-29), each passing on eval1, eval2 and compiled;
   * the sweep as a test (`pipeline/tests`), over the whole manifest.
 * Measured 2026-11-02 (review log D-10; `docs/measurements.md`, `tools/scope.py`,
   `targets/scope/*.json`): `cli_easy_slugs`'s closure is 73 modules, 3,607 code objects and

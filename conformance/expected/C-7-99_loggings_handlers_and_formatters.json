@@ -1,0 +1,12 @@
+{
+ "case": "C-7-99_loggings_handlers_and_formatters.py",
+ "clause": "C-7-99",
+ "spec": "section 7 (Development: logging)",
+ "status": "P1",
+ "source": "Lib/logging/__init__.py (Formatter, PercentStyle, StrFormatStyle, StringTemplateStyle, BufferingFormatter, Filter,",
+ "recorded_with": "3.15.2",
+ "authoritative": true,
+ "stdout": "percent: app.part|WARNING|30|/somewhere/mod.py|mod.py|mod|7|fn|the message arg|250\nbrace:  WARNING:app.part:'the message arg'\ndollar: WARNING/app.part/the message arg\ndefault: the message arg %Y-%m-%d %H:%M:%S %s,%03d\ntimes: 1970-01-02 00:00:00 the message arg 1970-01-02 00:00:00,250 00:00 True False\nvalidation: ValueError ValueError ValueError ValueError ValueError\ndefaults: the message arg [nobody] the message arg [ann] ValueError\nexception: WARNING the message arg ValueError: the program's own ValueError: the program's own True\nmessage args: WARNING 1 of 2 WARNING mapped WARNING no args TypeError\nbuffering: [2]<a><b> ''\nfilter by name: [True, True, False, True]\nstream: 'DEBUG:debug 1\\nWARNING:SWAP ME\\nERROR:error\\nCRITICAL:joined | ' True True\nlevels: 10 True WARNING Level 15 40 [('CRITICAL', 50), ('DEBUG', 10), ('ERROR', 40)]\nfile, before a record: False None\nfile, after: 'case.file caf\\xe9 written\\n' out.log w utf-8\nhierarchy: False True root 30 [None]\nadapter: 'ann via the adapter\\ncarl merged\\n' ('m', {'extra': {'user': 'ann'}}) ('m', {'extra': {'user': 'bob', 'x': 1}})\nlast resort: 'to the last resort\\n' 30\nbasicConfig: \"INFO configured through the root\\nINFO root the module's own function\\n\" 1 None\n",
+ "stderr": "",
+ "exit_code": 0
+}
