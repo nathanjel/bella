@@ -937,8 +937,23 @@ def _find_spec(name, path, target=None):
 
 _ERR_MSG_PREFIX = 'No module named '
 
+# bella: CPython's start has imported os through site, and genericpath with it, before a program's first statement; the
+# compiled start has not (D-30). genericpath's body imports os, whose posixpath reads genericpath._splitext at its module
+# level, so genericpath imported first would meet the circular import CPython meets only under -S. Its first load imports
+# os first, as the start would have, and then finds it whole; once, so a later import runs as CPython's does (Question 77,
+# C-8-26)
+_bella_os_before_genericpath = True
+
 
 def _find_and_load_unlocked(name, import_, *, lazy_submodule=False):
+    global _bella_os_before_genericpath  # cpython: 1206
+    if name == 'genericpath' and _bella_os_before_genericpath:  # cpython: 1206
+        _bella_os_before_genericpath = False  # cpython: 1206
+        if 'os' not in sys.modules:  # cpython: 1206
+            _call_with_frames_removed(import_, 'os')  # cpython: 1206
+            # bella: no local of its own, so the code object's are CPython's
+            if sys.modules.get(name) is not None:  # cpython: 1206
+                return sys.modules[name]  # cpython: 1206
     path = None
     parent = name.rpartition('.')[0]
     parent_spec = None

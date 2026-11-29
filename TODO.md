@@ -128,8 +128,9 @@ means. Order matters: 1 constrains everything after it; 4 is where the next revi
   * ~~cases for t-strings, `secrets`, `uuid`, `unittest`'s runner and loader, `logging`'s handlers and formatters~~: C-3-91,
     C-7-96 to C-7-99 (2026-11-29), each passing on eval1, eval2 and compiled;
   * ~~the sweep as a test~~ (`pipeline/tests/test_manifest_sweep.py`, 2026-11-29): 122 public modules of the lock, all agreeing
-    but where a decision says otherwise (D-20's names, site's names, the shims' rows, the names entries exclude); `genericpath`
-    imported before `os` fails as CPython does under -S (RL-1109, Question 77);
+    but where a decision says otherwise (D-20's names, site's names, the shims' rows, the names entries exclude); with the
+    private modules of CPython's start, 134 rows; `genericpath` imported before `os` imports `os` first (RL-1109, Question 77: C;
+    C-8-26);
   * a full run before the claim.
 * Measured 2026-11-02 (review log D-10; `docs/measurements.md`, `tools/scope.py`,
   `targets/scope/*.json`): `cli_easy_slugs`'s closure is 73 modules, 3,607 code objects and

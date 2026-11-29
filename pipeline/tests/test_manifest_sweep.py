@@ -1,12 +1,14 @@
 """1c's gate (Question 32: B): the sweep of the manifest's modules. Every public module of the closure (closure.lock.json:
 compiled, core, mapped and shim, no part of its name private) is imported by one program, in a branch of its own so that
 only the one asked for runs, and every public name of it (dir(), no leading underscore) is described: its type, the module
-and qualified name of a class or function, and whether it is callable. CPython and the compiled program must agree, but
-where a deviation, an exclusion or [P2+] decides otherwise. What decides is in three tables: the names a module lacks that
-stop by their entry's words (test_excluded_names.EXCLUDED) are left out of the listing on both sides; KNOWN_NAMES are the
-names whose line differs as a deviation says, which must still differ; KNOWN_MODULES stop where their row says, with those
-words; KNOWN_FAILURES fail at their import as CPython does only without site. A name or a module in a table that comes to agree is a failure too, so the tables say what is true. A module the
-lock gains is a row at once.
+and qualified name of a class or function, and whether it is callable. So is every module of the closure that CPython's
+own start imports, its name private or not: a program finds those imported under CPython and imports them itself compiled
+(D-30), first if it likes, and genericpath imported first met a circular import there (Question 77, review log RL-1109).
+CPython and the compiled program must agree, but where a deviation, an exclusion or [P2+] decides otherwise. What decides
+is in the tables: the names a module lacks that stop by their entry's words (test_excluded_names.EXCLUDED) are left out of
+the listing on both sides; KNOWN_NAMES are the names whose line differs as a deviation says, which must still differ;
+KNOWN_MODULES stop where their row says, with those words. A name or a module in a table that comes to agree is a failure
+too, so the tables say what is true. A module the lock gains is a row at once.
 
 Run under pytest or directly: python3 -m pipeline.tests.test_manifest_sweep [module ...]
 """
@@ -37,17 +39,14 @@ KNOWN_NAMES: dict[str, tuple[set[str], str]] = {
     # what site adds to the builtins: no site runs (spec section 6's Builtins row, D-18), so they are absent, a NameError
     "builtins": ({"copyright", "credits", "exit", "help", "license", "quit"}, "the Builtins row (site's names, D-18)"),
 }
-# a module whose import fails as CPython's does only without site, and the last line it fails with: genericpath, imported
-# before os, meets the circular import CPython meets under -S, its site having imported os first (D-30's start; review log
-# RL-1109, open: Question 77)
-KNOWN_FAILURES: dict[str, str] = {
-    "genericpath": "AttributeError: partially initialized module 'genericpath' has no attribute '_splitext' (most likely due to a circular import)",
-}
 # the modules that stop as their row says, with the words they stop with
 KNOWN_MODULES: dict[str, str] = {
     "asyncio": "dir(asyncio) (the async milestone: [P2+], spec section 7's Concurrency row)",
     "socket": "dir(socket) (sockets: [P2+], spec section 7's Network row)",
     "subprocess": "dir(subprocess) (processes: [P2+], spec section 7's Process and signals, later row)",
+    # the import system's two: the runtime keeps names of its own in their namespaces (D-34)
+    **{name: f"the namespace of {name} as a whole (dir, vars, __dict__ or a function's __globals__: the runtime keeps names of its "
+             "own in it, which CPython's module does not have)" for name in ("_frozen_importlib", "_frozen_importlib_external")},
 }
 
 HEAD = '''\
@@ -68,10 +67,18 @@ row = sys.argv[1]
 '''
 
 
+def start_modules() -> set[str]:
+    """The modules CPython's start has imported before a program's first statement, site's among them."""
+    listed = subprocess.run([sys.executable, "-c", "import sys; print(*sys.modules)"], capture_output=True, text=True, check=True,
+                            stdin=subprocess.DEVNULL)
+    return set(listed.stdout.split())
+
+
 def modules() -> list[str]:
     lock = json.loads((ROOT / "closure.lock.json").read_text(encoding="utf-8"))["modules"]
+    start = start_modules()
     return sorted(n for n, v in lock.items() if v["status"] in ("compiled", "core", "mapped", "shim") and n != "__main__"
-                  and not any(part.startswith("_") for part in n.split(".")) and n not in LEFT_OUT)
+                  and (n in start or not any(part.startswith("_") for part in n.split("."))) and n not in LEFT_OUT)
 
 
 def decided_absent() -> dict[str, list[str]]:
@@ -128,9 +135,6 @@ def sweep(only: list[str] | None = None) -> dict[str, str]:
             said = got.stderr.strip().splitlines()[-1] if got.stderr.strip() else ""
             if ref.returncode != 0:
                 differ[name] = f"CPython {ref.returncode}: {ref.stderr.strip().splitlines()[-1:]}"
-            elif name in KNOWN_FAILURES:
-                if (got.returncode, said) != (1, KNOWN_FAILURES[name]):
-                    differ[name] = f"compiled {got.returncode} {said!r}, where it was to fail with {KNOWN_FAILURES[name]!r}"
             elif name in KNOWN_MODULES:
                 if (got.returncode, said) != (70, "bella: not implemented: " + KNOWN_MODULES[name]):
                     differ[name] = f"compiled {got.returncode} {said!r}, where it is to stop with {KNOWN_MODULES[name]!r}"

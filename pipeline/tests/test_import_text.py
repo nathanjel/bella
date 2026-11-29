@@ -11,7 +11,8 @@ by function by qualified name, and every function that differs is in `DIFFERS` w
 * `PART`: CPython's text up to a refusal;
 * `CLOSED`: the closed world's own part of it (the modules are found at build time and run compiled);
 * `LOCKS`: the module locks, left out until the threads milestone (D-33);
-* `HOOKED`: the stop for a name whose class overrides a method of str (E-04, Question 52).
+* `HOOKED`: the stop for a name whose class overrides a method of str (E-04, Question 52);
+* `START`: what CPython's start has imported (D-30): genericpath's first load imports os first, as site had (Question 77).
 
 On 2026-11-26 the table had 61 of the 148 functions the preludes share with CPython's modules. 22 were CPython's text
 again the next day, which ran as it is once `_os`, `_warnings` and `_imp` were bound as CPython binds them: the ones that
@@ -31,14 +32,16 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 
-REFUSED, PART, CLOSED, LOCKS, HOOKED = (
-    "refused", "refused after a first part", "the closed world's part", "the module locks (D-33)", "the stop for a hooked name (E-04)")
+REFUSED, PART, CLOSED, LOCKS, HOOKED, START = (
+    "refused", "refused after a first part", "the closed world's part", "the module locks (D-33)", "the stop for a hooked name (E-04)",
+    "what CPython's start imported (D-30)")
 
 DIFFERS: dict[str, str] = {
     # ---- _bootstrap
     "_bootstrap._lock_unlock_module": LOCKS,
     "_bootstrap._find_and_load": LOCKS,              # and sys.audit("import", ...), which calls no hook here
     "_bootstrap._gcd_import": HOOKED,
+    "_bootstrap._find_and_load_unlocked": START,
     "_bootstrap._exec": REFUSED,
     "_bootstrap._find_spec": CLOSED,
     "_bootstrap.FrozenImporter.exec_module": CLOSED,
