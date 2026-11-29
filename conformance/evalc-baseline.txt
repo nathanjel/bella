@@ -108,6 +108,7 @@ C-6-22_input_and_breakpoint.py
 C-6-23_deprecated_answers_of_the_number_methods.py
 C-6-24_a_tuple_keeps_its_hash.py
 C-6-25_a_view_of_bytes.py
+C-6-26_writes_to_the_builtins.py
 C-7-01_hash_and_hmac_surface.py
 C-7-02_traceback_formats_module_not_found.py
 C-7-03_phase1_omissions_observable.py

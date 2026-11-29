@@ -289,6 +289,8 @@ inline Dict* program_dict(const Module* m) { return m->program_view != nullptr ?
 void forget_module(const Module* m);             // the runtime's own: cleared by nothing at exit
 void note_runtime_namespace(const Module* m);    // a prelude's module, which the runtime's own code runs in
 bool runtime_namespace(const Module* m);         // the runtime's own code runs in it: a prelude's, a hidden one (a class made there is a C type's)
+void settle_start_builtins();                    // the builtins as the program starts with them, for each runtime namespace (RL-1106)
+Dict* start_builtins();                          // those builtins, or null before the program starts
 Obj class_dict_object(ClassObject* c);          // a class's dict as the object CPython's class holds (dict_view), made if not yet
 Ref class_mro_tuple(ClassObject* c);            // its __mro__'s tuple, made if not yet; None while it has no MRO (RL-940)
 ClassObject* best_base_of(ClassObject* c);      // tp_base: best_base of its bases, object for none
@@ -1408,6 +1410,8 @@ void set_stdlib_dir(const char* dir);             // sys._stdlib_dir, the build'
 std::string& stdlib_dir();
 void set_external_module(Module* m);              // _frozen_importlib_external, as start-up made it
 bool is_bootstrap_prelude(const Module* m);       // either of the two: their names are the names table's, as a C module's are
+bool runs_import_text(const Module* m);           // the two, but not bootstrap_c.py's module: CPython's text, the live builtins
+Module* stand_ins_over(Module* bootstrap);        // bootstrap_c.py's module, over bootstrap's namespace (RL-1106)
 // The two modules below module level (review F17 #16). Their classes are Python's in CPython too, and the names table has each
 // one's own attributes under `<module>.<class>`: the scope of such a class, "" for any other. And what the runtime keeps in
 // the two namespaces for itself (bootstrap.py is also the start-up file) is no attribute of the modules: found once at the

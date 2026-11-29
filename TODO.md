@@ -758,7 +758,7 @@ author has seen the measurement. In this order:
   RL-997); Question 47 and D-33 (RL-1024 to RL-1031, RL-1065 to RL-1069); ~~what D-17 says of frames CPython enters with no check of the limit~~ (Question 49, answered A on 2026-11-26:
   registered, spec v0.44; RL-980); ~~the entries `decimal` and `datetime` take as Python modules~~ (Question 50, answered B on 2026-11-26: their
   frames are none a program sees, D-20 lists the rest, spec v0.45; RL-983); ~~what D-19 says of code objects and the C modules' functions~~ (Question 71, answered A on
-  2026-11-28: D-19 names them, section 8 no longer calls the code invisible, spec v0.65; RL-1014, and RL-1105 fixed with it); ~~how a review's findings are sorted~~ (Question 72, answered B on 2026-11-29: each verdict names its kind, an exotic one is fixed when exact, small and free at run time and goes to the author by class otherwise; the review log's opening, RL-1100); ~~D-03's "CPython already warns" and its lint~~ (Question 73, answered A on 2026-11-29: CPython's reference leaves it to the implementation and its compiler warns for a literal only, the lint partial, spec v0.66; RL-977); ~~RL-1017's sentence in Question 45's entry~~ (done 2026-11-29: the crash it names reproduced).
+  2026-11-28: D-19 names them, section 8 no longer calls the code invisible, spec v0.65; RL-1014, and RL-1105 fixed with it); ~~how a review's findings are sorted~~ (Question 72, answered B on 2026-11-29: each verdict names its kind, an exotic one is fixed when exact, small and free at run time and goes to the author by class otherwise; the review log's opening, RL-1100); ~~D-03's "CPython already warns" and its lint~~ (Question 73, answered A on 2026-11-29: CPython's reference leaves it to the implementation and its compiler warns for a literal only, the lint partial, spec v0.66; RL-977); ~~RL-1017's sentence in Question 45's entry~~ (done 2026-11-29: the crash it names reproduced). ~~Writes to the builtins module and E-06~~ (Question 74, answered A on 2026-11-29: E-06's first clause dropped, the write seen as CPython sees it, a replaced `__import__` D-35's, spec v0.67; RL-1106).
 * ~~**What only a built-in module's state holds, let go of at the exit (RL-987; the class of RL-1070).**~~ Done 2026-11-27
   (`_csv._dialects`, `_struct._cache`, sys's dict cleared last; `modulestate`, 9 rows). D-07 promises that
   which objects are finalised at the exit is CPython's. Measured 2026-11-26: an object with a finaliser given to
@@ -775,13 +775,13 @@ author has seen the measurement. In this order:
   CPython's 120 names with 113 in other places, `vars(sys)` 70 of them with 65 elsewhere (the other 50 are the
   names-baseline's), and `builtins` differs too (RL-492); the F48 row `a45more` `native_direct` is in `OPEN` for it.
   Order the two by CPython's tables, as the other native modules are, a case first.
-* **A prelude's names resolve in the program's builtins (RL-1106, found 2026-11-28).** The preludes that stand for C modules
-  find `len`, `str` and the rest through the builtins module's live dict, so `del builtins.len` makes `print` raise NameError
-  compiled, and a program's replacement would be called where CPython's C calls its own. A sweep first, kept as a test: each
-  builtin a prelude names, deleted and replaced by one that raises, against the entry points a program reaches (print, the io
-  classes, json, re, csv, struct, the collections, pickling's helpers). Then the preludes' namespaces get the builtins as
-  the program began with them (the copy `builtin()` already reads); `bootstrap.py`'s stand-ins for C (SimpleNamespace, the
-  default `__getstate__`) the same, its import text, CPython's Python, keeping the live builtins as CPython's does.
+* ~~**A prelude's names resolve in the program's builtins (RL-1106, found 2026-11-28).**~~ Done 2026-11-29 with Question
+  74 (A): the write is E-06's no more; the runtime's own namespaces find a builtin in the builtins as the program started
+  with them (`settle_start_builtins`, `runtime/src/core.cpp`), and `bootstrap.py`'s stand-ins for C run from `bootstrap_c.py`
+  over its namespace with them, its import text keeping the live builtins. The sweep is the F48 probe `builtinswrites`
+  (152 rows, 79 entry points; 151 agree, `__import__` is D-35's), and C-6-26 the case. Left, D-35's: the runtime's own
+  imports made as their C makes them (134 inside the preludes: PyImport_Import, which calls `builtins.__import__`, against
+  PyImport_GetModule or PyImport_ImportModuleLevelObject), if a program is ever found that needs it.
 * ~~**Promises stronger than CPython's** (the author's rule of 2026-11-28, Question 58)~~: done the same day (Question
   65): section 2's tables, section 9, and every "never", "always", "complete", "exactly" and "guarantee" read; the
   promises of that kind were those Questions 58 to 61 corrected, and `__subclasses__()`' "complete" (spec v0.60).

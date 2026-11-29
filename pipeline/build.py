@@ -88,6 +88,7 @@ PRELUDE = [(ROOT / "runtime" / "prelude" / "build_class.py", "builtins"), (ROOT 
            (ROOT / "runtime" / "prelude" / "iterating.py", "builtins"), (ROOT / "runtime" / "prelude" / "memoryview.py", "builtins"),
            (ROOT / "runtime" / "prelude" / "templatelib.py", "builtins"),
            (ROOT / "runtime" / "prelude" / "bootstrap.py", "_frozen_importlib"),
+           (ROOT / "runtime" / "prelude" / "bootstrap_c.py", "_frozen_importlib:c"),   # bootstrap.py's namespace, the start's builtins
            (ROOT / "runtime" / "prelude" / "bootstrap_external.py", "_frozen_importlib_external")]
 # the import system's functions in the two bootstrap preludes that have CPython's frames, with CPython's files and lines
 # (tools/bootstrap_frames.py writes it, make verify checks it; Question 43, C-8-22)

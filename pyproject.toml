@@ -42,7 +42,9 @@ target-version = "py315"
 # targets/data the fixed inputs, among them a file pycodestyle must find faults in;
 # runtime/shims holds CPython's own modules, changed only where a line says "bella:", and so
 # do runtime/prelude/bootstrap.py and bootstrap_external.py (importlib._bootstrap's and _bootstrap_external's parts the import system runs).
-extend-exclude = ["targets/vendor", "targets/data", "runtime/shims", "runtime/prelude/bootstrap.py", "runtime/prelude/bootstrap_external.py"]
+# bootstrap_c.py runs over bootstrap.py's namespace and uses its names, which ruff cannot see (RL-1106).
+extend-exclude = ["targets/vendor", "targets/data", "runtime/shims", "runtime/prelude/bootstrap.py", "runtime/prelude/bootstrap_c.py",
+                  "runtime/prelude/bootstrap_external.py"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "B", "UP", "PGH", "S102", "S307"]

@@ -410,7 +410,7 @@ Ref load_global(Module* m, const Str* name) {
         v = dict_get(ns, Obj::of(name));
     }
     if (v.is_unset()) {
-        if (m->builtins == nullptr) refuse_absent_global(m, name);
+        if (m->builtins == nullptr || m->builtins == start_builtins()) refuse_absent_global(m, name);
         raise_name_error(name);
     }
     if (is_kind(v, Kind::LazyImport)) return lazy_reify(v, name, Obj::of(ns));
@@ -4146,6 +4146,10 @@ int run_program(int argc, char** argv, ModuleBody main_body, const char* main_fi
             Module* external = nullptr;
             ModuleBody external_body = nullptr;
             for (const PreludeModule& pm_entry : prelude) {
+                if (std::string_view(pm_entry.name) == "_frozen_importlib:c") {   // bootstrap_c.py: the types CPython writes in C
+                    pm_entry.body(stand_ins_over(bootstrap));   // kept in bootstrap's namespace, run through a module of their own
+                    continue;                                   // that finds a builtin as the program started with it (RL-1106)
+                }
                 // each prelude module runs as the module it names: `builtins` (its classes say so in
                 // __module__) or `_frozen_importlib` (bootstrap.py). Its __all__ goes into builtins,
                 // its __intrinsics__ to the runtime only, and its __type_methods__ onto the C++ types
@@ -4486,6 +4490,7 @@ int run_program(int argc, char** argv, ModuleBody main_body, const char* main_fi
                 for (const char* n : {"__package__", "__loader__", "__spec__"}) put(d, n, None());
                 builtins_copy_slot() = static_cast<Dict*>(copy.release().object());
             }
+            settle_start_builtins();             // what the runtime's own Python finds a builtin in from here on (RL-1106)
             {   // _PySys_Create's interp->sysdict_copy (Python/sysmodule.c:4377): sys's dict as its method table made it, which
                 // holds each of sys's functions whatever the program deletes from sys; held to the end, as the builtins' copy is
                 // (D-19; RL-1105)

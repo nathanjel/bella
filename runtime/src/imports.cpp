@@ -1522,12 +1522,32 @@ Module*& external_module() {
 }
 }  // namespace
 void set_external_module(Module* m) { external_module() = m; }
-bool is_bootstrap_prelude(const Module* m) { return m != nullptr && (m == bootstrap_module() || m == external_module()); }
 namespace {
-const char* bootstrap_scope(const Module* m) { return m == bootstrap_module() ? "_frozen_importlib" : "_frozen_importlib_external"; }
+Module*& stand_ins_module() {
+    static Module* m = nullptr;
+    return m;
+}
+}  // namespace
+// bootstrap_c.py's module: bootstrap's namespace, through a module of the runtime's own that is not the import text's, so that
+// it finds a builtin in the builtins as the program started with them (RL-1106); to the program it is bootstrap's
+Module* stand_ins_over(Module* bootstrap) {
+    auto* m = new Module("_frozen_importlib");
+    Dict* own = std::exchange(m->dict, bootstrap->dict);
+    incref(m->dict);
+    decref(own);
+    forget_module(m);                            // not a module of sys.modules; a namespace the runtime's own code runs in
+    stand_ins_module() = m;
+    return m;
+}
+bool is_bootstrap_prelude(const Module* m) {
+    return m != nullptr && (m == bootstrap_module() || m == external_module() || m == stand_ins_module());
+}
+bool runs_import_text(const Module* m) { return m != nullptr && (m == bootstrap_module() || m == external_module()); }
+namespace {
+const char* bootstrap_scope(const Module* m) { return m == external_module() ? "_frozen_importlib_external" : "_frozen_importlib"; }
 std::unordered_set<std::string>& hidden_names(const Module* m) {
     static std::unordered_set<std::string> boot, ext;
-    return m == bootstrap_module() ? boot : ext;
+    return m == external_module() ? ext : boot;
 }
 }  // namespace
 std::string bootstrap_class_scope(const ClassObject* c) {

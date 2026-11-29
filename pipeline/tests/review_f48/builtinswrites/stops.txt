@@ -1,0 +1,4 @@
+# names the runtime does not have yet (conformance/names-baseline.txt): reading one stops
+__build_class__ => builtins.__build_class__ (CPython has it; the runtime does not yet)
+aiter => builtins.aiter (CPython has it; the runtime does not yet)
+anext => builtins.anext (CPython has it; the runtime does not yet)

@@ -231,9 +231,30 @@ std::unordered_set<const Module*>& runtime_namespaces() {
     static std::unordered_set<const Module*> made;
     return made;
 }
+Dict*& start_builtins_slot() {
+    static Dict* d = nullptr;                    // owned from the program's start to the end
+    return d;
+}
+// A namespace of the runtime's own code finds a builtin in the builtins as they were at the program's start: the C it stands
+// for calls its C functions and sees nothing a program does to the builtins (`del builtins.len`, `mock.patch("builtins.X")`).
+// The import system's two run CPython's own text, which reads the builtins module's as CPython's does (RL-1106)
+void take_start_builtins(const Module* m) {
+    Dict* b = start_builtins_slot();
+    if (b == nullptr || m->builtins != nullptr || m == builtins_module() || runs_import_text(m)) return;
+    const_cast<Module*>(m)->builtins = b;        // the runtime's modules are immortal: no function counts a hold on it
+    incref(b);
+}
 }  // namespace
-void note_runtime_namespace(const Module* m) { runtime_namespaces().insert(m); }
+void note_runtime_namespace(const Module* m) {
+    runtime_namespaces().insert(m);
+    take_start_builtins(m);                      // one a first import makes after the start
+}
 bool runtime_namespace(const Module* m) { return runtime_namespaces().contains(m); }
+void settle_start_builtins() {
+    start_builtins_slot() = static_cast<Dict*>(dict_copy(builtins_module()->dict).release().object());
+    for (const Module* m : runtime_namespaces()) take_start_builtins(m);
+}
+Dict* start_builtins() { return start_builtins_slot(); }
 std::vector<Module*>& hidden_modules() {
     static std::vector<Module*> made;
     return made;

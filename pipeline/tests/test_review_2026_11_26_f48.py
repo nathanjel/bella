@@ -116,6 +116,11 @@ And a registered difference that came back (the author's decision of 2026-11-26,
   objects and 23 functions of 23 modules in `CODE_KINDS` and `C_FUNCTIONS`). A code object that another one holds as a
   constant, a C function another module holds too, a C type, and the functions of sys and the builtins, which CPython's
   start-up copies of their dicts hold to the end (RL-1105), agree.
+* A write to an attribute of the builtins module is seen by the program and the library's Python text, and not by the
+  runtime's own code that stands for CPython's C (the author's decision of 2026-11-29, Question 74: A; RL-1106):
+  `builtinswrites`, 152 rows, each builtin replaced by an object that raises when called, against 79 entry points (the
+  containers' reprs, io, json, re, csv, struct, the collections, the struct sequences, SimpleNamespace, a copy's reduce,
+  a first import of a built-in module); three names the runtime lacks stop by name, and a replaced `__import__` is E-06's.
 
 And an exclusion (the author's decision of 2026-11-27, Question 52: A; RL-954, RL-955, RL-1099):
 
@@ -227,6 +232,10 @@ REGISTERED: dict[tuple[str, tuple[str, ...]], tuple[str, str]] = {
     **{("ownmodules", (name,)): ("D-19", "the end\n") for name in OWN_MODULES},
     **{("codelife", ("code", kind)): ("D-19", f"code {kind} dead False\n") for kind in CODE_KINDS},
     **{("codelife", ("bf", name, attr)): ("D-19", f"{name} {attr} dead False\n") for name, attr in C_FUNCTIONS},
+    # a replaced builtins.__import__ is excluded and not detected: which of the runtime's own imports call it is not CPython's
+    # C, call site by call site (Question 74: A; CPython's _warnings and _datetime call it, its copyreg lookup does not)
+    ("builtinswrites", ("__import__",)): ("E-06", "__import__ changed: 9\n" + "".join(f"  {entry}: raised Tampered\n" for entry in (
+        "formatted", "json_error", "copy", "ast", "fresh_text", "fresh_cmath", "fresh_zlib", "fresh_unicodedata", "threads"))),
     # FrozenImporter.exec_module runs the compiled body of any module the program has, where CPython's raises ImportError
     # for one that is not frozen (Question 48: A)
     ("entrynames", ("frozen.exec_module", "strsub2")): ("D-34", "helper body runs\nfrozen.exec_module strsub2\nhelper body runs\nreturns None\n"),

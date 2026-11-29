@@ -1,0 +1,489 @@
+"""Question 74 (answered A; RL-1106): a write to an attribute of the builtins module (`setattr(builtins, name, x)`, as
+`mock.patch("builtins.X")` makes) is seen by the program's code and by the library's Python text, and not by what CPython
+writes in C, which calls its C functions: the runtime's own Python that stands for it finds a builtin in the builtins as the
+program started with them (the preludes; bootstrap_c.py's types). Each row replaces one name with an object that raises when
+called, runs every entry below, puts the name back, and prints the entries whose result is not what it was before. Not here:
+`decimal` and `datetime`, which are CPython's Python text, and `hashlib.new` without OpenSSL (D-20); a codec outside
+phase 1 (section 7); site's six names, absent in a closed world (D-18)."""
+import ast
+import base64
+import binascii
+import bisect
+import builtins
+import codecs
+import collections
+import contextlib
+import contextvars
+import copy
+import csv
+import dataclasses
+import enum
+import errno
+import fractions
+import functools
+import gc
+import hashlib
+import heapq
+import hmac
+import io
+import itertools
+import json
+import math
+import operator
+import os
+import random
+import re
+import signal
+import stat
+import statistics
+import string
+import struct
+import sys
+import time
+import tokenize
+import traceback
+import typing
+import warnings
+import weakref
+from collections.abc import Callable, Sequence
+
+_repr = repr
+_type = type
+_setattr = setattr
+_getattr = getattr
+_print = print
+_Base = BaseException
+_list = list
+
+
+class Tampered(Exception):
+    pass
+
+
+class Replacement:
+    """What the row puts in the builtins' place: called, it raises; its repr has no address."""
+
+    def __call__(self, *args: object, **kwargs: object) -> object:
+        raise Tampered()
+
+    def __repr__(self) -> str:
+        return "<replacement>"
+
+
+tampered = Replacement()
+
+
+class Base:
+    def __init_subclass__(cls, **kwargs: object) -> None:
+        cls.tag = "sub"
+
+
+class Named:
+    def __set_name__(self, owner: type, name: str) -> None:
+        self.name = name
+
+
+def classes() -> object:
+    class K(Base):
+        n = Named()
+
+        def __init__(self, x: int) -> None:
+            super().__init__()
+            self.x = x
+
+        @property
+        def double(self) -> int:
+            return self.x * 2
+
+        @staticmethod
+        def s() -> int:
+            return 1
+
+        @classmethod
+        def c(cls) -> str:
+            return cls.__name__
+
+        def __repr__(self) -> str:
+            return f"K({self.x})"
+
+    k = K(3)
+    return (k.double, K.s(), K.c(), K.tag, K.n.name, repr(k), K.__mro__[1].__name__, sorted(vars(k)))
+
+
+def attributes() -> object:
+    class A:
+        pass
+    a = A()
+    setattr(a, "x", 1)
+    out = (getattr(a, "y", 2), hasattr(a, "x"), vars(a), "x" in dir(a))
+    delattr(a, "x")
+    return out
+
+
+@dataclasses.dataclass(order=True)
+class Point:
+    x: int
+    y: int = 0
+
+
+class Colour(enum.Enum):
+    RED = 1
+    GREEN = 2
+
+
+def exceptions() -> object:
+    out: list[object] = []
+    try:
+        {}["x"]
+    except KeyError as e:
+        out.append(e.args)
+    try:
+        try:
+            1 / 0
+        except ZeroDivisionError as e:
+            raise ValueError("v") from e
+    except ValueError as e:
+        out.append(type(e.__cause__).__name__)
+    eg = ExceptionGroup("g", [ValueError(1), TypeError(2)])
+    match, rest = eg.split(ValueError)
+    out.append((repr(match), repr(rest)))
+    try:
+        raise ExceptionGroup("h", [KeyError(3)])
+    except* KeyError as caught:
+        out.append(len(caught.exceptions))
+    return out
+
+
+def formatted() -> object:
+    try:
+        1 / 0
+    except ZeroDivisionError as e:
+        one = traceback.format_exception_only(e)
+    try:
+        [].apend  # type: ignore[attr-defined]
+    except AttributeError as e:
+        two = traceback.format_exception_only(e)
+    return one, two
+
+
+def generators() -> object:
+    def gen() -> typing.Generator[int, int, str]:
+        got = yield 1
+        yield got
+        return "done"
+    g = gen()
+    first = next(g)
+    second = g.send(5)
+    try:
+        next(g)
+    except StopIteration as stop:
+        third = stop.value
+    return first, second, third, [x * 2 for x in range(3)], list(x for x in "ab")
+
+
+def matching(value: object) -> object:
+    match value:
+        case [x, y]:
+            return ("pair", x, y)
+        case {"k": v}:
+            return ("map", v)
+        case Point(x=px):
+            return ("point", px)
+        case str() as s:
+            return ("str", s)
+        case _:
+            return "other"
+
+
+def text_wrapper() -> object:
+    raw = io.BytesIO()
+    t = io.TextIOWrapper(raw, encoding="utf-8", line_buffering=True)
+    t.write("a\nb")
+    t.flush()
+    value = raw.getvalue()
+    t.close()
+    return value
+
+
+def text_read() -> object:
+    t = io.TextIOWrapper(io.BytesIO(b"x\ny\n"), encoding="utf-8")
+    lines = t.readlines()
+    t.close()
+    return lines
+
+
+def buffered() -> object:
+    reader = io.BufferedReader(io.BytesIO(b"xyz"))
+    got = reader.read(2), reader.peek(1)[:1]
+    reader.close()
+    raw = io.BytesIO()
+    writer = io.BufferedWriter(raw)
+    writer.write(b"ab")
+    writer.flush()
+    value = raw.getvalue()
+    writer.close()
+    return got, value
+
+
+def devnull() -> object:
+    with open(os.devnull) as f:
+        read = f.read()
+    with open(os.devnull, "w") as f:
+        wrote = f.write("x")
+    with open(os.devnull, "rb") as b:
+        raw = b.read()
+    return read, wrote, raw
+
+
+def csv_write() -> object:
+    buf = io.StringIO()
+    csv.writer(buf).writerow(["a", 1, "b,c"])
+    w = csv.DictWriter(buf, fieldnames=["k"])
+    w.writeheader()
+    w.writerow({"k": 2})
+    return buf.getvalue()
+
+
+def collections_rows() -> object:
+    d = collections.deque([1, 2, 3], maxlen=3)
+    d.appendleft(0)
+    d.rotate(1)
+    od = collections.OrderedDict(a=1, b=2)
+    od.move_to_end("a", last=False)
+    dd: collections.defaultdict[str, list[int]] = collections.defaultdict(list)
+    dd["x"].append(1)
+    P = collections.namedtuple("P", "x y")
+    return repr(d), repr(od), repr(dd), collections.Counter("abca").most_common(1), repr(P(1, 2)), P(1, 2)._asdict()
+
+
+def lists() -> object:
+    items = [3, 1, 2]
+    items.sort(reverse=True)
+    items.extend((5,))
+    items.insert(0, 9)
+    items.remove(1)
+    return items, items.index(5), items.count(9), items[::-1], items * 2
+
+
+def dicts() -> object:
+    d = {"a": 1}
+    d.update(b=2)
+    d.setdefault("c", 3)
+    d.pop("a")
+    last = d.popitem()
+    return d, list(d.items()), d | {"z": 0}, last, dict.fromkeys("ab"), {1: 2}.get(3, 4)
+
+
+def sets() -> object:
+    s = {1, 2}
+    s.add(3)
+    s.discard(1)
+    return sorted(s | {9}), sorted(s & {2}), sorted(frozenset([1]) ^ {2}), {1} <= s
+
+
+def weakrefs() -> object:
+    class W:
+        pass
+    w = W()
+    r = weakref.ref(w)
+    values: weakref.WeakValueDictionary[str, W] = weakref.WeakValueDictionary()
+    values["a"] = w
+    keys: weakref.WeakKeyDictionary[W, int] = weakref.WeakKeyDictionary()
+    keys[w] = 1
+    return r() is w, weakref.getweakrefcount(w), len(values), len(keys), list(values)
+
+
+def warned() -> object:
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        warnings.warn("x", UserWarning)
+        warnings.warn("y", DeprecationWarning, stacklevel=1)
+    return [(str(w.message), w.category.__name__) for w in caught]
+
+
+def contexts() -> object:
+    with contextlib.suppress(KeyError):
+        {}["x"]
+    with contextlib.ExitStack() as stack:
+        stack.callback(lambda: None)
+    v: contextvars.ContextVar[int] = contextvars.ContextVar("v", default=1)
+    ctx = contextvars.copy_context()
+    return ctx.run(v.get), v.get()
+
+
+def heaps() -> object:
+    h = [3, 1, 2]
+    heapq.heapify(h)
+    heapq.heappush(h, 0)
+    return heapq.heappop(h), heapq.nsmallest(2, [5, 1, 3]), list(heapq.merge([1, 3], [2]))
+
+
+def bisects() -> object:
+    a = [1, 2, 3]
+    bisect.insort(a, 2)
+    return bisect.bisect_left(a, 2), bisect.bisect_right(a, 2, key=None), a
+
+
+def randoms() -> object:
+    r = random.Random(1)
+    items = [1, 2, 3]
+    r.shuffle(items)
+    return r.random(), r.randint(1, 6), r.choice("abc"), r.sample(range(10), 2), items
+
+
+def fresh_text() -> object:
+    import textwrap
+    return textwrap.fill("a b c d", 3)
+
+
+def fresh_cmath() -> object:
+    import cmath
+    return cmath.sqrt(-1)
+
+
+def fresh_zlib() -> object:
+    import zlib
+    return zlib.decompress(zlib.compress(b"x" * 10)), zlib.crc32(b"x")
+
+
+def fresh_unicodedata() -> object:
+    import unicodedata
+    return unicodedata.name("a"), unicodedata.normalize("NFD", "\xe9"), unicodedata.category("1")
+
+
+def threads() -> object:
+    import _thread
+    lock = _thread.allocate_lock()
+    with lock:
+        held = lock.locked()
+    return held, lock.locked()
+
+
+ENTRIES: dict[str, Callable[[], object]] = {
+    "sorted": lambda: sorted([3, 1, 2], key=lambda x: -x),
+    "minmax": lambda: (min([3, 1]), max(1, -5, key=abs), min([], default=0)),
+    "sum": lambda: (sum([1, 2.5]), sum([[1], [2]], [])),
+    "anyall": lambda: (any([0, 1]), all([])),
+    "zip": lambda: list(zip(enumerate("ab"), "xy", strict=True)),
+    "mapfilter": lambda: (list(map(str, [1, 2])), list(filter(None, [0, 1]))),
+    "ranges": lambda: (list(reversed(range(3))), range(1, 10, 3)[1:], len(range(5)), 3 in range(5)),
+    "print": lambda: (lambda buf: (print("a", 1, sep="-", end="!", file=buf), buf.getvalue())[1])(io.StringIO()),
+    "repr": lambda: repr([1, "a", (2,), {3: None}, {4}, frozenset(), b"x", 1.5, 2j, None, ..., NotImplemented]),
+    "format": lambda: ("{:>5}|{!r}|{x}".format(3, "a", x=[1]), format(3.14159, ".2f"), format(255, "#x"), f"{1000000:,}"),
+    "percent": lambda: "%s %d %r %5.1f %x" % ("a", 3, "b", 2.25, 255),
+    "numbers": lambda: (round(2.675, 2), divmod(7, -2), pow(3, 4, 5), abs(-3), int("12", 8), float("1e3"),
+                        complex("1+2j"), int.from_bytes(b"\x01\x02", "big"), (255).to_bytes(2, "little"), 2 ** 100 // 3),
+    "strings": lambda: ("a,b".split(","), " x ".strip(), "-".join(["a", "b"]), "x".center(5, "*"), "abc".replace("b", "B"),
+                        "a b".title(), "1".zfill(3), "a\tb".expandtabs(4), "abc".startswith(("x", "a")), "abc".partition("b"),
+                        "x".translate({120: "y"}), str.maketrans("a", "b"), "\xdf".casefold(), str(b"x")),
+    "encodings": lambda: ("ab".encode(), b"ab".decode(), "\xe9".encode("latin-1"), b"\xff".decode("utf-8", "replace"),
+                          "x".encode("utf-16"), codecs.lookup("UTF8").name),
+    "bytes": lambda: (bytes(3), bytearray(b"ab") + b"c", b"a,b".split(b","), b"ab".hex(), bytes.fromhex("6162"), b"%d" % 3),
+    "containers": lambda: (list(range(3)), dict(a=1, **{"b": 2}), tuple([1]), frozenset([1]), set("a")),
+    "lists": lists,
+    "dicts": dicts,
+    "sets": sets,
+    "isinstance": lambda: (isinstance(1, (int, str)), issubclass(bool, int), isinstance([], Sequence), issubclass(dict, typing.Mapping)),
+    "attributes": attributes,
+    "classes": classes,
+    "dataclass": lambda: (repr(Point(1, 2)), Point(1) < Point(2), dataclasses.asdict(Point(3, 4)), dataclasses.replace(Point(1), y=5)),
+    "enum": lambda: (repr(Colour.RED), Colour(2).name, [c.name for c in Colour], Colour["RED"].value),
+    "exceptions": exceptions,
+    "formatted": formatted,
+    "generators": generators,
+    "iter": lambda: (lambda it: (next(it), next(it, "end")))(iter([1])),
+    "hash": lambda: (hash((1, "a")) == hash((1, "a")), hash(1.0), hash(-1)),
+    "match": lambda: (matching([1, 2]), matching({"k": 3}), matching(Point(4)), matching("s"), matching(5)),
+    "memoryview": lambda: (memoryview(b"abc")[1:].tobytes(), memoryview(b"ab").tolist(), bytes(memoryview(bytearray(b"z")))),
+    "slice": lambda: ([0, 1, 2, 3][slice(1, None, 2)], slice(1, 5).indices(3)),
+    "stringio": lambda: (lambda s: (s.write("c"), s.getvalue(), io.StringIO("a\nb").readlines()))(io.StringIO()),
+    "bytesio": lambda: (io.BytesIO(b"abc\ndef").readlines(), io.BytesIO(b"ab").read1()),
+    "textwrapper": text_wrapper,
+    "textread": text_read,
+    "buffered": buffered,
+    "devnull": devnull,
+    "json_dumps": lambda: json.dumps({"a": [1, 2.5, None, True, "\xe9"], "b": {}}, sort_keys=True, indent=1),
+    "json_loads": lambda: json.loads('{"a": [1, 2.5, "x\\u00e9"], "b": null, "c": 1e400}'),
+    "json_error": lambda: (lambda: json.loads("{bad"))(),
+    "re": lambda: (re.sub(r"a+", "b", "caaat"), re.findall(r"\d+", "a1b22"), re.match(r"(?P<x>\w)(\w)", "ab").groupdict(),
+                   re.split(r",\s*", "a, b,c"), re.compile(r"x", re.I).pattern, re.fullmatch("[a-c]+", "abc").span(),
+                   re.escape("a.b"), [m.group() for m in re.finditer("b", "abab")], re.sub("(a)", r"<\1>", "ab")),
+    "csv_read": lambda: list(csv.reader(["a,b", '"c,d",e'])),
+    "csv_dict": lambda: list(csv.DictReader(["k,v", "1,2"])),
+    "csv_write": csv_write,
+    "struct": lambda: (struct.pack("<ih", 1, 2), struct.unpack(">I", b"\0\0\0\1"), struct.calcsize("q"),
+                       struct.Struct("2s").unpack(b"ab"), list(struct.iter_unpack("b", b"\1\2"))),
+    "collections": collections_rows,
+    "copy": lambda: (copy.deepcopy([[1], {"a": (2,)}]), copy.copy({"a": [1]}), copy.deepcopy(Point(1, 2))),
+    "functools": lambda: (functools.reduce(operator.add, [1, 2, 3]), functools.partial(int, base=2)("11"),
+                          functools.lru_cache()(abs)(-1), sorted([3, 1], key=functools.cmp_to_key(lambda a, b: a - b)),
+                          repr(functools.partial(max, 1))),
+    "itertools": lambda: (list(itertools.chain([1], (2,))), list(itertools.islice(itertools.count(), 3)),
+                          list(itertools.product("ab", repeat=2)), list(itertools.accumulate([1, 2, 3])),
+                          [(k, len(list(g))) for k, g in itertools.groupby("aab")], list(itertools.permutations([1, 2])),
+                          list(itertools.zip_longest("a", "bc")), list(itertools.batched("abc", 2)),
+                          list(itertools.pairwise("abc")), [list(t) for t in itertools.tee([1, 2])],
+                          list(itertools.combinations("abc", 2)), list(itertools.starmap(pow, [(2, 3)]))),
+    "operator": lambda: (operator.itemgetter(1)([1, 2]), operator.attrgetter("real")(3), operator.methodcaller("upper")("a"),
+                         operator.add(1, 2), operator.index(3), operator.length_hint([1]), operator.contains([1], 1)),
+    "heapq": heaps,
+    "bisect": bisects,
+    "math": lambda: (math.sqrt(2), math.floor(2.5), math.gcd(12, 18), math.isclose(1, 1.0), math.fsum([0.1] * 10),
+                     math.prod([1, 2, 3]), math.comb(5, 2), math.log(8, 2), math.factorial(5), math.isqrt(10), math.ceil(1.2),
+                     math.trunc(-1.5), math.dist((0, 0), (3, 4)), math.hypot(3, 4)),
+    "random": randoms,
+    "time": lambda: (type(time.time()).__name__, time.strftime("%Y", time.gmtime(0)), time.gmtime(0).tm_year,
+                     type(time.monotonic()).__name__),
+    "fractions": lambda: (str(fractions.Fraction(1, 3) + fractions.Fraction(1, 6)), fractions.Fraction("0.25")),
+    "statistics": lambda: (statistics.mean([1, 2, 3]), statistics.median([1, 3, 2]), statistics.NormalDist().inv_cdf(0.5)),
+    "hashlib": lambda: (hashlib.sha256(b"abc").hexdigest()[:8], hashlib.md5(b"").hexdigest()[:8], hashlib.sha1(b"").hexdigest()[:8],
+                        hashlib.blake2b(b"x").hexdigest()[:8], hashlib.sha3_256(b"").hexdigest()[:8]),
+    "hmac": lambda: (hmac.new(b"k", b"m", "sha256").hexdigest()[:8], hmac.digest(b"k", b"m", "sha256")[:4], hmac.compare_digest(b"a", b"a")),
+    "base64": lambda: (base64.b64encode(b"ab"), base64.b64decode(b"YWI="), base64.b32encode(b"ab"),
+                       base64.urlsafe_b64encode(b"\xff")),
+    "binascii": lambda: (binascii.hexlify(b"ab"), binascii.crc32(b"x"), binascii.a2b_base64(b"YWI="), binascii.b2a_hex(b"\x01", "-")),
+    "string": lambda: (string.Template("$a").substitute(a=1), string.Formatter().format("{0}-{x}", 1, x=2), string.capwords("a b"),
+                       list(string.Formatter().parse("a{b}"))),
+    "templates": lambda: (lambda t: (t.strings, [i.value for i in t.interpolations]))(t"x{1 + 1}y"),
+    "weakref": weakrefs,
+    "warnings": warned,
+    "contexts": contexts,
+    "typing": lambda: (repr(list[int]), repr(typing.Optional[int]), repr(typing.TypeVar("T")), repr(int | None)),
+    "ast": lambda: (lambda node: (ast.dump(node), ast.unparse(node), [type(n).__name__ for n in ast.walk(node)]))(
+        ast.BinOp(ast.Constant(1), ast.Add(), ast.Name("b"))),
+    "tokenize": lambda: [t.string for t in tokenize.generate_tokens(io.StringIO("x = 1\n").readline)],
+    "os": lambda: (os.path.join("a", "b"), os.path.splitext("a.b"), os.fspath("x"), os.environ.get("BELLA_NOPE", "d"),
+                   os.strerror(2), stat.S_ISCHR(os.stat(os.devnull).st_mode), os.path.basename("/a/b"), errno.errorcode[2]),
+    "sys": lambda: (sys.intern("ab"), sys.exc_info(), sys.getrecursionlimit(), type(sys.getsizeof(1)).__name__),
+    "gc": lambda: (gc.isenabled(), type(gc.collect()).__name__, gc.get_threshold()[0] > 0),
+    "signal": lambda: (signal.getsignal(signal.SIGINT) is signal.default_int_handler, signal.Signals(2).name),
+    "fresh_text": fresh_text,
+    "fresh_cmath": fresh_cmath,
+    "fresh_zlib": fresh_zlib,
+    "fresh_unicodedata": fresh_unicodedata,
+    "threads": threads,
+}
+
+
+def run_all() -> list[str]:
+    results: list[str] = []
+    for key, entry in ENTRIES.items():
+        try:
+            results.append(_repr(entry()))
+        except _Base as e:
+            results.append("raised " + _type(e).__name__)
+    return results
+
+
+before = run_all()
+name = sys.argv[1]
+saved = _getattr(builtins, name)
+_setattr(builtins, name, tampered)
+try:
+    during = run_all()
+finally:
+    _setattr(builtins, name, saved)
+changed = [key + ": " + got for key, was, got in zip(ENTRIES, before, during) if was != got]
+_print(name, "changed:", len(changed))
+for line in changed:
+    _print(" ", line)
