@@ -566,15 +566,19 @@ def test_lazy_cycles_and_hooks() -> None:
         """, needs_lazy="lazy import noisy\n")
 
 
-def test_lazy_import_called_outside_module_level_is_refused() -> None:
-    """CPython raises SyntaxError, a class the runtime does not have yet: refused by name."""
+def test_lazy_import_called_outside_module_level_raises_syntaxerror() -> None:
+    """CPython raises SyntaxError, as the runtime does since review F48 (RL-277; it stopped by name while the runtime had no
+    such class): uncaught, the report's last line and the status are CPython's."""
     if shutil.which("g++") is None:
         return
     with tempfile.TemporaryDirectory() as tmp:
         main = Path(tmp, "main.py")
         main.write_text("def f():\n    return __lazy_import__('x')\nprint('start')\nf()\nprint('not reached')\n", encoding="utf-8")
         got = subprocess.run([str(build(main, str(main)))], capture_output=True, text=True, check=False, cwd=tmp)
-    assert (got.returncode, got.stdout) == (70, "start\n") and "bella: not implemented" in got.stderr, got
+        want = subprocess.run([sys.executable, str(main)], capture_output=True, text=True, check=False, cwd=tmp)
+    last = "SyntaxError: 'lazy import' is only allowed at module level"
+    assert (want.returncode, want.stdout, want.stderr.splitlines()[-1]) == (1, "start\n", last), want
+    assert (got.returncode, got.stdout, got.stderr.splitlines()[-1]) == (1, "start\n", last), got
 
 
 def test_a_module_namespace_with_a_placeholder() -> None:

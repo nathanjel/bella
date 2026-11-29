@@ -361,7 +361,7 @@ suppressing path (`optional_getattr`). A placeholder resolving itself raises `Im
 resolution error keeps its chain and names the declaration: an `ImportError` as its cause with
 a traceback entry, or, when it has a chain already, a note. No filter and no `lazy_imports` mode
 exist (D-18, E-04): `sys.get_lazy_imports()` is `"normal"` and `sys.get_lazy_imports_filter()` `None`,
-CPython's answers, and `sys.lazy_modules` stops by name, since it would hold the start's lazy imports (D-30); calling `__lazy_import__` outside module level is refused until `SyntaxError` exists.
+CPython's answers, and `sys.lazy_modules` stops by name, since it would hold the start's lazy imports (D-30); calling `__lazy_import__` outside module level raises CPython's `SyntaxError` (a stop until the class existed; review F48, RL-277).
 
 What follows from that, each as CPython: a module's namespace starts with `module_init_dict`'s five
 names, then `__path__`, `__file__`, `__builtins__` (the dict; `__main__`'s is the module); a module

@@ -822,8 +822,20 @@ author has seen the measurement. In this order:
   so), and `import sys` twice (RL-1082, RL-1085): a look-up that reports absence without raising, written in the model first;
   the names table searched at every first store of an attribute (RL-1084); start-up's interning, an `N()` that still hashes
   at each call (a per-site cache), and Str::index's u32string (RL-1087).
-* **The queue's order and the stack** (RL-1097, RL-1098, RL-1004, RL-1005): one ordered list with the gate's items
-  first; the measuring half of the stack analysis before Question 30's step.
+* **The queue, in order** (RL-1097, RL-1098; written 2026-11-29, the author's to reorder). What closes phase 1 first,
+  then the answered steps that change the call, together, then the rest:
+  1. *1c's gate* (Question 32; its entry under Gate 0): the `asyncio` and `socket` shims, the names of `sys` no exclusion
+     or \[P2+\] covers, the cases for t-strings, `secrets`, `uuid`, `unittest`'s runner and loader and `logging`'s handlers,
+     the manifest's sweep as a test, a full run before the claim.
+  2. *The view of octets* (Questions 40 and 62, \[P1\]: "it needs to be solid early on").
+  3. *Section 4's compile-time refusals and the eval legs* (RL-1102), which section 4 promises.
+  4. *The stack's cost items* (Question 70, under Later): frame slots reused by liveness, `_json`'s walk in C++, a thin
+     `invoke` measured; before 5, since both rewrite what a call keeps on the stack (RL-1098).
+  5. *A call hands its temporaries over* (Question 30), then *a starred tuple as itself* (Question 29): the call protocol,
+     one cross-check for both; Question 38's depth counter was answered without a step (D-17).
+  6. *The folding* (Question 37, with RL-972's NaN and RL-973) and *the runtime's own sizes* (Questions 35 and 67).
+  7. *The other defects* and the *sweeps owed* (above), RL-1061's namespaces in CPython's order, and the *cost* rows.
+  8. *Segmented stacks*, before the threads milestone (Question 70).
 * **The records** (the rows whose status is "Open (the records)"): corrected with the step that touches each.
 * **Sweeps owed** (RL-1076): the classes of A43's to A45's findings have no generated sweep kept but RL-924's
   (`keywordsweep`) and RL-947's (`strkeysweep`), both the F48 reviewer's. Owed: RL-931 and RL-943 (a str subclass's
@@ -894,7 +906,7 @@ The review log has each with its reproduction (`docs/reviews/review-log.md`, RL-
 * **Open from review A34:** the argument counts of every method of every type were swept on 2026-11-22
   (`pipeline/tests/test_argument_counts.py`); what it leaves is `__sizeof__` (163 of its 182 stops: no type answers it yet).
   (RL-776, `Struct.__init__` with no format, was done on 2026-11-22 with the Struct step, C-7-92.)
-* **Open from review A32, with the buffer step (RL-702):** a prelude copies a bytearray's bytes when it converts the argument;
+* ~~**Open from review A32, with the buffer step (RL-702):**~~ Done 2026-11-23 with RL-583 (below; the log's rows; review F48, RL-1101). It read: a prelude copies a bytearray's bytes when it converts the argument;
   the C holds a view from the argument's parsing on and reads it at its use, so a later argument's `__index__` that overwrites
   a byte changes what CPython compresses, hashes, unpacks or writes (`zlib`, `binascii`, `struct.unpack_from`, `blake2b`'s
   key, `os.pwrite`: 18 rows). Exact: an export held from the conversion on (a resize is then refused, as the view makes it)

@@ -1348,10 +1348,15 @@ Obj str_constant_cps(std::initializer_list<char32_t> cps) {
     return Obj::of(new Str(std::u32string_view(cps.begin(), cps.size()), true));
 }
 
+// PyErr_SetString calls the type with the message, so its tp_init sets what one argument sets: ImportError's and
+// SyntaxError's msg (ImportError_init, SyntaxError_init), SystemExit's code and StopIteration's value (review F48, RL-277:
+// a SyntaxError's msg was None)
 void raise_new(const char* type, const std::string& message) {
     Ref msg = str_new(message);
-    Ref exc = new_exception(exception_class(type), tuple_new({msg.get()}));
-    if (is_subclass(exception_class(type), exception_class("ImportError"))) set_exception_field(exc.get(), "msg", msg.get());
+    ClassObject* cls = exception_class(type);
+    Ref exc = new_exception(cls, tuple_new({msg.get()}));
+    for (auto [base, field] : {std::pair{"ImportError", "msg"}, {"SyntaxError", "msg"}, {"SystemExit", "code"}, {"StopIteration", "value"}})
+        if (is_subclass(cls, exception_class(base))) set_exception_field(exc.get(), field, msg.get());
     raise(exc.get());
 }
 

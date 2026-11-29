@@ -2189,7 +2189,7 @@ Ref lazy_import_module_level(Obj name, Obj builtins, Obj globals, Obj fromlist, 
     Ref abs_name = absolute_name(name, globals, level);
     detail::FrameRecord* frame = detail::current_frame();
     if (frame == nullptr || std::string_view(frame->code->name) != "<module>")   // f_globals != f_locals: the frame's, not the argument's
-        throw NotImplemented("the SyntaxError \"'lazy import' is only allowed at module level\" (SyntaxError: step 3b)");
+        raise_new("SyntaxError", "'lazy import' is only allowed at module level");   // RL-277: a stop until SyntaxError existed
     Ref list = fromlist.is_unset() ? none_ref() : as_str(fromlist) != nullptr ? tuple_new({fromlist}) : Ref::share(fromlist);
     if (is_kind(list.get(), Kind::Tuple))        // the entire fromlist, before registering any pending imports
         for (Obj item : static_cast<Tuple*>(list.get().object())->items)
