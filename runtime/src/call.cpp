@@ -1871,6 +1871,14 @@ constexpr std::string_view IMPORT_CUSTOMISATION = "import-system customisation: 
 // sys.lazy_modules holds the lazy imports not resolved yet, CPython's start's among them (Question 64, RL-1093)
 constexpr std::string_view START_LAZY = "the lazy imports not resolved yet, among them those of the modules the start imports, which "
                                         "are not CPython's: D-30";
+// the names the spec's exclusions name (section 11), which said "not yet" (review F48, RL-1080): E-01's __build_class__ called
+// directly, E-02's bytecode side of a code object, its frame objects and their attributes (a traceback's tb_frame, the
+// running threads' frames), E-03's tracing and profiling hooks, E-05's reference count
+constexpr std::string_view BUILD_CLASS = "builtins.__build_class__ called directly: a class statement is compiled, E-01";
+constexpr std::string_view BYTECODE = "a code object's bytecode side: a compiled program has no bytecode, E-02";
+constexpr std::string_view FRAMES = "frame introspection: a compiled program has no frame objects of CPython's, E-02";
+constexpr std::string_view TRACING = "tracing and profiling hooks: interpreter instrumentation, E-03";
+constexpr std::string_view REFCOUNT = "CPython's internals: no CPython object graph exists, E-05";
 constexpr AbsentByEntry ABSENT_BY_ENTRY[] = {
     {"_frozen_importlib:_BlockingOnManager", MODULE_LOCKS}, {"_frozen_importlib:_DeadlockError", MODULE_LOCKS},
     {"_frozen_importlib:_DummyModuleLock", MODULE_LOCKS},   {"_frozen_importlib:_ImportLockContext", MODULE_LOCKS},
@@ -1879,9 +1887,24 @@ constexpr AbsentByEntry ABSENT_BY_ENTRY[] = {
     {"_frozen_importlib:_blocking_on", MODULE_LOCKS},       {"_frozen_importlib:_get_module_lock", MODULE_LOCKS},
     {"_frozen_importlib:_has_deadlocked", MODULE_LOCKS},    {"_frozen_importlib:_module_locks", MODULE_LOCKS},
     {"_frozen_importlib:_thread", MODULE_LOCKS},            {"_frozen_importlib:_weakref", MODULE_LOCKS},
-    {"sys:lazy_modules", START_LAZY},
+    {"builtins:__build_class__", BUILD_CLASS},
+    {"code:__new__", BYTECODE},           {"code:__replace__", BYTECODE},      {"code:_co_code_adaptive", BYTECODE},
+    {"code:_varname_from_oparg", BYTECODE}, {"code:co_branches", BYTECODE},    {"code:co_code", BYTECODE},
+    {"code:co_consts", BYTECODE},         {"code:co_exceptiontable", BYTECODE}, {"code:co_lines", BYTECODE},
+    {"code:co_linetable", BYTECODE},      {"code:co_names", BYTECODE},         {"code:co_positions", BYTECODE},
+    {"code:co_stacksize", BYTECODE},      {"code:replace", BYTECODE},
+    {"frame:clear", FRAMES},              {"frame:f_back", FRAMES},            {"frame:f_builtins", FRAMES},
+    {"frame:f_code", FRAMES},             {"frame:f_generator", FRAMES},       {"frame:f_globals", FRAMES},
+    {"frame:f_lasti", FRAMES},            {"frame:f_lineno", FRAMES},          {"frame:f_locals", FRAMES},
+    {"frame:f_trace", FRAMES},            {"frame:f_trace_lines", FRAMES},     {"frame:f_trace_opcodes", FRAMES},
+    {"sys:_current_frames", FRAMES},      {"sys:_setprofileallthreads", TRACING}, {"sys:_settraceallthreads", TRACING},
+    {"sys:call_tracing", TRACING},        {"sys:getprofile", TRACING},         {"sys:getrefcount", REFCOUNT},
+    {"sys:gettrace", TRACING},
+    {"sys:lazy_modules", START_LAZY},     {"sys:monitoring", TRACING},
     {"sys:path_hooks", IMPORT_CUSTOMISATION},               {"sys:set_lazy_imports", IMPORT_CUSTOMISATION},
     {"sys:set_lazy_imports_filter", IMPORT_CUSTOMISATION},
+    {"sys:setprofile", TRACING},          {"sys:settrace", TRACING},
+    {"traceback:tb_frame", FRAMES},       {"traceback:tb_lasti", BYTECODE},
 };
 static_assert(std::ranges::is_sorted(ABSENT_BY_ENTRY, {}, &AbsentByEntry::key));
 // the stop for a name of CPython's the runtime lacks: `scope.name (why)`
