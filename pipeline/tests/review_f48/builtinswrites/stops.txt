@@ -1,4 +1,4 @@
 # names the runtime does not have (conformance/names-baseline.txt): reading one stops, with the words of the exclusion that names it
 __build_class__ => builtins.__build_class__ (builtins.__build_class__ called directly: a class statement is compiled, E-01)
-aiter => builtins.aiter (CPython has it; the runtime does not yet)
-anext => builtins.anext (CPython has it; the runtime does not yet)
+aiter => builtins.aiter (async iteration: the async milestone, [P2+])
+anext => builtins.anext (async iteration: the async milestone, [P2+])
