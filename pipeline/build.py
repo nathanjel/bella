@@ -213,6 +213,21 @@ def to_cpp(source: str, filename: str, namespace: str, prelude: bool = False, mo
         sys.setrecursionlimit(limit)
 
 
+_LINE_AT_END = re.compile(r"\(line (\d+|\?)\)$")
+
+
+def refused_in(shown: str, lowering: typing.Callable[..., str], *args: Any, **kwargs: Any) -> str:
+    """A text's lowering, its refusal naming the file as a SyntaxError's names it: by its base name, before the line (section
+    4: an exclusion is reported at the file and line that uses it; in a module the program imports the line is that file's,
+    review F48, RL-1023). The exception goes on as it was raised, its message so worded."""
+    try:
+        return lowering(*args, **kwargs)
+    except (Unsupported, L.DialectError, wf2.WellFormednessError) as exc:
+        base, text = os.path.basename(shown), str(exc)
+        exc.args = (_LINE_AT_END.sub(lambda m: f"({base}, line {m.group(1)})", text) if _LINE_AT_END.search(text) else f"{text} ({base})",)
+        raise
+
+
 def lowered_unit(source: str, filename: str, namespace: str, mode: str = "exec", future: frozenset[str] = frozenset(),
                  looks: bool = True, unseen: bool = False) -> str:
     """to_cpp, kept under build/compiled/lowered by what decides its text: a closure's modules are
@@ -852,7 +867,7 @@ def _build(program: Path, filename: str, cxx: str, std: str, keep: Path | None, 
     warns = syntax_warnings and bool(found)
     modules = find_program_modules(program, ("warnings",) if warns else ())
     main_source = read_source(program)
-    main_cpp = to_cpp(main_source, filename, "bella::m_main")
+    main_cpp = refused_in(filename, to_cpp, main_source, filename, "bella::m_main")
     if keep is not None:
         keep.parent.mkdir(parents=True, exist_ok=True)
         keep.write_text(main_cpp, encoding="utf-8")
@@ -871,8 +886,9 @@ def _build(program: Path, filename: str, cxx: str, std: str, keep: Path | None, 
             shown = f"<frozen {m.name}>" if m.frozen else str(m.origin or m.path)
             library = m.frozen or m.origin is not None or m.path.is_relative_to(STDLIB)
             source = read_source(m.path)
-            units.append((lowered_unit(source, shown, namespace_of(m.name), looks=m.name not in STAND_FOR_C, unseen=m.name in STAND_FOR_C), m.name,
-                          LIBRARY_FLAGS if library else PROGRAM_FLAGS))
+            cpp = refused_in(shown, lowered_unit, source, shown, namespace_of(m.name), looks=m.name not in STAND_FOR_C,
+                             unseen=m.name in STAND_FOR_C)
+            units.append((cpp, m.name, LIBRARY_FLAGS if library else PROGRAM_FLAGS))
             entry_points(source, shown, namespace_of(m.name), m.name, LIBRARY_FLAGS if library else PROGRAM_FLAGS)
     said: list[str] = []
     rows, refused, unstaged, compiles = staged_tables(program, modules, said)

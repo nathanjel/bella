@@ -59,7 +59,7 @@ def test_a_program_outside_the_dialect_is_refused_by_the_command() -> None:
         tmp = str(Path(tmp).resolve())
         Path(tmp, "prog.py").write_text("def f() -> int:\n    try:\n        pass\n    finally:\n        return 1\nprint(f())\n", encoding="utf-8")
         warned = [f"{tmp}/prog.py:5: SyntaxWarning: 'return' in a 'finally' block", "  return 1"]
-        refusal = "bella: refused: D-10: 'return' leaving a finally block is a compile-time error (line 5)"
+        refusal = "bella: refused: D-10: 'return' leaving a finally block is a compile-time error (prog.py, line 5)"
         reference = _command([sys.executable, "prog.py"], tmp)
         assert (reference.returncode, reference.stdout, reference.stderr.decode().splitlines()) == (0, b"1\n", warned), reference
         built = _command([*BUILDER, "prog.py"], tmp)
