@@ -1841,6 +1841,10 @@ void set_type_bases(Obj self, Obj v) {
         if (!h->mro_tuple.is_unset()) decref(std::exchange(h->mro_tuple, Obj{}));
     for (ClassObject* b : c->bases) std::erase(b->subclasses, c);
     for (ClassObject* b : c->bases) b->subclasses.push_back(c);
+    // remove_all_subclasses lets go of the class's basic weak reference, which only the bases' lists of subclasses hold (object's
+    // too), and add_all_subclasses makes a new one: the hash it kept, the one _abc's look-ups use, goes with it unless the program
+    // holds that reference (ClassObject::reference_hash, RL-938; review F48, RL-1074)
+    if (weak_basic(c, WeakKind::BasicRef) == nullptr) c->reference_hash = -1;
     c->bump();
 }
 Ref type_dict(Obj self) { return class_proxy(self_class(self)); }   // type_dict: a proxy of tp_dict

@@ -1,0 +1,58 @@
+"""Review F48, RL-1074 (Question 72: exotic, a metaclass's hook): CPython keeps a class's hash in its basic weak reference,
+which its bases' lists of subclasses hold; assigning `__bases__` takes the class out of each old base's list and into
+each new one's, so the reference dies, unless the program holds it, and `_abc`'s next look-up asks the metaclass's
+`__hash__` again. Assigning other bases than the class has stops by name; these rows assign the ones it has."""
+import sys
+import weakref
+from abc import ABC, ABCMeta
+
+LOG: list[str] = []
+
+
+class H(ABCMeta):
+    def __hash__(cls) -> int:
+        LOG.append("hash " + cls.__name__)
+        return cls.h  # type: ignore[attr-defined,no-any-return]
+
+
+def show(label: str, *values: object) -> None:
+    print(label, *values, LOG)
+    LOG.clear()
+
+
+def sizes(c: type) -> tuple[int, int, int]:
+    import _abc  # type: ignore[import-not-found]
+    d = _abc._get_dump(c)
+    return (len(d[0]), len(d[1]), len(d[2]))
+
+
+class A(ABC):
+    pass
+
+
+class First(A):
+    pass
+
+
+class B1:
+    pass
+
+
+row = sys.argv[1]
+c = H("C", (B1,), {"h": 1})
+held = weakref.ref(c) if row == "held" else None
+show("fill:", issubclass(First, A), issubclass(c, A), sizes(A))
+c.h = 2  # type: ignore[attr-defined]
+show("changed, kept:", issubclass(c, A), sizes(A))
+c.__bases__ = (B1,)
+show("the same bases assigned:", issubclass(c, A), sizes(A))
+show("again:", issubclass(c, A), sizes(A))
+if row == "held":
+    show("the held reference:", held is not None and hash(held))
+if row == "real":
+    e = H("E", (A, B1), {"h": 5})
+    show("a real subclass, cached:", issubclass(e, A), issubclass(e, A), sizes(A))
+    A._abc_registry_clear()  # type: ignore[attr-defined]
+    e.h = 6  # type: ignore[attr-defined]
+    e.__bases__ = (A, B1)
+    show("hash changed, the same bases assigned:", issubclass(e, A), sizes(A))

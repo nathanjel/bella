@@ -572,7 +572,9 @@ means. Order matters: 1 constrains everything after it; 4 is where the next revi
          hash `_abc` keeps for the class, which an answer `_abc` caches follows: now a reference with no callback reads and
          fills the class's kept hash (`_class_reference_hash`), so what is left is the identity and the count. Found 2026-11-24 with `_abc`'s
          weak references (C-7-19 counts references as differences for it). Since RL-938 `_abc`'s hash is the class's field
-         (`ClassObject::reference_hash`); a program's weak reference to the class neither reads nor fills it.
+         (`ClassObject::reference_hash`), which a program's reference with no callback reads and fills (RL-1047), and which
+         goes when the class's bases are assigned and the program holds no such reference, as CPython's reference dies then
+         (RL-1074, 2026-11-29).
   * **Gap, marked (2026-11-02):** L2 v1 has a type slot on every place, always `object`; the
     design's level table says every L2 expression carries the oracle's type. Closes in phase 2,
     when a pass produces `Fact.TYPES` (none does today, so none can require it). Until then no

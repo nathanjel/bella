@@ -18,6 +18,9 @@ argument list a line), one row a process, compared on standard output, standard 
   replaced, an object; a class of the library's text and a control agree).
 * A program's weak reference to a class with no callback has the hash `_abc` keeps for the class (`classrefhash`: RL-1047):
   the metaclass's `__hash__` runs once for both, and an answer `_abc` caches follows that hash, as CPython's does.
+* A class assigned the bases it has loses the hash `_abc` kept for it, unless the program holds its basic weak reference
+  (`rebases`: RL-1074), as CPython's reference dies when the class leaves its bases' lists; the metaclass's `__hash__`
+  then runs again, and `_abc`'s caches grow as CPython's do.
 * A class with a long chain of bases is made in time in proportion to it (`basechain`: RL-1039; a chain of 300, a ladder of
   40 diamonds, 60 class statements, and what `__base__` is with slots and built-in bases).
 * What only a built-in module's state holds of the program's is finalised at the exit (`modulestate`: RL-987, the class of

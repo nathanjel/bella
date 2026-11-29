@@ -500,7 +500,7 @@ print("caches reset:", _abc._get_dump(Holder)[1:3] == (set(), set()), len(_abc._
 _abc._reset_registry(Holder)
 print("registry reset:", _abc._get_dump(Holder)[0] == set(), weakref.getweakrefcount(Registered) - before, callback.__self__() == set())
 
-# ---- a look-up makes a reference of its own: a metaclass's __hash__ and __eq__ run at each one
+# ---- a look-up asks with the class's basic reference: a metaclass's __hash__ once, its __eq__ at each one
 calls: list[str] = []
 
 

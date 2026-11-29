@@ -6,7 +6,7 @@
 // one its bases' lists of subclasses hold in CPython, so its hash is the class's computed once and kept; each entry of that
 // hash is then compared by its target's __eq__ (weakref_richcompare). For a class that is done here without making the
 // reference; for anything else (an instance's __class__ may say anything) the reference is made as CPython makes it.
-// COLLECTION_FLAGS are checked but have no reader until `match` is compiled (TODO.md).
+// COLLECTION_FLAGS are read by `match` (MATCH_SEQUENCE, MATCH_MAPPING: runtime/prelude/match.py, the type's __flags__).
 #include <unordered_map>
 #include <utility>
 
