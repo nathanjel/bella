@@ -89,6 +89,9 @@ argument list a line), one row a process, compared on standard output, standard 
   class's `__mro__` tuple or namespace view that a finaliser reads first keeps the class to the next collection
   (RL-1040), and `gc.garbage`'s objects (RL-1103) and order (RL-1049) under DEBUG_SAVEALL are the runtime's own, each
   registered under D-04; the same reads made before, and the program's own objects of the collection, agree.
+* A file left open in a cycle with a module warns naming the object whose finaliser runs first (`unclosedcycle`: A45's third
+  unnamed probe, rebuilt for RL-1056): CPython's the `FileIO`, the runtime's the outer one, both in the one collection,
+  registered under D-04; without a cycle both name the reader.
 * Writes to `sys.path` and the search an import makes after one (`syspath`, 13 rows; Question 56, C-8-23): the program's
   directory again, `''`, an entry that does not exist or that `sys.path_importer_cache` says has no finder, a namespace
   portion before a regular module, and a module no entry holds agree; a file the build did not compile, before or after
@@ -266,6 +269,10 @@ REGISTERED: dict[tuple[str, tuple[str, ...]], tuple[str, str]] = {
     ("gcmoment", ("saveall_order",)): ("D-04", "saveall_order ['module', 'dict']\nsaveall_order the program's own: ['module']\n"),
     ("gcmoment", ("saveall_class",)): ("D-04", "saveall_class ['K', 'cell', 'dict', 'function', 'function', 'mappingproxy', 'tuple', "
                                                "'type']\nsaveall_class the program's own: ['K', 'type']\n"),
+    # a cycle's finalisers run in the runtime's own order: the outer file object's warns first (RL-1056)
+    ("unclosedcycle", ("collect_cycle",)): ("D-04", "collecting\nResourceWarning unclosed file <_io.BufferedReader name='prog.py'>\ncollected\n"),
+    ("unclosedcycle", ("collect_text",)): ("D-04", "collecting\nResourceWarning unclosed file <_io.TextIOWrapper name='prog.py' mode='r' "
+                                                   "encoding='utf-8'>\ncollected\n"),
     ("a45dir", ("descriptor",)): ("D-08", "method_descriptor __dir__ module.__dir__\nunbound True\nwrong raised TypeError descriptor "
                                           "'__dir__' for 'module' objects doesn't apply to a 'int' object\nargs raised TypeError "
                                           "module.__dir__() takes no arguments (1 given)\nkw raised TypeError module.__dir__() takes no "

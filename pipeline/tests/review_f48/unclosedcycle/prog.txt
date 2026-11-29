@@ -1,0 +1,27 @@
+"""Review F48, RL-1056 (A45's third unnamed probe, rebuilt by the reviewer): a file left open in a cycle with a module. Its
+ResourceWarning names the object whose finaliser runs first in the collection: CPython's runs the `FileIO`'s, the
+runtime's the `BufferedReader`'s, both in the one collection, which is the order of a cycle's finalisers (D-04). Without a
+cycle the file goes with its last reference, and both name the reader."""
+import gc
+import sys
+import types
+import warnings
+
+
+def shown(message: Warning | str, category: type[Warning], filename: str, lineno: int, file: object = None,
+          line: str | None = None) -> None:
+    print(category.__name__, str(message))
+
+
+warnings.showwarning = shown
+warnings.simplefilter("always")
+row = sys.argv[1]
+gc.collect()
+m = types.ModuleType("holder")
+if row != "no_cycle":
+    m.me = m  # type: ignore[attr-defined]
+m.f = open("prog.py", "r" if row == "collect_text" else "rb")  # type: ignore[attr-defined]  # noqa: SIM115
+del m
+print("collecting")
+gc.collect()
+print("collected")
