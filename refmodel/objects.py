@@ -1771,6 +1771,20 @@ class Runtime:
                     site.install(entry)
         return self._execute(plan, obj, name)
 
+    def optional_getattr(self, obj: RefObject, name: str) -> Any:
+        """PyObject_GetOptionalAttr (getattr with a default, hasattr): UNSET for a name nothing provides. Where the
+        lookup is the generic one, no AttributeError is made (_PyObject_GenericGetAttrWithDict with suppress): no hook,
+        and no descriptor to ask, or a member's empty cell; one a descriptor or the hook raises means absent as well.
+        The values, the calls of user code and the deaths are getattr's; no site is read or filled (review F48,
+        RL-1082)."""
+        plan, _ = self._plan_generic(obj, name)
+        if plan.kind == _RAISE or (plan.kind in (SLOT, STATE) and plan.value is UNSET and plan.hook is None):
+            return UNSET
+        try:
+            return self._execute(plan, obj, name)
+        except AttributeError:
+            return UNSET
+
     # ---- a built-in type's own fields (RL-507): no lookup, no hook, no descriptor ----
     def has_state(self, obj: RefObject, name: str) -> bool:
         return name in obj.cls.hidden_fields

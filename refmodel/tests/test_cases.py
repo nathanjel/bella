@@ -2395,3 +2395,78 @@ if __name__ == "__main__":
         if name.startswith("test_"):
             fn()
             print("ok", name)
+
+
+def test_a_subclass_garbage_in_a_collection_keeps_no_valid_entry_rl_20() -> None:
+    """RL-20's rule in a collection (2026-11-29, found by the lockstep test's teardown with cycles): a collection that finds
+    a class and its subclass garbage clears the weak references its bases' lists of subclasses hold before it clears the
+    base, so the base's new version no longer reaches the subclass, and the subclass's entry for a descriptor of the base
+    stayed valid while the base's clear let the descriptor die. CPython's PyType_Modified skips a dead weak reference as
+    well, and no lookup reads a garbage class's entries after that point; a class that leaves its bases' lists in a
+    collection is modified there, so none is valid for it. The same deaths under CPython."""
+    from refmodel import collector
+    from refmodel import objects as O
+
+    def real() -> list[str]:
+        log: list[str] = []
+
+        class Desc:
+            def __get__(self, obj: object, cls: type) -> int:
+                return 5
+
+            def __del__(self) -> None:
+                log.append("descriptor dies")
+
+        class A:
+            z = Desc()
+
+        class B(A):
+            pass
+
+        b1, b2 = B(), B()
+        b1.x, b2.s = b2, b1                      # type: ignore[attr-defined]
+        log.append(f"read {b1.z}")
+        del A, B, Desc, b1, b2
+        gc.collect()
+        return log
+
+    def model() -> list[str]:
+        log: list[str] = []
+        saved = O.HEAP
+        heap = O.HEAP = O.Heap()
+        try:
+            Desc = RefClass("Desc", attrs={"__get__": lambda d, o, c: 5, "__del__": lambda self: log.append("descriptor dies")},
+                            heap=heap)
+            A = RefClass("A", heap=heap)
+            B = RefClass("B", (A,), heap=heap)
+            d = RefObject(Desc)
+            incref(d)
+            A.set_attr("z", d)
+            decref(d)
+            rt = Runtime()
+            site = Site(heap)
+            b1, b2 = RefObject(B), RefObject(B)
+            incref(b1)
+            incref(b2)
+            rt.setattr(b1, "x", b2)
+            rt.setattr(b2, "s", b1)
+            log.append(f"read {rt.getattr(b1, 'z', site)}")
+            assert site.entries and site.entries[0].found is d   # B's entry names A's descriptor
+            A.dispose()                              # the base a candidate first: the collection clears it before B
+            B.dispose()
+            Desc.dispose()
+            decref(b1)
+            decref(b2)
+            collector.collect(heap)                  # RL-20 raised here: B's entry was valid as the descriptor died
+            assert not (A.alive or B.alive or d.alive)
+            return log
+        finally:
+            O.HEAP = saved
+
+    gc.disable()
+    try:
+        want = real()
+    finally:
+        gc.enable()
+    assert want == ["read 5", "descriptor dies"], want
+    assert model() == want

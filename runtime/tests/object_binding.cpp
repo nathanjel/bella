@@ -340,6 +340,12 @@ struct World {
                 in >> i >> name >> computed;
                 return get(i, name, computed != 0);
             }
+            if (op == "optget") {                // getattr with a default (RL-1082)
+                std::size_t i; std::string name;
+                in >> i >> name;
+                Ref r = optional_getattr(objects[i], intern(name));
+                return r.get().is_unset() ? std::string("('value', '<absent>')") : "('value', " + lit(r.get()) + ")";
+            }
             if (op == "set") {
                 std::size_t i; std::string name, v;
                 in >> i >> name >> v;

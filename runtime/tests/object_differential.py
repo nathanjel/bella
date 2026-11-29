@@ -94,18 +94,28 @@ def answer(raw: bytes) -> Any:
     return ast.literal_eval(text)
 
 
+# Worlds that once failed, run first with cycles whatever the seed. RL-20 in a collection (2026-11-29): the world's end
+# collects a cycle of B's objects with A and B, A cleared first; B had left A's list of subclasses, so A's new version did
+# not reach it, and B's entry for A's descriptor was valid as the descriptor died (refmodel test_cases, rl_20)
+REGRESSIONS: list[list[tuple[Any, ...]]] = [
+    [("install_descriptor", 0, "z", False), ("set", 1, "x", ("O", 3)), ("set", 3, "s", ("O", 1))],
+]
+
+
 def run(lib: ctypes.CDLL, iterations: int, seed: int, ops_per_world: int = 60, cycles: bool = False) -> tuple[int, int, int, int]:
     """Returns (worlds, operations, deaths compared, cache hits in the header). With `cycles`, the worlds make cycles and
     collect them (refmodel World(cycles=True)): a collection's deaths are compared as a multiset (D-04)."""
     rng = random.Random(seed)
     worlds = ops = deaths = hits = 0
-    while ops < iterations:
+    fixed = list(REGRESSIONS) if cycles else []
+    while ops < iterations or fixed:
         world = World(cycles=cycles)
         cpp = lib.bw_new(1)
         worlds += 1
+        script = fixed.pop(0) if fixed else None
         try:
-            for _ in range(ops_per_world):
-                op = world.random_op(rng)
+            for step in range(ops_per_world if script is None else len(script)):
+                op = world.random_op(rng) if script is None else script[step]
                 world.apply(op)                           # the model against CPython
                 assert world.last is not None
                 real = world.last[1]

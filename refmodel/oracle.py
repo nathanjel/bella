@@ -34,7 +34,9 @@ from typing import Any
 
 from refmodel import collector
 from refmodel import objects as O
-from refmodel.objects import ModelError, RefClass, RefObject, RefWeak, Runtime, Site, decref, incref, weak_ref, make_descriptor_class
+from refmodel.objects import UNSET, ModelError, RefClass, RefObject, RefWeak, Runtime, Site, decref, incref, weak_ref, make_descriptor_class
+
+ABSENT = "<absent>"                 # what getattr with a default answers for a name nothing provides (op_optget)
 
 NAMES: tuple[str, ...] = ("x", "y", "z", "s", "t", "w", "cv", "g1", "attr", "k")
 RUNTIME_CLASS = 8                     # index in World.classes of the class recreate_class replaces
@@ -353,6 +355,12 @@ class World:
         m, r = self.objects[obj_i]
         site = self.sites["<computed>" if computed else name]
         return _outcome(lambda: self.rt.getattr(m, name, site)), _outcome(lambda: getattr(r, name))
+
+    def op_optget(self, obj_i: int, name: str) -> tuple[Outcome, Outcome]:
+        """getattr with a default: the model's lookup that reports absence without an error (RL-1082)."""
+        m, r = self.objects[obj_i]
+        return (_outcome(lambda: ABSENT if (v := self.rt.optional_getattr(m, name)) is UNSET else v),
+                _outcome(lambda: getattr(r, name, ABSENT)))
 
     def op_set(self, obj_i: int, name: str, value: Any) -> tuple[Outcome, Outcome]:
         m, r = self.objects[obj_i]
@@ -1190,8 +1198,10 @@ class World:
         if roll < 0.215:
             first, second = rng.sample(NAMES, 2)
             return ("probe", rng.randrange(n_obj), rng.random() < 0.5, (first, second, self.new_tag(), self.new_tag(), self.new_tag(), self.new_tag()))
-        if roll < 0.30:
+        if roll < 0.27:
             return ("get", rng.randrange(n_obj), rng.choice(NAMES), rng.random() < 0.2)
+        if roll < 0.30:
+            return ("optget", rng.randrange(n_obj), rng.choice(NAMES))
         if roll < 0.58:
             value = self.new_tag() if rng.random() < 0.4 else rng.randrange(100)
             if self.cycles and rng.random() < 0.3:

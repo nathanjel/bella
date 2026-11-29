@@ -1179,7 +1179,7 @@ bool overrides_builtin(Obj v, const char* name) {
 }
 
 namespace {
-Ref getattr_impl(Obj obj, const Str* name);
+Ref getattr_impl(Obj obj, const Str* name, bool suppress = false);
 }  // namespace
 
 // PyObject_GetAttr: an AttributeError that leaves the lookup without a name and an object gets
@@ -1229,7 +1229,9 @@ Ref instance_member(Obj obj, const Str* name) {
     });
     return out;
 }
-Ref getattr_impl(Obj obj, const Str* name) {
+// With suppress (PyObject_GetOptionalAttr), a name the generic lookup of an instance, a class or a C type's object finds
+// nowhere is Unset and no error is made; the other kinds raise, and the caller reads an AttributeError as absent
+Ref getattr_impl(Obj obj, const Str* name, bool suppress) {
     if (obj.is_object() && obj.object()->cls->dict_without_getset && name == intern("__dict__"))   // local_getattro
         return instance_dict_of(obj);
     if (obj.is_object() && obj.object()->cls->weak_proxy) {   // proxy_getattr
@@ -1248,7 +1250,7 @@ Ref getattr_impl(Obj obj, const Str* name) {
     Ref out;
     if (with_attribute_storage(obj, [&](auto* inst) {
             try {
-                out = bella::getattr(inst, name);
+                out = suppress ? bella::optional_getattr(inst, name) : bella::getattr(inst, name);
             } catch (const bella::AttributeError&) {
                 raise_attribute_error(obj, name, "'" + type_of(obj)->name + "' object has no attribute '" + member_named(obj, name)->text + "'");
             } catch (const bella::TypeError& e) {
@@ -1256,11 +1258,11 @@ Ref getattr_impl(Obj obj, const Str* name) {
             }
         }))
         return out;
-    if (is_kind(obj, Kind::Class)) return type_getattr(static_cast<ClassObject*>(obj.object()), name);
+    if (is_kind(obj, Kind::Class)) return type_getattr(static_cast<ClassObject*>(obj.object()), name, suppress);
     if (is_kind(obj, Kind::Super)) return super_getattr(obj, name);
-    if (is_kind(obj, Kind::Module)) return module_getattr(obj, name);
+    if (is_kind(obj, Kind::Module)) return module_getattr(obj, name, suppress);
     if (is_kind(obj, Kind::LazyImport)) return lazy_getattr(obj, name);
-    return generic_getattr(obj, name);
+    return generic_getattr(obj, name, suppress);
 }
 }  // namespace
 
@@ -1359,12 +1361,13 @@ static std::string not_writable(Obj obj, const Str* name) {
 }
 
 // PyObject_GetOptionalAttr: a module answers without raising (_Py_module_getattro_impl with
-// suppress, which treats a pending lazy submodule and a resolving placeholder differently);
-// anything else raises, and an AttributeError means absent
+// suppress, which treats a pending lazy submodule and a resolving placeholder differently), and so
+// does the generic lookup of an instance, a class and a C type's object (RL-1082); what user code or
+// another kind raises is caught, and an AttributeError means absent
 Ref optional_getattr(Obj obj, const Str* name) {
     if (is_kind(obj, Kind::Module)) return module_getattr(obj, name, true);
     try {
-        return getattr(obj, name);
+        return getattr_impl(obj, name, true);
     } catch (const PyError& e) {
         if (!is_attribute_error(e)) rethrow(e);
         return Ref{};

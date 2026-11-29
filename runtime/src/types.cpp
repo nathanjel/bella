@@ -364,7 +364,9 @@ void raise_attribute_error(Obj obj, const Str* name, const std::string& message)
 }
 
 // ---- attribute access on classes (type_getattro) ----
-Ref type_getattr(ClassObject* cls, const Str* name) {
+// With suppress, a name nothing provides is Unset and no AttributeError is made (_Py_type_getattro_impl's
+// suppress_missing_attribute, which PyObject_GetOptionalAttr asks for; RL-1082); a metaclass's __getattr__ is still called
+Ref type_getattr(ClassObject* cls, const Str* name, bool suppress) {
     ClassObject* meta = type_of(Obj::of(cls));
     Obj meta_attr = type_lookup(meta, name);
     if (!meta_attr.is_unset() && is_data_descriptor(meta_attr)) return descr_get(meta_attr, Obj::of(cls), Obj::of(meta));
@@ -383,6 +385,7 @@ Ref type_getattr(ClassObject* cls, const Str* name) {
             Ref bound = descr_get(h.get(), Obj::of(cls), Obj::of(meta));
             return invoke(bound.get(), {Obj::of(name)});
         }
+    if (suppress) return Ref{};
     raise_attribute_error(Obj::of(cls), name, "type object '" + cls->name + "' has no attribute '" + name->text + "'");
 }
 
@@ -543,7 +546,9 @@ void type_delattr(ClassObject* cls, const Str* name) {
 }
 
 // ---- attribute access on the C++ types' objects (PyObject_GenericGetAttr) ----
-Ref generic_getattr(Obj obj, const Str* name) {
+// With suppress, a name nothing provides is Unset and no AttributeError is made (_PyObject_GenericGetAttrWithDict's suppress,
+// which PyObject_GetOptionalAttr asks for; RL-1082)
+Ref generic_getattr(Obj obj, const Str* name, bool suppress) {
     ClassObject* c = type_of(obj);
     Obj found = type_lookup(c, name);
     if (!found.is_unset()) refuse_shadowed(c->mro, 0, name);
@@ -566,8 +571,10 @@ Ref generic_getattr(Obj obj, const Str* name) {
     }
     if (!found.is_unset()) return descr_get(found, obj, Obj::of(c));
     if (is_kind(obj, Kind::Method))                  // method_getattro: the function's attributes
-        return getattr(static_cast<Method*>(obj.object())->func, name);
+        return suppress ? optional_getattr(static_cast<Method*>(obj.object())->func, name)
+                        : getattr(static_cast<Method*>(obj.object())->func, name);
     refuse_absent_attribute(obj, name);
+    if (suppress) return Ref{};
     // a module too: its own message is module_getattr's (_Py_module_getattro), and this is PyObject_GenericGetAttr, which
     // object.__getattribute__ calls (review F48, RL-1055's `descriptor` row)
     raise_attribute_error(obj, name, "'" + c->name + "' object has no attribute '" + name->text + "'");

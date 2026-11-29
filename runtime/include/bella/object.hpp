@@ -1925,6 +1925,25 @@ inline Ref getattr(T* obj, const Str* name, Site* site = nullptr) {
     return execute(plan_generic(obj, name).first, obj, name);
 }
 
+// PyObject_GetOptionalAttr (getattr with a default, hasattr; refmodel Runtime.optional_getattr): Unset for a name nothing
+// provides. Where the lookup is the generic one no AttributeError is made (_PyObject_GenericGetAttrWithDict with suppress:
+// no hook, and no descriptor to ask, or a member's empty cell); one a descriptor or the hook raises means absent as well.
+// The values, the calls of user code and the deaths are getattr's; no site is read or filled (review F48, RL-1082).
+template <class T>
+inline Ref optional_getattr(T* obj, const Str* name) {
+    auto [plan, _] = plan_generic(obj, name);
+    if (plan.kind == Plan::Raise) {
+        if (missing_name_hook() != nullptr) missing_name_hook()(Obj::of(obj), name);
+        return Ref{};
+    }
+    if ((plan.kind == Plan::Slot || plan.kind == Plan::State) && plan.value.is_unset() && plan.hook.is_unset()) return Ref{};
+    try {
+        return execute(plan, obj, name);
+    } catch (const AttributeError&) {
+        return Ref{};
+    }
+}
+
 template <class T>
 inline Ref expose_dict(T* obj);
 namespace detail {
@@ -3073,8 +3092,12 @@ inline void clear_unreachable_weakrefs(GcList& unreachable) {
             std::vector<WeakRecord*> records = lit->second;
             for (WeakRecord* r : records) weak_unlink(r);
         }
-        // a class's bases' lists of subclasses hold weak references without callbacks: they forget it here (RefClass.leave_bases)
-        if (op->kind == Kind::Class) static_cast<ClassObject*>(op)->leave_bases();
+        // a class's bases' lists of subclasses hold weak references without callbacks: they forget it here (RefClass.leave_bases),
+        // and it is modified, since a base's clear no longer reaches it: no entry stays valid for it as their dicts go (RL-20)
+        if (op->kind == Kind::Class) {
+            static_cast<ClassObject*>(op)->leave_bases();
+            static_cast<ClassObject*>(op)->bump();
+        }
     }
 }
 // Each object's clear, the object held; one that is still first afterwards lives on and joins `old` (one with no tp_clear

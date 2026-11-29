@@ -1197,12 +1197,12 @@ std::int64_t ssize_arg(Obj v);
 int c_int_arg(Obj v);
 std::int64_t length_value(Obj v);                            // a __len__ result as len() and truth take it
 Ref type_call(ClassObject* cls, Args a);                     // calling a class: __new__, then __init__
-Ref type_getattr(ClassObject* cls, const Str* name);         // type_getattro
+Ref type_getattr(ClassObject* cls, const Str* name, bool suppress = false);   // type_getattro; suppress: Unset when absent
 void type_setattr(ClassObject* cls, const Str* name, Obj value);
 bool real_isinstance(Obj inst, Obj cls);                     // _PyObject_RealIsInstance (type.__instancecheck__)
 bool real_issubclass(Obj derived, Obj cls);                  // recursive_issubclass (type.__subclasscheck__)
 void type_delattr(ClassObject* cls, const Str* name);
-Ref generic_getattr(Obj obj, const Str* name);               // PyObject_GenericGetAttr, non-instances
+Ref generic_getattr(Obj obj, const Str* name, bool suppress = false);   // PyObject_GenericGetAttr, non-instances; the same
 [[noreturn]] void raise_attribute_error(Obj obj, const Str* name, const std::string& message);
 [[noreturn]] void raise_delete_failed(Obj obj, const Str* name, const std::string& what);
 [[noreturn]] void raise_set_failed(Obj obj, const Str* name, const std::string& what);
