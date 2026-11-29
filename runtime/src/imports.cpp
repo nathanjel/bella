@@ -1016,6 +1016,7 @@ Ref i_weak_list(Obj, Args a) {
 }
 }  // namespace
 Ref i_hash_of(Obj, Args a);                       // below
+Ref i_class_reference_hash(Obj, Args a);          // below
 // _PyDict_DelItemIf's two halves, for a prelude whose test of the value runs no code of the program's between them: the entry
 // of a key by a hash already taken, in one lookup, as (index, value) or None; and the entry at an index gone with nothing
 // compared, as delitem_common lets go of it (review A35, RL-787)
@@ -1054,7 +1055,7 @@ Ref i_del_at(Obj, Args a) {                      // (dict, index)
 }
 void fill_weakref(Module* m) {                   // the types are named for `weakref`, as CPython's are
     fill_in_python(m, "_weakref", "weakref", prelude_weakref::module_body,
-                   {{"_hash_of", i_hash_of}, {"_find_hashed", i_find_hashed}, {"_del_at", i_del_at},
+                   {{"_hash_of", i_hash_of}, {"_find_hashed", i_find_hashed}, {"_del_at", i_del_at}, {"_class_reference_hash", i_class_reference_hash},
                     {"_number_index", i_number_index}, {"_lookup_special", i_lookup_special}, {"_tp_name", i_tp_name}, {"_weak_supported", i_weak_supported},
                     {"_weak_basic", i_weak_basic}, {"_weak_link", i_weak_link}, {"_weak_get", i_weak_get}, {"_weak_list", i_weak_list}});
     for (const char* n : {"ProxyType", "CallableProxyType"}) {
@@ -1229,6 +1230,14 @@ Ref i_method_new(Obj, Args a) {                  // PyMethod_New
 Ref i_hash_of(Obj, Args a) {
     positional_only(a, "_hash_of", 1, 1);
     return int_from_i64(hash_of(a.pos(0)));
+}
+// weakref_hash of a class's basic reference, the one _abc's look-ups hash too: the class's kept hash, read or filled
+// (ClassObject::reference_hash, RL-938); one that raises is not kept (review F48, RL-1047)
+Ref i_class_reference_hash(Obj, Args a) {
+    positional_only(a, "_class_reference_hash", 1, 1);
+    auto* cls = static_cast<ClassObject*>(a.pos(0).object());
+    if (cls->reference_hash == -1) cls->reference_hash = hash_of(a.pos(0));
+    return int_from_i64(cls->reference_hash);
 }
 Ref i_get_hashed(Obj, Args a) {                  // (dict, key, hash, default)
     positional_only(a, "_get_hashed", 4, 4);

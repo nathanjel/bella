@@ -568,8 +568,9 @@ means. Order matters: 1 constrains everything after it; 4 is where the next revi
          too (none is known).
        * A class's basic weak reference (CPython's: its bases' lists of subclasses, `tp_subclasses`, hold one for as long as
          the class lives) is not there: `weakref.getweakrefcount(C)` is one less, `weakref.ref(C)` is a new object when the
-         program holds none (CPython's is the same one each time), and a program's `hash()` of it is not the hash `_abc`
-         keeps for the class, so a metaclass's `__hash__` can run once more than CPython's. Found 2026-11-24 with `_abc`'s
+         program holds none (CPython's is the same one each time), and (until 2026-11-29, RL-1047) a program's `hash()` of it was not the
+         hash `_abc` keeps for the class, which an answer `_abc` caches follows: now a reference with no callback reads and
+         fills the class's kept hash (`_class_reference_hash`), so what is left is the identity and the count. Found 2026-11-24 with `_abc`'s
          weak references (C-7-19 counts references as differences for it). Since RL-938 `_abc`'s hash is the class's field
          (`ClassObject::reference_hash`); a program's weak reference to the class neither reads nor fills it.
   * **Gap, marked (2026-11-02):** L2 v1 has a type slot on every place, always `object`; the

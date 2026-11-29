@@ -1,0 +1,85 @@
+"""Review F48, RL-1047 (Question 72: exotic, the fix exact and small for the hash): a class's basic weak reference (the one
+its bases' lists of subclasses hold, which `weakref.ref(C)` gives with no callback) keeps the hash it was first asked for,
+and _abc's look-ups hash that same reference, so a metaclass's `__hash__` runs once for the two, and an answer _abc caches
+by that hash follows it. The runtime has no such object: a reference with no callback reads and fills the class's kept
+hash, the one _abc keeps. A reference with a callback, or of a subclass of ref, is an object of its own with its own hash.
+Its identity and the count of weak references to the class are not here: the basic reference is still not the same object
+each time (TODO)."""
+import abc
+import sys
+import weakref
+
+row = sys.argv[1]
+
+
+def changed(cls: type) -> int:
+    print("hash")
+    return 12
+
+
+class Logged(type):
+    def __hash__(cls) -> int:
+        print("hash called")
+        return 5
+
+
+class Ref(weakref.ref):  # type: ignore[type-arg]
+    pass
+
+
+if row == "twice":
+    class K(metaclass=Logged):
+        pass
+    print(hash(weakref.ref(K)))
+    print(hash(weakref.ref(K)))
+elif row == "callback":
+    class KC(metaclass=Logged):
+        pass
+    print(hash(weakref.ref(KC, print)))
+    print(hash(weakref.ref(KC, print)))
+    print(hash(weakref.ref(KC)))
+elif row == "subclass":
+    class KS(metaclass=Logged):
+        pass
+    print(hash(Ref(KS)))
+    print(hash(weakref.ref(KS)))
+else:
+    accept = [False]
+
+    class A(abc.ABC):
+        @classmethod
+        def __subclasshook__(cls, k: type) -> bool:
+            return accept[0]
+
+    class Old:
+        pass
+
+    class M(type):
+        pass
+
+    class C(metaclass=M):
+        pass
+
+    if row == "answer":
+        hash(weakref.ref(C))
+        issubclass(Old, A)
+        M.__hash__ = lambda cls: 12  # type: ignore[assignment,method-assign]
+        print(issubclass(C, A))
+        accept[0] = True
+        print(issubclass(C, A))
+    elif row == "first":
+        r = weakref.ref(C)
+        hash(r)
+        issubclass(Old, A)
+        M.__hash__ = changed  # type: ignore[assignment,method-assign]
+        print("again")
+        print(issubclass(C, A))
+        print("third")
+        print(issubclass(C, A))
+    elif row == "lookup":
+        issubclass(Old, A)
+        issubclass(C, A)
+        M.__hash__ = changed  # type: ignore[assignment,method-assign]
+        print("asking the reference")
+        print(hash(weakref.ref(C)) == 12)
+print("done")

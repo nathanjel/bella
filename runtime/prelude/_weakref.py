@@ -30,6 +30,7 @@ try:
     _hash_of                                     # noqa: B018  # PyObject_Hash, once; then the dict's own lookup with it (RL-787)
     _find_hashed                                 # noqa: B018  # (dict, key, hash): (index, value) or None, one lookup
     _del_at                                      # noqa: B018  # (dict, index): the entry gone, nothing compared (delitem_common)
+    _class_reference_hash                        # noqa: B018  # a class's kept hash, which _abc's look-ups use (RL-1047)
 except NameError:
     from collections.abc import Callable
     from typing import Any
@@ -50,6 +51,7 @@ except NameError:
     _hash_of: Callable[..., int] = _missing
     _find_hashed: Callable[..., Any] = _missing
     _del_at: Callable[..., None] = _missing
+    _class_reference_hash: Callable[..., int] = _missing
 
     def _type_name(value: object) -> str:        # a stand-in for CPython's run of this file
         return type(value).__name__
@@ -136,7 +138,10 @@ class ReferenceType:
         obj = _weak_get(self)
         if obj is None:
             raise TypeError("weak object has gone away")
-        self._hash = hash(obj)
+        if isinstance(obj, type) and _weak_basic(obj, _BASIC_REF) is self:   # a class's basic reference, which _abc's look-ups
+            self._hash = _class_reference_hash(obj)                          # hash too: the hash kept for both (RL-1047)
+        else:
+            self._hash = hash(obj)
         return self._hash
 
     def __repr__(self) -> str:
