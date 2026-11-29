@@ -5,12 +5,14 @@
 #         (mappingproxy_getitem, mappingproxy_get, mappingproxy_contains, mappingproxy_len, mappingproxy_traverse)
 """When a class dies, and what dies with it. A class's MRO holds the class, so it dies in a collection once nothing else
 holds it, its dict cleared in its order and what only the dict held dying with it; its objects, its subclasses and a
-method's `__class__` cell keep it. A mappingproxy of the class's dict (`C.__dict__`, and the cell an annotation scope
+method's `__class__` cell keep it, and so does a slot's descriptor in its dict; the `__dict__` and `__weakref__`
+descriptors are object's, shared by every class, and keep none. A mappingproxy of the class's dict (`C.__dict__`, and the cell an annotation scope
 reads the class's names from) holds the dict and not the class: it outlives the class, and shows the dict as the class's
 death left it, empty. Each collection's deaths and callbacks are printed sorted, since their order is not defined (D-04)."""
 import gc
 import weakref
 from annotationlib import Format
+from collections.abc import Callable
 
 deaths: list[str] = []
 
@@ -34,7 +36,8 @@ class A:
 
 
 def plain(name: str) -> type:
-    """A class whose dict names nothing of it: no method, no slot, no dict or weakref descriptor of its own."""
+    """A class whose dict names nothing of it: no slot, no method that names its class (the `__dict__` and `__weakref__`
+    descriptors are object's, and name no class)."""
     class B(A):
         x = Marker(name)
     return B
@@ -142,6 +145,66 @@ def annotated() -> None:
     collect("annotated gone")
 
 
+def no_base() -> type:
+    class K:
+        x = Marker("no base.x")
+    return K
+
+
+def by_type_call() -> type:
+    return type("T", (), {"x": Marker("type call.x")})
+
+
+def with_method() -> type:
+    class M:
+        x = Marker("method.x")
+
+        def m(self) -> int:
+            return 1
+    return M
+
+
+def with_slot() -> type:
+    class S:
+        __slots__ = ("a",)
+        x = Marker("slot.x")
+    return S
+
+
+def dict_slot() -> type:
+    class SD:
+        __slots__ = ("__dict__",)
+        x = Marker("dict slot.x")
+    return SD
+
+
+def weakref_slot() -> type:
+    class SW:
+        __slots__ = ("__weakref__",)
+        x = Marker("weakref slot.x")
+    return SW
+
+
+SHAPES: tuple[tuple[str, Callable[[], type]], ...] = (
+    ("no base", no_base), ("type call", by_type_call), ("method", with_method), ("slot", with_slot),
+    ("dict slot", dict_slot), ("weakref slot", weakref_slot))
+
+
+def shapes() -> None:
+    """Which classes their proxy keeps: one whose dict holds what names the class (a slot's descriptor) lives while the
+    proxy does, and dies with it; the others die at once."""
+    for label, make in SHAPES:
+        cls = make()
+        ref = weakref.ref(cls)
+        p = cls.__dict__
+        del cls
+        collect(label)
+        print(label, "alive", ref() is not None, "proxy", sorted(p))
+        del p
+        collect(label + " gone")
+        print(label, "alive", ref() is not None)
+
+
 gc.disable()
 dropped()
 instance()
@@ -151,4 +214,5 @@ proxy_plain()
 proxy_named()
 proxy_iterator()
 annotated()
+shapes()
 collect("end")

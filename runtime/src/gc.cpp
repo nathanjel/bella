@@ -193,9 +193,11 @@ void save_to_garbage(Object* o) {                 // DEBUG_SAVEALL: PyList_Appen
     list_append(list.get(), Obj::of(o));
     // A class's dict and its MRO's tuple are objects of CPython's that the class's cycle holds (type_traverse), unreachable with
     // it, so they join gc.garbage too (RL-937); here they exist once asked for, and are made now when they were not (one made
-    // before is among the unreachable by the class's traverse, and comes on its own). A tuple of untracked objects only, as
-    // __static_attributes__' or ht_slots, is untracked by CPython's collection and stays out; the bases' tuple, when the class
-    // has one, is reached by its traverse
+    // before is among the unreachable by the class's traverse, and comes on its own). That is all that is made: CPython's
+    // collection untracks a tuple of untracked objects only (__static_attributes__', ht_slots', an attribute's (1, 'x')),
+    // which then stays out, where the runtime's lists it; a class with no base written has no bases' tuple here until it is
+    // asked for; and the class comes before its dict. Which objects gc.garbage holds, and their order, are the runtime's
+    // own (D-04, Question 58; review F48, RL-1045)
     if (o->kind == Kind::Class && !(o->flags & IMMORTAL)) {
         auto* c = static_cast<ClassObject*>(o);
         if (c->dict_view == nullptr) list_append(list.get(), class_dict_object(c));
