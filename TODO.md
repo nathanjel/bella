@@ -563,7 +563,8 @@ means. Order matters: 1 constrains everything after it; 4 is where the next revi
          the class. Left from it: a metaclass of the program's with `__del__` stops by name (its
          finaliser at each class's death, slot_tp_finalize on the class), when a class is made with it and when it is stored
          later (RL-1038, 2026-11-29); a class the runtime's own code makes (a prelude's,
-         the bootstrap's) is immortal, as a C type is, which holds for a prelude that makes classes on a program's behalf
+         the bootstrap's) is immortal, as a C type is, and what a program stores on the import system's classes, which are heap types in CPython, is let
+         go of where their module is wiped at the exit (RL-1041, 2026-11-29), which holds for a prelude that makes classes on a program's behalf
          too (none is known).
        * A class's basic weak reference (CPython's: its bases' lists of subclasses, `tp_subclasses`, hold one for as long as
          the class lives) is not there: `weakref.getweakrefcount(C)` is one less, `weakref.ref(C)` is a new object when the

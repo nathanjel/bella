@@ -1,0 +1,12 @@
+control
+ModuleSpec
+BuiltinImporter
+FrozenImporter
+PathFinder
+FileFinder
+SourceFileLoader
+SourcelessFileLoader
+NamespaceLoader
+Mapping
+replaced
+object

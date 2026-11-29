@@ -13,6 +13,9 @@ argument list a line), one row a process, compared on standard output, standard 
   them).
 * A metaclass's `__del__` stored after its classes exist stops by name, as one it has when a class is made does
   (`metadel`: RL-1038; an assignment, `setattr`, a store on a base metaclass; a plain class's later `__del__` agrees).
+* What a program stores on the import system's classes (`ModuleSpec`, the finders, the loaders) is let go of at the exit,
+  as CPython's heap types let go of it when they die (`importclasses`: RL-1041; a function of the main module, a method
+  replaced, an object; a class of the library's text and a control agree).
 * A class with a long chain of bases is made in time in proportion to it (`basechain`: RL-1039; a chain of 300, a ladder of
   40 diamonds, 60 class statements, and what `__base__` is with slots and built-in bases).
 * What only a built-in module's state holds of the program's is finalised at the exit (`modulestate`: RL-987, the class of

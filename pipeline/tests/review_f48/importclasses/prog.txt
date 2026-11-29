@@ -1,0 +1,43 @@
+"""Review F48, RL-1041 (Question 72: exotic, the fix exact and small): the import system's classes are heap types in CPython
+and die at the exit with their module, letting go of what a program stored on them; a function of the main module stored on
+one is let go of, and with it the main module's globals, so their finalisers run. Here the classes are the runtime's and
+live on: what the program stored on them is let go of where their module's namespace is wiped. A class of the library's
+text compiled as a program module (collections.abc.Mapping) dies on both sides, and is the row that agreed before."""
+import collections.abc
+import importlib.machinery
+import os
+import sys
+from collections.abc import Callable
+
+
+class Fin:
+    def __init__(self, tag: str) -> None:
+        self.tag = tag
+
+    def __del__(self, w: Callable[[int, bytes], int] = os.write) -> None:   # bound now: the exit sets the module's os to None
+        w(1, ("del " + self.tag + "\n").encode())
+
+
+GLOBAL = Fin("a global of the main module")
+
+
+def hook(*args: object, **kwargs: object) -> None:
+    return None
+
+
+CLASSES: dict[str, type] = {
+    "ModuleSpec": importlib.machinery.ModuleSpec, "BuiltinImporter": importlib.machinery.BuiltinImporter,
+    "FrozenImporter": importlib.machinery.FrozenImporter, "PathFinder": importlib.machinery.PathFinder,
+    "FileFinder": importlib.machinery.FileFinder, "SourceFileLoader": importlib.machinery.SourceFileLoader,
+    "SourcelessFileLoader": importlib.machinery.SourcelessFileLoader, "NamespaceLoader": importlib.machinery.NamespaceLoader,
+    "Mapping": collections.abc.Mapping,
+}
+row = sys.argv[1]
+if row in CLASSES:
+    setattr(CLASSES[row], "my_hook", hook)
+elif row == "replaced":
+    importlib.machinery.PathFinder.invalidate_caches = staticmethod(hook)  # type: ignore[method-assign,assignment]
+elif row == "object":
+    setattr(importlib.machinery.ModuleSpec, "kept", Fin("an object stored on ModuleSpec"))
+    GLOBAL = None  # type: ignore[assignment]
+print("end of", row)

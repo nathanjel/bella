@@ -3693,6 +3693,46 @@ std::unordered_map<Module*, Ref>& namespaces_at_start() {
     static std::unordered_map<Module*, Ref> kept;
     return kept;
 }
+// The import system's classes are heap types in CPython, which die with their module at the exit and let go of what a program
+// stored on them (a function of the main module, and through it the module's globals). Here they are the runtime's and live
+// on: each one's attributes as the start left them, and at the wiping of its module what differs is put back and what the
+// program added is let go of (review F48, RL-1041). The types the runtime writes for CPython's C (bootstrap_c.py) are no heap
+// types and are left as they are
+struct ClassAtStart {
+    Module* module;
+    ClassObject* cls;
+    std::vector<std::pair<const Str*, Ref>> attrs;
+};
+std::vector<ClassAtStart>& classes_at_start() {
+    static std::vector<ClassAtStart> kept;
+    return kept;
+}
+void note_classes_at_start(Module* m) {
+    std::unordered_set<const ClassObject*> seen;
+    for (const auto& e : m->dict->entries) {
+        if (e.key.is_unset() || !is_kind(e.value, Kind::Class)) continue;
+        auto* c = static_cast<ClassObject*>(e.value.object());
+        if (!c->heap_type || !seen.insert(c).second) continue;
+        ClassAtStart kept{m, c, {}};
+        for (auto [n, v] : c->attrs.items()) kept.attrs.emplace_back(n, Ref::share(v));
+        classes_at_start().push_back(std::move(kept));
+    }
+}
+void release_program_class_values(const Module* m) {
+    for (ClassAtStart& kept : classes_at_start()) {
+        if (kept.module != m) continue;
+        std::unordered_map<const Str*, Obj> was;
+        for (auto& [n, v] : kept.attrs) was.emplace(n, v.get());
+        for (auto [n, v] : kept.cls->attrs.items()) {   // a copy: a finaliser the release runs may store on the class again
+            auto it = was.find(n);
+            if (it == was.end()) {
+                if (kept.cls->attrs.contains(n)) kept.cls->del_attr(n);
+            } else if (it->second != v) {
+                kept.cls->set_attr(n, it->second);
+            }
+        }
+    }
+}
 // module_dealloc's release of the dict of a C module CPython frees after its wiping: the entries _PyModule_ClearDict leaves,
 // those whose key is no str, go with the dict, nothing compared (dict_dealloc). The module lives on here (D-19), so they are
 // taken out of it, each found by its index as dict_take_last finds an entry, so that no key's __eq__ or __hash__ runs; what
@@ -3797,6 +3837,7 @@ void finalize_at_exit(const std::unordered_set<Module*>& runtime_own, int& statu
             clear_module_dict(m->program_view);
             if (auto start = namespaces_at_start().find(m); start != namespaces_at_start().end())
                 release_program_values(m->dict, static_cast<Dict*>(start->second.get().object()));
+            release_program_class_values(m);
         } else {                                 // a module of the program's, or one of CPython's C modules
             Ref held = (m->flags & IMMORTAL) ? Ref{} : Ref::share(Obj::of(m));
             if (m->holds_namespace) clear_module_dict(m->dict);
@@ -4501,7 +4542,10 @@ int run_program(int argc, char** argv, ModuleBody main_body, const char* main_fi
             }
             for (Module* m : runtime_own) {          // the import system's two namespaces as the program finds them (RL-926)
                 const std::string& name = name_arg(m->name.get())->text;
-                if (name == "_frozen_importlib" || name == "_frozen_importlib_external") namespaces_at_start()[m] = dict_copy(m->dict);
+                if (name == "_frozen_importlib" || name == "_frozen_importlib_external") {
+                    namespaces_at_start()[m] = dict_copy(m->dict);
+                    note_classes_at_start(m);
+                }
             }
             note_filled(builtins_module());        // from here on a name missing from them is one the program deleted
             note_filled(native_modules()["sys"]);
