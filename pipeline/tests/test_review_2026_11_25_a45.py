@@ -12,7 +12,8 @@ on standard output, standard error and the exit status:
 * `dir()` of a module is its namespace's keys, with no hashing (`moddir/subclass`; the controls `native`, a native module's
   names of CPython's and one the program deleted, and `plain`: RL-947).
 
-RL-944 (a class's dict written through the proxy's reflected `|`) and RL-946 (a rebound `__builtins__`) are the author's.
+RL-944 (a class's dict written through the proxy's reflected `|`) and RL-946 (a rebound `__builtins__`) went to the author:
+excluded by E-05 (Question 45: A) and E-06 (Question 46: A), the second narrowed by Question 74.
 
 Run under pytest or directly: python3 -m pipeline.tests.test_review_2026_11_25_a45
 """

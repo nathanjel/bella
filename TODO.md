@@ -120,7 +120,7 @@ means. Order matters: 1 constrains everything after it; 4 is where the next revi
   agree; a full run before the claim. On the day: 21 of 1c's 28 modules agree, `secrets` differs by D-20. To do:
   * the `asyncio` and `socket` shims (the manifest: the import succeeds, the rest is \[P2+\]), which also unblocks `unittest`
     and `unittest.async_case`;
-  * ~~`marshal` and `zipimport` (Question 33)~~: \[P2+\] since 2026-11-28 (Question 61: A), decided for the sweep;
+  * ~~`marshal` and `zipimport` (Questions 33 and 34)~~: \[P2+\] since 2026-11-28 (Question 61: A), decided for the sweep;
   * the 22 names of `sys` that no exclusion or \[P2+\] covers, each implemented or decided (`displayhook`, `breakpointhook`,
     `addaudithook`, `abi_info`, `getdlopenflags`, the REPL's hooks, the build's facts, remote debugging);
   * cases for t-strings, `secrets`, `uuid`, `unittest`'s runner and loader, `logging`'s handlers and formatters;

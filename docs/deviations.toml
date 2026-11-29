@@ -1,5 +1,6 @@
-# Deviation register (dialect specification v0.7, section 11), machine-readable.
-# The conformance harness and bella-lint read this file. A difference from the reference CPython
+# Deviation register (the dialect specification's section 11), machine-readable: the same ids, statuses and lint answers
+# as the spec's table (pipeline/tests/test_register_copies.py holds them in step). No code reads it yet: the conformance
+# harness keeps its own masks, and bella-lint is not written. A difference from the reference CPython
 # (bella.toml, 3.15.2) that is not listed here is a defect. Fields: status = accepted | decided | pending; lint = yes | partial | no;
 # expires = the phase in which a temporary deviation ends, if any.
 
