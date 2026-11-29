@@ -819,8 +819,9 @@ author has seen the measurement. In this order:
   the review tests now fails a row that prints nothing under CPython (RL-1077's class).
 * **Cost** (RL-1082 to RL-1087; RL-1083 and RL-1086 done 2026-11-27: a call 31% fewer instructions, an instance 23%, the
   start 6%; ~~RL-1082, RL-1085~~ done 2026-11-29: a missed attribute read and `import sys` ask for absence without an
-  error, 21 microseconds to 0.7): the names table searched at every first store of an attribute and at a miss (RL-1084);
-  start-up's interning, an `N()` that still hashes at each call (a per-site cache), and Str::index's u32string (RL-1087).
+  error, 21 microseconds to 0.7; ~~RL-1084~~ the same day: the names table searched in the scope's own run, a class store
+  37% fewer instructions, the start 3.4%): start-up's interning, an `N()` that still hashes at each call (a per-site
+  cache), and Str::index's u32string (RL-1087).
 * **The queue, in order** (RL-1097, RL-1098; written 2026-11-29, the author's to reorder). What closes phase 1 first,
   then the answered steps that change the call, together, then the rest:
   1. *1c's gate* (Question 32; its entry under Gate 0): the `asyncio` and `socket` shims, the names of `sys` no exclusion

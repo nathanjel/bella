@@ -1849,13 +1849,35 @@ std::unordered_map<std::string, Module*>& native_modules() {
 
 // the table knows a built-in type by its tp_name, which is the runtime's name for it
 std::string_view table_name(const ClassObject* c) { return c->name; }
+namespace {
+// The entries of one scope: the keys that begin with "scope:", one run of the sorted table (a scope has no colon, so every key
+// with that beginning sorts together). Found once per scope and kept, by the scope's text, looked up without a copy: the
+// refusals ask at every first store of an attribute and at every miss, and a search of the whole table with a key built for
+// each was most of their cost (review F48, RL-1084; and of the start's, RL-1087).
+struct ScopeHash {
+    using is_transparent = void;
+    std::size_t operator()(std::string_view s) const noexcept { return std::hash<std::string_view>{}(s); }
+};
+std::span<const CPythonName> scope_entries(std::string_view scope) {
+    static std::unordered_map<std::string, std::span<const CPythonName>, ScopeHash, std::equal_to<>> found;
+    if (auto it = found.find(scope); it != found.end()) return it->second;
+    // a key against "scope:": the scope's characters, then the colon
+    auto before = [&](const CPythonName& e) {
+        std::string_view head = e.key.substr(0, scope.size());
+        if (head != scope) return head < scope;
+        return e.key.size() == scope.size() || static_cast<unsigned char>(e.key[scope.size()]) < ':';
+    };
+    auto starts = [&](const CPythonName& e) { return e.key.size() > scope.size() && e.key.starts_with(scope) && e.key[scope.size()] == ':'; };
+    const CPythonName* first = std::partition_point(std::begin(CPYTHON_NAMES), std::end(CPYTHON_NAMES), before);
+    const CPythonName* last = std::partition_point(first, std::end(CPYTHON_NAMES), starts);
+    return found.emplace(std::string(scope), std::span<const CPythonName>(first, last)).first->second;
+}
+}  // namespace
 const CPythonName* cpython_find(std::string_view scope, std::string_view name) {
-    std::string key;
-    key.reserve(scope.size() + 1 + name.size());
-    key.append(scope).append(":").append(name);
-    auto it = std::lower_bound(std::begin(CPYTHON_NAMES), std::end(CPYTHON_NAMES), std::string_view(key),
-                               [](const CPythonName& e, std::string_view k) { return e.key < k; });
-    return it != std::end(CPYTHON_NAMES) && it->key == key ? &*it : nullptr;
+    std::span<const CPythonName> run = scope_entries(scope);
+    std::size_t skip = scope.size() + 1;
+    auto it = std::lower_bound(run.begin(), run.end(), name, [&](const CPythonName& e, std::string_view n) { return e.key.substr(skip) < n; });
+    return it != run.end() && it->key.substr(skip) == name ? &*it : nullptr;
 }
 std::unordered_set<const ClassObject*>& prelude_classes() {     // the prelude's builtins (property, ...)
     static std::unordered_set<const ClassObject*> classes;
@@ -2147,9 +2169,13 @@ void refuse_absent_store(const Module* m, const Str* name) {
     if (it != std::end(ABSENT_BY_ENTRY) && it->key == key && dict_get(m->dict, Obj::of(name)).is_unset())
         throw NotImplemented("a store to " + absent_name(scope, name->text));
 }
+// A class of the program's is counted and never a C type: one test of a flag passes it. A prelude class that stands for a C
+// type is asked as the static types are, as a read of the name is (refuse_in): none of the prelude's own code stores a name
+// its type's C has as a member or a getset the class lacks (`functools.partial`'s `__vectorcalloffset__` was stored and
+// kept, where CPython says "readonly attribute"; review F48 follow-up, RL-1108)
 void refuse_absent_data_descriptor(Obj obj, const Str* name) {
     for (const ClassObject* c : type_of(obj)->mro) {
-        if (c->heap_type) continue;              // the prelude's classes keep their fields as they choose
+        if (c->heap_type && !(c->flags & IMMORTAL)) continue;
         std::string_view kind = cpython_attribute_kind(c, name->text);
         if (kind == "member_descriptor" || kind == "getset_descriptor")
             throw NotImplemented(absent_name(c->name, name->text));
