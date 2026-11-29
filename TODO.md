@@ -114,7 +114,7 @@ means. Order matters: 1 constrains everything after it; 4 is where the next revi
   staging prototype comes before the first path is done. `make targets-closure` computes the
   stages from `targets.toml` (`targets/closure-summary.json`, checked in CI). The tricky three
   follow phase 1; their recordings stay oracles.
-* **1c's gate (the author, Question 32, 2026-11-24: B; DECISIONS).** The sweep of the manifest's modules (one program a
+* **1c's gate (the author, Question 32, 2026-11-24: B; DECISIONS). Reached 2026-11-29 (`e77c152`).** The sweep of the manifest's modules (one program a
   module: each public name's type, module and callability) agrees but where a deviation, an exclusion or \[P2+\] decides
   otherwise; every \[P1\] row 1c's modules belong to has a case passing compiled; the compiled corpus passes; the six targets
   agree; a full run before the claim. On the day: 21 of 1c's 28 modules agree, `secrets` differs by D-20. To do:
@@ -131,7 +131,10 @@ means. Order matters: 1 constrains everything after it; 4 is where the next revi
     but where a decision says otherwise (D-20's names, site's names, the shims' rows, the names entries exclude); with the
     private modules of CPython's start, 134 rows; `genericpath` imported before `os` imports `os` first (RL-1109, Question 77: C;
     C-8-26);
-  * a full run before the claim.
+  * ~~a full run before the claim~~ (2026-11-29, `make check` at JOBS=8 on `e77c152`): every step green: pytest 1701, verify
+    496 of 496, the compiled corpus 254 of its 254 (the 255th, C-7-04, is \[P2+\]), eval2 210, the six targets on every leg.
+    eval1's C-8-20 timed out under the run's load and the step passed when run on its own (191 of 191); the case takes 37 s
+    of the harness's 120 under eval1 alone, so a loaded run can lose it again (Later).
 * Measured 2026-11-02 (review log D-10; `docs/measurements.md`, `tools/scope.py`,
   `targets/scope/*.json`): `cli_easy_slugs`'s closure is 73 modules, 3,607 code objects and
   35,360 lines. Its recorded run executes 253 code objects (7 %) and 6,816 lines (19 %); with
@@ -675,6 +678,9 @@ means. Order matters: 1 constrains everything after it; 4 is where the next revi
 
 ## Later
 
+* C-8-20 under eval1 takes 37 s of the harness's 120-second limit when run alone (it builds chains 200 000 deep in the L1
+  evaluator), and on 2026-11-29 a full run at JOBS=8 lost it to the limit. A case of its own limit, or a shallower chain
+  under eval1 with the same rows, would keep a loaded run from failing on it.
 * ~~The stack a compiled program needs: to analyse~~ (the author, 2026-11-22 with Question 28 and 2026-11-24 with Question
   42: "such stack growth might flag a deeper design issue"). Analysed 2026-11-28 (Question 70: A; RL-1004, RL-1005;
   design.md's paragraph on the stack): a frame on the native stack is the design and the speed, the limit is in its
@@ -832,9 +838,7 @@ author has seen the measurement. In this order:
   cache) and the static initialisation (13.2M of the start) are left (RL-1087).
 * **The queue, in order** (RL-1097, RL-1098; written 2026-11-29, the author's to reorder). What closes phase 1 first,
   then the answered steps that change the call, together, then the rest:
-  1. *1c's gate* (Question 32; its entry under Gate 0): the `asyncio` and `socket` shims, the names of `sys` no exclusion
-     or \[P2+\] covers, the cases for t-strings, `secrets`, `uuid`, `unittest`'s runner and loader and `logging`'s handlers,
-     the manifest's sweep as a test, a full run before the claim.
+  1. ~~*1c's gate*~~ (Question 32; its entry under Gate 0): reached 2026-11-29 (`e77c152`).
   2. *The view of octets* (Questions 40 and 62, \[P1\]: "it needs to be solid early on").
   3. *Section 4's compile-time refusals and the eval legs* (RL-1102), which section 4 promises.
   4. *The stack's cost items* (Question 70, under Later): frame slots reused by liveness, `_json`'s walk in C++, a thin
