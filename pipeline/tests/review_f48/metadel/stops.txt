@@ -1,0 +1,5 @@
+# a metaclass's finaliser is not written: a class made with one stops, and so does one stored later (RL-1038)
+creation => a class whose metaclass 'Made' has __del__ (its finaliser at the class's death)
+assign => __del__ stored on the metaclass 'Meta' (its finaliser at its classes' deaths)
+setattr => __del__ stored on the metaclass 'Meta' (its finaliser at its classes' deaths)
+sub => __del__ stored on the metaclass 'Meta' (its finaliser at its classes' deaths)

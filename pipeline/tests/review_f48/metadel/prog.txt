@@ -1,0 +1,48 @@
+"""Review F48, RL-1038 (Question 72: exotic, and the fix exact and small): a metaclass of the program's with `__del__` runs
+it at each of its classes' deaths (slot_tp_finalize on the class), which the runtime does not write; type_new stops by name
+before such a class is made, and a store of `__del__` on a metaclass after its classes exist stops the same way, where it
+was taken and never run. A finaliser stored later on a class that is no metaclass is the instance's, and agrees."""
+import gc
+import sys
+
+row = sys.argv[1]
+
+
+def finaliser(self: object) -> None:
+    print("finalised", type(self).__name__)
+
+
+if row == "plain":
+    class Plain:
+        pass
+
+    Plain.__del__ = finaliser  # type: ignore[attr-defined]
+    p = Plain()
+    del p
+elif row == "creation":
+    class Made(type):
+        def __del__(cls) -> None:
+            print("finalised", cls.__name__)
+
+    class C(metaclass=Made):
+        pass
+
+    del C
+    gc.collect()
+else:
+    class Meta(type):
+        pass
+
+    class Sub(Meta):
+        pass
+
+    class D(metaclass=Sub if row == "sub" else Meta):
+        pass
+
+    if row == "setattr":
+        setattr(Meta, "__del__", finaliser)
+    else:
+        Meta.__del__ = finaliser  # type: ignore[attr-defined]
+    del D
+    gc.collect()
+print("done")

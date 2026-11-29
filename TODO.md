@@ -561,7 +561,8 @@ means. Order matters: 1 constrains everything after it; 4 is where the next revi
          ("classes ... are reference-counted like any other"), the model first (`RefClass`), then the header. The proxy gap
          left from it is closed (2026-11-24, C-3-82): a mappingproxy of a class's dict holds the dict (`dict_view`), not
          the class. Left from it: a metaclass of the program's with `__del__` stops by name (its
-         finaliser at each class's death, slot_tp_finalize on the class); a class the runtime's own code makes (a prelude's,
+         finaliser at each class's death, slot_tp_finalize on the class), when a class is made with it and when it is stored
+         later (RL-1038, 2026-11-29); a class the runtime's own code makes (a prelude's,
          the bootstrap's) is immortal, as a C type is, which holds for a prelude that makes classes on a program's behalf
          too (none is known).
        * A class's basic weak reference (CPython's: its bases' lists of subclasses, `tp_subclasses`, hold one for as long as

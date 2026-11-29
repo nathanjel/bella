@@ -507,6 +507,10 @@ void type_setattr_generic(ClassObject* cls, const Str* name, Obj value) {
     // [P2+]: an override of __getattribute__ stored after the class was made stops as the class statement's does (review A40, RL-903)
     if (name == intern("__getattribute__") && program_class(cls) && value != type_lookup(types().object, name))
         throw NotImplemented("[P2+] a class that overrides __getattribute__ (spec section 3)");
+    // a finaliser stored on a metaclass of the program's would run at each of its classes' deaths (slot_tp_finalize on the
+    // class), which is not written: the store stops as type_new does for a class made with one (review F48, RL-1038)
+    if (name == intern("__del__") && program_class(cls) && is_subclass(cls, types().type))
+        throw NotImplemented("__del__ stored on the metaclass '" + cls->name + "' (its finaliser at its classes' deaths)");
     cls->set_attr(name, value);                  // the new version before the old value dies (type_setattro)
     if (name == intern("__new__")) update_new_slot(cls);
     if (name == intern("__buffer__") || name == intern("__release_buffer__")) refuse_buffer_hook_below(cls);

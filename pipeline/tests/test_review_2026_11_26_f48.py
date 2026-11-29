@@ -11,6 +11,8 @@ argument list a line), one row a process, compared on standard output, standard 
   of in CPython's order (`atfork`: RL-1070; logging, threading and random register theirs when imported, so a filter, a
   handler or a formatter of the program's own kept the main module's globals from being finalised, a file left open with
   them).
+* A metaclass's `__del__` stored after its classes exist stops by name, as one it has when a class is made does
+  (`metadel`: RL-1038; an assignment, `setattr`, a store on a base metaclass; a plain class's later `__del__` agrees).
 * A class with a long chain of bases is made in time in proportion to it (`basechain`: RL-1039; a chain of 300, a ladder of
   40 diamonds, 60 class statements, and what `__base__` is with slots and built-in bases).
 * What only a built-in module's state holds of the program's is finalised at the exit (`modulestate`: RL-987, the class of
