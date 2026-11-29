@@ -35,6 +35,17 @@ PyCapsule:__doc__
 UnsupportedOperation:__weakref__
 _io._BytesIOBuffer:__buffer__
 _io._BytesIOBuffer:__release_buffer__
+_thread._ExceptHookArgs:__match_args__
+_thread._ExceptHookArgs:__reduce__
+_thread._ExceptHookArgs:__replace__
+_thread._ExceptHookArgs:__repr__
+_thread._ExceptHookArgs:exc_traceback
+_thread._ExceptHookArgs:exc_type
+_thread._ExceptHookArgs:exc_value
+_thread._ExceptHookArgs:n_fields
+_thread._ExceptHookArgs:n_sequence_fields
+_thread._ExceptHookArgs:n_unnamed_fields
+_thread._ExceptHookArgs:thread
 alias:__weakref__
 arg:__weakref__
 arguments:__weakref__

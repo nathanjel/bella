@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import ast
 import functools
+import json
 import os
 import re
 import subprocess
@@ -112,7 +113,10 @@ def surplus() -> list[str]:
 def compare() -> tuple[list[str], list[str]]:
     from pipeline.build import build
     manifest = tomllib.loads((ROOT / "manifest.toml").read_text(encoding="utf-8"))["phase1"]
-    modules = [m for m in manifest["mapped"] + manifest["core"] if m not in NOT_IMPORTED and m not in ("builtins", "sys")]
+    # and the built-in modules a shim writes (_thread), which the table has as cpython_names.py takes them (review F48, RL-1064)
+    lock = json.loads((ROOT / "closure.lock.json").read_text(encoding="utf-8"))
+    shims = sorted(n for n, m in lock["modules"].items() if m["status"] == "shim" and m["kind"] == "builtin")
+    modules = [m for m in manifest["mapped"] + manifest["core"] + shims if m not in NOT_IMPORTED and m not in ("builtins", "sys")]
     scopes = table()
     with tempfile.TemporaryDirectory() as tmp:
         prog = Path(tmp, "prog.py")
