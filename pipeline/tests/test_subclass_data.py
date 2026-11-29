@@ -43,9 +43,9 @@ STOPS = {
 # a registered deviation that shows in the sweep: without OpenSSL's _hashlib (D-20) hashlib.new looks its constructor up by
 # the name in a dict of hashlib.py's own, which hashes a str subclass; CPython's _hashlib.new reads the name's characters
 DEVIATES = {305: "D-20"}
-# the report's reduced programs: selection 11 imports a module of its own the test does not write; what it showed, RL-668
-# (importlib's frames in a traceback), C-8-22 holds since 2026-11-25
-EXAMPLES_OPEN = {11}
+# the report's reduced programs: selection 11 imports a module of its own, which raises (RL-668: importlib's frames in the
+# traceback of importlib.import_module, which C-8-22 holds too since 2026-11-25; the row runs since review F48, RL-1009)
+EXAMPLES_MODULES = {"badmodule.py": 'raise ZeroDivisionError("badmodule")\n'}
 
 
 def _both(program: Path, binary: str, arguments: list[str], folder: Path) -> tuple[subprocess.CompletedProcess[str], subprocess.CompletedProcess[str]]:
@@ -93,11 +93,11 @@ def test_the_reduced_programs_of_review_a31() -> None:
     try:
         program = folder / "prog.py"
         program.write_text((HERE / "subclass_data_examples.txt").read_text(encoding="utf-8"), encoding="utf-8")
+        for name, text in EXAMPLES_MODULES.items():
+            (folder / name).write_text(text, encoding="utf-8")
         binary = str(build(program, "prog.py", notes=False))
         wrong: list[str] = []
         for row in range(37):
-            if row in EXAMPLES_OPEN:
-                continue
             reference, compiled = _both(program, binary, [str(row)], folder)
             assert reference.returncode == 0, (row, reference.stderr[-300:])
             if (compiled.returncode, compiled.stdout) != (reference.returncode, reference.stdout):

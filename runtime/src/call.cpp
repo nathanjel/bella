@@ -4124,7 +4124,7 @@ int run_program(int argc, char** argv, ModuleBody main_body, const char* main_fi
     bool exited = false;                         // Py_Exit from inside the report: no look after the program
     bool ran = false;                            // the program's first line was reached
     Module* main_module = nullptr;               // the program's __main__, once made
-    Ref main_held;                               // _PyRun_SimpleFileObject's `m`: held while the program runs
+    Ref main_held;                               // _PyRun_SimpleFile's `main_module`: held while the program runs
     std::unordered_set<Module*> runtime_own;
     // An exception nothing caught, as Modules/main.c's pymain_exit_err_print takes it. _Py_HandleSystemExitAndKeyboardInterrupt
     // first: a KeyboardInterrupt is noted, for the way the process ends, and reported like any other; a SystemExit is its
@@ -4557,10 +4557,10 @@ int run_program(int argc, char** argv, ModuleBody main_body, const char* main_fi
             flush_io();                          // before the report (RL-227)
             report_uncaught(e);
         }
-        // _PyRun_SimpleFileObject's `done:`: the __file__ it set is taken out of the program's globals again, after the
+        // _PyRun_SimpleFile's `done:`: the __file__ it set is taken out of the program's globals again, after the
         // report of an uncaught exception and before anything that runs at exit (an atexit callback, a __del__) (RL-501)
         if (main_module != nullptr) dict_del(main_module->dict, Obj::of(intern("__file__")));
-        main_module = nullptr;                   // and its `m` let go of (Py_XDECREF(m))
+        main_module = nullptr;                   // and its `main_module` let go of (Py_XDECREF(main_module))
         main_held = Ref{};
         // pymain_check_signals again (Modules/main.c:757), however the program ended: a handler whose signal no look has met
         // yet runs now, with no frame (None), before threading's shutdown and atexit. What it raises is reported as an
