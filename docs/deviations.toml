@@ -71,7 +71,7 @@ decision = 8
 lint = "yes"
 
 [deviations.D-11]
-summary = "breakpoint() prints a warning and continues"
+summary = "breakpoint() calls sys.breakpointhook, as CPython's does; the hook sys starts with prints a warning and continues"
 status = "decided"
 decision = 9
 lint = "yes"
@@ -139,7 +139,7 @@ note = "review log D-6, decided 2026-11-01. Lint flags pbkdf2_hmac, scrypt, algo
 expires = "phase 2 (revisit)"
 
 [deviations.D-21]
-summary = "a compiled program has no CPython installation: sys.executable is the program, sys.prefix, base_prefix, exec_prefix and base_exec_prefix the directory above the one it is in, and sys.version says bella and the compiler (sys.version_info is the pin's)"
+summary = "a compiled program has no CPython installation: sys.executable is the program, sys.prefix, base_prefix, exec_prefix and base_exec_prefix the directory above the one it is in, and sys.version says bella and the compiler (sys.version_info is the pin's); sys._base_executable is sys.executable and sys._home None, as outside a virtual environment, sys._git names bella with no tag or revision, and sys._jit has no JIT (Question 76)"
 status = "accepted"
 lint = "yes"
 note = "gettext, a P1 module, reads sys.base_prefix when it imports and argparse reads sys.executable, neither in the spec's sys surface; proposed and accepted by the author 2026-11-06, with the lint rule: a read of sys.executable is flagged, since a program that starts [sys.executable, '-m', ...] or [sys.executable, '-c', ...] starts itself, not an interpreter"

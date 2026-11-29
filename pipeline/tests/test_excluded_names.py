@@ -58,6 +58,15 @@ EXCLUDED = {
     "sys:getrefcount": "E-05",
     "sys:path_hooks": "E-04", "sys:set_lazy_imports": "E-04", "sys:set_lazy_imports_filter": "E-04",
     "sys:lazy_modules": "D-30",
+    # Question 76 (spec v0.69): the interactive interpreter's, instrumentation that is not tracing, CPython's internals, and the
+    # hooks of the async milestone
+    "sys:__interactivehook__": "E-01", "sys:_baserepl": "E-01",
+    **{f"sys:{name}": "E-03" for name in ("addaudithook", "activate_stack_trampoline", "deactivate_stack_trampoline",
+                                          "is_stack_trampoline_active", "is_remote_debug_enabled", "remote_exec")},
+    **{f"sys:{name}": "E-05" for name in ("getallocatedblocks", "getunicodeinternedsize", "_is_immortal", "_is_interned",
+                                          "_clear_type_cache", "_clear_internal_caches", "_debugmallocstats", "_dump_tracelets")},
+    **{f"sys:{name}": "[P2+]" for name in ("get_asyncgen_hooks", "set_asyncgen_hooks", "get_coroutine_origin_tracking_depth",
+                                           "set_coroutine_origin_tracking_depth")},
 }
 # what the runtime has under a name the type's own dict lacks, and gives as CPython does
 READS = {"frame:__doc__": "read NoneType\n"}

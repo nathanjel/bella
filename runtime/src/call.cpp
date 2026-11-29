@@ -2039,6 +2039,13 @@ constexpr std::string_view BYTECODE = "a code object's bytecode side: a compiled
 constexpr std::string_view FRAMES = "frame introspection: a compiled program has no frame objects of CPython's, E-02";
 constexpr std::string_view TRACING = "tracing and profiling hooks: interpreter instrumentation, E-03";
 constexpr std::string_view REFCOUNT = "CPython's internals: no CPython object graph exists, E-05";
+// the names Question 76 gave to the exclusions and the async milestone (spec v0.69): the interactive interpreter's (E-01),
+// instrumentation that is not tracing (E-03), and the hooks asyncio's event loop sets
+constexpr std::string_view REPL = "the interactive interpreter: a compiled program has none, E-01";
+constexpr std::string_view AUDIT = "audit hooks: interpreter instrumentation, E-03";
+constexpr std::string_view TRAMPOLINE = "the perf trampoline: interpreter instrumentation, E-03";
+constexpr std::string_view REMOTE_DEBUG = "remote debugging: interpreter instrumentation, E-03";
+constexpr std::string_view ASYNC_HOOKS = "the hooks of asynchronous generators and coroutines: the async milestone, [P2+]";
 constexpr AbsentByEntry ABSENT_BY_ENTRY[] = {
     {"_frozen_importlib:_BlockingOnManager", MODULE_LOCKS}, {"_frozen_importlib:_DeadlockError", MODULE_LOCKS},
     {"_frozen_importlib:_DummyModuleLock", MODULE_LOCKS},   {"_frozen_importlib:_ImportLockContext", MODULE_LOCKS},
@@ -2057,13 +2064,19 @@ constexpr AbsentByEntry ABSENT_BY_ENTRY[] = {
     {"frame:f_code", FRAMES},             {"frame:f_generator", FRAMES},       {"frame:f_globals", FRAMES},
     {"frame:f_lasti", FRAMES},            {"frame:f_lineno", FRAMES},          {"frame:f_locals", FRAMES},
     {"frame:f_trace", FRAMES},            {"frame:f_trace_lines", FRAMES},     {"frame:f_trace_opcodes", FRAMES},
-    {"sys:_current_frames", FRAMES},      {"sys:_setprofileallthreads", TRACING}, {"sys:_settraceallthreads", TRACING},
-    {"sys:call_tracing", TRACING},        {"sys:getprofile", TRACING},         {"sys:getrefcount", REFCOUNT},
-    {"sys:gettrace", TRACING},
-    {"sys:lazy_modules", START_LAZY},     {"sys:monitoring", TRACING},
-    {"sys:path_hooks", IMPORT_CUSTOMISATION},               {"sys:set_lazy_imports", IMPORT_CUSTOMISATION},
-    {"sys:set_lazy_imports_filter", IMPORT_CUSTOMISATION},
-    {"sys:setprofile", TRACING},          {"sys:settrace", TRACING},
+    {"sys:__interactivehook__", REPL}, {"sys:_baserepl", REPL}, {"sys:_clear_internal_caches", REFCOUNT},
+    {"sys:_clear_type_cache", REFCOUNT}, {"sys:_current_frames", FRAMES}, {"sys:_debugmallocstats", REFCOUNT},
+    {"sys:_dump_tracelets", REFCOUNT}, {"sys:_is_immortal", REFCOUNT}, {"sys:_is_interned", REFCOUNT},
+    {"sys:_setprofileallthreads", TRACING}, {"sys:_settraceallthreads", TRACING},
+    {"sys:activate_stack_trampoline", TRAMPOLINE}, {"sys:addaudithook", AUDIT}, {"sys:call_tracing", TRACING},
+    {"sys:deactivate_stack_trampoline", TRAMPOLINE}, {"sys:get_asyncgen_hooks", ASYNC_HOOKS},
+    {"sys:get_coroutine_origin_tracking_depth", ASYNC_HOOKS}, {"sys:getallocatedblocks", REFCOUNT},
+    {"sys:getprofile", TRACING}, {"sys:getrefcount", REFCOUNT}, {"sys:gettrace", TRACING},
+    {"sys:getunicodeinternedsize", REFCOUNT}, {"sys:is_remote_debug_enabled", REMOTE_DEBUG},
+    {"sys:is_stack_trampoline_active", TRAMPOLINE}, {"sys:lazy_modules", START_LAZY}, {"sys:monitoring", TRACING},
+    {"sys:path_hooks", IMPORT_CUSTOMISATION}, {"sys:remote_exec", REMOTE_DEBUG}, {"sys:set_asyncgen_hooks", ASYNC_HOOKS},
+    {"sys:set_coroutine_origin_tracking_depth", ASYNC_HOOKS}, {"sys:set_lazy_imports", IMPORT_CUSTOMISATION},
+    {"sys:set_lazy_imports_filter", IMPORT_CUSTOMISATION}, {"sys:setprofile", TRACING}, {"sys:settrace", TRACING},
     {"traceback:tb_frame", FRAMES},       {"traceback:tb_lasti", BYTECODE},
 };
 static_assert(std::ranges::is_sorted(ABSENT_BY_ENTRY, {}, &AbsentByEntry::key));
