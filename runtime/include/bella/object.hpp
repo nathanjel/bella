@@ -407,39 +407,56 @@ struct Str : Object {
         }
     }
 private:
-    void index() {
-        std::u32string cps;
+    // each code point of the UTF-8, to `each`
+    template <class F>
+    void decode(F&& each) const {
         for (std::size_t i = 0; i < text.size();) {
             auto b = static_cast<unsigned char>(text[i]);
             int n = b < 0x80 ? 1 : b < 0xE0 ? 2 : b < 0xF0 ? 3 : 4;
             char32_t c = n == 1 ? b : n == 2 ? (b & 0x1F) : n == 3 ? (b & 0x0F) : (b & 0x07);
             for (int k = 1; k < n && i + k < text.size(); ++k) c = (c << 6) | (static_cast<unsigned char>(text[i + k]) & 0x3F);
-            cps.push_back(c);
+            each(c);
             i += n;
         }
-        length = cps.size();
+    }
+    // The count and the width, then the units, read from the UTF-8 twice and kept nowhere else: an ASCII text, most of a
+    // program's and all of the start's names, is its own units, found by one look at its bytes (review F48, RL-1087: a
+    // u32string of every string made was 15% of a start's instructions)
+    void index() {
+        if (std::ranges::all_of(text, [](char b) { return static_cast<unsigned char>(b) < 0x80; })) {
+            length = text.size();
+            ascii = true;
+            width = 1;
+            units = text;
+            return;
+        }
+        std::size_t count = 0;
         char32_t top = 0;
-        for (char32_t c : cps) top = std::max(top, c);
+        decode([&](char32_t c) {
+            ++count;
+            top = std::max(top, c);
+        });
+        length = count;
         ascii = top < 0x80;
         width = top < 0x100 ? 1 : top < 0x10000 ? 2 : 4;
         if (ascii) { units = text; return; }
         units.reserve(length * width);
-        for (char32_t c : cps)
+        decode([&](char32_t c) {
             for (int k = 0; k < width; ++k) units += static_cast<char>((c >> (8 * k)) & 0xFF);
+        });
     }
 };
-// the table is looked up by the view itself (a transparent hash): a name is copied when it is first interned, not at every
-// look-up (review F48, RL-1086, RL-1087: a copy at each, 24% of a start's instructions)
-struct InternHash {
-    using is_transparent = void;
-    std::size_t operator()(std::string_view s) const noexcept { return std::hash<std::string_view>{}(s); }
-};
+// the table is looked up by the view itself, and its key is a view of the Str's own text, which is never changed (a Str is
+// made where it stays): a name is copied once, when it is first interned, not at every look-up and not for the key (review
+// F48, RL-1086, RL-1087: a copy at each, 24% of a start's instructions)
 inline const Str* intern(std::string_view s) {
-    static std::unordered_map<std::string, std::unique_ptr<Str>, InternHash, std::equal_to<>> table;
+    static std::unordered_map<std::string_view, std::unique_ptr<Str>> table;
     auto it = table.find(s);
     if (it == table.end()) {
-        it = table.emplace(std::string(s), std::make_unique<Str>(std::string(s))).first;
-        it->second->cls = builtin_class("str");
+        auto made = std::make_unique<Str>(std::string(s));
+        made->cls = builtin_class("str");
+        std::string_view key = made->text;
+        it = table.emplace(key, std::move(made)).first;
     }
     return it->second.get();
 }
