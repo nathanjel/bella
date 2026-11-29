@@ -2046,6 +2046,9 @@ constexpr std::string_view AUDIT = "audit hooks: interpreter instrumentation, E-
 constexpr std::string_view TRAMPOLINE = "the perf trampoline: interpreter instrumentation, E-03";
 constexpr std::string_view REMOTE_DEBUG = "remote debugging: interpreter instrumentation, E-03";
 constexpr std::string_view ASYNC_HOOKS = "the hooks of asynchronous generators and coroutines: the async milestone, [P2+]";
+// aiter and anext, async iteration's builtins: async is [P2+] (spec section 3's Statements, async row; DECISIONS 2026-11-22),
+// where they said "not yet" (the manifest's sweep, 1c's gate)
+constexpr std::string_view ASYNC_ITERATION = "async iteration: the async milestone, [P2+]";
 constexpr AbsentByEntry ABSENT_BY_ENTRY[] = {
     {"_frozen_importlib:_BlockingOnManager", MODULE_LOCKS}, {"_frozen_importlib:_DeadlockError", MODULE_LOCKS},
     {"_frozen_importlib:_DummyModuleLock", MODULE_LOCKS},   {"_frozen_importlib:_ImportLockContext", MODULE_LOCKS},
@@ -2055,6 +2058,7 @@ constexpr AbsentByEntry ABSENT_BY_ENTRY[] = {
     {"_frozen_importlib:_has_deadlocked", MODULE_LOCKS},    {"_frozen_importlib:_module_locks", MODULE_LOCKS},
     {"_frozen_importlib:_thread", MODULE_LOCKS},            {"_frozen_importlib:_weakref", MODULE_LOCKS},
     {"builtins:__build_class__", BUILD_CLASS},
+    {"builtins:aiter", ASYNC_ITERATION}, {"builtins:anext", ASYNC_ITERATION},
     {"code:__new__", BYTECODE},           {"code:__replace__", BYTECODE},      {"code:_co_code_adaptive", BYTECODE},
     {"code:_varname_from_oparg", BYTECODE}, {"code:co_branches", BYTECODE},    {"code:co_code", BYTECODE},
     {"code:co_consts", BYTECODE},         {"code:co_exceptiontable", BYTECODE}, {"code:co_lines", BYTECODE},

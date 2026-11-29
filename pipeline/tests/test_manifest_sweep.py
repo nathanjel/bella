@@ -1,0 +1,163 @@
+"""1c's gate (Question 32: B): the sweep of the manifest's modules. Every public module of the closure (closure.lock.json:
+compiled, core, mapped and shim, no part of its name private) is imported by one program, in a branch of its own so that
+only the one asked for runs, and every public name of it (dir(), no leading underscore) is described: its type, the module
+and qualified name of a class or function, and whether it is callable. CPython and the compiled program must agree, but
+where a deviation, an exclusion or [P2+] decides otherwise. What decides is in three tables: the names a module lacks that
+stop by their entry's words (test_excluded_names.EXCLUDED) are left out of the listing on both sides; KNOWN_NAMES are the
+names whose line differs as a deviation says, which must still differ; KNOWN_MODULES stop where their row says, with those
+words; KNOWN_FAILURES fail at their import as CPython does only without site. A name or a module in a table that comes to agree is a failure too, so the tables say what is true. A module the
+lock gains is a row at once.
+
+Run under pytest or directly: python3 -m pipeline.tests.test_manifest_sweep [module ...]
+"""
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+from pipeline.build import build
+
+ROOT = Path(__file__).resolve().parents[2]
+# modules a program may not import: codeop is E-08's (the shim is traceback's alone, review log D-4)
+LEFT_OUT = {"codeop": "E-08: a program's own import of codeop is refused at compile time"}
+# a module's names whose line differs from CPython's, and the decision that lets it: D-20, a module the manifest omits behaves as
+# not installed (no OpenSSL: hashlib's constructors are the built-in modules', pbkdf2_hmac and scrypt absent, compare_digest
+# _operator's; no C accelerators: datetime and decimal are CPython's Python text)
+_HASHES = {"md5", "new", "pbkdf2_hmac", "scrypt", "sha1", "sha224", "sha256", "sha384", "sha512", "sha3_224", "sha3_256",
+           "sha3_384", "sha3_512", "shake_128", "shake_256"}
+KNOWN_NAMES: dict[str, tuple[set[str], str]] = {
+    "datetime": ({"datetime_CAPI"}, "D-20"), "decimal": ({"IEEEContext", "getcontext", "localcontext", "setcontext"}, "D-20"),
+    "hashlib": (_HASHES, "D-20"), "hmac": ({"compare_digest"}, "D-20"), "secrets": ({"compare_digest"}, "D-20"),
+    # what site adds to the builtins: no site runs (spec section 6's Builtins row, D-18), so they are absent, a NameError
+    "builtins": ({"copyright", "credits", "exit", "help", "license", "quit"}, "the Builtins row (site's names, D-18)"),
+}
+# a module whose import fails as CPython's does only without site, and the last line it fails with: genericpath, imported
+# before os, meets the circular import CPython meets under -S, its site having imported os first (D-30's start; review log
+# RL-1109, open: Question 77)
+KNOWN_FAILURES: dict[str, str] = {
+    "genericpath": "AttributeError: partially initialized module 'genericpath' has no attribute '_splitext' (most likely due to a circular import)",
+}
+# the modules that stop as their row says, with the words they stop with
+KNOWN_MODULES: dict[str, str] = {
+    "asyncio": "dir(asyncio) (the async milestone: [P2+], spec section 7's Concurrency row)",
+    "socket": "dir(socket) (sockets: [P2+], spec section 7's Network row)",
+    "subprocess": "dir(subprocess) (processes: [P2+], spec section 7's Process and signals, later row)",
+}
+
+HEAD = '''\
+import sys
+import types
+
+
+def describe(value: object) -> str:
+    kind = type(value).__name__
+    if isinstance(value, (type, types.FunctionType, types.BuiltinFunctionType, types.MethodType)):
+        return f"{kind} {getattr(value, '__module__', None)}.{getattr(value, '__qualname__', None)} {callable(value)}"
+    if isinstance(value, types.ModuleType):
+        return f"module {value.__name__}"
+    return f"{kind} {callable(value)}"
+
+
+row = sys.argv[1]
+'''
+
+
+def modules() -> list[str]:
+    lock = json.loads((ROOT / "closure.lock.json").read_text(encoding="utf-8"))["modules"]
+    return sorted(n for n, v in lock.items() if v["status"] in ("compiled", "core", "mapped", "shim") and n != "__main__"
+                  and not any(part.startswith("_") for part in n.split(".")) and n not in LEFT_OUT)
+
+
+def decided_absent() -> dict[str, list[str]]:
+    """The names each module lacks that stop with their entry's words: left out on both sides."""
+    from pipeline.tests.test_excluded_names import EXCLUDED
+    out: dict[str, list[str]] = {}
+    for row in EXCLUDED:
+        scope, name = row.split(":", 1)
+        out.setdefault(scope, []).append(name)
+    return {scope: sorted(names) for scope, names in out.items()}
+
+
+def program(names: list[str]) -> str:
+    branches = "".join(f'{"if" if i == 0 else "elif"} row == {name!r}:\n    import {name} as module\n' for i, name in enumerate(names))
+    tail = f'''else:
+    raise SystemExit("no such row")
+SKIP = {decided_absent()!r}.get(row, [])
+print("module", module.__name__)
+for name in sorted(dir(module)):
+    if not name.startswith("_") and name not in SKIP:
+        print(name, describe(getattr(module, name)))
+'''
+    return HEAD + branches + tail
+
+
+def without(text: str, names: set[str]) -> list[str]:
+    return [line for line in text.splitlines() if line.split(" ", 1)[0] not in names]
+
+
+def lines_of(text: str, name: str) -> list[str]:
+    return [line for line in text.splitlines() if line.split(" ", 1)[0] == name]
+
+
+def sweep(only: list[str] | None = None) -> dict[str, str]:
+    """The modules that differ, each with the first line where it does."""
+    names = modules()
+    folder = Path(tempfile.mkdtemp(prefix="bella-sweep-"))
+    try:
+        prog = folder / "prog.py"
+        prog.write_text(program(names), encoding="utf-8")
+        binary = str(build(prog, "prog.py", notes=False))
+        env = {**os.environ, "PYTHONHASHSEED": "0"}
+
+        def both(name: str) -> tuple[subprocess.CompletedProcess[str], subprocess.CompletedProcess[str]]:
+            ref, got = (subprocess.run([*command, name], capture_output=True, text=True, env=env, cwd=folder, timeout=300,
+                                       stdin=subprocess.DEVNULL) for command in ([sys.executable, str(prog)], [binary]))
+            return ref, got
+
+        asked = only or names
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            results = dict(zip(asked, pool.map(both, asked), strict=True))
+        differ: dict[str, str] = {}
+        for name, (ref, got) in results.items():
+            said = got.stderr.strip().splitlines()[-1] if got.stderr.strip() else ""
+            if ref.returncode != 0:
+                differ[name] = f"CPython {ref.returncode}: {ref.stderr.strip().splitlines()[-1:]}"
+            elif name in KNOWN_FAILURES:
+                if (got.returncode, said) != (1, KNOWN_FAILURES[name]):
+                    differ[name] = f"compiled {got.returncode} {said!r}, where it was to fail with {KNOWN_FAILURES[name]!r}"
+            elif name in KNOWN_MODULES:
+                if (got.returncode, said) != (70, "bella: not implemented: " + KNOWN_MODULES[name]):
+                    differ[name] = f"compiled {got.returncode} {said!r}, where it is to stop with {KNOWN_MODULES[name]!r}"
+            elif name in KNOWN_NAMES:
+                known, why = KNOWN_NAMES[name]
+                same_names = sorted(n for n in known if lines_of(ref.stdout, n) == lines_of(got.stdout, n))
+                if got.returncode != 0 or without(ref.stdout, known) != without(got.stdout, known) or same_names:
+                    differ[name] = f"compiled {got.returncode} {said!r}; outside {why}'s names it differs, or these agree: {same_names}"
+            elif (got.returncode, got.stdout) != (0, ref.stdout):
+                want, have = ref.stdout.splitlines(), got.stdout.splitlines()
+                first = next((i for i, (a, b) in enumerate(zip(want, have, strict=False)) if a != b), min(len(want), len(have)))
+                differ[name] = (f"exit {got.returncode} {said!r}; line {first}: CPython {want[first] if first < len(want) else None!r}, "
+                                f"compiled {have[first] if first < len(have) else None!r}")
+        return differ
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+
+
+def test_the_manifest_sweep() -> None:
+    if shutil.which("g++") is None:
+        return
+    differ = sweep()
+    assert not differ, "\n".join(f"{n}: {why}" for n, why in sorted(differ.items()))
+
+
+if __name__ == "__main__":
+    found = sweep(sys.argv[1:] or None)
+    for module, why in sorted(found.items()):
+        print(f"{module}: {why}")
+    print(f"{len(found)} differ")

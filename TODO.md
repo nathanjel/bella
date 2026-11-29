@@ -127,7 +127,10 @@ means. Order matters: 1 constrains everything after it; 4 is where the next revi
     C-7-95); the other 20 named by E-01, E-03, E-05 and \[P2+\] (spec v0.69), each stopping with its entry's words;
   * ~~cases for t-strings, `secrets`, `uuid`, `unittest`'s runner and loader, `logging`'s handlers and formatters~~: C-3-91,
     C-7-96 to C-7-99 (2026-11-29), each passing on eval1, eval2 and compiled;
-  * the sweep as a test (`pipeline/tests`), over the whole manifest.
+  * ~~the sweep as a test~~ (`pipeline/tests/test_manifest_sweep.py`, 2026-11-29): 122 public modules of the lock, all agreeing
+    but where a decision says otherwise (D-20's names, site's names, the shims' rows, the names entries exclude); `genericpath`
+    imported before `os` fails as CPython does under -S (RL-1109, Question 77);
+  * a full run before the claim.
 * Measured 2026-11-02 (review log D-10; `docs/measurements.md`, `tools/scope.py`,
   `targets/scope/*.json`): `cli_easy_slugs`'s closure is 73 modules, 3,607 code objects and
   35,360 lines. Its recorded run executes 253 code objects (7 %) and 6,816 lines (19 %); with
