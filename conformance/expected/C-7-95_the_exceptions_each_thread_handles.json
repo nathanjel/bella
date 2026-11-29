@@ -1,0 +1,12 @@
+{
+ "case": "C-7-95_the_exceptions_each_thread_handles.py",
+ "clause": "C-7-95",
+ "spec": "section 7 (the sys surface)",
+ "status": "P1",
+ "source": "Python/sysmodule.c (sys__current_exceptions_impl), Python/pystate.c (_PyThread_CurrentExceptions,",
+ "recorded_with": "3.15.2",
+ "authoritative": true,
+ "stdout": "dict True True TypeError\nTrue True\ninner True\nouter again True\nafter None\na generator [True, True]\nbuiltin_function_or_method sys _current_exceptions True\n",
+ "stderr": "",
+ "exit_code": 0
+}

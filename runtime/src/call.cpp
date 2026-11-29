@@ -13,6 +13,7 @@
 #include <cstdlib>
 #include <string_view>
 #include <fcntl.h>
+#include <dlfcn.h>
 #include <pthread.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -1413,6 +1414,116 @@ Ref sys_audit(Obj, Args a) {                      // sys_audit: no hook can be a
     if (event->text.find('\0') != std::string::npos) raise_new("ValueError", "embedded null character");
     return none_ref();
 }
+// ---- the hooks, the facts of the build and the threads' exceptions (Question 76: A; case C-7-93 to C-7-95) ----
+namespace {
+// PyFile_WriteObject: the stream's write looked up first, then repr() or str() of the value, which is what write is given
+void write_object(Obj value, Obj file, bool raw) {
+    Ref write = getattr(file, intern("write"));
+    Ref text = raw ? str_of(value) : repr_of(value);
+    Ref done = invoke(write.get(), {text.get()});
+}
+// sys_displayhook_unencodable: the repr made again, encoded in the stream's encoding with backslashreplace, and handed to the
+// stream's buffer, or, where it has none, decoded again and written to the stream
+void display_unencodable(Obj out, Obj value) {
+    Ref encoding = getattr(out, intern("encoding"));
+    if (as_str(encoding.get()) == nullptr) raise_new("TypeError", "bad argument type for built-in operation");   // PyUnicode_AsUTF8
+    Ref text = repr_of(value);
+    Ref encode = getattr(text.get(), intern("encode"));
+    Ref replace = str_new("backslashreplace");
+    Ref encoded = invoke(encode.get(), {encoding.get(), replace.get()});
+    Ref buffer = optional_getattr(out, intern("buffer"));
+    if (!buffer.get().is_unset()) {
+        Ref write = getattr(buffer.get(), intern("write"));
+        Ref done = invoke(write.get(), {encoded.get()});
+        return;
+    }
+    Ref decode = getattr(encoded.get(), intern("decode"));
+    Ref strict = str_new("strict");
+    Ref escaped = invoke(decode.get(), {encoding.get(), strict.get()});
+    write_object(escaped.get(), out, true);
+}
+}  // namespace
+// sys_displayhook: the builtins module sys.modules holds, or "lost builtins module", None or not; nothing for None; for anything
+// else `_` is None first (a repr that reads it finds no older value), the repr and a newline go to sys.stdout ("lost sys.stdout"
+// when sys has none or None), and `_` is the value. A repr the stream cannot encode goes as display_unencodable says, the error
+// let go of first
+Ref sys_displayhook(Obj, Args a) {
+    onearg(a, "sys.displayhook");
+    Ref builtins = Ref::share(dict_get(sys_modules(), Obj::of(intern("builtins"))));
+    if (builtins.get().is_unset()) raise_new("RuntimeError", "lost builtins module");
+    Obj value = a.pos(0);
+    if (value == None()) return none_ref();
+    setattr(builtins.get(), intern("_"), None());
+    Obj out = std_stream("stdout");
+    if (out.is_unset() || out == None()) raise_new("RuntimeError", "lost sys.stdout");
+    Ref held = Ref::share(out);
+    bool unencodable = false;
+    try {
+        write_object(value, out, false);
+    } catch (const PyError& e) {
+        if (!isinstance(e.exc.get(), exception_class("UnicodeEncodeError"))) rethrow(e);
+        unencodable = true;
+    }
+    if (unencodable) display_unencodable(out, value);
+    Ref newline = str_new("\n");
+    write_object(newline.get(), out, true);
+    setattr(builtins.get(), intern("_"), value);
+    return none_ref();
+}
+// sys_breakpointhook where pdb cannot be imported (D-11): nothing under PYTHONBREAKPOINT=0, CPython's warning for a hook it
+// cannot import otherwise, and the program goes on. A hook PYTHONBREAKPOINT names is an import by a computed name: it stops
+// by name. breakpoint() (runtime/prelude/builtins.py) calls whatever sys.breakpointhook is
+Ref sys_breakpointhook(Obj, Args) {
+    const char* named = std::getenv("PYTHONBREAKPOINT");   // Py_GETENV: the process's environment as it is now
+    std::string_view env = named == nullptr ? std::string_view{} : std::string_view(named);
+    if (env == "0") return none_ref();
+    if (!env.empty()) throw NotImplemented("breakpoint() with PYTHONBREAKPOINT naming a hook (" + std::string(env) + ": an import by a computed name)");
+    runtime_warn("RuntimeWarning", "Ignoring unimportable $PYTHONBREAKPOINT: \"pdb.set_trace\"");
+    return none_ref();
+}
+// _PyThread_CurrentExceptions: each thread's identifier to what it handles (_PyErr_GetTopmostException), None for nothing; a
+// program has one thread
+Ref sys_current_exceptions(Obj, Args a) {
+    noargs(a, "sys._current_exceptions");
+    Ref out = dict_new();
+    Ref ident = int_from_i64(static_cast<std::int64_t>(pthread_self()));   // threading.get_ident()'s
+    const auto& stack = handled_exceptions();
+    dict_set(static_cast<Dict*>(out.get().object()), ident.get(), stack.empty() ? None() : stack.back());
+    return out;
+}
+Ref sys_is_gil_enabled(Obj, Args a) {             // a build with the GIL, as the pin's is
+    noargs(a, "sys._is_gil_enabled");
+    return Ref::steal(boolean(true));
+}
+namespace {
+int& dlopen_flags() {                            // interp->dlopenflags: RTLD_NOW, as _PyInterpreterState_New sets it
+    static int flags = RTLD_NOW;
+    return flags;
+}
+}  // namespace
+// No extension module is ever loaded (the closed world): the flags are kept for getdlopenflags, which is all that reads them
+Ref sys_getdlopenflags(Obj, Args a) {
+    noargs(a, "sys.getdlopenflags");
+    return int_from_i64(dlopen_flags());
+}
+Ref sys_setdlopenflags(Obj, Args a) {
+    onearg(a, "sys.setdlopenflags");
+    dlopen_flags() = c_int_arg(a.pos(0));
+    return none_ref();
+}
+// sys._jit's three questions: the runtime has no JIT, so none is available, enabled or running
+Ref jit_is_available(Obj, Args a) {
+    noargs(a, "sys._jit.is_available");
+    return Ref::steal(boolean(false));
+}
+Ref jit_is_enabled(Obj, Args a) {
+    noargs(a, "sys._jit.is_enabled");
+    return Ref::steal(boolean(false));
+}
+Ref jit_is_active(Obj, Args a) {
+    noargs(a, "sys._jit.is_active");
+    return Ref::steal(boolean(false));
+}
 Ref sys_get_cpu_count_config(Obj, Args a) {       // config->cpu_count: PYTHON_CPU_COUNT as it was at the start, -1 without it
     noargs(a, "sys._get_cpu_count_config");
     return int_from_i64(start_up().cpu_count);
@@ -1825,6 +1936,33 @@ Module* make_sys(int argc, char** argv) {
         for (const char* n : {"prefix", "base_prefix", "exec_prefix", "base_exec_prefix"}) put(d, n, root.get());
     }
     put(d, "platform", Obj::of(intern("linux")));
+    // the facts of the build (Question 76: A): the compiled program's own, as sys.version is. No virtual environment: the base
+    // executable is the executable and there is no home, as CPython's are outside one; no macOS framework; the source's identity
+    // is the implementation's name with no git tag or revision, as a CPython built outside git has
+    put(d, "_base_executable", dict_get(d, Obj::of(intern("executable"))));
+    put(d, "_framework", Obj::of(intern("")));
+    put(d, "_home", None());
+    {
+        Ref git = tuple_new({Obj::of(intern("bella")), Obj::of(intern("")), Obj::of(intern(""))});
+        put(d, "_git", git.get());
+    }
+    put_builtin(d, "displayhook", sys_displayhook);
+    put(d, "__displayhook__", dict_get(d, Obj::of(intern("displayhook"))));
+    put_builtin(d, "breakpointhook", sys_breakpointhook);
+    put(d, "__breakpointhook__", dict_get(d, Obj::of(intern("breakpointhook"))));
+    put_builtin(d, "_current_exceptions", sys_current_exceptions);
+    put_builtin(d, "_is_gil_enabled", sys_is_gil_enabled);
+    put_builtin(d, "getdlopenflags", sys_getdlopenflags);
+    put_builtin(d, "setdlopenflags", sys_setdlopenflags);
+    {                                            // sys._jit, a module of its own in no sys.modules: is_available, is_enabled, is_active
+        Module* jit = new_module("sys._jit");
+        put(jit->dict, "__doc__", cpython_doc("sys._jit"));
+        put_builtin(jit->dict, "is_available", jit_is_available);
+        put_builtin(jit->dict, "is_enabled", jit_is_enabled);
+        put_builtin(jit->dict, "is_active", jit_is_active);
+        adopt_functions(jit);
+        put(d, "_jit", Obj::of(jit));
+    }
     put_builtin(d, "audit", sys_audit);
     put_builtin(d, "_get_cpu_count_config", sys_get_cpu_count_config);
     {                                            // the pin's: a name here says CPython has it, and an import of one the runtime lacks stops by name
@@ -2655,11 +2793,6 @@ Ref i_bella_readline(Obj, Args a) {
 Ref i_bella_type_name(Obj, Args a) {             // PyErr_Format's %T: PyType_GetFullyQualifiedName of the object's type
     positional_only(a, "_bella_type_name", 1, 1);
     return str_new(fully_qualified_name(type_of(a.pos(0))));
-}
-Ref i_bella_getenv(Obj, Args a) {                // Py_GETENV: the process's environment as it is now, None for a name that is not in it
-    positional_only(a, "_bella_getenv", 1, 1);
-    const char* value = std::getenv(name_arg(a.pos(0))->text.c_str());
-    return value == nullptr ? none_ref() : str_new(value);
 }
 // The frame a traceback's entry stands for, where an adaptation walks a traceback's frames (traceback's
 // _walk_tb_with_full_positions; runtime/replaced): the frame object the frame's entries share (tb_frame), a new one for an entry
@@ -4291,10 +4424,10 @@ int run_program(int argc, char** argv, ModuleBody main_body, const char* main_fi
                     Ref unpack = own(new Builtin("_unpack_keywords", i_unpack_keywords));   // _PyArg_UnpackKeywords, as every prelude has it
                     put(pm->dict, "_unpack_keywords", unpack.get());
                 }
-                if (std::string_view(pm_entry.name) == "builtins")   // builtins.py: input() and breakpoint()
+                if (std::string_view(pm_entry.name) == "builtins")   // builtins.py: input()
                     for (auto [n, fn] : std::initializer_list<std::pair<const char*, NativeFn>>{
                              {"_bella_isatty", i_bella_isatty}, {"_bella_readline", i_bella_readline}, {"_bella_type_name", i_bella_type_name},
-                             {"_bella_getenv", i_bella_getenv}, {"_bella_refuse", i_bella_refuse}, {"_warn", i_bella_import_warning}}) {
+                             {"_bella_refuse", i_bella_refuse}}) {
                         Ref b = own(new Builtin(n, fn));
                         put(pm->dict, n, b.get());
                     }

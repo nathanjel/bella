@@ -144,20 +144,13 @@ def input(*args: object, **kwds: object) -> object:  # noqa: A001
 
 
 def breakpoint(*args: object, **kws: object) -> object:  # noqa: A001
-    """builtin_breakpoint: sys.breakpointhook, called with the arguments. sys has no hook of its own here (the sys surface of
-    section 7), so one the program put there is called, and without one this is sys_breakpointhook where pdb cannot be imported
-    (D-11): nothing under PYTHONBREAKPOINT=0, else CPython's warning for a hook it cannot import, and the program goes on. A
-    hook named by PYTHONBREAKPOINT is an import by a computed name, and stops by name."""
+    """builtin_breakpoint: whatever sys.breakpointhook is, called with the arguments, and "lost sys.breakpointhook" where sys
+    has none (PySys_GetAttrString). The hook sys starts with is sys_breakpointhook where pdb cannot be imported (D-11;
+    runtime/src/call.cpp, Question 76)."""
     hook = sys.__dict__.get("breakpointhook", _NO_HOOK)
-    if hook is not _NO_HOOK:
-        return hook(*args, **kws)  # type: ignore[operator]
-    named = _bella_getenv("PYTHONBREAKPOINT")
-    if named == "0":
-        return None
-    if named:
-        _bella_refuse("breakpoint() with PYTHONBREAKPOINT naming a hook (" + named + ": an import by a computed name)")
-    _warn('Ignoring unimportable $PYTHONBREAKPOINT: "pdb.set_trace"', "RuntimeWarning")
-    return None
+    if hook is _NO_HOOK:
+        raise RuntimeError("lost sys.breakpointhook")
+    return hook(*args, **kws)  # type: ignore[operator]
 
 
 try:
@@ -168,9 +161,7 @@ try:
     _bella_isatty                                # noqa: B018  # isatty(fd)
     _bella_readline                              # noqa: B018  # PyOS_Readline over PyOS_StdioReadline
     _bella_type_name                             # noqa: B018  # PyErr_Format's %T: the type's fully qualified name
-    _bella_getenv                                # noqa: B018  # Py_GETENV
     _bella_refuse                                # noqa: B018  # a stop by name
-    _warn                                        # noqa: B018  # PyErr_WarnEx(category, message, 1): a message and the category's name
     _type_name                                   # noqa: B018  # _PyType_Name(Py_TYPE(x)): tp_name after its last dot, no attribute of the class (RL-767)
     _class_name                                  # noqa: B018  # _PyType_Name of a class itself
     _own_dict                                    # noqa: B018  # PyObject_GenericGetDict: the object's dict, whatever a class has under __dict__
@@ -178,13 +169,11 @@ try:
 except NameError:                                # CPython runs this file (runtime/tests/test_prelude.py): what stands for them
     import operator
     import os
-    import warnings
     from collections.abc import Callable
 
     _bella_new_instance: Callable[..., object] = object.__new__
     _number_index: Callable[[object], int] = operator.index
     _bella_isatty: Callable[[int], bool] = os.isatty
-    _bella_getenv: Callable[[str], str | None] = os.environ.get
 
     def _bella_readline(prompt: bytes) -> bytes | None:
         raise AssertionError("no terminal under the tests")
@@ -201,9 +190,6 @@ except NameError:                                # CPython runs this file (runti
 
     def _method_new(function: object, obj: object) -> object:   # a stand-in for CPython's run of this file (it checks)
         return type(_bella_refuse.__get__(0))(function, obj)  # type: ignore[call-arg]
-
-    def _warn(message: str, category: str) -> None:
-        warnings.warn(message, {"RuntimeWarning": RuntimeWarning}[category], stacklevel=3)
 
     def _tp_name(obj: object) -> str:
         return type(obj).__name__

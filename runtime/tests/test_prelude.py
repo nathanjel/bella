@@ -157,41 +157,30 @@ def test_input_matches_the_builtin() -> None:
         assert got == want, f"input(*{prompt}) over {lines}, {kwargs}:\n  prelude {got}\n  builtin {want}"
 
 
-def test_breakpoint_matches_the_builtin_without_pdb() -> None:
-    """sys.breakpointhook as the program set it, PYTHONBREAKPOINT=0, and the default with pdb unimportable (what D-11 is)."""
-    import os
-    import warnings
+def test_breakpoint_matches_the_builtin() -> None:
+    """builtin_breakpoint: whatever sys.breakpointhook is, called with the arguments, and RuntimeError without one. The hook sys
+    starts with is the runtime's (sys_breakpointhook, D-11; Question 76), held by the compiled tests (test_input)."""
     prelude = load("builtins")
-    saved_hook, saved_pdb, saved_env = sys.breakpointhook, sys.modules.get("pdb"), os.environ.get("PYTHONBREAKPOINT")
+    saved_hook = sys.breakpointhook
     try:
         for fn in (builtins.breakpoint, prelude.breakpoint):
             sys.breakpointhook = lambda *args, **kws: ("hook", args, kws)
             assert fn(1, key=2) == ("hook", (1,), {"key": 2})
-        sys.breakpointhook = sys.__breakpointhook__
-        del sys.breakpointhook                   # the prelude's sys has none of its own
-        sys.modules["pdb"] = None  # type: ignore[assignment]
-        os.environ["PYTHONBREAKPOINT"] = "0"
-        with warnings.catch_warnings(record=True) as caught:
-            warnings.simplefilter("always")
-            assert prelude.breakpoint(1, key=2) is None and not caught
-        del os.environ["PYTHONBREAKPOINT"]
         seen = []
-        for fn in (sys.__breakpointhook__, prelude.breakpoint):
-            with warnings.catch_warnings(record=True) as caught:
-                warnings.simplefilter("always")
-                assert fn() is None
-            seen.append([(str(w.message), w.category) for w in caught])
-        assert seen[0] == seen[1] == [('Ignoring unimportable $PYTHONBREAKPOINT: "pdb.set_trace"', RuntimeWarning)], seen
+        for fn in (builtins.breakpoint, prelude.breakpoint):
+            sys.breakpointhook = None  # type: ignore[assignment]
+            try:
+                fn()
+            except TypeError:
+                seen.append("TypeError")
+            del sys.breakpointhook
+            try:
+                fn()
+            except RuntimeError as exc:
+                seen.append(str(exc))
+        assert seen == ["TypeError", "lost sys.breakpointhook"] * 2, seen
     finally:
         sys.breakpointhook = saved_hook
-        if saved_pdb is None:
-            sys.modules.pop("pdb", None)
-        else:
-            sys.modules["pdb"] = saved_pdb
-        if saved_env is None:
-            os.environ.pop("PYTHONBREAKPOINT", None)
-        else:
-            os.environ["PYTHONBREAKPOINT"] = saved_env
 
 
 def test_print_does_nothing_without_a_stdout() -> None:

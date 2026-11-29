@@ -1449,6 +1449,7 @@ Ref i_hash_xof(Obj, Args a);                                 // (state, length) 
 Ref i_zlib(Obj, Args a);                                     // runtime/src/zlib.cpp: _zlib(name, ...) over zlib 1.3.2
 Ref i_tokenizer(Obj, Args a);                                // runtime/src/tokenizer.cpp: _tokenizer(name, ...) over CPython's lexer
 Ref i_bella_import_warning(Obj, Args a);
+void runtime_warn(const char* category, const std::string& message);   // PyErr_WarnEx through the _warnings prelude (imports.cpp)
 Ref i_bella_set_lazy_attributes(Obj, Args a);
 
 // ---- signals (runtime/src/signals.cpp: Modules/signalmodule.c's C half, and the evaluation loop's handle_signals) ----

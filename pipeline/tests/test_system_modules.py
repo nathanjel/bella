@@ -1226,7 +1226,7 @@ def test_a_name_the_program_deleted_is_absent() -> None:
     same(DELETED)
     same(GLOBALS_DELETED)
     same(BUILTIN_DELETED)
-    for body, name in (("import sys\ndel sys.maxsize\nsys.abi_info", "sys.abi_info"), ("import math\ndel math.pi\naiter", "the name 'aiter'"),
+    for body, name in (("import sys\ndel sys.maxsize\nsys.getunicodeinternedsize", "sys.getunicodeinternedsize"), ("import math\ndel math.pi\naiter", "the name 'aiter'"),
                        ("import builtins, math\ndel math.pi\nbuiltins.anext", "builtins.anext")):
         with tempfile.TemporaryDirectory() as tmp:
             prog = Path(tmp, "prog.py")

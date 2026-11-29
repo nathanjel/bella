@@ -171,6 +171,9 @@ C-7-83_traceback_from_its_entries.py
 C-7-90_an_unsigned_argument_out_of_range.py
 C-7-91_an_abstract_ast_node_class_instantiated.py
 C-7-92_a_struct_made_and_initialised.py
+C-7-93_the_display_and_breakpoint_hooks.py
+C-7-94_the_facts_of_the_build.py
+C-7-95_the_exceptions_each_thread_handles.py
 C-8-01_partially_initialised_module.py
 C-8-02_builtins_fallthrough.py
 C-8-03_locals_detached.py

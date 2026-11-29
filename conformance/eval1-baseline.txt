@@ -155,6 +155,9 @@ C-7-80_cmath.py
 C-7-81_unicodedata_database.py
 C-7-82_suggestions.py
 C-7-92_a_struct_made_and_initialised.py
+C-7-93_the_display_and_breakpoint_hooks.py
+C-7-94_the_facts_of_the_build.py
+C-7-95_the_exceptions_each_thread_handles.py
 C-8-01_partially_initialised_module.py
 C-8-02_builtins_fallthrough.py
 C-8-04_import_at_statement_position.py

@@ -1675,6 +1675,7 @@ Ref i_bella_import_warning(Obj, Args a) {        // _warnings.warn(msg, ImportWa
     runtime_warning(a.npos == 2 ? name_arg(a.pos(1))->text.c_str() : "ImportWarning", name_arg(a.pos(0))->text);
     return none_ref();
 }
+void runtime_warn(const char* category, const std::string& message) { runtime_warning(category, message); }
 bool& shutting_down() {
     static bool down = false;
     return down;

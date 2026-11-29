@@ -1,0 +1,12 @@
+{
+ "case": "C-7-93_the_display_and_breakpoint_hooks.py",
+ "clause": "C-7-93",
+ "spec": "section 7 (the sys surface), D-11 (breakpoint)",
+ "status": "P1",
+ "source": "Python/sysmodule.c (sys_displayhook, sys_displayhook_unencodable, sys_breakpointhook), Python/bltinmodule.c",
+ "recorded_with": "3.15.2",
+ "authoritative": true,
+ "stdout": "displayhook True builtin_function_or_method displayhook displayhook sys True\nbreakpointhook True builtin_function_or_method breakpointhook breakpointhook sys True\nNone: ('None', [], \"'before'\")\nan int: ('None', ['write looked up', \"write '42'\", 'write looked up', \"write '\\\\n'\"], 'the value')\na str: ('None', ['write looked up', 'write \\'\"a\\\\\\'b\"\\'', 'write looked up', \"write '\\\\n'\"], 'the value')\na repr that notes: ('None', ['write looked up', 'repr, _ is NoneType', \"write '<logged>'\", 'write looked up', \"write '\\\\n'\"], 'the value')\na repr that fails: ('ZeroDivisionError', ['write looked up'], 'None')\na write that fails: ('OSError', ['write looked up'], 'None')\nunencodable, with a buffer: ('None', ['write looked up', 'repr, _ is NoneType', 'repr, _ is NoneType', \"buffer.write b'caf\\\\\\\\xe9'\", 'write looked up', \"write '\\\\n'\"], 'the value')\nunencodable, without one: ('None', ['write looked up', 'repr, _ is NoneType', 'repr, _ is NoneType', 'write looked up', \"write 'caf\\\\\\\\xe9'\", 'write looked up', \"write '\\\\n'\"], 'the value')\nunencodable, a str: ('None', ['write looked up', 'buffer.write b\"\\'\\\\\\\\xe9\\'\"', 'write looked up', \"write '\\\\n'\"], 'the value')\narguments: TypeError TypeError TypeError\nwithout a stdout: ('RuntimeError', 'None') with None there: ('RuntimeError', 'None')\nwithout builtins in sys.modules: ('RuntimeError', 'RuntimeError')\nreplaced: True\nbreakpoint, a hook of the program's: (\"the program's hook\", (), {}) (\"the program's hook\", (1, 2), {'key': 3})\nbreakpoint, None as the hook: TypeError\nbreakpoint, no hook: RuntimeError\nthe default hook, switched off: None None None\n",
+ "stderr": "",
+ "exit_code": 0
+}

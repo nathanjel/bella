@@ -1,0 +1,12 @@
+{
+ "case": "C-7-94_the_facts_of_the_build.py",
+ "clause": "C-7-94",
+ "spec": "section 7 (the sys surface)",
+ "status": "P1",
+ "source": "Python/sysmodule.c (_PySys_InitCore: _git, _framework, abi_info; sys__is_gil_enabled_impl, sys_getdlopenflags_impl,",
+ "recorded_with": "3.15.2",
+ "authoritative": true,
+ "stdout": "str '' True\ntuple 3 ['str', 'str', 'str']\nmodule sys._jit 'Utilities for observing just-in-time compilation.' None None None False ['is_active', 'is_available', 'is_enabled']\nbool False False builtin_function_or_method sys._jit is_enabled True TypeError\nSimpleNamespace namespace(pointer_bits=64, free_threaded=False, debug=False, byteorder='little') 64 False False little ['byteorder', 'debug', 'free_threaded', 'pointer_bits']\nTrue TypeError\n2 True TypeError\nNone True TypeError TypeError OverflowError TypeError None -1\n_is_gil_enabled builtin_function_or_method sys True\ngetdlopenflags builtin_function_or_method sys True\nsetdlopenflags builtin_function_or_method sys True\n",
+ "stderr": "",
+ "exit_code": 0
+}
