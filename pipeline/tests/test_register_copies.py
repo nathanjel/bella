@@ -13,10 +13,9 @@ import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-# where the two copies differ until the author's words change the spec's (Question 75's draft): D-08's status says lint
-# flags such uses where it can see the exception's type, and its lint column says No; D-35's row, added with Question 74,
-# has no status cell, so its lint answer stands in the status column
-KNOWN: dict[str, tuple[str, str]] = {"D-08 lint": ("no", "yes"), "D-35 status": ("yes", "decided")}
+# where the two copies differ, each with the decision that lets it (none since Question 75, which made D-08's lint
+# partial in both and gave D-35's row its status cell)
+KNOWN: dict[str, tuple[str, str]] = {}
 
 
 def spec_entries() -> tuple[dict[str, tuple[str, str]], set[str]]:

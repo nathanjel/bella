@@ -54,7 +54,7 @@ note = "unspecified in CPython but for one order: its language reference does no
 summary = "runtime-generated human-readable wording of built-in exception messages"
 status = "decided"
 decision = 11
-lint = "yes"
+lint = "partial"
 expires = "phase 2 (revisit)"
 note = "structured and user-supplied payloads stay observable: user args, KeyError key, OSError errno/filename, StopIteration.value, UnicodeError fields, .name of AttributeError/NameError/ImportError; programs that branch on exempt wording are outside the guarantee; the harness masks wording per exception type"
 
