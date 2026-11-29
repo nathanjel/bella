@@ -758,7 +758,7 @@ author has seen the measurement. In this order:
   RL-997); Question 47 and D-33 (RL-1024 to RL-1031, RL-1065 to RL-1069); ~~what D-17 says of frames CPython enters with no check of the limit~~ (Question 49, answered A on 2026-11-26:
   registered, spec v0.44; RL-980); ~~the entries `decimal` and `datetime` take as Python modules~~ (Question 50, answered B on 2026-11-26: their
   frames are none a program sees, D-20 lists the rest, spec v0.45; RL-983); ~~what D-19 says of code objects and the C modules' functions~~ (Question 71, answered A on
-  2026-11-28: D-19 names them, section 8 no longer calls the code invisible, spec v0.65; RL-1014, and RL-1105 fixed with it); ~~how a review's findings are sorted~~ (Question 72, answered B on 2026-11-29: each verdict names its kind, an exotic one is fixed when exact, small and free at run time and goes to the author by class otherwise; the review log's opening, RL-1100); D-03's "CPython already warns" and its lint (RL-977, Question 73).
+  2026-11-28: D-19 names them, section 8 no longer calls the code invisible, spec v0.65; RL-1014, and RL-1105 fixed with it); ~~how a review's findings are sorted~~ (Question 72, answered B on 2026-11-29: each verdict names its kind, an exotic one is fixed when exact, small and free at run time and goes to the author by class otherwise; the review log's opening, RL-1100); ~~D-03's "CPython already warns" and its lint~~ (Question 73, answered A on 2026-11-29: CPython's reference leaves it to the implementation and its compiler warns for a literal only, the lint partial, spec v0.66; RL-977); RL-1017's sentence in Question 45's entry (a record).
 * ~~**What only a built-in module's state holds, let go of at the exit (RL-987; the class of RL-1070).**~~ Done 2026-11-27
   (`_csv._dialects`, `_struct._cache`, sys's dict cleared last; `modulestate`, 9 rows). D-07 promises that
   which objects are finalised at the exit is CPython's. Measured 2026-11-26: an object with a finaliser given to
@@ -861,8 +861,10 @@ The review log has each with its reproduction (`docs/reviews/review-log.md`, RL-
   BaseException's (CPython's `_PyExc_InitTypes` gives those `BaseException_vectorcall`), read from the runtime's class
   dicts, no table. A call without a star unchanged; the starred call's cost measured (it loses a copy).
 * **D-03 widened (the author, Question 37, 2026-11-24: B; spec v0.33; DECISIONS).** Identity between equal immutable
-  values in either direction, identity only; RL-699 to RL-701, RL-704, RL-719 and RL-720 covered. Left: bella-lint's rule
-  (`is`/`is not` with a literal operand or one declared int, float, complex, str, bytes, tuple or frozenset).
+  values in either direction, identity only; RL-699 to RL-701, RL-704, RL-719 and RL-720 covered. Left: bella-lint's rule, partial
+  (`is`/`is not` with a literal operand other than None, True, False and Ellipsis, as CPython warns, or one declared
+  int, float, complex, str, bytes, tuple or frozenset; not operands declared object, a type parameter, a union or a
+  protocol, nor `operator.is_` or `assertIs`: Question 73, 2026-11-29, RL-977).
 * **Tuples of constants folded as CPython's compiler folds them (the author, Question 37, 2026-11-24: B; RL-623).** Case
   first, CPython passing, of identity and of the counts of objects made (`def pair(): return (11, 22)`, `pair() is
   pair()`; a nested tuple; `-1` and a folded operation inside one; `x in [1, 2]` and `for x in [1, 2]` as a tuple
