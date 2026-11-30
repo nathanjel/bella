@@ -817,10 +817,9 @@ author has seen the measurement. In this order:
   (A, spec v0.73): the rows narrowed to what stops (`inspect.getsource` out, C-7-101; `threading`'s `_all_threads` pair;
   `dis` where it reads bytecode; `codeop`'s three, whose stop now ends "E-08)"; `timeit` and `pydoc` whole; `tracemalloc`'s
   import a ModuleNotFoundError, D-20), and the build says `dis`'s nine, `codeop`'s three and `tracemalloc`'s import.
-  **Open, the author's (Question 81 to ask):** `inspect`'s source functions over `decimal` and `datetime` read
-  `_pydecimal.py` and `_pydatetime.py` where CPython with its C modules raises OSError or TypeError (D-20 lists the
-  accepted differences, and this one is not listed; CPython with `_decimal`, `_datetime` and `_hashlib` blocked gives
-  exactly the compiled output); 15 of 510 rows of the library sweep.
+  ~~`inspect`'s source functions over `decimal` and `datetime`~~ (the Python versions' files, where CPython with its C
+  modules raises): listed in D-20 2026-11-30 with their class (`type()`, inspect's predicates, `decimal.__file__`) as
+  Question 81 answered it (A, spec v0.74; test_pure_python_accelerators holds it to CPython with the C modules blocked).
 * **The other defects**, each with a sweep of its class kept as a test (RL-1037, RL-1044, RL-1054, RL-1060, RL-1075, RL-965,
   RL-992, RL-1048, RL-1050, RL-1052, RL-1012, RL-1025, RL-1043, RL-1065 to RL-1068, RL-1094, RL-1058 and RL-1063 done 2026-11-27,
   RL-1013 with RL-1102 part 1 (Question 54, answered A on 2026-11-28: writes to `sys.modules` \[P1\], a second module
