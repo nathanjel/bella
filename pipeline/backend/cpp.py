@@ -1140,8 +1140,8 @@ class Emitter:
                 if not kw:
                     return f"rt::invoke({a(f)}, {{{pos}}})"
                 names = ", ".join(self.name(k) for k, _ in kw)
-                values = ", ".join(a(v) for _, v in kw)
-                return f"rt::invoke_kw({a(f)}, {{{pos}}}, {{{names}}}, {{{values}}})"
+                every = ", ".join([*map(a, args), *(a(v) for _, v in kw)])   # the positional arguments, then the keywords' values
+                return f"rt::invoke_kw({a(f)}, {{{every}}}, {{{names}}})"
             case G.CallEx(f, args, kwargs):
                 return f"rt::call_ex({a(f)}, {a(args)}, {a(kwargs)})"
             case G.Runtime(name, args, kw):

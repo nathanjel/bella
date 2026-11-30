@@ -703,8 +703,10 @@ means. Order matters: 1 constrains everything after it; 4 is where the next revi
     `runtime/src/json.cpp`, the prelude keeping the types; on 8 MiB nested lists 2,064 bytes a level to 96, dicts 3,104 to
     208, a decoded document 1,695 to 256 (CPython 144, 257, 128); a 320 KB document encoded in 13 ms where it took 445 and
     decoded in 13.5 where it took 410 (CPython 4.2 and 5.7); five differences of the prelude's put right with it;
-    design.md "json's walks in C++", `test_json_walk.py`); a thin `invoke` for plain functions (up to 384 bytes a call),
-    measured before it is kept. Later, and not now (the author, 2026-11-30): where the annotations make a call certain (a
+    design.md "json's walks in C++", `test_json_walk.py`); ~~a thin `invoke`~~ (done 2026-11-30, measured and kept:
+    inline in `runtime.hpp` for a Python function and a bound method, keyword calls one list; a plain call 624 bytes a level
+    to 304, a method 1,008 to 687, a closure 1,264 to 591, keyword calls 20 per cent faster, the rest as fast; design.md "A
+    thin `invoke`"). Later, and not now (the author, 2026-11-30): where the annotations make a call certain (a
     plain function or a method of a class of the program's, its arguments known), the call goes to the C++ function
     directly, with no `invoke` at all; the thin `invoke` first. Not heap frames (a new function model) and not larger
     reservations (an address-space limit undoes them, Question 69).
@@ -870,9 +872,9 @@ author has seen the measurement. In this order:
      under the memoryview below; C-6-27, C-6-28, C-7-100).
   3. ~~*Section 4's compile-time refusals and the eval legs*~~ (RL-1102): done 2026-11-30 (Question 79, B; the eval legs
      `8f58a76`); the five rows section 4 named that run narrowed 2026-11-30 (Question 80, A).
-  4. *The stack's cost items* (Question 70, under Later): ~~frame slots reused by liveness~~ (2026-11-30), ~~`_json`'s walk
-     in C++~~ (2026-11-30), a thin `invoke` measured; before 5, since both rewrite what a call keeps on the stack (RL-1098).
-     Then the %T and %N sweep (under Later), a small step.
+  4. ~~*The stack's cost items*~~ (Question 70, under Later): frame slots reused by liveness, `_json`'s walk in C++ and a
+     thin `invoke`, all three done 2026-11-30, before 5 as RL-1098 asked. Then the %T and %N sweep (under Later), a small
+     step.
   5. *A call hands its temporaries over* (Question 30), then *a starred tuple as itself* (Question 29): the call protocol,
      one cross-check for both; Question 38's depth counter was answered without a step (D-17).
   6. *The folding* (Question 37, with RL-972's NaN and RL-973) and *the runtime's own sizes* (Questions 35 and 67).

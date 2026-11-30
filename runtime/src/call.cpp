@@ -114,11 +114,29 @@ std::string quoted_list(const std::vector<std::string>& names) {
 }  // namespace
 
 // ---- calls ----
-Ref invoke(Obj f, Args a) {
+// a bound method: its self, then the arguments, to its function. On the stack for a call of up to seven arguments, which is
+// nearly every call (CPython's vectorcall puts self in the slot before the arguments)
+Ref invoke_method(Method* m, Args a) {
+    constexpr std::size_t ON_STACK = 8;
+    std::size_t n = a.npos + a.nkw + 1;
+    Obj small[ON_STACK];
+    std::vector<Obj> large;
+    Obj* data = small;
+    if (n > ON_STACK) {
+        large.resize(n);
+        data = large.data();
+    }
+    data[0] = m->self;
+    for (std::size_t i = 0; i + 1 < n; ++i) data[i + 1] = a.data[i];
+    Ref hold = Ref::share(m->func);              // the method may die while its function runs
+    return invoke(hold.get(), Args{data, a.npos + 1, a.kwnames, a.nkw});
+}
+
+Ref invoke_other(Obj f, Args a) {
     if (!f.is_object()) raise_new("TypeError", "'int' object is not callable");
     Object* o = f.object();
     switch (o->kind) {
-        case Kind::PyFunction: {
+        case Kind::PyFunction: {                 // invoke's own case, for a caller that came here
             auto* fn = static_cast<PyFunction*>(o);
             return fn->entry(fn, a);
         }
@@ -148,17 +166,8 @@ Ref invoke(Obj f, Args a) {
             }
             return call_builtin(b, b->self, a);
         }
-        case Kind::Method: {
-            auto* m = static_cast<Method*>(o);
-            std::vector<Obj> data;
-            data.reserve(a.npos + a.nkw + 1);
-            data.push_back(m->self);
-            for (std::size_t i = 0; i < a.npos + a.nkw; ++i) data.push_back(a.data[i]);
-            Obj func = m->func;
-            incref(func);
-            Ref hold = Ref::steal(func);           // the method may die while its function runs
-            return invoke(func, Args{data.data(), a.npos + 1, a.kwnames, a.nkw});
-        }
+        case Kind::Method:
+            return invoke_method(static_cast<Method*>(o), a);
         case Kind::Class: {
             auto* c = static_cast<ClassObject*>(o);
             // a metaclass's own __call__ (slot_tp_call): it makes the instances
@@ -196,8 +205,6 @@ Ref invoke(Obj f, Args a) {
     }
     raise_new("TypeError", "'" + type_of(f)->name + "' object is not callable");
 }
-
-Ref invoke(Obj f, std::initializer_list<Obj> pos) { return invoke(f, Args{pos.begin(), pos.size(), nullptr, 0}); }
 
 Ref invoke_kw(Obj f, std::initializer_list<Obj> pos, std::initializer_list<const Str*> names,
               std::initializer_list<Obj> values) {

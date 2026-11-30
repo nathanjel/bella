@@ -1114,8 +1114,27 @@ inline Ref next_after(Ref& before, Obj it) {
 }
 inline bool is_end(const Ref& v) { return v.get().is_unset(); }
 void unpack(Obj value, std::span<Ref> targets, int star);    // UNPACK_SEQUENCE / UNPACK_EX
-Ref invoke(Obj f, Args a);                                   // any callable (CALL)
-Ref invoke(Obj f, std::initializer_list<Obj> pos);
+// CALL. A Python function's entry is called here, where the call is: a call of one takes no frame of the runtime's (Question
+// 70's third cost item; it took two, 384 bytes), and a bound method's one, invoke_method's, which puts self before the
+// arguments. Any other callable goes through invoke_other (call.cpp)
+Ref invoke_other(Obj f, Args a);
+Ref invoke_method(Method* m, Args a);
+inline Ref invoke(Obj f, Args a) {                           // any callable
+    if (f.is_object()) [[likely]] {
+        Object* o = f.object();
+        if (o->kind == Kind::PyFunction) {
+            auto* fn = static_cast<PyFunction*>(o);
+            return fn->entry(fn, a);
+        }
+        if (o->kind == Kind::Method) return invoke_method(static_cast<Method*>(o), a);
+    }
+    return invoke_other(f, a);
+}
+inline Ref invoke(Obj f, std::initializer_list<Obj> pos) { return invoke(f, Args{pos.begin(), pos.size(), nullptr, 0}); }
+// a call with keywords as the compiled program makes it: the positional arguments, then the keywords' values, in one list
+inline Ref invoke_kw(Obj f, std::initializer_list<Obj> args, std::initializer_list<const Str*> names) {
+    return invoke(f, Args{args.begin(), args.size() - names.size(), names.begin(), names.size()});
+}
 Ref invoke_kw(Obj f, std::initializer_list<Obj> pos, std::initializer_list<const Str*> names,
             std::initializer_list<Obj> values);
 Ref call_ex(Obj f, Obj args, Obj kwargs);                    // CALL_FUNCTION_EX; kwargs Unset for none
