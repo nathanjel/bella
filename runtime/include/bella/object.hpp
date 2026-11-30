@@ -460,6 +460,10 @@ inline const Str* intern(std::string_view s) {
     }
     return it->second.get();
 }
+// The interned str of a string literal, looked up once at each place the literal is written: a name the runtime asks for on a
+// hot path (`__getattr__` at every attribute lookup, `__new__` and `__init__` at every instance made) is no hash of its text
+// each time. Only a literal compiles here ("" lit); a name in a variable goes through intern
+#define BELLA_NAME(lit) ([]() -> const ::bella::Str* { static const ::bella::Str* const bella_name = ::bella::intern("" lit); return bella_name; }())
 
 // ---- an insertion-ordered map from interned names to values (counts are the owner's business) ----
 class NameMap {
@@ -989,6 +993,7 @@ struct ClassObject : Object {
         return std::nullopt;
     }
     bool has(const char* n) const { return lookup(intern(n)).has_value(); }
+    bool has(const Str* n) const { return lookup(n).has_value(); }
     void bump() {
         version = versions().issue();
         for (ClassObject* s : subclasses) s->bump();
@@ -1296,7 +1301,7 @@ inline ClassObject* make_class(const ClassSpec& spec) {
             }
     }
     for (const Str* n : c->native)
-        if (n != intern("__dict__")) {
+        if (n != BELLA_NAME("__dict__")) {
             auto in = [n](const std::vector<const Str*>& v) { return std::find(v.begin(), v.end(), n) != v.end(); };
             if (in(c->promoted_fields)) throw ModelError("'" + n->text + "' is a field of a built-in base");
             c->native_fields.push_back(n);
@@ -1577,12 +1582,12 @@ inline bool is_instance(Obj v) { return v.is_object() && v.object()->kind == Kin
 // Python's rule: an object whose type has __get__ is a descriptor (a function, a property, an
 // instance of a class with __get__); with __set__ or __delete__ too, a data descriptor.
 inline bool is_descriptor(Obj found) {
-    return found.is_object() && found.object()->cls != nullptr && found.object()->cls->has("__get__");
+    return found.is_object() && found.object()->cls != nullptr && found.object()->cls->has(BELLA_NAME("__get__"));
 }
 inline bool is_data_descriptor(Obj found) {
     if (found.is_object() && found.object()->kind == Kind::SlotDescriptor) return true;
     return found.is_object() && found.object()->cls != nullptr &&
-           (found.object()->cls->has("__set__") || found.object()->cls->has("__delete__"));
+           (found.object()->cls->has(BELLA_NAME("__set__")) || found.object()->cls->has(BELLA_NAME("__delete__")));
 }
 // A finaliser written in Python is called by the runtime, which reports what it raises as
 // unraisable: a death never propagates an exception (review 2026-11-03, A9-4).
@@ -1769,7 +1774,7 @@ inline bool is_promoted(T* obj, const Str* name) {
     return std::find(p.begin(), p.end(), name) != p.end();
 }
 inline Obj hook_of(ClassObject* c) {
-    auto h = c->lookup(intern("__getattr__"));
+    auto h = c->lookup(BELLA_NAME("__getattr__"));
     return h ? h->first : Obj{};
 }
 }  // namespace detail
@@ -1802,7 +1807,7 @@ inline std::pair<LookupPlan, std::optional<CacheEntry>> plan_generic(T* obj, con
             bool by_name = d->name == name && (cls->shadowed.empty() || slot_behind(cls, d->owner, d->name) == nullptr);
             return {{k, Obj{}, member_cell(obj, d), hook}, by_name ? entry(k) : std::nullopt};
         }
-        if (!found.object()->cls->has("__get__")) {
+        if (!found.object()->cls->has(BELLA_NAME("__get__"))) {
             auto [present, v] = detail::instance_storage(obj, name);
             return {{Plan::UncachedValue, Obj{}, present ? v : found, hook}, std::nullopt};
         }
@@ -1873,11 +1878,11 @@ inline Ref call_attribute(Obj hook, T* obj, const Str* name) {
     if (call_attribute_hook() != nullptr) return Ref::steal(call_attribute_hook()(hook, Obj::of(obj), Obj::of(name)));
     if (hook.is_object() && hook.object()->kind == Kind::Instance) {
         ClassObject* hc = hook.object()->cls;
-        if (auto get = hc->lookup(intern("__get__"))) {
+        if (auto get = hc->lookup(BELLA_NAME("__get__"))) {
             Ref bound = Ref::steal(call(get->first, {hook, Obj::of(obj), Obj::of(obj->cls)}));
             return Ref::steal(call(bound.get(), {Obj::of(name)}));
         }
-        if (auto c = hc->lookup(intern("__call__"))) return Ref::steal(call(c->first, {hook, Obj::of(name)}));
+        if (auto c = hc->lookup(BELLA_NAME("__call__"))) return Ref::steal(call(c->first, {hook, Obj::of(name)}));
         throw TypeError("'" + hc->name + "' object is not callable");
     }
     return Ref::steal(call(hook, {Obj::of(obj), Obj::of(name)}));
@@ -1899,7 +1904,7 @@ inline Ref execute(const LookupPlan& plan, T* obj, const Str* name) {
             case Plan::DataDescriptor:
             case Plan::NonDataDescriptor: {
                 Ref desc = Ref::share(plan.found);
-                Ref get = Ref::share(plan.found.object()->cls->lookup(intern("__get__"))->first);
+                Ref get = Ref::share(plan.found.object()->cls->lookup(BELLA_NAME("__get__"))->first);
                 // slot_tp_descr_get calls what the type has under __get__ as it is, the descriptor first: no method lookup
                 // (`__get__ = print` prints the three; unlike __set__ and __delete__ below)
                 return Ref::steal(call(get.get(), {desc.get(), Obj::of(obj), Obj::of(obj->cls)}));
@@ -2012,7 +2017,7 @@ inline void setattr(T* obj, const Str* name, Obj value) {
             return;
         }
         if (is_data_descriptor(found)) {
-            auto setter = found.object()->cls->lookup(intern("__set__"));
+            auto setter = found.object()->cls->lookup(BELLA_NAME("__set__"));
             if (!setter) throw AttributeError("__set__");            // a data descriptor with only __delete__
             Ref desc = Ref::share(found);                            // owned while __set__ runs
             Ref fn = Ref::share(setter->first);
@@ -2078,7 +2083,7 @@ inline void delattr(T* obj, const Str* name) {
             return;
         }
         if (is_data_descriptor(found)) {
-            auto deleter = found.object()->cls->lookup(intern("__delete__"));
+            auto deleter = found.object()->cls->lookup(BELLA_NAME("__delete__"));
             if (!deleter) throw AttributeError("__delete__");
             Ref desc = Ref::share(found);                            // owned while __delete__ runs
             Ref fn = Ref::share(deleter->first);

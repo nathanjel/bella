@@ -575,7 +575,7 @@ Ref set_init_m(Obj self, Args a) {              // set_init
 Ref frozenset_new_fn(Obj, Args a) {             // frozenset_new, make_new_frozenset
     ClassObject* cls = new_wrapper_class(a, types().frozenset);
     // keywords refused for the type itself, and for a subclass while its __init__ is still frozenset's (tp_init)
-    if (cls == types().frozenset || type_lookup(cls, intern("__init__")) == type_lookup(types().frozenset, intern("__init__"))) no_kw(a, "frozenset");
+    if (cls == types().frozenset || type_lookup(cls, BELLA_NAME("__init__")) == type_lookup(types().frozenset, BELLA_NAME("__init__"))) no_kw(a, "frozenset");
     if (a.npos > 2) raise_new("TypeError", cls->name + " expected at most 1 argument, got " + std::to_string(a.npos - 1));   // tp_name
     // an exact frozenset given to the exact type is itself (PyFrozenSet_CheckExact on both)
     if (cls == types().frozenset && a.npos == 2 && is_kind(a.pos(1), Kind::Set) && set_self(a.pos(1))->frozen && !is_subclass_instance(a.pos(1)))
@@ -598,7 +598,7 @@ Ref set_reduce_m(Obj self, Args a) {            // set_reduce: (type(self), (lis
     noargs(a, named(self, "__reduce__"));
     Ref keys = invoke(Obj::of(types().list), {self});
     Ref args = tuple_new({keys.get()});
-    Ref getstate = getattr(self, intern("__getstate__"));   // _PyObject_GetState
+    Ref getstate = getattr(self, BELLA_NAME("__getstate__"));   // _PyObject_GetState
     Ref state = invoke(getstate.get(), {});
     return tuple_new({Obj::of(type_of(self)), args.get(), state.get()});
 }

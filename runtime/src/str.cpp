@@ -81,7 +81,7 @@ std::int64_t slice_index(Obj v, std::int64_t dflt) {
     if (v == None()) return dflt;
     std::int64_t x;
     if (as_int(v, x)) return x;
-    if (type_lookup(type_of(v), intern("__index__")).is_unset())
+    if (type_lookup(type_of(v), BELLA_NAME("__index__")).is_unset())
         raise_new("TypeError", "slice indices must be integers or have an __index__ method");
     return clipped_index(v);
 }

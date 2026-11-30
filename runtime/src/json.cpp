@@ -40,7 +40,7 @@ std::string repr_text(Obj v) {
     try {
         if (!shown.is_unset()) text += repr_text(shown);
         Ref note = str_new(text);                // BaseException_add_note itself, not an override (A14 #4)
-        static const Obj add_note = type_lookup(exception_class("BaseException"), intern("add_note"));
+        static const Obj add_note = type_lookup(exception_class("BaseException"), BELLA_NAME("add_note"));
         Ref r = invoke(add_note, {error.exc.get(), note.get()});
     } catch (const PyError& failed) {
         second = failed.exc;
@@ -632,7 +632,7 @@ Ref mapping_items(Obj dct) {
         }
         return items;
     }
-    Ref output = invoke(getattr(dct, intern("items")).get(), {});
+    Ref output = invoke(getattr(dct, BELLA_NAME("items")).get(), {});
     if (is_exact_list(output.get())) return output;
     Ref it;
     try {

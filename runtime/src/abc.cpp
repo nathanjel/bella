@@ -41,7 +41,7 @@ Ref abc_data_new(Obj self, Args a) {             // takes and ignores any other 
 }
 
 Ref get_impl(Obj self) {                         // _get_impl
-    Ref impl = getattr(self, N("_abc_impl"));
+    Ref impl = getattr(self, BELLA_NAME("_abc_impl"));
     if (type_of(impl.get()) != abc_data_type()) raise_new("TypeError", "_abc_impl is set to a wrong type");
     return impl;
 }
@@ -82,7 +82,7 @@ Obj reference_type() {
     if (type.is_unset()) {
         native_module_create("_weakref");
         for (Module* h : hidden_modules())
-            if (name_arg(h->name.get())->text == "_weakref") type = dict_get(h->dict, Obj::of(N("ReferenceType")));
+            if (name_arg(h->name.get())->text == "_weakref") type = dict_get(h->dict, Obj::of(BELLA_NAME("ReferenceType")));
         if (!is_kind(type, Kind::Class)) throw NotImplemented("_abc's weak references without _weakref's type");
     }
     return type;
@@ -98,8 +98,8 @@ bool plain_metaclass(ClassObject* meta) {
     static std::uint64_t last_version = 0;
     static bool last_plain = false;
     if (meta == last && meta->version == last_version) return last_plain;
-    static const Str* const eq = N("__eq__");
-    static const Str* const hash = N("__hash__");
+    static const Str* const eq = BELLA_NAME("__eq__");
+    static const Str* const hash = BELLA_NAME("__hash__");
     last_plain = type_lookup(meta, eq) == type_lookup(types().object, eq) && type_lookup(meta, hash) == type_lookup(types().object, hash);
     last = meta;
     last_version = meta->version;
@@ -156,7 +156,7 @@ void clear_weak_set(const Ref& set) {            // PySet_Clear of a set made, w
 }
 
 bool is_abstract(Obj value) {                    // _PyObject_IsAbstract
-    Ref v = optional_getattr(value, N("__isabstractmethod__"));
+    Ref v = optional_getattr(value, BELLA_NAME("__isabstractmethod__"));
     return !v.get().is_unset() && truth(v.get());
 }
 
@@ -186,7 +186,7 @@ std::vector<Obj>& sequence_items(const Ref& seq) {
 void compute_abstract_methods(Obj self) {
     Ref abstracts = own(new SetObject(true));
     // Stage 1: direct abstract methods; a list, as __isabstractmethod__ can change the namespace
-    Ref ns = getattr(self, N("__dict__"));
+    Ref ns = getattr(self, BELLA_NAME("__dict__"));
     Ref items = mapping_items(ns.get());
     for (std::size_t pos = 0; pos < sequence_items(items).size(); ++pos) {
         Ref it = sequence_fast(sequence_items(items)[pos], "items() returned non-iterable");
@@ -195,10 +195,10 @@ void compute_abstract_methods(Obj self) {
         if (is_abstract(sequence_items(it)[1])) set_add(abstracts.get(), key.get());
     }
     // Stage 2: inherited abstract methods, those still abstract here
-    Ref bases = getattr(self, N("__bases__"));
+    Ref bases = getattr(self, BELLA_NAME("__bases__"));
     if (!is_kind(bases.get(), Kind::Tuple)) raise_new("TypeError", "__bases__ is not tuple");
     for (std::size_t pos = 0; pos < sequence_items(bases).size(); ++pos) {
-        Ref base_abstracts = optional_getattr(sequence_items(bases)[pos], N("__abstractmethods__"));
+        Ref base_abstracts = optional_getattr(sequence_items(bases)[pos], BELLA_NAME("__abstractmethods__"));
         if (base_abstracts.get().is_unset()) continue;
         Ref it = iter(base_abstracts.get());
         for (Ref key = for_next(it.get()); !is_end(key); key = next_after(key, it.get())) {
@@ -209,7 +209,7 @@ void compute_abstract_methods(Obj self) {
             if (is_abstract(value.get())) set_add(abstracts.get(), key.get());
         }
     }
-    setattr(self, N("__abstractmethods__"), abstracts.get());
+    setattr(self, BELLA_NAME("__abstractmethods__"), abstracts.get());
 }
 
 Ref a_abc_init(Obj, Args a) {
@@ -217,14 +217,14 @@ Ref a_abc_init(Obj, Args a) {
     Obj self = a.pos(0);
     compute_abstract_methods(self);
     Ref data = own(new AbcData(abc_data_type(), invalidation_counter));
-    setattr(self, N("_abc_impl"), data.get());
+    setattr(self, BELLA_NAME("_abc_impl"), data.get());
     // __abc_tpflags__: taken from the class's own dict; the bits say how `match` treats the class
     if (is_kind(self, Kind::Class)) {
         auto* c = static_cast<ClassObject*>(self.object());
-        const Obj* found = c->attrs.find(N("__abc_tpflags__"));
+        const Obj* found = c->attrs.find(BELLA_NAME("__abc_tpflags__"));
         if (found == nullptr) return none_ref();
         Ref flags = Ref::share(*found);
-        c->del_attr(N("__abc_tpflags__"));
+        c->del_attr(BELLA_NAME("__abc_tpflags__"));
         constexpr std::int64_t SEQUENCE = 1 << 5, MAPPING = 1 << 6;
         if (flags.get().is_small() && (flags.get().small_value() & (SEQUENCE | MAPPING)) == (SEQUENCE | MAPPING))
             raise_new("TypeError", "__abc_tpflags__ cannot be both Py_TPFLAGS_SEQUENCE and Py_TPFLAGS_MAPPING");
@@ -255,7 +255,7 @@ Ref a_abc_instancecheck(Obj, Args a) {
     Obj self = a.pos(0);
     Obj instance = a.pos(1);
     Ref impl = get_impl(self);
-    Ref subclass = optional_getattr(instance, N("__class__"));
+    Ref subclass = optional_getattr(instance, BELLA_NAME("__class__"));
     if (subclass.get().is_unset()) subclass = Ref::share(Obj::of(type_of(instance)));   // gh-153772: as isinstance()
     if (in_weak_set(data_of(impl)->cache, subclass.get())) return Ref::steal(boolean(true));
     Obj subtype = Obj::of(type_of(instance));
@@ -404,15 +404,15 @@ void fill_abc(Module* m) {
     c->heap_type = true;                         // PyType_FromModuleAndSpec: a program can set its attributes
     c->name_prefix = 5;
     c->qualname = "_abc_data";
-    c->attrs.set(N("__module__"), Obj::of(intern("_abc")));
-    c->attrs.set(N("__doc__"), Obj::of(intern("Internal state held by ABC machinery.")));
+    c->attrs.set(BELLA_NAME("__module__"), Obj::of(BELLA_NAME("_abc")));
+    c->attrs.set(BELLA_NAME("__doc__"), Obj::of(BELLA_NAME("Internal state held by ABC machinery.")));
     auto* make = new Builtin("__new__", abc_data_new, Obj::of(c), Binding::Function);
     make->owner = c;
     make->flags |= IMMORTAL;
-    c->attrs.set(N("__new__"), Obj::of(make));
+    c->attrs.set(BELLA_NAME("__new__"), Obj::of(make));
     abc_data_type() = c;
     Dict* d = m->dict;
-    dict_set(d, Obj::of(N("__doc__")), Obj::of(intern("Module contains faster C implementation of abc.ABCMeta")));
+    dict_set(d, Obj::of(BELLA_NAME("__doc__")), Obj::of(BELLA_NAME("Module contains faster C implementation of abc.ABCMeta")));
     for (auto [name, fn] : std::initializer_list<std::pair<const char*, NativeFn>>{
              {"get_cache_token", a_get_cache_token}, {"_abc_init", a_abc_init}, {"_reset_registry", a_reset_registry},
              {"_reset_caches", a_reset_caches}, {"_get_dump", a_get_dump}, {"_abc_register", a_abc_register},

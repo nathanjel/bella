@@ -41,14 +41,14 @@ std::int64_t field_int(Obj v, const char* name) {
     return out;
 }
 ViewParts view_parts(Obj v) {                     // CHECK_RELEASED, and where the items are
-    Ref hold = state_get(v, intern("_hold"));
+    Ref hold = state_get(v, BELLA_NAME("_hold"));
     if (hold.get() == None()) raise_new("ValueError", "operation forbidden on released memoryview object");
-    Ref data = state_get(hold.get(), intern("_data"));
+    Ref data = state_get(hold.get(), BELLA_NAME("_data"));
     return {data.get(), field_int(v, "_start"), field_int(v, "_step"), field_int(v, "_length")};   // the view holds what they are in
 }
 }  // namespace
 bool view_simple_ok(Obj v) {
-    if (state_get(v, intern("_hold")).get() == None()) return false;
+    if (state_get(v, BELLA_NAME("_hold")).get() == None()) return false;
     return field_int(v, "_length") == 1 || field_int(v, "_step") == 1;   // MV_C_CONTIGUOUS for one dimension
 }
 std::string_view simple_view(Obj v) {             // memory_getbuf without PyBUF_STRIDES
@@ -86,11 +86,11 @@ Ref i_buffer_export(Obj, Args a) {
     int_fits_i64(a.pos(1), delta);
     if (is_kind(a.pos(0), Kind::ByteArray)) static_cast<BytesObject*>(a.pos(0).object())->exports += delta;
     else if (is_memoryview(a.pos(0))) {
-        Ref now = state_get(a.pos(0), intern("_exports"));
+        Ref now = state_get(a.pos(0), BELLA_NAME("_exports"));
         std::int64_t n = 0;
         int_fits_i64(now.get(), n);
         Ref next = int_from_i64(n + delta);
-        state_set(a.pos(0), intern("_exports"), next.get());
+        state_set(a.pos(0), BELLA_NAME("_exports"), next.get());
     }
     return none_ref();
 }
@@ -107,7 +107,7 @@ Ref i_view_target(Obj, Args a) {
     positional_only(a, "_view_target", 1, 2);
     Obj v = a.pos(0);
     bool writable = a.npos < 2 || truth(a.pos(1));
-    if (!is_memoryview(v) || !view_simple_ok(v) || (writable && truth(state_get(v, intern("_readonly")).get()))) return none_ref();
+    if (!is_memoryview(v) || !view_simple_ok(v) || (writable && truth(state_get(v, BELLA_NAME("_readonly")).get()))) return none_ref();
     ViewParts p = view_parts(v);
     if (writable && !is_kind(p.exporter, Kind::ByteArray)) return none_ref();   // a writable view's octets are a bytearray's
     return tuple_new({p.exporter, Obj::small(p.start), Obj::small(p.length)});
@@ -137,7 +137,7 @@ Ref buffer_m(Obj self, Args a) {
     if (flags > 2147483647 || flags < -2147483648LL) raise_new("OverflowError", "buffer flags out of range");
     if (flags == 0x100 || flags == 0x200) raise_new("SystemError", "Objects/abstract.c:785: bad argument to internal function");
     if ((flags & 1) != 0 && is_kind(self, Kind::Bytes)) raise_new("BufferError", "Object is not writable.");
-    Ref from_flags = getattr(Obj::of(types().memoryview), intern("_from_flags"));
+    Ref from_flags = getattr(Obj::of(types().memoryview), BELLA_NAME("_from_flags"));
     return invoke(from_flags.get(), {self, Obj::small(flags)});
 }
 // bytearray.__release_buffer__ (wrap_releasebuffer): a view whose buffer is this bytearray's is released. A view keeps the
@@ -148,13 +148,13 @@ Ref release_buffer_m(Obj self, Args a) {
     Obj view = a.pos(0);
     if (!is_memoryview(view)) raise_new("TypeError", "expected a memoryview object");
     std::int64_t of = 0;
-    Ref kept = state_get(view, intern("_obj_id"));
+    Ref kept = state_get(view, BELLA_NAME("_obj_id"));
     int_fits_i64(kept.get(), of);
     if (of == 0) return none_ref();              // a view of no object's (PyMemoryView_FromMemory): "Already released, ignore"
     if (of != static_cast<std::int64_t>(reinterpret_cast<std::uintptr_t>(self.object()) >> 1))   // id(self)
         raise_new("ValueError", "memoryview's buffer is not this object");
-    if (state_get(view, intern("_hold")).get() == None()) raise_new("ValueError", "memoryview's buffer has already been released");
-    Ref release = getattr(view, intern("release"));   // PyObject_CallMethodNoArgs(mview, "release")
+    if (state_get(view, BELLA_NAME("_hold")).get() == None()) raise_new("ValueError", "memoryview's buffer has already been released");
+    Ref release = getattr(view, BELLA_NAME("release"));   // PyObject_CallMethodNoArgs(mview, "release")
     return invoke(release.get(), {});
 }
 }  // namespace
@@ -180,11 +180,11 @@ Ref piece_of(Obj self, std::string_view p) {
 std::string_view buffer_of(Obj arg) {             // PyObject_GetBuffer
     if (is_bytes_like(arg)) return bytes_data(arg);
     if (is_memoryview(arg)) return simple_view(arg);
-    if (!type_lookup(type_of(arg), N("__buffer__")).is_unset()) throw NotImplemented("[P2+] the buffer protocol (__buffer__)");
+    if (!type_lookup(type_of(arg), BELLA_NAME("__buffer__")).is_unset()) throw NotImplemented("[P2+] the buffer protocol (__buffer__)");
     raise_new("TypeError", "a bytes-like object is required, not '" + type_of(arg)->name + "'");
 }
 bool has_index(Obj v) {                           // _PyIndex_Check
-    return is_int(v) || !type_lookup(type_of(v), N("__index__")).is_unset();
+    return is_int(v) || !type_lookup(type_of(v), BELLA_NAME("__index__")).is_unset();
 }
 int byte_value(Obj item, const char* message = "byte must be in range(0, 256)") {   // _getbytevalue
     Ref value = int_index_of(item);
@@ -212,7 +212,7 @@ Range2 adjusted(std::int64_t len, Args a, std::size_t first) {
 std::string sub_argument(Obj arg) {
     if (is_bytes_like(arg)) return bytes_data(arg);
     if (is_memoryview(arg)) return std::string(simple_view(arg));
-    if (!type_lookup(type_of(arg), N("__buffer__")).is_unset()) throw NotImplemented("[P2+] the buffer protocol (__buffer__)");
+    if (!type_lookup(type_of(arg), BELLA_NAME("__buffer__")).is_unset()) throw NotImplemented("[P2+] the buffer protocol (__buffer__)");
     if (!has_index(arg))
         raise_new("TypeError", "argument should be integer or bytes-like object, not '" + type_of(arg)->name + "'");
     return std::string(1, static_cast<char>(byte_value(arg)));
@@ -270,7 +270,7 @@ Ref tailmatch_m(Obj self, Args a) {               // _Py_bytes_tailmatch
             if (tail_one(s, sub, r, at_end)) return yes_no(true);
         return yes_no(false);
     }
-    if (!is_bytes_like(a.pos(0)) && !is_memoryview(a.pos(0)) && type_lookup(type_of(a.pos(0)), N("__buffer__")).is_unset())
+    if (!is_bytes_like(a.pos(0)) && !is_memoryview(a.pos(0)) && type_lookup(type_of(a.pos(0)), BELLA_NAME("__buffer__")).is_unset())
         raise_new("TypeError", std::string(name) + " first arg must be bytes or a tuple of bytes, not " + type_of(a.pos(0))->name);
     return yes_no(tail_one(s, a.pos(0), r, at_end));
 }
@@ -376,8 +376,8 @@ void split_args(Obj self, Args a, const char* name, Obj& sep, std::int64_t& maxs
     Obj given_maxsplit = a.npos > 1 ? a.pos(1) : Obj{};
     sep = a.npos > 0 ? a.pos(0) : None();
     for (std::size_t k = 0; k < a.nkw; ++k) {
-        if (a.kwnames[k] == N("sep") && a.npos < 1) sep = a.kw(k);
-        else if (a.kwnames[k] == N("maxsplit") && a.npos < 2) given_maxsplit = a.kw(k);
+        if (a.kwnames[k] == BELLA_NAME("sep") && a.npos < 1) sep = a.kw(k);
+        else if (a.kwnames[k] == BELLA_NAME("maxsplit") && a.npos < 2) given_maxsplit = a.kw(k);
         else unexpected_keyword(std::string(name) + "()", a.kwnames[k], {"sep", "maxsplit"});
     }
     maxsplit = given_maxsplit.is_unset() ? -1 : ssize_arg(given_maxsplit);
@@ -460,7 +460,7 @@ Ref splitlines_m(Obj self, Args a) {
     if (a.npos + a.nkw > 1) raise_new("TypeError", "splitlines() takes at most 1 argument (" + std::to_string(a.npos + a.nkw) + " given)");
     bool keepends = a.npos == 1 && truth(a.pos(0));
     for (std::size_t k = 0; k < a.nkw; ++k) {
-        if (a.kwnames[k] == N("keepends") && a.npos == 0) keepends = truth(a.kw(k));
+        if (a.kwnames[k] == BELLA_NAME("keepends") && a.npos == 0) keepends = truth(a.kw(k));
         else unexpected_keyword("splitlines()", a.kwnames[k], {"keepends"});
     }
     std::string_view s = bytes_data(self);
@@ -516,7 +516,7 @@ Ref join_m(Obj self, Args a) {                    // stringlib_bytes_join
     std::string out;
     const std::string sep = bytes_data(self);
     for (std::size_t i = 0; i < items.size(); ++i) {
-        if ((!is_bytes_like(items[i]) && !is_memoryview(items[i]) && type_lookup(type_of(items[i]), N("__buffer__")).is_unset()) ||
+        if ((!is_bytes_like(items[i]) && !is_memoryview(items[i]) && type_lookup(type_of(items[i]), BELLA_NAME("__buffer__")).is_unset()) ||
             (is_memoryview(items[i]) && !view_simple_ok(items[i])))
             raise_new("TypeError", "sequence item " + std::to_string(i) + ": expected a bytes-like object, " + type_of(items[i])->name + " found");
         if (i != 0) out += sep;
@@ -531,7 +531,7 @@ Ref replace_m(Obj self, Args a) {                 // stringlib_replace
     if (a.npos + a.nkw > 3) raise_new("TypeError", "replace() takes at most 3 arguments (" + std::to_string(a.npos + a.nkw) + " given)");
     std::int64_t count = a.npos == 3 ? ssize_arg(a.pos(2)) : -1;
     for (std::size_t k = 0; k < a.nkw; ++k) {
-        if (a.kwnames[k] == N("count") && a.npos < 3) count = ssize_arg(a.kw(k));
+        if (a.kwnames[k] == BELLA_NAME("count") && a.npos < 3) count = ssize_arg(a.kw(k));
         else unexpected_keyword("replace()", a.kwnames[k], {"count"});
     }
     std::string from(buffer_of(a.pos(0))), to(buffer_of(a.pos(1)));
@@ -609,7 +609,7 @@ Ref expandtabs_m(Obj self, Args a) {
     if (a.npos + a.nkw > 1) raise_new("TypeError", "expandtabs() takes at most 1 argument (" + std::to_string(a.npos + a.nkw) + " given)");
     std::int64_t tabsize = a.npos == 1 ? c_int_arg(a.pos(0)) : 8;
     for (std::size_t k = 0; k < a.nkw; ++k) {
-        if (a.kwnames[k] == N("tabsize") && a.npos == 0) tabsize = c_int_arg(a.kw(k));
+        if (a.kwnames[k] == BELLA_NAME("tabsize") && a.npos == 0) tabsize = c_int_arg(a.kw(k));
         else unexpected_keyword("expandtabs()", a.kwnames[k], {"tabsize"});
     }
     const std::string& s = bytes_data(self);
@@ -649,7 +649,7 @@ Ref translate_m(Obj self, Args a) {
     if (a.npos + a.nkw > 2) raise_new("TypeError", "translate() takes at most 2 arguments (" + std::to_string(a.npos + a.nkw) + " given)");
     Obj del = a.npos == 2 ? a.pos(1) : Obj{};
     for (std::size_t k = 0; k < a.nkw; ++k) {
-        if (a.kwnames[k] == N("delete") && a.npos < 2) del = a.kw(k);
+        if (a.kwnames[k] == BELLA_NAME("delete") && a.npos < 2) del = a.kw(k);
         else unexpected_keyword("translate()", a.kwnames[k], {"delete"});
     }
     std::string table;
@@ -689,8 +689,8 @@ Ref hex_m(Obj self, Args a) {                     // _Py_strhex_with_sep
     Obj sep = a.npos > 0 ? a.pos(0) : Obj{};
     Obj per_arg = a.npos > 1 ? a.pos(1) : Obj{};
     for (std::size_t k = 0; k < a.nkw; ++k) {
-        if (a.kwnames[k] == N("sep") && a.npos < 1) sep = a.kw(k);
-        else if (a.kwnames[k] == N("bytes_per_sep") && a.npos < 2) per_arg = a.kw(k);
+        if (a.kwnames[k] == BELLA_NAME("sep") && a.npos < 1) sep = a.kw(k);
+        else if (a.kwnames[k] == BELLA_NAME("bytes_per_sep") && a.npos < 2) per_arg = a.kw(k);
         else unexpected_keyword("hex()", a.kwnames[k], {"sep", "bytes_per_sep"});
     }
     std::int64_t per = per_arg.is_unset() ? 1 : ssize_arg(per_arg);
@@ -848,7 +848,7 @@ void unicode_name_capi() {
     } catch (PyError&) {                          // whatever it raised: PyErr_Format replaces it
         raise_new("ImportError", "PyCapsule_Import could not import module \"unicodedata\"");
     }
-    Ref capsule = getattr(module.get(), intern("_ucnhash_CAPI"));
+    Ref capsule = getattr(module.get(), BELLA_NAME("_ucnhash_CAPI"));
     if (type_of(capsule.get())->name != "PyCapsule" || has_python_type(capsule.get()))   // PyCapsule_IsValid: the runtime makes this one capsule
         raise_new("AttributeError", "PyCapsule_Import \"unicodedata._ucnhash_CAPI\" is not valid");
     kept = true;
@@ -1214,8 +1214,8 @@ void codec_args(Args a, const std::string& function, std::optional<std::string>&
     if (a.npos > 0) encoding = text_argument(a.pos(0), function, "encoding");
     if (a.npos > 1) errors = text_argument(a.pos(1), function, "errors");
     for (std::size_t k = 0; k < a.nkw; ++k) {
-        if (a.kwnames[k] == N("encoding") && a.npos < 1) encoding = text_argument(a.kw(k), function, "encoding");
-        else if (a.kwnames[k] == N("errors") && a.npos < 2) errors = text_argument(a.kw(k), function, "errors");
+        if (a.kwnames[k] == BELLA_NAME("encoding") && a.npos < 1) encoding = text_argument(a.kw(k), function, "encoding");
+        else if (a.kwnames[k] == BELLA_NAME("errors") && a.npos < 2) errors = text_argument(a.kw(k), function, "errors");
         else unexpected_keyword(function + "()", a.kwnames[k], {"encoding", "errors"});
     }
 }
@@ -1240,11 +1240,11 @@ SourceArgs source_args(Args a, const char* function) {
     if (a.npos > 1) out.encoding = a.pos(1);
     if (a.npos > 2) out.errors = a.pos(2);
     for (std::size_t k = 0; k < a.nkw; ++k) {
-        Obj* slot = a.kwnames[k] == N("source") ? &out.source : a.kwnames[k] == N("encoding") ? &out.encoding : a.kwnames[k] == N("errors") ? &out.errors : nullptr;
+        Obj* slot = a.kwnames[k] == BELLA_NAME("source") ? &out.source : a.kwnames[k] == BELLA_NAME("encoding") ? &out.encoding : a.kwnames[k] == BELLA_NAME("errors") ? &out.errors : nullptr;
         if (slot == nullptr) unexpected_keyword(std::string(function) + "()", a.kwnames[k], {"source", "encoding", "errors"});
         if (!slot->is_unset())
             raise_new("TypeError", "argument for " + std::string(function) + "() given by name ('" + a.kwnames[k]->text + "') and position (" +
-                                       std::to_string(a.kwnames[k] == N("source") ? 1 : a.kwnames[k] == N("encoding") ? 2 : 3) + ")");
+                                       std::to_string(a.kwnames[k] == BELLA_NAME("source") ? 1 : a.kwnames[k] == BELLA_NAME("encoding") ? 2 : 3) + ")");
         *slot = a.kw(k);
     }
     if (!out.encoding.is_unset() && as_str(out.encoding) == nullptr)
@@ -1288,7 +1288,7 @@ Ref bytes_new_exact(Args rest) {
     }
     if (!s.errors.is_unset())
         raise_new("TypeError", as_str(x) != nullptr ? "string argument without an encoding" : "errors without a string argument");
-    if (Obj special = type_lookup(type_of(x), N("__bytes__")); !special.is_unset()) {
+    if (Obj special = type_lookup(type_of(x), BELLA_NAME("__bytes__")); !special.is_unset()) {
         bool found = false;
         Ref r = call_special(x, "__bytes__", {}, &found);
         if (!is_kind(r.get(), Kind::Bytes))
@@ -1313,7 +1313,7 @@ Ref bytes_new_exact(Args rest) {
     if (exact_bytes(x)) return Ref::share(x);   // PyBytes_FromObject: an exact bytes is itself; a subclass's octets are copied
     if (is_bytes_like(x)) return bytes_new(bytes_data(x));
     if (is_memoryview(x)) return bytes_new(view_copy(x));   // _PyBytes_FromBuffer: PyBUF_FULL_RO, then a contiguous copy
-    if (!type_lookup(type_of(x), N("__buffer__")).is_unset()) throw NotImplemented("[P2+] the buffer protocol (__buffer__)");
+    if (!type_lookup(type_of(x), BELLA_NAME("__buffer__")).is_unset()) throw NotImplemented("[P2+] the buffer protocol (__buffer__)");
     Ref it;
     try {
         it = iter(x);
@@ -1381,7 +1381,7 @@ Ref bytearray_init_m(Obj self, Args a) {          // bytearray___init___impl
         out = std::move(copy);
         return none_ref();
     }
-    if (!type_lookup(type_of(x), N("__buffer__")).is_unset()) throw NotImplemented("[P2+] the buffer protocol (__buffer__)");
+    if (!type_lookup(type_of(x), BELLA_NAME("__buffer__")).is_unset()) throw NotImplemented("[P2+] the buffer protocol (__buffer__)");
     Ref it;
     try {
         it = iter(x);
@@ -1400,9 +1400,9 @@ std::string assigned_values(Obj values) {         // bytearray_ass_subscript's v
     if (is_bytes_like(values)) return bytes_data(values);
     if (is_memoryview(values)) return view_copy(values);
     ClassObject* vt = type_of(values);
-    if (has_index(values) || as_str(values) != nullptr || !type_lookup(vt, N("__int__")).is_unset() || !type_lookup(vt, N("__float__")).is_unset())   // PyNumber_Check
+    if (has_index(values) || as_str(values) != nullptr || !type_lookup(vt, BELLA_NAME("__int__")).is_unset() || !type_lookup(vt, BELLA_NAME("__float__")).is_unset())   // PyNumber_Check
         raise_new("TypeError", "can assign only bytes, buffers, or iterables of ints in range(0, 256)");
-    if (!type_lookup(type_of(values), N("__buffer__")).is_unset()) throw NotImplemented("[P2+] the buffer protocol (__buffer__)");
+    if (!type_lookup(type_of(values), BELLA_NAME("__buffer__")).is_unset()) throw NotImplemented("[P2+] the buffer protocol (__buffer__)");
     Ref it;
     try {
         it = iter(values);
@@ -1491,7 +1491,7 @@ Ref extend_m(Obj self, Args a) {
         bytes_data(self) += copy;
         return none_ref();
     }
-    if (!type_lookup(type_of(x), N("__buffer__")).is_unset()) throw NotImplemented("[P2+] the buffer protocol (__buffer__)");
+    if (!type_lookup(type_of(x), BELLA_NAME("__buffer__")).is_unset()) throw NotImplemented("[P2+] the buffer protocol (__buffer__)");
     Ref it;
     try {
         it = iter(x);
@@ -1523,7 +1523,7 @@ Ref insert_m(Obj self, Args a) {
     return none_ref();
 }
 Ref common_reduce(Obj self, std::int64_t proto) {   // _common_reduce: the class, the octets as the protocol takes them, the state
-    Ref getstate = getattr(self, N("__getstate__"));   // _PyObject_GetState
+    Ref getstate = getattr(self, BELLA_NAME("__getstate__"));   // _PyObject_GetState
     Ref state = invoke(getstate.get(), {});
     const std::string& s = bytes_data(self);
     Ref args;
@@ -1854,7 +1854,7 @@ Ref bytes_compare(CmpOp op, Obj a, Obj b) {
     }
 }
 Ref bytes_concat(Obj a, Obj b) {                  // bytes_concat, bytearray_concat
-    if ((!is_bytes_like(b) && !is_memoryview(b) && type_lookup(type_of(b), N("__buffer__")).is_unset()) || (is_memoryview(b) && !view_simple_ok(b)))
+    if ((!is_bytes_like(b) && !is_memoryview(b) && type_lookup(type_of(b), BELLA_NAME("__buffer__")).is_unset()) || (is_memoryview(b) && !view_simple_ok(b)))
         raise_new("TypeError", "can't concat " + type_of(b)->name + " to " + (is_bytearray(a) ? "bytearray" : "bytes"));
     std::string_view right = buffer_of(b);
     if (!is_bytearray(a)) {                       // an empty side: the other, when it is an exact bytes (the left side asked first)
@@ -1866,7 +1866,7 @@ Ref bytes_concat(Obj a, Obj b) {                  // bytes_concat, bytearray_con
     return make_like(a, out);
 }
 void bytes_iadd(Obj a, Obj b) {
-    if ((!is_bytes_like(b) && !is_memoryview(b) && type_lookup(type_of(b), N("__buffer__")).is_unset()) || (is_memoryview(b) && !view_simple_ok(b)))
+    if ((!is_bytes_like(b) && !is_memoryview(b) && type_lookup(type_of(b), BELLA_NAME("__buffer__")).is_unset()) || (is_memoryview(b) && !view_simple_ok(b)))
         raise_new("TypeError", "can't concat " + type_of(b)->name + " to bytearray");
     std::string copy(buffer_of(b));
     can_resize(a, bytes_data(a).size() + copy.size());
@@ -1908,11 +1908,11 @@ void init_bytes() {
     auto* make = new Builtin("__new__", bytes_new_m, Obj::of(t.bytes), Binding::Function);
     make->owner = t.bytes;
     make->flags |= IMMORTAL;
-    t.bytes->attrs.set(N("__new__"), Obj::of(make));
+    t.bytes->attrs.set(BELLA_NAME("__new__"), Obj::of(make));
     make = new Builtin("__new__", bytearray_new_m, Obj::of(t.bytearray), Binding::Function);
     make->owner = t.bytearray;
     make->flags |= IMMORTAL;
-    t.bytearray->attrs.set(N("__new__"), Obj::of(make));
+    t.bytearray->attrs.set(BELLA_NAME("__new__"), Obj::of(make));
     for (ClassObject* c : {t.bytes, t.bytearray}) {
         method(c, "__str__", str_dunder_m);
         method(c, "decode", decode_m);
@@ -1980,7 +1980,7 @@ void init_bytes() {
     method(t.bytearray, "copy", copy_m);
     method(t.bytearray, "resize", resize_m);
     method(t.bytearray, "take_bytes", take_bytes_m);
-    t.bytearray->attrs.set(N("__hash__"), None());
+    t.bytearray->attrs.set(BELLA_NAME("__hash__"), None());
     method(t.str, "encode", str_encode_m);
 
     ClassObject* enc = exception_class("UnicodeEncodeError");
@@ -2056,7 +2056,7 @@ Ref i_codecs_call(Obj, Args a) {
     }
     if (name == "builtin") {                     // PyCFunction_NewEx(def, NULL, NULL): a built-in function of no module
         r.pos(0).object()->cls = types().builtin;
-        setattr(r.pos(0), N("__module__"), None());
+        setattr(r.pos(0), BELLA_NAME("__module__"), None());
         return none_ref();
     }
     if (name == "refuse") throw NotImplemented(name_arg(r.pos(0))->text);

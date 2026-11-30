@@ -18,7 +18,7 @@ Obj supercheck(ClassObject* type, Obj obj) {
     if (is_subclass(type_of(obj), type)) return Obj::of(type_of(obj));
     Ref class_attr;
     try {
-        class_attr = getattr(obj, intern("__class__"));
+        class_attr = getattr(obj, BELLA_NAME("__class__"));
     } catch (const PyError& e) {
         if (!isinstance(e.exc.get(), exception_class("AttributeError"))) rethrow(e);
     }
@@ -114,7 +114,7 @@ Ref zero_argument_super(Obj super_name, Obj class_cell, Obj first) {
 // super is unbound, the super object's own attributes
 Ref super_getattr(Obj self, const Str* name) {
     SuperObject* su = su_of(self);
-    if (name == intern("__class__") || su->obj_type.is_unset()) return generic_getattr(self, name);
+    if (name == BELLA_NAME("__class__") || su->obj_type.is_unset()) return generic_getattr(self, name);
     Ref start = Ref::share(su->obj_type), obj = Ref::share(su->obj), thisclass = Ref::share(su->type);
     auto* type = static_cast<ClassObject*>(start.get().object());
     std::vector<ClassObject*> mro = type->mro;          // kept: a lookup may replace the class's MRO

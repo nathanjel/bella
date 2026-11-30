@@ -1635,7 +1635,7 @@ Ref dispatch(Args a) {
             auto* f = new Builtin("__repr__", bella::capsule_repr, Obj{}, Binding::Method);
             f->owner = c;
             f->flags |= IMMORTAL;
-            c->attrs.set(intern("__repr__"), Obj::of(f));
+            c->attrs.set(BELLA_NAME("__repr__"), Obj::of(f));
             presented = true;
         }
         return own(new_instance(c));

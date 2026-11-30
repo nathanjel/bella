@@ -35,7 +35,7 @@ detail::FrameRecord* python_caller() {
 }
 std::string site_of(detail::FrameRecord* f) {
     if (f == nullptr) return "<module>:<module>";
-    Obj name = dict_get(f->module->dict, Obj::of(N("__name__")));
+    Obj name = dict_get(f->module->dict, Obj::of(BELLA_NAME("__name__")));
     const Str* s = name.is_unset() ? nullptr : as_str(name);
     return (s != nullptr ? s->text : std::string("None")) + ":" + f->code->qualname;
 }
@@ -66,7 +66,7 @@ const StagedText& find_text(const std::string& site, const char* kind, Obj sourc
 }
 
 Dict* builtins_of_globals(Dict* globals) {       // _PyEval_BuiltinsFromGlobals: a module's dict, or the mapping itself
-    Obj given = dict_get(globals, Obj::of(N("__builtins__")));
+    Obj given = dict_get(globals, Obj::of(BELLA_NAME("__builtins__")));
     if (is_kind(given, Kind::Module)) return static_cast<Module*>(given.object())->dict;
     if (is_kind(given, Kind::Dict)) return static_cast<Dict*>(given.object());
     throw NotImplemented("__builtins__ that is not a module or a dict, in exec or eval");
@@ -78,8 +78,8 @@ Ref run(const char* kind, const std::string& site, Obj source, Obj globals, Obj 
     if (!is_exact_dict(globals) && !is_kind(globals, Kind::Dict)) throw NotImplemented(std::string(kind) + "() with a frozendict's globals");
     auto* d = static_cast<Dict*>(globals.object());
     if (is_frozendict(globals)) throw NotImplemented(std::string(kind) + "() with a frozendict's globals");
-    if (dict_get(d, Obj::of(N("__builtins__"))).is_unset())   // _PyEval_EnsureBuiltins
-        dict_set(d, Obj::of(N("__builtins__")), Obj::of(builtins_module()->dict));
+    if (dict_get(d, Obj::of(BELLA_NAME("__builtins__"))).is_unset())   // _PyEval_EnsureBuiltins
+        dict_set(d, Obj::of(BELLA_NAME("__builtins__")), Obj::of(builtins_module()->dict));
     bool has_closure = !closure.is_unset() && closure != None();
     Ref (*body)(Module*) = nullptr;
     if (is_kind(source, Kind::CodeKind)) {       // the code a staged compile() returned, compiled at build time
@@ -192,14 +192,14 @@ const Str* filename_of(Obj v) {                  // PyUnicode_FSDecoder: a str; 
         if (s->text.find('\0') != std::string::npos) raise_new("ValueError", "embedded null character");
         return s;
     }
-    if (is_kind(v, Kind::Bytes) || !type_lookup(type_of(v), N("__fspath__")).is_unset())
+    if (is_kind(v, Kind::Bytes) || !type_lookup(type_of(v), BELLA_NAME("__fspath__")).is_unset())
         throw NotImplemented("compile() with a filename that is bytes or os.PathLike");
     raise_new("TypeError", "expected str, bytes or os.PathLike object, not " + type_of(v)->name);
 }
 bool is_ast(Obj v) {                             // PyAST_Check: an instance of ast.AST, which exists once _ast is imported
-    Obj m = dict_get(sys_modules(), Obj::of(N("_ast")));
+    Obj m = dict_get(sys_modules(), Obj::of(BELLA_NAME("_ast")));
     if (m.is_unset() || !is_kind(m, Kind::Module)) return false;
-    Obj cls = dict_get(static_cast<Module*>(m.object())->dict, Obj::of(N("AST")));
+    Obj cls = dict_get(static_cast<Module*>(m.object())->dict, Obj::of(BELLA_NAME("AST")));
     return !cls.is_unset() && is_kind(cls, Kind::Class) && is_subclass(type_of(v), static_cast<ClassObject*>(cls.object()));
 }
 // an exception's argument, encoded by pipeline/build.py encoded_value: N, T, F, i<digits>;, s<length>:<UTF-8>, t<count>;

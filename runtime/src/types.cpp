@@ -31,19 +31,19 @@ bool statement_class(const ClassObject* c);
 Obj allocator_attr(const ClassObject* c) {
     for (const ClassObject* k : c->mro)
         if (!statement_class(k))
-            if (const Obj* v = k->attrs.find(N("__new__")); v != nullptr) return *v;
+            if (const Obj* v = k->attrs.find(BELLA_NAME("__new__")); v != nullptr) return *v;
     return Obj{};
 }
 const void* new_slot(ClassObject* c) {           // tp_new, as far as the runtime can tell it apart
     if (c->slot_tp_new) return nullptr;          // slot_tp_new, whatever the name finds now (RL-810)
-    Obj f = c->stored_new_wrapper ? allocator_attr(c) : type_lookup(c, N("__new__"));
+    Obj f = c->stored_new_wrapper ? allocator_attr(c) : type_lookup(c, BELLA_NAME("__new__"));
     if (!is_kind(f, Kind::Builtin)) return nullptr;
     auto* b = static_cast<Builtin*>(f.object());
     return b->written.get().is_object() ? static_cast<const void*>(b->written.get().object()) : reinterpret_cast<const void*>(b->fn);
 }
 ClassObject* static_base(ClassObject* c) {       // past the classes whose tp_new is slot_tp_new
     for (;;) {
-        bool python_new = c->slot_tp_new || (!c->stored_new_wrapper && !is_kind(type_lookup(c, N("__new__")), Kind::Builtin));
+        bool python_new = c->slot_tp_new || (!c->stored_new_wrapper && !is_kind(type_lookup(c, BELLA_NAME("__new__")), Kind::Builtin));
         if (!python_new || c->bases.empty()) return c;
         c = tp_base(c);
     }
@@ -96,7 +96,7 @@ void new_method(ClassObject* c, NativeFn fn) {
     auto* f = new Builtin("__new__", fn, Obj::of(c), Binding::Function);
     f->owner = c;
     f->flags |= IMMORTAL;
-    c->attrs.set(N("__new__"), Obj::of(f));
+    c->attrs.set(BELLA_NAME("__new__"), Obj::of(f));
 }
 
 void method(ClassObject* c, const char* name, NativeFn fn, Binding b = Binding::Method) {
@@ -132,7 +132,7 @@ bool callable_check(Obj v) {
     if (!v.is_object()) return false;
     Kind k = v.object()->kind;
     return k == Kind::PyFunction || k == Kind::Builtin || k == Kind::Method || k == Kind::Class || k == Kind::Function ||
-           !type_lookup(type_of(v), intern("__call__")).is_unset();
+           !type_lookup(type_of(v), BELLA_NAME("__call__")).is_unset();
 }
 void no_keywords(Args a, const char* who) {
     if (a.nkw != 0) raise_new("TypeError", std::string(who) + " takes no keyword arguments");
@@ -259,7 +259,7 @@ Ref descr_get(Obj found, Obj obj, Obj type) {
         }
     }
     if (found.is_small()) return Ref::share(found);
-    Obj get = type_lookup(type_of(found), N("__get__"));
+    Obj get = type_lookup(type_of(found), BELLA_NAME("__get__"));
     if (get.is_unset()) return Ref::share(found);
     // slot_tp_descr_get: what the type has under __get__ is called as it is, with the descriptor first. It is not looked
     // up as a method (`__get__ = print` prints the three, `__get__ = staticmethod(f)` calls f with the three); __set__
@@ -302,7 +302,7 @@ Ref descriptor_doc(Obj self) {
 }
 Ref descriptor_objclass(Obj self) { return Ref::share(Obj::of(descriptor_owner(self))); }
 Ref descriptor_qualname(Obj self) {              // descr_get_qualname: the type's qualified name, a dot, its own
-    Ref owner = getattr(Obj::of(descriptor_owner(self)), N("__qualname__"));
+    Ref owner = getattr(Obj::of(descriptor_owner(self)), BELLA_NAME("__qualname__"));
     return str_new(name_arg(owner.get())->text + "." + descriptor_text(self));
 }
 // descr_setcheck: a getset's __set__ and __delete__ take what its __get__ takes
@@ -384,7 +384,7 @@ Ref type_getattr(ClassObject* cls, const Str* name, bool suppress) {
     refuse_absent_attribute(Obj::of(cls), name);
     // a metaclass's __getattr__ (slot_tp_getattr_hook): after type.__getattribute__ found nothing
     if (meta->heap_type)
-        if (Obj hook = type_lookup(meta, N("__getattr__")); !hook.is_unset()) {
+        if (Obj hook = type_lookup(meta, BELLA_NAME("__getattr__")); !hook.is_unset()) {
             Ref h = Ref::share(hook);
             Ref bound = descr_get(h.get(), Obj::of(cls), Obj::of(meta));
             return invoke(bound.get(), {Obj::of(name)});
@@ -434,7 +434,7 @@ bool meta_descriptor_store(ClassObject* cls, const Str* name, Obj value) {
 // type->tp_init == base->tp_init, and type->tp_new == base->tp_new: what the clinic's generated code asks before it refuses
 // keywords (a class with its own __init__, or its own allocator, takes them). tp_init has no history: it is what the name
 // finds. tp_new has one (below)
-bool tp_init_is(ClassObject* cls, ClassObject* base) { return type_lookup(cls, intern("__init__")) == type_lookup(base, intern("__init__")); }
+bool tp_init_is(ClassObject* cls, ClassObject* base) { return type_lookup(cls, BELLA_NAME("__init__")) == type_lookup(base, BELLA_NAME("__init__")); }
 Ref i_tp_init_is(Obj, Args a) {                  // (cls, base)
     positional_only(a, "_tp_init_is", 2, 2);
     return Ref::steal(boolean(tp_init_is(static_cast<ClassObject*>(a.pos(0).object()), static_cast<ClassObject*>(a.pos(1).object()))));
@@ -455,7 +455,7 @@ Ref i_tp_new_is(Obj, Args a) {                   // (cls, base)
 bool is_new_wrapper(Obj v) { return is_kind(v, Kind::Builtin) && static_cast<Builtin*>(v.object())->name == "__new__"; }
 bool program_class(const ClassObject* c) {       // a class statement's class, whose dict the program fills (the runtime's own
     if (!c->heap_type || c_type(c)) return false;   // _abc._abc_data has a __new__ that is its tp_new)
-    const Obj* own = c->attrs.find(intern("__new__"));
+    const Obj* own = c->attrs.find(BELLA_NAME("__new__"));
     return own == nullptr || !is_kind(*own, Kind::Builtin) || static_cast<Builtin*>(own->object())->owner != c;
 }
 bool new_is_a_wrapper(const ClassObject* cls) {
@@ -494,7 +494,7 @@ bool program_buffer_hook(const ClassObject* cls) {
     for (const ClassObject* c : cls->mro) octets = octets || c == types().bytes || c == types().bytearray;
     if (!octets) return false;
     for (const ClassObject* c : cls->mro)
-        if (c->heap_type && !c_type(c) && (c->attrs.contains(N("__buffer__")) || c->attrs.contains(N("__release_buffer__")))) return true;
+        if (c->heap_type && !c_type(c) && (c->attrs.contains(BELLA_NAME("__buffer__")) || c->attrs.contains(BELLA_NAME("__release_buffer__")))) return true;
     return false;
 }
 void refuse_buffer_hook(const ClassObject* cls) {
@@ -512,15 +512,15 @@ void type_setattr_generic(ClassObject* cls, const Str* name, Obj value) {
     if (immutable_type(cls))
         raise_new("TypeError", "cannot set '" + name->text + "' attribute of immutable type '" + cls->name + "'");
     // [P2+]: an override of __getattribute__ stored after the class was made stops as the class statement's does (review A40, RL-903)
-    if (name == intern("__getattribute__") && program_class(cls) && value != type_lookup(types().object, name))
+    if (name == BELLA_NAME("__getattribute__") && program_class(cls) && value != type_lookup(types().object, name))
         throw NotImplemented("[P2+] a class that overrides __getattribute__ (spec section 3)");
     // a finaliser stored on a metaclass of the program's would run at each of its classes' deaths (slot_tp_finalize on the
     // class), which is not written: the store stops as type_new does for a class made with one (review F48, RL-1038)
-    if (name == intern("__del__") && program_class(cls) && is_subclass(cls, types().type))
+    if (name == BELLA_NAME("__del__") && program_class(cls) && is_subclass(cls, types().type))
         throw NotImplemented("__del__ stored on the metaclass '" + cls->name + "' (its finaliser at its classes' deaths)");
     cls->set_attr(name, value);                  // the new version before the old value dies (type_setattro)
-    if (name == intern("__new__")) update_new_slot(cls);
-    if (name == intern("__buffer__") || name == intern("__release_buffer__")) refuse_buffer_hook_below(cls);
+    if (name == BELLA_NAME("__new__")) update_new_slot(cls);
+    if (name == BELLA_NAME("__buffer__") || name == BELLA_NAME("__release_buffer__")) refuse_buffer_hook_below(cls);
 }
 void type_setattr(ClassObject* cls, const Str* name, Obj value) {
     ClassObject* meta = type_of(Obj::of(cls));
@@ -539,7 +539,7 @@ void type_delattr_generic(ClassObject* cls, const Str* name) {
     if (!cls->attrs.contains(name))
         raise_attribute_error(Obj::of(cls), name, "type object '" + cls->name + "' has no attribute '" + name->text + "'");
     cls->del_attr(name);
-    if (name == intern("__new__")) update_new_slot(cls);
+    if (name == BELLA_NAME("__new__")) update_new_slot(cls);
 }
 void type_delattr(ClassObject* cls, const Str* name) {
     if (meta_overrides(type_of(Obj::of(cls)), "__delattr__")) {
@@ -611,8 +611,8 @@ Ref call_special(Obj v, const char* name, std::initializer_list<Obj> args, bool*
 
 // ---- calling a class (type_call), object.__new__ and object.__init__ ----
 namespace {
-Obj object_new_fn() { return type_lookup(types().object, N("__new__")); }
-Obj object_init_fn() { return type_lookup(types().object, N("__init__")); }
+Obj object_new_fn() { return type_lookup(types().object, BELLA_NAME("__new__")); }
+Obj object_init_fn() { return type_lookup(types().object, BELLA_NAME("__init__")); }
 
 // A built-in type the runtime cannot construct yet: CPython constructs it (its own __new__), or
 // says "cannot create"; either way object.__new__ is not the answer (RL-220).
@@ -694,11 +694,11 @@ Ref object_new(Obj, Args a) {
     if (excess) {
         if (!allocator_is_objects(cls))          // "type->tp_new != object_new": the slot, not the name's lookup now (RL-810)
             raise_new("TypeError", "object.__new__() takes exactly one argument (the type to instantiate)");
-        if (type_lookup(cls, N("__init__")) == object_init_fn()) raise_new("TypeError", cls->name + "() takes no arguments");
+        if (type_lookup(cls, BELLA_NAME("__init__")) == object_init_fn()) raise_new("TypeError", cls->name + "() takes no arguments");
     }
     if (cls->abstract) {                          // "', '".join(sorted(cls.__abstractmethods__))
-        const Obj* methods = cls->attrs.find(N("__abstractmethods__"));
-        if (methods == nullptr) raise_attribute_error(Obj::of(cls), N("__abstractmethods__"), "__abstractmethods__");
+        const Obj* methods = cls->attrs.find(BELLA_NAME("__abstractmethods__"));
+        if (methods == nullptr) raise_attribute_error(Obj::of(cls), BELLA_NAME("__abstractmethods__"), "__abstractmethods__");
         // PySequence_List, PyList_Sort and PyUnicode_Join of the names as the objects they are: a name of a str subclass has
         // its own comparison asked, and one that is no str is the join's TypeError. The list holds the names until the
         // message is made, so this is no loop that lets go of an item before the next (RL-836)
@@ -730,8 +730,8 @@ bool statement_class(const ClassObject* c) { return program_class(c); }
 }  // namespace
 bool tp_new_is(ClassObject* cls, ClassObject* base) {   // the two allocators are one: neither is slot_tp_new, and the names agree
     if (cls->slot_tp_new || base->slot_tp_new) return false;
-    Obj mine = cls->stored_new_wrapper ? allocator_attr(cls) : type_lookup(cls, N("__new__"));
-    return mine == type_lookup(base, N("__new__"));
+    Obj mine = cls->stored_new_wrapper ? allocator_attr(cls) : type_lookup(cls, BELLA_NAME("__new__"));
+    return mine == type_lookup(base, BELLA_NAME("__new__"));
 }
 namespace {
 bool allocator_is_objects(const ClassObject* cls) {
@@ -741,14 +741,14 @@ bool allocator_is_objects(const ClassObject* cls) {
         if (statement_class(c)) continue;
         auto flags = cpython_type_number("flags", c);
         if (flags && (*flags & (1 << 7))) return false;
-        if (!cpython_attribute_kind(c, "__new__").empty() || c->attrs.contains(N("__new__"))) return false;
+        if (!cpython_attribute_kind(c, "__new__").empty() || c->attrs.contains(BELLA_NAME("__new__"))) return false;
     }
     return true;
 }
 Ref object_init(Obj self, Args a) {
     if (a.npos > 0 || a.nkw > 0) {
         ClassObject* cls = type_of(self);
-        if (type_lookup(cls, N("__init__")) != object_init_fn())
+        if (type_lookup(cls, BELLA_NAME("__init__")) != object_init_fn())
             raise_new("TypeError", "object.__init__() takes exactly one argument (the instance to initialize)");
         if (allocator_is_objects(cls))
             raise_new("TypeError", cls->name + ".__init__() takes exactly one argument (the instance to initialize)");
@@ -764,14 +764,14 @@ Ref type_call(ClassObject* cls, Args a) {
     if (cls == types().super_) return super_call(a);                  // super's own vectorcall
     if (cls->heap_type) refuse_getattribute_override(cls);
     // tp_new: the name's lookup, except where that finds a wrapper a class of the program's holds, which the slot ignores
-    Obj new_attr = cls->stored_new_wrapper ? allocator_attr(cls) : type_lookup(cls, N("__new__"));
+    Obj new_attr = cls->stored_new_wrapper ? allocator_attr(cls) : type_lookup(cls, BELLA_NAME("__new__"));
     if (new_attr.is_unset()) raise_new("TypeError", "cannot create '" + cls->name + "' instances");
     if (new_attr == object_new_fn() && (!cls->heap_type || cls->disallow_instantiation) && cls != types().object) refuse_construction(cls);
     Ref new_fn = descr_get(new_attr, None(), Obj::of(cls));
     Ref obj = call_with_first(new_fn.get(), Obj::of(cls), a);
     if (!isinstance(obj.get(), cls)) return obj;
     ClassObject* t = type_of(obj.get());
-    Obj init = type_lookup(t, N("__init__"));
+    Obj init = type_lookup(t, BELLA_NAME("__init__"));
     if (!init.is_unset()) {
         // slot_tp_init's lookup_method: a function, or a method of a built-in type (a method or wrapper descriptor), is
         // called with the object first; anything else is bound by its own __get__, if it has one, and called with the
@@ -948,7 +948,7 @@ Ref type_new(ClassObject* meta, Obj name_obj, Obj bases_obj, Obj ns_obj, Args kw
         entries.emplace_back(k, e.value);
     }
     // __slots__: a str or an iterable of str; private names mangled; __dict__ and __weakref__ special
-    Obj slots_value = dict_get(ns, Obj::of(N("__slots__")));
+    Obj slots_value = dict_get(ns, Obj::of(BELLA_NAME("__slots__")));
     if (!slots_value.is_unset()) {
         std::vector<std::string> slots;
         // a str is a tuple of one, anything else goes through PySequence_Tuple; the tuple is what holds the names while they
@@ -1025,7 +1025,7 @@ Ref type_new(ClassObject* meta, Obj name_obj, Obj bases_obj, Obj ns_obj, Args kw
         spec.slots = slots;
     }
     for (auto& [k, v] : entries) spec.attrs.emplace_back(k->text, v);
-    if (Obj sa = dict_get(ns, Obj::of(N("__static_attributes__"))); is_kind(sa, Kind::Tuple))
+    if (Obj sa = dict_get(ns, Obj::of(BELLA_NAME("__static_attributes__"))); is_kind(sa, Kind::Tuple))
         for (Obj s : static_cast<Tuple*>(sa.object())->items)
             if (const Str* t = as_str(s)) spec.static_attributes.push_back(t->text);
     // __new__ is a static method, __init_subclass__ and __class_getitem__ class methods
@@ -1041,14 +1041,14 @@ Ref type_new(ClassObject* meta, Obj name_obj, Obj bases_obj, Obj ns_obj, Args kw
     // type_new_set_module: __module__ from the globals of the frame calling type() (a class statement's
     // namespace has its own)
     Ref module_name;
-    if (dict_get(ns, Obj::of(N("__module__"))).is_unset())
+    if (dict_get(ns, Obj::of(BELLA_NAME("__module__"))).is_unset())
         if (detail::FrameRecord* frame = detail::current_frame(); frame != nullptr && frame->module != nullptr) {
-            module_name = Ref::share(dict_get(frame->module->dict, Obj::of(N("__name__"))));
+            module_name = Ref::share(dict_get(frame->module->dict, Obj::of(BELLA_NAME("__name__"))));
             if (!module_name.get().is_unset()) spec.attrs.emplace_back("__module__", module_name.get());
         }
     // A metaclass of the program's with a finaliser runs it at each of its classes' deaths (slot_tp_finalize on the class): not
     // written, so a stop before the class exists
-    if (!(meta->flags & IMMORTAL) && meta->lookup(N("__del__")))
+    if (!(meta->flags & IMMORTAL) && meta->lookup(BELLA_NAME("__del__")))
         throw NotImplemented("a class whose metaclass '" + meta->name + "' has __del__ (its finaliser at the class's death)");
     ClassObject* c = nullptr;
     try {
@@ -1077,7 +1077,7 @@ Ref type_new(ClassObject* meta, Obj name_obj, Obj bases_obj, Obj ns_obj, Args kw
     c->dict_kind = dict_kind_of(c);
     // type_ready_set_new: a class with no __new__ of its own takes its base's tp_new, which is NULL for a base still making its
     // MRO (its type_ready has not reached that step) and for a class that took it so: "cannot create 'D' instances" (RL-1043)
-    if (!c->attrs.contains(N("__new__")) && best->heap_type && !c_type(best) && (best->mro.empty() || best->disallow_instantiation))
+    if (!c->attrs.contains(BELLA_NAME("__new__")) && best->heap_type && !c_type(best) && (best->mro.empty() || best->disallow_instantiation))
         c->disallow_instantiation = true;
     // What the class adds to its layout is what the best base lacks (type_new_slots: may_add_dict, may_add_weak; another
     // base's dict or weak list is added to it, type_new_slots_bases; RL-566), and it has a getset for each thing it adds
@@ -1089,17 +1089,17 @@ Ref type_new(ClassObject* meta, Obj name_obj, Obj bases_obj, Obj ns_obj, Args kw
     for (auto& [k, v] : c->attrs.items())
         if (is_kind(v, Kind::SlotDescriptor)) members.emplace_back(k, Ref::steal(c->attrs.pop(k)));
     bool slots_refuse_dict = c->slots && std::any_of(bases.begin(), bases.end(), [](ClassObject* b) { return b->dict_without_getset; }) &&
-                             std::find(c->slots->begin(), c->slots->end(), N("__dict__")) == c->slots->end();
+                             std::find(c->slots->begin(), c->slots->end(), BELLA_NAME("__dict__")) == c->slots->end();
     c->dict_without_getset = slots_refuse_dict;
-    if (c->has_dict && !base_has_dict && !slots_refuse_dict && !c->attrs.contains(N("__dict__")))    // the class body's stands
-        c->attrs.set(N("__dict__"), Obj::of(instance_dict_getset()));
+    if (c->has_dict && !base_has_dict && !slots_refuse_dict && !c->attrs.contains(BELLA_NAME("__dict__")))    // the class body's stands
+        c->attrs.set(BELLA_NAME("__dict__"), Obj::of(instance_dict_getset()));
     bool base_has_weak = best->has_weakref;
     // a class with no __slots__ over a base of variable size adds no room (type_new_slots: base->tp_itemsize == 0); one with
     // __slots__ has what it asks for and what another base has (type_new_slots_bases)
     if (!base_has_weak && !c->slots && std::any_of(bases.begin(), bases.end(), [](ClassObject* b) { return is_subclass(b, types().int_) || is_subclass(b, types().tuple) || is_subclass(b, types().bytes); }))   // tp_itemsize
         c->has_weakref = false;
-    if (c->has_weakref && !base_has_weak && !c->attrs.contains(N("__weakref__")))
-        c->attrs.set(N("__weakref__"), Obj::of(weakref_getset()));
+    if (c->has_weakref && !base_has_weak && !c->attrs.contains(BELLA_NAME("__weakref__")))
+        c->attrs.set(BELLA_NAME("__weakref__"), Obj::of(weakref_getset()));
     // A metaclass's mro() is the first code that can see the class, and may keep a view of its dict:
     // from here each insertion goes through set_attr.
     if (meta != types().type) mro_invoke(c);
@@ -1108,8 +1108,8 @@ Ref type_new(ClassObject* meta, Obj name_obj, Obj bases_obj, Obj ns_obj, Args kw
     note_new_state(c);
     for (auto& [k, v] : members)
         if (!c->attrs.contains(k)) c->set_attr(k, v.get());
-    if (!c->attrs.contains(N("__doc__"))) c->set_attr(N("__doc__"), None());   // type_dict_set_doc: after the getsets
-    if (has_eq && !has_hash) c->set_attr(N("__hash__"), None());               // type_ready_set_hash: then __hash__
+    if (!c->attrs.contains(BELLA_NAME("__doc__"))) c->set_attr(BELLA_NAME("__doc__"), None());   // type_dict_set_doc: after the getsets
+    if (has_eq && !has_hash) c->set_attr(BELLA_NAME("__hash__"), None());               // type_ready_set_hash: then __hash__
     if (!classcell.is_unset()) {
         if (!is_kind(classcell, Kind::Cell))
             raise_new("TypeError", "__classcell__ must be a nonlocal cell, not " + type_of(classcell)->name);
@@ -1141,7 +1141,7 @@ Ref type_new(ClassObject* meta, Obj name_obj, Obj bases_obj, Obj ns_obj, Args kw
     if (own_place == c->mro.end())               // a metaclass's mro() left the class out: supercheck
         raise_new("TypeError", "super(type, obj): obj (type " + c->name + ") is not an instance or subtype of type (" + c->name + ").");
     for (std::size_t i = static_cast<std::size_t>(own_place - c->mro.begin()) + 1; i < c->mro.size(); ++i) {
-        Obj f = c->mro[i]->attrs.find(N("__init_subclass__")) ? *c->mro[i]->attrs.find(N("__init_subclass__")) : Obj{};
+        Obj f = c->mro[i]->attrs.find(BELLA_NAME("__init_subclass__")) ? *c->mro[i]->attrs.find(BELLA_NAME("__init_subclass__")) : Obj{};
         if (f.is_unset()) continue;
         Ref bound = descr_get(f, None(), Obj::of(c));
         invoke(bound.get(), kw);
@@ -1161,7 +1161,7 @@ Ref type_new_builtin(Obj, Args a) {                 // type.__new__(meta, name, 
         raise_new("TypeError", "type.__new__() argument 2 must be tuple, not " + type_of(a.pos(2))->name);
     // type_new_get_bases: a base that is no type but has __mro_entries__ is the class statement's business (types.new_class)
     for (Obj b : static_cast<Tuple*>(a.pos(2).object())->items)
-        if (!is_kind(b, Kind::Class) && !optional_getattr(b, N("__mro_entries__")).get().is_unset())
+        if (!is_kind(b, Kind::Class) && !optional_getattr(b, BELLA_NAME("__mro_entries__")).get().is_unset())
             raise_new("TypeError", "type() doesn't support MRO entry resolution; use types.new_class()");
     // _PyType_CalculateMetaclass: the most derived of meta and the bases' metaclasses; another
     // metaclass with a __new__ of its own makes the class instead (type_new_get_bases)
@@ -1177,8 +1177,8 @@ Ref type_new_builtin(Obj, Args a) {                 // type.__new__(meta, name, 
                                "of the metaclasses of all its bases");
     }
     if (winner != meta) {
-        Obj winner_new = type_lookup(winner, N("__new__"));
-        if (winner_new != type_lookup(types().type, N("__new__"))) {
+        Obj winner_new = type_lookup(winner, BELLA_NAME("__new__"));
+        if (winner_new != type_lookup(types().type, BELLA_NAME("__new__"))) {
             std::vector<Obj> data{Obj::of(winner)};
             data.insert(data.end(), a.data + 1, a.data + a.npos + a.nkw);
             Ref f = descr_get(winner_new, None(), Obj::of(winner));
@@ -1197,21 +1197,21 @@ Ref type_init(Obj, Args a) {                       // type_init: one argument or
 // (type_set_abstractmethods), deleting it clears the flag; type itself has none
 Ref type_abstractmethods_get(Obj self) {
     ClassObject* c = as_class(self);
-    const Obj* v = c == types().type ? nullptr : c->attrs.find(N("__abstractmethods__"));
-    if (v == nullptr) raise_attribute_error(self, N("__abstractmethods__"), "__abstractmethods__");
+    const Obj* v = c == types().type ? nullptr : c->attrs.find(BELLA_NAME("__abstractmethods__"));
+    if (v == nullptr) raise_attribute_error(self, BELLA_NAME("__abstractmethods__"), "__abstractmethods__");
     return Ref::share(*v);
 }
 void type_abstractmethods_set(Obj self, Obj value) {
     ClassObject* c = as_class(self);
     if (value.is_unset()) {
-        if (!c->attrs.contains(N("__abstractmethods__")))
-            raise_attribute_error(self, N("__abstractmethods__"), "__abstractmethods__");
-        c->del_attr(N("__abstractmethods__"));
+        if (!c->attrs.contains(BELLA_NAME("__abstractmethods__")))
+            raise_attribute_error(self, BELLA_NAME("__abstractmethods__"), "__abstractmethods__");
+        c->del_attr(BELLA_NAME("__abstractmethods__"));
         c->abstract = false;
         return;
     }
     bool abstract = truth(value);
-    c->set_attr(N("__abstractmethods__"), value);
+    c->set_attr(BELLA_NAME("__abstractmethods__"), value);
     c->abstract = abstract;
 }
 // dict.__new__ (dict_new): an empty dict of the class, a subclass's with its attribute storage
@@ -1366,7 +1366,7 @@ Ref int_from_bytes(Obj x, std::int64_t base) {
 Ref number_long(Obj x) {
     if (x.is_small() || is_kind(x, Kind::BigInt)) return Ref::share(x);
     bool python = is_kind(x, Kind::Instance) || is_subclass_instance(x) || has_python_type(x);
-    if (python && !type_lookup(type_of(x), N("__int__")).is_unset() &&
+    if (python && !type_lookup(type_of(x), BELLA_NAME("__int__")).is_unset() &&
         !(is_subclass_instance(x) && !overrides_builtin(x, "__int__"))) {
         Ref r = call_special(x, "__int__", {});
         if (!is_int(r.get()))
@@ -1382,7 +1382,7 @@ Ref number_long(Obj x) {
     }
     if (is_int(x)) return big_plain(x);           // a bool, an int subclass's instance: nb_int, an exact copy
     if (is_float(x)) return int_from_double(float_value(x));   // float_int, its nb_int
-    if (python && !type_lookup(type_of(x), N("__index__")).is_unset()) return int_index_of(x);
+    if (python && !type_lookup(type_of(x), BELLA_NAME("__index__")).is_unset()) return int_index_of(x);
     if (const Str* s = as_str(x)) return int_from_str(s, 10);
     if (is_bytes_like(x)) return int_from_bytes(x, 10);
     if (is_memoryview(x) && view_simple_ok(x)) {   // PyObject_GetBuffer(PyBUF_SIMPLE), copied to a bytes, which an error shows; a
@@ -1464,15 +1464,15 @@ void merge_class_dict(Obj names, Obj aclass) {
         std::vector<std::string_view> table;
         if (c_type(c)) table = cpython_names_of(c->name);
         for (std::string_view n : table) dict_set(d, Obj::of(intern(n)), None());
-        if (c == types().type) dict_set(d, Obj::of(N("__abstractmethods__")), None());   // left out of the table: most classes raise
+        if (c == types().type) dict_set(d, Obj::of(BELLA_NAME("__abstractmethods__")), None());   // left out of the table: most classes raise
         if (table.empty())
             for (auto& [k, v] : c->attrs.items()) dict_set(d, Obj::of(k), None());
         for (ClassObject* base : c->bases) merge_class_dict(names, Obj::of(base));
         return;
     }
-    Ref classdict = optional_getattr(aclass, N("__dict__"));   // an object a lying __class__ names
+    Ref classdict = optional_getattr(aclass, BELLA_NAME("__dict__"));   // an object a lying __class__ names
     if (!classdict.get().is_unset()) dict_update(names, classdict.get());
-    Ref bases = optional_getattr(aclass, N("__bases__"));
+    Ref bases = optional_getattr(aclass, BELLA_NAME("__bases__"));
     if (bases.get().is_unset()) return;
     Ref it = iter(bases.get());
     for (Ref base = for_next(it.get()); !is_end(base); base = next_after(base, it.get())) merge_class_dict(names, base.get());
@@ -1494,9 +1494,9 @@ Ref object_dir(Obj self, Args a) {               // object___dir___impl
             if (c_type(k) && !cpython_attribute_kind(k, "__dict__").empty()) return true;
         return false;
     };
-    Ref dict = shows_dict(type_of(self)) ? optional_getattr(self, N("__dict__")) : Ref{};
+    Ref dict = shows_dict(type_of(self)) ? optional_getattr(self, BELLA_NAME("__dict__")) : Ref{};
     Ref names = is_dict(dict.get()) ? dict_copy(static_cast<Dict*>(dict.get().object())) : dict_new();
-    Ref itsclass = optional_getattr(self, N("__class__"));
+    Ref itsclass = optional_getattr(self, BELLA_NAME("__class__"));
     if (!itsclass.get().is_unset()) merge_class_dict(names.get(), itsclass.get());
     return dict_keys_list(names.get());
 }
@@ -1733,30 +1733,30 @@ void set_type_qualname(Obj self, Obj v) {
 Ref type_module(Obj self) {
     ClassObject* c = self_class(self);
     if (c_type(c)) {                     // a C type's module: its tp_name's prefix, else builtins
-        const Obj* m = c->attrs.find(N("__module__"));
+        const Obj* m = c->attrs.find(BELLA_NAME("__module__"));
         if (m != nullptr && as_str(*m) != nullptr) return Ref::share(*m);
         return str_new(c->name_prefix > 0 ? c->name.substr(0, c->name_prefix - 1) : "builtins");
     }
-    if (const Obj* m = c->attrs.find(N("__module__"))) return Ref::share(*m);
-    raise_attribute_error(self, N("__module__"), "__module__");
+    if (const Obj* m = c->attrs.find(BELLA_NAME("__module__"))) return Ref::share(*m);
+    raise_attribute_error(self, BELLA_NAME("__module__"), "__module__");
 }
 void set_type_module(Obj self, Obj v) {          // type_set_module: the class's own __module__
     ClassObject* c = self_class(self);
     check_special(c, v, "__module__");
     // type_set_module: PyDict_Pop(dict, "__firstlineno__") first, so the line the class body was at goes with the module it
     // was written in (RL-1044)
-    if (c->attrs.contains(N("__firstlineno__"))) c->del_attr(N("__firstlineno__"));
-    c->set_attr(N("__module__"), v);
+    if (c->attrs.contains(BELLA_NAME("__firstlineno__"))) c->del_attr(BELLA_NAME("__firstlineno__"));
+    c->set_attr(BELLA_NAME("__module__"), v);
 }
 // type_get_annotate, type_set_annotate, type_get_annotations, type_set_annotations: a class's annotations live in its dict as
 // __annotate_func__ (what the class body stored) and __annotations_cache__ (what reading them, or a store, left); a static type has neither
 Ref type_annotate(Obj self) {
     ClassObject* c = self_class(self);
     if (!c->heap_type) raise_new("AttributeError", "type object '" + c->name + "' has no attribute '__annotate__'");
-    const Obj* a = c->attrs.find(N("__annotate__"));
-    if (a == nullptr) a = c->attrs.find(N("__annotate_func__"));
+    const Obj* a = c->attrs.find(BELLA_NAME("__annotate__"));
+    if (a == nullptr) a = c->attrs.find(BELLA_NAME("__annotate_func__"));
     if (a != nullptr) return descr_get(*a, None(), self);
-    c->set_attr(N("__annotate_func__"), None());
+    c->set_attr(BELLA_NAME("__annotate_func__"), None());
     return none_ref();
 }
 void set_type_annotate(Obj self, Obj v) {
@@ -1764,16 +1764,16 @@ void set_type_annotate(Obj self, Obj v) {
     if (v.is_unset()) raise_new("TypeError", "cannot delete __annotate__ attribute");
     if (immutable_type(c)) raise_new("TypeError", "cannot set '__annotate__' attribute of immutable type '" + c->name + "'");
     if (v != None() && !callable_check(v)) raise_new("TypeError", "__annotate__ must be callable or None");
-    c->set_attr(N("__annotate_func__"), v);
-    if (v != None() && c->attrs.contains(N("__annotations_cache__"))) c->del_attr(N("__annotations_cache__"));
+    c->set_attr(BELLA_NAME("__annotate_func__"), v);
+    if (v != None() && c->attrs.contains(BELLA_NAME("__annotations_cache__"))) c->del_attr(BELLA_NAME("__annotations_cache__"));
 }
 Ref type_annotations(Obj self) {
     ClassObject* c = self_class(self);
     if (!c->heap_type) raise_new("AttributeError", "type object '" + c->name + "' has no attribute '__annotations__'");
-    const Obj* a = c->attrs.find(N("__annotations__"));      // from __future__ import annotations stores the dict itself
-    if (a == nullptr) a = c->attrs.find(N("__annotations_cache__"));
+    const Obj* a = c->attrs.find(BELLA_NAME("__annotations__"));      // from __future__ import annotations stores the dict itself
+    if (a == nullptr) a = c->attrs.find(BELLA_NAME("__annotations_cache__"));
     if (a != nullptr) return descr_get(*a, None(), self);
-    Ref annotate = getattr(self, N("__annotate__"));
+    Ref annotate = getattr(self, BELLA_NAME("__annotate__"));
     Ref annotations;
     if (callable_check(annotate.get())) {
         annotations = invoke(annotate.get(), {int_from_i64(1).get()});
@@ -1782,20 +1782,20 @@ Ref type_annotations(Obj self) {
     } else {
         annotations = dict_new();
     }
-    c->set_attr(N("__annotations_cache__"), annotations.get());
+    c->set_attr(BELLA_NAME("__annotations_cache__"), annotations.get());
     return annotations;
 }
 void set_type_annotations(Obj self, Obj v) {
     ClassObject* c = self_class(self);
     if (immutable_type(c)) raise_new("TypeError", "cannot set '__annotations__' attribute of immutable type '" + c->name + "'");
-    if (c->attrs.contains(N("__annotations__"))) {           // the dict itself is in the class: it is what changes
-        if (v.is_unset()) c->del_attr(N("__annotations__"));
-        else c->set_attr(N("__annotations__"), v);
-        if (c->attrs.contains(N("__annotations_cache__"))) c->del_attr(N("__annotations_cache__"));
+    if (c->attrs.contains(BELLA_NAME("__annotations__"))) {           // the dict itself is in the class: it is what changes
+        if (v.is_unset()) c->del_attr(BELLA_NAME("__annotations__"));
+        else c->set_attr(BELLA_NAME("__annotations__"), v);
+        if (c->attrs.contains(BELLA_NAME("__annotations_cache__"))) c->del_attr(BELLA_NAME("__annotations_cache__"));
     } else if (!v.is_unset()) {
-        c->set_attr(N("__annotations_cache__"), v);
-    } else if (c->attrs.contains(N("__annotations_cache__"))) {
-        c->del_attr(N("__annotations_cache__"));
+        c->set_attr(BELLA_NAME("__annotations_cache__"), v);
+    } else if (c->attrs.contains(BELLA_NAME("__annotations_cache__"))) {
+        c->del_attr(BELLA_NAME("__annotations_cache__"));
     } else {
         raise_new("AttributeError", "__annotations__");
     }
@@ -1806,14 +1806,14 @@ Ref type_doc(Obj self) {
     ClassObject* c = self_class(self);
     if (c_type(c))                               // type_get_doc: a static type's tp_doc (the names table's type: scope), whatever its dict holds (property's member)
         if (Obj d = cpython_doc("type:" + c->name); d != None() && !name_arg(d)->text.empty()) return Ref::share(d);
-    if (const Obj* d = c->attrs.find(N("__doc__"))) return descr_get(*d, None(), self);
+    if (const Obj* d = c->attrs.find(BELLA_NAME("__doc__"))) return descr_get(*d, None(), self);
     return none_ref();
 }
 // type_set_doc: a class's own __doc__, after check_set_special_type_attr
 void set_type_doc(Obj self, Obj value) {
     ClassObject* c = self_class(self);
     check_special(c, value, "__doc__");
-    c->set_attr(N("__doc__"), value);
+    c->set_attr(BELLA_NAME("__doc__"), value);
 }
 // type_set_bases: check_set_special_type_attr, then type_check_new_bases's checks of the tuple and of each item in order. The
 // bases the class has (typing's NamedTuple assigns them to every class it makes) give every MRO of its hierarchy again as it was,
@@ -1840,7 +1840,7 @@ void set_type_bases(Obj self, Obj v) {
     for (std::size_t i = 0; i < hierarchy.size(); ++i) {
         ClassObject* meta = type_of(Obj::of(hierarchy[i]));
         if (meta != types().type) {
-            auto found = meta->lookup(N("mro"));
+            auto found = meta->lookup(BELLA_NAME("mro"));
             if (found && found->second != types().type)
                 throw NotImplemented("assigning __bases__ in a hierarchy whose metaclass '" + meta->name + "' defines mro() (mro_internal calls it)");
         }
@@ -1905,7 +1905,7 @@ Ref type_flags(Obj self) {
     if (!c->has_weakref) flags &= ~MANAGED_WEAKREF;
     flags = (flags & ~COLLECTION) | c->collection_flags;
     if (c->abstract) flags |= ABSTRACT;
-    if (type_lookup(c, N("__call__")) != type_lookup(base, N("__call__"))) flags &= ~VECTORCALL;
+    if (type_lookup(c, BELLA_NAME("__call__")) != type_lookup(base, BELLA_NAME("__call__"))) flags &= ~VECTORCALL;
     return int_from_i64(flags);
 }
 // type.__dictoffset__ and __weakrefoffset__ (tp_dictoffset, tp_weaklistoffset): a C type's from the table; a class adds a managed dict (-1)
@@ -2110,7 +2110,7 @@ Ref method_new(Obj, Args a) {                    // method(func, obj): any calla
     return own(new Method(r.pos(0), r.pos(1)));
 }
 Ref method_self(Obj self) { return Ref::share(static_cast<Method*>(self.object())->self); }
-Ref method_doc(Obj self) { return getattr(static_cast<Method*>(self.object())->func, N("__doc__")); }   // method_get_doc: the function's, not the type's
+Ref method_doc(Obj self) { return getattr(static_cast<Method*>(self.object())->func, BELLA_NAME("__doc__")); }   // method_get_doc: the function's, not the type's
 Ref builtin_name(Obj self) {
     if (is_kind(self, Kind::PyFunction)) return static_cast<PyFunction*>(self.object())->name;     // the prelude's
     return str_new(static_cast<Builtin*>(self.object())->name);
@@ -2145,7 +2145,7 @@ Ref builtin_objclass(Obj self) {                 // wrapper_objclass, descr_get'
 Ref builtin_descr_qualname(Obj self) {           // descr_get_qualname, wrapper_qualname: the type's, a dot, its own
     auto* b = static_cast<Builtin*>(self.object());
     Ref owner = builtin_objclass(self);
-    Ref qualname = getattr(owner.get(), N("__qualname__"));
+    Ref qualname = getattr(owner.get(), BELLA_NAME("__qualname__"));
     return str_new(name_arg(qualname.get())->text + "." + b->name);
 }
 // ---- __reduce__ of a range, a slice, the two named singletons and the callables: how each says it is made again ----
@@ -2163,7 +2163,7 @@ Ref builtin_reduce(Obj self, Args a) {           // meth_reduce: a module's func
 Ref method_reduce(Obj self, Args a) {            // method___reduce___impl: the function's __name__, a private one mangled with the class's name
     noargs(a, "method.__reduce__");
     auto* m = static_cast<Method*>(self.object());
-    Ref name = getattr(m->func, N("__name__"));
+    Ref name = getattr(m->func, BELLA_NAME("__name__"));
     const Str* ident = as_str(name.get());
     auto ends_with = [](const std::string& s, std::string_view tail) { return s.size() >= tail.size() && s.compare(s.size() - tail.size(), tail.size(), tail) == 0; };
     if (ident != nullptr && ident->length >= 3 && ident->text.starts_with("__") && !ends_with(ident->text, "__")) {   // _Py_IsPrivateName
@@ -2178,12 +2178,12 @@ Ref method_reduce(Obj self, Args a) {            // method___reduce___impl: the 
 }
 Ref descr_reduce(Obj self, Args a) {             // descr_reduce: getattr of the type it is of (PyDescr_TYPE) and its name
     noargs(a, type_of(self)->name + ".__reduce__");
-    Ref owner = getattr(self, N("__objclass__")), name = getattr(self, N("__name__"));
+    Ref owner = getattr(self, BELLA_NAME("__objclass__")), name = getattr(self, BELLA_NAME("__name__"));
     return getattr_of(owner.get(), name.get());
 }
 Ref wrapper_reduce(Obj self, Args a) {           // wrapper_reduce: getattr of what it is bound to and its name
     noargs(a, "method-wrapper.__reduce__");
-    Ref bound = getattr(self, N("__self__")), name = getattr(self, N("__name__"));
+    Ref bound = getattr(self, BELLA_NAME("__self__")), name = getattr(self, BELLA_NAME("__name__"));
     return getattr_of(bound.get(), name.get());
 }
 Ref ellipsis_reduce(Obj, Args a) {
@@ -2252,7 +2252,7 @@ Ref builtin_qualname(Obj self) {                 // meth_get__qualname__
     Ref bound = builtin_self(self);
     if (bound.get() == None() || is_kind(bound.get(), Kind::Module)) return name;
     Obj owner = is_kind(bound.get(), Kind::Class) ? bound.get() : Obj::of(type_of(bound.get()));
-    Ref qualname = getattr(owner, N("__qualname__"));
+    Ref qualname = getattr(owner, BELLA_NAME("__qualname__"));
     return str_new(name_arg(qualname.get())->text + "." + name_arg(name.get())->text);
 }
 Ref builtin_module(Obj self) {                   // m_module: None for a method, and once deleted
@@ -2352,7 +2352,7 @@ Ref proxy_get(Obj self, Args a) {
     }
     Dict* d = proxy_exact_dict(self);
     if (d == nullptr) {                          // mappingproxy_get: the mapping's own get
-        Ref f = getattr(proxy_mapping(self), N("get"));
+        Ref f = getattr(proxy_mapping(self), BELLA_NAME("get"));
         return a.npos > 1 ? invoke(f.get(), {a.pos(0), a.pos(1)}) : invoke(f.get(), {a.pos(0), None()});
     }
     Obj v = dict_get(d, a.pos(0));               // dict.get's
@@ -2527,7 +2527,7 @@ bool oserror_use_init(const ClassObject* type) {
     auto* c = const_cast<ClassObject*>(type);
     // tp_init != OSError_init && tp_new == OSError_new: the allocator is the slot, with its history (RL-810) and whatever
     // wrapper a class of the program's stores under the name (RL-841, RL-861)
-    return type_lookup(c, N("__init__")) != type_lookup(os_error(), N("__init__")) && tp_new_is(c, os_error());
+    return type_lookup(c, BELLA_NAME("__init__")) != type_lookup(os_error(), BELLA_NAME("__init__")) && tp_new_is(c, os_error());
 }
 struct OsArgs {
     Obj myerrno, strerror, filename, filename2;
@@ -2544,7 +2544,7 @@ OsArgs oserror_parse_args(std::span<const Obj> args) {   // ignored on this plat
 }
 bool number_check(Obj v) {                       // PyNumber_Check
     ClassObject* c = type_of(v);
-    return is_complex(v) || !type_lookup(c, N("__index__")).is_unset() || !type_lookup(c, N("__int__")).is_unset() || !type_lookup(c, N("__float__")).is_unset();
+    return is_complex(v) || !type_lookup(c, BELLA_NAME("__index__")).is_unset() || !type_lookup(c, BELLA_NAME("__int__")).is_unset() || !type_lookup(c, BELLA_NAME("__float__")).is_unset();
 }
 void oserror_init(Obj self, std::span<const Obj> args, const OsArgs& given) {
     Ref kept = tuple_copy(args);
@@ -2897,17 +2897,17 @@ bool split_matches(Obj exc, const SplitMatcher& m) {   // exceptiongroup_split_c
 }
 Ref beg_subset(Obj orig, Obj excs) {             // exceptiongroup_subset: orig.derive(excs) with orig's metadata, Unset for no excs
     if (static_cast<List*>(excs.object())->items.empty()) return Ref{};
-    Ref derive = getattr(orig, N("derive"));
+    Ref derive = getattr(orig, BELLA_NAME("derive"));
     Ref eg = invoke(derive.get(), {excs});
     if (!is_exception_group(eg.get())) raise_new("TypeError", "derive must return an instance of BaseExceptionGroup");
     if (Obj tb = exception_field(orig, "__traceback__"); !tb.is_unset()) set_exception_field(eg.get(), "__traceback__", tb);
     set_exception_field(eg.get(), "__context__", exception_field(orig, "__context__"));   // PyException_SetContext
     set_exception_field(eg.get(), "__cause__", exception_field(orig, "__cause__"));       // PyException_SetCause: suppress_context = 1
     set_exception_field(eg.get(), "__suppress_context__", boolean(true));
-    Ref notes = optional_getattr(orig, N("__notes__"));
+    Ref notes = optional_getattr(orig, BELLA_NAME("__notes__"));
     if (!notes.get().is_unset() && is_sequence(notes.get())) {   // a copy, so the parts have notes lists of their own
         Ref copy = invoke(Obj::of(types().list), {notes.get()});
-        setattr(eg.get(), N("__notes__"), copy.get());
+        setattr(eg.get(), BELLA_NAME("__notes__"), copy.get());
     }
     return eg;
 }
@@ -2990,7 +2990,7 @@ std::pair<Ref, Ref> eg_match(Obj exc_value, Obj match_type) {   // (rest, match)
         return {none_ref(), std::move(wrapped)};
     }
     if (is_exception_group(exc_value)) {             // a partial match: split, as the instance's split method does it
-        Ref split = getattr(exc_value, intern("split"));
+        Ref split = getattr(exc_value, BELLA_NAME("split"));
         Ref pair = invoke(split.get(), {match_type});
         if (!is_kind(pair.get(), Kind::Tuple) || is_subclass_instance(pair.get()))   // PyTuple_CheckExact
             raise_new("TypeError", type_of(exc_value)->name + ".split must return a tuple, not " + type_of(pair.get())->name);
@@ -3158,10 +3158,10 @@ Ref exception_add_note(Obj self, Args a) {        // BaseException.add_note: __n
     arity(a, "add_note", 1, 1);
     Obj note = a.pos(0);
     if (as_str(note) == nullptr) raise_new("TypeError", "add_note() argument must be str, not " + type_of(note)->name);
-    Ref notes = optional_getattr(self, N("__notes__"));
+    Ref notes = optional_getattr(self, BELLA_NAME("__notes__"));
     if (notes.get().is_unset()) {
         notes = list_new({});
-        setattr(self, N("__notes__"), notes.get());
+        setattr(self, BELLA_NAME("__notes__"), notes.get());
     } else if (!is_kind(notes.get(), Kind::List)) {
         raise_new("TypeError", "Cannot add note: __notes__ is not a list");
     }
@@ -3318,16 +3318,16 @@ Ref bootstrap_call(const char* name, Obj arg) {
 }
 Ref ga_parameters(Obj self) { return bootstrap_call("_ga_parameters", self); }
 Ref ga_unpacked_tuple_args(Obj self) { return bootstrap_call("_ga_unpacked_tuple_args", self); }
-Ref sentinel_name_get(Obj self) { return state_get(self, N("_s_name")); }
+Ref sentinel_name_get(Obj self) { return state_get(self, BELLA_NAME("_s_name")); }
 Ref sentinel_module_get(Obj self) {
-    Ref v = optional_state(self, N("_s_module"));
-    if (v.get().is_unset()) raise_attribute_error(self, N("__module__"), "'sentinel' object has no attribute '__module__'");
+    Ref v = optional_state(self, BELLA_NAME("_s_module"));
+    if (v.get().is_unset()) raise_attribute_error(self, BELLA_NAME("__module__"), "'sentinel' object has no attribute '__module__'");
     return v;
 }
 void sentinel_module_set(Obj self, Obj v) {
-    if (!v.is_unset()) state_set(self, N("_s_module"), v);
-    else if (optional_state(self, N("_s_module")).get().is_unset()) raise_attribute_error(self, N("__module__"), "__module__");
-    else state_del(self, N("_s_module"));
+    if (!v.is_unset()) state_set(self, BELLA_NAME("_s_module"), v);
+    else if (optional_state(self, BELLA_NAME("_s_module")).get().is_unset()) raise_attribute_error(self, BELLA_NAME("__module__"), "__module__");
+    else state_del(self, BELLA_NAME("_s_module"));
 }
 Ref union_name(Obj) { return str_new("Union"); }
 Ref union_origin(Obj) { return Ref::share(Obj::of(types().union_)); }
@@ -3340,22 +3340,22 @@ Ref class_getitem(Obj self, Args a) {            // Py_GenericAlias as a built-i
 bool is_exception_group(Obj v) { return is_kind(v, Kind::Instance) && is_subclass(type_of(v), exception_class("BaseExceptionGroup")); }
 ClassObject* exception_group_class() { return exception_group_slot(); }
 Ref generic_alias(Obj origin, Obj args) {
-    return invoke(dict_get(bootstrap_of_types()->dict, Obj::of(N("GenericAlias"))), {origin, args});
+    return invoke(dict_get(bootstrap_of_types()->dict, Obj::of(BELLA_NAME("GenericAlias"))), {origin, args});
 }
 void forget_python_origin(ClassObject* c);
 static void object_method_written(Module* bootstrap, const char* name, const char* written);
 void present_as_c_types(Module* bootstrap) {
     bootstrap_of_types() = bootstrap;
-    Obj ns = dict_get(bootstrap->dict, Obj::of(N("SimpleNamespace")));
+    Obj ns = dict_get(bootstrap->dict, Obj::of(BELLA_NAME("SimpleNamespace")));
     if (!is_kind(ns, Kind::Class)) return;
     auto* c = static_cast<ClassObject*>(ns.object());
     c->name = "types.SimpleNamespace";
     c->name_prefix = 6;
-    c->attrs.set(N("__dict__"), Obj::of(new GetSet("__dict__", c, instance_dict, readonly_dict)));
+    c->attrs.set(BELLA_NAME("__dict__"), Obj::of(new GetSet("__dict__", c, instance_dict, readonly_dict)));
     note_prelude_class(c);
     forget_python_origin(c);
     present_methods(c);
-    auto* ga = static_cast<ClassObject*>(dict_get(bootstrap->dict, Obj::of(N("GenericAlias"))).object());
+    auto* ga = static_cast<ClassObject*>(dict_get(bootstrap->dict, Obj::of(BELLA_NAME("GenericAlias"))).object());
     ga->name = "types.GenericAlias";
     ga->name_prefix = 6;
     ga->forwards_attributes = true;
@@ -3363,7 +3363,7 @@ void present_as_c_types(Module* bootstrap) {
     forget_python_origin(ga);
     present_methods(ga);
     ga->has_weakref = cpython_has("weakref", "types.GenericAlias");
-    auto* ga_iterator = static_cast<ClassObject*>(dict_get(bootstrap->dict, Obj::of(N("generic_alias_iterator"))).object());
+    auto* ga_iterator = static_cast<ClassObject*>(dict_get(bootstrap->dict, Obj::of(BELLA_NAME("generic_alias_iterator"))).object());
     note_prelude_class(ga_iterator);
     forget_python_origin(ga_iterator);
     present_methods(ga_iterator);
@@ -3373,7 +3373,7 @@ void present_as_c_types(Module* bootstrap) {
     getset(ga, "__typing_unpacked_tuple_args__", ga_unpacked_tuple_args);
     for (ClassObject* t : builtin_types())
         if (cpython_has(t->name, "__class_getitem__")) method(t, "__class_getitem__", class_getitem, Binding::ClassMethod);
-    auto* un = static_cast<ClassObject*>(dict_get(bootstrap->dict, Obj::of(N("Union"))).object());
+    auto* un = static_cast<ClassObject*>(dict_get(bootstrap->dict, Obj::of(BELLA_NAME("Union"))).object());
     un->name = "typing.Union";
     un->name_prefix = 7;
     note_prelude_class(un);
@@ -3388,14 +3388,14 @@ void present_as_c_types(Module* bootstrap) {
     getset(un, "__origin__", union_origin);
     getset(un, "__parameters__", union_parameters);
     types().union_ = un;
-    auto* se = static_cast<ClassObject*>(dict_get(bootstrap->dict, Obj::of(N("sentinel"))).object());
+    auto* se = static_cast<ClassObject*>(dict_get(bootstrap->dict, Obj::of(BELLA_NAME("sentinel"))).object());
     note_prelude_class(se);
     se->final_type = cpython_has("final", "sentinel");
     se->has_weakref = cpython_has("weakref", "sentinel");
     forget_python_origin(se);
     present_methods(se);
-    if (se->attrs.contains(N("__module__"))) se->del_attr(N("__module__"));
-    if (Obj doc = cpython_doc("type:sentinel"); doc != None()) se->set_attr(N("__doc__"), doc);
+    if (se->attrs.contains(BELLA_NAME("__module__"))) se->del_attr(BELLA_NAME("__module__"));
+    if (Obj doc = cpython_doc("type:sentinel"); doc != None()) se->set_attr(BELLA_NAME("__doc__"), doc);
     for (auto [name, get, set] : std::initializer_list<std::tuple<const char*, Ref (*)(Obj), void (*)(Obj, Obj)>>{
              {"__name__", sentinel_name_get, nullptr}, {"__module__", sentinel_module_get, sentinel_module_set}}) {
         auto* g = new GetSet(name, se, get, set);
@@ -3403,15 +3403,15 @@ void present_as_c_types(Module* bootstrap) {
         g->deletable = set != nullptr;
         se->attrs.set(N(name), Obj::of(g));
     }
-    dict_set(builtins_module()->dict, Obj::of(N("sentinel")), Obj::of(se));
+    dict_set(builtins_module()->dict, Obj::of(BELLA_NAME("sentinel")), Obj::of(se));
     object_method_written(bootstrap, "__reduce_ex__", "_object_reduce_ex");
     object_method_written(bootstrap, "__reduce__", "_object_reduce");
     object_method_written(bootstrap, "__getstate__", "_object_getstate");
-    auto* builder = static_cast<ClassObject*>(dict_get(bootstrap->dict, Obj::of(N("_UnionBuilder"))).object());
+    auto* builder = static_cast<ClassObject*>(dict_get(bootstrap->dict, Obj::of(BELLA_NAME("_UnionBuilder"))).object());
     note_prelude_class(builder);
 }
 Ref type_or(Obj a, Obj b) {
-    Ref fn = Ref::share(dict_get(bootstrap_of_types()->dict, Obj::of(N("_union_type_or"))));
+    Ref fn = Ref::share(dict_get(bootstrap_of_types()->dict, Obj::of(BELLA_NAME("_union_type_or"))));
     return invoke(fn.get(), {a, b});
 }
 Ref i_present_c_class(Obj, Args a) {             // (cls, module): named for the module, made by the module's functions alone
@@ -3482,7 +3482,7 @@ Ref i_bella_structseq_hidden(Obj, Args a) {
     positional_only(a, "_bella_structseq_hidden", 1, 1);
     return Ref::share(Obj::of(structseq_past(a.pos(0))));
 }
-Ref i_structseq(Obj, Args a) { return invoke(dict_get(bootstrap_of_types()->dict, Obj::of(N("_bella_structseq"))), a); }
+Ref i_structseq(Obj, Args a) { return invoke(dict_get(bootstrap_of_types()->dict, Obj::of(BELLA_NAME("_bella_structseq"))), a); }
 // The methods of a C type the prelude writes in Python are what the names table says, as a built-in type's own are, so that
 // type(), repr(), binding and the receiver's check see one kind of thing; what runs is the prelude's function. The file's other
 // functions, which have no row, stay as they are: they are its own.
@@ -3509,7 +3509,7 @@ Ref i_bella_no_tp_new(Obj, Args a) {             // tp_new is NULL: a static typ
     for (ClassObject* c : as_class(a.pos(0))->mro) {
         if (c == types().object) return Ref::steal(boolean(false));
         if (c->heap_type && !c_type(c)) {        // a class of the program's: its own __new__ is a tp_new, else its base's
-            if (c->attrs.contains(N("__new__"))) return Ref::steal(boolean(false));
+            if (c->attrs.contains(BELLA_NAME("__new__"))) return Ref::steal(boolean(false));
             continue;
         }
         auto flags = cpython_type_number("flags", c);
@@ -3586,9 +3586,9 @@ static Ref generic_new(Obj self, Args a) {        // PyType_GenericNew, under tp
     return own(new_instance(new_wrapper_class(a, as_class(self))));
 }
 void present_methods(ClassObject* c) {
-    if (!c->attrs.contains(N("__new__")) && cpython_attribute_kind(c, "__new__") == "builtin_function_or_method") new_method(c, generic_new);   // its type has a tp_new of its own
-    Obj staticmethod = dict_get(builtins_module()->dict, Obj::of(N("staticmethod")));
-    Obj classmethod = dict_get(builtins_module()->dict, Obj::of(N("classmethod")));
+    if (!c->attrs.contains(BELLA_NAME("__new__")) && cpython_attribute_kind(c, "__new__") == "builtin_function_or_method") new_method(c, generic_new);   // its type has a tp_new of its own
+    Obj staticmethod = dict_get(builtins_module()->dict, Obj::of(BELLA_NAME("staticmethod")));
+    Obj classmethod = dict_get(builtins_module()->dict, Obj::of(BELLA_NAME("classmethod")));
     for (auto& [name, v] : c->attrs.items()) {
         std::string_view kind = cpython_attribute_kind(c, name->text);
         if (is_kind(v, Kind::Builtin)) {         // one the file's C++ made for it
@@ -3597,11 +3597,11 @@ void present_methods(ClassObject* c) {
             continue;
         }
         // a property, or the _GetSet that property, staticmethod and classmethod write their own members with (builtins.py)
-        Obj property = dict_get(builtins_module()->dict, Obj::of(N("property")));
-        Obj own_getset = dict_get(intrinsics(), Obj::of(N("_GetSet")));
+        Obj property = dict_get(builtins_module()->dict, Obj::of(BELLA_NAME("property")));
+        Obj own_getset = dict_get(intrinsics(), Obj::of(BELLA_NAME("_GetSet")));
         if (((!property.is_unset() && type_of(v) == as_class(property)) || (!own_getset.is_unset() && type_of(v) == as_class(own_getset))) &&
             (kind == "member_descriptor" || kind == "getset_descriptor")) {
-            Ref getter = getattr(v, N("fget")), setter = getattr(v, N("fset")), deleter = getattr(v, N("fdel"));
+            Ref getter = getattr(v, BELLA_NAME("fget")), setter = getattr(v, BELLA_NAME("fset")), deleter = getattr(v, BELLA_NAME("fdel"));
             if (getter.get() == None()) throw NotImplemented("a prelude's property with no getter: " + name->text);
             if (setter.get() == None() && deleter.get() != None()) throw NotImplemented("a prelude's property with a deleter and no setter: " + name->text);
             if (python_getters().size() == PYTHON_GETTERS.size()) throw NotImplemented("more properties in the prelude than the pool of getters holds");
@@ -3623,10 +3623,10 @@ void present_methods(ClassObject* c) {
         if (is_kind(v, Kind::PyFunction) && (kind == "wrapper_descriptor" || kind == "method_descriptor")) {
             written = Ref::share(v);
         } else if (!staticmethod.is_unset() && type_of(v) == as_class(staticmethod) && kind == "builtin_function_or_method") {
-            written = getattr(v, N("__func__"));
+            written = getattr(v, BELLA_NAME("__func__"));
             binding = Binding::Function;
         } else if (!classmethod.is_unset() && type_of(v) == as_class(classmethod) && kind == "classmethod_descriptor") {
-            written = getattr(v, N("__func__"));
+            written = getattr(v, BELLA_NAME("__func__"));
             binding = Binding::ClassMethod;
         } else {
             continue;
@@ -3683,9 +3683,9 @@ static void set_generic_dict(Obj self, Obj d) {
 // one every class with a dict shares: its __objclass__ is the type, it takes any dict, and it is never deleted (case C-3-56).
 void present_descriptor_kinds(ClassObject* c) {
     c->dict_kind = dict_kind_of(c);              // the dict its instances have is CPython's type's too (C-3-59)
-    if (const Obj* d = c->attrs.find(N("__dict__")); d != nullptr && *d == Obj::of(instance_dict_getset()) && cpython_attribute_kind(c, "__dict__") == "getset_descriptor") {
+    if (const Obj* d = c->attrs.find(BELLA_NAME("__dict__")); d != nullptr && *d == Obj::of(instance_dict_getset()) && cpython_attribute_kind(c, "__dict__") == "getset_descriptor") {
         getset(c, "__dict__", instance_dict, set_generic_dict);
-        static_cast<GetSet*>(c->attrs.find(N("__dict__"))->object())->deletable = true;   // the setter is asked, and refuses
+        static_cast<GetSet*>(c->attrs.find(BELLA_NAME("__dict__"))->object())->deletable = true;   // the setter is asked, and refuses
     }
     for (auto& [name, v] : c->attrs.items())
         if (is_kind(v, Kind::GetSet) && v != Obj::of(instance_dict_getset())) {
@@ -3697,17 +3697,17 @@ void present_descriptor_kinds(ClassObject* c) {
 // A class of builtins.py (property, staticmethod, classmethod) as the static type it is in CPython: no __module__ of its own
 // (tp_name says it), tp_doc as its __doc__ unless a member has that name, the __dict__ that C declares, and Py_GenericAlias
 void present_builtin_class(ClassObject* c) {
-    if (c->attrs.contains(N("__module__")) && !cpython_has(c->name, "__module__")) c->del_attr(N("__module__"));
+    if (c->attrs.contains(BELLA_NAME("__module__")) && !cpython_has(c->name, "__module__")) c->del_attr(BELLA_NAME("__module__"));
     if (cpython_attribute_kind(c, "__doc__") == "str")
-        if (Obj doc = cpython_doc("type:" + c->name); doc != None() && !name_arg(doc)->text.empty()) c->set_attr(N("__doc__"), doc);
+        if (Obj doc = cpython_doc("type:" + c->name); doc != None() && !name_arg(doc)->text.empty()) c->set_attr(BELLA_NAME("__doc__"), doc);
     present_descriptor_kinds(c);
-    if (cpython_has(c->name, "__class_getitem__") && !c->attrs.contains(N("__class_getitem__"))) method(c, "__class_getitem__", class_getitem, Binding::ClassMethod);
+    if (cpython_has(c->name, "__class_getitem__") && !c->attrs.contains(BELLA_NAME("__class_getitem__"))) method(c, "__class_getitem__", class_getitem, Binding::ClassMethod);
 }
 // A class the prelude writes for a type a built-in module has in C: its tp_name, its place in the
 // names table, what the table says it cannot be (a base), its docstring and its __class_getitem__.
 void present_native_class(ClassObject* c, const std::string& module) {
     std::string short_name = c->name;
-    const Obj* own_module = c->attrs.find(N("__module__"));
+    const Obj* own_module = c->attrs.find(BELLA_NAME("__module__"));
     std::string says = own_module != nullptr && as_str(*own_module) != nullptr ? name_arg(*own_module)->text : module;
     if (says != "builtins" && !cpython_has("shortname", says + "." + short_name)) {
         c->name = module + "." + short_name;     // tp_name: "module.Name" for a static type and a spec's; the bare name for a type of
@@ -3716,15 +3716,15 @@ void present_native_class(ClassObject* c, const std::string& module) {
     note_prelude_class(c);
     c->final_type = cpython_has("final", c->name);
     forget_python_origin(c);
-    if (c->attrs.contains(N("__dict__")) && cpython_attribute_kind(c, "__dict__").empty())   // a managed dict without a __dict__ (typing.TypeVar)
-        c->del_attr(N("__dict__"));
+    if (c->attrs.contains(BELLA_NAME("__dict__")) && cpython_attribute_kind(c, "__dict__").empty())   // a managed dict without a __dict__ (typing.TypeVar)
+        c->del_attr(BELLA_NAME("__dict__"));
     present_methods(c);
     c->has_weakref = cpython_has("weakref", c->name);
     if (Obj doc = cpython_doc("type:" + c->name); doc != None())   // the type's own doc; an empty row says CPython has None
-        c->set_attr(N("__doc__"), name_arg(doc)->text.empty() ? None() : doc);
-    else if (!c->attrs.contains(N("__doc__")) && !cpython_attribute_kind(c, "__doc__").empty())   // a type the docs' table has no row
-        c->set_attr(N("__doc__"), None());                                                         // for: its dict has the name, as every type's has
-    if (cpython_has(c->name, "__class_getitem__") && !c->attrs.contains(N("__class_getitem__")))   // Py_GenericAlias, unless the class has its own
+        c->set_attr(BELLA_NAME("__doc__"), name_arg(doc)->text.empty() ? None() : doc);
+    else if (!c->attrs.contains(BELLA_NAME("__doc__")) && !cpython_attribute_kind(c, "__doc__").empty())   // a type the docs' table has no row
+        c->set_attr(BELLA_NAME("__doc__"), None());                                                         // for: its dict has the name, as every type's has
+    if (cpython_has(c->name, "__class_getitem__") && !c->attrs.contains(BELLA_NAME("__class_getitem__")))   // Py_GenericAlias, unless the class has its own
         method(c, "__class_getitem__", class_getitem, Binding::ClassMethod);
     // a C type whose + is sq_concat (and * sq_repeat) has __add__ and no __radd__ in CPython: the right operand's __radd__ goes first
     // (binary_op1 tries nb_add on both sides before concatenation); deque, Template (G13 #2)
@@ -3734,10 +3734,10 @@ void present_native_class(ClassObject* c, const std::string& module) {
 // _PyErr_FormatNote / BaseException.add_note: appended to __notes__, made a list if absent
 void add_note(Obj exc, const std::string& text) {
     Ref note = str_new(text);
-    Ref notes = optional_getattr(exc, N("__notes__"));
+    Ref notes = optional_getattr(exc, BELLA_NAME("__notes__"));
     if (notes.get().is_unset() || !is_kind(notes.get(), Kind::List)) {
         notes = list_new({note.get()});
-        setattr(exc, N("__notes__"), notes.get());
+        setattr(exc, BELLA_NAME("__notes__"), notes.get());
         return;
     }
     list_append(notes.get(), note.get());
@@ -3856,7 +3856,7 @@ void init_types() {
     {
         auto* g = new GetSet("__abstractmethods__", t.type, type_abstractmethods_get, type_abstractmethods_set);
         g->deletable = true;
-        t.type->attrs.set(N("__abstractmethods__"), Obj::of(g));
+        t.type->attrs.set(BELLA_NAME("__abstractmethods__"), Obj::of(g));
     }
     method(t.type, "__setattr__", type_setattr_m);
     method(t.type, "__delattr__", type_delattr_m);
@@ -3876,9 +3876,9 @@ void init_types() {
     getset(t.type, "__module__", type_module, set_type_module);
     getset(t.type, "__doc__", type_doc, set_type_doc);
     getset(t.type, "__annotations__", type_annotations, set_type_annotations);
-    static_cast<GetSet*>(t.type->attrs.find(N("__annotations__"))->object())->deletable = true;
+    static_cast<GetSet*>(t.type->attrs.find(BELLA_NAME("__annotations__"))->object())->deletable = true;
     getset(t.type, "__annotate__", type_annotate, set_type_annotate);
-    static_cast<GetSet*>(t.type->attrs.find(N("__annotate__"))->object())->deletable = true;   // the setter refuses the delete itself
+    static_cast<GetSet*>(t.type->attrs.find(BELLA_NAME("__annotate__"))->object())->deletable = true;   // the setter refuses the delete itself
     getset(t.type, "__dict__", type_dict);
     getset(t.type, "__mro__", type_mro_attr);
     getset(t.type, "__bases__", type_bases, set_type_bases);
@@ -3917,15 +3917,15 @@ void init_types() {
         };
         member("__name__", descriptor_name);
         member("__objclass__", descriptor_objclass);
-        c->attrs.set(N("__qualname__"), Obj::of(new GetSet("__qualname__", c, descriptor_qualname, nullptr)));   // descr_getset
-        c->attrs.set(N("__doc__"), Obj::of(new GetSet("__doc__", c, descriptor_doc, nullptr)));                // member_get_doc, getset_get_doc
+        c->attrs.set(BELLA_NAME("__qualname__"), Obj::of(new GetSet("__qualname__", c, descriptor_qualname, nullptr)));   // descr_getset
+        c->attrs.set(BELLA_NAME("__doc__"), Obj::of(new GetSet("__doc__", c, descriptor_doc, nullptr)));                // member_get_doc, getset_get_doc
     }
     // functions, methods, cells
     getset(t.function, "__name__", fn_name, set_fn_name);
     getset(t.function, "__qualname__", fn_qualname, set_fn_qualname);
     getset(t.function, "__doc__", fn_doc, set_fn_doc);
     getset(t.function, "__module__", fn_module, set_fn_module);
-    static_cast<GetSet*>(t.function->attrs.find(N("__module__"))->object())->deletable = true;
+    static_cast<GetSet*>(t.function->attrs.find(BELLA_NAME("__module__"))->object())->deletable = true;
     for (auto [name, get] : std::initializer_list<std::pair<const char*, Ref (*)(Obj)>>{{"__globals__", fn_globals}, {"__builtins__", fn_builtins}}) {
         auto* m = new GetSet(name, t.function, get, nullptr);
         m->cls = types().member_descriptor;
@@ -3939,7 +3939,7 @@ void init_types() {
     }
     getset(t.function, "__type_params__", fn_type_params, set_fn_type_params);
     getset(t.function, "__code__", fn_code, set_fn_code);
-    static_cast<GetSet*>(t.function->attrs.find(N("__code__"))->object())->deletable = true;   // the setter refuses the delete itself
+    static_cast<GetSet*>(t.function->attrs.find(BELLA_NAME("__code__"))->object())->deletable = true;   // the setter refuses the delete itself
     getset(t.function, "__closure__", fn_closure);
     for (auto [name, get] : std::initializer_list<std::pair<const char*, Ref (*)(Obj)>>{
              {"co_name", co_name}, {"co_qualname", co_qualname}, {"co_filename", co_filename}, {"co_firstlineno", co_firstlineno},
@@ -3950,11 +3950,11 @@ void init_types() {
         g->cls = t.member_descriptor;
         t.code->attrs.set(N(name), Obj::of(g));
     }
-    static_cast<GetSet*>(t.function->attrs.find(N("__type_params__"))->object())->deletable = true;
+    static_cast<GetSet*>(t.function->attrs.find(BELLA_NAME("__type_params__"))->object())->deletable = true;
     getset(t.function, "__annotate__", fn_annotate, set_fn_annotate);
     getset(t.function, "__annotations__", fn_annotations, set_fn_annotations);
-    static_cast<GetSet*>(t.function->attrs.find(N("__annotations__"))->object())->deletable = true;
-    static_cast<GetSet*>(t.function->attrs.find(N("__annotate__"))->object())->deletable = true;
+    static_cast<GetSet*>(t.function->attrs.find(BELLA_NAME("__annotations__"))->object())->deletable = true;
+    static_cast<GetSet*>(t.function->attrs.find(BELLA_NAME("__annotate__"))->object())->deletable = true;
     getset(t.function, "__dict__", fn_dict, set_fn_dict);
     // a delete reaches the setter, which says what it wants: func_set_name and func_set_qualname refuse a NULL as they
     // refuse what is no str, and PyObject_GenericSetDict says the dict cannot be deleted (case C-3-54)
@@ -3978,11 +3978,11 @@ void init_types() {
     {
         auto* g = new GetSet("__module__", t.builtin, builtin_module, set_builtin_module);
         g->deletable = true;
-        t.builtin->attrs.set(N("__module__"), Obj::of(g));
+        t.builtin->attrs.set(BELLA_NAME("__module__"), Obj::of(g));
     }
     method(t.cell, "__new__", cell_new_m, Binding::Function);
     getset(t.cell, "cell_contents", cell_contents_get, cell_contents_set);
-    static_cast<GetSet*>(t.cell->attrs.find(N("cell_contents"))->object())->deletable = true;   // del empties the cell
+    static_cast<GetSet*>(t.cell->attrs.find(BELLA_NAME("cell_contents"))->object())->deletable = true;   // del empties the cell
     // mappingproxy, slice
     method(t.mappingproxy, "__new__", proxy_new, Binding::Function);
     method(t.mappingproxy, "__getitem__", proxy_getitem);
@@ -4024,10 +4024,10 @@ void init_types() {
     deletable_getset(exception_class("SystemExit"), "code", system_exit_code_get, system_exit_code_set);
     {
         auto* lineno = new GetSet("tb_lineno", t.traceback, traceback_lineno, nullptr);
-        t.traceback->attrs.set(N("tb_lineno"), Obj::of(lineno));
+        t.traceback->attrs.set(BELLA_NAME("tb_lineno"), Obj::of(lineno));
         auto* next = new GetSet("tb_next", t.traceback, traceback_next, traceback_next_set);
         next->deletable = true;                  // so that a deletion reaches the setter's TypeError, not "not writable"
-        t.traceback->attrs.set(N("tb_next"), Obj::of(next));
+        t.traceback->attrs.set(BELLA_NAME("tb_next"), Obj::of(next));
         ClassObject* os = os_error();
         method(os, "__new__", oserror_new, Binding::Function);
         method(os, "__init__", oserror_init_m);
@@ -4062,7 +4062,7 @@ void init_types() {
     }
     method(exception_class("StopIteration"), "__init__", stop_iteration_init);
     deletable_getset(exception_class("StopIteration"), "value", stop_iteration_value_get, stop_iteration_value_set);
-    static_cast<GetSet*>(exception_class("StopIteration")->attrs.find(N("value"))->object())->cls = types().member_descriptor;
+    static_cast<GetSet*>(exception_class("StopIteration")->attrs.find(BELLA_NAME("value"))->object())->cls = types().member_descriptor;
     method(base, "__str__", exception_str);
     method(base, "__repr__", exception_repr);
     method(base, "with_traceback", exception_with_traceback);
@@ -4095,14 +4095,14 @@ void init_types() {
         Ref bases = tuple_new({Obj::of(beg), Obj::of(exception_class("Exception"))});
         Ref ns = dict_new();
         Ref module = str_new("builtins");
-        dict_set(static_cast<Dict*>(ns.get().object()), Obj::of(N("__module__")), module.get());
+        dict_set(static_cast<Dict*>(ns.get().object()), Obj::of(BELLA_NAME("__module__")), module.get());
         Ref made = invoke(Obj::of(t.type), {name.get(), bases.get(), ns.get()});
         made.get().object()->flags |= IMMORTAL;
         exception_group_slot() = static_cast<ClassObject*>(made.get().object());
-        dict_set(builtins_module()->dict, Obj::of(N("BaseExceptionGroup")), Obj::of(beg));
-        dict_set(builtins_module()->dict, Obj::of(N("ExceptionGroup")), made.get());
+        dict_set(builtins_module()->dict, Obj::of(BELLA_NAME("BaseExceptionGroup")), Obj::of(beg));
+        dict_set(builtins_module()->dict, Obj::of(BELLA_NAME("ExceptionGroup")), made.get());
     }
-    base->attrs.set(N("__dict__"), Obj::of(instance_dict_getset()));
+    base->attrs.set(BELLA_NAME("__dict__"), Obj::of(instance_dict_getset()));
     deletable_getset(base, "args", exception_args_get, exception_args_set);
     deletable_getset(base, "__traceback__", exception_traceback_get, exception_traceback_set);
     deletable_getset(base, "__context__", exception_context_get, exception_context_set);
@@ -4140,7 +4140,7 @@ void init_types() {
                       (is_kind(hook, Kind::Builtin) && static_cast<Builtin*>(hook.object())->self.is_unset() &&
                        static_cast<Builtin*>(hook.object())->binding == Binding::Method);
         if (method) return invoke(hook, {obj, name}).release();
-        if (!type_lookup(type_of(hook), intern("__get__")).is_unset()) {
+        if (!type_lookup(type_of(hook), BELLA_NAME("__get__")).is_unset()) {
             Ref bound = descr_get(hook, obj, Obj::of(type_of(obj)));
             return invoke(bound.get(), {name}).release();
         }

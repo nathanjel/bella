@@ -1181,7 +1181,7 @@ Ref super_getattr(Obj su, const Str* name);                  // super_getattro
 Ref super_call(Args a);                                      // super(...): super_vectorcall
 Ref zero_argument_super(Obj super_name, Obj class_cell, Obj first);   // the `super` intrinsic
 Obj type_lookup(ClassObject* c, const Str* name);            // _PyType_Lookup: borrowed, Unset if absent
-inline bool has_sq_item(Obj v) { return !type_of(v)->mapping_getitem && !type_lookup(type_of(v), intern("__getitem__")).is_unset(); }   // what iter() may fall back on
+inline bool has_sq_item(Obj v) { return !type_of(v)->mapping_getitem && !type_lookup(type_of(v), BELLA_NAME("__getitem__")).is_unset(); }   // what iter() may fall back on
 bool is_subclass(ClassObject* c, ClassObject* base);
 bool isinstance(Obj v, ClassObject* c);
 // A special method of v's type called with v first; Unset Ref (and *found false) when the type has none.

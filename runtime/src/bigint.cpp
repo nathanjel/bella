@@ -486,7 +486,7 @@ Ref b_divmod(Obj, Args a) {                      // PyNumber_Divmod: binary_op1 
     ClassObject* tx = type_of(x);
     ClassObject* ty = type_of(y);
     bool found = false, reversed_first = false;
-    if (tx != ty && is_subclass(ty, tx) && type_lookup(ty, N("__rdivmod__")) != type_lookup(tx, N("__rdivmod__"))) {
+    if (tx != ty && is_subclass(ty, tx) && type_lookup(ty, BELLA_NAME("__rdivmod__")) != type_lookup(tx, BELLA_NAME("__rdivmod__"))) {
         reversed_first = true;
         Ref r = call_special(y, "__rdivmod__", {x}, &found);
         if (found && r.get() != Obj::of(NOTIMPLEMENTED)) return r;
@@ -523,8 +523,8 @@ Ref b_round(Obj, Args a) {                       // builtin_round_impl
     std::vector<Obj> given;
     unpack(a, "round", {"number", "ndigits"}, 2, given);
     if (given[0].is_unset()) raise_new("TypeError", "round() missing required argument 'number' (pos 1)");
-    if (type_lookup(type_of(given[0]), N("__round__")).is_unset()) {
-        refuse_absent_attribute(given[0], N("__round__"));
+    if (type_lookup(type_of(given[0]), BELLA_NAME("__round__")).is_unset()) {
+        refuse_absent_attribute(given[0], BELLA_NAME("__round__"));
         raise_new("TypeError", "type " + type_of(given[0])->name + " doesn't define __round__ method");
     }
     if (given[1].is_unset() || given[1] == None()) return call_special(given[0], "__round__", {});
@@ -598,7 +598,7 @@ Ref to_bytes_m(Obj self, Args a) {               // int_to_bytes_impl: (length=1
 }
 Ref object_bytes(Obj v) {                         // PyObject_Bytes: what bytes() takes, but a number is no count here
     if (is_bytes_like(v)) return Ref::share(v);
-    if (!type_lookup(type_of(v), N("__bytes__")).is_unset()) return invoke(Obj::of(types().bytes), {v});
+    if (!type_lookup(type_of(v), BELLA_NAME("__bytes__")).is_unset()) return invoke(Obj::of(types().bytes), {v});
     if (as_str(v) == nullptr) {
         Ref it;
         try {
@@ -790,7 +790,7 @@ Ref range_item(Obj self, Obj index) {            // compute_range_item: start + 
 static std::array<Ref, 3> long_indices(Obj slice, Obj length) {
     auto* s = static_cast<SliceObject*>(slice.object());
     auto index = [](Obj v) {                     // evaluate_slice_index
-        if (!is_int(v) && type_lookup(type_of(v), N("__index__")).is_unset())
+        if (!is_int(v) && type_lookup(type_of(v), BELLA_NAME("__index__")).is_unset())
             raise_new("TypeError", "slice indices must be integers or None or have an __index__ method");
         return int_index_of(v);
     };

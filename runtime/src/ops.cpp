@@ -157,7 +157,7 @@ bool overridden(Obj v, const char* name) { return is_subclass_instance(v) && ove
 // what PyIndex_Check asks of an object that is not an int: nb_index, which a class that defines __index__ has, a built-in's
 // subclass included
 bool has_index_method(Obj v) {
-    return (is_heap_obj(v) || is_subclass_instance(v)) && !type_lookup(type_of(v), intern("__index__")).is_unset();
+    return (is_heap_obj(v) || is_subclass_instance(v)) && !type_lookup(type_of(v), BELLA_NAME("__index__")).is_unset();
 }
 bool not_implemented(const Ref& r) { return r.get() == Obj::of(NOTIMPLEMENTED); }
 
@@ -313,7 +313,7 @@ Ref sequence_op(BinOp op, Obj a, Obj b, bool in_place) {
         Obj seq = sequence_slot_of(a, name) ? a : !repeatable(a) && sequence_slot_of(b, "__mul__") ? b : Obj{};
         if (!seq.is_unset()) {
             Obj n = seq == a ? b : a;
-            if (type_lookup(type_of(n), intern("__index__")).is_unset())
+            if (type_lookup(type_of(n), BELLA_NAME("__index__")).is_unset())
                 raise_new("TypeError", "can't multiply sequence by non-int of type '" + type_of(n)->name + "'");
             return call_special(seq, seq == a ? name : "__mul__", {n});
         }
@@ -606,7 +606,7 @@ bool contains(Obj container, Obj item) {
     // PySequence_Contains: the type's __contains__ (slot_sq_contains: None says it is no container,
     // G9 2.8), else _PySequence_IterSearch, whose iter()'s TypeError is reworded; an iterator or a
     // mappingproxy goes this way as an instance does (RL-299)
-    if (type_lookup(type_of(container), intern("__contains__")) == None())
+    if (type_lookup(type_of(container), BELLA_NAME("__contains__")) == None())
         raise_new("TypeError", "'" + type_of(container)->name + "' object is not a container");
     bool has = false;
     Ref r = call_special(container, "__contains__", {item}, &has);
@@ -795,7 +795,7 @@ Ref compare(CmpOp op, Obj a, Obj b) {
 // __bool__ (a bool, nothing else), else __len__, else true
 static bool truth_by_methods(Obj v) {
     bool has = false;
-    if (type_lookup(type_of(v), intern("__bool__")) == None())    // slot_nb_bool (RL-306)
+    if (type_lookup(type_of(v), BELLA_NAME("__bool__")) == None())    // slot_nb_bool (RL-306)
         raise_new("TypeError", "'" + type_of(v)->name + "' cannot be interpreted as a boolean");
     Ref r = call_special(v, "__bool__", {}, &has);
     if (has) {
@@ -979,7 +979,7 @@ std::string str_repr(const Str* s) {
 Ref type_repr_of(Obj v) {
     auto* c = static_cast<ClassObject*>(v.object());
     Obj mod = Obj{};
-    if (const Obj* m = c->attrs.find(intern("__module__"))) mod = *m;
+    if (const Obj* m = c->attrs.find(BELLA_NAME("__module__"))) mod = *m;
     const Str* ms = as_str(mod);
     // type_repr: "<class 'module.qualname'>" for a module that is a str other than builtins, else the type's tp_name, which is
     // a class's __name__ (not its __qualname__) and a static type's dotted name (RL-1054)
@@ -1007,7 +1007,7 @@ Ref repr_unchecked(Obj v) {
             if (overridden(v, "__repr__")) return call_special(v, "__repr__", {});
             return str_new(str_repr(static_cast<Str*>(o)));
         case Kind::Class: {
-            if (has_python_type(v) && type_lookup(type_of(v), intern("__repr__")) != type_lookup(types().type, intern("__repr__"))) {
+            if (has_python_type(v) && type_lookup(type_of(v), BELLA_NAME("__repr__")) != type_lookup(types().type, BELLA_NAME("__repr__"))) {
                 return call_special(v, "__repr__", {});        // the metaclass's __repr__
             }
             return type_repr_of(v);
@@ -1079,8 +1079,8 @@ Ref repr_unchecked(Obj v) {
             return str_new("<function " + name_arg(static_cast<PyFunction*>(o)->qualname.get())->text + " at " + address(v) + ">");
         case Kind::Method: {
             auto* m = static_cast<Method*>(o);   // method_repr: __qualname__, else __name__, and "?" for none or one that is no str (RL-749)
-            Ref fname = optional_getattr(m->func, intern("__qualname__"));
-            if (fname.get().is_unset()) fname = optional_getattr(m->func, intern("__name__"));
+            Ref fname = optional_getattr(m->func, BELLA_NAME("__qualname__"));
+            if (fname.get().is_unset()) fname = optional_getattr(m->func, BELLA_NAME("__name__"));
             const Str* named = fname.get().is_unset() ? nullptr : as_str(fname.get());
             Ref self = repr_of(m->self);
             return str_new("<bound method " + (named != nullptr ? named->text : std::string("?")) + " of " + name_arg(self.get())->text + ">");
@@ -1130,7 +1130,7 @@ Ref str_of(Obj v) {                              // PyObject_Str
     check_native_stack(" while getting the str of an object");
     bool own_str = is_kind(v, Kind::Instance) || is_kind(v, Kind::Proxy) ||
                    ((has_python_type(v) || is_subclass_instance(v)) &&
-                    type_lookup(type_of(v), intern("__str__")) != type_lookup(types().object, intern("__str__")));
+                    type_lookup(type_of(v), BELLA_NAME("__str__")) != type_lookup(types().object, BELLA_NAME("__str__")));
     Ref r = own_str ? call_special(v, "__str__", {}) : repr_unchecked(v);
     if (as_str(r.get()) == nullptr)
         raise_new("TypeError", fully_qualified_name(type_of(v)) + ".__str__() must return a str, not " + fully_qualified_name(type_of(r.get())));
@@ -1232,7 +1232,7 @@ Ref instance_member(Obj obj, const Str* name) {
 // With suppress (PyObject_GetOptionalAttr), a name the generic lookup of an instance, a class or a C type's object finds
 // nowhere is Unset and no error is made; the other kinds raise, and the caller reads an AttributeError as absent
 Ref getattr_impl(Obj obj, const Str* name, bool suppress) {
-    if (obj.is_object() && obj.object()->cls->dict_without_getset && name == intern("__dict__"))   // local_getattro
+    if (obj.is_object() && obj.object()->cls->dict_without_getset && name == BELLA_NAME("__dict__"))   // local_getattro
         return instance_dict_of(obj);
     if (obj.is_object() && obj.object()->cls->weak_proxy) {   // proxy_getattr
         Object* reached = weak_target(weak_record(obj.object()));
@@ -1241,10 +1241,10 @@ Ref getattr_impl(Obj obj, const Str* name, bool suppress) {
         return getattr(target.get(), name);
     }
     // union_getattro's cls_attrs: a union's __module__ is its type's, which no entry of the type's dict holds
-    if (obj.is_object() && types().union_ != nullptr && type_of(obj) == types().union_ && name == intern("__module__"))
+    if (obj.is_object() && types().union_ != nullptr && type_of(obj) == types().union_ && name == BELLA_NAME("__module__"))
         return getattr(Obj::of(types().union_), name);
     if (obj.is_object() && obj.object()->cls->forwards_attributes && !alias_keeps(name)) {
-        Ref origin = instance_member(obj, intern("__origin__"));
+        Ref origin = instance_member(obj, BELLA_NAME("__origin__"));
         return getattr(origin.get(), name);
     }
     Ref out;
@@ -1318,7 +1318,7 @@ Ref i_bella_state_set(Obj, Args a) {
     positional_only(a, "_bella_state_set", 3, 3);
     const Str* name = intern(name_arg(a.pos(1))->text);
     if (state_cell(a.pos(0), name) != nullptr) state_set(a.pos(0), name, a.pos(2));
-    else invoke(type_lookup(types().object, intern("__setattr__")), {a.pos(0), a.pos(1), a.pos(2)});
+    else invoke(type_lookup(types().object, BELLA_NAME("__setattr__")), {a.pos(0), a.pos(1), a.pos(2)});
     return none_ref();
 }
 
@@ -1330,7 +1330,7 @@ Ref object_getattribute(Obj self, Args a) {
     const Str* n = as_str(a.pos(0));
     if (n == nullptr) raise_new("TypeError", "attribute name must be string, not '" + type_of(a.pos(0))->name + "'");
     if (is_kind(self, Kind::Class)) throw NotImplemented("object.__getattribute__ of a class");
-    if (!type_lookup(type_of(self), intern("__getattr__")).is_unset())
+    if (!type_lookup(type_of(self), BELLA_NAME("__getattr__")).is_unset())
         throw NotImplemented("object.__getattribute__ of an object whose class has __getattr__");
     if (is_kind(self, Kind::Instance) || is_subclass_instance(self)) {
         // PyObject_GenericGetAttr with a member: the member's own error for an empty cell, to which this adds no name and no
@@ -1460,8 +1460,8 @@ void setattr(Obj obj, const Str* name, Obj value) {
         return;
     }
     if (is_kind(obj, Kind::Module)) {
-        if (name == intern("__dict__")) raise_new("AttributeError", "readonly attribute");
-        if (name == intern("__class__")) {
+        if (name == BELLA_NAME("__dict__")) raise_new("AttributeError", "readonly attribute");
+        if (name == BELLA_NAME("__class__")) {
             if (!is_kind(value, Kind::Class))
                 raise_new("TypeError", "__class__ must be set to a class, not '" + type_of(value)->name + "' object");
             auto* c = static_cast<ClassObject*>(value.object());
@@ -1481,7 +1481,7 @@ void setattr(Obj obj, const Str* name, Obj value) {
         return;
     }
     Obj found = type_lookup(type_of(obj), name);
-    if (name == intern("__class__")) {
+    if (name == BELLA_NAME("__class__")) {
         if (!is_kind(value, Kind::Class))
             raise_new("TypeError", "__class__ must be set to a class, not '" + type_of(value)->name + "' object");
         if (!type_of(obj)->heap_type) raise_new("TypeError", "__class__ assignment only supported for mutable types or ModuleType subclasses");
@@ -1495,7 +1495,7 @@ void setattr(Obj obj, const Str* name, Obj value) {
     }
     if (is_kind(obj, Kind::PyFunction) && !presents_as_builtin(obj)) {
         refuse_absent_data_descriptor(obj, name);   // a field of the C type the runtime lacks is no attribute to make (RL-255)
-        Ref d = generic_getattr(obj, intern("__dict__"));
+        Ref d = generic_getattr(obj, BELLA_NAME("__dict__"));
         dict_set(static_cast<Dict*>(d.get().object()), Obj::of(name), value);
         return;
     }
@@ -1527,7 +1527,7 @@ void delattr(Obj obj, const Str* name) {
         return;
     }
     if (is_kind(obj, Kind::Module)) {            // _PyObject_GenericSetAttrWithDict's deletion
-        if (name == intern("__dict__")) raise_new("AttributeError", "readonly attribute");
+        if (name == BELLA_NAME("__dict__")) raise_new("AttributeError", "readonly attribute");
         if (Obj found = type_lookup(type_of(obj), name); is_kind(found, Kind::GetSet)) {   // ModuleType's own, through their setters
             static_cast<GetSet*>(found.object())->set(obj, Obj{});
             return;
@@ -1550,7 +1550,7 @@ void delattr(Obj obj, const Str* name) {
     }
     if (is_kind(obj, Kind::PyFunction) && !presents_as_builtin(obj)) {   // from the function's own dict, as the store goes into it
         if (type_lookup(type_of(obj), name).is_unset()) refuse_absent_data_descriptor(obj, name);
-        Ref d = generic_getattr(obj, intern("__dict__"));
+        Ref d = generic_getattr(obj, BELLA_NAME("__dict__"));
         if (!dict_del(static_cast<Dict*>(d.get().object()), Obj::of(name)))
             raise_attribute_error(obj, name, "'" + type_of(obj)->name + "' object has no attribute '" + name->text + "'");
         return;
@@ -1627,7 +1627,7 @@ Ref dict_subscript(Obj self, Obj key) {
     Obj v = dict_get(static_cast<Dict*>(self.object()), key);
     if (!v.is_unset()) return Ref::share(v);
     if (is_subclass_instance(self))                  // !PyDict_CheckExact: _PyObject_LookupSpecial(__missing__)
-        if (Obj missing = type_lookup(type_of(self), intern("__missing__")); !missing.is_unset()) {
+        if (Obj missing = type_lookup(type_of(self), BELLA_NAME("__missing__")); !missing.is_unset()) {
             Ref m = Ref::share(missing);
             Ref bound = descr_get(m.get(), self, Obj::of(type_of(self)));
             return invoke(bound.get(), {key});
@@ -1640,7 +1640,7 @@ Ref dict_subscript(Obj self, Obj key) {
 // not fit is an IndexError here, where the slot wrapper itself says OverflowError
 static void check_sequence_key(Obj obj, Obj key, const char* name) {
     if (!sequence_slot_of(obj, name)) return;
-    if (type_lookup(type_of(key), intern("__index__")).is_unset())
+    if (type_lookup(type_of(key), BELLA_NAME("__index__")).is_unset())
         raise_new("TypeError", "sequence index must be integer, not '" + type_of(key)->name + "'");
     index_value(key, "IndexError");
 }
@@ -1704,7 +1704,7 @@ Ref getitem(Obj obj, Obj key) {
     if (has) return r;
     if (is_kind(obj, Kind::Class)) {                 // PyObject_GetItem
         if (obj == Obj::of(types().type)) return generic_alias(obj, key);   // type[int], but not str[int]
-        Ref meth = optional_getattr(obj, intern("__class_getitem__"));
+        Ref meth = optional_getattr(obj, BELLA_NAME("__class_getitem__"));
         if (!meth.get().is_unset() && meth.get() != None()) return invoke(meth.get(), {key});
         raise_new("TypeError", "type '" + static_cast<ClassObject*>(obj.object())->name + "' is not subscriptable");
     }
@@ -1894,12 +1894,12 @@ Ref iter(Obj obj) {
     }
     if (is_kind(obj, Kind::Iterator)) return Ref::share(obj);
     // slot_tp_iter: __iter__ = None makes it not iterable, __getitem__ or not (G9 2.8)
-    if (type_lookup(type_of(obj), intern("__iter__")) == None())
+    if (type_lookup(type_of(obj), BELLA_NAME("__iter__")) == None())
         raise_new("TypeError", "'" + type_of(obj)->name + "' object is not iterable");
     bool has = false;
     Ref r = call_special(obj, "__iter__", {}, &has);
     if (has) {
-        if (type_lookup(type_of(r.get()), intern("__next__")).is_unset() && !is_kind(r.get(), Kind::Iterator))
+        if (type_lookup(type_of(r.get()), BELLA_NAME("__next__")).is_unset() && !is_kind(r.get(), Kind::Iterator))
             raise_new("TypeError", fully_qualified_name(type_of(obj)) + ".__iter__() must return an iterator, not " +
                                        fully_qualified_name(type_of(r.get())));
         return r;
@@ -2108,7 +2108,7 @@ Ref iterator_length_hint(Obj self, Args a) {
         case Iterator::BytesIt: return count(it->pos < 0 ? 0 : sequence_size(it) - it->pos);   // listiter_len, bytearrayiter_length_hint
         case Iterator::ListRevIt: return count(sequence_size(it) < it->pos + 1 ? 0 : it->pos + 1);   // listreviter_len
         case Iterator::SeqIt: {                      // iter_len: the sequence's length now, if its type has one
-            if (type_lookup(type_of(it->seq), intern("__len__")).is_unset()) return Ref::share(Obj::of(NOTIMPLEMENTED));
+            if (type_lookup(type_of(it->seq), BELLA_NAME("__len__")).is_unset()) return Ref::share(Obj::of(NOTIMPLEMENTED));
             Ref size = invoke(builtin("len").get(), {it->seq});
             std::int64_t n = 0;
             int_fits_i64(size.get(), n);
@@ -2224,7 +2224,7 @@ void unpack(Obj value, std::span<Ref> targets, int star) {
         try {
             it = iter(value);
         } catch (const PyError& e) {
-            if (isinstance(e.exc.get(), exception_class("TypeError")) && type_lookup(type_of(value), intern("__iter__")).is_unset()
+            if (isinstance(e.exc.get(), exception_class("TypeError")) && type_lookup(type_of(value), BELLA_NAME("__iter__")).is_unset()
                 && !sequence_check(value))
                 raise_new("TypeError", "cannot unpack non-iterable " + type_of(value)->name + " object");
             rethrow(e);
@@ -2312,7 +2312,7 @@ void each_item(Obj mapping, F f) {
         }
     };
     Merge merge;
-    merge.keys = invoke(getattr(mapping, intern("keys")).get(), {});
+    merge.keys = invoke(getattr(mapping, BELLA_NAME("keys")).get(), {});
     if (!is_exact_list(merge.keys.get())) {
         Ref it;
         try {                                            // method_output_as_list
@@ -2341,10 +2341,10 @@ void each_item(Obj mapping, F f) {
 }
 std::string callable_name(Obj func) {            // _PyObject_FunctionStr
     if (is_kind(func, Kind::Builtin)) return static_cast<Builtin*>(func.object())->name + "()";
-    Ref qualname = optional_getattr(func, intern("__qualname__"));
+    Ref qualname = optional_getattr(func, BELLA_NAME("__qualname__"));
     if (qualname.get().is_unset()) return name_arg(str_of(func).get())->text;
     std::string q = name_arg(str_of(qualname.get()).get())->text;
-    Ref module = optional_getattr(func, intern("__module__"));
+    Ref module = optional_getattr(func, BELLA_NAME("__module__"));
     if (!module.get().is_unset() && module.get() != None()) {
         const Str* m = as_str(module.get());
         if (m == nullptr || m->text != "builtins") return name_arg(str_of(module.get()).get())->text + "." + q + "()";
@@ -2407,13 +2407,13 @@ void dict_update(Obj target, Obj mapping) {
         dict_merge_dict(d, static_cast<Dict*>(mapping.object()));
         return;
     }
-    if (type_lookup(type_of(mapping), intern("keys")).is_unset())
+    if (type_lookup(type_of(mapping), BELLA_NAME("keys")).is_unset())
         raise_new("TypeError", "'" + type_of(mapping)->name + "' object is not a mapping");
     each_item(mapping, [&](Obj k, Obj v) { dict_set(d, k, v); });
 }
 
 void dict_merge(Obj target, Obj mapping, Obj func) {
-    if (!is_kind(mapping, Kind::Dict) && type_lookup(type_of(mapping), intern("keys")).is_unset())
+    if (!is_kind(mapping, Kind::Dict) && type_lookup(type_of(mapping), BELLA_NAME("keys")).is_unset())
         raise_new("TypeError", callable_name(func) + " argument after ** must be a mapping, not " + type_of(mapping)->name);
     auto* d = static_cast<Dict*>(target.object());
     each_item(mapping, [&](Obj k, Obj v) {
@@ -2453,7 +2453,7 @@ void length_hint(Obj v) {
         if (it->of == Iterator::LongRangeIt && !it->seq.is_unset()) too_long(static_cast<List*>(it->seq.object())->items[2]);
         if (it->of != Iterator::SeqIt || it->seq.is_unset()) return;
         v = it->seq;                              // the sequence's own length: PySequence_Size, whose TypeError is no hint
-        if ((!is_heap_obj(v) && !is_subclass_instance(v)) || type_lookup(type_of(v), intern("__len__")).is_unset()) return;
+        if ((!is_heap_obj(v) && !is_subclass_instance(v)) || type_lookup(type_of(v), BELLA_NAME("__len__")).is_unset()) return;
         try {
             Ref r = call_special(v, "__len__", {});
             length_value(r.get());
@@ -2463,7 +2463,7 @@ void length_hint(Obj v) {
         return;
     }
     if (!is_heap_obj(v) && !is_subclass_instance(v)) return;
-    if (!type_lookup(type_of(v), intern("__len__")).is_unset()) {
+    if (!type_lookup(type_of(v), BELLA_NAME("__len__")).is_unset()) {
         try {
             Ref r = call_special(v, "__len__", {});
             length_value(r.get());
@@ -2496,7 +2496,7 @@ void list_extend_star(Obj list, Obj value) {
         list_extend(list, value);
     } catch (const PyError& e) {
         if (!isinstance(e.exc.get(), exception_class("TypeError"))) rethrow(e);
-        if (is_kind(value, Kind::Iterator) || !type_lookup(type_of(value), intern("__iter__")).is_unset() || has_sq_item(value))
+        if (is_kind(value, Kind::Iterator) || !type_lookup(type_of(value), BELLA_NAME("__iter__")).is_unset() || has_sq_item(value))
             rethrow(e);
         raise_new("TypeError", "Value after * must be an iterable, not " + type_of(value)->name);
     }

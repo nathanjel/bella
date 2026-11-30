@@ -564,9 +564,9 @@ Ref object_format(Obj obj, const Str* spec) {     // PyObject_Format
         if (is_exact_str(obj)) return Ref::share(obj);
         if (obj.is_small() || is_kind(obj, Kind::BigInt)) return str_of(obj);
     }
-    Obj found = type_lookup(type_of(obj), intern("__format__"));
+    Obj found = type_lookup(type_of(obj), BELLA_NAME("__format__"));
     if (found.is_unset()) {
-        refuse_absent_attribute(obj, intern("__format__"));
+        refuse_absent_attribute(obj, BELLA_NAME("__format__"));
         raise_new("TypeError", "Type " + type_of(obj)->name + " doesn't define __format__");
     }
     Ref result = call_special(obj, "__format__", {Obj::of(spec)});
@@ -876,9 +876,9 @@ struct PercentArg {
 // PyMapping_Check: mp_subscript, which a C type with sq_item alone has not
 bool mapping_check(Obj v) {
     if (!v.is_object() && !v.is_small()) return false;
-    if (type_lookup(type_of(v), intern("__getitem__")).is_unset()) return false;
+    if (type_lookup(type_of(v), BELLA_NAME("__getitem__")).is_unset()) return false;
     for (ClassObject* c : type_of(v)->mro)
-        if (c->attrs.contains(intern("__getitem__"))) return !c->sequence_slots;
+        if (c->attrs.contains(BELLA_NAME("__getitem__"))) return !c->sequence_slots;
     return true;
 }
 struct Percent {
@@ -1276,7 +1276,7 @@ struct BytesPercent {
                                        (is_kind(v, Kind::Bytes) ? "bytes" : "bytearray") + " object of length " + std::to_string(s.size()));
             return s[0];
         }
-        if (is_int(v) || !type_lookup(type_of(v), intern("__index__")).is_unset()) {   // PyIndex_Check, then PyLong_AsLongAndOverflow
+        if (is_int(v) || !type_lookup(type_of(v), BELLA_NAME("__index__")).is_unset()) {   // PyIndex_Check, then PyLong_AsLongAndOverflow
             Ref index = int_index_of(v);
             std::int64_t x = 0;
             if (!as_int(index.get(), x) || x < 0 || x > 255) error("OverflowError", "%c argument not in range(256)");
@@ -1287,13 +1287,13 @@ struct BytesPercent {
     std::string format_obj(Obj v) {              // format_obj: the octets of a bytes-like object, or of what __bytes__ gives
         if (is_bytes_like(v)) return bytes_data(v);
         if (is_memoryview(v)) return view_copy(v);   // %b: PyBUF_FULL_RO, then a contiguous copy, as bytes(v) makes it
-        if (!type_lookup(type_of(v), intern("__bytes__")).is_unset()) {
+        if (!type_lookup(type_of(v), BELLA_NAME("__bytes__")).is_unset()) {
             Ref r = call_special(v, "__bytes__", {});
             if (!is_kind(r.get(), Kind::Bytes))
                 raise_new("TypeError", fully_qualified_name(type_of(v)) + ".__bytes__() must return a bytes, not " + fully_qualified_name(type_of(r.get())));
             return bytes_data(r.get());
         }
-        if (!type_lookup(type_of(v), intern("__buffer__")).is_unset()) throw NotImplemented("[P2+] the buffer protocol (__buffer__)");
+        if (!type_lookup(type_of(v), BELLA_NAME("__buffer__")).is_unset()) throw NotImplemented("[P2+] the buffer protocol (__buffer__)");
         error("TypeError", "%b requires a bytes-like object, or an object that implements __bytes__, not " + fully_qualified_name(type_of(v)));
     }
     std::string position(std::size_t fmtstart) const { return std::to_string(fmtstart - 1); }   // the '%''s
@@ -1498,7 +1498,7 @@ Ref bytes_format(Obj format, Obj args, bool bytearray) {   // _PyBytes_FormatEx:
         ctx.argidx = -2;
     }
     // a mapping: mp_subscript, and no tuple, bytes, str or bytearray
-    if (!type_lookup(type_of(args), intern("__getitem__")).is_unset() && !is_kind(args, Kind::Tuple) && !is_bytes_like(args) && as_str(args) == nullptr)
+    if (!type_lookup(type_of(args), BELLA_NAME("__getitem__")).is_unset() && !is_kind(args, Kind::Tuple) && !is_bytes_like(args) && as_str(args) == nullptr)
         ctx.dict = args;
     ctx.run();
     if (bytearray) return own(new BytesObject(Kind::ByteArray, std::move(ctx.out)));

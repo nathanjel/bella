@@ -172,8 +172,8 @@ Ref invoke_other(Obj f, Args a) {
             auto* c = static_cast<ClassObject*>(o);
             // a metaclass's own __call__ (slot_tp_call): it makes the instances
             if (ClassObject* meta = type_of(Obj::of(c)); meta->heap_type) {
-                Obj call = type_lookup(meta, intern("__call__"));
-                if (call != type_lookup(types().type, intern("__call__"))) {
+                Obj call = type_lookup(meta, BELLA_NAME("__call__"));
+                if (call != type_lookup(types().type, BELLA_NAME("__call__"))) {
                     Ref held = Ref::share(call);
                     Ref bound = descr_get(held.get(), Obj::of(c), Obj::of(meta));
                     return invoke(bound.get(), a);
@@ -193,7 +193,7 @@ Ref invoke_other(Obj f, Args a) {
     }
     // __call__ as found on the type and bound through its descriptor, never an instance attribute
     // of that name (review 2026-11-03, A9-10)
-    if (Obj call = type_lookup(type_of(f), intern("__call__")); !call.is_unset()) {
+    if (Obj call = type_lookup(type_of(f), BELLA_NAME("__call__")); !call.is_unset()) {
         Ref hold = Ref::share(call);
         if (is_kind(call, Kind::PyFunction) && !presents_as_builtin(call)) {   // a prelude's built-in function has no __get__ (RL-877)
             std::vector<Obj> data{f};
@@ -497,7 +497,7 @@ void write_stderr(const std::string& text) {
     if (f == None()) return;
     try {
         Ref s = str_new(text);
-        Ref w = getattr(f, intern("write"));
+        Ref w = getattr(f, BELLA_NAME("write"));
         invoke(w.get(), {s.get()});
     } catch (const PyError&) {
     }
@@ -511,7 +511,7 @@ void sys_write_stderr(const std::string& text) {
         if (!f.is_unset()) {
             try {
                 Ref s = str_new(part);
-                Ref w = getattr(f, intern("write"));
+                Ref w = getattr(f, BELLA_NAME("write"));
                 invoke(w.get(), {s.get()});
                 written = true;
             } catch (const PyError&) {
@@ -538,12 +538,12 @@ bool flush_std_stream(const char* name, bool report) {   // a closed file is lef
     try {
         bool closed = false;
         try {                                    // file_is_closed: no `closed`, or one that cannot be tested, means open (A13 #2)
-            Ref c = getattr(f, intern("closed"));
+            Ref c = getattr(f, BELLA_NAME("closed"));
             closed = truth(c.get());
         } catch (const PyError&) {
         }
         if (closed) return true;
-        Ref fl = getattr(f, intern("flush"));
+        Ref fl = getattr(f, BELLA_NAME("flush"));
         invoke(fl.get(), {});
         return true;
     } catch (const PyError& e) {
@@ -559,7 +559,7 @@ void flush_io() {
         Obj f = std_stream(name);
         if (f.is_unset() || f == None()) continue;
         try {
-            Ref fl = getattr(f, intern("flush"));
+            Ref fl = getattr(f, BELLA_NAME("flush"));
             invoke(fl.get(), {});
         } catch (const PyError&) {
         }
@@ -600,7 +600,7 @@ Ref b_repr(Obj, Args a) {
 Ref b_format(Obj, Args a) {
     clinic(a, "format", "format", 1, 2);
     Obj spec = a.npos > 1 ? a.pos(1) : Obj{};
-    const Str* s = spec.is_unset() ? intern("") : as_str(spec);
+    const Str* s = spec.is_unset() ? BELLA_NAME("") : as_str(spec);
     if (s == nullptr) raise_new("TypeError", "format() argument 2 must be str, not " + (spec == None() ? std::string("None") : type_of(spec)->name));
     return object_format(a.pos(0), s);
 }
@@ -615,7 +615,7 @@ bool object_recursive_isinstance(Obj inst, Obj cls) {
     if (is_kind(cls, Kind::Class) && Obj::of(type_of(inst)) == cls) return true;
     if (is_kind(cls, Kind::Class) && type_of(cls) == types().type) return real_isinstance(inst, cls);
     if (is_union(cls)) {                         // its args, as a tuple
-        Ref args = getattr(cls, intern("__args__"));
+        Ref args = getattr(cls, BELLA_NAME("__args__"));
         return object_recursive_isinstance(inst, args.get());
     }
     if (is_kind(cls, Kind::Tuple)) {
@@ -623,7 +623,7 @@ bool object_recursive_isinstance(Obj inst, Obj cls) {
             if (object_recursive_isinstance(inst, item)) return true;
         return false;
     }
-    if (Obj checker = type_lookup(type_of(cls), intern("__instancecheck__")); !checker.is_unset()) {
+    if (Obj checker = type_lookup(type_of(cls), BELLA_NAME("__instancecheck__")); !checker.is_unset()) {
         Ref c = Ref::share(checker);
         Ref bound = descr_get(c.get(), cls, Obj::of(type_of(cls)));
         Ref r = invoke(bound.get(), {inst});
@@ -636,7 +636,7 @@ bool instance_of(Obj inst, Obj cls) { return object_recursive_isinstance(inst, c
 bool object_issubclass(Obj derived, Obj cls) {
     if (is_kind(cls, Kind::Class) && type_of(cls) == types().type) return derived == cls || real_issubclass(derived, cls);
     if (is_union(cls)) {                         // its args, as a tuple
-        Ref args = getattr(cls, intern("__args__"));
+        Ref args = getattr(cls, BELLA_NAME("__args__"));
         return object_issubclass(derived, args.get());
     }
     if (is_kind(cls, Kind::Tuple)) {
@@ -644,7 +644,7 @@ bool object_issubclass(Obj derived, Obj cls) {
             if (object_issubclass(derived, item)) return true;
         return false;
     }
-    if (Obj checker = type_lookup(type_of(cls), intern("__subclasscheck__")); !checker.is_unset()) {
+    if (Obj checker = type_lookup(type_of(cls), BELLA_NAME("__subclasscheck__")); !checker.is_unset()) {
         Ref c = Ref::share(checker);
         Ref bound = descr_get(c.get(), cls, Obj::of(type_of(cls)));
         Ref r = invoke(bound.get(), {derived});
@@ -658,7 +658,7 @@ namespace {
 void check_class(Obj v, const char* message) {
     Ref bases;
     try {
-        bases = getattr(v, intern("__bases__"));
+        bases = getattr(v, BELLA_NAME("__bases__"));
     } catch (const PyError& e) {
         if (!is_attribute_error(e)) rethrow(e);
     }
@@ -674,7 +674,7 @@ bool real_isinstance(Obj inst, Obj cls) {
     if (isinstance(inst, c)) return true;
     Ref icls;
     try {
-        icls = getattr(inst, intern("__class__"));
+        icls = getattr(inst, BELLA_NAME("__class__"));
     } catch (const PyError& e) {
         if (!is_attribute_error(e)) rethrow(e);
     }
@@ -698,8 +698,8 @@ Ref b_isinstance(Obj, Args a) {
 Ref attr_name(Obj v) {
     const Str* s = as_str(v);
     if (s == nullptr) raise_new("TypeError", "attribute name must be string, not '" + type_of(v)->name + "'");
-    if (!is_exact_str(v) && (type_lookup(type_of(v), intern("__hash__")) != type_lookup(types().str, intern("__hash__")) ||
-                             type_lookup(type_of(v), intern("__eq__")) != type_lookup(types().str, intern("__eq__"))))
+    if (!is_exact_str(v) && (type_lookup(type_of(v), BELLA_NAME("__hash__")) != type_lookup(types().str, BELLA_NAME("__hash__")) ||
+                             type_lookup(type_of(v), BELLA_NAME("__eq__")) != type_lookup(types().str, BELLA_NAME("__eq__"))))
         throw NotImplemented("an attribute name of a subclass of str with a __hash__ or __eq__ of its own (CPython has it; the runtime does not yet)");
     return Ref::share(Obj::of(intern(s->text)));
 }
@@ -799,7 +799,7 @@ Ref b_vars(Obj, Args a) {
     clinic(a, "vars", "vars", 0, 1);
     if (a.npos == 0) return frame_locals("vars()");
     try {
-        return getattr(a.pos(0), intern("__dict__"));
+        return getattr(a.pos(0), BELLA_NAME("__dict__"));
     } catch (const PyError& e) {
         if (!is_attribute_error(e)) rethrow(e);
         raise_new("TypeError", "vars() argument must have __dict__ attribute");
@@ -869,7 +869,7 @@ Ref list_index_m(Obj self, Args a) {              // list_index_impl: start and 
     auto bound = [&](std::size_t k, std::int64_t dflt) {
         if (a.npos <= k) return dflt;
         Obj v = a.pos(k);
-        if (!is_int(v) && (!is_kind(v, Kind::Instance) || type_lookup(type_of(v), intern("__index__")).is_unset()))
+        if (!is_int(v) && (!is_kind(v, Kind::Instance) || type_lookup(type_of(v), BELLA_NAME("__index__")).is_unset()))
             raise_new("TypeError", "slice indices must be integers or have an __index__ method");
         std::int64_t x = clipped_index(v);
         auto n = static_cast<std::int64_t>(items.size());
@@ -921,7 +921,7 @@ Ref tuple_index_m(Obj self, Args a) {             // tuple_index_impl: start and
     auto bound = [&](std::size_t k, std::int64_t dflt) {
         if (a.npos <= k) return dflt;
         Obj v = a.pos(k);
-        if (!is_int(v) && type_lookup(type_of(v), intern("__index__")).is_unset())
+        if (!is_int(v) && type_lookup(type_of(v), BELLA_NAME("__index__")).is_unset())
             raise_new("TypeError", "slice indices must be integers or have an __index__ method");
         return clipped_index(v);
     };
@@ -1120,7 +1120,7 @@ void dict_update_arg(Obj self, Obj arg) {           // a mapping (keys()), else 
     Dict* d = static_cast<Dict*>(self.object());
     // dict_update_arg: PyObject_GetOptionalAttr(arg, keys): a __getattr__ is asked, and what it raises
     // that is no AttributeError goes on
-    if (is_kind(arg, Kind::Dict) || !optional_getattr(arg, intern("keys")).get().is_unset()) {
+    if (is_kind(arg, Kind::Dict) || !optional_getattr(arg, BELLA_NAME("keys")).get().is_unset()) {
         dict_update(self, arg);
         return;
     }
@@ -1155,7 +1155,7 @@ void dict_update_arg(Obj self, Obj arg) {           // a mapping (keys()), else 
                 Ref exc = invoke(Obj::of(exception_class("TypeError")), {msg.get()});
                 Ref note = str_new("Cannot convert dictionary update sequence element #" + std::to_string(i) + " to a sequence");
                 Ref notes = list_new({note.get()});
-                setattr(exc.get(), intern("__notes__"), notes.get());
+                setattr(exc.get(), BELLA_NAME("__notes__"), notes.get());
                 raise(exc.get());
             }
             Ref made = list_new({});
@@ -1256,7 +1256,7 @@ Ref b_iter(Obj, Args a) {
 Ref b_next(Obj, Args a) {
     clinic(a, "next", "next", 1, 2);
     if (!is_kind(a.pos(0), Kind::Iterator)) {    // builtin_next: the __next__ the type has, even None
-        if (type_lookup(type_of(a.pos(0)), intern("__next__")).is_unset())
+        if (type_lookup(type_of(a.pos(0)), BELLA_NAME("__next__")).is_unset())
             raise_new("TypeError", "'" + type_of(a.pos(0))->name + "' object is not an iterator");
         try {
             return call_special(a.pos(0), "__next__", {});
@@ -1299,7 +1299,7 @@ Ref sys_exc_info(Obj, Args a) {                   // sys_exc_info_impl: (type, v
     const auto& stack = handled_exceptions();
     if (stack.empty()) return tuple_new({None(), None(), None()});
     Obj exc = stack.back();
-    Ref tb = getattr(exc, intern("__traceback__"));
+    Ref tb = getattr(exc, BELLA_NAME("__traceback__"));
     return tuple_new({Obj::of(type_of(exc)), exc, tb.get()});
 }
 void print_traceback(Obj exc);
@@ -1334,7 +1334,7 @@ Ref sys_excepthook(Obj, Args a) {                 // sys_excepthook_impl: PyErr_
 // which only sys.set_lazy_imports_filter sets (E-04): CPython's answers here (Question 64, RL-1093)
 Ref sys_get_lazy_imports(Obj, Args a) {
     noargs(a, "sys.get_lazy_imports");
-    return Ref::share(Obj::of(intern("normal")));
+    return Ref::share(Obj::of(BELLA_NAME("normal")));
 }
 Ref sys_get_lazy_imports_filter(Obj, Args a) {
     noargs(a, "sys.get_lazy_imports_filter");
@@ -1380,7 +1380,7 @@ Ref sys_is_finalizing(Obj, Args a) {
 }
 Ref sys_getdefaultencoding(Obj, Args a) {
     noargs(a, "sys.getdefaultencoding");
-    return Ref::share(Obj::of(intern("utf-8")));
+    return Ref::share(Obj::of(BELLA_NAME("utf-8")));
 }
 Ref sys_getsizeof(Obj, Args a) {                  // sys_getsizeof, _PySys_GetSizeOf: the value is the runtime's own (the specification's "unobservable value")
     if (a.npos + a.nkw == 0) raise_new("TypeError", "getsizeof() missing required argument 'object' (pos 1)");
@@ -1398,7 +1398,7 @@ Ref sys_getsizeof(Obj, Args a) {                  // sys_getsizeof, _PySys_GetSi
     if (twice) raise_new("TypeError", "argument for getsizeof() given by name ('object') and position (1)");
     for (std::size_t k = 0; k < a.nkw; ++k)
         if (a.kwnames[k]->text != "object" && a.kwnames[k]->text != "default") unexpected_keyword("getsizeof()", a.kwnames[k], {"object", "default"});
-    Obj method = object.is_object() ? type_lookup(type_of(object), intern("__sizeof__")) : Obj{};
+    Obj method = object.is_object() ? type_lookup(type_of(object), BELLA_NAME("__sizeof__")) : Obj{};
     if (method.is_unset()) return int_from_i64(64);
     try {
         bool has = false;
@@ -1418,7 +1418,7 @@ Ref sys_audit(Obj, Args a) {                      // sys_audit: no hook can be a
     if (a.npos == 0) raise_new("TypeError", "audit expected at least 1 argument, got 0");
     const Str* event = as_str(a.pos(0));
     if (event == nullptr) raise_new("TypeError", "audit() argument 1 must be str, not " + type_of(a.pos(0))->name);
-    Ref encode = getattr(a.pos(0), intern("encode"));    // the argument's conversion: a surrogate fails it
+    Ref encode = getattr(a.pos(0), BELLA_NAME("encode"));    // the argument's conversion: a surrogate fails it
     invoke(encode.get(), {});
     if (event->text.find('\0') != std::string::npos) raise_new("ValueError", "embedded null character");
     return none_ref();
@@ -1427,26 +1427,26 @@ Ref sys_audit(Obj, Args a) {                      // sys_audit: no hook can be a
 namespace {
 // PyFile_WriteObject: the stream's write looked up first, then repr() or str() of the value, which is what write is given
 void write_object(Obj value, Obj file, bool raw) {
-    Ref write = getattr(file, intern("write"));
+    Ref write = getattr(file, BELLA_NAME("write"));
     Ref text = raw ? str_of(value) : repr_of(value);
     Ref done = invoke(write.get(), {text.get()});
 }
 // sys_displayhook_unencodable: the repr made again, encoded in the stream's encoding with backslashreplace, and handed to the
 // stream's buffer, or, where it has none, decoded again and written to the stream
 void display_unencodable(Obj out, Obj value) {
-    Ref encoding = getattr(out, intern("encoding"));
+    Ref encoding = getattr(out, BELLA_NAME("encoding"));
     if (as_str(encoding.get()) == nullptr) raise_new("TypeError", "bad argument type for built-in operation");   // PyUnicode_AsUTF8
     Ref text = repr_of(value);
-    Ref encode = getattr(text.get(), intern("encode"));
+    Ref encode = getattr(text.get(), BELLA_NAME("encode"));
     Ref replace = str_new("backslashreplace");
     Ref encoded = invoke(encode.get(), {encoding.get(), replace.get()});
-    Ref buffer = optional_getattr(out, intern("buffer"));
+    Ref buffer = optional_getattr(out, BELLA_NAME("buffer"));
     if (!buffer.get().is_unset()) {
-        Ref write = getattr(buffer.get(), intern("write"));
+        Ref write = getattr(buffer.get(), BELLA_NAME("write"));
         Ref done = invoke(write.get(), {encoded.get()});
         return;
     }
-    Ref decode = getattr(encoded.get(), intern("decode"));
+    Ref decode = getattr(encoded.get(), BELLA_NAME("decode"));
     Ref strict = str_new("strict");
     Ref escaped = invoke(decode.get(), {encoding.get(), strict.get()});
     write_object(escaped.get(), out, true);
@@ -1458,11 +1458,11 @@ void display_unencodable(Obj out, Obj value) {
 // let go of first
 Ref sys_displayhook(Obj, Args a) {
     onearg(a, "sys.displayhook");
-    Ref builtins = Ref::share(dict_get(sys_modules(), Obj::of(intern("builtins"))));
+    Ref builtins = Ref::share(dict_get(sys_modules(), Obj::of(BELLA_NAME("builtins"))));
     if (builtins.get().is_unset()) raise_new("RuntimeError", "lost builtins module");
     Obj value = a.pos(0);
     if (value == None()) return none_ref();
-    setattr(builtins.get(), intern("_"), None());
+    setattr(builtins.get(), BELLA_NAME("_"), None());
     Obj out = std_stream("stdout");
     if (out.is_unset() || out == None()) raise_new("RuntimeError", "lost sys.stdout");
     Ref held = Ref::share(out);
@@ -1476,7 +1476,7 @@ Ref sys_displayhook(Obj, Args a) {
     if (unencodable) display_unencodable(out, value);
     Ref newline = str_new("\n");
     write_object(newline.get(), out, true);
-    setattr(builtins.get(), intern("_"), value);
+    setattr(builtins.get(), BELLA_NAME("_"), value);
     return none_ref();
 }
 // sys_breakpointhook where pdb cannot be imported (D-11): nothing under PYTHONBREAKPOINT=0, CPython's warning for a hook it
@@ -1546,11 +1546,11 @@ ClassObject*& sys_flags_class() {
 }
 Ref sys_getfilesystemencoding(Obj, Args a) {      // UTF-8 mode, as PEP 686 has it for the pin: no locale changes it here
     noargs(a, "sys.getfilesystemencoding");
-    return Ref::share(Obj::of(intern("utf-8")));
+    return Ref::share(Obj::of(BELLA_NAME("utf-8")));
 }
 Ref sys_getfilesystemencodeerrors(Obj, Args a) {
     noargs(a, "sys.getfilesystemencodeerrors");
-    return Ref::share(Obj::of(intern("surrogateescape")));
+    return Ref::share(Obj::of(BELLA_NAME("surrogateescape")));
 }
 Ref sys_intern(Obj, Args a) {                     // sys_intern_impl: the str every equal one gives; a str subclass's cannot be
     onearg(a, "sys.intern");
@@ -1566,7 +1566,7 @@ Ref i_bella_caller_module(Obj, Args) {
     while (f != nullptr && !f->code->shown) f = f->caller;
     if (f == nullptr) return none_ref();
     if (f->code->module_rebound) throw NotImplemented("sentinel() in a function whose __module__ was rebound");
-    Obj name = dict_get(f->module->dict, Obj::of(intern("__name__")));
+    Obj name = dict_get(f->module->dict, Obj::of(BELLA_NAME("__name__")));
     return name.is_unset() ? none_ref() : Ref::share(name);
 }
 namespace {
@@ -1584,14 +1584,14 @@ Ref sys_getframemodulename(Obj, Args a) {         // sys__getframemodulename_imp
     }
     if (f == nullptr) return none_ref();
     if (f->code->module_rebound) throw NotImplemented("sys._getframemodulename of a frame whose function's __module__ was rebound");
-    Obj name = dict_get(f->module->dict, Obj::of(intern("__name__")));
+    Obj name = dict_get(f->module->dict, Obj::of(BELLA_NAME("__name__")));
     return name.is_unset() ? none_ref() : Ref::share(name);
 }
 }  // namespace
 bool is_callable(Obj v) {                        // PyCallable_Check: tp_call, which slot_tp_call fills for a class that defines __call__
     Kind k = v.is_object() ? v.object()->kind : Kind::Bool;
     bool yes = k == Kind::PyFunction || k == Kind::Builtin || k == Kind::Method || k == Kind::Class || k == Kind::Function;
-    if (k == Kind::Instance || (!yes && is_subclass_instance(v))) yes = v.object()->cls->has("__call__");   // a built-in's subclass too
+    if (k == Kind::Instance || (!yes && is_subclass_instance(v))) yes = v.object()->cls->has(BELLA_NAME("__call__"));   // a built-in's subclass too
     return yes;
 }
 namespace {
@@ -1627,11 +1627,11 @@ Ref c_str(Obj, Args a) {                         // unicode_new_impl
     Obj x = a.npos > 0 ? a.pos(0) : Obj{}, encoding = a.npos > 1 ? a.pos(1) : Obj{}, errors = a.npos > 2 ? a.pos(2) : Obj{};
     for (std::size_t k = 0; k < a.nkw; ++k) {
         const Str* name = a.kwnames[k];
-        Obj* slot = name == intern("object") ? &x : name == intern("encoding") ? &encoding : name == intern("errors") ? &errors : nullptr;
+        Obj* slot = name == BELLA_NAME("object") ? &x : name == BELLA_NAME("encoding") ? &encoding : name == BELLA_NAME("errors") ? &errors : nullptr;
         if (slot == nullptr) unexpected_keyword("str()", name, {"object", "encoding", "errors"});
         if (!slot->is_unset())
             raise_new("TypeError", "argument for str() given by name ('" + name->text + "') and position (" +
-                                       std::to_string(name == intern("object") ? 1 : name == intern("encoding") ? 2 : 3) + ")");
+                                       std::to_string(name == BELLA_NAME("object") ? 1 : name == BELLA_NAME("encoding") ? 2 : 3) + ")");
         *slot = a.kw(k);
     }
     if (!encoding.is_unset() && as_str(encoding) == nullptr)
@@ -1771,7 +1771,7 @@ Module* make_builtins() {
     auto* maketrans = new Builtin("maketrans", str_maketrans_m, Obj{}, Binding::Function);   // a static method
     maketrans->owner = t.str;
     maketrans->flags |= IMMORTAL;
-    t.str->attrs.set(intern("maketrans"), Obj::of(maketrans));
+    t.str->attrs.set(BELLA_NAME("maketrans"), Obj::of(maketrans));
     for (auto [n, fn] : std::initializer_list<std::pair<const char*, NativeFn>>{
              {"find", str_find_m}, {"rfind", str_rfind_m}, {"index", str_index_m}, {"rindex", str_rindex_m},
              {"count", str_count_m}, {"isascii", str_isascii_m}, {"startswith", str_startswith_m}, {"endswith", str_endswith_m},
@@ -1790,7 +1790,7 @@ Module* make_builtins() {
     // dicts (PyObject_HashNotImplemented), so object.__hash__ is not found (found while fixing A10-7)
     for (ClassObject* c : {t.list, t.dict, t.set, t.dict_keys, t.dict_items}) {
         incref(None());
-        decref(c->attrs.set(intern("__hash__"), None()));
+        decref(c->attrs.set(BELLA_NAME("__hash__"), None()));
     }
     method(t.list, "__init__", list_init_m);
     method(t.list, "append", list_append_m);
@@ -1829,7 +1829,7 @@ Module* make_builtins() {
         method(v, "__len__", view_len_m);
         method(v, "__iter__", view_iter_m);
         method(v, "__reversed__", view_reversed_m);
-        v->attrs.set(intern("mapping"), Obj::of(new GetSet("mapping", v, view_mapping, nullptr)));
+        v->attrs.set(BELLA_NAME("mapping"), Obj::of(new GetSet("mapping", v, view_mapping, nullptr)));
         if (v != t.dict_values) {
             method(v, "__contains__", view_contains_m);
             method(v, "isdisjoint", dictview_isdisjoint_m);
@@ -1844,11 +1844,11 @@ Module* make_builtins() {
         auto* b = new Builtin("fromkeys", dict_fromkeys_m, Obj{}, Binding::ClassMethod);
         b->owner = t.dict;
         b->flags |= IMMORTAL;
-        t.dict->attrs.set(intern("fromkeys"), Obj::of(b));
+        t.dict->attrs.set(BELLA_NAME("fromkeys"), Obj::of(b));
         auto* f = new Builtin("fromkeys", frozendict_fromkeys_m, Obj{}, Binding::ClassMethod);
         f->owner = t.frozendict;
         f->flags |= IMMORTAL;
-        t.frozendict->attrs.set(intern("fromkeys"), Obj::of(f));
+        t.frozendict->attrs.set(BELLA_NAME("fromkeys"), Obj::of(f));
     }
     return m;
 }
@@ -1898,9 +1898,9 @@ Module* make_sys(int argc, char** argv) {
     put_builtin(d, "exc_info", sys_exc_info);
     put_builtin(d, "exception", sys_exception);
     put_builtin(d, "excepthook", sys_excepthook);
-    put(d, "__excepthook__", dict_get(d, Obj::of(intern("excepthook"))));
+    put(d, "__excepthook__", dict_get(d, Obj::of(BELLA_NAME("excepthook"))));
     put_builtin(d, "unraisablehook", sys_unraisablehook);
-    put(d, "__unraisablehook__", dict_get(d, Obj::of(intern("unraisablehook"))));
+    put(d, "__unraisablehook__", dict_get(d, Obj::of(BELLA_NAME("unraisablehook"))));
     put_builtin(d, "_getframemodulename", sys_getframemodulename);
     put_builtin(d, "_getframe", sys_getframe);
     put(d, "maxsize", int_from_i64(INT64_MAX).get());
@@ -1916,10 +1916,10 @@ Module* make_sys(int argc, char** argv) {
     put(d, "hexversion", int_from_i64(51315440).get());
     put(d, "api_version", int_from_i64(1013).get());
     put(d, "maxunicode", int_from_i64(1114111).get());
-    put(d, "byteorder", Obj::of(intern("little")));
-    put(d, "float_repr_style", Obj::of(intern("short")));
-    put(d, "platlibdir", Obj::of(intern("lib")));
-    put(d, "abiflags", Obj::of(intern("")));
+    put(d, "byteorder", Obj::of(BELLA_NAME("little")));
+    put(d, "float_repr_style", Obj::of(BELLA_NAME("short")));
+    put(d, "platlibdir", Obj::of(BELLA_NAME("lib")));
+    put(d, "abiflags", Obj::of(BELLA_NAME("")));
     put(d, "dont_write_bytecode", Ref::steal(boolean(false)).get());
     put(d, "pycache_prefix", None());
     if (!stdlib_dir().empty()) put(d, "_stdlib_dir", str_new(stdlib_dir()).get());   // the build's interpreter's (main_unit)
@@ -1944,21 +1944,21 @@ Module* make_sys(int argc, char** argv) {
         put(d, "executable", exe.get());
         for (const char* n : {"prefix", "base_prefix", "exec_prefix", "base_exec_prefix"}) put(d, n, root.get());
     }
-    put(d, "platform", Obj::of(intern("linux")));
+    put(d, "platform", Obj::of(BELLA_NAME("linux")));
     // the facts of the build (Question 76: A): the compiled program's own, as sys.version is. No virtual environment: the base
     // executable is the executable and there is no home, as CPython's are outside one; no macOS framework; the source's identity
     // is the implementation's name with no git tag or revision, as a CPython built outside git has
-    put(d, "_base_executable", dict_get(d, Obj::of(intern("executable"))));
-    put(d, "_framework", Obj::of(intern("")));
+    put(d, "_base_executable", dict_get(d, Obj::of(BELLA_NAME("executable"))));
+    put(d, "_framework", Obj::of(BELLA_NAME("")));
     put(d, "_home", None());
     {
-        Ref git = tuple_new({Obj::of(intern("bella")), Obj::of(intern("")), Obj::of(intern(""))});
+        Ref git = tuple_new({Obj::of(BELLA_NAME("bella")), Obj::of(BELLA_NAME("")), Obj::of(BELLA_NAME(""))});
         put(d, "_git", git.get());
     }
     put_builtin(d, "displayhook", sys_displayhook);
-    put(d, "__displayhook__", dict_get(d, Obj::of(intern("displayhook"))));
+    put(d, "__displayhook__", dict_get(d, Obj::of(BELLA_NAME("displayhook"))));
     put_builtin(d, "breakpointhook", sys_breakpointhook);
-    put(d, "__breakpointhook__", dict_get(d, Obj::of(intern("breakpointhook"))));
+    put(d, "__breakpointhook__", dict_get(d, Obj::of(BELLA_NAME("breakpointhook"))));
     put_builtin(d, "_current_exceptions", sys_current_exceptions);
     put_builtin(d, "_is_gil_enabled", sys_is_gil_enabled);
     put_builtin(d, "getdlopenflags", sys_getdlopenflags);
@@ -2123,7 +2123,7 @@ std::string& stdlib_dir() {                      // sys._stdlib_dir: where the p
 void set_stdlib_dir(const char* dir) { stdlib_dir() = dir; }
 
 void adopt_functions(Module* m) {
-    Obj name = dict_get(m->dict, Obj::of(intern("__name__")));
+    Obj name = dict_get(m->dict, Obj::of(BELLA_NAME("__name__")));
     auto& entries = m->dict->entries;
     for (auto& e : entries) {
         if (e.key.is_unset() || !is_kind(e.value, Kind::Builtin)) continue;
@@ -2195,7 +2195,7 @@ void note_prelude_class(const ClassObject* c) {
         cls->del_attr(said_alloc);
     }
     std::vector<const Str*> names, members, readonly, boolean;
-    for (auto [said, into] : {std::pair{intern("__readonly__"), &readonly}, std::pair{intern("__boolean__"), &boolean}})
+    for (auto [said, into] : {std::pair{BELLA_NAME("__readonly__"), &readonly}, std::pair{BELLA_NAME("__boolean__"), &boolean}})
         if (const Obj* listed = cls->attrs.find(said); listed != nullptr && is_kind(*listed, Kind::Tuple)) {
             for (Obj n : static_cast<Tuple*>(listed->object())->items) into->push_back(intern(name_arg(n)->text));
             cls->del_attr(said);
@@ -2231,14 +2231,14 @@ void note_prelude_class(const ClassObject* c) {
     if (cpython_attribute_kind(cls, "__firstlineno__").empty()) {
         bool fields = said;
         if (!said) {
-            if (cls->has_weakref) order.push_back(intern("__weakref__"));
+            if (cls->has_weakref) order.push_back(BELLA_NAME("__weakref__"));
             for (ClassObject* k : cls->mro)
                 for (const Str* s : k->own_slot_names())
                     if (k->hidden.contains(s)) {
                         order.push_back(s);
                         fields = true;
                     }
-            if (cls->has_dict) order.push_back(intern("__dict__"));
+            if (cls->has_dict) order.push_back(BELLA_NAME("__dict__"));
         }
         if (fields || cls->native_fields.empty()) set_release(cls, std::move(order));
     }
@@ -2740,7 +2740,7 @@ Ref i_call_args_tuple(Obj, Args a) {             // _MAKE_CALLARGS_A_TUPLE: f(*v
     Obj v = a.pos(0);
     if (is_exact_tuple(v)) return Ref::share(v);
     // _Py_Check_ArgsIterable: an __iter__, or a sequence's __getitem__
-    if (type_lookup(type_of(v), intern("__iter__")).is_unset() && !has_sq_item(v) &&
+    if (type_lookup(type_of(v), BELLA_NAME("__iter__")).is_unset() && !has_sq_item(v) &&
         !is_kind(v, Kind::List) && !is_kind(v, Kind::Dict) && !is_kind(v, Kind::Set) && !is_kind(v, Kind::Range) &&
         !is_kind(v, Kind::Iterator) && !is_kind(v, Kind::DictView) && as_str(v) == nullptr)
         raise_new("TypeError", "Value after * must be an iterable, not " + type_of(v)->name);
@@ -2986,7 +2986,7 @@ void register_intrinsics() {
         Ref b = own(new Builtin(name, fn));
         dict_set(intrinsics(), Obj::of(intern(name)), b.get());
     }
-    dict_set(intrinsics(), Obj::of(intern("missing")), missing_sentinel());
+    dict_set(intrinsics(), Obj::of(BELLA_NAME("missing")), missing_sentinel());
 }
 }  // namespace
 
@@ -3001,9 +3001,9 @@ bool load_match(std::string_view name) {
         Module* m = new_module("match");
         forget_module(m);
         Ref tp_name = own(new Builtin("_bella_tp_name_of", i_bella_tp_name_of));
-        dict_set(m->dict, Obj::of(intern("_bella_tp_name_of")), tp_name.get());
+        dict_set(m->dict, Obj::of(BELLA_NAME("_bella_tp_name_of")), tp_name.get());
         prelude_match::module_body(m);
-        for (Obj n : static_cast<List*>(dict_get(m->dict, Obj::of(intern("__intrinsics__"))).object())->items)
+        for (Obj n : static_cast<List*>(dict_get(m->dict, Obj::of(BELLA_NAME("__intrinsics__"))).object())->items)
             dict_set(intrinsics(), n, dict_get(m->dict, n));
         return true;
     }();
@@ -3050,7 +3050,7 @@ Ref runtime_call(const char* intrinsic, Obj ns, Module* m, std::initializer_list
         return none_ref();
     }
     if (name == "setup_annotations") {           // SETUP_ANNOTATIONS (bytecodes.c): PyMapping_GetOptionalItem on the namespace, then a
-        Obj key = Obj::of(intern("__annotations__"));   // new dict stored unless one was found; an exact dict is asked without running code
+        Obj key = Obj::of(BELLA_NAME("__annotations__"));   // new dict stored unless one was found; an exact dict is asked without running code
         bool found;
         if (is_kind(ns, Kind::Dict)) found = !dict_get(static_cast<Dict*>(ns.object()), key).is_unset();
         else {
@@ -3126,19 +3126,19 @@ namespace {
 struct ErrSink {
     Obj file;
     void write(const std::string& piece) {
-        Ref write = getattr(file, intern("write"));
+        Ref write = getattr(file, BELLA_NAME("write"));
         Ref text = str_new(piece);
         Ref first = invoke(write.get(), {text.get()});
         Ref empty = str_new("");
         Ref second = invoke(write.get(), {empty.get()});
     }
     void raw(const std::string& piece) {         // PyFile_WriteString, the C's
-        Ref write = getattr(file, intern("write"));
+        Ref write = getattr(file, BELLA_NAME("write"));
         Ref text = str_new(piece);
         Ref done = invoke(write.get(), {text.get()});
     }
     void object(Obj text) {                      // PyFile_WriteObject: what repr() or str() returned is what `write` is given,
-        Ref write = getattr(file, intern("write"));   // an instance of a str subclass as itself (RL-757)
+        Ref write = getattr(file, BELLA_NAME("write"));   // an instance of a str subclass as itself (RL-757)
         Ref done = invoke(write.get(), {text});
     }
 };
@@ -3210,7 +3210,7 @@ void format_unraisable(const std::string* context, Obj exc) {
     }
     Ref message = context != nullptr ? str_new(*context) : none_ref();
     auto sys = native_modules().find("sys");
-    Obj hook = sys != native_modules().end() && sys->second != nullptr ? dict_get(sys->second->dict, Obj::of(intern("unraisablehook"))) : Obj{};
+    Obj hook = sys != native_modules().end() && sys->second != nullptr ? dict_get(sys->second->dict, Obj::of(BELLA_NAME("unraisablehook"))) : Obj{};
     if (hook.is_unset() || hook == None() || unraisable_args_type().get().is_unset()) {
         try {                                    // "Call the default unraisable hook (ignore failure)"
             write_unraisable(type.get(), exc, tb.get(), message.get(), None());
@@ -3296,7 +3296,7 @@ struct Records {
         r->exc = Ref::share(exc);
         r->text = safe_string(exc, "exception", false);
         try {                                    // getattr(exc_value, '__notes__', None); what else it raises becomes the note
-            Ref notes = optional_getattr(exc, intern("__notes__"));
+            Ref notes = optional_getattr(exc, BELLA_NAME("__notes__"));
             r->notes = notes.get().is_unset() ? none_ref() : std::move(notes);
         } catch (const PyError& e) {
             if (!isinstance(e.exc.get(), exception_class("Exception"))) rethrow(e);
@@ -3305,8 +3305,8 @@ struct Records {
         }
         // exc_type.__qualname__ and exc_type.__module__, as attributes (a metaclass may answer: RL-519), then exc_type_str
         Obj type = Obj::of(type_of(exc));
-        Ref qualname = getattr(type, intern("__qualname__"));
-        Ref module = getattr(type, intern("__module__"));
+        Ref qualname = getattr(type, BELLA_NAME("__qualname__"));
+        Ref module = getattr(type, BELLA_NAME("__module__"));
         const Str* mod = as_str(module.get());
         if (mod != nullptr && (mod->text == "__main__" || mod->text == "builtins")) {
             r->type_name = shown_text(qualname.get());
@@ -3317,20 +3317,20 @@ struct Records {
         }
         if (is_subclass(type_of(exc), exception_class("SyntaxError"))) {
             r->syntax = true;
-            r->filename = getattr(exc, intern("filename"));
-            Ref lno = getattr(exc, intern("lineno"));
+            r->filename = getattr(exc, BELLA_NAME("filename"));
+            Ref lno = getattr(exc, BELLA_NAME("lineno"));
             r->lineno = lno.get() == None() ? none_ref() : str_of(lno.get());
-            Ref end_lno = getattr(exc, intern("end_lineno"));
+            Ref end_lno = getattr(exc, BELLA_NAME("end_lineno"));
             r->end_lineno = end_lno.get() == None() ? none_ref() : str_of(end_lno.get());
-            r->source = getattr(exc, intern("text"));
-            r->offset = getattr(exc, intern("offset"));
-            r->end_offset = getattr(exc, intern("end_offset"));
-            r->msg = getattr(exc, intern("msg"));
-            Ref metadata = optional_getattr(exc, intern("_metadata"));
+            r->source = getattr(exc, BELLA_NAME("text"));
+            r->offset = getattr(exc, BELLA_NAME("offset"));
+            r->end_offset = getattr(exc, BELLA_NAME("end_offset"));
+            r->msg = getattr(exc, BELLA_NAME("msg"));
+            Ref metadata = optional_getattr(exc, BELLA_NAME("_metadata"));
             if (!metadata.get().is_unset() && truth(metadata.get()))
                 throw NotImplemented("the report of a SyntaxError that carries the parser's _metadata (its keyword suggestion needs a parser, E-01)");
         }
-        Ref suppress = getattr(exc, intern("__suppress_context__"));
+        Ref suppress = getattr(exc, BELLA_NAME("__suppress_context__"));
         r->suppress = truth(suppress.get());
         all.push_back(std::move(r));
         return all.back().get();
@@ -3343,17 +3343,17 @@ Record* build_records(Records& rs, Obj exc) {
     while (!queue.empty()) {
         auto [te, e] = std::move(queue.back());
         queue.pop_back();
-        Ref cause = getattr(e.get(), intern("__cause__"));
+        Ref cause = getattr(e.get(), BELLA_NAME("__cause__"));
         Record* c = nullptr;
         if (is_exception_value(cause.get()) && !rs.seen.contains(cause.get().object())) c = rs.make(cause.get());
-        Ref suppress = getattr(e.get(), intern("__suppress_context__"));
+        Ref suppress = getattr(e.get(), BELLA_NAME("__suppress_context__"));
         bool need_context = c == nullptr && !truth(suppress.get());   // compact
-        Ref context = getattr(e.get(), intern("__context__"));
+        Ref context = getattr(e.get(), BELLA_NAME("__context__"));
         Record* x = nullptr;
         if (need_context && is_exception_value(context.get()) && !rs.seen.contains(context.get().object())) x = rs.make(context.get());
         Ref parts;
         if (is_exception_group(e.get())) {       // `for e in exc_value.exceptions`: whatever it is, iterated (RL-512)
-            Ref given = getattr(e.get(), intern("exceptions"));
+            Ref given = getattr(e.get(), BELLA_NAME("exceptions"));
             parts = invoke(Obj::of(types().list), {given.get()});
             te->group = true;
             for (Obj part : static_cast<List*>(parts.get().object())->items) te->parts.push_back(rs.make(part));
@@ -3373,13 +3373,13 @@ bool notes_sequence(Obj notes) {                 // isinstance(notes, collection
     if (is_kind(notes, Kind::Str) || is_kind(notes, Kind::Bytes)) return false;
     if (is_kind(notes, Kind::List) || is_kind(notes, Kind::Tuple) || is_kind(notes, Kind::Range) || is_kind(notes, Kind::ByteArray)) return true;
     Dict* modules = sys_modules();
-    Obj abc = dict_get(modules, Obj::of(intern("_collections_abc")));
+    Obj abc = dict_get(modules, Obj::of(BELLA_NAME("_collections_abc")));
     if (abc.is_unset() || !is_kind(abc, Kind::Module)) {
         // nothing registered anything with the ABCs: a type of the runtime's is one when CPython registers it, and a class of the
         // program's could only be one by deriving from Sequence, which needs the module
         return false;
     }
-    Ref sequence = getattr(abc, intern("Sequence"));
+    Ref sequence = getattr(abc, BELLA_NAME("Sequence"));
     return instance_of(notes, sequence.get());
 }
 // The report's writer: `print(line, file=file, end="")` for each piece traceback yields, so the file is given the piece and
@@ -3415,7 +3415,7 @@ std::vector<const Traceback*> stack_entries(Obj tb) {
     std::vector<const Traceback*> all;
     for (Obj t = tb; is_kind(t, Kind::Traceback); t = static_cast<Traceback*>(t.object())->next.get()) all.push_back(static_cast<Traceback*>(t.object()));
     Module* sys = native_module_named("sys");
-    Obj limit = sys == nullptr ? Obj{} : dict_get(sys->dict, Obj::of(intern("tracebacklimit")));
+    Obj limit = sys == nullptr ? Obj{} : dict_get(sys->dict, Obj::of(BELLA_NAME("tracebacklimit")));
     if (limit.is_unset() || limit == None()) return all;
     Ref zero = int_from_i64(0);
     Ref negative = compare(CmpOp::Lt, limit, zero.get());
@@ -3618,7 +3618,7 @@ void print_plain_one(ErrSink& err, Obj value, bool past_traceback = false) {  //
         std::vector<const Traceback*> all;
         for (Obj t = tb; is_kind(t, Kind::Traceback); t = static_cast<Traceback*>(t.object())->next.get()) all.push_back(static_cast<Traceback*>(t.object()));
         Module* sys = native_module_named("sys");
-        Obj given = sys == nullptr ? Obj{} : dict_get(sys->dict, Obj::of(intern("tracebacklimit")));
+        Obj given = sys == nullptr ? Obj{} : dict_get(sys->dict, Obj::of(BELLA_NAME("tracebacklimit")));
         std::int64_t limit = 1000;               // PyTraceBack_LIMIT
         bool print = true;
         if (!given.is_unset() && is_int(given)) {
@@ -3657,7 +3657,7 @@ void print_plain_one(ErrSink& err, Obj value, bool past_traceback = false) {  //
     const Str* mod = nullptr;
     Ref module;
     try {
-        module = getattr(Obj::of(type), intern("__module__"));
+        module = getattr(Obj::of(type), BELLA_NAME("__module__"));
         mod = as_str(module.get());
     } catch (const PyError&) {
     }
@@ -3761,7 +3761,7 @@ void print_traceback(Obj exc, bool chain) {
         throw NotImplemented("the report of an exception when sys.stderr cannot be written (CPython writes the object's address and reference count to the C stream)");
     }
     try {                                        // _PyFile_Flush, its error dropped by PyErr_Display and returned by the unraisable hook
-        Ref flush = getattr(file, intern("flush"));
+        Ref flush = getattr(file, BELLA_NAME("flush"));
         Ref done = invoke(flush.get(), {});
     } catch (const PyError& e) {
         if (!chain) rethrow(e);
@@ -3854,7 +3854,7 @@ struct MetModule {
 Ref basic_weak_reference(Module* m) {            // PyWeakref_NewRef(mod, NULL): the shared one if it has one
     Module* w = native_module_named("_weakref");
     if (w == nullptr) return Ref{};
-    Obj type = dict_get(w->dict, Obj::of(intern("ref")));
+    Obj type = dict_get(w->dict, Obj::of(BELLA_NAME("ref")));
     if (!is_kind(type, Kind::Class)) return Ref{};
     if (Object* found = weak_basic(m, WeakKind::BasicRef)) return Ref::share(Obj::of(found));
     Ref self = own(new_instance(static_cast<ClassObject*>(type.object())));
@@ -4104,7 +4104,7 @@ void finalize_at_exit(const std::unordered_set<Module*>& runtime_own, int& statu
 int exit_status(Obj exc) {
     Ref code;
     try {
-        code = getattr(exc, intern("code"));
+        code = getattr(exc, BELLA_NAME("code"));
     } catch (const PyError&) {
     }
     if (!code.get().is_unset()) {
@@ -4139,7 +4139,7 @@ Module* make_main(const char* main_file) {
     put(main->dict, "__builtins__", Obj::of(builtins_module()));
     Ref file = str_new(main_file);
     put(main->dict, "__file__", file.get());
-    dict_set(sys_modules(), Obj::of(intern("__main__")), Obj::of(main));
+    dict_set(sys_modules(), Obj::of(BELLA_NAME("__main__")), Obj::of(main));
     return main;
 }
 }  // namespace
@@ -4190,7 +4190,7 @@ namespace {
 
 void sys_set_flag(std::size_t pos, Obj value) {
     auto* sys_dict = native_modules()["sys"]->dict;
-    Obj old = dict_get(sys_dict, Obj::of(intern("flags")));
+    Obj old = dict_get(sys_dict, Obj::of(BELLA_NAME("flags")));
     if (old.is_unset()) raise_new("RuntimeError", "lost sys.flags");
     if (type_of(old) != sys_flags_class())
         throw NotImplemented("a field of sys.flags set when sys.flags is no longer the object the program started with (CPython reads the fields from the object's memory, whatever it is)");
@@ -4246,7 +4246,7 @@ void warn_as_the_compiler(const char* main_file, const CompilerWarning& warning)
     Obj category = Obj::of(exception_class(warning.category));
     try {
         Ref message = str_new(warning.message), file = str_new(main_file), line = int_from_i64(warning.line);
-        invoke(warning_function(true), {message.get(), category, file.get(), line.get(), Obj::of(intern("__main__"))});
+        invoke(warning_function(true), {message.get(), category, file.get(), line.get(), Obj::of(BELLA_NAME("__main__"))});
     } catch (const PyError& e) {
         // Filters that make the warning an error: CPython's compiler puts a SyntaxError in its place, with words and a
         // place of its own. No program starts with such filters yet (PYTHONWARNINGS is not read, D-18)
@@ -4312,7 +4312,7 @@ Ref i_bella_meta_path_is_none(Obj, Args a) {
     positional_only(a, "_bella_meta_path_is_none", 0, 0);
     const std::vector<Ref>& start = start_finders();
     if (start.empty()) return Ref::steal(boolean(false));   // the start's own imports, before the list is made
-    Obj now = dict_get(native_modules()["sys"]->dict, Obj::of(intern("meta_path")));
+    Obj now = dict_get(native_modules()["sys"]->dict, Obj::of(BELLA_NAME("meta_path")));
     if (now == None()) return Ref::steal(boolean(true));
     bool same = !now.is_unset() && is_exact_list(now) && static_cast<List*>(now.object())->items.size() == start.size();
     for (std::size_t i = 0; same && i < start.size(); ++i) same = static_cast<List*>(now.object())->items[i] == start[i].get();
@@ -4362,7 +4362,7 @@ int run_program(int argc, char** argv, ModuleBody main_body, const char* main_fi
         put(sys_dict, "last_value", raised);
         put(sys_dict, "last_traceback", tb.get());
         status = 1;
-        Ref hook = Ref::share(dict_get(sys_dict, Obj::of(intern("excepthook"))));
+        Ref hook = Ref::share(dict_get(sys_dict, Obj::of(BELLA_NAME("excepthook"))));
         if (hook.get().is_unset()) {
             write_stderr("sys.excepthook is missing\n");
             print_traceback(raised);
@@ -4503,7 +4503,7 @@ int run_program(int argc, char** argv, ModuleBody main_body, const char* main_fi
                 pm_entry.body(pm);
                 if (std::string_view(pm_entry.name) == "_frozen_importlib")   // in sys.modules, as CPython's frozen module is: importlib's package imports it by name
                     dict_set(sys_modules(), Obj::of(intern(pm_entry.name)), Obj::of(pm));
-                Obj all = dict_get(pm->dict, Obj::of(intern("__all__")));
+                Obj all = dict_get(pm->dict, Obj::of(BELLA_NAME("__all__")));
                 if (!all.is_unset())
                     for (Obj n : static_cast<List*>(all.object())->items) {
                         Obj v = dict_get(pm->dict, n);
@@ -4514,16 +4514,16 @@ int run_program(int argc, char** argv, ModuleBody main_body, const char* main_fi
                             if (static_cast<ClassObject*>(v.object())->name == "memoryview") {   // the type the runtime's buffers ask for
                                 types().memoryview = static_cast<ClassObject*>(v.object());
                                 types().memoryview->final_type = cpython_has("final", "memoryview");
-                                view_of_memory_function() = Ref::share(dict_get(pm->dict, Obj::of(intern("_view_of_memory"))));
+                                view_of_memory_function() = Ref::share(dict_get(pm->dict, Obj::of(BELLA_NAME("_view_of_memory"))));
                             }
                         }
                         if (is_kind(v, Kind::PyFunction)) v.object()->cls = types().builtin;   // print is a builtin
                         dict_set(builtins_module()->dict, n, v);
                     }
-                if (Obj hidden = dict_get(pm->dict, Obj::of(intern("__hidden_classes__"))); !hidden.is_unset())
+                if (Obj hidden = dict_get(pm->dict, Obj::of(BELLA_NAME("__hidden_classes__"))); !hidden.is_unset())
                     for (Obj n : static_cast<List*>(hidden.object())->items) {
                         auto* c = static_cast<ClassObject*>(dict_get(pm->dict, n).object());
-                        const Obj* own_module = c->attrs.find(intern("__module__"));   // a type of another module's (string.templatelib.Template)
+                        const Obj* own_module = c->attrs.find(BELLA_NAME("__module__"));   // a type of another module's (string.templatelib.Template)
                         if (own_module != nullptr && as_str(*own_module) != nullptr && name_arg(*own_module)->text != "builtins") {
                             present_native_class(c, name_arg(*own_module)->text);
                         } else {
@@ -4535,7 +4535,7 @@ int run_program(int argc, char** argv, ModuleBody main_body, const char* main_fi
                         }
                         c->disallow_instantiation = cpython_attribute_kind(c, "__new__").empty();
                     }
-                Obj intr = dict_get(pm->dict, Obj::of(intern("__intrinsics__")));
+                Obj intr = dict_get(pm->dict, Obj::of(BELLA_NAME("__intrinsics__")));
                 if (!intr.is_unset())
                     for (Obj n : static_cast<List*>(intr.object())->items) dict_set(intrinsics(), n, dict_get(pm->dict, n));
                 if (!all.is_unset())                 // now that the builtins have what a class's __new__ is wrapped in, and the runtime
@@ -4544,7 +4544,7 @@ int run_program(int argc, char** argv, ModuleBody main_body, const char* main_fi
                             present_methods(static_cast<ClassObject*>(v.object()));
                             present_builtin_class(static_cast<ClassObject*>(v.object()));
                         }
-                Obj tm = dict_get(pm->dict, Obj::of(intern("__type_methods__")));
+                Obj tm = dict_get(pm->dict, Obj::of(BELLA_NAME("__type_methods__")));
                 if (is_kind(tm, Kind::Dict))
                     for (auto& e : static_cast<Dict*>(tm.object())->entries) {
                         if (e.key.is_unset()) continue;
@@ -4568,7 +4568,7 @@ int run_program(int argc, char** argv, ModuleBody main_body, const char* main_fi
                 confstr(_CS_GNU_LIBPTHREAD_VERSION, buffer, sizeof buffer);
                 std::int64_t randomized = !start_up().use_hash_seed || start_up().hash_seed != 0;   // config.use_hash_seed == 0 || config.hash_seed != 0
                 Ref version = str_new(buffer), flag = int_from_i64(randomized), digits = int_from_i64(start_up().int_max_str_digits);
-                Ref surface = invoke(dict_get(bootstrap->dict, Obj::of(intern("_bella_sys_surface"))), {version.get(), flag.get(), digits.get()});
+                Ref surface = invoke(dict_get(bootstrap->dict, Obj::of(BELLA_NAME("_bella_sys_surface"))), {version.get(), flag.get(), digits.get()});
                 auto* sys_dict = native_modules()["sys"]->dict;
                 Ref names = list_new({});
                 for (std::string_view n : cpython_names_of("stdlib")) list_append(names.get(), Obj::of(intern(std::string(n))));
@@ -4587,8 +4587,8 @@ int run_program(int argc, char** argv, ModuleBody main_body, const char* main_fi
                 // list them; the closed world's registry does their search, and a program reads the list (importlib.invalidate_caches)
                 // but may not change it (E-04: an import that would search a changed list stops, i_bella_meta_path_is_none).
                 // sys.path_hooks stays absent: CPython's holds zipimport's class, which phase 1 lacks
-                Ref finders = list_new({dict_get(bootstrap->dict, Obj::of(intern("BuiltinImporter"))), dict_get(bootstrap->dict, Obj::of(intern("FrozenImporter"))),
-                                        dict_get(external->dict, Obj::of(intern("PathFinder")))});
+                Ref finders = list_new({dict_get(bootstrap->dict, Obj::of(BELLA_NAME("BuiltinImporter"))), dict_get(bootstrap->dict, Obj::of(BELLA_NAME("FrozenImporter"))),
+                                        dict_get(external->dict, Obj::of(BELLA_NAME("PathFinder")))});
                 put(sys->dict, "meta_path", finders.get());
                 for (Obj f : static_cast<List*>(finders.get().object())->items) start_finders().push_back(Ref::share(f));
             }
@@ -4606,16 +4606,16 @@ int run_program(int argc, char** argv, ModuleBody main_body, const char* main_fi
             adopt_functions(builtins_module());
             adopt_functions(native_modules()["sys"]);
             auto own_doc = [](ClassObject* c) {       // the built-in types' docstrings, as their own: None for a type without one
-                if (c->attrs.contains(intern("__doc__"))) return;   // (type_dict_set_doc), which hides object's from its instances
-                if (Obj doc = cpython_doc("type:" + c->name); doc != None() && !name_arg(doc)->text.empty()) c->set_attr(intern("__doc__"), doc);
-                else if (cpython_attribute_kind(c, "__doc__") == "NoneType") c->set_attr(intern("__doc__"), None());
+                if (c->attrs.contains(BELLA_NAME("__doc__"))) return;   // (type_dict_set_doc), which hides object's from its instances
+                if (Obj doc = cpython_doc("type:" + c->name); doc != None() && !name_arg(doc)->text.empty()) c->set_attr(BELLA_NAME("__doc__"), doc);
+                else if (cpython_attribute_kind(c, "__doc__") == "NoneType") c->set_attr(BELLA_NAME("__doc__"), None());
             };
             for (ClassObject* c : builtin_types()) own_doc(c);
             for (ClassObject* c : exception_classes()) own_doc(c);
             if (bootstrap != nullptr) present_as_c_types(bootstrap);
             // importlib._bootstrap._setup: the built-in modules' specs and loaders
             {
-                Ref names = tuple_new({Obj::of(intern("builtins")), Obj::of(intern("sys"))});
+                Ref names = tuple_new({Obj::of(BELLA_NAME("builtins")), Obj::of(BELLA_NAME("sys"))});
                 Ref setup = builtin("_setup");
                 invoke(setup.get(), {names.get()});
             }
@@ -4666,7 +4666,7 @@ int run_program(int argc, char** argv, ModuleBody main_body, const char* main_fi
                     if (!utf8) raise_new("RuntimeError", "cannot encode stdio_encoding");
                     Ref given = text_of(encoding);
                     Ref codec = invoke(codec_hooks().lookup_text.get(), {given.get(), None()});
-                    encoding_name = getattr(codec.get(), intern("name"));
+                    encoding_name = getattr(codec.get(), BELLA_NAME("name"));
                     if (!is_kind(encoding_name.get(), Kind::Str)) raise_new("TypeError", std::string("a bytes-like object is required, not '") + type_of(encoding_name.get())->name + "'");
                 } catch (const PyError& e) {
                     fatal_while_starting("init_stdio_encoding", "failed to get the Python codec name of the stdio encoding", e.exc.get());
@@ -4728,9 +4728,9 @@ int run_program(int argc, char** argv, ModuleBody main_body, const char* main_fi
             main_module = main;
             main_held = Ref::share(Obj::of(main));
             if (bootstrap != nullptr) {
-                Obj loader_class = dict_get(bootstrap->dict, Obj::of(intern("SourceFileLoader")));
+                Obj loader_class = dict_get(bootstrap->dict, Obj::of(BELLA_NAME("SourceFileLoader")));
                 Ref file = str_new(main_file);
-                Ref loader = invoke(loader_class, {Obj::of(intern("__main__")), file.get()});
+                Ref loader = invoke(loader_class, {Obj::of(BELLA_NAME("__main__")), file.get()});
                 put(main->dict, "__loader__", loader.get());
             }
             // pymain_check_signals before the program (Modules/main.c:737, Py_MakePendingCalls): a signal that came while the
@@ -4741,7 +4741,7 @@ int run_program(int argc, char** argv, ModuleBody main_body, const char* main_fi
                 // were before init_set_builtins_open (no `open`) and before the import system named their module (C-9-13)
                 Ref copy = dict_copy(builtins_module()->dict);
                 auto* d = static_cast<Dict*>(copy.get().object());
-                dict_del(d, Obj::of(intern("open")));
+                dict_del(d, Obj::of(BELLA_NAME("open")));
                 for (const char* n : {"__package__", "__loader__", "__spec__"}) put(d, n, None());
                 builtins_copy_slot() = static_cast<Dict*>(copy.release().object());
             }
@@ -4773,7 +4773,7 @@ int run_program(int argc, char** argv, ModuleBody main_body, const char* main_fi
         }
         // _PyRun_SimpleFile's `done:`: the __file__ it set is taken out of the program's globals again, after the
         // report of an uncaught exception and before anything that runs at exit (an atexit callback, a __del__) (RL-501)
-        if (main_module != nullptr) dict_del(main_module->dict, Obj::of(intern("__file__")));
+        if (main_module != nullptr) dict_del(main_module->dict, Obj::of(BELLA_NAME("__file__")));
         main_module = nullptr;                   // and its `main_module` let go of (Py_XDECREF(main_module))
         main_held = Ref{};
         // pymain_check_signals again (Modules/main.c:757), however the program ended: a handler whose signal no look has met
@@ -4796,8 +4796,8 @@ int run_program(int argc, char** argv, ModuleBody main_body, const char* main_fi
         if (sys_modules() != nullptr) {
             for (bool again = true; again;) {
                 try {
-                    if (Obj threading = dict_get(sys_modules(), Obj::of(intern("threading"))); !threading.is_unset()) {
-                        Ref shutdown = getattr(threading, intern("_shutdown"));
+                    if (Obj threading = dict_get(sys_modules(), Obj::of(BELLA_NAME("threading"))); !threading.is_unset()) {
+                        Ref shutdown = getattr(threading, BELLA_NAME("_shutdown"));
                         invoke(shutdown.get(), {});
                     }
                 } catch (const PyError& e) {
@@ -4805,7 +4805,7 @@ int run_program(int argc, char** argv, ModuleBody main_body, const char* main_fi
                 }
                 finish_pending_calls();          // _Py_FinishPendingCalls: a failed wakeup write's report still queued is printed before atexit
                 again = false;
-                if (Obj handlers = dict_get(intrinsics(), Obj::of(intern("_atexit_call"))); !handlers.is_unset())
+                if (Obj handlers = dict_get(intrinsics(), Obj::of(BELLA_NAME("_atexit_call"))); !handlers.is_unset())
                     again = is_true(invoke(handlers, {}));
             }
             finalizing() = true;                 // _PyInterpreterState_SetFinalizing, after the pre-finalization calls (RL-927)

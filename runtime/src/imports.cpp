@@ -112,14 +112,14 @@ Obj& lazy_import_func() {                        // interp->lazy_import_func
     return f;
 }
 bool has_descr_get(Obj found) {                  // Py_TYPE(descr)->tp_descr_get != NULL
-    return !type_lookup(type_of(found), N("__get__")).is_unset();
+    return !type_lookup(type_of(found), BELLA_NAME("__get__")).is_unset();
 }
 
 Ref optional_attr(Obj o, const Str* name) { return optional_getattr(o, name); }
 
 Ref import_error(const char* type, const std::string& message, Obj name, Obj path, Obj name_from) {
     Ref msg = str_new(message);
-    return invoke_kw(Obj::of(exception_class(type)), {msg.get()}, {N("name"), N("path"), N("name_from")},
+    return invoke_kw(Obj::of(exception_class(type)), {msg.get()}, {BELLA_NAME("name"), BELLA_NAME("path"), BELLA_NAME("name_from")},
                      {name.is_unset() ? None() : name, path.is_unset() ? None() : path,
                       name_from.is_unset() ? None() : name_from});
 }
@@ -135,7 +135,7 @@ Ref get_module(Obj name) {
 // _PyModuleSpec_IsInitializing: spec._initializing, true by its truth
 bool spec_is_initializing(Obj spec) {
     if (spec.is_unset()) return false;
-    Ref v = optional_attr(spec, N("_initializing"));
+    Ref v = optional_attr(spec, BELLA_NAME("_initializing"));
     return !v.get().is_unset() && truth(v.get());
 }
 
@@ -146,7 +146,7 @@ Module*& bootstrap_module();
 // import_ensure_initialized: a module still initialising is waited for, by the importlib module's _lock_unlock_module (with
 // one thread the thread initialising it is this one, so the prelude's returns at once: D-33)
 bool ensure_initialized(Obj mod, Obj name) {
-    Ref spec = optional_attr(mod, N("__spec__"));
+    Ref spec = optional_attr(mod, BELLA_NAME("__spec__"));
     bool busy = !spec.get().is_unset() && spec_is_initializing(spec.get());
     if (busy) call_bootstrap("_lock_unlock_module", {name});
     return busy;
@@ -190,25 +190,25 @@ Ref resolve_name(Obj name, Obj globals, std::int64_t level) {
     if (globals.is_unset()) raise_new("KeyError", "'__name__' not in globals");
     if (!is_kind(globals, Kind::Dict)) raise_new("TypeError", "globals must be a dict or a frozendict");
     Dict* g = static_cast<Dict*>(globals.object());
-    Ref package = Ref::share(dict_get(g, Obj::of(N("__package__"))));
+    Ref package = Ref::share(dict_get(g, Obj::of(BELLA_NAME("__package__"))));
     if (package.get() == None()) package = Ref{};
-    Ref spec = Ref::share(dict_get(g, Obj::of(N("__spec__"))));
+    Ref spec = Ref::share(dict_get(g, Obj::of(BELLA_NAME("__spec__"))));
     if (!package.get().is_unset()) {
         if (as_str(package.get()) == nullptr) raise_new("TypeError", "package must be a string");
         if (!spec.get().is_unset() && spec.get() != None()) {
-            Ref parent = getattr(spec.get(), N("parent"));
+            Ref parent = getattr(spec.get(), BELLA_NAME("parent"));
             Ref eq = compare(CmpOp::Eq, package.get(), parent.get());
             if (!truth(eq.get())) runtime_warning("DeprecationWarning", "__package__ != __spec__.parent");
         }
     } else if (!spec.get().is_unset() && spec.get() != None()) {
-        package = getattr(spec.get(), N("parent"));
+        package = getattr(spec.get(), BELLA_NAME("parent"));
         if (as_str(package.get()) == nullptr) raise_new("TypeError", "__spec__.parent must be a string");
     } else {
         import_warning("can't resolve package from __spec__ or __package__, falling back on __name__ and __path__");
-        package = Ref::share(dict_get(g, Obj::of(N("__name__"))));
+        package = Ref::share(dict_get(g, Obj::of(BELLA_NAME("__name__"))));
         if (package.get().is_unset()) raise_new("KeyError", "'__name__' not in globals");
         if (as_str(package.get()) == nullptr) raise_new("TypeError", "__name__ must be a string");
-        if (dict_get(g, Obj::of(N("__path__"))).is_unset()) {
+        if (dict_get(g, Obj::of(BELLA_NAME("__path__"))).is_unset()) {
             const std::string& n = name_arg(package.get())->text;
             std::size_t dot = n.rfind('.');
             if (dot == std::string::npos) raise_new("ImportError", "attempted relative import with no known parent package");
@@ -246,9 +246,9 @@ std::int64_t level_value(Obj level) {             // PyLong_AsInt
 
 // _PyModuleSpec_GetFileOrigin: spec.origin when spec.has_location and it is a str
 Ref spec_file_origin(Obj spec) {
-    Ref has = optional_attr(spec, N("has_location"));
+    Ref has = optional_attr(spec, BELLA_NAME("has_location"));
     if (has.get().is_unset() || !truth(has.get())) return Ref{};
-    Ref origin = optional_attr(spec, N("origin"));
+    Ref origin = optional_attr(spec, BELLA_NAME("origin"));
     if (origin.get().is_unset() || as_str(origin.get()) == nullptr) return Ref{};
     return origin;
 }
@@ -284,7 +284,7 @@ void register_modules(std::span<const ModuleEntry> modules, const char* program_
     // modules; the standard library's entries come with the standard library (step 3b)
     Ref dir = str_new(program_dir);
     Ref path = list_new({dir.get()});
-    dict_set(sys_module()->dict, Obj::of(N("path")), path.get());
+    dict_set(sys_module()->dict, Obj::of(BELLA_NAME("path")), path.get());
 }
 const std::string& program_directory() { return sys_path_0(); }
 
@@ -381,14 +381,14 @@ EntryHit search_entry(const std::string& entry, const std::string& name) {
     return {};
 }
 void search_changed_path(const Str* name, const Compiled* compiled) {
-    Obj path = dict_get(sys_module()->dict, Obj::of(intern("path")));
+    Obj path = dict_get(sys_module()->dict, Obj::of(BELLA_NAME("path")));
     if (!path.is_unset() && sys_path_as_started(path)) return;
     auto stop = [&](const std::string& why) {
         throw NotImplemented("importing '" + name->text + "' with sys.path as the program changed it: " + why + " (spec section 8)");
     };
     auto stop_at = [&](const std::string& why, const std::filesystem::path& where) { stop(why + ", '" + where.string() + "'"); };
     if (path.is_unset() || !is_exact_list(path)) stop("a sys.path that is no list");
-    Obj cache = dict_get(sys_module()->dict, Obj::of(intern("path_importer_cache")));
+    Obj cache = dict_get(sys_module()->dict, Obj::of(BELLA_NAME("path_importer_cache")));
     if (!cache.is_unset() && !is_exact_dict(cache)) stop("a sys.path_importer_cache that is no dict");
     const std::filesystem::path own = program_directory();
     bool found_in_own = false;                   // the build found the module in the program's directory
@@ -525,7 +525,7 @@ Ref i_bella_discover(Obj, Args a) {
         if (where == directory) names.push_back(name);
     }
     std::sort(names.begin(), names.end());
-    Obj make = dict_get(bootstrap_module()->dict, Obj::of(N("_spec_from_compiled")));   // the spec an import gives the module
+    Obj make = dict_get(bootstrap_module()->dict, Obj::of(BELLA_NAME("_spec_from_compiled")));   // the spec an import gives the module
     Ref out = list_new({});
     for (const std::string& n : names) {
         Ref s = str_new(n);
@@ -586,8 +586,8 @@ Obj entry_function(const AnnotateEntry& e) {     // borrowed: its unit's `_entri
         Module* m = new_module("<annotate entry points>");
         forget_module(m);
         Ref made = list_new({});
-        dict_set(m->dict, Obj::of(N("_rt")), Obj::of(annotate_rt()));
-        dict_set(m->dict, Obj::of(N("_entries")), made.get());
+        dict_set(m->dict, Obj::of(BELLA_NAME("_rt")), Obj::of(annotate_rt()));
+        dict_set(m->dict, Obj::of(BELLA_NAME("_entries")), made.get());
         e.body(m);
         run.emplace_back(e.body, std::move(made));
         it = std::prev(run.end());
@@ -687,8 +687,8 @@ Ref i_bella_exec(Obj, Args a) {                  // the compiled body, in the mo
         throw NotImplemented("executing a module the program does not have compiled");
     auto* m = static_cast<Module*>(a.pos(1).object());
     // exec(code, module.__dict__): globals without __builtins__ get the calling frame's, the dict
-    if (dict_get(m->dict, Obj::of(N("__builtins__"))).is_unset())
-        dict_set(m->dict, Obj::of(N("__builtins__")), Obj::of(builtins_module()->dict));
+    if (dict_get(m->dict, Obj::of(BELLA_NAME("__builtins__"))).is_unset())
+        dict_set(m->dict, Obj::of(BELLA_NAME("__builtins__")), Obj::of(builtins_module()->dict));
     // a shim's hooks, as the replay's sitecustomize gives them: annotationlib's and codeop's, and the three whose rest is [P2+]
     // (tools/shim_names.py writes them: socket, subprocess, asyncio)
     static const std::unordered_set<std::string_view> shims = {"annotationlib", "codeop", "socket", "subprocess", "asyncio"};
@@ -701,7 +701,7 @@ Ref i_bella_exec(Obj, Args a) {                  // the compiled body, in the mo
             Ref b = own(new Builtin(n, fn));
             dict_set(h->dict, Obj::of(N(n)), b.get());
         }
-        dict_set(m->dict, Obj::of(N("_bella")), hooks.get());
+        dict_set(m->dict, Obj::of(BELLA_NAME("_bella")), hooks.get());
     }
     note_filled(m);                              // its first names: one of them absent later is one the module deleted
     it->second.body(m);
@@ -721,7 +721,7 @@ ClassObject* no_instances_yet(const char* name, const char* module) {
     if (c->cls == nullptr) builtin_type(name, {types().object});
     if (module != nullptr) {
         Obj text = Obj::of(intern(module));
-        c->attrs.set(intern("__module__"), text);
+        c->attrs.set(BELLA_NAME("__module__"), text);
     }
     return c;
 }
@@ -733,7 +733,7 @@ void fill_types(Module* m) {
     Types& t = types();
     Dict* d = m->dict;
     auto put = [d](const char* n, ClassObject* c) { dict_set(d, Obj::of(N(n)), Obj::of(c)); };
-    dict_set(d, Obj::of(N("__doc__")), Obj::of(intern("Define names for built-in types.")));
+    dict_set(d, Obj::of(BELLA_NAME("__doc__")), Obj::of(BELLA_NAME("Define names for built-in types.")));
     put("AsyncGeneratorType", no_instances_yet("async_generator"));
     put("BuiltinFunctionType", t.builtin);
     put("BuiltinMethodType", t.builtin);
@@ -747,7 +747,7 @@ void fill_types(Module* m) {
     put("FrameType", no_instances_yet("frame"));
     put("FunctionType", t.function);
     put("GeneratorType", t.generator);
-    dict_set(d, Obj::of(N("GenericAlias")), dict_get(bootstrap_module()->dict, Obj::of(N("GenericAlias"))));
+    dict_set(d, Obj::of(BELLA_NAME("GenericAlias")), dict_get(bootstrap_module()->dict, Obj::of(BELLA_NAME("GenericAlias"))));
     put("GetSetDescriptorType", t.getset_descriptor);
     put("LambdaType", t.function);
     put("LazyImportType", t.lazy_import);
@@ -759,9 +759,9 @@ void fill_types(Module* m) {
     put("ModuleType", t.module);
     put("NoneType", t.none);
     put("NotImplementedType", t.notimplemented);
-    dict_set(d, Obj::of(N("SimpleNamespace")), dict_get(bootstrap_module()->dict, Obj::of(N("SimpleNamespace"))));
+    dict_set(d, Obj::of(BELLA_NAME("SimpleNamespace")), dict_get(bootstrap_module()->dict, Obj::of(BELLA_NAME("SimpleNamespace"))));
     put("TracebackType", t.traceback);
-    dict_set(d, Obj::of(N("UnionType")), dict_get(bootstrap_module()->dict, Obj::of(N("Union"))));
+    dict_set(d, Obj::of(BELLA_NAME("UnionType")), dict_get(bootstrap_module()->dict, Obj::of(BELLA_NAME("Union"))));
     put("WrapperDescriptorType", t.wrapper_descriptor);
 }
 struct NativeModule {
@@ -927,31 +927,31 @@ void fill_in_python(Module* m, const char* name, const char* types_module, Ref (
     forget_module(ns);
     {                                            // tp_alloc: what a type's __new__ makes its instance with, in every such file
         Ref alloc = own(new Builtin("_bella_new_instance", i_bella_new_instance));
-        dict_set(ns->dict, Obj::of(N("_bella_new_instance")), alloc.get());
+        dict_set(ns->dict, Obj::of(BELLA_NAME("_bella_new_instance")), alloc.get());
         Ref state_read = own(new Builtin("_bella_state_get", i_bella_state_get));   // a C function's read and store of its struct's field
-        dict_set(ns->dict, Obj::of(N("_bella_state_get")), state_read.get());       // where the name is a value (RL-507)
+        dict_set(ns->dict, Obj::of(BELLA_NAME("_bella_state_get")), state_read.get());       // where the name is a value (RL-507)
         Ref state_store = own(new Builtin("_bella_state_set", i_bella_state_set));
-        dict_set(ns->dict, Obj::of(N("_bella_state_set")), state_store.get());
+        dict_set(ns->dict, Obj::of(BELLA_NAME("_bella_state_set")), state_store.get());
         Ref setter = own(new Builtin("_bella_module_set", i_bella_module_set, Obj::of(m), Binding::Function));   // PyModule_Add, later
-        dict_set(ns->dict, Obj::of(N("_bella_module_set")), setter.get());
+        dict_set(ns->dict, Obj::of(BELLA_NAME("_bella_module_set")), setter.get());
         Ref unpack = own(new Builtin("_unpack_keywords", i_unpack_keywords));   // _PyArg_UnpackKeywords, in every such file
-        dict_set(ns->dict, Obj::of(N("_unpack_keywords")), unpack.get());
+        dict_set(ns->dict, Obj::of(BELLA_NAME("_unpack_keywords")), unpack.get());
         Ref index = own(new Builtin("_number_index", i_number_index));   // PyNumber_Index, with its messages, in every such file
-        dict_set(ns->dict, Obj::of(N("_number_index")), index.get());
+        dict_set(ns->dict, Obj::of(BELLA_NAME("_number_index")), index.get());
         Ref as_double = own(new Builtin("_as_double", i_as_double));   // PyFloat_AsDouble, with its messages, in every such file
-        dict_set(ns->dict, Obj::of(N("_as_double")), as_double.get());
+        dict_set(ns->dict, Obj::of(BELLA_NAME("_as_double")), as_double.get());
         Ref c_type = own(new Builtin("_is_c_type", i_is_c_type));   // a C type under the object, not a class of the program's
-        dict_set(ns->dict, Obj::of(N("_is_c_type")), c_type.get());
+        dict_set(ns->dict, Obj::of(BELLA_NAME("_is_c_type")), c_type.get());
         Ref suggest = own(new Builtin("_keyword_suggestion", i_keyword_suggestion));   // _Py_CalculateSuggestions, in every such file
-        dict_set(ns->dict, Obj::of(N("_keyword_suggestion")), suggest.get());
+        dict_set(ns->dict, Obj::of(BELLA_NAME("_keyword_suggestion")), suggest.get());
         Ref special = own(new Builtin("_lookup_special", i_lookup_special));   // _PyObject_LookupSpecial, in every such file: a special
-        dict_set(ns->dict, Obj::of(N("_lookup_special")), special.get());       // method is the type's, bound, whatever a metaclass says (RL-629)
+        dict_set(ns->dict, Obj::of(BELLA_NAME("_lookup_special")), special.get());       // method is the type's, bound, whatever a metaclass says (RL-629)
         Ref slot = own(new Builtin("_has_slot", i_has_slot));   // a type's slot and what its MRO holds, read as the C reads them:
-        dict_set(ns->dict, Obj::of(N("_has_slot")), slot.get());   // no attribute of a class is asked, so no metaclass answers (RL-644)
+        dict_set(ns->dict, Obj::of(BELLA_NAME("_has_slot")), slot.get());   // no attribute of a class is asked, so no metaclass answers (RL-644)
         Ref of_type = own(new Builtin("_type_lookup", i_type_lookup));
-        dict_set(ns->dict, Obj::of(N("_type_lookup")), of_type.get());
+        dict_set(ns->dict, Obj::of(BELLA_NAME("_type_lookup")), of_type.get());
         Ref as_is = own(new Builtin("_raise_as_is", i_raise_as_is));   // a pending error goes on as it is, after work the C did meanwhile
-        dict_set(ns->dict, Obj::of(N("_raise_as_is")), as_is.get());
+        dict_set(ns->dict, Obj::of(BELLA_NAME("_raise_as_is")), as_is.get());
         for (auto [n, fn] : std::initializer_list<std::pair<const char*, NativeFn>>{
                  {"_set_context", i_set_context}, {"_type_name", i_type_name}, {"_class_name", i_class_name},
                  {"_class_fullname", i_class_fullname}, {"_type_fullname", i_type_fullname}, {"_own_dict", i_own_dict},
@@ -961,39 +961,39 @@ void fill_in_python(Module* m, const char* name, const char* types_module, Ref (
             dict_set(ns->dict, Obj::of(intern(n)), b.get());
         }
         Ref repr_text = own(new Builtin("_repr_text", i_repr_text));   // %R and %S: the characters of what a __repr__ or a __str__
-        dict_set(ns->dict, Obj::of(N("_repr_text")), repr_text.get());   // returned, an exact str (RL-748's class)
+        dict_set(ns->dict, Obj::of(BELLA_NAME("_repr_text")), repr_text.get());   // returned, an exact str (RL-748's class)
         Ref str_text = own(new Builtin("_str_text", i_str_text));
-        dict_set(ns->dict, Obj::of(N("_str_text")), str_text.get());
+        dict_set(ns->dict, Obj::of(BELLA_NAME("_str_text")), str_text.get());
         Ref own_data = own(new Builtin("_own_data", i_own_data));   // an argument's own data, as the C reads it: nothing of a
-        dict_set(ns->dict, Obj::of(N("_own_data")), own_data.get());   // subclass is called (RL-698)
+        dict_set(ns->dict, Obj::of(BELLA_NAME("_own_data")), own_data.get());   // subclass is called (RL-698)
         Ref buffer_bytes = own(new Builtin("_buffer_bytes", i_buffer_bytes));
-        dict_set(ns->dict, Obj::of(N("_buffer_bytes")), buffer_bytes.get());
+        dict_set(ns->dict, Obj::of(BELLA_NAME("_buffer_bytes")), buffer_bytes.get());
         Ref next_hashed = own(new Builtin("_dict_next_hashed", i_dict_next_hashed));   // a dict's entry with its stored hash, and an
-        dict_set(ns->dict, Obj::of(N("_dict_next_hashed")), next_hashed.get());       // insert by it (RL-710)
+        dict_set(ns->dict, Obj::of(BELLA_NAME("_dict_next_hashed")), next_hashed.get());       // insert by it (RL-710)
         Ref set_hashed = own(new Builtin("_dict_set_hashed", i_dict_set_hashed));
-        dict_set(ns->dict, Obj::of(N("_dict_set_hashed")), set_hashed.get());
+        dict_set(ns->dict, Obj::of(BELLA_NAME("_dict_set_hashed")), set_hashed.get());
     }
     for (auto [primitive, fn] : primitives) {
         Ref b = own(new Builtin(primitive, fn));
         dict_set(ns->dict, Obj::of(N(primitive)), b.get());
     }
     body(ns);
-    if (Obj intr = dict_get(ns->dict, Obj::of(N("__intrinsics__"))); !intr.is_unset())   // what the runtime calls by name, not the module's
+    if (Obj intr = dict_get(ns->dict, Obj::of(BELLA_NAME("__intrinsics__"))); !intr.is_unset())   // what the runtime calls by name, not the module's
         for (Obj n : static_cast<List*>(intr.object())->items) dict_set(intrinsics(), n, dict_get(ns->dict, n));
-    if (Obj hidden = dict_get(ns->dict, Obj::of(N("__hidden_classes__"))); !hidden.is_unset())   // a C type of no module's namespace
+    if (Obj hidden = dict_get(ns->dict, Obj::of(BELLA_NAME("__hidden_classes__"))); !hidden.is_unset())   // a C type of no module's namespace
         for (Obj n : static_cast<List*>(hidden.object())->items) {                               // (_typing._ConstEvaluator): its own module
             auto* c = static_cast<ClassObject*>(dict_get(ns->dict, n).object());
-            const Obj* own = c->attrs.find(N("__module__"));
+            const Obj* own = c->attrs.find(BELLA_NAME("__module__"));
             present_native_class(c, own != nullptr && as_str(*own) != nullptr ? name_arg(*own)->text : std::string(types_module));
             c->disallow_instantiation = cpython_attribute_kind(c, "__new__").empty();
         }
-    for (Obj n : static_cast<List*>(dict_get(ns->dict, Obj::of(N("__all__"))).object())->items) {
+    for (Obj n : static_cast<List*>(dict_get(ns->dict, Obj::of(BELLA_NAME("__all__"))).object())->items) {
         Obj v = dict_get(ns->dict, n);
         if (is_kind(v, Kind::Class) && !c_type(static_cast<ClassObject*>(v.object()))) {   // a class may have two names
             auto* c = static_cast<ClassObject*>(v.object());
-            const Obj* own = c->attrs.find(N("__module__"));   // the class statement's __module__ is the file's name; the type's is its tp_name's
+            const Obj* own = c->attrs.find(BELLA_NAME("__module__"));   // the class statement's __module__ is the file's name; the type's is its tp_name's
             if (own != nullptr && as_str(*own) != nullptr && name_arg(*own)->text == name && std::string_view(name) != types_module)
-                c->set_attr(N("__module__"), Obj::of(intern(types_module)));
+                c->set_attr(BELLA_NAME("__module__"), Obj::of(intern(types_module)));
             present_native_class(c, types_module);
             if (auto flags = cpython_type_number("flags", c); flags && (*flags & (1 << 7)))    // Py_TPFLAGS_DISALLOW_INSTANTIATION
                 c->disallow_instantiation = true;                                               // (_md5.md5, _hmac.HMAC): made by a function alone
@@ -1002,7 +1002,7 @@ void fill_in_python(Module* m, const char* name, const char* types_module, Ref (
         dict_set(m->dict, n, v);
     }
     if (Obj doc = cpython_doc(name); doc != None())   // the module's docstring is CPython's; an empty row says CPython has None
-        dict_set(m->dict, Obj::of(N("__doc__")), name_arg(doc)->text.empty() ? None() : doc);
+        dict_set(m->dict, Obj::of(BELLA_NAME("__doc__")), name_arg(doc)->text.empty() ? None() : doc);
 }
 }  // namespace
 void fill_itertools(Module* m) {
@@ -1095,10 +1095,10 @@ void fill_weakref(Module* m) {                   // the types are named for `wea
         c->weak_proxy = true;
         c->disallow_instantiation = true;        // no tp_new: only proxy() makes one
     }
-    auto* ref = static_cast<ClassObject*>(dict_get(m->dict, Obj::of(N("ReferenceType"))).object());
+    auto* ref = static_cast<ClassObject*>(dict_get(m->dict, Obj::of(BELLA_NAME("ReferenceType"))).object());
     auto* member = new GetSet("__callback__", ref, weak_callback_member, nullptr);   // PyMemberDef in CPython
     member->cls = types().member_descriptor;
-    ref->attrs.set(N("__callback__"), Obj::of(member));
+    ref->attrs.set(BELLA_NAME("__callback__"), Obj::of(member));
 }
 // the one thread (a lock's wait is the signal core's: _signals("wait"), runtime/src/signals.cpp)
 Ref i_thread_ident(Obj, Args a) {
@@ -1109,7 +1109,7 @@ Ref i_native_thread_id(Obj, Args a) {
     positional_only(a, "_native_thread_id", 0, 0);
     return int_from_i64(gettid());
 }
-Ref handle_ident(Obj self) { return state_get(self, N("_a_ident")); }
+Ref handle_ident(Obj self) { return state_get(self, BELLA_NAME("_a_ident")); }
 Ref local_getattribute(Obj self, Args a) {       // local_getattro: the rest is the generic path's
     if (a.npos == 1 && a.nkw == 0 && as_str(a.pos(0)) != nullptr && name_arg(a.pos(0))->text == "__dict__") return instance_dict_of(self);
     return object_getattribute(self, a);
@@ -1118,16 +1118,16 @@ void fill_thread(Module* m) {
     fill_in_python(m, "_thread", "_thread", prelude_thread::module_body,
                    {{"_number_index", i_number_index}, {"_sequence_check", i_sequence_check}, {"_tp_name", i_tp_name}, {"_thread_ident", i_thread_ident},
                     {"_native_thread_id", i_native_thread_id}, {"_signals", i_signals}, {"_bella_refuse", i_bella_refuse}});
-    auto* local = static_cast<ClassObject*>(dict_get(m->dict, Obj::of(N("_local"))).object());
-    Ref dict_getset = Ref::steal(local->attrs.pop(N("__dict__")));   // local_getattro answers for __dict__: the type has no getset
+    auto* local = static_cast<ClassObject*>(dict_get(m->dict, Obj::of(BELLA_NAME("_local"))).object());
+    Ref dict_getset = Ref::steal(local->attrs.pop(BELLA_NAME("__dict__")));   // local_getattro answers for __dict__: the type has no getset
     local->dict_without_getset = true;
     auto* getattribute = new Builtin("__getattribute__", local_getattribute, Obj{}, Binding::Method);
     getattribute->owner = local;
     getattribute->flags |= IMMORTAL;
-    local->attrs.set(N("__getattribute__"), Obj::of(getattribute));
+    local->attrs.set(BELLA_NAME("__getattribute__"), Obj::of(getattribute));
     present_methods(local);
-    auto* handle = static_cast<ClassObject*>(dict_get(m->dict, Obj::of(N("_ThreadHandle"))).object());
-    handle->attrs.set(N("ident"), Obj::of(new GetSet("ident", handle, handle_ident, nullptr)));
+    auto* handle = static_cast<ClassObject*>(dict_get(m->dict, Obj::of(BELLA_NAME("_ThreadHandle"))).object());
+    handle->attrs.set(BELLA_NAME("ident"), Obj::of(new GetSet("ident", handle, handle_ident, nullptr)));
 }
 // Py_ReprEnter and Py_ReprLeave: one list, with the containers' own (builtins.py)
 Ref i_repr_enter(Obj, Args a) {
@@ -1156,23 +1156,23 @@ Ref i_count_element(Obj, Args a) {
     return none_ref();
 }
 Ref deque_maxlen(Obj self) {                     // deque_get_maxlen
-    Ref bound = state_get(self, N("_c_maxlen"));
+    Ref bound = state_get(self, BELLA_NAME("_c_maxlen"));
     return bound.get().is_small() && bound.get().small_value() < 0 ? none_ref() : bound;
 }
 Ref factory_get(Obj self) {                      // a T_OBJECT member: None when there is none
-    Ref value = optional_state(self, N("_a_factory"));
+    Ref value = optional_state(self, BELLA_NAME("_a_factory"));
     return value.get().is_unset() ? none_ref() : value;
 }
 void factory_set(Obj self, Obj value) {
     if (!value.is_unset()) {
-        state_set(self, N("_a_factory"), value);
-    } else if (!optional_state(self, N("_a_factory")).get().is_unset()) {
-        state_del(self, N("_a_factory"));
+        state_set(self, BELLA_NAME("_a_factory"), value);
+    } else if (!optional_state(self, BELLA_NAME("_a_factory")).get().is_unset()) {
+        state_del(self, BELLA_NAME("_a_factory"));
     }
 }
-Ref getter_doc(Obj self) { return state_get(self, N("_b_doc")); }
+Ref getter_doc(Obj self) { return state_get(self, BELLA_NAME("_b_doc")); }
 void getter_doc_set(Obj self, Obj value) {
-    state_set(self, N("_b_doc"), value.is_unset() ? None() : value);
+    state_set(self, BELLA_NAME("_b_doc"), value.is_unset() ? None() : value);
 }
 Ref i_hash_of(Obj, Args a);                       // _functools's, below: a hash taken once, then the dict's own operations with it
 Ref i_get_hashed(Obj, Args a);
@@ -1232,7 +1232,7 @@ void fill_collections(Module* m) {               // its types are named for `col
         g->deletable = true;
         c->attrs.set(N(name), Obj::of(g));
     };
-    cls("deque")->attrs.set(N("maxlen"), Obj::of(new GetSet("maxlen", cls("deque"), deque_maxlen, nullptr)));
+    cls("deque")->attrs.set(BELLA_NAME("maxlen"), Obj::of(new GetSet("maxlen", cls("deque"), deque_maxlen, nullptr)));
     member(cls("defaultdict"), "default_factory", factory_get, factory_set);
     member(cls("_tuplegetter"), "__doc__", getter_doc, getter_doc_set);
 }
@@ -1299,28 +1299,28 @@ Ref i_is_callable(Obj, Args a) {                 // PyCallable_Check
     Obj v = a.pos(0);
     Kind k = v.is_object() ? v.object()->kind : Kind::Bool;
     if (k == Kind::PyFunction || k == Kind::Builtin || k == Kind::Method || k == Kind::Class || k == Kind::Function) return Ref::steal(boolean(true));
-    return Ref::steal(boolean(!type_lookup(type_of(v), N("__call__")).is_unset()));
+    return Ref::steal(boolean(!type_lookup(type_of(v), BELLA_NAME("__call__")).is_unset()));
 }
 Ref key_obj_get(Obj self) {                      // keyobject's member: unset reads as None, and del unsets it
-    Ref v = optional_state(self, N("_k_obj"));
+    Ref v = optional_state(self, BELLA_NAME("_k_obj"));
     return v.get().is_unset() ? none_ref() : v;
 }
 void key_obj_set(Obj self, Obj value) {
-    if (!value.is_unset()) state_set(self, N("_k_obj"), value);
-    else if (!optional_state(self, N("_k_obj")).get().is_unset()) state_del(self, N("_k_obj"));
+    if (!value.is_unset()) state_set(self, BELLA_NAME("_k_obj"), value);
+    else if (!optional_state(self, BELLA_NAME("_k_obj")).get().is_unset()) state_del(self, BELLA_NAME("_k_obj"));
 }
 void fill_functools(Module* m) {
     fill_in_python(m, "_functools", "functools", prelude_functools::module_body,
                    {{"_number_index", i_number_index}, {"_tp_name", i_tp_name}, {"_repr_enter", i_repr_enter}, {"_repr_leave", i_repr_leave},
                     {"_bella_new_instance", i_bella_new_instance}, {"_has_dict", i_has_dict}, {"_drop_dict", i_drop_dict}, {"_method_new", i_method_new}, {"_hash_of", i_hash_of},
                     {"_get_hashed", i_get_hashed}, {"_set_hashed", i_set_hashed}, {"_pop_hashed", i_pop_hashed}, {"_is_callable", i_is_callable}});
-    auto* key = static_cast<ClassObject*>(dict_get(m->dict, Obj::of(N("KeyWrapper"))).object());
+    auto* key = static_cast<ClassObject*>(dict_get(m->dict, Obj::of(BELLA_NAME("KeyWrapper"))).object());
     key->disallow_instantiation = true;
-    dict_del(m->dict, Obj::of(N("KeyWrapper")));   // it is no name of the module's
+    dict_del(m->dict, Obj::of(BELLA_NAME("KeyWrapper")));   // it is no name of the module's
     auto* g = new GetSet("obj", key, key_obj_get, key_obj_set);
     g->cls = types().member_descriptor;
     g->deletable = true;
-    key->attrs.set(N("obj"), Obj::of(g));
+    key->attrs.set(BELLA_NAME("obj"), Obj::of(g));
 }
 void fill_sre(Module* m) {
     fill_in_python(m, "_sre", "_sre", prelude_sre::module_body,
@@ -1373,7 +1373,7 @@ void fill_io(Module* m) {
     fill_in_python(m, "_io", "_io", prelude_io::module_body,
                    {{"_number_index", i_number_index}, {"_tp_name", i_tp_name}, {"_keyword_suggestion", i_keyword_suggestion}, {"_sys", i_posix_sys}, {"_io_call", i_io_call}, {"_has_dict", i_has_dict}, {"_own_dict", i_own_dict},
                     {"_warn", i_bella_import_warning}, {"_gc", i_gc}});
-    dict_set(m->dict, Obj::of(N("BlockingIOError")), Obj::of(exception_class("BlockingIOError")));
+    dict_set(m->dict, Obj::of(BELLA_NAME("BlockingIOError")), Obj::of(exception_class("BlockingIOError")));
 }
 void fill_pwd(Module* m) {
     fill_in_python(m, "pwd", "pwd", prelude_pwd::module_body, {{"_number_index", i_number_index}, {"_tp_name", i_tp_name}, {"_structseq", i_structseq}, {"_sys", i_posix_sys}});
@@ -1433,7 +1433,7 @@ void fill_math_integer(Module* m) {
     // by the first and the module says the second
     Ref own_name = str_new("math.integer");
     m->name = Ref::share(own_name.get());
-    dict_set(m->dict, Obj::of(N("__name__")), own_name.get());
+    dict_set(m->dict, Obj::of(BELLA_NAME("__name__")), own_name.get());
     fill_in_python(m, "math.integer", "math.integer", prelude_math_integer::module_body, {{"_tp_name", i_tp_name}});
 }
 void fill_math(Module* m) {                      // math_exec: the module, then math.integer's six functions and the submodule itself
@@ -1442,12 +1442,12 @@ void fill_math(Module* m) {                      // math_exec: the module, then 
                     {"_keyword_suggestion", i_keyword_suggestion}});
     // math_exec: PyImport_ImportModule("_math_integer"), the built-in module's own name, so sys.modules has it under that
     // name too; its six functions; and the module as math.integer, in sys.modules and in math
-    Ref imported = import_module_level(Obj::of(N("_math_integer")), Obj{}, Obj{}, Obj{}, 0);
+    Ref imported = import_module_level(Obj::of(BELLA_NAME("_math_integer")), Obj{}, Obj{}, Obj{}, 0);
     Obj integer = imported.get();
     Ref key = str_new("math.integer");
     dict_set(sys_modules(), key.get(), integer);   // _PyImport_SetModuleString("math.integer", intmath)
     for (const char* name : {"comb", "factorial", "gcd", "isqrt", "lcm", "perm"}) dict_set(m->dict, Obj::of(N(name)), getattr(integer, N(name)).get());
-    dict_set(m->dict, Obj::of(N("integer")), integer);
+    dict_set(m->dict, Obj::of(BELLA_NAME("integer")), integer);
 }
 void fill_cmath(Module* m) {
     fill_in_python(m, "cmath", "cmath", prelude_cmath::module_body,
@@ -1503,7 +1503,7 @@ WarningHooks& warning_hooks() {
 }  // namespace
 Obj warning_function(bool explicitly) {
     Ref& kept = explicitly ? warning_hooks().warn_explicit : warning_hooks().warn;
-    if (kept.get().is_unset()) import_module_level(Obj::of(N("_warnings")), None(), None(), None(), 0);   // fill_warnings keeps them
+    if (kept.get().is_unset()) import_module_level(Obj::of(BELLA_NAME("_warnings")), None(), None(), None(), 0);   // fill_warnings keeps them
     return kept.get();
 }
 void fill_warnings(Module* m) {
@@ -1511,8 +1511,8 @@ void fill_warnings(Module* m) {
                    {{"_bella_refuse", i_bella_refuse}, {"_tp_name", i_tp_name}, {"_number_index", i_number_index}, {"_frame", i_warnings_frame}, {"_quiet_callers", i_warnings_quiet_callers},
                     {"_bella_shutting_down", i_bella_shutting_down}, {"_bella_import_if_held", i_bella_import_if_held},
                     {"_find_source_encoding", i_find_source_encoding}, {"_fd_seek", i_fd_seek}, {"_bella_holds", i_bella_holds}});
-    warning_hooks().warn = Ref::share(dict_get(m->dict, Obj::of(N("warn"))));
-    warning_hooks().warn_explicit = Ref::share(dict_get(m->dict, Obj::of(N("warn_explicit"))));
+    warning_hooks().warn = Ref::share(dict_get(m->dict, Obj::of(BELLA_NAME("warn"))));
+    warning_hooks().warn_explicit = Ref::share(dict_get(m->dict, Obj::of(BELLA_NAME("warn_explicit"))));
 }
 void fill_suggestions(Module* m) { fill_in_python(m, "_suggestions", "_suggestions", prelude_suggestions::module_body, {{"_tp_name", i_tp_name}}); }
 void fill_tokenize(Module* m) {
@@ -1543,8 +1543,8 @@ void fill_posix(Module* m) {
     fill_in_python(m, "posix", "posix", prelude_posix::module_body,
                    {{"_number_index", i_number_index}, {"_tp_name", i_tp_name}, {"_keyword_suggestion", i_keyword_suggestion}, {"_structseq", i_structseq}, {"_sys", i_posix_sys}, {"_sequence_check", i_sequence_check},
                     {"_unraisable", i_unraisable}, {"_resource_warning", i_resource_warning}, {"_warn", i_bella_import_warning}});
-    dict_set(m->dict, Obj::of(N("error")), Obj::of(exception_class("OSError")));
-    static_cast<ClassObject*>(dict_get(m->dict, Obj::of(N("DirEntry"))).object())->disallow_instantiation = true;
+    dict_set(m->dict, Obj::of(BELLA_NAME("error")), Obj::of(exception_class("OSError")));
+    static_cast<ClassObject*>(dict_get(m->dict, Obj::of(BELLA_NAME("DirEntry"))).object())->disallow_instantiation = true;
 }
 void fill_errno(Module* m) { fill_in_python(m, "errno", "", prelude_errno::module_body, {}); }
 void fill_stat(Module* m) { fill_in_python(m, "_stat", "", prelude_stat::module_body, {{"_number_index", i_number_index}}); }
@@ -1595,7 +1595,7 @@ std::unordered_set<std::string>& hidden_names(const Module* m) {
 }  // namespace
 std::string bootstrap_class_scope(const ClassObject* c) {
     if (!c->heap_type) return {};
-    const Obj* said = c->attrs.find(N("__module__"));
+    const Obj* said = c->attrs.find(BELLA_NAME("__module__"));
     const Str* text = said != nullptr ? as_str(*said) : nullptr;
     if (text == nullptr) return {};
     Module* m = text->text == "_frozen_importlib" ? bootstrap_module() : text->text == "_frozen_importlib_external" ? external_module() : nullptr;
@@ -1798,7 +1798,7 @@ static Ref import_level(Obj name, Obj globals, Obj fromlist, std::int64_t level)
         }
         return mod;
     }
-    Ref path = optional_attr(mod.get(), N("__path__"));
+    Ref path = optional_attr(mod.get(), BELLA_NAME("__path__"));
     if (!path.get().is_unset()) return call_bootstrap("_handle_fromlist", {mod.get(), fromlist, import_func()});
     return mod;
 }
@@ -1831,7 +1831,7 @@ Ref import_name(Obj name, Obj fromlist, Obj level, Obj mode, Module* m, Obj ns) 
     bool lazy = how == "lazy";
     if (how == "default" && ns == globals) {
         // __lazy_modules__ at module level names the module (the lazy-imports mode is always "normal", D-18)
-        Obj listed = dict_get(m->dict, Obj::of(N("__lazy_modules__")));
+        Obj listed = dict_get(m->dict, Obj::of(BELLA_NAME("__lazy_modules__")));
         if (!listed.is_unset()) {
             Ref keep = Ref::share(listed);
             Ref abs = absolute_name(name, globals, level_value(level));
@@ -1841,12 +1841,12 @@ Ref import_name(Obj name, Obj fromlist, Obj level, Obj mode, Module* m, Obj ns) 
     }
     Obj locals = ns.is_unset() ? None() : ns;
     if (lazy) {
-        Ref f = Ref::share(dict_get(builtins_module()->dict, Obj::of(N("__lazy_import__"))));
+        Ref f = Ref::share(dict_get(builtins_module()->dict, Obj::of(BELLA_NAME("__lazy_import__"))));
         if (f.get().is_unset()) raise_new("ImportError", "__lazy_import__ not found");
         if (f.get() == lazy_import_func()) return lazy_import_module_level(name, builtins, globals, fromlist, level_value(level));
         return invoke(f.get(), {name, globals, locals, fromlist, level});
     }
-    Ref f = Ref::share(dict_get(builtins_module()->dict, Obj::of(N("__import__"))));
+    Ref f = Ref::share(dict_get(builtins_module()->dict, Obj::of(BELLA_NAME("__import__"))));
     if (f.get().is_unset()) raise_new("ImportError", "__import__ not found");
     if (f.get() == import_func()) return import_module_level(name, globals, locals, fromlist, level_value(level));
     return invoke(f.get(), {name, globals, locals, fromlist, level});
@@ -1858,7 +1858,7 @@ Ref import_from(Obj v, const Str* name) {
     Ref x = optional_attr(v, name);
     if (!x.get().is_unset()) return x;
     // in case this failed because of a circular relative import, the module itself from sys.modules
-    Ref mod_name = optional_attr(v, N("__name__"));
+    Ref mod_name = optional_attr(v, BELLA_NAME("__name__"));
     if (!mod_name.get().is_unset() && as_str(mod_name.get()) != nullptr) {
         Ref full = str_new(name_arg(mod_name.get())->text + "." + name->text);
         Ref found = get_initialized_module(full.get());
@@ -1867,7 +1867,7 @@ Ref import_from(Obj v, const Str* name) {
         mod_name = Ref{};
     }
     Ref shown = mod_name.get().is_unset() ? str_new("<unknown module name>") : Ref::share(mod_name.get());
-    Ref spec = optional_attr(v, N("__spec__"));
+    Ref spec = optional_attr(v, BELLA_NAME("__spec__"));
     std::string msg;
     Ref origin;
     if (spec.get().is_unset()) {
@@ -1877,7 +1877,7 @@ Ref import_from(Obj v, const Str* name) {
         bool shadowing = possibly_shadowing(origin.get());
         bool shadowing_stdlib = shadowing && is_stdlib_name(shown.get());
         if (origin.get().is_unset() && is_kind(v, Kind::Module)) {     // PyModule_GetFilenameObject
-            Obj file = dict_get(static_cast<Module*>(v.object())->dict, Obj::of(N("__file__")));
+            Obj file = dict_get(static_cast<Module*>(v.object())->dict, Obj::of(BELLA_NAME("__file__")));
             if (!file.is_unset() && as_str(file) != nullptr) origin = Ref::share(file);
         }
         std::string n = quoted(Obj::of(name)), mn = quoted(shown.get());
@@ -1907,12 +1907,12 @@ Ref import_from(Obj v, const Str* name) {
 
 // ---- import *: import_all_from ----
 void import_star(Obj v, Obj locals) {
-    Ref all = optional_attr(v, N("__all__"));
+    Ref all = optional_attr(v, BELLA_NAME("__all__"));
     bool skip_leading_underscores = false;
     if (all.get().is_unset()) {
-        Ref dict = optional_attr(v, N("__dict__"));
+        Ref dict = optional_attr(v, BELLA_NAME("__dict__"));
         if (dict.get().is_unset()) raise_new("ImportError", "from-import-* object has no __dict__ and no __all__");
-        Ref keys = getattr(dict.get(), N("keys"));    // PyMapping_Keys
+        Ref keys = getattr(dict.get(), BELLA_NAME("keys"));    // PyMapping_Keys
         Ref listed = invoke(keys.get(), {});
         all = invoke(Obj::of(types().list), {listed.get()});
         skip_leading_underscores = true;
@@ -1924,7 +1924,7 @@ void import_star(Obj v, Obj locals) {
             Obj seq = all.get();                 // PySequence_GetItem: a sequence's item, nothing else's
             if (is_kind(seq, Kind::Dict)) raise_new("TypeError", "dict is not a sequence");
             if (as_str(seq) == nullptr && !is_kind(seq, Kind::List) && !is_kind(seq, Kind::Tuple) && !is_kind(seq, Kind::Range) &&
-                (is_kind(seq, Kind::Set) || type_lookup(type_of(seq), N("__getitem__")).is_unset()))
+                (is_kind(seq, Kind::Set) || type_lookup(type_of(seq), BELLA_NAME("__getitem__")).is_unset()))
                 raise_new("TypeError", "'" + type_of(seq)->name + "' object does not support indexing");
             name = getitem(seq, index.get());
         } catch (const PyError& e) {
@@ -1933,7 +1933,7 @@ void import_star(Obj v, Obj locals) {
         }
         const Str* s = as_str(name.get());
         if (s == nullptr) {
-            Ref modname = getattr(v, N("__name__"));
+            Ref modname = getattr(v, BELLA_NAME("__name__"));
             if (as_str(modname.get()) == nullptr)
                 raise_new("TypeError", "module __name__ must be a string, not " + type_of(modname.get())->name);
             raise_new("TypeError", std::string(skip_leading_underscores ? "Key" : "Item") + " in " +
@@ -2001,7 +2001,7 @@ Ref loaded_attr(Obj name, const Str* attr_name) {
     try {
         Ref mod = get_module(name);
         if (!is_kind(mod.get(), Kind::Module)) return Ref{};
-        Ref spec = optional_attr(mod.get(), N("__spec__"));
+        Ref spec = optional_attr(mod.get(), BELLA_NAME("__spec__"));
         if (spec_is_initializing(spec.get())) return Ref{};
         Ref current = get_module(name);          // an initialization check can replace the module
         if (current.get() != mod.get()) return Ref{};
@@ -2063,10 +2063,10 @@ void lazy_add_exception_cause(LazyImport* lz, Obj exc) {
         suppress == boolean(true)) {
         Ref note = str_new("lazy import of '" + name + "' declared in " + lz->code->name + " at " + lz->code->filename + ":" +
                            std::to_string(lz->line));
-        Ref notes = optional_attr(exc, N("__notes__"));
+        Ref notes = optional_attr(exc, BELLA_NAME("__notes__"));
         if (notes.get().is_unset()) {
             notes = list_new({});
-            setattr(exc, N("__notes__"), notes.get());
+            setattr(exc, BELLA_NAME("__notes__"), notes.get());
         } else if (truth(compare(CmpOp::In, note.get(), notes.get()).get())) {
             return;
         }
@@ -2112,7 +2112,7 @@ Ref lazy_resolve_impl(Obj lazy, Ref* imported_module) {
             fromlist = root_attr.is_unset() ? none_ref() : Ref::share(root_attr);
         detail::FrameRecord* frame = detail::current_frame();
         Obj globals = frame != nullptr ? Obj::of(frame->module->dict) : None();     // PyEval_GetGlobals
-        Ref f = mapping_get(root->builtins.get(), Obj::of(N("__import__")));
+        Ref f = mapping_get(root->builtins.get(), Obj::of(BELLA_NAME("__import__")));
         if (f.get().is_unset()) raise_new("ImportError", "__import__ not found");
         bool default_import = f.get() == import_func();
         Ref name = Ref::share(root->from.get());
@@ -2128,16 +2128,16 @@ Ref lazy_resolve_impl(Obj lazy, Ref* imported_module) {
                 for (std::size_t i = dot; i != std::string::npos && regular; i = n.find('.', i + 1)) {
                     std::string prefix_text = n.substr(0, i);
                     Ref prefix = str_new(prefix_text);
-                    Ref cached = loaded_attr(prefix.get(), N("__name__"));
+                    Ref cached = loaded_attr(prefix.get(), BELLA_NAME("__name__"));
                     if (cached.get().is_unset()) {
                         complete = false;
                         break;
                     }
-                    Ref path = loaded_attr(prefix.get(), N("__path__"));
+                    Ref path = loaded_attr(prefix.get(), BELLA_NAME("__path__"));
                     const Str* cached_name = as_str(cached.get());
                     regular = !path.get().is_unset() && cached_name != nullptr && cached_name->text == prefix_text;
                 }
-                Ref loaded = loaded_attr(name.get(), N("__name__"));
+                Ref loaded = loaded_attr(name.get(), BELLA_NAME("__name__"));
                 if (regular && (!complete || loaded.get().is_unset())) name = str_new(n.substr(0, dot));
             }
         }
@@ -2147,7 +2147,7 @@ Ref lazy_resolve_impl(Obj lazy, Ref* imported_module) {
             root->active = true;
             has_lazy_submodules() = true;
             bool package = is_kind(obj.get(), Kind::Module) &&
-                           !dict_get(static_cast<Module*>(obj.get().object())->dict, Obj::of(N("__path__"))).is_unset();
+                           !dict_get(static_cast<Module*>(obj.get().object())->dict, Obj::of(BELLA_NAME("__path__"))).is_unset();
             if (!package) obj = import_with(f.get(), root->from.get(), globals, globals, fromlist.get(), 0);
         } else if (default_import) {
             clear_lazy_submodule(name_arg(name.get())->text, false);
@@ -2188,7 +2188,7 @@ Ref lazy_load_child(Obj declaration, Obj name) {
     child->line = source->line;
     Ref result = lazy_resolve_impl(lz.get(), nullptr);
     if (is_kind(result.get(), Kind::Module) && name_arg(source->from.get())->text != n &&
-        dict_get(static_cast<Module*>(result.get().object())->dict, Obj::of(N("__path__"))).is_unset())
+        dict_get(static_cast<Module*>(result.get().object())->dict, Obj::of(BELLA_NAME("__path__"))).is_unset())
         return lazy_load_child(declaration, source->from.get());   // a non-package must still reject an invalid dotted import
     return result;
 }
@@ -2276,7 +2276,7 @@ void clear_lazy_submodule(const std::string& name, bool bind) {
     if (!children.contains(child)) return;
     auto still_initializing = [](Obj module) {
         if (module.is_unset()) return false;
-        Ref spec = optional_attr(module, N("__spec__"));
+        Ref spec = optional_attr(module, BELLA_NAME("__spec__"));
         return spec_is_initializing(spec.get());
     };
     Ref full = str_new(name), parent_name = str_new(name.substr(0, dot));
@@ -2309,7 +2309,7 @@ Ref i_bella_set_lazy_attributes(Obj, Args a) {
 // _PyImport_TryLoadLazySubmodule
 Ref try_load_lazy_submodule(Module* m, const Str* attr_name, bool suppress, bool& recheck_dict) {
     recheck_dict = false;
-    Obj mod_name = dict_get(m->dict, Obj::of(N("__name__")));
+    Obj mod_name = dict_get(m->dict, Obj::of(BELLA_NAME("__name__")));
     if (mod_name.is_unset() || as_str(mod_name) == nullptr) return Ref{};
     auto parent_entry = pending_submodules().find(name_arg(mod_name)->text);
     if (parent_entry == pending_submodules().end()) return Ref{};
@@ -2324,7 +2324,7 @@ Ref try_load_lazy_submodule(Module* m, const Str* attr_name, bool suppress, bool
     try {
         // Match eager from-imports: accept a partial module in an import cycle.
         if (source.get() != None() && !suppress &&
-            (as_lazy(source.get())->active || dict_get(m->dict, Obj::of(N("__getattr__"))).is_unset())) {
+            (as_lazy(source.get())->active || dict_get(m->dict, Obj::of(BELLA_NAME("__getattr__"))).is_unset())) {
             mod = lazy_load_child(source.get(), full.get());
         } else {
             mod = get_initialized_module(full.get());
@@ -2344,7 +2344,7 @@ Ref try_load_lazy_submodule(Module* m, const Str* attr_name, bool suppress, bool
     if (mod.get().is_unset() || mod.get() == None()) return Ref{};
     bool initializing = false;
     try {
-        Ref spec = optional_attr(mod.get(), N("__spec__"));
+        Ref spec = optional_attr(mod.get(), BELLA_NAME("__spec__"));
         initializing = spec_is_initializing(spec.get());
     } catch (const PyError& e) {
         if (!isinstance(e.exc.get(), exception_class("Exception"))) rethrow(e);
@@ -2379,7 +2379,7 @@ Ref lazy_reify(Obj placeholder, const Str* name, Obj ns) {
         Dict* d = static_cast<Dict*>(ns.object());
         if (!replace_if(d, name, placeholder, value.get()) && !imported.get().is_unset())
             lazy_replace_child(placeholder, name, d, imported.get(), value.get());
-    } else if (!is_kind(ns, Kind::Dict) && type_lookup(type_of(ns), N("__setitem__")).is_unset()) {
+    } else if (!is_kind(ns, Kind::Dict) && type_lookup(type_of(ns), BELLA_NAME("__setitem__")).is_unset()) {
         return value;                            // a read-only namespace resolves without caching
     } else {
         Ref current = mapping_get(ns, Obj::of(name));
@@ -2432,7 +2432,7 @@ Ref b_lazy_import(Obj, Args a) {
         globals = Obj::of(frame->module->dict);
     }
     if (!is_kind(globals, Kind::Dict)) raise_new("TypeError", "expect dict for globals, got " + fully_qualified_name(type_of(globals)));
-    Obj builtins = dict_get(static_cast<Dict*>(globals.object()), Obj::of(N("__builtins__")));
+    Obj builtins = dict_get(static_cast<Dict*>(globals.object()), Obj::of(BELLA_NAME("__builtins__")));
     if (builtins.is_unset()) raise_new("ValueError", "unable to get builtins for lazy import");
     if (is_kind(builtins, Kind::Module)) builtins = Obj::of(static_cast<Module*>(builtins.object())->dict);
     return lazy_import_module_level(given[0], builtins, globals, given[3], level);
@@ -2488,7 +2488,7 @@ Ref module_getattr(Obj obj, const Str* name, bool suppress) {
         return lazy_reify(attr.get(), name, Obj::of(program_dict(m)));
     }
     refuse_absent_attribute(obj, name);          // before the module's own __getattr__: a name CPython's module has never reaches it
-    Ref hook = resolved_dict_item(program_dict(m), N("__getattr__"));
+    Ref hook = resolved_dict_item(program_dict(m), BELLA_NAME("__getattr__"));
     if (!hook.get().is_unset()) {
         Ref name_ref = Ref::share(Obj::of(name));
         try {
@@ -2499,11 +2499,11 @@ Ref module_getattr(Obj obj, const Str* name, bool suppress) {
         }
     }
     if (suppress) return Ref{};
-    Obj mod_name = dict_get(m->dict, Obj::of(N("__name__")));
+    Obj mod_name = dict_get(m->dict, Obj::of(BELLA_NAME("__name__")));
     if (mod_name.is_unset() || as_str(mod_name) == nullptr)
         raise_attribute_error(obj, name, "module has no attribute '" + name->text + "'");
     const std::string& mn = name_arg(mod_name)->text;
-    Ref spec = Ref::share(dict_get(m->dict, Obj::of(N("__spec__"))));
+    Ref spec = Ref::share(dict_get(m->dict, Obj::of(BELLA_NAME("__spec__"))));
     if (spec.get().is_unset()) raise_attribute_error(obj, name, "module '" + mn + "' has no attribute '" + name->text + "'");
     Ref origin = spec_file_origin(spec.get());
     bool shadowing = possibly_shadowing(origin.get());
@@ -2522,7 +2522,7 @@ Ref module_getattr(Obj obj, const Str* name, bool suppress) {
                                              "' (most likely due to a circular import)");
     }
     // _PyModuleSpec_IsUninitializedSubmodule: a submodule still loading
-    Ref pending = optional_attr(spec.get(), N("_uninitialized_submodules"));
+    Ref pending = optional_attr(spec.get(), BELLA_NAME("_uninitialized_submodules"));
     if (!pending.get().is_unset()) {
         Ref in = compare(CmpOp::In, Obj::of(name), pending.get());
         if (truth(in.get()))
@@ -2546,9 +2546,9 @@ Module* as_module(Obj self, const char* method) {
 // is still initialising; storing either drops the other.
 Ref module_annotate_get(Obj self) {
     Module* m = as_module(self, "__annotate__");
-    Obj annotate = dict_get(m->dict, Obj::of(N("__annotate__")));
+    Obj annotate = dict_get(m->dict, Obj::of(BELLA_NAME("__annotate__")));
     if (annotate.is_unset()) {
-        dict_set(m->dict, Obj::of(N("__annotate__")), None());
+        dict_set(m->dict, Obj::of(BELLA_NAME("__annotate__")), None());
         return none_ref();
     }
     return Ref::share(annotate);
@@ -2557,16 +2557,16 @@ void module_annotate_set(Obj self, Obj value) {
     Module* m = as_module(self, "__annotate__");
     if (value.is_unset()) raise_new("TypeError", "cannot delete __annotate__ attribute");
     if (value != None() && !is_callable(value)) raise_new("TypeError", "__annotate__ must be callable or None");
-    dict_set(m->dict, Obj::of(N("__annotate__")), value);
-    if (value != None()) dict_del(m->dict, Obj::of(N("__annotations__")));
+    dict_set(m->dict, Obj::of(BELLA_NAME("__annotate__")), value);
+    if (value != None()) dict_del(m->dict, Obj::of(BELLA_NAME("__annotations__")));
 }
 Ref module_annotations_get(Obj self) {
     Module* m = as_module(self, "__annotations__");
     Ref held = Ref::share(Obj::of(m->dict));
-    if (Obj kept = dict_get(m->dict, Obj::of(N("__annotations__"))); !kept.is_unset()) return Ref::share(kept);
-    Ref spec = Ref::share(dict_get(m->dict, Obj::of(N("__spec__"))));
+    if (Obj kept = dict_get(m->dict, Obj::of(BELLA_NAME("__annotations__"))); !kept.is_unset()) return Ref::share(kept);
+    Ref spec = Ref::share(dict_get(m->dict, Obj::of(BELLA_NAME("__spec__"))));
     bool initializing = spec_is_initializing(spec.get());
-    Ref annotate = Ref::share(dict_get(m->dict, Obj::of(N("__annotate__"))));
+    Ref annotate = Ref::share(dict_get(m->dict, Obj::of(BELLA_NAME("__annotate__"))));
     Ref annotations;
     if (!annotate.get().is_unset() && is_callable(annotate.get())) {
         annotations = invoke(annotate.get(), {Obj::small(1)});
@@ -2575,14 +2575,14 @@ Ref module_annotations_get(Obj self) {
     } else {
         annotations = dict_new();
     }
-    if (!initializing) dict_set(m->dict, Obj::of(N("__annotations__")), annotations.get());
+    if (!initializing) dict_set(m->dict, Obj::of(BELLA_NAME("__annotations__")), annotations.get());
     return annotations;
 }
 void module_annotations_set(Obj self, Obj value) {
     Module* m = as_module(self, "__annotations__");
-    if (!value.is_unset()) dict_set(m->dict, Obj::of(N("__annotations__")), value);
-    else if (!dict_del(m->dict, Obj::of(N("__annotations__")))) raise_new("AttributeError", "__annotations__");
-    dict_del(m->dict, Obj::of(N("__annotate__")));
+    if (!value.is_unset()) dict_set(m->dict, Obj::of(BELLA_NAME("__annotations__")), value);
+    else if (!dict_del(m->dict, Obj::of(BELLA_NAME("__annotations__")))) raise_new("AttributeError", "__annotations__");
+    dict_del(m->dict, Obj::of(BELLA_NAME("__annotate__")));
 }
 
 Ref module_repr_m(Obj self, Args a) {            // module_repr: importlib._bootstrap._module_repr
@@ -2594,7 +2594,7 @@ Ref module_dir_m(Obj self, Args a) {             // module_dir: __dir__ from the
     dunder_args(self, a, "__dir__", 0);          // METH_NOARGS (RL-1055)
     Module* m = as_module(self, "__dir__");
     if (is_bootstrap_prelude(m)) refuse_bootstrap_namespace(m);
-    Ref dirfunc = resolved_dict_item(m->dict, N("__dir__"));
+    Ref dirfunc = resolved_dict_item(m->dict, BELLA_NAME("__dir__"));
     if (!dirfunc.get().is_unset()) return invoke(dirfunc.get(), {});
     Ref keys = list_new({});                     // PyDict_Keys: no key is hashed or compared (RL-947)
     for (auto& e : m->dict->entries)
@@ -2643,7 +2643,7 @@ Ref module_new_m(Obj, Args a) {                  // ModuleType(name, doc=None): 
     if (a.npos < 1 || !is_kind(a.pos(0), Kind::Class) || static_cast<ClassObject*>(a.pos(0).object()) != types().module)
         throw NotImplemented("a subclass of the module type (step 3b)");
     auto* m = new Module("?", true);              // a module of the program's: counted (Question 36)
-    dict_del(m->dict, Obj::of(N("__name__")));
+    dict_del(m->dict, Obj::of(BELLA_NAME("__name__")));
     return Ref::share(Obj::of(m));
 }
 Ref module_init_m(Obj self, Args a) {            // module___init___impl: module_init_dict
@@ -2667,11 +2667,11 @@ Ref module_init_m(Obj self, Args a) {            // module___init___impl: module
     if (!name.is_unset() && unknown != nullptr) unexpected_keyword("module()", unknown, {"name", "doc"});
     if (name.is_unset()) raise_new("TypeError", "module() missing required argument 'name' (pos 1)");
     if (as_str(name) == nullptr) raise_new("TypeError", "module() argument 'name' must be str, not " + type_of(name)->name);
-    dict_set(m->dict, Obj::of(N("__name__")), name);
-    dict_set(m->dict, Obj::of(N("__doc__")), doc.is_unset() ? None() : doc);
-    dict_set(m->dict, Obj::of(N("__package__")), None());
-    dict_set(m->dict, Obj::of(N("__loader__")), None());
-    dict_set(m->dict, Obj::of(N("__spec__")), None());
+    dict_set(m->dict, Obj::of(BELLA_NAME("__name__")), name);
+    dict_set(m->dict, Obj::of(BELLA_NAME("__doc__")), doc.is_unset() ? None() : doc);
+    dict_set(m->dict, Obj::of(BELLA_NAME("__package__")), None());
+    dict_set(m->dict, Obj::of(BELLA_NAME("__loader__")), None());
+    dict_set(m->dict, Obj::of(BELLA_NAME("__spec__")), None());
     if (is_exact_str(name)) m->name = Ref::share(name);   // md_name: an exact str's only, else the namespace alone holds it (RL-943)
     return none_ref();
 }
@@ -2685,7 +2685,7 @@ Ref b_dir(Obj, Args a) {
         if (is_exact_dict(locals.get())) {
             names = invoke(Obj::of(types().list), {locals.get()});   // PyDict_Keys
         } else {                                 // PyMapping_Keys: the mapping's own keys(), as a list
-            Ref keys = getattr(locals.get(), N("keys"));
+            Ref keys = getattr(locals.get(), BELLA_NAME("keys"));
             Ref answer = invoke(keys.get(), Args{});
             names = is_kind(answer.get(), Kind::List) && !has_attributes(answer.get().object()) ? std::move(answer)
                                                                                                   : invoke(Obj::of(types().list), {answer.get()});
@@ -2697,7 +2697,7 @@ Ref b_dir(Obj, Args a) {
     bool found = false;
     Ref result = call_special(obj, "__dir__", {}, &found);
     if (!found) {
-        refuse_absent_attribute(obj, N("__dir__"));
+        refuse_absent_attribute(obj, BELLA_NAME("__dir__"));
         raise_new("TypeError", "object does not provide __dir__");
     }
     Ref list = invoke(Obj::of(types().list), {result.get()});   // PySequence_List, then PyList_Sort: a name's own __lt__ (RL-1052)
@@ -2721,7 +2721,7 @@ void init_imports(Module* sys) {
     method(mt, "__init__", module_init_m);
     method(mt, "__repr__", module_repr_m);
     method(mt, "__dir__", module_dir_m);
-    mt->attrs.set(N("__dict__"), Obj::of(new GetSet("__dict__", mt, module_dict_get, nullptr)));
+    mt->attrs.set(BELLA_NAME("__dict__"), Obj::of(new GetSet("__dict__", mt, module_dict_get, nullptr)));
     for (auto [name, get, set] : {std::tuple{"__annotations__", module_annotations_get, module_annotations_set},
                                   std::tuple{"__annotate__", module_annotate_get, module_annotate_set}}) {
         auto* g = new GetSet(name, mt, get, set);
@@ -2731,17 +2731,17 @@ void init_imports(Module* sys) {
     Ref modules = dict_new();
     interp_modules() = static_cast<Dict*>(modules.get().object());
     incref(modules.get());                       // the interpreter's own count, for the program's lifetime
-    dict_set(sys->dict, Obj::of(N("modules")), modules.get());
-    dict_set(interp_modules(), Obj::of(N("sys")), Obj::of(sys));
-    dict_set(interp_modules(), Obj::of(N("builtins")), Obj::of(builtins_module()));
-    import_func() = dict_get(builtins_module()->dict, Obj::of(N("__import__")));
-    lazy_import_func() = dict_get(builtins_module()->dict, Obj::of(N("__lazy_import__")));
+    dict_set(sys->dict, Obj::of(BELLA_NAME("modules")), modules.get());
+    dict_set(interp_modules(), Obj::of(BELLA_NAME("sys")), Obj::of(sys));
+    dict_set(interp_modules(), Obj::of(BELLA_NAME("builtins")), Obj::of(builtins_module()));
+    import_func() = dict_get(builtins_module()->dict, Obj::of(BELLA_NAME("__import__")));
+    lazy_import_func() = dict_get(builtins_module()->dict, Obj::of(BELLA_NAME("__lazy_import__")));
     ClassObject* lt = types().lazy_import;
     lt->disallow_instantiation = true;           // no tp_new and no __new__ of its own: object's is what a program reads there (RL-744)
     method(lt, "__repr__", lazy_repr_m);
     method(lt, "resolve", lazy_resolve_m);
-    lt->set_attr(N("__doc__"), cpython_doc("type:lazy_import"));
-    types().module->set_attr(N("__doc__"), cpython_doc("type:module"));
+    lt->set_attr(BELLA_NAME("__doc__"), cpython_doc("type:lazy_import"));
+    types().module->set_attr(BELLA_NAME("__doc__"), cpython_doc("type:module"));
 }
 
 }  // namespace bella

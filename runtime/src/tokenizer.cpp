@@ -595,7 +595,7 @@ void _PyTokenizer_raise_init_error(PyObject* filename) {
     indicator() = Pending{};
     try {
         if (isinstance(fetched.exc.get(), exception_class("SyntaxError"))) {
-            setattr(fetched.exc.get(), intern("filename"), Obj::of(filename));
+            setattr(fetched.exc.get(), BELLA_NAME("filename"), Obj::of(filename));
             indicator() = std::move(fetched);
             return;
         }
@@ -793,10 +793,10 @@ int fp_setreadl(struct tok_state* tok, const char* enc) {
         return 0;
     }
     try {
-        Ref open = getattr(Obj::of(source_io()), intern("open"));
+        Ref open = getattr(Obj::of(source_io()), BELLA_NAME("open"));
         Ref descriptor = int_from_i64(fd), mode = str_new("r"), buffering = int_from_i64(-1), encoding = str_new(enc);
         Ref stream = invoke(open.get(), {descriptor.get(), mode.get(), buffering.get(), encoding.get(), None(), None(), boolean(false)});
-        Ref readline = getattr(stream.get(), intern("readline"));
+        Ref readline = getattr(stream.get(), BELLA_NAME("readline"));
         stream = Ref{};
         Py_XDECREF(tok->decoding_readline);          // Py_XSETREF(tok->decoding_readline, readline)
         tok->decoding_readline = readline.release().object();
@@ -1125,13 +1125,13 @@ void syntax_location(PyObject* filename, int lineno, int col_offset) {
     Obj exc = indicator().exc.get();
     try {
         Ref line = int_from_i64(lineno);
-        setattr(exc, intern("lineno"), line.get());
+        setattr(exc, BELLA_NAME("lineno"), line.get());
         Ref offset = col_offset >= 0 ? int_from_i64(col_offset) : none_ref();
-        setattr(exc, intern("offset"), offset.get());
-        setattr(exc, intern("end_lineno"), line.get());      // end_lineno is lineno, end_col_offset -1: None
-        setattr(exc, intern("end_offset"), None());
+        setattr(exc, BELLA_NAME("offset"), offset.get());
+        setattr(exc, BELLA_NAME("end_lineno"), line.get());      // end_lineno is lineno, end_col_offset -1: None
+        setattr(exc, BELLA_NAME("end_offset"), None());
         if (filename != NULL) {
-            setattr(exc, intern("filename"), Obj::of(filename));
+            setattr(exc, BELLA_NAME("filename"), Obj::of(filename));
             if (std::FILE* f = std::fopen(text_of(filename)->text.c_str(), "r")) {   // PyErr_ProgramTextObject
                 std::fclose(f);
                 throw NotImplemented("a tokenizer error's source line read from a file named " + text_of(filename)->text + " (PyErr_ProgramTextObject)");

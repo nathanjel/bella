@@ -130,7 +130,7 @@ Ref g_get_stats(Args) {                          // each generation's counters, 
         put("uncollectable", 0);
         put("candidates", g == 2 ? c.candidates_total : 0);
         Ref took = float_ref(g == 2 ? c.duration_total : 0.0);
-        dict_set(static_cast<Dict*>(d.get().object()), Obj::of(intern("duration")), took.get());
+        dict_set(static_cast<Dict*>(d.get().object()), Obj::of(BELLA_NAME("duration")), took.get());
         list_append(out.get(), d.get());
     }
     return out;

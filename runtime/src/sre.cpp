@@ -921,7 +921,7 @@ bool get_string(Obj string, StringData& out) {   // getstring: a str's data, or 
         out.isbytes = 1;
         return true;
     }
-    if (!type_lookup(type_of(string), intern("__buffer__")).is_unset())
+    if (!type_lookup(type_of(string), BELLA_NAME("__buffer__")).is_unset())
         throw NotImplemented("a regular expression over an object with the buffer protocol that is not bytes, bytearray or memoryview (CPython has it; the runtime does not yet)");
     return false;
 }
@@ -1052,9 +1052,9 @@ Ref i_validate(Obj, Args a) {                    // _validate: (code bytes, grou
 Ref i_export(Obj, Args a) {                      // (string, +1 or -1): PyObject_GetBuffer and PyBuffer_Release, which a bytearray
     if (is_kind(a.pos(0), Kind::ByteArray)) static_cast<BytesObject*>(a.pos(0).object())->exports += i64_of(a.pos(1));   // and a
     if (is_memoryview(a.pos(0))) {               // memoryview notice: a view with an export cannot be released (memory_getbuf)
-        Ref now = state_get(a.pos(0), intern("_exports"));
+        Ref now = state_get(a.pos(0), BELLA_NAME("_exports"));
         Ref next = int_from_i64(i64_of(now.get()) + i64_of(a.pos(1)));
-        state_set(a.pos(0), intern("_exports"), next.get());
+        state_set(a.pos(0), BELLA_NAME("_exports"), next.get());
     }
     return none_ref();
 }

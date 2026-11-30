@@ -586,11 +586,11 @@ Ref list_sort_m(Obj self, Args a) {
     Obj keyfunc;
     bool reverse = false;
     for (std::size_t i = 0; i < a.nkw; ++i) {
-        if (a.kwnames[i] == intern("key")) keyfunc = a.kw(i);
-        else if (a.kwnames[i] != intern("reverse")) unexpected_keyword("sort()", a.kwnames[i], {"key", "reverse"});
+        if (a.kwnames[i] == BELLA_NAME("key")) keyfunc = a.kw(i);
+        else if (a.kwnames[i] != BELLA_NAME("reverse")) unexpected_keyword("sort()", a.kwnames[i], {"key", "reverse"});
     }
     for (std::size_t i = 0; i < a.nkw; ++i)
-        if (a.kwnames[i] == intern("reverse")) reverse = truth(a.kw(i));
+        if (a.kwnames[i] == BELLA_NAME("reverse")) reverse = truth(a.kw(i));
     if (keyfunc == None()) keyfunc = Obj{};
 
     auto* list = static_cast<List*>(self.object());

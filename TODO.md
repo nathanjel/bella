@@ -710,6 +710,13 @@ means. Order matters: 1 constrains everything after it; 4 is where the next revi
     plain function or a method of a class of the program's, its arguments known), the call goes to the C++ function
     directly, with no `invoke` at all; the thin `invoke` first. Not heap frames (a new function model) and not larger
     reservations (an address-space limit undoes them, Question 69).
+  * **The inline caches, wired into compiled code (found 2026-11-30; Question 82: B, queue item 6, after item 5).** The model (`refmodel/objects.py`
+    Site, CacheEntry), the header (`object.hpp` `plan_cached`, `getattr(obj, name, Site*)`, the checking mode that compares a
+    cached plan with the generic one) and design section 3 ("callers keep inline caches") have them; the emitter passes no
+    site, so every attribute access plans from the MRO (a loop of method calls 15 times CPython's time after the names were
+    interned once, 1,058 ms against 70). A `static rt::Site` at each GetAttr, and the site threaded through `getattr_impl`'s
+    special cases to the template; `hook_of` on a hit too. About a day; threads later need the entries atomic (design
+    section 15, finding 1).
   * **%T and %N named by tp_name (found 2026-11-30 with json's notes).** CPython's `%T` and `%N` are
     PyType_GetFullyQualifiedName (`Outer.X`, `decimal.Decimal`); a message the runtime makes with `type_of(v)->name` or a
     prelude's `_tp_name` names a class statement's class bare. Done for json's notes and the _csv, _struct and _warnings
@@ -877,9 +884,10 @@ author has seen the measurement. In this order:
      step.
   5. *A call hands its temporaries over* (Question 30), then *a starred tuple as itself* (Question 29): the call protocol,
      one cross-check for both; Question 38's depth counter was answered without a step (D-17).
-  6. *The folding* (Question 37, with RL-972's NaN and RL-973) and *the runtime's own sizes* (Questions 35 and 67).
-  7. *The other defects* and the *sweeps owed* (above), RL-1061's namespaces in CPython's order, and the *cost* rows.
-  8. *Segmented stacks*, before the threads milestone (Question 70).
+  6. *The inline caches, wired into compiled code* (Question 82: B; under Later): after 5, measured.
+  7. *The folding* (Question 37, with RL-972's NaN and RL-973) and *the runtime's own sizes* (Questions 35 and 67).
+  8. *The other defects* and the *sweeps owed* (above), RL-1061's namespaces in CPython's order, and the *cost* rows.
+  9. *Segmented stacks*, before the threads milestone (Question 70).
 * **The records** (the rows whose status is "Open (the records)"): corrected with the step that touches each.
 * **Sweeps owed** (RL-1076): the classes of A43's to A45's findings have no generated sweep kept but RL-924's
   (`keywordsweep`) and RL-947's (`strkeysweep`), both the F48 reviewer's. Owed: RL-931 and RL-943 (a str subclass's

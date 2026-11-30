@@ -178,7 +178,7 @@ void close_iter(Obj yf) {
     }
     Ref meth;
     try {
-        meth = optional_getattr(yf, N("close"));
+        meth = optional_getattr(yf, BELLA_NAME("close"));
     } catch (const PyError& e) {                 // PyErr_FormatUnraisable, and no close is called (RL-481)
         report_unraisable("Exception ignored while closing generator ", yf, e);
         return;
@@ -234,7 +234,7 @@ Ref gen_throw_impl(Generator* g, Obj typ, Obj val = Obj{}, Obj tb = Obj{}) {   /
     bool failed = false;
     if (!is_kind(yf.get(), Kind::Generator)) {
         try {                                    // the lookup's own error is the caller's, and the generator stays suspended (RL-455)
-            meth = optional_getattr(yf.get(), N("throw"));
+            meth = optional_getattr(yf.get(), BELLA_NAME("throw"));
         } catch (...) {
             g->state = GenState::Suspended;
             throw;
@@ -326,10 +326,10 @@ Ref get_yieldfrom(Obj self) {
 }
 Ref get_state(Obj self) {
     switch (gen_self(self)->state) {
-        case GenState::Created: return Ref::share(Obj::of(N("GEN_CREATED")));
-        case GenState::Suspended: return Ref::share(Obj::of(N("GEN_SUSPENDED")));
-        case GenState::Executing: return Ref::share(Obj::of(N("GEN_RUNNING")));
-        default: return Ref::share(Obj::of(N("GEN_CLOSED")));
+        case GenState::Created: return Ref::share(Obj::of(BELLA_NAME("GEN_CREATED")));
+        case GenState::Suspended: return Ref::share(Obj::of(BELLA_NAME("GEN_SUSPENDED")));
+        case GenState::Executing: return Ref::share(Obj::of(BELLA_NAME("GEN_RUNNING")));
+        default: return Ref::share(Obj::of(BELLA_NAME("GEN_CLOSED")));
     }
 }
 void method(ClassObject* c, const char* name, NativeFn fn) {
@@ -457,8 +457,8 @@ Ref gen_delegate_step(Generator* g) {
         return Ref{};
     }
     try {
-        if (sent.get() == None() && !type_lookup(type_of(yf.get()), N("__next__")).is_unset()) value = call_special(yf.get(), "__next__", {});
-        else value = invoke(getattr(g->delegate_shown.get().is_unset() ? yf.get() : g->delegate_shown.get(), N("send")).get(), {sent.get()});
+        if (sent.get() == None() && !type_lookup(type_of(yf.get()), BELLA_NAME("__next__")).is_unset()) value = call_special(yf.get(), "__next__", {});
+        else value = invoke(getattr(g->delegate_shown.get().is_unset() ? yf.get() : g->delegate_shown.get(), BELLA_NAME("send")).get(), {sent.get()});
     } catch (const PyError& e) {                  // _PyGen_FetchStopIterationValue
         if (!isinstance(e.exc.get(), exception_class("StopIteration"))) {
             g->delegate = Ref{};
@@ -474,8 +474,8 @@ Ref gen_delegate_step(Generator* g) {
     if (g->thrown_unstarted || !isinstance(e.exc.get(), exception_class("StopIteration"))) throw;
     Ref message = str_new("generator raised StopIteration");
     Ref error = invoke(Obj::of(exception_class("RuntimeError")), {message.get()});
-    setattr(error.get(), N("__cause__"), e.exc.get());
-    setattr(error.get(), N("__context__"), e.exc.get());
+    setattr(error.get(), BELLA_NAME("__cause__"), e.exc.get());
+    setattr(error.get(), BELLA_NAME("__context__"), e.exc.get());
     // RERAISE, which does not pass the `error:` label: the generator's frame adds no entry to the error made here, so its
     // traceback starts at the caller, and the StopIteration behind it has the generator's (RL-452). The frame recorded `e`
     // when it arrived, and the new error is marked as that frame's own

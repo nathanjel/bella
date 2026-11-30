@@ -188,7 +188,7 @@ PyFunction::PyFunction(const Code* c, Ref (*e)(PyFunction*, Args), Module* m)
     hold_globals(m);                             // func_globals
     // func_new_impl: __module__ is the globals' __name__ as it stands now; a module that renames itself afterwards
     // (importlib renames _frozen_importlib) leaves its functions' __module__ as it was (review G15 range: importlib)
-    if (Obj n = dict_get(m->dict, Obj::of(intern("__name__"))); !n.is_unset()) module_name = Ref::share(n);
+    if (Obj n = dict_get(m->dict, Obj::of(BELLA_NAME("__name__"))); !n.is_unset()) module_name = Ref::share(n);
 }
 Module::Module(const char* n) : Module(n, false) {}
 namespace {
@@ -797,34 +797,34 @@ std::int64_t full_hash(Obj v) {
     Object* o = v.object();
     switch (o->kind) {
         case Kind::IntInstance:                  // an int subclass: its value's hash, unless it has its own
-            if (type_lookup(o->cls, intern("__hash__")) == type_lookup(types().int_, intern("__hash__"))) return big_hash(v);
+            if (type_lookup(o->cls, BELLA_NAME("__hash__")) == type_lookup(types().int_, BELLA_NAME("__hash__"))) return big_hash(v);
             break;
         case Kind::BigInt: return big_hash(v);
         case Kind::FloatInstance:                // as an int subclass's
-            if (type_lookup(o->cls, intern("__hash__")) != type_lookup(types().float_, intern("__hash__"))) break;
+            if (type_lookup(o->cls, BELLA_NAME("__hash__")) != type_lookup(types().float_, BELLA_NAME("__hash__"))) break;
             return float_hash(v);
         case Kind::Float: return float_hash(v);
         case Kind::ComplexInstance:              // as a float subclass's
-            if (type_lookup(o->cls, intern("__hash__")) != type_lookup(types().complex_, intern("__hash__"))) break;
+            if (type_lookup(o->cls, BELLA_NAME("__hash__")) != type_lookup(types().complex_, BELLA_NAME("__hash__"))) break;
             return complex_hash(v);
         case Kind::Complex: return complex_hash(v);
         case Kind::Dict:                         // a frozendict, unless its class has its own
-            if ((o->flags & FROZEN_DICT) != 0 && type_lookup(o->cls, intern("__hash__")) == type_lookup(types().frozendict, intern("__hash__")))
+            if ((o->flags & FROZEN_DICT) != 0 && type_lookup(o->cls, BELLA_NAME("__hash__")) == type_lookup(types().frozendict, BELLA_NAME("__hash__")))
                 return frozendict_hash(v);
             break;
         case Kind::Bool: return static_cast<BoolObject*>(o)->value ? 1 : 0;
         case Kind::Str:
-            if (has_attributes(o) && type_lookup(o->cls, intern("__hash__")) != type_lookup(types().str, intern("__hash__"))) break;
+            if (has_attributes(o) && type_lookup(o->cls, BELLA_NAME("__hash__")) != type_lookup(types().str, BELLA_NAME("__hash__"))) break;
             return str_hash(static_cast<Str*>(o));
         case Kind::Bytes: {                      // bytes_hash: the same SipHash as a str of the same units; a subclass's own, below
-            if (has_attributes(o) && type_lookup(o->cls, intern("__hash__")) != type_lookup(types().bytes, intern("__hash__"))) break;
+            if (has_attributes(o) && type_lookup(o->cls, BELLA_NAME("__hash__")) != type_lookup(types().bytes, BELLA_NAME("__hash__"))) break;
             return bytes_hash(v);
         }
         case Kind::DictView:                     // keys and items views are unhashable; values views hash by identity
             if (static_cast<DictView*>(o)->which != DictView::Values) raise_new("TypeError", "unhashable type: '" + type_of(v)->name + "'");
             [[fallthrough]];
         case Kind::Class:                        // a metaclass's own __hash__ decides, as an instance's class's does
-            if (has_python_type(v) && type_lookup(type_of(v), intern("__hash__")) != type_lookup(types().object, intern("__hash__")))
+            if (has_python_type(v) && type_lookup(type_of(v), BELLA_NAME("__hash__")) != type_lookup(types().object, BELLA_NAME("__hash__")))
                 break;
             [[fallthrough]];
         case Kind::Singleton:
@@ -849,7 +849,7 @@ std::int64_t full_hash(Obj v) {
         case Kind::Set: {                        // frozenset_hash_impl; a set's __hash__ is None, below; a subclass's own, below
             auto* so = static_cast<SetObject*>(o);
             if (!so->frozen) break;
-            if (has_attributes(o) && type_lookup(o->cls, intern("__hash__")) != type_lookup(types().frozenset, intern("__hash__"))) break;
+            if (has_attributes(o) && type_lookup(o->cls, BELLA_NAME("__hash__")) != type_lookup(types().frozenset, BELLA_NAME("__hash__"))) break;
             return frozenset_hash(v);
         }
         case Kind::Range: {                      // range_hash: as (len, start, step), None where they do not matter
@@ -872,7 +872,7 @@ std::int64_t full_hash(Obj v) {
             return static_cast<std::int64_t>(acc);
         }
         case Kind::Tuple:
-            if (has_attributes(o) && type_lookup(o->cls, intern("__hash__")) != type_lookup(types().tuple, intern("__hash__"))) break;
+            if (has_attributes(o) && type_lookup(o->cls, BELLA_NAME("__hash__")) != type_lookup(types().tuple, BELLA_NAME("__hash__"))) break;
             return tuple_hash(static_cast<Tuple*>(o));
         case Kind::CodeKind: {                   // code_hash mixes the bytecode, which only CPython's code object has
             if (static_cast<CodeObject*>(o)->staged != nullptr)
@@ -884,7 +884,7 @@ std::int64_t full_hash(Obj v) {
             break;
     }
     // a class's __hash__ (None when it defines __eq__ alone); a C++ type without one is unhashable
-    Obj h = type_lookup(type_of(v), intern("__hash__"));
+    Obj h = type_lookup(type_of(v), BELLA_NAME("__hash__"));
     if (!h.is_unset() && h != None()) {
         Ref r = call_special(v, "__hash__", {});
         if (!is_int(r.get())) raise_new("TypeError", "__hash__ method should return an integer");
@@ -1140,7 +1140,7 @@ Ref frozendict_empty(ClassObject* cls) {
 // A class's module as type_module answers it: its dict's entry, or, for a static type, which has none, its tp_name's
 // prefix ("" where there is neither)
 std::string module_text(const ClassObject* c) {
-    if (const Obj* mod = c->attrs.find(intern("__module__")))
+    if (const Obj* mod = c->attrs.find(BELLA_NAME("__module__")))
         if (const Str* ms = as_str(*mod)) return ms->text;
     if (c_type(c)) return c->name_prefix > 0 ? c->name.substr(0, c->name_prefix - 1) : "builtins";
     return {};
