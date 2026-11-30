@@ -106,6 +106,7 @@ C-7-06_core_data_enum_contextlib_weakref.py
 C-7-07_text_modules.py
 C-7-08_number_modules.py
 C-7-100_a_buffered_streams_views.py
+C-7-101_inspect_source.py
 C-7-10_files_and_os.py
 C-7-11_process_signals_gc.py
 C-7-12_zlib.py

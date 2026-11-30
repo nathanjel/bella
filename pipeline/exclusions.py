@@ -5,12 +5,14 @@ exclusion's id, as the compiler's SyntaxWarnings are (`pipeline/build.py`, `_say
 builds, and it stops with a message that names the construct where it runs it. E-06 alone (a module's own binding of
 `__builtins__`) is refused at compile time (`pipeline/l1/frontend.py`, `_BuiltinsBinding`).
 
-What the build sees is a name the runtime refuses by an exclusion's id wherever the program reads it or calls it, reached
-in one of three ways the compiler resolves:
+What the build sees is a name the runtime refuses by an exclusion's id wherever the program reads it or calls it, or a
+function of the library's whose calls reach such a refusal (`dis.dis`, which reads a code object's bytecode; `codeop`'s
+compiling functions, Question 80), reached in one of three ways the compiler resolves:
 * an attribute read of a module bound by an import, `sys._getframe`, where every binding the module makes of the name
   (`sys`) is an import of that module and no scope around the read binds it;
 * `from sys import _getframe` (and, for a class whose instances only are refused, a call of the name it binds);
-* an import of a module the build does not compile because section 4 excludes it whole (`import pdb`).
+* an import of a module the build does not compile because section 4 excludes it whole (`import pdb`), or of
+  `tracemalloc`, which E-03 excludes and the manifest omits: its import raises ModuleNotFoundError (D-20), as the report says.
 The module must be the standard library's: the program's own `inspect.py` is not. The tables below are the runtime's
 stops (`ABSENT_BY_ENTRY` in runtime/src/call.cpp, `EXCLUDED_MODULES` in runtime/src/imports.cpp, and the functions whose
 every call reaches one of them); pipeline/tests/test_exclusion_report.py holds the three equal and runs every row compiled.
@@ -23,7 +25,8 @@ from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 
 # (module, name) -> id: read or called, the runtime stops with the id (absent from the module, or a function whose every call
-# reaches such a stop: inspect.currentframe and inspect.stack call sys._getframe, threading's *_all_threads sys's own)
+# reaches such a stop: inspect.currentframe and inspect.stack call sys._getframe, threading's *_all_threads sys's own, dis's
+# functions read the bytecode of the code object they are given or find, codeop's compile the text, a class's in its call)
 NAMES: dict[tuple[str, str], str] = {
     ("builtins", "__build_class__"): "E-01",
     ("sys", "__interactivehook__"): "E-01",
@@ -46,6 +49,9 @@ NAMES: dict[tuple[str, str], str] = {
         "getrefcount", "getallocatedblocks", "getunicodeinternedsize", "_is_immortal", "_is_interned", "_clear_type_cache",
         "_clear_internal_caches", "_debugmallocstats", "_dump_tracelets")},
     **{("gc", name): "E-05" for name in ("get_objects", "get_referrers", "get_referents")},
+    **{("dis", name): "E-02" for name in (
+        "Bytecode", "code_info", "dis", "disassemble", "disco", "distb", "findlinestarts", "get_instructions", "show_code")},
+    **{("codeop", name): "E-08" for name in ("Compile", "CommandCompiler", "compile_command")},
 }
 # (module, name) -> id: a built-in class the program may read (isinstance) but not call: an instance is refused
 CALLS: dict[tuple[str, str], str] = {
@@ -53,11 +59,14 @@ CALLS: dict[tuple[str, str], str] = {
     ("types", "FunctionType"): "E-07",
 }
 # module -> id: section 4 excludes it whole, and the build does not compile it (manifest.toml's [excluded], but for
-# `ctypes.pythonapi`, a name and not a module, and `tracemalloc`, which the manifest omits for warnings: not installed, D-20)
+# `ctypes.pythonapi`, a name and not a module, and the modules of NOT_INSTALLED)
 MODULES: dict[str, str] = {
     **{name: "E-03" for name in ("bdb", "cProfile", "pdb", "profile", "profiling")},
     **{name: "E-08" for name in ("code", "doctest", "pydoc", "timeit")},
 }
+# module -> id: section 4 excludes it, and the manifest omits it for the library's optional import of it (_py_warnings'), so
+# that an import of it raises ModuleNotFoundError, the module not installed (D-20), where the program does not stop
+NOT_INSTALLED: dict[str, str] = {"tracemalloc": "E-03"}
 # what each id excludes, in the report's words (section 4's rows)
 TITLES = {
     "E-01": "the interpreter at run time",
@@ -66,7 +75,7 @@ TITLES = {
     "E-04": "import-system customisation",
     "E-05": "CPython's internals",
     "E-07": "a function made from a code object",
-    "E-08": "a module built on compiling source text at run time",
+    "E-08": "source text compiled at run time",
 }
 BUILT_IN = frozenset({"builtins", "gc", "sys"})   # found before any file of the program's (BuiltinImporter)
 
@@ -77,10 +86,12 @@ class Use:
     col: int
     id: str
     what: str                                    # `sys._getframe`, `import pdb`, `a call of types.CodeType`
+    stops: bool = True                           # False: an import of a module not installed (NOT_INSTALLED)
 
     def message(self) -> str:
-        return (f"{self.what}: {TITLES[self.id]}, which the dialect excludes (section 4); the program stops here by name "
-                f"if it runs it")
+        then = ("the program stops here by name if it runs it" if self.stops
+                else "it is not installed, and the import raises ModuleNotFoundError here (D-20)")
+        return f"{self.what}: {TITLES[self.id]}, which the dialect excludes (section 4); {then}"
 
 
 # what a name of the module's is bound to, where every binding of it is the same import: ("import", module) or
@@ -198,8 +209,8 @@ class _Finder(ast.NodeVisitor):
             return ("builtin", name)
         return self.module[name]
 
-    def say(self, node: ast.expr | ast.stmt, id_: str, what: str) -> None:
-        self.found.append(Use(node.lineno, node.col_offset, id_, what))
+    def say(self, node: ast.expr | ast.stmt, id_: str, what: str, stops: bool = True) -> None:
+        self.found.append(Use(node.lineno, node.col_offset, id_, what, stops))
 
     # ---- scopes
     def _function(self, node: ast.FunctionDef | ast.AsyncFunctionDef | ast.Lambda, body: list[ast.AST]) -> None:
@@ -282,6 +293,8 @@ class _Finder(ast.NodeVisitor):
             top = a.name.partition(".")[0]
             if top in MODULES and self.absent(top):
                 self.say(node, MODULES[top], f"import {a.name}")
+            elif top in NOT_INSTALLED and self.absent(top):
+                self.say(node, NOT_INSTALLED[top], f"import {a.name}", stops=False)
 
     def visit_ImportFrom(self, node: ast.ImportFrom) -> None:
         if node.level or not node.module:
@@ -289,6 +302,9 @@ class _Finder(ast.NodeVisitor):
         top = node.module.partition(".")[0]
         if top in MODULES and self.absent(top):
             self.say(node, MODULES[top], f"from {node.module} import ...")
+            return
+        if top in NOT_INSTALLED and self.absent(top):
+            self.say(node, NOT_INSTALLED[top], f"from {node.module} import ...", stops=False)
             return
         if node.module in BUILT_IN or self.library(node.module):
             for a in node.names:

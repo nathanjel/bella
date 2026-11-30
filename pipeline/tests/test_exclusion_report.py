@@ -6,7 +6,8 @@ Three things are held here. The build's tables are the runtime's: the names of s
 runtime refuses by an exclusion's id (`ABSENT_BY_ENTRY`, runtime/src/call.cpp), the modules those of `EXCLUDED_MODULES`
 (runtime/src/imports.cpp) and of the manifest's [excluded]. What the build resolves, row by row, without a build. And a sweep
 generated from the tables, built once: the build says every row at its line, and the program run at each row stops there,
-naming the row's id.
+naming the row's id; an import of a module not installed (tracemalloc, Question 80) raises ModuleNotFoundError there instead,
+as the build says it does.
 
 Run under pytest or directly: python3 -m pipeline.tests.test_exclusion_report
 """
@@ -22,7 +23,7 @@ import tomllib
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from pipeline.exclusions import CALLS, MODULES, NAMES, TITLES, excluded_uses
+from pipeline.exclusions import CALLS, MODULES, NAMES, NOT_INSTALLED, TITLES, excluded_uses
 
 ROOT = Path(__file__).resolve().parents[2]
 # what the runtime has under the name, and refuses where it is called (its every call reaches a stop with the id)
@@ -72,10 +73,13 @@ def test_the_tables_are_the_runtimes() -> None:
     if runtime != MODULES:
         wrong.append(f"the modules: the runtime's {sorted(runtime.items())}, the build's {sorted(MODULES.items())}")
     manifest = tomllib.loads((ROOT / "manifest.toml").read_text(encoding="utf-8"))["excluded"]["modules"]
-    if set(manifest) != set(MODULES) | {"tracemalloc", "ctypes.pythonapi"}:
-        wrong.append(f"manifest.toml's [excluded] {sorted(manifest)}, the build's {sorted(MODULES)} with tracemalloc (D-20) and "
-                     f"ctypes.pythonapi")
-    assert set(TITLES) >= set(NAMES.values()) | set(CALLS.values()) | set(MODULES.values())
+    if set(manifest) != set(MODULES) | set(NOT_INSTALLED) | {"ctypes.pythonapi"}:
+        wrong.append(f"manifest.toml's [excluded] {sorted(manifest)}, the build's {sorted(MODULES)} with {sorted(NOT_INSTALLED)} "
+                     f"(D-20) and ctypes.pythonapi")
+    omitted = tomllib.loads((ROOT / "manifest.toml").read_text(encoding="utf-8"))["omissions"]
+    if not all(any(module in held for held in omitted.values()) for module in NOT_INSTALLED):
+        wrong.append(f"{sorted(NOT_INSTALLED)}: not omitted for a library's import ([omissions]), so not 'not installed' (D-20)")
+    assert set(TITLES) >= set(NAMES.values()) | set(CALLS.values()) | set(MODULES.values()) | set(NOT_INSTALLED.values())
     assert not wrong, "\n".join(wrong)
 
 
@@ -109,6 +113,12 @@ ROWS: list[tuple[str, list[tuple[int, str, str]]]] = [
     ("__build_class__ = None\n__build_class__(1)\n", []),
     ("import sys\ndef f[T](x: T) -> T:\n    return sys._getframe(0)\nsys.settrace = None\n", [(3, "E-02", "sys._getframe")]),
     ("import sys\nsys.meta_path\nsys.path\nhasattr(sys, 'settrace')\n", []),
+    # Question 80: dis where it reads bytecode, codeop's compiling functions, tracemalloc's import (not installed, D-20)
+    ("import dis\ndis.dis(len)\ndis.opmap\nfrom dis import Bytecode, findlabels\n",
+     [(2, "E-02", "dis.dis"), (4, "E-02", "dis.Bytecode")]),
+    ("import codeop\ncodeop.PyCF_ONLY_AST\nc = codeop.CommandCompiler()\n", [(3, "E-08", "codeop.CommandCompiler")]),
+    ("import tracemalloc\nfrom tracemalloc import is_tracing\nimport threading\nthreading.settrace(None)\n",
+     [(1, "E-03", "import tracemalloc"), (2, "E-03", "from tracemalloc import ...")]),
 ]
 
 
@@ -119,6 +129,10 @@ def test_what_the_build_sees() -> None:
         got = [(u.line, u.id, u.what) for u in uses]
         if got != expected:
             wrong.append(f"{text!r}: {got}, where {expected}")
+        for u in uses:                           # what the report says follows: a stop by name, or the import's error
+            missing = any(u.what in (f"import {m}", f"from {m} import ...") for m in NOT_INSTALLED)
+            if u.message().endswith("raises ModuleNotFoundError here (D-20)") != missing:
+                wrong.append(f"{text!r}: {u.message()!r}")
     assert not wrong, "\n".join(wrong)
 
 
@@ -127,18 +141,28 @@ ARGS = {("sys", "_getframe"): "", ("inspect", "currentframe"): "", ("inspect", "
         ("threading", "settrace_all_threads"): "None", ("threading", "setprofile_all_threads"): "None",
         ("importlib", "reload"): "types", ("gc", "get_objects"): "", ("gc", "get_referrers"): "row",
         ("gc", "get_referents"): "row", ("types", "CodeType"): ", ".join(["0"] * 6) + ", b'', (), (), (), '', '', '', 0, b'', b''",
-        ("types", "FunctionType"): "row.__code__, {}"}
+        ("types", "FunctionType"): "row.__code__, {}",
+        **{("dis", name): "row" for name in ("Bytecode", "code_info", "dis", "get_instructions", "show_code")},
+        ("dis", "disassemble"): "row.__code__", ("dis", "disco"): "row.__code__", ("dis", "distb"): "_traceback()",
+        ("codeop", "compile_command"): "'x = 1'"}
+# a row whose stop comes after the call (an iterator, an instance called): the expression printed
+EXPRESSIONS = {("dis", "findlinestarts"): "list(dis.findlinestarts(row.__code__))",
+               ("codeop", "Compile"): "codeop.Compile()('x = 1', '<input>', 'exec')",
+               ("codeop", "CommandCompiler"): "codeop.CommandCompiler()('x = 1')"}
 
 
 def _sweep() -> tuple[str, dict[str, tuple[int, str, str]]]:
     """A program with a function per row of the tables, the one argv names run; and each row's (line, id, what)."""
-    lines = ["import builtins, gc, importlib, inspect, sys, threading, types", "", "", "def row() -> None:", "    pass", ""]
+    lines = ["import builtins, codeop, dis, gc, importlib, inspect, sys, threading, types", "", "", "def row() -> None:", "    pass",
+             "", "", "def _traceback() -> types.TracebackType | None:", "    try:", "        raise ValueError", "    except ValueError as e:",
+             "        return e.__traceback__", ""]
     rows: dict[str, tuple[int, str, str]] = {}
     for (module, name), id_ in [*NAMES.items(), *CALLS.items()]:
         key = f"{module}.{name}"
-        lines += [f"def row_{len(rows)}() -> None:", f"    print({module}.{name}({ARGS.get((module, name), '')}))", ""]
+        said = EXPRESSIONS.get((module, name), f"{module}.{name}({ARGS.get((module, name), '')})")
+        lines += [f"def row_{len(rows)}() -> None:", f"    print({said})", ""]
         rows[key] = (len(lines) - 1, id_, key if (module, name) in NAMES else f"a call of {key}")
-    for module, id_ in MODULES.items():
+    for module, id_ in [*MODULES.items(), *NOT_INSTALLED.items()]:
         lines += [f"def row_{len(rows)}() -> None:", f"    import {module}", ""]
         rows[f"import {module}"] = (len(lines) - 1, id_, f"import {module}")
     lines += ["", "print('start')", "globals()['row_' + sys.argv[1]]()", "print('end')", ""]
@@ -149,7 +173,7 @@ def test_each_row_is_said_by_the_build_and_stops_where_it_runs() -> None:
     if shutil.which("g++") is None:
         return
     text, rows = _sweep()
-    assert len(rows) == len(NAMES) + len(CALLS) + len(MODULES)
+    assert len(rows) == len(NAMES) + len(CALLS) + len(MODULES) + len(NOT_INSTALLED)
     folder = Path(tempfile.mkdtemp(prefix="bella-exclusion-report-"))
     try:
         program = folder / "prog.py"
@@ -162,6 +186,9 @@ def test_each_row_is_said_by_the_build_and_stops_where_it_runs() -> None:
                 for m in re.finditer(r"^(\S+):(\d+): (E-\d\d): (.*?): .*$", built.stderr, re.M)]
         expected = sorted(("prog.py", line, id_, what) for line, id_, what in rows.values())
         assert sorted(said) == expected, (sorted(set(said) ^ set(expected)), built.stderr[-3000:])
+        for module in NOT_INSTALLED:
+            assert f"import {module}: {TITLES[NOT_INSTALLED[module]]}, which the dialect excludes (section 4); it is not installed, " \
+                   "and the import raises ModuleNotFoundError here (D-20)" in built.stderr, built.stderr[-3000:]
         binary = built.stdout.strip().splitlines()[-1]
 
         def run(i: int) -> subprocess.CompletedProcess[str]:
@@ -173,7 +200,11 @@ def test_each_row_is_said_by_the_build_and_stops_where_it_runs() -> None:
         wrong: list[str] = []
         for (key, (_, id_, _)), done in zip(rows.items(), results, strict=True):
             last = done.stderr.strip().splitlines()[-1] if done.stderr.strip() else ""
-            if (done.returncode, done.stdout) != (70, "start\n") or not last.startswith("bella: not implemented: ") \
+            module = key.removeprefix("import ")
+            if module in NOT_INSTALLED:
+                if (done.returncode, done.stdout, last) != (1, "start\n", f"ModuleNotFoundError: No module named '{module}'"):
+                    wrong.append(f"{key}: {done.returncode} {done.stdout!r} {last!r}, where the import is to find nothing (D-20)")
+            elif (done.returncode, done.stdout) != (70, "start\n") or not last.startswith("bella: not implemented: ") \
                     or not last.endswith(f"{id_})"):
                 wrong.append(f"{key}: {done.returncode} {done.stdout!r} {last!r}, where it is to stop naming {id_}")
         assert not wrong, "\n".join(wrong)

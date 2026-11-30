@@ -26,8 +26,6 @@ from pathlib import Path
 from pipeline.build import build
 
 ROOT = Path(__file__).resolve().parents[2]
-# modules a program may not import: codeop is E-08's (the shim is traceback's alone, review log D-4)
-LEFT_OUT = {"codeop": "E-08: a program's own import of codeop is refused at compile time"}
 # a module's names whose line differs from CPython's, and the decision that lets it: D-20, a module the manifest omits behaves as
 # not installed (no OpenSSL: hashlib's constructors are the built-in modules', pbkdf2_hmac and scrypt absent, compare_digest
 # _operator's; no C accelerators: datetime and decimal are CPython's Python text)
@@ -78,7 +76,7 @@ def modules() -> list[str]:
     lock = json.loads((ROOT / "closure.lock.json").read_text(encoding="utf-8"))["modules"]
     start = start_modules()
     return sorted(n for n, v in lock.items() if v["status"] in ("compiled", "core", "mapped", "shim") and n != "__main__"
-                  and (n in start or not any(part.startswith("_") for part in n.split("."))) and n not in LEFT_OUT)
+                  and (n in start or not any(part.startswith("_") for part in n.split("."))))
 
 
 def decided_absent() -> dict[str, list[str]]:

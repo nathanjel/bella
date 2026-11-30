@@ -111,7 +111,7 @@ subprocess = "runtime/shims/subprocess.py (tools/shim_names.py): the import succ
 asyncio = "runtime/shims/asyncio.py (tools/shim_names.py): the import succeeds, for unittest.async_case; each name CPython's package has stops the program by name when read, any other is an AttributeError as CPython's; async is [P2+]"
 annotationlib = "CPython's own module (runtime/shims/annotationlib.py) with eight marked changes: where CPython rebuilds an annotate function from __code__ against substitute globals and cells, it calls the second entry point the compiler generates for each __annotate__ (spec section 3, decision S-1 of docs/staging.md), so VALUE, FORWARDREF and STRING are CPython's. Evaluating the text of a reference or annotation (ForwardRef.evaluate of an expression, eval_str=True) raises with the milestone name, as does an annotate function the compiler did not generate. dataclasses, typing, functools and inspect use it while the module runs (spec section 8; cases C-3-13, C-3-21, C-3-22)"
 _collections_abc = "CPython's own module (runtime/shims/_collections_abc.py) with one marked change: the generator, coroutine, async-generator and frame-locals-proxy types are imported from _types (core), as types.py does, instead of being probed by making a coroutine, an async generator and a frame (decision P-2, 2026-11-02; async is [P2+]). The objects are the same (case C-7-18)"
-codeop = "for traceback only (review log D-4): the PyCF_* flags with CPython's values; compile_command, Compile and CommandCompiler stop the program with the E-08 refusal, which except clauses cannot catch. A program's own import of codeop stays a compile-time error (E-08)"
+codeop = "for traceback only (review log D-4): the PyCF_* flags with CPython's values; compile_command, Compile and CommandCompiler stop the program with the E-08 refusal, which except clauses cannot catch. A program's own import of codeop gets the same shim (Question 80)"
 
 [adaptations]
 # Named adaptations the closure relies on (spec, section 7): without them these roots are open.
@@ -221,7 +221,7 @@ uuid = ["_uuid"]                 # libuuid; uuid1 takes the pure-Python path
 
 [excluded]
 # Dialect specification, section 4: reaching one of these as a required import is an error.
-# codeop is E-08 for programs but a shim for traceback (review log D-4), so it is not listed here.
+# codeop is a shim, for traceback and the program alike (review log D-4, Question 80): its compiling functions stop with E-08.
 modules = [
   "code", "pdb", "bdb", "doctest", "tracemalloc", "cProfile", "profile", "profiling",
   "pydoc", "timeit", "ctypes.pythonapi",

@@ -78,7 +78,7 @@ def _compile(source, filename, symbol, incomplete_input=True, *, flags=0):
     if incomplete_input:
         flags |= PyCF_ALLOW_INCOMPLETE_INPUT
         flags |= PyCF_DONT_IMPLY_DEDENT
-    _bella.refuse("E-08: codeop compiles source text at runtime, and a compiled program has no compiler (E-01)")  # type: ignore[name-defined]  # noqa: F821  # bella: provided by the runtime
+    _bella.refuse("compiling source text with codeop (a compiled program has no compiler at run time, E-08)")  # type: ignore[name-defined]  # noqa: F821  # bella: provided by the runtime
 
 def compile_command(source, filename="<input>", symbol="single", flags=0):
     r"""Compile a command and determine whether it is incomplete.
@@ -114,7 +114,7 @@ class Compile:
         if kwargs.get('incomplete_input', True) is False:
             flags &= ~PyCF_DONT_IMPLY_DEDENT
             flags &= ~PyCF_ALLOW_INCOMPLETE_INPUT
-        codeob = _bella.refuse("E-08: codeop compiles source text at runtime, and a compiled program has no compiler (E-01)")  # type: ignore[name-defined]  # noqa: F821  # bella: provided by the runtime
+        codeob = _bella.refuse("compiling source text with codeop (a compiled program has no compiler at run time, E-08)")  # type: ignore[name-defined]  # noqa: F821  # bella: provided by the runtime
         if flags & PyCF_ONLY_AST:
             return codeob  # this is an ast.Module in this case
         for feature in _features:
@@ -161,4 +161,5 @@ class CommandCompiler:
 # carrying the parser's metadata; a compiled program has no compiler at runtime (E-01), so the two
 # places that would compile stop the program with the E-08 refusal, which no except clause catches
 # (traceback makes the call inside suppress(Exception)). `_bella` is provided by the runtime:
-# refuse(message) stops the program. A program's own `import codeop` stays a compile-time error (E-08).
+# refuse(message) stops the program. A program's own `import codeop` gets this module too: its
+# flags, and the three compiling functions stop it by name (Question 80, 2026-11-30).
