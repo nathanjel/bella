@@ -583,6 +583,11 @@ void fill_zlib(Module* m);                        // runtime/prelude/zlib.py: it
 void fill_ast(Module* m);                         // runtime/prelude/_ast.py: the node classes, presented as ast's
 void fill_typing(Module* m);                      // runtime/prelude/_typing.py: typing's C types and PEP 695's intrinsics
 void fill_json(Module* m);                        // runtime/prelude/_json.py: the json package's scanner and encoder
+// runtime/src/json.cpp: _json's walks, which the prelude's types call (Modules/_json.c; Question 70's cost item)
+Ref i_json_escape(Obj, Args a);                  // (s, ascii): encode_basestring_ascii's or encode_basestring's text
+Ref i_json_scanstring(Obj, Args a);              // (s, end, strict, raise_errmsg): scanstring's (str, end)
+Ref i_json_scan(Obj, Args a);                    // (s, idx, the scanner's seven fields, raise_errmsg): scan_once's (value, end)
+Ref i_json_encode(Obj, Args a);                  // (obj, the encoder's nine fields, fast, indent cache): _iterencode's text
 void fill_binascii(Module* m);                    // runtime/prelude/binascii.py: base64, hex, crc32; the rest by name
 void fill_struct(Module* m);                      // runtime/prelude/_struct.py: the struct module's engine
 void fill_time(Module* m);                        // runtime/prelude/time.py: clocks, broken-down time, strftime, the zone
@@ -904,6 +909,8 @@ inline constexpr std::int64_t SMALL_MAX = (std::int64_t{1} << 62) - 1;
 // as_int (below) answers for an int that is an immediate's size; is_int for every int.
 enum class BinOp : std::uint8_t;
 bool is_int(Obj v);                              // PyLong_Check
+Ref object_id(Obj v);                            // id(v) (call.cpp)
+Ref int_from_decimal_text(const std::string& t); // PyLong_FromString(t, NULL, 10) of a valid text: the limit of digits (types.cpp)
 bool int_fits_i64(Obj v, std::int64_t& out);     // an int within 64 bits, and its value
 Ref big_from_i64(std::int64_t v);
 inline Ref int_from_i64(std::int64_t v) {        // an exact int

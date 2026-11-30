@@ -13,6 +13,7 @@ try:
     _bella_new_instance                          # noqa: B018  # tp_alloc: this type's __new__ makes its instance
     _bella_refuse                                # noqa: B018  # a facility phase 1 lacks, where it would run
     _tp_name                                     # noqa: B018  # Py_TYPE(o)->tp_name
+    _type_fullname                               # noqa: B018  # %T: the fully qualified name of an object's type
     _unpack_keywords                             # noqa: B018  # _PyArg_UnpackKeywords
     _keyword_suggestion                          # noqa: B018  # _Py_CalculateSuggestions
     _has_slot                                    # noqa: B018  # a slot of the type, by its own MRO and dicts: the runtime's (RL-644)
@@ -29,6 +30,10 @@ except NameError:
 
     def _tp_name(o: object) -> str:
         return type(o).__name__
+
+    def _type_fullname(value: object) -> str:    # a stand-in for CPython's run of this file
+        cls = type(value)
+        return cls.__qualname__ if cls.__module__ in ("builtins", "__main__") else cls.__module__ + "." + cls.__qualname__
 
     _unpack_keywords: Callable[..., Any] = _missing
     _keyword_suggestion: Callable[..., Any] = _missing
@@ -90,7 +95,7 @@ def _set_int(name: str, value: object, default: int) -> int:
     if value is _ABSENT:
         return default
     if type(value) is not int:
-        raise TypeError('"' + name + '" must be an integer, not ' + _tp_name(value))
+        raise TypeError('"' + name + '" must be an integer, not ' + _type_fullname(value))
     n = int.__index__(value)
     if n > 2**31 - 1 or n < -(2**31):
         raise OverflowError("Python int too large to convert to C int")
@@ -103,7 +108,7 @@ def _set_char_or_none(name: str, value: object, default: str | None) -> str | No
     if value is None:
         return None
     if not issubclass(type(value), str):
-        raise TypeError('"' + name + '" must be a unicode character or None, not ' + _tp_name(value))
+        raise TypeError('"' + name + '" must be a unicode character or None, not ' + _type_fullname(value))
     if str.__len__(value) != 1:  # type: ignore[arg-type]
         raise TypeError('"' + name + '" must be a unicode character or None, not a string of length ' + str(str.__len__(value)))  # type: ignore[arg-type]
     return str.__str__(value)  # type: ignore[arg-type]  # the text itself, whatever a subclass's __str__ says
@@ -113,7 +118,7 @@ def _set_char(name: str, value: object, default: str) -> str:
     if value is _ABSENT:
         return default
     if not issubclass(type(value), str):
-        raise TypeError('"' + name + '" must be a unicode character, not ' + _tp_name(value))
+        raise TypeError('"' + name + '" must be a unicode character, not ' + _type_fullname(value))
     if str.__len__(value) != 1:  # type: ignore[arg-type]
         raise TypeError('"' + name + '" must be a unicode character, not a string of length ' + str(str.__len__(value)))  # type: ignore[arg-type]
     return str.__str__(value)  # type: ignore[arg-type]  # the text itself, whatever a subclass's __str__ says
@@ -123,7 +128,7 @@ def _set_str(name: str, value: object, default: str) -> str:
     if value is _ABSENT:
         return default
     if not issubclass(type(value), str):
-        raise TypeError('"' + name + '" must be a string, not ' + _tp_name(value))
+        raise TypeError('"' + name + '" must be a string, not ' + _type_fullname(value))
     return value  # type: ignore[return-value]
 
 

@@ -1951,6 +1951,9 @@ Ref type_itemsize(Obj self) { return int_from_i64(type_sizes(self_class(self)).s
 Ref type_dictoffset(Obj self) { return int_from_i64(type_offsets(self_class(self)).first); }
 Ref type_weakrefoffset(Obj self) { return int_from_i64(type_offsets(self_class(self)).second); }
 }  // namespace
+Ref int_from_decimal_text(const std::string& t) {   // PyLong_FromString(t, NULL, 10) of a text the caller has matched
+    return int_from_text(t, 10, [] { raise_new("SystemError", "int_from_decimal_text: not a decimal integer"); });
+}
 void drop_instance_dict(Obj self) { with_attribute_storage(self, [](auto* inst) { drop_dict(inst); }); }
 std::uint8_t collection_flags_of(const ClassObject* c) {
     if (!c_type(c)) return c->collection_flags;

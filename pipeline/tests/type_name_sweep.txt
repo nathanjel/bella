@@ -1,0 +1,37 @@
+import csv, decimal, struct, sys, warnings
+
+# %T and %N where a message names a type (pipeline/tests/test_type_names.py): PyType_GetFullyQualifiedName, the qualified
+# name with its module unless that is builtins or __main__, never tp_name. `prog.py count`, then `prog.py N` for row N.
+
+
+class Outer:
+    class X:
+        pass
+
+    class K:
+        pass
+
+
+def attempt(f, *a, **k):
+    try:
+        return f(*a, **k)
+    except BaseException as e:
+        return (type(e).__name__, str(e))
+
+
+ODD = (Outer.X(), decimal.Decimal(1), 1.5)
+ROWS = [
+    lambda: [attempt(csv.reader, [], delimiter=v) for v in ODD],
+    lambda: [attempt(csv.reader, [], quotechar=v) for v in ODD],
+    lambda: [attempt(csv.reader, [], escapechar=v) for v in ODD],
+    lambda: [attempt(csv.reader, [], lineterminator=v) for v in ODD],
+    lambda: [attempt(csv.reader, [], quoting=v) for v in ODD],
+    lambda: [attempt(struct.Struct, v) for v in ODD],
+    lambda: [attempt(warnings.warn, "m", v) for v in ODD],
+    lambda: [attempt(warnings.warn, "m", v) for v in (Outer.K, decimal.Decimal, int)],
+    lambda: [attempt(warnings.warn_explicit, "m", UserWarning, "f", 1, module_globals=v) for v in ODD],
+]
+if sys.argv[1] == "count":
+    print(len(ROWS))
+else:
+    print(ROWS[int(sys.argv[1])]())

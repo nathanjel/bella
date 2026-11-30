@@ -42,6 +42,10 @@ std::unordered_map<ClassObject*, NativeFn>& constructors() {
 
 bool is_attribute_error(const PyError& e) { return isinstance(e.exc.get(), exception_class("AttributeError")); }
 
+Ref object_id(Obj v) {                           // id(v); PyLong_FromVoidPtr's for json's markers
+    return Ref::steal(Obj::small(static_cast<std::int64_t>(v.is_small() ? (static_cast<std::uint64_t>(v.small_value()) << 1) | 1
+                                                                        : reinterpret_cast<std::uintptr_t>(v.object()) >> 1)));
+}
 Ref positional_only(Args a, const char* name, std::size_t lo, std::size_t hi) {
     if (a.nkw != 0) raise_new("TypeError", std::string(name) + "() takes no keyword arguments");
     if (a.npos < lo || a.npos > hi) {
@@ -726,9 +730,7 @@ Ref b_issubclass(Obj, Args a) {
 }
 Ref b_id(Obj, Args a) {
     onearg(a, "id");
-    Obj v = a.pos(0);
-    return Ref::steal(Obj::small(static_cast<std::int64_t>(v.is_small() ? (static_cast<std::uint64_t>(v.small_value()) << 1) | 1
-                                                                        : reinterpret_cast<std::uintptr_t>(v.object()) >> 1)));
+    return object_id(a.pos(0));
 }
 Ref b_globals(Obj, Args a) {                     // globals(): the calling frame's module's namespace
     noargs(a, "globals");                        // METH_NOARGS

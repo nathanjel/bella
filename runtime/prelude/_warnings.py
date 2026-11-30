@@ -27,8 +27,8 @@ try:
     _bella_holds                                 # noqa: B018  # the program holds a module of this name
     _own_data                                    # noqa: B018  # an argument's own data as the exact base object: the runtime's (RL-698)
     _repr_text                                   # noqa: B018  # %R: the characters of an object's repr, an exact str (RL-748's class)
-    _class_name                                  # noqa: B018  # _PyType_Name of a class itself
     _type_fullname                               # noqa: B018  # %T: the fully qualified name of an object's type
+    _class_fullname                              # noqa: B018  # %N: the fully qualified name of a class
 except NameError:
     import operator
     from collections.abc import Callable
@@ -76,11 +76,11 @@ except NameError:
     def _repr_text(value: object) -> str:        # a stand-in for CPython's run of this file
         return str.__str__(repr(value))
 
-    def _class_name(cls: type) -> str:           # a stand-in for CPython's run of this file
-        return cls.__name__
-
     def _type_fullname(value: object) -> str:    # a stand-in for CPython's run of this file
         cls = type(value)
+        return cls.__qualname__ if cls.__module__ in ("builtins", "__main__") else cls.__module__ + "." + cls.__qualname__
+
+    def _class_fullname(cls: type) -> str:       # a stand-in for CPython's run of this file
         return cls.__qualname__ if cls.__module__ in ("builtins", "__main__") else cls.__module__ + "." + cls.__qualname__
 
 import _io
@@ -612,9 +612,9 @@ def _get_category(message: object, category: object) -> object:
     if category is None:
         return UserWarning
     if not issubclass(type(category), type):
-        raise TypeError("category must be a Warning subclass, not '" + _tp_name(category) + "'")
+        raise TypeError("category must be a Warning subclass, not '" + _type_fullname(category) + "'")   # %T
     if not issubclass(category, Warning):
-        raise TypeError("category must be a Warning subclass, not class '" + _class_name(category) + "'")   # tp_name
+        raise TypeError("category must be a Warning subclass, not class '" + _class_fullname(category) + "'")   # %N
     return category
 
 
@@ -676,7 +676,7 @@ def warn_explicit(*args: object, **kwds: object) -> None:
         source = None
     if module_globals is not None:
         if not issubclass(type(module_globals), dict):
-            raise TypeError("module_globals must be a dict or a frozendict, not " + _tp_name(module_globals))
+            raise TypeError("module_globals must be a dict or a frozendict, not " + _type_fullname(module_globals))   # %T
         _bella_refuse("warn_explicit() with module_globals (the module loader's source line, _PyImport_BlessMyLoader)")
     source_line = None
     _acquire_lock()

@@ -1,0 +1,402 @@
+import collections, decimal, json, sys
+import _json
+from json import decoder
+
+# json's walks, row by row (pipeline/tests/test_json_walk.py): the escapes, scanstring, the scanner's walk and the encoder's,
+# with what a program's classes, hooks and mutations can see of them. `prog.py count`, then `prog.py N` for row N.
+
+log = []
+
+
+def shown(e):
+    """an exception as the row prints it: its type, its args, its notes, its context's type (no machine numbers)"""
+    args = e.args if not isinstance(e, RecursionError) else (str(e).split(")")[-1],)
+    ctx = type(e.__context__).__name__ if e.__context__ is not None else None
+    if isinstance(e, json.JSONDecodeError):
+        args = (e.msg, e.pos, e.lineno, e.colno, type(e.doc).__name__)
+    if isinstance(e, StopIteration):
+        args = (e.value,)
+    if isinstance(e, KeyError):                  # json's markers are keyed by id()
+        args = tuple(type(a).__name__ for a in e.args)
+    notes = getattr(e, "__notes__", None)
+    if isinstance(notes, list) and len(notes) > 10:   # one a level of a walk as deep as the stack lets it go
+        notes = ("many", sorted(set(notes)))
+    return (type(e).__name__, args, notes, ctx)
+
+
+def attempt(f, *a, **k):
+    try:
+        return f(*a, **k)
+    except BaseException as e:
+        return shown(e)
+
+
+class Outer:
+    class L(list):
+        pass
+
+    class T(tuple):
+        pass
+
+    class D(dict):
+        pass
+
+    class S(str):
+        pass
+
+    class I(int):
+        def __repr__(self):
+            return "I!"
+
+        def __str__(self):
+            return "I?"
+
+    class F(float):
+        def __repr__(self):
+            return "F!"
+
+
+class Seen(str):
+    """a str whose class answers everything the C must not ask"""
+
+    def __str__(self):
+        log.append("str")
+        return "seen"
+
+    def __repr__(self):
+        log.append("repr")
+        return "Seen!"
+
+    def __len__(self):
+        log.append("len")
+        return 0
+
+    def __iter__(self):
+        log.append("iter")
+        return iter("x")
+
+    def __getitem__(self, i):
+        log.append("getitem")
+        return "x"
+
+    def count(self, *a):
+        log.append("count")
+        return 0
+
+
+class BadRepr(str):
+    def __repr__(self):
+        raise LookupError("repr of the key")
+
+
+class Iterating(list):
+    def __iter__(self):
+        log.append("iter")
+        return iter([7, 8])
+
+    def __len__(self):
+        log.append("len")
+        return 99
+
+
+class NotIterable(list):
+    def __iter__(self):
+        raise TypeError("no")
+
+
+class IterValueError(list):
+    def __iter__(self):
+        raise ValueError("no")
+
+
+class Items(dict):
+    def __init__(self, items, **k):
+        super().__init__(**k)
+        self._items = items
+
+    def items(self):
+        log.append("items")
+        return self._items
+
+
+class Sized(frozendict):
+    def __len__(self):
+        log.append("len")
+        return 0
+
+
+class Dying:
+    def __init__(self, name):
+        self.name = name
+
+    def __del__(self):
+        log.append("del " + self.name)
+
+
+def default_of(o):
+    if isinstance(o, set):
+        return sorted(o)
+    if isinstance(o, complex):
+        return [o.real, {"imag": o.imag}]
+    if isinstance(o, Dying):
+        return [{1j}]
+    raise TypeError("no default for " + type(o).__name__)
+
+
+def every_char(ascii):
+    text = "".join(chr(c) for c in range(0, 0x3100)) + "\U0001f600\U00010000\U0010ffff𐀀\udfff😀"
+    out = json.dumps(text, ensure_ascii=ascii)
+    return [len(out), hash(out) == hash(json.dumps(text, ensure_ascii=ascii)), out[:200], out[-120:], json.loads(out) == text]
+
+
+def markers_seen():
+    seen = []
+    markers = {}
+
+    def default(o):
+        seen.append(sorted(type(v).__name__ for v in markers.values()))
+        return 1
+
+    enc = _json.make_encoder(markers, default, _json.encode_basestring_ascii, None, ":", ",", False, False, True)
+    return enc([{"a": [object()]}], 0), seen, markers
+
+
+def marker_taken():
+    markers = {}
+
+    def default(o):
+        markers.clear()
+        return 1
+
+    enc = _json.make_encoder(markers, default, _json.encode_basestring_ascii, None, ":", ",", False, False, True)
+    return attempt(enc, [object()], 0)
+
+
+def default_grows_list():
+    lst = [1, object(), 3]
+
+    def default(o):
+        lst.append(4)
+        return 2
+
+    return json.dumps(lst, default=default)
+
+
+def default_grows_dict():
+    d = {"a": object(), "b": 2}
+
+    def default(o):
+        d["c"] = 3
+        return 2
+
+    return attempt(json.dumps, d, default=default)
+
+
+def release_order():
+    log.clear()
+    r = attempt(json.dumps, [Dying("outer")], default=default_of)
+    return r, list(log)
+
+
+def notes_bad_repr():
+    return attempt(json.dumps, {BadRepr("k"): {1j}}, default=lambda o: [o] if not isinstance(o, list) else o)
+
+
+def notes_not_a_list():
+    def default(o):
+        e = TypeError("mine")
+        e.__notes__ = 5
+        raise e
+
+    return attempt(json.dumps, [object()], default=default)
+
+
+def custom_encoder(result):
+    enc = _json.make_encoder(None, None, lambda s: result, None, ":", ",", False, False, True)
+    log.clear()
+    return attempt(enc, ["a", {"k": 1}], 0), list(log)
+
+
+def make_encoder_order():
+    class B:
+        def __bool__(self):
+            log.append("bool")
+            return True
+
+    log.clear()
+    return attempt(_json.make_encoder, 5, None, None, None, ":", ",", B(), False, True), list(log)
+
+
+def scan_direct(doc, idx):
+    s = _json.make_scanner(decoder.JSONDecoder())
+    return attempt(s, doc, idx)
+
+
+def memo():
+    a, b = json.loads('[{"key": 1}, {"key": 2}]')
+    return list(a)[0] is list(b)[0]
+
+
+def hooks():
+    out = []
+    out.append(json.loads('{"a": [1, 2.5, NaN, {"b": -0}]}', object_hook=lambda d: ("o", sorted(d.items())),
+                          parse_float=decimal.Decimal, parse_int=lambda s: "int " + s, parse_constant=lambda c: "const " + c))
+    out.append(json.loads('[{"x": 1}, [2]]', object_pairs_hook=lambda p: ("pairs", p), array_hook=lambda a: ("array", a)))
+    out.append(attempt(json.loads, '[1, {"a": Infinity}]', parse_constant=lambda c: 1 / 0))
+    out.append(attempt(json.loads, '{"a": [1, 2]}', object_hook=lambda d: d.missing))
+    return out
+
+
+def subclass_doc():
+    log.clear()
+    r = attempt(json.loads, Seen('{"a": 1,}'))
+    return r, sorted(set(log))
+
+
+def errors():
+    docs = ['', ' ', '[', '[1', '[1,', '[1,]', '{', '{"a"', '{"a":', '{"a":1', '{"a":1,', '{"a":1,}', '{1:2}', '"abc', '"\\x"',
+            '"\\u12"', '"\\u12x4"', '"\\ud800\\u12"', '"\\ud800\\udbff"', '"a\x01"', '[1 2]', '{"a" 1}', 'nul', 'tru', 'fals',
+            'NaN1', '-', '--1', '-a', '1.', '1.e5', '1e', '1e+', '01', '[-]', '"é\\q"', '﻿[]', '[1]x', ' [] ',
+            '{"a":1}{', '"\\ud83d\\ude00"', '"\\uDBFF\\uDFFF"', '"\\ud800\\ud800"', '1' * 5000, '-' + '9' * 4301, '1e999', '-1e999',
+            '123.456e-789', '[' * 50 + ']' * 50, '"\\/\\b\\f\\n\\r\\t"']
+    return [(d[:20], attempt(json.loads, d)) for d in docs]
+
+
+def scanstring_rows():
+    s = _json.scanstring
+    return [attempt(s, '"abc"', 1), attempt(s, 'abc"', 0), attempt(s, '"abc"', 6), attempt(s, '"abc"', -1),
+            attempt(s, 'a\x01b"', 0, False), attempt(s, 'a\x01b"', 0, True), attempt(s, Seen('ab"'), 0),
+            attempt(s, '\\u00e9\\ud83d\\ude00x"', 0), attempt(s, '\\ud83d"', 0), attempt(s, 'é"', 0), attempt(s, b'a"', 0),
+            attempt(s, 'a"', 2**70), attempt(s, 'a"', 0, Dying("strict")), attempt(s, Outer.S('x\\n"'), 0)]
+
+
+def escape_rows():
+    out = []
+    for f in (_json.encode_basestring, _json.encode_basestring_ascii):
+        for v in ("", "a", '"\\/', "\x00\x1f\x7f\x80\xff", "Ā￿", "\U0001f600", "\ud800", Seen("seen"), Outer.S("é\n")):
+            log.clear()
+            out.append((f(v), list(log)))
+        out.append(attempt(f, 1))
+        out.append(attempt(f, b"x"))
+    return out
+
+
+def deep(n, kind):
+    v = []
+    for _ in range(n):
+        v = [v] if kind == "list" else {"k": v}
+    text = json.dumps(v)
+    return len(text), json.loads(text) == v
+
+
+def circular():
+    a = []
+    a.append(a)
+    d = {}
+    d["self"] = [d]
+    return [attempt(json.dumps, a), attempt(json.dumps, d), attempt(json.dumps, [[a]])]
+
+
+def keys():
+    out = []
+    for k in ("s", 1, -2**70, 1.5, -0.0, True, False, None, Outer.I(5), Outer.F(2.5), Outer.S("sub")):
+        out.append(json.dumps({k: 1}))
+    out.append(attempt(json.dumps, {(1,): 1}))
+    out.append(json.dumps({(1,): 1, "a": 2}, skipkeys=True))
+    out.append(attempt(json.dumps, {float("nan"): 1}, allow_nan=False))
+    out.append(json.dumps({float("inf"): 1, float("-inf"): 2, float("nan"): 3}))
+    out.append(attempt(json.dumps, {1: 1, "a": 2}, sort_keys=True))
+    out.append(json.dumps({"b": 1, "a": 2, "c": {"z": 1, "y": 2}}, sort_keys=True, indent=1))
+    out.append(json.dumps({BadRepr("k"): 1}, sort_keys=True))
+    return out
+
+
+def values():
+    big = 10 ** 5000
+    return [json.dumps([None, True, False, 0, -1, 2 ** 64, 1.5, -0.0, 1e300, 5e-324, 1e16, 0.1]),
+            json.dumps([Outer.I(5), Outer.F(2.5), Outer.S("s")]), attempt(json.dumps, [float("nan")], allow_nan=False),
+            attempt(json.dumps, [Outer.F("inf")], allow_nan=False), json.dumps([float("nan"), float("-inf")]),
+            attempt(json.dumps, [big]), attempt(json.dumps, {big: 1})]
+
+
+def containers():
+    log.clear()
+    out = [json.dumps(Outer.L([1, [2]])), json.dumps(Outer.T((1, (2,)))), json.dumps(Outer.D(a=1)),
+           json.dumps(collections.OrderedDict([("b", 1), ("a", 2)])), json.dumps(collections.defaultdict(int, a=1)),
+           json.dumps(frozendict(a=1, b=[2])), json.dumps(Iterating([1, 2])), attempt(json.dumps, NotIterable([1])),
+           attempt(json.dumps, IterValueError([1])), json.dumps(Sized(a=1)), json.dumps(Items([("x", 1), ("y", 2)], a=1)),
+           json.dumps(Items((p for p in [("g", 1)]), a=1)), attempt(json.dumps, Items(5, a=1)),
+           attempt(json.dumps, Items([("x", 1, 2)], a=1)), attempt(json.dumps, Items(["xy", "ab"], a=1)),
+           json.dumps(Items(Outer.L([("l", 1)]), a=1)), json.dumps(Items([("z", 1), ("a", 2)], a=1), sort_keys=True),
+           json.dumps({}), json.dumps([]), json.dumps(Items([], a=1)), json.dumps(Outer.D()), json.dumps(()),
+           json.dumps([[], {}, [[]]], indent=2)]
+    return out, list(log)
+
+
+def failures():
+    return [attempt(json.dumps, [object()]), attempt(json.dumps, Outer.L([1, {1j}]), default=default_of),
+            attempt(json.dumps, Outer.D(a=Outer.T((object(),)))), attempt(json.dumps, {"k": [1, Outer.D(z=object())]}),
+            attempt(json.dumps, [1j], default=lambda o: [object()]), attempt(json.dumps, decimal.Decimal(1)),
+            attempt(json.dumps, collections.OrderedDict(a={1})), attempt(json.dumps, [Outer()], default=lambda o: o)]
+
+
+def indents():
+    v = {"a": [1, {"b": [], "c": {}}], "d": "x"}
+    out = [json.dumps(v, indent=i) for i in (0, 1, "", "\t", "--", Outer.S(".."))]
+    out.append(json.dumps(v, indent=2, separators=(Outer.S(","), Outer.S(": "))))
+    out.append(json.dumps(v, separators=(Seen(","), Seen(":"))))
+    enc = _json.make_encoder(None, None, _json.encode_basestring, "  ", ":", ",", False, False, True)
+    out.append(enc(v, 2))
+    out.append(attempt(_json.make_encoder(None, None, _json.encode_basestring, 5, ":", ",", False, False, True), [1, [2]], 1))
+    out.append(attempt(_json.make_encoder(None, None, _json.encode_basestring, 5, ":", ",", False, False, True), [1], 0))
+    return out
+
+
+def recursion():
+    a = []
+    a.append(a)
+    return attempt(json.dumps, a, check_circular=False)
+
+
+ROWS = [
+    lambda: every_char(True),
+    lambda: every_char(False),
+    markers_seen,
+    marker_taken,
+    default_grows_list,
+    default_grows_dict,
+    release_order,
+    notes_bad_repr,
+    notes_not_a_list,
+    lambda: custom_encoder(5),
+    lambda: custom_encoder(Seen("enc")),
+    lambda: custom_encoder("ok"),
+    make_encoder_order,
+    lambda: scan_direct("[1]", 5),
+    lambda: scan_direct("[1]", -1),
+    lambda: scan_direct(5, "x"),
+    lambda: scan_direct(Seen("[1, 2]"), 0),
+    lambda: scan_direct("  1", 0),
+    lambda: scan_direct("-Infinity", 0),
+    lambda: scan_direct("-Infinit", 0),
+    memo,
+    hooks,
+    subclass_doc,
+    errors,
+    scanstring_rows,
+    escape_rows,
+    lambda: deep(3000, "list"),
+    lambda: deep(3000, "dict"),
+    circular,
+    keys,
+    values,
+    containers,
+    failures,
+    indents,
+    recursion,
+]
+
+if sys.argv[1] == "count":
+    print(len(ROWS))
+else:
+    print(ROWS[int(sys.argv[1])]())

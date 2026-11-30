@@ -18,6 +18,7 @@ try:
     _raise_as_is                                 # noqa: B018  # a pending error raised on after the C's work on it, no context taken
     _bella_refuse                                # noqa: B018  # a facility phase 1 lacks, where it would run
     _tp_name                                     # noqa: B018  # Py_TYPE(o)->tp_name
+    _type_fullname                               # noqa: B018  # %T: the fully qualified name of an object's type
     _keyword_suggestion                          # noqa: B018  # _Py_CalculateSuggestions
     _float_pack                                  # noqa: B018  # PyFloat_Pack2/4/8: (x, size, little_endian[, cast]) -> bytes
     _float_unpack                                # noqa: B018  # PyFloat_Unpack2/4/8: (data, little_endian[, cast]) -> float
@@ -36,6 +37,10 @@ except NameError:
 
     def _is_view(value: object) -> bool:         # a stand-in for CPython's run of this file
         return type(value) is memoryview
+
+    def _type_fullname(value: object) -> str:    # a stand-in for CPython's run of this file
+        cls = type(value)
+        return cls.__qualname__ if cls.__module__ in ("builtins", "__main__") else cls.__module__ + "." + cls.__qualname__
 
     def _view_target(value: object) -> tuple[bytearray, int, int] | None:   # a stand-in for CPython's run of this file
         raise ImportError("this file needs the runtime's primitives")
@@ -475,7 +480,7 @@ def _format_text(format: object) -> str:         # set_format: a str, or bytes d
         return str.__str__(format)  # type: ignore[arg-type]  # the text itself, whatever a subclass's __str__ says
     if issubclass(type(format), bytes):
         return bytes.decode(format, "ascii", "surrogateescape")  # type: ignore[arg-type]
-    raise TypeError("Struct() argument 1 must be a str or bytes object, not " + _tp_name(format))
+    raise TypeError("Struct() argument 1 must be a str or bytes object, not " + _type_fullname(format))   # %T
 
 
 _NO_FORMAT: object = object()                    # s_new's "format == NULL"

@@ -699,9 +699,26 @@ means. Order matters: 1 constrains everything after it; 4 is where the next revi
     each call's returned Ref a slot of its own below -O2; a function of 80 statements 20,240 bytes to 320, `json.dumps` 848
     levels to 3,961 on 8 MiB, no run-time cost; design.md "A frame the size of its deepest statement". Left of it: a
     generator's temporaries keep a slot each, and the standard library's units at -O0 share none of the C++ temporaries:
-    measure what -O1 costs their compile before choosing); `_json`'s walk in C++ (66 times CPython's stack a level today; the encoder and the scanner); a thin
-    `invoke` for plain functions (up to 384 bytes a call), measured before it is kept. Not heap frames (a new function
-    model) and not larger reservations (an address-space limit undoes them, Question 69).
+    measure what -O1 costs their compile before choosing); ~~`_json`'s walk in C++~~ (done 2026-11-30:
+    `runtime/src/json.cpp`, the prelude keeping the types; on 8 MiB nested lists 2,064 bytes a level to 96, dicts 3,104 to
+    208, a decoded document 1,695 to 256 (CPython 144, 257, 128); a 320 KB document encoded in 13 ms where it took 445 and
+    decoded in 13.5 where it took 410 (CPython 4.2 and 5.7); five differences of the prelude's put right with it;
+    design.md "json's walks in C++", `test_json_walk.py`); a thin `invoke` for plain functions (up to 384 bytes a call),
+    measured before it is kept. Later, and not now (the author, 2026-11-30): where the annotations make a call certain (a
+    plain function or a method of a class of the program's, its arguments known), the call goes to the C++ function
+    directly, with no `invoke` at all; the thin `invoke` first. Not heap frames (a new function model) and not larger
+    reservations (an address-space limit undoes them, Question 69).
+  * **%T and %N named by tp_name (found 2026-11-30 with json's notes).** CPython's `%T` and `%N` are
+    PyType_GetFullyQualifiedName (`Outer.X`, `decimal.Decimal`); a message the runtime makes with `type_of(v)->name` or a
+    prelude's `_tp_name` names a class statement's class bare. Done for json's notes and the _csv, _struct and _warnings
+    preludes (`test_type_names.py`, `type_name_sweep.txt`). Left, each to be read against its C site (a message the clinic
+    or getargs makes is tp_name, rightly): `abc.cpp` mapping_items (`%T.items() must return an iterable, not %T`),
+    `bytes.cpp` fromhex, `types.cpp` the mro() checks (`%N.mro() returned a non-class ('%T')`, `... unsuitable layout`),
+    type.__new__'s argument 3, `__annotate__() must return a dict`, `ops.cpp` `'%T' object is not a mapping` and the
+    member descriptors' `'%T' object has no attribute`, the templatelib prelude (Interpolation's conversion, Template's
+    arguments), bootstrap_c.py's SimpleNamespace (`expect %N type, but %T() returned '%T' object`), builtins.py's
+    input readline; the search (a CPython message with %T or %N against the runtime's text) found 59 messages, these the
+    ones written otherwise. A row each in `type_name_sweep.txt`.
 
 * **CPython's module locks, with the threads milestone (Question 47: C; D-33).** Not before it: CPython's lock text compiled today
   costs 211 to 394 microseconds a lock cycle against 4 to 8 under CPython, more than tripling a first import (RL-1027). Port `Lib/importlib/_bootstrap.py:52-480`
@@ -853,8 +870,9 @@ author has seen the measurement. In this order:
      under the memoryview below; C-6-27, C-6-28, C-7-100).
   3. ~~*Section 4's compile-time refusals and the eval legs*~~ (RL-1102): done 2026-11-30 (Question 79, B; the eval legs
      `8f58a76`); the five rows section 4 named that run narrowed 2026-11-30 (Question 80, A).
-  4. *The stack's cost items* (Question 70, under Later): ~~frame slots reused by liveness~~ (2026-11-30), `_json`'s walk
-     in C++, a thin `invoke` measured; before 5, since both rewrite what a call keeps on the stack (RL-1098).
+  4. *The stack's cost items* (Question 70, under Later): ~~frame slots reused by liveness~~ (2026-11-30), ~~`_json`'s walk
+     in C++~~ (2026-11-30), a thin `invoke` measured; before 5, since both rewrite what a call keeps on the stack (RL-1098).
+     Then the %T and %N sweep (under Later), a small step.
   5. *A call hands its temporaries over* (Question 30), then *a starred tuple as itself* (Question 29): the call protocol,
      one cross-check for both; Question 38's depth counter was answered without a step (D-17).
   6. *The folding* (Question 37, with RL-972's NaN and RL-973) and *the runtime's own sizes* (Questions 35 and 67).

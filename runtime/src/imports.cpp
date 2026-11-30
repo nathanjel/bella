@@ -1410,7 +1410,8 @@ Ref i_bella_class_set(Obj, Args a) {             // a store into a type's dict a
 }
 void fill_json(Module* m) {
     fill_in_python(m, "_json", "_json", prelude_json::module_body,
-                   {{"_number_index", i_number_index}, {"_tp_name", i_tp_name}, {"_dict_next", i_dict_next}});
+                   {{"_number_index", i_number_index}, {"_tp_name", i_tp_name}, {"_json_escape", i_json_escape},
+                    {"_json_scanstring", i_json_scanstring}, {"_json_scan", i_json_scan}, {"_json_encode", i_json_encode}});
 }
 void fill_binascii(Module* m) {
     fill_in_python(m, "binascii", "binascii", prelude_binascii::module_body,
