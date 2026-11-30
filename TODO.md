@@ -694,9 +694,12 @@ means. Order matters: 1 constrains everything after it; 4 is where the next revi
     `swapcontext`); a C++ exception does not unwind across the switch, so each segment's base catches what reaches it and
     throws it again on the segment below; the stack watch (RL-624) takes each segment's bounds; signals keep the
     alternate stack. D-17 narrows when it lands. Two to three days, a case first (C-8-20's and C-8-21's rows deeper).
-  * **Cost items, now (Question 70: A):** frame slots reused by liveness (a frame the size of its deepest expression, not
-    its length: about 80 bytes a statement today; the lowering's pass, no run-time cost, the order live temporaries die in
-    on unwinding kept); `_json`'s walk in C++ (66 times CPython's stack a level today; the encoder and the scanner); a thin
+  * **Cost items, now (Question 70: A):** ~~frame slots reused by liveness~~ (done 2026-11-30: the emitter's slots,
+    `_temp_slots`, and `--param=min-size-for-stack-sharing=0` for the program's and the prelude's units, GCC having given
+    each call's returned Ref a slot of its own below -O2; a function of 80 statements 20,240 bytes to 320, `json.dumps` 848
+    levels to 3,961 on 8 MiB, no run-time cost; design.md "A frame the size of its deepest statement". Left of it: a
+    generator's temporaries keep a slot each, and the standard library's units at -O0 share none of the C++ temporaries:
+    measure what -O1 costs their compile before choosing); `_json`'s walk in C++ (66 times CPython's stack a level today; the encoder and the scanner); a thin
     `invoke` for plain functions (up to 384 bytes a call), measured before it is kept. Not heap frames (a new function
     model) and not larger reservations (an address-space limit undoes them, Question 69).
 
@@ -850,8 +853,8 @@ author has seen the measurement. In this order:
      under the memoryview below; C-6-27, C-6-28, C-7-100).
   3. ~~*Section 4's compile-time refusals and the eval legs*~~ (RL-1102): done 2026-11-30 (Question 79, B; the eval legs
      `8f58a76`); the five rows section 4 named that run narrowed 2026-11-30 (Question 80, A).
-  4. *The stack's cost items* (Question 70, under Later): frame slots reused by liveness, `_json`'s walk in C++, a thin
-     `invoke` measured; before 5, since both rewrite what a call keeps on the stack (RL-1098).
+  4. *The stack's cost items* (Question 70, under Later): ~~frame slots reused by liveness~~ (2026-11-30), `_json`'s walk
+     in C++, a thin `invoke` measured; before 5, since both rewrite what a call keeps on the stack (RL-1098).
   5. *A call hands its temporaries over* (Question 30), then *a starred tuple as itself* (Question 29): the call protocol,
      one cross-check for both; Question 38's depth counter was answered without a step (D-17).
   6. *The folding* (Question 37, with RL-972's NaN and RL-973) and *the runtime's own sizes* (Questions 35 and 67).

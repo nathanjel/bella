@@ -40,7 +40,7 @@ rt::Ref module_body(rt::Module* m) {
     Obj ns = Obj::of(m->locals != nullptr ? m->locals : m->dict);
     rt::FrameGuard frame(code_module, M);
     BELLA_LOOK();
-    Ref t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12, t13, t14, t15, t16, t17, t18, t20, t21, t22, t23, t24, t25, t26, t27, t28, t29, t30, t31, t32;
+    Ref t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12;
     frame.line = 4;
     t1 = rt::make_function(code_steps_annotate, f_steps_annotate, M, Obj{}, Obj{}, {}, Obj{});
     t2 = rt::make_function(code_steps, f_steps, M, Obj{}, Obj{}, {}, t1.get());
@@ -51,78 +51,78 @@ rt::Ref module_body(rt::Module* m) {
     frame.line = 16;
     rt::store_name(ns, S_arg, Ref::share(Obj::small(0)));
     frame.line = 17;
-    t3 = rt::load_name(ns, M, S_range);
-    t4 = rt::invoke(t3.get(), {Obj::small(1), Obj::small(300)});
-    t3 = Ref{};
-    t5 = rt::iter(t4.get());
-    t4 = Ref{};
+    t1 = rt::load_name(ns, M, S_range);
+    t2 = rt::invoke(t1.get(), {Obj::small(1), Obj::small(300)});
+    t1 = Ref{};
+    t3 = rt::iter(t2.get());
+    t2 = Ref{};
     for (;; BELLA_LOOK()) {
         frame.line = 17;
-        t6 = rt::for_next(t5.get());
-        if (rt::is_end(t6)) {
-            t5 = Ref{};
+        t4 = rt::for_next(t3.get());
+        if (rt::is_end(t4)) {
+            t3 = Ref{};
             break;
         } else {
-            rt::store_name(ns, S_start, std::move(t6));
+            rt::store_name(ns, S_start, std::move(t4));
             frame.line = 18;
-            t7 = rt::load_name(ns, M, S_steps);
-            t8 = rt::load_name(ns, M, S_start);
-            t9 = rt::invoke(t7.get(), {t8.get()});
-            t8 = Ref{};
-            t7 = Ref{};
-            rt::store_name(ns, S_s, std::move(t9));
+            t4 = rt::load_name(ns, M, S_steps);
+            t5 = rt::load_name(ns, M, S_start);
+            t6 = rt::invoke(t4.get(), {t5.get()});
+            t5 = Ref{};
+            t4 = Ref{};
+            rt::store_name(ns, S_s, std::move(t6));
             frame.line = 19;
-            t10 = rt::load_name(ns, M, S_s);
-            t11 = rt::load_name(ns, M, S_longest);
-            t12 = rt::compare(rt::CmpOp::Gt, t10.get(), t11.get());
-            t11 = Ref{};
-            t10 = Ref{};
-            t13 = rt::truth_ref(t12.get());
-            t12 = Ref{};
-            if (rt::test(t13)) {
+            t4 = rt::load_name(ns, M, S_s);
+            t5 = rt::load_name(ns, M, S_longest);
+            t6 = rt::compare(rt::CmpOp::Gt, t4.get(), t5.get());
+            t5 = Ref{};
+            t4 = Ref{};
+            t7 = rt::truth_ref(t6.get());
+            t6 = Ref{};
+            if (rt::test(t7)) {
                 frame.line = 20;
-                t14 = rt::load_name(ns, M, S_s);
-                rt::store_name(ns, S_longest, std::move(t14));
+                t4 = rt::load_name(ns, M, S_s);
+                rt::store_name(ns, S_longest, std::move(t4));
                 frame.line = 21;
-                t15 = rt::load_name(ns, M, S_start);
-                rt::store_name(ns, S_arg, std::move(t15));
+                t4 = rt::load_name(ns, M, S_start);
+                rt::store_name(ns, S_arg, std::move(t4));
             }
         }
     }
     frame.line = 22;
-    t16 = rt::load_name(ns, M, S_print);
-    t17 = rt::load_name(ns, M, S_arg);
-    t18 = rt::load_name(ns, M, S_longest);
-    t32 = rt::invoke(t16.get(), {K_1, t17.get(), t18.get()});
-    t18 = Ref{};
-    t17 = Ref{};
-    t16 = Ref{};
-    t32 = Ref{};
+    t1 = rt::load_name(ns, M, S_print);
+    t2 = rt::load_name(ns, M, S_arg);
+    t3 = rt::load_name(ns, M, S_longest);
+    t4 = rt::invoke(t1.get(), {K_1, t2.get(), t3.get()});
+    t3 = Ref{};
+    t2 = Ref{};
+    t1 = Ref{};
+    t4 = Ref{};
     frame.line = 23;
-    t20 = rt::load_name(ns, M, S_print);
-    t21 = rt::load_name(ns, M, S_steps);
-    t22 = rt::invoke(t21.get(), {Obj::small(27)});
-    t21 = Ref{};
-    t23 = rt::load_name(ns, M, S_steps);
-    t24 = rt::invoke(t23.get(), {Obj::small(9)});
-    t23 = Ref{};
-    t25 = rt::binary(rt::BinOp::Sub, t22.get(), t24.get());
-    t24 = Ref{};
-    t22 = Ref{};
-    t26 = rt::load_name(ns, M, S_steps);
-    t27 = rt::invoke(t26.get(), {Obj::small(97)});
-    t26 = Ref{};
-    t28 = rt::load_name(ns, M, S_steps);
-    t29 = rt::invoke(t28.get(), {Obj::small(871)});
-    t28 = Ref{};
-    t30 = rt::binary(rt::BinOp::Add, t27.get(), t29.get());
-    t29 = Ref{};
-    t27 = Ref{};
-    t31 = rt::invoke(t20.get(), {K_2, t25.get(), t30.get()});
-    t30 = Ref{};
-    t25 = Ref{};
-    t20 = Ref{};
-    t31 = Ref{};
+    t1 = rt::load_name(ns, M, S_print);
+    t2 = rt::load_name(ns, M, S_steps);
+    t3 = rt::invoke(t2.get(), {Obj::small(27)});
+    t2 = Ref{};
+    t4 = rt::load_name(ns, M, S_steps);
+    t5 = rt::invoke(t4.get(), {Obj::small(9)});
+    t4 = Ref{};
+    t6 = rt::binary(rt::BinOp::Sub, t3.get(), t5.get());
+    t5 = Ref{};
+    t3 = Ref{};
+    t7 = rt::load_name(ns, M, S_steps);
+    t8 = rt::invoke(t7.get(), {Obj::small(97)});
+    t7 = Ref{};
+    t9 = rt::load_name(ns, M, S_steps);
+    t10 = rt::invoke(t9.get(), {Obj::small(871)});
+    t9 = Ref{};
+    t11 = rt::binary(rt::BinOp::Add, t8.get(), t10.get());
+    t10 = Ref{};
+    t8 = Ref{};
+    t12 = rt::invoke(t1.get(), {K_2, t6.get(), t11.get()});
+    t11 = Ref{};
+    t6 = Ref{};
+    t1 = Ref{};
+    t12 = Ref{};
     return rt::none_ref();
 }
 
@@ -135,7 +135,7 @@ static Ref f_steps_annotate(rt::PyFunction* fn, rt::Args args) {
     rt::FrameGuard frame(code_steps_annotate, M, _format0, _ann1);
     rt::StackValues stack_values(_ann1, _format0);
     BELLA_LOOK();
-    Ref t1, t2, t3, t4, t5, t6, t7, t8, t9, t10;
+    Ref t1, t2, t3;
     frame.line = 4;
     t1 = rt::load_fast(_format0, "_format0");
     t2 = rt::compare(rt::CmpOp::Gt, t1.get(), Obj::small(2));
@@ -143,23 +143,23 @@ static Ref f_steps_annotate(rt::PyFunction* fn, rt::Args args) {
     t3 = rt::truth_ref(t2.get());
     t2 = Ref{};
     if (rt::test(t3)) {
-        t4 = rt::builtin("NotImplementedError");
-        rt::raise_type(t4.get(), Obj{}, false);
+        t1 = rt::builtin("NotImplementedError");
+        rt::raise_type(t1.get(), Obj{}, false);
     }
-    t5 = rt::build_map({}, {});
-    _ann1 = std::move(t5);
-    t6 = rt::load_global(M, S_int);
-    t7 = rt::load_fast(_ann1, "_ann1");
-    rt::setitem(t7.get(), K_3, t6.get());
-    t7 = Ref{};
-    t6 = Ref{};
-    t8 = rt::load_global(M, S_int);
-    t9 = rt::load_fast(_ann1, "_ann1");
-    rt::setitem(t9.get(), K_4, t8.get());
-    t9 = Ref{};
-    t8 = Ref{};
-    t10 = rt::load_fast(_ann1, "_ann1");
-    return std::move(t10);
+    t1 = rt::build_map({}, {});
+    _ann1 = std::move(t1);
+    t1 = rt::load_global(M, S_int);
+    t2 = rt::load_fast(_ann1, "_ann1");
+    rt::setitem(t2.get(), K_3, t1.get());
+    t2 = Ref{};
+    t1 = Ref{};
+    t1 = rt::load_global(M, S_int);
+    t2 = rt::load_fast(_ann1, "_ann1");
+    rt::setitem(t2.get(), K_4, t1.get());
+    t2 = Ref{};
+    t1 = Ref{};
+    t1 = rt::load_fast(_ann1, "_ann1");
+    return std::move(t1);
 }
 
 // function steps  (collatz.py:4)
@@ -170,7 +170,7 @@ static Ref f_steps(rt::PyFunction* fn, rt::Args args) {
     rt::bind(fn, args, {&n});
     rt::FrameGuard frame(code_steps, M, n, count);
     BELLA_LOOK();
-    Ref t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12, t13, t14, t15;
+    Ref t1, t2, t3, t4;
     frame.line = 5;
     count = Ref::share(Obj::small(0));
     frame.line = 6;
@@ -183,40 +183,40 @@ static Ref f_steps(rt::PyFunction* fn, rt::Args args) {
         t2 = Ref{};
         if (rt::test(t3)) {
             frame.line = 7;
-            t4 = rt::load_fast(n, "n");
-            t5 = rt::binary(rt::BinOp::Mod, t4.get(), Obj::small(2));
-            t4 = Ref{};
-            t6 = rt::compare(rt::CmpOp::Eq, t5.get(), Obj::small(0));
-            t5 = Ref{};
-            t7 = rt::truth_ref(t6.get());
-            t6 = Ref{};
-            if (rt::test(t7)) {
+            t1 = rt::load_fast(n, "n");
+            t2 = rt::binary(rt::BinOp::Mod, t1.get(), Obj::small(2));
+            t1 = Ref{};
+            t3 = rt::compare(rt::CmpOp::Eq, t2.get(), Obj::small(0));
+            t2 = Ref{};
+            t4 = rt::truth_ref(t3.get());
+            t3 = Ref{};
+            if (rt::test(t4)) {
                 frame.line = 8;
-                t8 = rt::load_fast(n, "n");
-                t9 = rt::inplace(rt::BinOp::FloorDiv, t8.get(), Obj::small(2));
-                t8 = Ref{};
-                n = std::move(t9);
+                t1 = rt::load_fast(n, "n");
+                t2 = rt::inplace(rt::BinOp::FloorDiv, t1.get(), Obj::small(2));
+                t1 = Ref{};
+                n = std::move(t2);
             } else {
                 frame.line = 10;
-                t10 = rt::load_fast(n, "n");
-                t11 = rt::binary(rt::BinOp::Mul, Obj::small(3), t10.get());
-                t10 = Ref{};
-                t12 = rt::binary(rt::BinOp::Add, t11.get(), Obj::small(1));
-                t11 = Ref{};
-                n = std::move(t12);
+                t1 = rt::load_fast(n, "n");
+                t2 = rt::binary(rt::BinOp::Mul, Obj::small(3), t1.get());
+                t1 = Ref{};
+                t3 = rt::binary(rt::BinOp::Add, t2.get(), Obj::small(1));
+                t2 = Ref{};
+                n = std::move(t3);
             }
             frame.line = 11;
-            t13 = rt::load_fast(count, "count");
-            t14 = rt::inplace(rt::BinOp::Add, t13.get(), Obj::small(1));
-            t13 = Ref{};
-            count = std::move(t14);
+            t1 = rt::load_fast(count, "count");
+            t2 = rt::inplace(rt::BinOp::Add, t1.get(), Obj::small(1));
+            t1 = Ref{};
+            count = std::move(t2);
         } else {
             break;
         }
     }
     frame.line = 12;
-    t15 = rt::load_fast(count, "count");
-    return std::move(t15);
+    t1 = rt::load_fast(count, "count");
+    return std::move(t1);
 }
 
 }  // namespace bella::m_main

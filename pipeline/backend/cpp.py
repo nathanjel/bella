@@ -40,6 +40,7 @@ from pathlib import Path
 
 from pipeline.l1.grammar import Unsupported
 from pipeline.l2 import grammar as G
+from pipeline.l2 import wf as _wf2
 from pipeline.l2.resolve import moved_on_use
 
 # The last three are macros in a unit. BELLA_LEAN is the command line's, and only a lean build's units have it
@@ -171,6 +172,8 @@ class Emitter:
         self.nested: dict[int, bool] = {}           # CO_NESTED: an enclosing code is a function's (a generic's parameter scope too)
         self.by_code: dict[int, _Function] = {}
         self.used: set[str] = set()
+        self.live_at: dict[int, dict[int, frozenset[int]]] = {}   # what is live where each temporary is assigned (emit)
+        self.tnames: dict[int, int] = {}            # the function's temporaries' slots (_temp_slots)
 
     # ---- names and constants --------------------------------------------------------------
 
@@ -235,11 +238,15 @@ class Emitter:
             self.const_init.append(f"    {name} = {init};")
         return self.consts[key]
 
+    def tn(self, n: int) -> str:
+        """A temporary's C++ variable: its slot's (_temp_slots), or its own number in a generator."""
+        return f"t{self.tnames.get(n, n)}"
+
     def atom(self, a: G.Atom | None) -> str:
         if a is None:
             return "Obj{}"
         if isinstance(a, G.Temp):
-            return f"t{a.n}.get()"
+            return f"{self.tn(a.n)}.get()"
         return self.const(a.value)
 
     # ---- code objects --------------------------------------------------------------------------
@@ -257,6 +264,9 @@ class Emitter:
 
     def emit(self) -> str:
         self.collect(self.module.code)
+        walk = _LiveAtDefs()
+        walk.code(self.module.code)
+        self.live_at = {} if walk.errors else walk.at  # a code wf2 refuses keeps a slot per temporary
         bodies = [self.function(fn) for fn in self.functions]
         out = [f"// {self.filename}, compiled by Bella (L2 -> C++26). Generated: do not edit.",
                '#include "bella/runtime.hpp"', "", f"namespace {self.namespace} {{",
@@ -364,6 +374,7 @@ class Emitter:
         self.brokes = 0                          # the flags of a break that looks: their own numbers, the others keep theirs
         self.exception_copy = 0                  # inside a finally block's copy for the exception (exception_copy_of)
         self.flat = False
+        self.tnames = {} if c.kind == "generator" else _temp_slots(c, self.live_at.get(id(c), {}))
         # PEP 709: an inlined comprehension runs in its enclosing frame, so its lines are that frame's (a warning's stacklevel, a
         # traceback through the enclosing call); its own record is not on the frame chain (review G15 #2)
         self.inlined = bool(dict(c.meta).get("inlined", False)) and not (self.prelude or self.unseen)
@@ -553,7 +564,7 @@ class Emitter:
         pc = self.new_pc()
         self.add(indent, f"rt::gen_delegate_to(gen1, {self.atom(value)});")
         if isinstance(value, G.Temp):            # GET_YIELD_FROM_ITER consumes it: the iterator is what the frame holds
-            self.add(indent, f"t{value.n} = Ref{{}};")
+            self.add(indent, f"{self.tn(value.n)} = Ref{{}};")
         self.add(indent, f"gen1->pc = {pc}; gen1->line = frame.line;")
         self.add(indent, f"case {pc}:;")
         self.add(indent, "{")
@@ -671,8 +682,8 @@ class Emitter:
             self.slot(f"t{n}")
         self.block(h.match, indent + 1)
         if h.type is not None:
-            self.add(indent + 1, f"if (rt::exception_matches({exc}.get(), t{h.type.n}.get())) {{")
-            self.add(indent + 2, f"t{h.type.n} = Ref{{}};")
+            self.add(indent + 1, f"if (rt::exception_matches({exc}.get(), {self.tn(h.type.n)}.get())) {{")
+            self.add(indent + 2, f"{self.tn(h.type.n)} = Ref{{}};")
         else:
             self.add(indent + 1, "if (true) {")
         if h.name is not None:
@@ -706,7 +717,7 @@ class Emitter:
             self.add(indent + 2, "}")
         self.add(indent + 1, "} else {")
         if h.type is not None:
-            self.add(indent + 2, f"t{h.type.n} = Ref{{}};")
+            self.add(indent + 2, f"{self.tn(h.type.n)} = Ref{{}};")
         self.flat_chain(handlers, i + 1, row, indent + 2)
         self.add(indent + 1, "}")
         self.add(indent, "}")
@@ -730,7 +741,7 @@ class Emitter:
             for n in temps:
                 self.slot(f"t{n}")
         elif temps:
-            self.add(indent, "Ref " + ", ".join(f"t{n}" for n in temps) + ";")
+            self.add(indent, "Ref " + ", ".join(f"t{s}" for s in sorted({self.tnames.get(n, n) for n in temps})) + ";")
         self.block(body, indent)
 
     def exception_copy_of(self, body: tuple[G.Stmt, ...], indent: int) -> None:
@@ -752,19 +763,19 @@ class Emitter:
             case G.Line(n):
                 self.add(indent, f"frame.line = {n};" + (" rt::detail::enclosing_line(frame, frame.line);" if self.inlined else ""))
             case G.Let(t, G.Yield(value)) if self.flat:
-                self.yield_(value, f"t{t.n} = std::move(gen1->sent);", indent)
+                self.yield_(value, f"{self.tn(t.n)} = std::move(gen1->sent);", indent)
             case G.Do(G.Yield(value)) if self.flat:
                 self.yield_(value, "gen1->sent = Ref{};", indent)
             case G.Let(t, G.YieldFrom(value)) if self.flat:
-                self.yield_from(value, f"t{t.n} = std::move(gen1->sent);", indent)
+                self.yield_from(value, f"{self.tn(t.n)} = std::move(gen1->sent);", indent)
             case G.Do(G.YieldFrom(value)) if self.flat:
                 self.yield_from(value, "gen1->sent = Ref{};", indent)
             case G.Let(t, op):
-                self.add(indent, f"t{t.n} = {self.op(op)};")
+                self.add(indent, f"{self.tn(t.n)} = {self.op(op)};")
             case G.Do(op):
                 self.add(indent, f"{self.op(op)};")
             case G.Release(t):
-                self.add(indent, f"t{t.n} = Ref{{}};")
+                self.add(indent, f"{self.tn(t.n)} = Ref{{}};")
             case G.Store(ref, value):
                 self.add(indent, self.store(ref, self.take(value)))
             case G.Delete(ref):
@@ -775,19 +786,19 @@ class Emitter:
                 arr = self.aux("u")
                 self.add(indent, f"{{ Ref {arr}[{len(targets)}]; rt::unpack({self.atom(value)}, {arr}, {star});")
                 if isinstance(value, G.Temp):
-                    self.add(indent + 1, f"t{value.n} = Ref{{}};")
+                    self.add(indent + 1, f"{self.tn(value.n)} = Ref{{}};")
                 for i, t in enumerate(targets):
-                    self.add(indent + 1, f"t{t.n} = std::move({arr}[{i}]);")
+                    self.add(indent + 1, f"{self.tn(t.n)} = std::move({arr}[{i}]);")
                 self.add(indent, "}")
             case G.If(test, body, orelse):
-                self.add(indent, f"if (rt::test(t{test.n})) {{")
+                self.add(indent, f"if (rt::test({self.tn(test.n)})) {{")
                 self.block(body, indent + 1)
                 if orelse:
                     self.add(indent, "} else {")
                     self.block(orelse, indent + 1)
                 self.add(indent, "}")
             case G.IfEnd(t, body, orelse):
-                self.add(indent, f"if (rt::is_end(t{t.n})) {{")
+                self.add(indent, f"if (rt::is_end({self.tn(t.n)})) {{")
                 self.block(body, indent + 1)
                 if orelse:
                     self.add(indent, "} else {")
@@ -842,7 +853,7 @@ class Emitter:
                     for ex in reversed(self.exits):
                         if ex.kind == "loop":
                             for h in ex.holds:
-                                self.add(indent, f"t{h.n} = Ref{{}};")
+                                self.add(indent, f"{self.tn(h.n)} = Ref{{}};")
                         else:
                             self.cleanup_inline(ex, indent)
                     if self.flat:
@@ -876,11 +887,11 @@ class Emitter:
             # a loop
             if kind == _RETURN:
                 for h in ex.holds:
-                    self.add(indent, f"t{h.n} = Ref{{}};")
+                    self.add(indent, f"{self.tn(h.n)} = Ref{{}};")
                 continue
             if kind in (_BREAK, _LOOKBREAK, _ENDLOOP):
                 for h in ex.holds:
-                    self.add(indent, f"t{h.n} = Ref{{}};")
+                    self.add(indent, f"{self.tn(h.n)} = Ref{{}};")
             if kind == _ENDLOOP and ex.ended:
                 self.add(indent, f"{ex.ended} = true;")
             if kind == _LOOKBREAK:
@@ -989,8 +1000,8 @@ class Emitter:
         self.region(h.match, indent + 1) if h.match else None
         matched = self.aux("h")
         if h.type is not None:
-            self.add(indent + 1, f"bool {matched} = rt::exception_matches({exc}.exc.get(), t{h.type.n}.get());")
-            self.add(indent + 1, f"t{h.type.n} = Ref{{}};")
+            self.add(indent + 1, f"bool {matched} = rt::exception_matches({exc}.exc.get(), {self.tn(h.type.n)}.get());")
+            self.add(indent + 1, f"{self.tn(h.type.n)} = Ref{{}};")
         else:
             self.add(indent + 1, f"bool {matched} = true;")
         self.add(indent + 1, f"if ({matched}) {{")
@@ -1032,7 +1043,7 @@ class Emitter:
     def take(self, a: G.Atom) -> str:
         """A consumed operand as a Ref: a temporary moved, a constant shared."""
         if isinstance(a, G.Temp):
-            return f"std::move(t{a.n})"
+            return f"std::move({self.tn(a.n)})"
         return f"Ref::share({self.const(a.value)})"
 
     def load(self, r: G.NameRef) -> str:
@@ -1266,6 +1277,84 @@ def _assigned(body: tuple[G.Stmt, ...]) -> set[int]:
         if isinstance(s, (G.If, G.IfEnd, G.Loop)):
             out |= _assigned(s.body) | _assigned(s.orelse)
     return out
+
+
+class _LiveAtDefs(_wf2._Checker):
+    """wf2's walk with its lifetimes, keeping what is live where each temporary is assigned: per code object, the
+    temporaries live just before the assignment (an operation's operands among them, which it releases after). A
+    temporary may be assigned in more than one place (a conditional expression's value, in each branch): what is live at
+    any of them."""
+
+    def __init__(self) -> None:
+        super().__init__(lifetimes=True)
+        self.at: dict[int, dict[int, frozenset[int]]] = {}
+
+    def define(self, code: G.Code, live: set[int], t: G.Temp) -> None:
+        seen = self.at.setdefault(id(code), {})
+        seen[t.n] = seen.get(t.n, frozenset()) | live
+        super().define(code, live, t)
+
+
+class _NoReuse(Exception):
+    """The live sets do not order a region's temporaries (wf2 would have refused the code): each keeps a slot of its own."""
+
+
+def _temp_slots(code: G.Code, live_at: dict[int, frozenset[int]]) -> dict[int, int]:
+    """Each temporary's slot, the number its C++ variable is named by (Question 70's cost item: a frame the size of its deepest
+    expression, not of its length). A region (`_assigned`: a function's body, a try body, a handler's match and body, an
+    `else` block, a `finally` block) declares its slots at its start, so unwinding destroys the later declared first; a
+    temporary takes the slot after the highest one live where it is assigned, so that the temporaries live together are
+    declared in the order they were made, and unwinding still lets go of the newest first. A slot is taken again only
+    once whatever had it was released or consumed, which empties its Ref. A region inside another numbers its slots after
+    those of the regions around it, so no name is hidden; regions side by side share their numbers, as the C++ compiler
+    shares their storage."""
+    slots: dict[int, int] = {}
+
+    def region(body: tuple[G.Stmt, ...], base: int) -> int:
+        own = _assigned(body)
+        before: dict[int, frozenset[int]] = {}
+        for t in own:
+            seen = live_at.get(t)
+            if seen is None:                     # not walked: no ordering known
+                raise _NoReuse
+            before[t] = seen & own
+        # each after every temporary live where it is assigned (the lowest number first among those ready); a temporary
+        # assigned in two branches may come after one made later than its number says
+        local: dict[int, int] = {}
+        waiting = set(own)
+        while waiting:
+            ready = [t for t in waiting if before[t] <= local.keys()]
+            if not ready:                        # a cycle: wf2 would have refused it
+                raise _NoReuse
+            t = min(ready)
+            local[t] = 1 + max((local[p] for p in before[t]), default=0)
+            waiting.discard(t)
+        count = max(local.values(), default=0)
+        slots.update((t, base + s) for t, s in local.items())
+        for s in _tries(body):
+            inner = base + count
+            for part in (s.body, s.orelse, s.finalbody):
+                region(part, inner)
+            for h in s.handlers:                 # a handler's body, and the next handler, are inside its match's block
+                inner += region(h.match, inner)
+                region(h.body, inner)
+        return count
+
+    try:
+        region(code.body, 0)
+    except _NoReuse:
+        return {}
+    return slots
+
+
+def _tries(body: tuple[G.Stmt, ...]) -> Iterator[G.Try]:
+    """The try statements of a region, those in its ifs and loops included (`_assigned`'s walk)."""
+    for s in body:
+        if isinstance(s, G.Try):
+            yield s
+        elif isinstance(s, (G.If, G.IfEnd, G.Loop)):
+            yield from _tries(s.body)
+            yield from _tries(s.orelse)
 
 
 def _synthetic_stored(body: tuple[G.Stmt, ...], hidden: frozenset[str]) -> set[str]:

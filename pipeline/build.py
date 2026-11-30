@@ -155,8 +155,14 @@ VENDORED_FLAGS = ["-O2", "-w", *FP_FLAGS]          # the vendored C, with its ow
 # -fno-tree-pta: GCC 16's -O1 is super-linear on a long function full of temporaries with destructors.
 # A 3143-line module body took over 25 minutes and 24 MB; without the analysis, 15 seconds and 1.2 MB,
 # with no measurable cost at run time (fib and an object, dict and exception workload, within noise).
-PROGRAM_FLAGS = ["-O1", "-w", "-fno-tree-pta", *FP_FLAGS]
-PRELUDE_FLAGS = ["-O1", "-g", "-fno-tree-pta", *FP_FLAGS]     # the prelude's units are lowered Python, the program's kind of code: -O2 takes GCC 16
+# --param=min-size-for-stack-sharing=0: below -O2 GCC gives each object of a function's outermost scope smaller than the
+# parameter (32 bytes) a stack slot of its own for the whole function, the result of every call a Ref (8 bytes) among them,
+# so a frame grew about 170 bytes a statement; at 0 they share slots as at -O2, and a frame is the size of its deepest
+# statement (Question 70's cost item; with the emitter's slots, _temp_slots, a function of 80 statements went from 20,240
+# bytes to 320). Stack layout only: no instruction changes what it computes.
+STACK_SHARING = ["--param=min-size-for-stack-sharing=0"]
+PROGRAM_FLAGS = ["-O1", "-w", "-fno-tree-pta", *STACK_SHARING, *FP_FLAGS]
+PRELUDE_FLAGS = ["-O1", "-g", "-fno-tree-pta", *STACK_SHARING, *FP_FLAGS]     # the prelude's units are lowered Python, the program's kind of code: -O2 takes GCC 16
 #                                                               nine minutes on _io.py's unit alone, -O1 under a minute
 LIBRARY_FLAGS = ["-O0", "-w", *FP_FLAGS]      # the standard library's units: a fifth of the compile time; speed is not a goal yet
 # A build's fidelity. The whole difference is this define, and only build() gives it: to the units compiled from Python
