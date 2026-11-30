@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import shutil
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
@@ -81,6 +82,46 @@ def test_what_it_cannot_give_stops_by_name() -> None:
         assert (got.returncode, got.stdout) == (70, "start\n") and why in got.stderr, (why, got)
 
 
+OWN_TEXTS = """
+def make(names):
+    namespace = {}
+    exec("def init(self, " + ", ".join(names) + "):\\n" + "".join(f"    self.{n} = {n}\\n" for n in names), namespace)
+    return namespace["init"]
+class Point:
+    pass
+Point.__init__ = make(("x", "y"))
+doubled = eval("[n * 2 for n in range(3)]")
+exec("total = 1 + 2", globals())
+code = compile("x + y", "<made>", "eval")
+point = Point(1, 2)
+print(point.x, point.y, doubled, globals()["total"], eval(code, {"x": 3, "y": 4}), code.co_filename)
+"""
+
+
+def test_a_programs_own_texts_on_the_eval_legs() -> None:
+    """eval1 and eval2 under `--modules program` (the corpora's runs) take a program's own staged texts from the dry run the
+    build makes, at the program's first exec, eval or compile (RL-1102's eval legs; C-8-24 is the case, which the legs fail
+    for a function's code object, as C-3-46): what a module body hands them runs, and a text only the run makes (the main
+    block's) stops by name, as the compiled program's does."""
+    root = Path(__file__).resolve().parents[2]
+    later = 'if __name__ == "__main__":\n    print(eval("40 + 2"))\n'
+    with tempfile.TemporaryDirectory() as tmp:
+        prog = Path(tmp, "prog.py")
+        prog.write_text(OWN_TEXTS, encoding="utf-8")
+        want = subprocess.run([sys.executable, str(prog)], capture_output=True, text=True, check=False, cwd=tmp)
+        assert want.returncode == 0 and want.stdout, want
+        for leg in ("l1", "l2"):
+            prog.write_text(OWN_TEXTS, encoding="utf-8")
+            got = subprocess.run([sys.executable, str(root / "pipeline" / leg / "run.py"), str(prog)], capture_output=True, text=True,
+                                 check=False, cwd=tmp, stdin=subprocess.DEVNULL)
+            assert (got.returncode, got.stdout) == (0, want.stdout), (leg, got)
+            prog.write_text(OWN_TEXTS + later, encoding="utf-8")
+            got = subprocess.run([sys.executable, str(root / "pipeline" / leg / "run.py"), str(prog)], capture_output=True, text=True,
+                                 check=False, cwd=tmp, stdin=subprocess.DEVNULL)
+            assert (got.returncode, got.stdout) == (70, want.stdout) and "did not stage" in got.stderr, (leg, got)
+
+
 if __name__ == "__main__":
     test_the_code_a_staged_compile_returns()
     test_what_it_cannot_give_stops_by_name()
+    test_a_programs_own_texts_on_the_eval_legs()

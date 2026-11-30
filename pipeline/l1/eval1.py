@@ -477,6 +477,8 @@ class Interpreter:
         # name a staged text's site (module:qualname)
         self.frames: list[tuple[Scope, str]] = []
         self.staged: Any = None          # pipeline.l1.staged.Staged, when the program has artefacts
+        self.stage: Any = None           # what makes it at the first staged call, where the run has none at its start
+                                         # (run.py's `--modules program`: the program's own dry run)
         self.future: dict[int, frozenset[str]] = {}    # id(module scope's dict) -> its __future__ features
 
     # ---- entry ---------------------------------------------------------------------------
@@ -1178,6 +1180,8 @@ class Interpreter:
         """exec, eval and compile of a staged text (pipeline/l1/staged.py)."""
         args, kwargs = self.arguments(e, fn, scope)
         site = self.site()
+        if self.staged is None and self.stage is not None:
+            self.staged = self.stage()
         if self.staged is None:
             raise L.Refused(f"{fn.__name__}() of source text is excluded (E-01) (line {e.line})")
         if fn is builtins.compile:

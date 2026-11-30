@@ -860,6 +860,8 @@ class Interpreter:
         self.audit = audit
         self.prelude: dict[str, Any] | None = None
         self.staged: Any = None          # pipeline.l1.staged.Staged, when the program has artefacts
+        self.stage: Any = None           # what makes it at the first staged call, where the run has none at its start
+                                         # (run.py's `--modules program`: the program's own dry run)
         self.future: dict[int, frozenset[str]] = {}    # id(a module's globals) -> its __future__ features
         self.l2: dict[int, tuple[Any, G.Module]] = {}  # id(L1 module) -> (it, its L2), lowered once
         self.compiled: dict[tuple[int, tuple[tuple[str, str], ...]], tuple[G.Module, _Compiled]] = {}
@@ -933,6 +935,8 @@ class Interpreter:
                     frame_locals: Any, hidden: frozenset[str]) -> Any:
         """exec, eval and compile of a staged text, keyed by the calling code's site."""
         site = f"{frame.f_globals.get('__name__')}:{frame.f_code.co_qualname}"
+        if self.staged is None and self.stage is not None:
+            self.staged = self.stage()
         if self.staged is None:
             raise Refused(f"{fn.__name__}() of source text is excluded (E-01)")
         caller_flags = flags_of(self.future.get(id(frame.f_globals), frozenset()))

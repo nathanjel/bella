@@ -6,7 +6,8 @@ The conformance harness uses it as a runner (``harness.py check --runner "... ru
 The program runs as `__main__` in a module of its own, with sys.argv and sys.path[0] as CPython
 sets them (no script directory under -P). Imported modules come from pipeline/l1/modules.py:
 with `--modules program` (the default) eval1 runs the program's own modules and the standard
-library is the host's; with `--modules closure` eval1 also runs every compiled standard-library
+library is the host's, and the texts the program's own module bodies stage are the build's dry run's, made at the
+program's first exec, eval or compile; with `--modules closure` eval1 also runs every compiled standard-library
 module of the lock and the Python shims, all lowered before the program starts (decision P-1).
 
 A program the frontend cannot lower, or that wf1 rejects (a name bound nowhere is a compile-time
@@ -85,6 +86,24 @@ def main(argv: list[str], level: int = 1, startup: list[str] | None = None) -> i
         interp = Interpreter2()
     system = ModuleSystem(interp, modules, lock)
     blocked: list[str] = []
+    if modules != "closure":
+        # the program's own staged texts (spec section 8: a text its modules' bodies hand to exec, eval or compile), made at its
+        # first such call: the dry run the build makes, in the build's configuration, so the legs run the texts the compiled
+        # program runs (C-8-24), and a program that makes no such call makes no dry run. A dry run the program's body ended
+        # gives no texts (each call stops as not staged, as the compiled program's does); one the tool failed stops the run.
+        # Imported now: the import system is the program's once it starts.
+        from pipeline.l1.staged import Staged
+        from pipeline.staging import run as staging
+
+        def stage_program() -> Any:
+            try:
+                artefact = staging.program_artefact(path, None, staging.phase1_blocked(), bool(sys.flags.safe_path), sys.flags.optimize)
+            except staging.DryRunFailed as exc:
+                if exc.tool:
+                    raise Refused(f"the program's dry run failed: {exc}") from None
+                return Staged([])
+            return Staged([artefact.with_suffix(".bin")])
+        interp.stage = stage_program
     if modules == "closure":
         # the staged texts (docs/staging.md): the dry runs' artefacts for the standard library and
         # for this program, made (or taken from build/staging) as the replay model takes them,
