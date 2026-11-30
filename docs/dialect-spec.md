@@ -68,7 +68,7 @@ The grammar is CPython 3.15's, frozen for phases 0 to 2 (decision 15, revised in
 
 ## 4. Excluded constructs
 
-An excluded construct is a compile-time error with the exclusion's id, reported at the file and line that uses it, where the compiler sees it in the program's text; where only the running program meets it, the program stops there with a message that names it (section 8); `bella-lint` reports the same ids before the compiler runs. Nothing on this list is approximated at runtime. Two rows name a use that is neither refused nor stopped, since it cannot be told from an ordinary write without a cost to every program: a write to a class's own dict (E-05) and a module's `__builtins__` bound or deleted otherwise than by the module's text (E-06). A program that does either is outside the guarantee, and the row says what it then sees (decided 2026-11-27).
+An excluded construct is reported by the build with the exclusion's id, at the file and line that uses it, where the compiler sees it in the program's text, and the program stops with a message that names it where it runs it; where only the running program meets it, the program stops there (section 8). A module's own binding or deletion of its `__builtins__` (E-06) is a compile-time error. `bella-lint` reports the same ids before the compiler runs. Nothing on this list is approximated at runtime. Two rows name a use that is neither refused nor stopped, since it cannot be told from an ordinary write without a cost to every program: a write to a class's own dict (E-05) and a module's `__builtins__` bound or deleted otherwise than by the module's text (E-06). A program that does either is outside the guarantee, and the row says what it then sees (decided 2026-11-27).
 
 | Id | Excluded | Rationale |
 | --- | --- | --- |
@@ -431,3 +431,5 @@ v0.69 (2026-11-29, the author's decision): the names of `sys` the runtime lacked
 v0.70 (2026-11-29, the author's decision): D-34 counts forty functions of the import system whose text is not CPython's: `_find_and_load_unlocked` imports `os` first when a program imports `genericpath` before it, as CPython's start has (Question 77, answered C).
 
 v0.71 (2026-11-30, the author's decision): comparing views of different formats needs `struct` in the program's closed world and stops by name where it is not (Question 78, answered A); the dependency policy can list modules to compile into every program of a project.
+
+v0.72 (2026-11-30, the author's decision): an excluded construct the compiler sees is reported by the build with its id, file and line, and the program stops by name where it runs it; only E-06 stays a compile-time error (Question 79, answered B).

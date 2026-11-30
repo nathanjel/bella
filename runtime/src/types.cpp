@@ -619,7 +619,8 @@ Obj object_init_fn() { return type_lookup(types().object, N("__init__")); }
 [[noreturn]] void refuse_construction(const ClassObject* cls) {
     if (cpython_attribute_kind(cls, "__new__").empty())   // no tp_new of its own on object: Py_TPFLAGS_DISALLOW_INSTANTIATION
         raise_new("TypeError", "cannot create '" + cls->name + "' instances");
-    throw NotImplemented("creating an instance of the built-in type '" + cls->name + "' (CPython has it; the runtime does not yet)");
+    // where an exclusion names the type's construction (a code object, E-02; a function from one, E-07), the stop says which
+    throw NotImplemented("creating an instance of the built-in type '" + cls->name + "' (" + std::string(absent_why(cls->name, "__new__")) + ")");
 }
 
 // solid_base and best_base (Objects/typeobject.c): the layout a class extends is the nearest class

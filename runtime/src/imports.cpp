@@ -436,6 +436,26 @@ void search_changed_path(const Str* name, const Compiled* compiled) {
     if (portion != nullptr && compiled == nullptr) stop_at(portion->what, portion->file);   // the portions are the module
 }
 }  // namespace
+namespace {
+// The modules section 4 of the specification excludes whole, which the build does not compile (manifest.toml's [excluded]):
+// an import of one stops with the exclusion's id, where another module of the standard library the build does not compile
+// is step 3b's. The build says each import of one it sees in the program's text (pipeline/exclusions.py's MODULES, which
+// pipeline/tests/test_exclusion_report.py holds equal to this table). tracemalloc is excluded too (E-03), but the manifest
+// omits it for warnings, so an import of it finds nothing (D-20)
+struct ExcludedModule { std::string_view name, why; };
+constexpr std::string_view EXCLUDED_TRACING = "tracing and profiling hooks: interpreter instrumentation, E-03";
+constexpr std::string_view EXCLUDED_COMPILING = "a module built on compiling source text at run time: a compiled program has no compiler, E-08";
+constexpr ExcludedModule EXCLUDED_MODULES[] = {
+    {"bdb", EXCLUDED_TRACING}, {"cProfile", EXCLUDED_TRACING}, {"code", EXCLUDED_COMPILING}, {"doctest", EXCLUDED_COMPILING},
+    {"pdb", EXCLUDED_TRACING}, {"profile", EXCLUDED_TRACING}, {"profiling", EXCLUDED_TRACING}, {"pydoc", EXCLUDED_COMPILING},
+    {"timeit", EXCLUDED_COMPILING},
+};
+std::string_view excluded_module(std::string_view name) {
+    for (const ExcludedModule& e : EXCLUDED_MODULES)
+        if (e.name == name) return e.why;
+    return {};
+}
+}  // namespace
 Ref i_bella_find(Obj, Args a) {                  // the registry's (origin, is_package, frozen), or None
     positional_only(a, "_bella_find", 1, 1);
     const Str* name = name_arg(a.pos(0));
@@ -455,6 +475,8 @@ Ref i_bella_find(Obj, Args a) {                  // the registry's (origin, is_p
     if (it == registry().end()) {
         if (is_stdlib_name(a.pos(0))) {
             if (may_be_absent) return none_ref();
+            if (std::string_view why = excluded_module(name->text); !why.empty())
+                throw NotImplemented("importing '" + name->text + "' (" + std::string(why) + ")");
             throw NotImplemented("importing '" + name->text + "' (the standard library: step 3b)");
         }
         return none_ref();

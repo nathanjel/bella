@@ -1179,6 +1179,8 @@ bool dict_equal(Dict* a, Dict* b);                           // dict == dict: ma
 // What CPython keeps as `owner.name` (its kind: "wrapper_descriptor", "method_descriptor", ...),
 // or "" when CPython's type has no such attribute.
 std::string_view cpython_attribute_kind(const ClassObject* owner, std::string_view name);
+// why the runtime leaves out a name of CPython's: the entry or exclusion that names it (call.cpp's ABSENT_BY_ENTRY), else "not yet"
+std::string_view absent_why(std::string_view scope, std::string_view name);
 // A special method's argument count, worded as CPython words it for the receiver's type.
 void dunder_args(Obj self, Args a, const char* name, std::size_t n);
 // The prelude's builtins look like CPython's (docs/emitter.md section 1): an exported function is

@@ -808,14 +808,16 @@ author has seen the measurement. In this order:
   initial bytes and `getvalue` copies three times where CPython copies none, 15 int operations copy an int beyond the
   immediates, a class's `__name__` is a new str at each read. Give the object back as CPython does, a sweep of the class
   first (review/q37/p4, p1 row int, p2 row names).
-* **Section 4's compile-time refusals** (RL-1102, 2026-11-28): what the compiler sees of E-02 to E-04 in the program's
-  own text (`sys.set_lazy_imports(...)`, `sys.meta_path.insert(...)`, `importlib.reload(...)`, `sys._getframe()`) is to
-  be a compile-time error with the id, as section 4 says; today only E-06's text is, and the rest stop at run time
-  (X-4-02 to X-4-04 pass on that). With `bella-lint`, or a check in the front end before it. Beside it, the eval legs:
-  ~~eval1 and eval2 do not run a program's own dry run, so they refuse its staged texts~~ done 2026-11-30: under
-  `--modules program` they make the build's dry run at the program's first exec, eval or compile
-  (`pipeline/tests/test_staged_compile.py`); C-8-24 stays out of their baselines for a function's code object, as
-  C-3-46 does.
+* ~~**Section 4's compile-time refusals**~~ (RL-1102, 2026-11-28): done 2026-11-30 as Question 79 answered it (B, spec v0.72):
+  a build that only builds says each excluded construct it sees in the program's text with its id, file and line, and the
+  program stops by name where it runs one; E-06 alone is refused (pipeline/exclusions.py; test_exclusion_report). The eval
+  legs: done 2026-11-30, under `--modules program` they make the build's dry run at the program's first exec, eval or
+  compile (`pipeline/tests/test_staged_compile.py`); C-8-24 stays out of their baselines for a function's code object, as
+  C-3-46 does. **Open, the author's (Question 80 to ask):** five uses section 4 names run as CPython runs them, so neither stop nor
+  are said: `inspect.getsource`, `threading.settrace` and its three siblings (a hook kept for threads), `dis` but for what
+  reads bytecode, a program's own `codeop` but for its three compiling functions (section 7, manifest.toml and the shim say
+  its import "remains a compile-time error"; it never was), `tracemalloc` (D-20: not installed). Narrow the rows (Q57's
+  rule) or make them stop; codeop's stop names E-08 and ends "(E-01)".
 * **The other defects**, each with a sweep of its class kept as a test (RL-1037, RL-1044, RL-1054, RL-1060, RL-1075, RL-965,
   RL-992, RL-1048, RL-1050, RL-1052, RL-1012, RL-1025, RL-1043, RL-1065 to RL-1068, RL-1094, RL-1058 and RL-1063 done 2026-11-27,
   RL-1013 with RL-1102 part 1 (Question 54, answered A on 2026-11-28: writes to `sys.modules` \[P1\], a second module
@@ -844,7 +846,8 @@ author has seen the measurement. In this order:
   1. ~~*1c's gate*~~ (Question 32; its entry under Gate 0): reached 2026-11-29 (`e77c152`).
   2. ~~*The view of octets*~~ (Questions 40 and 62, \[P1\]: "it needs to be solid early on"): done 2026-11-30 (its entry
      under the memoryview below; C-6-27, C-6-28, C-7-100).
-  3. *Section 4's compile-time refusals and the eval legs* (RL-1102), which section 4 promises.
+  3. ~~*Section 4's compile-time refusals and the eval legs*~~ (RL-1102): done 2026-11-30 (Question 79, B; the eval legs
+     `8f58a76`); the five rows section 4 names that run are Question 80's, to ask.
   4. *The stack's cost items* (Question 70, under Later): frame slots reused by liveness, `_json`'s walk in C++, a thin
      `invoke` measured; before 5, since both rewrite what a call keeps on the stack (RL-1098).
   5. *A call hands its temporaries over* (Question 30), then *a starred tuple as itself* (Question 29): the call protocol,

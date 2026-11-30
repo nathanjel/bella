@@ -2049,6 +2049,8 @@ constexpr std::string_view ASYNC_HOOKS = "the hooks of asynchronous generators a
 // aiter and anext, async iteration's builtins: async is [P2+] (spec section 3's Statements, async row; DECISIONS 2026-11-22),
 // where they said "not yet" (the manifest's sweep, 1c's gate)
 constexpr std::string_view ASYNC_ITERATION = "async iteration: the async milestone, [P2+]";
+// a function made from a code object (types.FunctionType(code, globals), E-07): creating one is refused (refuse_construction)
+constexpr std::string_view FUNCTION_FROM_CODE = "a function made from a code object: running its bytecode needs an interpreter, E-07";
 constexpr AbsentByEntry ABSENT_BY_ENTRY[] = {
     {"_frozen_importlib:_BlockingOnManager", MODULE_LOCKS}, {"_frozen_importlib:_DeadlockError", MODULE_LOCKS},
     {"_frozen_importlib:_DummyModuleLock", MODULE_LOCKS},   {"_frozen_importlib:_ImportLockContext", MODULE_LOCKS},
@@ -2068,6 +2070,7 @@ constexpr AbsentByEntry ABSENT_BY_ENTRY[] = {
     {"frame:f_code", FRAMES},             {"frame:f_generator", FRAMES},       {"frame:f_globals", FRAMES},
     {"frame:f_lasti", FRAMES},            {"frame:f_lineno", FRAMES},          {"frame:f_locals", FRAMES},
     {"frame:f_trace", FRAMES},            {"frame:f_trace_lines", FRAMES},     {"frame:f_trace_opcodes", FRAMES},
+    {"function:__new__", FUNCTION_FROM_CODE},
     {"sys:__interactivehook__", REPL}, {"sys:_baserepl", REPL}, {"sys:_clear_internal_caches", REFCOUNT},
     {"sys:_clear_type_cache", REFCOUNT}, {"sys:_current_frames", FRAMES}, {"sys:_debugmallocstats", REFCOUNT},
     {"sys:_dump_tracelets", REFCOUNT}, {"sys:_is_immortal", REFCOUNT}, {"sys:_is_interned", REFCOUNT},
@@ -2086,10 +2089,7 @@ constexpr AbsentByEntry ABSENT_BY_ENTRY[] = {
 static_assert(std::ranges::is_sorted(ABSENT_BY_ENTRY, {}, &AbsentByEntry::key));
 // the stop for a name of CPython's the runtime lacks: `scope.name (why)`
 std::string absent_name(std::string_view scope, std::string_view name) {
-    std::string key = std::string(scope).append(":").append(name);
-    auto it = std::ranges::lower_bound(ABSENT_BY_ENTRY, std::string_view(key), {}, &AbsentByEntry::key);
-    std::string_view why = it != std::end(ABSENT_BY_ENTRY) && it->key == key ? it->why : "CPython has it; the runtime does not yet";
-    return std::string(scope).append(".").append(name).append(" (").append(why).append(")");
+    return std::string(scope).append(".").append(name).append(" (").append(absent_why(scope, name)).append(")");
 }
 void refuse_in(const std::vector<ClassObject*>& mro, const Str* name) {
     for (const ClassObject* c : mro) {
@@ -2101,6 +2101,11 @@ void refuse_in(const std::vector<ClassObject*>& mro, const Str* name) {
     }
 }
 }  // namespace
+std::string_view absent_why(std::string_view scope, std::string_view name) {
+    std::string key = std::string(scope).append(":").append(name);
+    auto it = std::ranges::lower_bound(ABSENT_BY_ENTRY, std::string_view(key), {}, &AbsentByEntry::key);
+    return it != std::end(ABSENT_BY_ENTRY) && it->key == key ? it->why : "CPython has it; the runtime does not yet";
+}
 bool callable_object(Obj v) { return is_callable(v); }
 std::string& stdlib_dir() {                      // sys._stdlib_dir: where the pin's standard library is, as the build found it
     static std::string dir;

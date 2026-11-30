@@ -35,6 +35,11 @@ program gives the same ones at its start (compiler_warnings; docs/DECISIONS.md, 
 environment's BELLA_SYNTAX_WARNINGS, builds one that never gives them, which is a registered deviation (D-29); nothing else
 of the program changes. The build itself, when it only builds, says them once: the main program's, and those of the
 program's other modules, which CPython gives when it first compiles a module and a compiled program never.
+
+A build that only builds says too each use of a construct the dialect excludes that it sees in those texts (spec section 4,
+Question 79): `prog.py:4: E-02: sys._getframe: ...`, the line under it (pipeline/exclusions.py says what it sees). The
+program is built all the same, and stops with a message that names the construct where it runs it. E-06, a module's own
+binding of `__builtins__`, is refused instead.
 """
 from __future__ import annotations
 
@@ -65,6 +70,7 @@ sys.path.insert(0, str(ROOT))
 
 from pipeline.backend.cpp import c_bytes, c_string, emit_module, header_macros  # noqa: E402
 from pipeline.closed_world import FROZEN, STDLIB, ProgramModule, find_program_modules, namespace_of, omitted_modules, program_main_stack, read_source  # noqa: E402
+from pipeline.exclusions import excluded_uses  # noqa: E402
 from pipeline.l1 import grammar as L  # noqa: E402
 from pipeline.l1.frontend import lower  # noqa: E402
 from pipeline.l1.grammar import Unsupported  # noqa: E402
@@ -854,6 +860,31 @@ def _say_compiler_warnings(shown: str, path: Path, found: list[CompilerWarning])
             print(f"  {lines[line - 1].strip()}", file=sys.stderr)
 
 
+def _say_exclusions(program: Path, main_file: str, modules: list[ProgramModule]) -> None:
+    """The build's note of the excluded constructs it sees in the program's texts, the main program's and its other modules'
+    (not the standard library's), each with its id at its file and line and the line under it, as the compiler's warnings
+    are said (pipeline/exclusions.py; spec section 4, Question 79). The program builds, and stops by name where it runs one."""
+    held = {m.name: m for m in modules}
+
+    def library(name: str) -> bool:
+        m = held.get(name)
+        return m is not None and m.path is not None and (m.frozen or m.origin is not None or m.path.is_relative_to(STDLIB))
+
+    texts = [(main_file, program)] + [(str(m.path), m.path) for m in modules
+                                      if m.path is not None and not (m.frozen or m.origin is not None or m.path.is_relative_to(STDLIB))]
+    for shown, path in texts:
+        try:
+            source = read_source(path)
+            uses = excluded_uses(source, shown, library, lambda name: name not in held)
+        except SyntaxError:                      # the compiler refuses the text further on, and says why
+            continue
+        lines = source.split("\n")
+        for use in uses:
+            print(f"{shown}:{use.line}: {use.id}: {use.message()}", file=sys.stderr)
+            if 0 < use.line <= len(lines) and lines[use.line - 1].strip():
+                print(f"  {lines[use.line - 1].strip()}", file=sys.stderr)
+
+
 def _build(program: Path, filename: str, cxx: str, std: str, keep: Path | None, notes: bool, fidelity: str, syntax_warnings: bool,
            main_file: str) -> Path:
     lib = runtime_library(cxx, std)              # the same library for both
@@ -866,6 +897,8 @@ def _build(program: Path, filename: str, cxx: str, std: str, keep: Path | None, 
         _say_compiler_warnings(main_file, program, found)
     warns = syntax_warnings and bool(found)
     modules = find_program_modules(program, ("warnings",) if warns else ())
+    if notes:                                    # the excluded constructs it uses, said before anything can refuse a text too
+        _say_exclusions(program, main_file, modules)
     main_source = read_source(program)
     main_cpp = refused_in(filename, to_cpp, main_source, filename, "bella::m_main")
     if keep is not None:
