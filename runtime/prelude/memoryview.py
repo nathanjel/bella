@@ -334,9 +334,9 @@ def _equal_items(mine: memoryview, exporter: object, other: tuple[object, str, i
     theirs, fmt, start, step, length = other
     if mine._format[-1] == fmt[-1]:
         return _exporter_octets(exporter, mine._start, mine._step, mine._length) == _exporter_octets(theirs, start, step, length)
-    if not _bella_holds("struct"):               # a compiled program holds only the modules its imports reach
-        _bella_refuse("comparing memoryviews whose formats differ ('B', 'b', 'c') in a program that imports no struct module: CPython "
-                      "imports struct to compare them")
+    if not _bella_holds("struct"):               # a compiled program holds only the modules its imports reach and its policy includes
+        _bella_refuse("comparing memoryviews whose formats differ ('B', 'b', 'c') in a program without the struct module, which "
+                      "CPython imports to compare them (import struct, or list it in bella.toml's [closure] include)")
     struct = __import__("struct").Struct         # struct_get_unpacker: PyImport_ImportModuleAttrString("struct", "Struct")
     unpack_v = struct(str.encode(mine._format, "ascii")).unpack_from
     unpack_w = struct(str.encode(fmt, "ascii")).unpack_from

@@ -935,7 +935,8 @@ The review log has each with its reproduction (`docs/reviews/review-log.md`, RL-
   `io.BytesIO.getbuffer()` with its hold; C-7-100: the views a buffered stream hands its raw stream; the writers into a
   buffer in `pipeline/tests/test_memoryview.py`'s `written_into`, which is the sweep; the model has a view exporting itself
   and BytesIO's buffer object). Three things stop by name, each exotic: comparing views whose formats differ in a program
-  that imports no `struct` (CPython imports it to compare them; for the author by class, no use found), `_io._BytesIOBuffer`'s
+  without `struct` (CPython imports it to compare them; Question 78, A: the spec says so, v0.71, and a project lists
+  `struct` in `bella.toml`'s `[closure] include` to have it, which the same answer added), `_io._BytesIOBuffer`'s
   `__buffer__` asked for `PyBUF_READ` or `PyBUF_WRITE` alone (CPython returns with an error set), and a raw `readinto()`
   that keeps the view a `read()` or `read1()` handed it (CPython's is of the memory of the bytes it returns; here a
   bytearray is copied out). `__sizeof__` stays with Question 35's step. The step's text:

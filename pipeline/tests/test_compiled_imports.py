@@ -9,7 +9,8 @@ of a missing name and of a shadowing one, the module type's own methods, __impor
 ImportError's fields, globals() in a frame of each module, a module run again after its body
 failed, the order modules' globals are released at exit, and a traceback through a module body.
 Also the str methods the import system brought in (runtime/src/str.cpp), over many inputs, and a
-class's slot descriptors in sorted order (found on the way).
+class's slot descriptors in sorted order (found on the way), and the modules a project's policy includes
+(bella.toml `[closure] include`; Question 78).
 
 Run under pytest or directly: python3 -m pipeline.tests.test_compiled_imports
 """
@@ -746,6 +747,48 @@ print("abc".find("b", Ix()), "a b c".split(" ", Ix()), "abc".startswith("b", Ix(
 
 def test_str_methods_are_cpythons() -> None:
     same({"main.py": STR_METHODS})
+
+
+INCLUDED = """
+import importlib
+import sys
+view = memoryview(b"a\\xff").cast("b")
+print(view.tolist(), "struct" in sys.modules, "json.decoder" in sys.modules, "fractions" in sys.modules)
+print(view == b"a\\xff", view == memoryview(b"a\\xff").cast("b"), "struct" in sys.modules)
+name = "frac" + "tions"
+print(importlib.import_module(name).Fraction(1, 3), "json" in sys.modules)
+import json.decoder
+print(json.decoder.JSONDecoder().decode("[1]"), sorted(n for n in sys.modules if n.startswith("json")))
+"""
+
+
+def test_the_modules_the_policy_includes_are_compiled_in_not_imported() -> None:
+    """bella.toml's `[closure] include` (spec section 8; Question 78, 2026-11-30): struct, which no import of the program's
+    makes, is compiled in, so comparing two views whose formats differ imports it at that point as CPython's does (it stops by
+    name in a program without it: test_memoryview's STOPS); a computed import finds an included module; none of them is in
+    sys.modules before the program imports it."""
+    same({"bella.toml": '[closure]\ninclude = ["struct", "json.decoder", "fractions"]\n', "main.py": INCLUDED})
+
+
+def test_the_policys_include_list_is_read_as_written() -> None:
+    """What the build finds for `[closure] include`: each name and its parents, with what they import; a name it cannot compile
+    (none, or one outside phase 1's library) and a value that is not a list of module names fail the build (pipeline/closed_world.py: program_includes)."""
+    rows = [('include = ["json.decoder"]', None), ('include = "struct"', "must be a list of module names"),
+            ('include = ["struct", 5]', "must be a list of module names"), ('include = [".struct"]', "must be a list of module names"),
+            ('include = ["no_such_module_anywhere"]', "which the build cannot compile into the program"),
+            ('include = ["colorsys"]', "nor one of phase 1's library"), ("", None)]
+    for policy, error in rows:
+        with tempfile.TemporaryDirectory() as tmp:
+            main = Path(tmp, "main.py")
+            main.write_text("print(1)\n", encoding="utf-8")
+            Path(tmp, "bella.toml").write_text(f"[closure]\n{policy}\n", encoding="utf-8")
+            try:
+                names = {m.name for m in find_program_modules(main)}
+            except ValueError as e:
+                assert error is not None and error in str(e), (policy, e)
+                continue
+            assert error is None, policy
+            assert ({"json", "json.decoder", "json.scanner", "re"} <= names) == bool(policy), (policy, sorted(names))
 
 
 if __name__ == "__main__":

@@ -512,7 +512,7 @@ STOPS = {
     "a cast to a format of no number": ('memoryview(b"a").cast("?")', "[P2+] a memoryview of format '?'"),
     "a cast to two dimensions": ('memoryview(b"abcd").cast("B", [2, 2])', "[P2+] a memoryview of 2 dimensions"),
     "a cast to none": ('memoryview(b"a").cast("B", [])', "[P2+] a memoryview of 0 dimensions"),
-    "formats compared without struct": ('memoryview(b"a").cast("c") == b"a"', "in a program that imports no struct module"),
+    "formats compared without struct": ('memoryview(b"a").cast("c") == b"a"', "in a program without the struct module, which CPython imports to compare them (import struct, or list it in bella.toml's [closure] include)"),
     "a BytesIO buffer asked for PyBUF_READ": ('__import__("io").BytesIO().getbuffer().obj.__buffer__(0x100)', "PyBUF_READ or PyBUF_WRITE alone"),
     "a raw stream that keeps a read()'s view": (KEEPS + "io.BufferedReader(Keeps(), 2).read(6)", "a raw stream that keeps the memoryview"),
     "a raw stream that keeps a read1()'s view": (KEEPS + "io.BufferedReader(Keeps(), 2).read1(6)", "a raw stream that keeps the memoryview"),

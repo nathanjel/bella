@@ -245,6 +245,25 @@ def program_policy(directory: Path) -> dict[str, dict[str, list[str]]]:
     return {}
 
 
+@cache
+def program_includes(directory: Path) -> tuple[str, ...]:
+    """The modules the program's policy lists to include (spec section 8; Question 78, 2026-11-30): `[closure] include` of the
+    nearest `bella.toml` above the program, each compiled into the program with what it imports, as if the main program imported
+    it. Compiled in is not imported: the module runs when the program first imports it, as in CPython (struct, which CPython
+    imports to compare two views whose formats differ, is the case that asked for it), so the list changes only what an import
+    can find. A value that is not a list of absolute module names is an error of the policy, said by the build."""
+    for d in (directory, *directory.parents):
+        policy = d / "bella.toml"
+        if policy.is_file():
+            table = tomllib.loads(policy.read_text(encoding="utf-8")).get("closure", {})
+            names = table.get("include", []) if isinstance(table, dict) else table
+            if not isinstance(names, list) or not all(isinstance(n, str) and all(p.isidentifier() for p in n.split(".")) for n in names):
+                raise ValueError(f"{policy}: [closure] include must be a list of module names (\"struct\", \"email.mime.text\"), "
+                                 f"not {names!r}")
+            return tuple(names)
+    return ()
+
+
 MAIN_STACK_MIB = 256     # decision 16 as Question 28 changed it (2026-11-22): where a program's policy says nothing
 MAIN_STACK_MIB_MOST = 1 << 20   # 1 TiB: more is no stack a process could have, and a number the runtime need not hold (RL-885)
 
@@ -268,9 +287,11 @@ def find_program_modules(program: Path, also: tuple[str, ...] = ()) -> list[Prog
     """Every module of the program's own an import can reach, in the order they were found, and the modules the program's policy
     says its computed imports must find (`program_policy`), reached from the modules whose sites they are. `also`: modules
     CPython imports for the main program without its text asking (`warnings`, when its compiler warns of that text at each
-    start), found as if the main program imported them."""
+    start), found as if the main program imported them; and the modules the program's policy lists to include
+    (`program_includes`), found so too, one the build cannot compile being an error of the policy."""
     roots = search_roots(program)
     dynamic = program_policy(program.resolve().parent)
+    included = program_includes(program.resolve().parent)
     found: dict[str, ProgramModule] = {}
     absent: set[str] = set()
     queue: list[ProgramModule] = []
@@ -344,6 +365,13 @@ def find_program_modules(program: Path, also: tuple[str, ...] = ()) -> list[Prog
         parts = target.split(".")
         for i in range(1, len(parts) + 1):
             find(".".join(parts[:i]))
+    for target in included:
+        parts = target.split(".")
+        for i in range(1, len(parts) + 1):
+            if find(".".join(parts[:i])) is None:
+                raise ValueError(f"bella.toml: [closure] include names {target!r}, which the build cannot compile into the program: "
+                                 f"{'.'.join(parts[:i])!r} is neither a module of the program's own nor one of phase 1's library "
+                                 f"(closure.lock.json)")
     done = 0
     while done < len(queue):
         m = queue[done]

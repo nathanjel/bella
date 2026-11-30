@@ -37,6 +37,12 @@ declared_inputs = { env = [], files = [] }
 mode = "forbid"          # phase 1 has no island; "allow" prints the ledger
 topology = "subinterpreter"
 
+[closure]
+# Modules compiled into every program of this project as if its main program imported them (dialect specification, section 8;
+# Question 78): compiled in, not imported, so a module's body runs when the program first imports it, as in CPython. For an
+# import no text of the program's makes, such as `struct`, which CPython imports to compare memoryviews of different formats.
+include = []
+
 [dynamic]
 # The registry of computed imports (dialect specification, section 8): for an `__import__` or `import_module` whose name is
 # computed, the modules the lookup must find in a program of this project, by the site that makes it ("function: name

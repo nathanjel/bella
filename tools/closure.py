@@ -176,6 +176,17 @@ class Program:
             | {k: manifest.dynamic.get(k, {}) | {site: list(ts) for site, ts in v.items()} for k, v in dynamic.items()},
         )
 
+    def includes(self) -> list[str]:
+        """The modules the project's policy lists to include (bella.toml `[closure] include`; spec section 8, Question 78), which
+        the build compiles into every program of the project as if its main program imported them: roots of the closure too."""
+        start = self.dirs[0] if self.dirs else None
+        policy_file = next((d / "bella.toml" for d in (start, *start.parents) if (d / "bella.toml").is_file()), None) if start is not None else None
+        table = tomllib.loads(policy_file.read_text(encoding="utf-8")).get("closure", {}) if policy_file is not None else {}
+        names = table.get("include", []) if isinstance(table, dict) else table
+        if not isinstance(names, list) or not all(isinstance(n, str) for n in names):
+            raise ValueError(f"{policy_file}: [closure] include must be a list of module names, not {names!r}")
+        return list(names)
+
     def owns(self, path: str | None) -> bool:
         if path is None:
             return False
@@ -1026,7 +1037,7 @@ def compute_closure(manifest: Manifest, program: Program | None = None) -> tuple
 def _compute_closure(manifest: Manifest, program: Program | None) -> tuple[dict[str, ModuleInfo], list[str]]:
     infos: dict[str, ModuleInfo] = {}
     problems: list[str] = []
-    roots = [program.root] if program else manifest.roots
+    roots = [program.root, *program.includes()] if program else manifest.roots
     queue: deque[tuple[str, str | None]] = deque((r, None) for r in roots)
 
     def supported(name: str) -> bool:
