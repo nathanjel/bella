@@ -36,6 +36,7 @@ try:
     _buffer_export                               # noqa: B018  # a Py_buffer taken or let go: a bytearray's export, a view's own
     _is_view                                     # noqa: B018  # the object is a memoryview, whatever builtins.memoryview is now
     _view_target                                 # noqa: B018  # a writable view's (bytearray, first octet, length), or None
+    _raise_as_is                                 # noqa: B018  # a pending error goes on as it is, after work the C did meanwhile
 except NameError:
     def _buffer_export(value: object, delta: int) -> None:   # a stand-in for CPython's run of this file
         pass
@@ -43,6 +44,8 @@ except NameError:
     def _view_target(value: object) -> tuple[bytearray, int, int] | None:   # a stand-in for CPython's run of this file
         raise ImportError("this file needs the runtime's primitives")
 
+    def _raise_as_is(failed: BaseException) -> None:   # a stand-in for CPython's run of this file
+        raise failed
 
     def _is_view(value: object) -> bool:         # a stand-in for CPython's run of this file
         return type(value) is memoryview
@@ -630,6 +633,7 @@ def _buffers(buffers: object, count: int, writable: bool) -> list[tuple[object, 
     """iov_setup: each item's buffer, in the sequence's order, held until _release_buffers: (the item, the bytes or bytearray its
     octets are in, the first, how many). PyBUF_WRITABLE for a read: a view's own refusal, as memory_getbuf words it."""
     out: list[tuple[object, object, int, int]] = []
+    failed: BaseException | None = None
     try:
         for i in range(count):
             item = buffers[i]  # type: ignore[index]
@@ -656,9 +660,11 @@ def _buffers(buffers: object, count: int, writable: bool) -> list[tuple[object, 
                 _refuse("os: a buffer that is not bytes or bytearray")
             else:
                 raise TypeError("a bytes-like object is required, not '" + _type_name(item) + "'")
-    except BaseException:
-        _release_buffers(out)                    # iov_setup's fail: what was taken let go of, and the error goes on
-        raise
+    except BaseException as e:
+        failed = e
+    if failed is not None:                       # iov_setup's fail: what was taken let go of, with no handler open (RL-812's
+        _release_buffers(out)                    # rule: test_review_2026_11_22_a37), and the error goes on
+        _raise_as_is(failed)
     return out
 
 
