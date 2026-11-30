@@ -1210,11 +1210,19 @@ bool alias_keeps(const Str* name) {
     }();
     return std::find(kept.begin(), kept.end(), name) != kept.end();
 }
-// What an empty slot's error says: PyMember_GetOne names the member, which a class may have under another name; the name
-// looked up is the error's `name`, which the attribute lookup adds (RL-576)
-static const Str* member_named(Obj obj, const Str* name) {
+// What an empty slot's error says: PyMember_GetOne's "'%T' object has no attribute '%s'", the type's qualified name and the
+// member's own name, which a class may have it under another name; the name looked up is the error's `name`, which the
+// attribute lookup adds (RL-576). Anything else the lookup did not find is the generic "'%.100s' object has no attribute
+// '%U'", tp_name and the name looked up
+static const Str* member_named(Obj obj, const Str* name) {   // the member's own name, which a class may have it under another
     Obj found = type_lookup(type_of(obj), name);
     return is_kind(found, Kind::SlotDescriptor) ? static_cast<SlotDescriptor*>(found.object())->name : name;
+}
+static std::string missing_text(Obj obj, const Str* name) {
+    Obj found = type_lookup(type_of(obj), name);
+    if (is_kind(found, Kind::SlotDescriptor))
+        return "'" + fully_qualified_name(type_of(obj)) + "' object has no attribute '" + static_cast<SlotDescriptor*>(found.object())->name->text + "'";
+    return "'" + type_of(obj)->name + "' object has no attribute '" + name->text + "'";
 }
 Ref instance_member(Obj obj, const Str* name) {
     Ref out;
@@ -1222,7 +1230,7 @@ Ref instance_member(Obj obj, const Str* name) {
         try {
             out = bella::getattr(inst, name);
         } catch (const bella::AttributeError&) {
-            raise_attribute_error(obj, name, "'" + type_of(obj)->name + "' object has no attribute '" + member_named(obj, name)->text + "'");
+            raise_attribute_error(obj, name, missing_text(obj, name));
         } catch (const bella::TypeError& e) {
             raise_new("TypeError", e.what());
         }
@@ -1252,7 +1260,7 @@ Ref getattr_impl(Obj obj, const Str* name, bool suppress) {
             try {
                 out = suppress ? bella::optional_getattr(inst, name) : bella::getattr(inst, name);
             } catch (const bella::AttributeError&) {
-                raise_attribute_error(obj, name, "'" + type_of(obj)->name + "' object has no attribute '" + member_named(obj, name)->text + "'");
+                raise_attribute_error(obj, name, missing_text(obj, name));
             } catch (const bella::TypeError& e) {
                 raise_new("TypeError", e.what());
             }
@@ -1282,7 +1290,7 @@ Obj* state_cell(Obj obj, const Str* name) {
 Ref state_get(Obj obj, const Str* name) {
     Obj* cell = state_cell(obj, name);
     if (cell == nullptr) return getattr(obj, name);
-    if (cell->is_unset()) raise_attribute_error(obj, name, "'" + type_of(obj)->name + "' object has no attribute '" + name->text + "'");
+    if (cell->is_unset()) raise_attribute_error(obj, name, "'" + fully_qualified_name(type_of(obj)) + "' object has no attribute '" + name->text + "'");   // a member's empty cell: %T
     return Ref::share(*cell);
 }
 Ref optional_state(Obj obj, const Str* name) {
@@ -2408,7 +2416,7 @@ void dict_update(Obj target, Obj mapping) {
         return;
     }
     if (type_lookup(type_of(mapping), BELLA_NAME("keys")).is_unset())
-        raise_new("TypeError", "'" + type_of(mapping)->name + "' object is not a mapping");
+        raise_new("TypeError", "'" + fully_qualified_name(type_of(mapping)) + "' object is not a mapping");   // DICT_UPDATE's %T
     each_item(mapping, [&](Obj k, Obj v) { dict_set(d, k, v); });
 }
 

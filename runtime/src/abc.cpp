@@ -172,7 +172,7 @@ Ref mapping_items(Obj ns) {                      // PyMapping_Items, method_outp
         it = iter(out.get());
     } catch (const PyError& e) {
         if (!isinstance(e.exc.get(), exception_class("TypeError"))) rethrow(e);
-        raise_new("TypeError", type_of(ns)->name + ".items() must return an iterable, not " + type_of(out.get())->name);
+        raise_new("TypeError", fully_qualified_name(type_of(ns)) + ".items() must return an iterable, not " + fully_qualified_name(type_of(out.get())));   // %T.%U() ... %T
     }
     Ref items = list_new({});
     list_extend(items.get(), it.get());

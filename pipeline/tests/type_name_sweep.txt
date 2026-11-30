@@ -1,4 +1,5 @@
-import csv, decimal, struct, sys, warnings
+import csv, decimal, struct, sys, types, warnings
+from string.templatelib import Interpolation, Template
 
 # %T and %N where a message names a type (pipeline/tests/test_type_names.py): PyType_GetFullyQualifiedName, the qualified
 # name with its module unless that is builtins or __main__, never tp_name. `prog.py count`, then `prog.py N` for row N.
@@ -11,12 +12,46 @@ class Outer:
     class K:
         pass
 
+    class S:
+        __slots__ = ("x",)
+
+    class Mro(type):
+        def mro(cls):
+            return [cls, Outer.X()]
+
+    class Big(list):
+        pass
+
+    class Layout(type):
+        def mro(cls):
+            return [cls, Outer.Big, int, object]
+
+    class Items(dict):
+        def items(self):
+            return 5
+
+    class NS(types.SimpleNamespace):
+        def __new__(cls, *a, **k):
+            return 5
+
+    class Meta(type):
+        @property
+        def __dict__(cls):
+            return Outer.Items()
+
 
 def attempt(f, *a, **k):
     try:
         return f(*a, **k)
     except BaseException as e:
         return (type(e).__name__, str(e))
+
+
+def annotate_returns(v):
+    def f(x: int) -> None:
+        pass
+    f.__annotate__ = lambda format: v
+    return f.__annotations__
 
 
 ODD = (Outer.X(), decimal.Decimal(1), 1.5)
@@ -30,6 +65,16 @@ ROWS = [
     lambda: [attempt(warnings.warn, "m", v) for v in ODD],
     lambda: [attempt(warnings.warn, "m", v) for v in (Outer.K, decimal.Decimal, int)],
     lambda: [attempt(warnings.warn_explicit, "m", UserWarning, "f", 1, module_globals=v) for v in ODD],
+    lambda: [attempt(bytes.fromhex, v) for v in ODD],
+    lambda: [attempt(lambda: {**v}) for v in ODD],
+    lambda: [attempt(type, "T", (), v) for v in ODD],
+    lambda: [attempt(annotate_returns, v) for v in ODD],
+    lambda: [attempt(Outer.Mro, "Y", (), {"__qualname__": "Outer.Y"}), attempt(Outer.Layout, "Z", (int,), {"__qualname__": "Outer.Z"})],
+    lambda: [attempt(lambda: Outer.S().x), attempt(lambda: Outer.S().y), attempt(lambda: Outer.S().__dict__)],
+    lambda: [attempt(Interpolation, 1, "e", v) for v in ODD],
+    lambda: [attempt(lambda: Template("a", v)) for v in ODD],
+    lambda: attempt(lambda: types.SimpleNamespace.__new__(Outer.NS).__replace__()),
+    lambda: attempt(lambda: __import__("_abc")._abc_init(Outer.Meta("A", (), {}))),
 ]
 if sys.argv[1] == "count":
     print(len(ROWS))

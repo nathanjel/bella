@@ -739,7 +739,7 @@ Ref fromhex_m(Obj cls, Args a) {                  // _PyBytes_FromHex
     } else if (is_memoryview(a.pos(0))) {         // PyObject_CheckBuffer, then the simple buffer, whose failure goes on (RL-895)
         for (char c : simple_view(a.pos(0))) text += static_cast<char32_t>(u(c));
     } else {
-        raise_new("TypeError", "fromhex() argument must be str or bytes-like, not " + type_of(a.pos(0))->name);
+        raise_new("TypeError", "fromhex() argument must be str or bytes-like, not " + fully_qualified_name(type_of(a.pos(0))));   // %T
     }
     std::string out;
     std::size_t i = 0;

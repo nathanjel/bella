@@ -726,8 +726,8 @@ class SimpleNamespace:
             raise TypeError('__replace__() takes no positional arguments')
         result = type(self)()
         if not issubclass(type(result), SimpleNamespace):
-            raise TypeError(f'expect types.SimpleNamespace type, but {_tp_name(self)}() returned '
-                            f"'{_tp_name(result)}' object")
+            raise TypeError(f'expect types.SimpleNamespace type, but {_type_fullname(self)}() returned '   # %N ... %T ... %T
+                            f"'{_type_fullname(result)}' object")
         dict.update(_own_dict(result), _own_dict(self))
         dict.update(_own_dict(result), kwargs)
         return result

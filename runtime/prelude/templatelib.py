@@ -12,6 +12,7 @@ try:
     _repr_text                                   # noqa: B018  # %R: the characters of an object's repr, an exact str (RL-748's class)
     _type_name                                   # noqa: B018  # _PyType_Name(Py_TYPE(x)): tp_name after its last dot, no attribute of the class (RL-767)
     _class_name                                  # noqa: B018  # _PyType_Name of a class itself
+    _type_fullname                               # noqa: B018  # %T: the fully qualified name of an object's type
 except NameError:
     _bella_new_instance = object.__new__
 
@@ -21,6 +22,10 @@ except NameError:
 
     def _repr_text(value: object) -> str:        # a stand-in for CPython's run of this file
         return str.__str__(repr(value))
+
+    def _type_fullname(value: object) -> str:    # a stand-in for CPython's run of this file
+        cls = type(value)
+        return cls.__qualname__ if cls.__module__ in ("builtins", "__main__") else cls.__module__ + "." + cls.__qualname__
 
     def _type_name(value: object) -> str:        # a stand-in for CPython's run of this file
         return type(value).__name__
@@ -73,7 +78,7 @@ class Interpolation:
             conversion = None
         elif conversion is not None:             # _conversion_converter
             if not issubclass(type(conversion), str):
-                raise TypeError("Interpolation() argument 'conversion' must be str, not " + _tp_name(conversion))
+                raise TypeError("Interpolation() argument 'conversion' must be str, not " + _type_fullname(conversion))   # %T
             if len(conversion) != 1 or conversion not in ("a", "r", "s"):
                 raise ValueError("Interpolation() argument 'conversion' must be one of 's', 'a' or 'r'")
         if format_spec is _ABSENT:
@@ -137,7 +142,7 @@ class Template:
             raise TypeError("Template.__new__ only accepts *args arguments")
         for item in args[1:]:
             if not issubclass(type(item), str) and type(item) is not Interpolation:
-                raise TypeError("Template.__new__ *args need to be of type 'str' or 'Interpolation', got " + _tp_name(item))
+                raise TypeError("Template.__new__ *args need to be of type 'str' or 'Interpolation', got " + _type_fullname(item))   # %T
         strings: list[str] = []
         interpolations: list[Interpolation] = []
         last_was_str = False

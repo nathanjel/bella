@@ -717,17 +717,13 @@ means. Order matters: 1 constrains everything after it; 4 is where the next revi
     interned once, 1,058 ms against 70). A `static rt::Site` at each GetAttr, and the site threaded through `getattr_impl`'s
     special cases to the template; `hook_of` on a hit too. About a day; threads later need the entries atomic (design
     section 15, finding 1).
-  * **%T and %N named by tp_name (found 2026-11-30 with json's notes).** CPython's `%T` and `%N` are
-    PyType_GetFullyQualifiedName (`Outer.X`, `decimal.Decimal`); a message the runtime makes with `type_of(v)->name` or a
-    prelude's `_tp_name` names a class statement's class bare. Done for json's notes and the _csv, _struct and _warnings
-    preludes (`test_type_names.py`, `type_name_sweep.txt`). Left, each to be read against its C site (a message the clinic
-    or getargs makes is tp_name, rightly): `abc.cpp` mapping_items (`%T.items() must return an iterable, not %T`),
-    `bytes.cpp` fromhex, `types.cpp` the mro() checks (`%N.mro() returned a non-class ('%T')`, `... unsuitable layout`),
-    type.__new__'s argument 3, `__annotate__() must return a dict`, `ops.cpp` `'%T' object is not a mapping` and the
-    member descriptors' `'%T' object has no attribute`, the templatelib prelude (Interpolation's conversion, Template's
-    arguments), bootstrap_c.py's SimpleNamespace (`expect %N type, but %T() returned '%T' object`), builtins.py's
-    input readline; the search (a CPython message with %T or %N against the runtime's text) found 59 messages, these the
-    ones written otherwise. A row each in `type_name_sweep.txt`.
+  * ~~**%T and %N named by tp_name**~~ (found 2026-11-30 with json's notes; swept and done 2026-11-30): json's notes, the
+    _csv, _struct and _warnings preludes' messages, and then, from every CPython message with %T or %N read against the
+    runtime's text and each against its C site, bytes.fromhex, `{**x}` of what is no mapping, type()'s namespace,
+    __annotate__'s result (two places), the two mro() checks, a member's empty cell (PyMember_GetOne; the generic miss stays
+    tp_name, as CPython's is), abc's items(), the templatelib prelude's Interpolation conversion and Template arguments, and
+    bootstrap_c.py's SimpleNamespace.__replace__. Clinic's and getargs' "argument must be ..., not %s", the generic
+    getattr's miss and "is not callable" are tp_name in CPython as well. `test_type_names.py`, 19 rows.
 
 * **CPython's module locks, with the threads milestone (Question 47: C; D-33).** Not before it: CPython's lock text compiled today
   costs 211 to 394 microseconds a lock cycle against 4 to 8 under CPython, more than tripling a first import (RL-1027). Port `Lib/importlib/_bootstrap.py:52-480`
@@ -880,8 +876,7 @@ author has seen the measurement. In this order:
   3. ~~*Section 4's compile-time refusals and the eval legs*~~ (RL-1102): done 2026-11-30 (Question 79, B; the eval legs
      `8f58a76`); the five rows section 4 named that run narrowed 2026-11-30 (Question 80, A).
   4. ~~*The stack's cost items*~~ (Question 70, under Later): frame slots reused by liveness, `_json`'s walk in C++ and a
-     thin `invoke`, all three done 2026-11-30, before 5 as RL-1098 asked. Then the %T and %N sweep (under Later), a small
-     step.
+     thin `invoke`, all three done 2026-11-30, before 5 as RL-1098 asked; the %T and %N sweep after them, done the same day.
   5. *A call hands its temporaries over* (Question 30), then *a starred tuple as itself* (Question 29): the call protocol,
      one cross-check for both; Question 38's depth counter was answered without a step (D-17).
   6. *The inline caches, wired into compiled code* (Question 82: B; under Later): after 5, measured.

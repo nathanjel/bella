@@ -852,10 +852,10 @@ void mro_invoke(ClassObject* c) {
     if (items.empty()) raise_new("TypeError", "type MRO must not be empty");
     for (Obj v : items) {
         if (!is_kind(v, Kind::Class))
-            raise_new("TypeError", c->name + ".mro() returned a non-class ('" + type_of(v)->name + "')");
+            raise_new("TypeError", fully_qualified_name(c) + ".mro() returned a non-class ('" + fully_qualified_name(type_of(v)) + "')");   // %N ... %T
         ClassObject* b = static_cast<ClassObject*>(v.object());
         if (!is_subclass(solid_base(c), solid_base(b)))
-            raise_new("TypeError", c->name + ".mro() returned base with unsuitable layout ('" + b->name + "')");
+            raise_new("TypeError", fully_qualified_name(c) + ".mro() returned base with unsuitable layout ('" + fully_qualified_name(b) + "')");   // %N ... %N
         mro.push_back(b);
     }
     c->set_mro(std::move(mro));
@@ -890,7 +890,7 @@ Ref type_new(ClassObject* meta, Obj name_obj, Obj bases_obj, Obj ns_obj, Args kw
     if (!is_kind(bases_obj, Kind::Tuple))
         raise_new("TypeError", "type.__new__() argument 2 must be tuple, not " + type_of(bases_obj)->name);
     if (!is_kind(ns_obj, Kind::Dict))
-        raise_new("TypeError", "type.__new__() argument 3 must be dict or frozendict, not " + type_of(ns_obj)->name);
+        raise_new("TypeError", "type.__new__() argument 3 must be dict or frozendict, not " + fully_qualified_name(type_of(ns_obj)));   // %T
     if (name->text.find('\0') != std::string::npos) raise_new("ValueError", "type name must not contain null characters");
     ClassObject* best = types().object;          // best_base: one instance layout must extend the others; the base that has it
     {
@@ -1778,7 +1778,7 @@ Ref type_annotations(Obj self) {
     if (callable_check(annotate.get())) {
         annotations = invoke(annotate.get(), {int_from_i64(1).get()});
         if (!is_kind(annotations.get(), Kind::Dict))
-            raise_new("TypeError", "__annotate__() must return a dict, not " + type_of(annotations.get())->name);
+            raise_new("TypeError", "__annotate__() must return a dict, not " + fully_qualified_name(type_of(annotations.get())));   // %T
     } else {
         annotations = dict_new();
     }
@@ -2026,7 +2026,7 @@ Ref fn_annotations(Obj self) {                   // function___annotations___get
         if (annotate.is_unset() || annotate == None() || !callable_check(annotate)) f->annotations = dict_new();
         else {
             Ref made = invoke(annotate, {Obj::small(1)});
-            if (!is_kind(made.get(), Kind::Dict)) raise_new("TypeError", "__annotate__() must return a dict, not " + type_of(made.get())->name);
+            if (!is_kind(made.get(), Kind::Dict)) raise_new("TypeError", "__annotate__() must return a dict, not " + fully_qualified_name(type_of(made.get())));   // %T
             f->annotations = made;
         }
     }
