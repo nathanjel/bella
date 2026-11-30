@@ -781,6 +781,12 @@ Ref i_held_once(Obj, Args a) {
     Ref value = state_get(a.pos(0), intern(name_arg(a.pos(1))->text));
     return Ref::steal(boolean(value.get().is_object() && value.get().object()->refs == 2));
 }
+// _holders(x): how many hold x, as the runtime counts them; a prelude compares two counts taken the same way, before and
+// after a call (a view a buffered stream handed its raw stream, which the raw stream may have kept)
+Ref i_holders(Obj, Args a) {
+    positional_only(a, "_holders", 1, 1);
+    return Ref::steal(Obj::small(a.pos(0).is_object() ? static_cast<std::int64_t>(a.pos(0).object()->refs) : 0));
+}
 Ref i_tuple_set(Obj, Args a) {                   // PyTuple_SET_ITEM and the Py_DECREF of what was there
     positional_only(a, "_tuple_set", 3, 3);
     auto* tuple = static_cast<Tuple*>(a.pos(0).object());
@@ -927,7 +933,7 @@ void fill_in_python(Module* m, const char* name, const char* types_module, Ref (
         for (auto [n, fn] : std::initializer_list<std::pair<const char*, NativeFn>>{
                  {"_set_context", i_set_context}, {"_type_name", i_type_name}, {"_class_name", i_class_name},
                  {"_class_fullname", i_class_fullname}, {"_type_fullname", i_type_fullname}, {"_own_dict", i_own_dict},
-                 {"_tp_init_is", i_tp_init_is}, {"_tp_new_is", i_tp_new_is}, {"_is_view", i_is_view}, {"_view_ok", i_view_ok}, {"_buffer_export", i_buffer_export}, {"_sequence_size", i_sequence_size},
+                 {"_tp_init_is", i_tp_init_is}, {"_tp_new_is", i_tp_new_is}, {"_is_view", i_is_view}, {"_view_ok", i_view_ok}, {"_view_target", i_view_target}, {"_view_of_memory", i_view_of_memory}, {"_holders", i_holders}, {"_buffer_export", i_buffer_export}, {"_sequence_size", i_sequence_size},
                  {"_sequence_repeat", i_sequence_repeat}}) {
             Ref b = own(new Builtin(n, fn));     // a chained error's context, and a type's name as the C has it (RL-759, RL-767)
             dict_set(ns->dict, Obj::of(intern(n)), b.get());

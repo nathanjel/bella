@@ -283,8 +283,8 @@ def test_the_byte_order_mark_and_where_a_stream_starts() -> None:
 
 
 def test_what_is_absent_stops_by_name() -> None:
-    cases = (("import io\nio.BytesIO(b'a').getbuffer()", "getbuffer"), ("open('prog.py').reconfigure(encoding='utf-8')", "reconfigure"),
-             ("import io\nio.BytesIO().readinto(memoryview(bytearray(1)))", "memoryview"))
+    cases = (("import io\nio.BytesIO(b'a').getbuffer().obj.__buffer__(0x100)", "PyBUF_READ or PyBUF_WRITE alone"),
+             ("open('prog.py').reconfigure(encoding='utf-8')", "reconfigure"))
     for body, name in cases:
         with tempfile.TemporaryDirectory() as tmp:
             prog = Path(tmp, "prog.py")

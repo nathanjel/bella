@@ -4,8 +4,9 @@ Each class is the C's: its name, its bases, what it keeps and the order it does 
 is in private slots here, and the instance has a __dict__ as the C's does (`name` and `mode` are set in it). The system calls are posix.cpp's
 (`_sys`), with the convention of posix.py: a negative result is -errno.
 
-CPython hands a raw stream's readinto() a memoryview of the buffer; the buffered classes here read a FileIO through the runtime, and a raw
-object of the program's stops by name. Not written: BytesIO.getbuffer (a memoryview), readinto1 on a program's buffer, and reconfigure.
+A buffered stream hands its raw stream's readinto() a writable memoryview of its buffer and its write() a read-only one, of no object's
+(`obj` is None), as CPython does; a view the raw stream keeps aliases the octets. Not written: readinto1 on a program's buffer, and
+reconfigure.
 """
 
 __all__ = ["BufferedRWPair", "BufferedRandom", "BufferedReader", "BufferedWriter", "BytesIO", "DEFAULT_BUFFER_SIZE", "FileIO",
@@ -37,8 +38,24 @@ try:
     _type_fullname                               # noqa: B018  # %T: the fully qualified name of an object's type
     _is_view                                     # noqa: B018  # the object is a memoryview, whatever builtins.memoryview is now
     _view_ok                                     # noqa: B018  # a memoryview whose simple buffer can be had
+    _view_target                                 # noqa: B018  # a writable view's (bytearray, first octet, length), or None
+    _view_of_memory                              # noqa: B018  # PyMemoryView_FromMemory: a view of octets no object exports
+    _holders                                     # noqa: B018  # how many hold an object, as the runtime counts them
+    _buffer_export                               # noqa: B018  # a Py_buffer taken or let go: a bytearray's export, a view's own
     _gc                                          # noqa: B018  # gc's primitives: "finalizing", the collection's finaliser pass running
 except NameError:
+    def _view_target(value: object, writable: bool = True) -> tuple[bytearray, int, int] | None:   # a stand-in for CPython's run of this file
+        raise ImportError("this file needs the runtime's primitives")
+
+    def _buffer_export(value: object, delta: int) -> None:   # a stand-in for CPython's run of this file
+        pass
+
+    def _view_of_memory(data: object, start: int, length: int, readonly: bool) -> memoryview:   # a stand-in for CPython's run of this file
+        return memoryview(data)[start:start + length]  # type: ignore[arg-type]
+
+    def _holders(value: object) -> int:          # a stand-in for CPython's run of this file
+        return 0
+
     def _gc(what: str) -> bool:                  # a stand-in for CPython's run of this file
         return False
 
@@ -349,12 +366,30 @@ def _is_bytes_like(value: object) -> bool:
     return False
 
 
-def _rw_buffer(value: object, method: str, argument: str = "argument") -> bytearray:   # Py_buffer(accept={rwbuffer}): a bytearray, the one writable buffer there is
-    if issubclass(type(value), bytearray):
-        return value  # type: ignore[return-value]
+def _write_octets(value: object, data: bytes) -> tuple[bytes | bytearray, int]:
+    """Where a buffer _buffer took is: a bytearray's octets are its own, a view's are what it views from its first octet (a
+    simple buffer: its items next to each other), anything else's are the bytes taken."""
+    if issubclass(type(value), (bytes, bytearray)):
+        return value, 0  # type: ignore[return-value]
     if _is_view(value):
-        _refuse("a memoryview as a writable buffer (" + method + "() " + argument + ")")
-    if not issubclass(type(value), bytes) and _has_slot(value, "__buffer__"):
+        target = _view_target(value, False)      # its simple buffer, which _buffer has taken already
+        if target is not None:
+            return target[0], target[1]
+    return data, 0
+
+
+def _rw_buffer(value: object, method: str, argument: str = "argument") -> tuple[bytearray, int, int]:
+    """Py_buffer(accept={rwbuffer}): PyObject_GetBuffer(PyBUF_WRITABLE), held until the caller's _buffer_export(value, -1): the
+    bytearray the octets are in, the first and how many (a bytearray's own, or a writable view's with its items next to each
+    other; any other view's refusal is the converter's TypeError)."""
+    if issubclass(type(value), bytearray):
+        _buffer_export(value, 1)
+        return value, 0, bytearray.__len__(value)  # type: ignore[arg-type, return-value]
+    target = _view_target(value) if _is_view(value) else None
+    if target is not None:
+        _buffer_export(value, 1)
+        return target
+    if not _is_view(value) and not issubclass(type(value), bytes) and _has_slot(value, "__buffer__"):
         _refuse("[P2+] the buffer protocol (__buffer__)")
     raise TypeError(method + "() " + argument + " must be read-write bytes-like object, not " + _tp_name(value))
 
@@ -693,14 +728,17 @@ class _RawIOBase(_IOBase):
 # ---- _BufferedIOBase ----
 
 def _readinto_generic(self: object, b: object, method: str, read: str) -> object:   # _bufferediobase_readinto_generic
-    target = _rw_buffer(b, method)
-    data = getattr(self, read)(bytearray.__len__(target))
-    if not issubclass(type(data), bytes):
-        raise TypeError("read() should return bytes")
-    n = bytes.__len__(data)
-    if n > bytearray.__len__(target):
-        raise ValueError("read() returned too much data: " + str(bytearray.__len__(target)) + " bytes requested, " + str(n) + " returned")
-    target[0:n] = data
+    target, first, length = _rw_buffer(b, method)   # held while read() runs: the program cannot resize it or release it
+    try:
+        data = getattr(self, read)(length)
+        if not issubclass(type(data), bytes):
+            raise TypeError("read() should return bytes")
+        n = bytes.__len__(data)
+        if n > length:
+            raise ValueError("read() returned too much data: " + str(length) + " bytes requested, " + str(n) + " returned")
+        bytearray.__setitem__(target, slice(first, first + n), _own_data(data))  # type: ignore[arg-type]  # memcpy
+    finally:
+        _buffer_export(b, -1)                    # PyBuffer_Release: the clinic's exit
     return n
 
 
@@ -1055,18 +1093,21 @@ class FileIO(_RawIOBase):
     def readinto(*args: object, **kwds: object) -> object:  # noqa: N805
         b = _one("FileIO.readinto", args, kwds)
         self: FileIO = args[0]  # type: ignore[assignment]
-        target = _rw_buffer(b, "readinto", "argument 1")   # the clinic's defining_class counts it
-        if self._a_fd < 0:
-            _fileio_closed(self)
-        if not self._c_readable:
-            raise UnsupportedOperation("File not open for reading")
-        data = _sys("read", self._a_fd, bytearray.__len__(target))
-        if issubclass(type(data), int):
-            if -data == _EAGAIN:
-                return None
-            _fail(-data)
-        n = bytes.__len__(data)
-        target[0:n] = data
+        target, first, length = _rw_buffer(b, "readinto", "argument 1")   # the clinic's defining_class counts it
+        try:
+            if self._a_fd < 0:
+                _fileio_closed(self)
+            if not self._c_readable:
+                raise UnsupportedOperation("File not open for reading")
+            data = _sys("read", self._a_fd, length)
+            if issubclass(type(data), int):
+                if -data == _EAGAIN:
+                    return None
+                _fail(-data)
+            n = bytes.__len__(data)
+            bytearray.__setitem__(target, slice(first, first + n), data)
+        finally:
+            _buffer_export(b, -1)                # PyBuffer_Release: the clinic's exit
         return n
 
     def readall(*args: object, **kwds: object) -> object:  # noqa: N805
@@ -1415,18 +1456,27 @@ def _bf_reset_write(self: _Buffered) -> None:
     self._l_write_end = -1
 
 
-def _bf_raw_read(self: _Buffered, at: int, length: int, into: bytearray | None = None) -> int:
-    """_bufferedreader_raw_read: raw.readinto() over `length` bytes at `at` of the buffer (or of `into`); -2 when it had nothing (None).
-    CPython gives readinto() a memoryview of the buffer; this gives it a bytearray of the length, and takes what it wrote."""
-    target = bytearray(length)
+def _bf_raw_read(self: _Buffered, at: int, length: int, into: bytearray | None = None, base: int = 0, result: bool = False) -> int:
+    """_bufferedreader_raw_read: raw.readinto() over `length` bytes at `at` of the buffer (or of `into`, from its octet `base`);
+    -2 when it had nothing (None). The raw stream is handed a writable memoryview of those octets themselves, whose `obj` is
+    None (PyBuffer_FillInfo with no object, PyMemoryView_FromBuffer); the stream only lets it go after the call, so a view the
+    raw stream keeps stays usable and goes on aliasing the buffer (RL-991, RL-993). `result`: `into` is what read() or read1()
+    returns the octets of, which CPython reads into the bytes it returns (or a PyBytesWriter's memory), and a kept view would
+    alias that; here a bytearray is copied out, so a raw stream that keeps that view stops by name."""
+    view = _view_of_memory(self._f_buffer if into is None else into, base + at, length, False)
+    held = _holders(view)
     while True:                                  # "We then retry reading, ignoring the signal if no handler has raised" (RL-656)
         try:
-            res = self._a_raw.readinto(target)  # type: ignore[attr-defined]
+            res = self._a_raw.readinto(view)  # type: ignore[attr-defined]
             break
         except OSError as e:
             failed = e
         _interrupted(failed)                     # after the handler (RL-871)
         del failed
+    if result and _holders(view) > held + (res is view):   # a readinto() that returned the view holds it in `res` alone
+        _refuse("a raw stream that keeps the memoryview a buffered read() or read1() handed its readinto() (CPython's view is of the "
+                "memory of the bytes it returns)")
+    del view                                     # Py_DECREF(memobj)
     if res is None:
         return -2
     try:
@@ -1435,10 +1485,6 @@ def _bf_raw_read(self: _Buffered, at: int, length: int, into: bytearray | None =
         raise OSError("raw readinto() failed") from e
     if n < 0 or n > length:
         raise OSError("raw readinto() returned invalid length " + str(n) + " (should have been between 0 and " + str(length) + ")")
-    if bytearray.__len__(target) != length:
-        _refuse("a raw stream that resized the buffer readinto() was given (a memoryview would have refused: the buffer protocol, [P2+])")
-    dest = self._f_buffer if into is None else into
-    dest[at:at + n] = target[:n]
     if n > 0 and self._m_abs_pos != -1:
         self._m_abs_pos += n
     return n
@@ -1457,18 +1503,23 @@ def _bf_fill_buffer(self: _Buffered) -> int:     # _bufferedreader_fill_buffer
 _blocked_errno = 0                               # the C's errno where a raw write would have blocked: what _set_BlockingIOError reads
 
 
-def _bf_raw_write(self: _Buffered, data: bytes) -> int:   # _bufferedwriter_raw_write; -2 when the raw would block (None)
+def _bf_raw_write(self: _Buffered, octets: bytes | bytearray, start: int, length: int) -> int:
+    """_bufferedwriter_raw_write; -2 when the raw would block (None). The raw stream is handed a read-only memoryview of the
+    octets themselves (the buffer's, or those write() was given), whose `obj` is None (PyMemoryView_FromMemory, PyBUF_READ);
+    a view the raw stream keeps stays usable and goes on aliasing them (RL-991, RL-993)."""
     global _blocked_errno
+    view = _view_of_memory(octets, start, length, True)
     while True:                                  # "We then retry writing, ignoring the signal if no handler has raised" (RL-656)
         try:
             _io_call("errno", 0)                 # "errno = 0;" before the call, and "errnum = errno;" after it: EAGAIN after a
-            res = self._a_raw.write(data)  # type: ignore[attr-defined]   # FileIO's write, 0 after a write written in Python (RL-751)
+            res = self._a_raw.write(view)  # type: ignore[attr-defined]   # FileIO's write, 0 after a write written in Python (RL-751)
             errnum = _io_call("errno")
             break
         except OSError as e:
             failed = e
         _interrupted(failed)                     # after the handler (RL-871)
         del failed
+    del view                                     # Py_DECREF(memobj)
     if res is None:
         _blocked_errno = errnum                  # "errno = errnum;"
         return -2
@@ -1477,8 +1528,8 @@ def _bf_raw_write(self: _Buffered, data: bytes) -> int:   # _bufferedwriter_raw_
         n = _off_t(res)                          # outside the handler, so that no __context__ of it shows (RL-655's sweep)
     except BaseException:
         n = -1
-    if n < 0 or n > bytes.__len__(data):
-        raise OSError("raw write() returned invalid length " + str(n) + " (should have been between 0 and " + str(bytes.__len__(data)) + ")")
+    if n < 0 or n > length:
+        raise OSError("raw write() returned invalid length " + str(n) + " (should have been between 0 and " + str(length) + ")")
     if n > 0 and self._m_abs_pos != -1:
         self._m_abs_pos += n
     return n
@@ -1493,7 +1544,7 @@ def _bf_flush_unlocked(self: _Buffered) -> None:   # _bufferedwriter_flush_unloc
         _bf_raw_seek(self, -rewind, 1)
         self._i_raw_pos -= rewind
     while self._k_write_pos < self._l_write_end:
-        n = _bf_raw_write(self, bytes(self._f_buffer[self._k_write_pos:self._l_write_end]))
+        n = _bf_raw_write(self, self._f_buffer, self._k_write_pos, self._l_write_end - self._k_write_pos)
         if n == -2:
             raise BlockingIOError(_blocked_errno, "write could not complete without blocking", 0)
         self._k_write_pos += n
@@ -1572,7 +1623,7 @@ def _bf_read_generic(self: _Buffered, n: int) -> object:   # _bufferedreader_rea
         r = _bf_minus_last_block(self, remaining)
         if r == 0:
             break
-        r = _bf_raw_read(self, written, r, out)
+        r = _bf_raw_read(self, written, r, out, 0, True)
         if r == 0 or r == -2:
             if r == 0 or written > 0:
                 return bytes(out[:written])
@@ -1661,7 +1712,8 @@ def _bf_readline(self: _Buffered, limit: int) -> bytes:   # _buffered_readline
     return b"".join(chunks)
 
 
-def _bf_write(self: _Buffered, data: bytes) -> int:   # _io_BufferedWriter_write_impl
+def _bf_write(self: _Buffered, data: bytes, octets: bytes | bytearray, first: int) -> int:
+    """_io_BufferedWriter_write_impl: `data` the octets of write()'s argument, which are `octets` from its octet `first`."""
     if _bf_closed(self):
         raise ValueError("write to closed file")
     if not _bf_valid_read(self) and not _bf_valid_write(self):
@@ -1708,7 +1760,7 @@ def _bf_write(self: _Buffered, data: bytes) -> int:   # _io_BufferedWriter_write
     remaining = length
     written = 0
     while remaining >= self._g_buffer_size:
-        n = _bf_raw_write(self, data[written:])
+        n = _bf_raw_write(self, octets, first + written, length - written)   # the argument's own octets
         if n == -2:
             if remaining > self._g_buffer_size:
                 self._f_buffer[0:self._g_buffer_size] = data[written:written + self._g_buffer_size]
@@ -1735,17 +1787,23 @@ def _bf_write(self: _Buffered, data: bytes) -> int:   # _io_BufferedWriter_write
 
 def _bf_readinto_generic(self: _Buffered, b: object, readinto1: bool, shown: str) -> object:   # _buffered_readinto_generic
     _bf_check_initialized(self)
-    target = _rw_buffer(b, shown)
+    target, first, length = _rw_buffer(b, shown)
+    try:
+        return _bf_readinto_held(self, target, first, length, readinto1)
+    finally:
+        _buffer_export(b, -1)                    # PyBuffer_Release: the clinic's exit
+
+
+def _bf_readinto_held(self: _Buffered, target: bytearray, first: int, length: int, readinto1: bool) -> object:
     _bf_check_closed(self, "readinto of closed file")
-    length = bytearray.__len__(target)
     written = 0
     n = _bf_readahead(self)
     if n > 0:
         if n >= length:
-            target[0:length] = self._f_buffer[self._h_pos:self._h_pos + length]
+            bytearray.__setitem__(target, slice(first, first + length), self._f_buffer[self._h_pos:self._h_pos + length])
             self._h_pos += length
             return length
-        target[0:n] = self._f_buffer[self._h_pos:self._h_pos + n]
+        bytearray.__setitem__(target, slice(first, first + n), self._f_buffer[self._h_pos:self._h_pos + n])
         self._h_pos += n
         written = n
     _bf_enter(self)
@@ -1757,13 +1815,13 @@ def _bf_readinto_generic(self: _Buffered, b: object, readinto1: bool, shown: str
         remaining = length - written
         while remaining > 0:
             if remaining > self._g_buffer_size:
-                n = _bf_raw_read(self, written, remaining, target)
+                n = _bf_raw_read(self, written, remaining, target, first)
             elif not (readinto1 and written):
                 n = _bf_fill_buffer(self)
                 if n > 0:
                     if n > remaining:
                         n = remaining
-                    target[written:written + n] = self._f_buffer[self._h_pos:self._h_pos + n]
+                    bytearray.__setitem__(target, slice(first + written, first + written + n), self._f_buffer[self._h_pos:self._h_pos + n])
                     self._h_pos += n
                     written += n
                     remaining -= n
@@ -1876,7 +1934,7 @@ def _bf_make_methods(cls: type, shown: str, can_read: bool, can_write: bool) -> 
                 _bf_flush_and_rewind(self)
             _bf_reset_read(self)
             out = bytearray(size)
-            r = _bf_raw_read(self, 0, size, out)
+            r = _bf_raw_read(self, 0, size, out, 0, True)
         finally:
             self._p_owner = False
         if r == -2:
@@ -1916,13 +1974,18 @@ def _bf_make_methods(cls: type, shown: str, can_read: bool, can_write: bool) -> 
     def write(*args: object, **kwds: object) -> int:
         b = _one(shown + ".write", args, kwds)
         self: _Buffered = args[0]  # type: ignore[assignment]
-        data = _buffer(b)
-        _bf_check_initialized(self)
-        _bf_enter(self)                          # and only then "write to closed file" (gh-31976: the check after the lock)
+        data = _buffer(b)                        # the clinic's Py_buffer, held to the exit: the program's raw write may be
+        octets, first = _write_octets(b, data)   # handed a view of its octets, and cannot resize or release them meanwhile
+        _buffer_export(b, 1)
         try:
-            return _bf_write(self, data)
+            _bf_check_initialized(self)
+            _bf_enter(self)                      # and only then "write to closed file" (gh-31976: the check after the lock)
+            try:
+                return _bf_write(self, data, octets, first)
+            finally:
+                self._p_owner = False
         finally:
-            self._p_owner = False
+            _buffer_export(b, -1)
 
     def flush(*args: object, **kwds: object) -> object:
         _noargs(shown + ".flush", args, kwds)
@@ -2396,10 +2459,13 @@ class BytesIO(_BufferedIOBase):
         return bytes(self._a_buf[:self._c_string_size])  # type: ignore[index]
 
     def getbuffer(*args: object, **kwds: object) -> object:  # noqa: N805
-        _noargs("BytesIO.getbuffer", args, kwds)
-        _bio_check_closed(args[0])  # type: ignore[arg-type]
-        _refuse("BytesIO.getbuffer (a memoryview: the buffer protocol, [P2+])")
-        return None
+        if len(args) > 1 or kwds:                # the clinic's defining class: METH_METHOD, and no arguments
+            raise TypeError("getbuffer() takes no arguments")
+        self: BytesIO = args[0]  # type: ignore[assignment]
+        _bio_check_closed(self)
+        buf: _BytesIOBuffer = _bella_new_instance(_BytesIOBuffer)   # the buffer object, which holds the stream; the view's
+        buf._source = self                       # managed buffer holds it, and counts an export on the stream while it lasts
+        return memoryview(buf)                   # PyMemoryView_FromObject
 
     def read(*args: object, **kwds: object) -> bytes:  # noqa: N805
         n = _positional("read", "BytesIO.read", args, kwds, 0, 1)
@@ -2458,16 +2524,18 @@ class BytesIO(_BufferedIOBase):
     def readinto(*args: object, **kwds: object) -> int:  # noqa: N805
         b = _one("BytesIO.readinto", args, kwds)
         self: BytesIO = args[0]  # type: ignore[assignment]
-        target = _rw_buffer(b, "readinto")
-        _bio_check_closed(self)
-        length = bytearray.__len__(target)
-        avail = self._c_string_size - self._b_pos
-        if length > avail:
-            length = avail
-        if length < 0:
-            length = 0
-        target[0:length] = self._a_buf[self._b_pos:self._b_pos + length]  # type: ignore[index]
-        self._b_pos += length
+        target, first, length = _rw_buffer(b, "readinto")
+        try:
+            _bio_check_closed(self)
+            avail = self._c_string_size - self._b_pos
+            if length > avail:
+                length = avail
+            if length < 0:
+                length = 0
+            bytearray.__setitem__(target, slice(first, first + length), self._a_buf[self._b_pos:self._b_pos + length])  # type: ignore[index]
+            self._b_pos += length
+        finally:
+            _buffer_export(b, -1)                # PyBuffer_Release: the clinic's exit
         return length
 
     def truncate(*args: object, **kwds: object) -> int:  # noqa: N805
@@ -2483,6 +2551,9 @@ class BytesIO(_BufferedIOBase):
             size = _off(arg)
             if size < 0:
                 raise ValueError("negative size value " + str(size))
+            _bio_check_closed(self)              # the size's conversion may have run the program's code
+            if self._d_exports > 0:
+                raise BufferError("Existing exports of data: object cannot be re-sized")
         if size < self._c_string_size:
             self._c_string_size = size
             del self._a_buf[size:]  # type: ignore[union-attr]
@@ -2586,6 +2657,8 @@ class BytesIO(_BufferedIOBase):
         self: BytesIO = args[0]  # type: ignore[assignment]
         if not issubclass(type(state), tuple) or tuple.__len__(state) < 3:  # type: ignore[arg-type]
             raise TypeError(_tp_name(self) + ".__setstate__ argument should be 3-tuple, got " + _tp_name(state))
+        if self._d_exports > 0:                  # CHECK_EXPORTS, before the state is written
+            raise BufferError("Existing exports of data: object cannot be re-sized")
         # bytesio_setstate writes the buffer in with the stream's own write: a closed stream is its error, and so is what
         # is no buffer, None among it (RL-595, RL-596)
         _bio_check_closed(self)
@@ -2633,8 +2706,36 @@ class BytesIO(_BufferedIOBase):
         return self._a_buf is None
 
 
-class _BytesIOBuffer:                            # the exporter behind BytesIO.getbuffer: no instances from Python, and getbuffer stops by name
-    __slots__ = ()
+class _BytesIOBuffer:                            # bytesiobuf: the exporter behind BytesIO.getbuffer, no instances from Python
+    __slots__ = ("_source",)
+    __release__ = ("_source",)
+
+    def __buffer__(self, *args: object) -> object:   # wrap_buffer, then bytesiobuf_getbuffer (the count is the runtime's check)
+        """Return a buffer object that exposes the underlying memory of the object."""
+        flags = _buffer_flags(args[0])
+        if flags == 0x100 or flags == 0x200:     # PyBuffer_FillInfo's refusal, which bytesiobuf_getbuffer ignores
+            _refuse("the buffer of BytesIO.getbuffer()'s object asked with PyBUF_READ or PyBUF_WRITE alone (CPython returns with an error set)")
+        return memoryview._from_flags(self, flags)
+
+    def __release_buffer__(self, *args: object) -> None:   # wrap_releasebuffer
+        """Release the buffer object that exposes the underlying memory of the object."""
+        view = args[0]
+        if not _is_view(view):
+            raise TypeError("expected a memoryview object")
+        if view._obj_id != id(self):  # type: ignore[attr-defined]  # view->view.obj, which a released view keeps
+            raise ValueError("memoryview's buffer is not this object")
+        if view._hold is None:  # type: ignore[attr-defined]
+            raise ValueError("memoryview's buffer has already been released")
+        memoryview.release(view)  # type: ignore[arg-type]  # PyObject_CallMethodNoArgs(mview, "release")
+
+
+def _buffer_flags(value: object) -> int:         # wrap_buffer: PyNumber_AsSsize_t(arg, PyExc_OverflowError), then a C int
+    n = _number_index(value)
+    if n > _SSIZE_MAX or n < -_SSIZE_MAX - 1:
+        raise OverflowError("cannot fit 'int' into an index-sized integer")
+    if n > 2147483647 or n < -2147483648:
+        raise OverflowError("buffer flags out of range")
+    return n
 
 
 # ---- IncrementalNewlineDecoder (textio.c) ----

@@ -55,7 +55,7 @@ class AttributeModel(RuleBasedStateMachine):
         self.world.apply(("ring", tuple(classes), name, extra, tags, tuple(weaks[:len(classes)]), reviver, hold))
 
     # ---- buffers: exporters and the views that hold them (refmodel/objects.py, "Buffers") ----
-    @rule(slot=st.integers(0, BUFFER_SLOTS - 1), kind=st.sampled_from(("bytearray", "bytes")))
+    @rule(slot=st.integers(0, BUFFER_SLOTS - 1), kind=st.sampled_from(("bytearray", "bytes", "bytesio")))
     def buffer_new(self, slot: int, kind: str) -> None:
         self.world.apply(("buffer_new", slot, kind, self.world.new_tag()))
 
@@ -70,6 +70,10 @@ class AttributeModel(RuleBasedStateMachine):
     @rule(view=st.integers(0, VIEW_SLOTS - 1), of=st.integers(0, VIEW_SLOTS - 1), sliced=st.booleans())
     def view_of(self, view: int, of: int, sliced: bool) -> None:
         self.world.apply(("view_of", view, of, sliced))
+
+    @rule(view=st.integers(0, VIEW_SLOTS - 1), of=st.integers(0, VIEW_SLOTS - 1))
+    def view_export(self, view: int, of: int) -> None:
+        self.world.apply(("view_export", view, of))
 
     @rule(view=st.integers(0, VIEW_SLOTS - 1))
     def view_release(self, view: int) -> None:

@@ -1407,54 +1407,97 @@ class RefFunction:
 # The model has the managed buffer as an object that only unreleased views hold: the master's release is its death.
 # CPython's managed buffer lives on until the last view referring to it, released or not, is gone, which nothing a
 # program sees can tell from this: what it does after the master's release is free memory.
+#
+# Two exporters are not a bytes or a bytearray (the author's decision of 2026-11-28, Question 62). A view is one itself:
+# `view.__buffer__(flags)` (memory_getbuf) makes a new managed buffer whose master holds the view, and counts one export
+# of the view's own, which refuses its release (`_memory_release`: BufferError while `exports > 0`); the new buffer's end
+# (memory_releasebuf) takes it back and lets the view go. And `io.BytesIO.getbuffer()` makes an `_io._BytesIOBuffer`
+# holding the BytesIO, takes a view of it and lets it go (`Py_DECREF(buf)`), so the view's managed buffer is what keeps
+# it, and through it the BytesIO; its master counts the export on the BytesIO (bytesiobuf_getbuffer, `b->exports`), which
+# refuses a change of size while it lasts, and its end (bytesiobuf_releasebuffer) takes it back before the buffer object
+# is let go of, and with it the BytesIO.
+
+def export_holder(exporter: RefObject) -> RefObject:
+    """The object whose count of exports a buffer of `exporter` changes: a `_BytesIOBuffer`'s BytesIO, else the exporter."""
+    if exporter.cls.name == "_BytesIOBuffer":
+        source = exporter.state["source"]
+        assert isinstance(source, RefObject)
+        return source
+    return exporter
+
 
 class RefManagedBuffer(RefObject):
     """A managed buffer: `obj` is the exporter, while the master is held. Its end is mbuf_release: PyBuffer_Release of
-    the master, the exporter's count of exports first (bytearray_releasebuffer), then the exporter let go of."""
+    the master, the exporter's count of exports first (bytearray_releasebuffer, memory_releasebuf, bytesiobuf_releasebuffer),
+    then the exporter let go of."""
 
     def _clear_contents(self, late_weakrefs: bool = False, dying: bool = False) -> None:
         exporter = self.state["obj"]
         if isinstance(exporter, RefObject):
-            exporter.exports -= 1
+            export_holder(exporter).exports -= 1
         super()._clear_contents(late_weakrefs, dying)
 
 
-def buffer_classes(heap: Heap) -> tuple[RefClass, RefClass]:
-    """The two classes of a world's buffers: the managed buffer and the memoryview, each with its one field."""
+def buffer_classes(heap: Heap) -> tuple[RefClass, RefClass, RefClass]:
+    """The classes of a world's buffers: the managed buffer, the memoryview and BytesIO's buffer object, each with its one field."""
     mbuf = RefClass("managedbuffer", slots=("obj",), hidden=("obj",), release=("obj",), heap=heap, static=True)
     view = RefClass("memoryview", slots=("mbuf",), hidden=("mbuf",), release=("mbuf",), heap=heap, static=True)
-    return mbuf, view
+    bytesiobuf = RefClass("_BytesIOBuffer", slots=("source",), hidden=("source",), release=("source",), heap=heap, static=True)
+    return mbuf, view, bytesiobuf
 
 
-def view_new(classes: tuple[RefClass, RefClass], source: RefObject, is_view: bool) -> RefObject:
+def view_new(classes: tuple[RefClass, RefClass, RefClass], source: RefObject, is_view: bool) -> RefObject:
     """memoryview(source), a new reference's worth of object (the caller holds it): for an exporter a new managed buffer
     (PyObject_GetBuffer: one more export), for a view one more view of its managed buffer (mbuf_add_view; a slice is
-    made the same way). A released view refuses (CHECK_RELEASED)."""
-    mbuf_cls, view_cls = classes
+    made the same way). A released view refuses (CHECK_RELEASED). An exporter that is a view itself is `__buffer__`."""
+    mbuf_cls, view_cls, _ = classes
     if is_view:
         mbuf = source.state["mbuf"]
         if mbuf is UNSET:
             raise ValueError("operation forbidden on released memoryview object")
     else:
+        if source.cls is view_cls and source.state["mbuf"] is UNSET:   # memory_getbuf: CHECK_RELEASED_INT
+            raise ValueError("operation forbidden on released memoryview object")
         mbuf = RefManagedBuffer(mbuf_cls)
         incref(source)
         mbuf.state["obj"] = source
-        source.exports += 1
+        export_holder(source).exports += 1
     view = RefObject(view_cls)
     incref(mbuf)
     view.state["mbuf"] = mbuf
     return view
 
 
+def view_export(classes: tuple[RefClass, RefClass, RefClass], view: RefObject) -> RefObject:
+    """view.__buffer__(flags): a view of a new managed buffer whose master holds `view` and counts an export of its own."""
+    return view_new(classes, view, is_view=False)
+
+
+def bytesio_getbuffer(classes: tuple[RefClass, RefClass, RefClass], bytesio: RefObject) -> RefObject:
+    """io.BytesIO.getbuffer(): the buffer object made, holding the BytesIO; a view of it; the buffer object let go of."""
+    buf = RefObject(classes[2])
+    incref(buf)
+    incref(bytesio)
+    buf.state["source"] = bytesio
+    view = view_new(classes, buf, is_view=False)
+    decref(buf)
+    return view
+
+
 def view_release(view: RefObject) -> None:
-    """memoryview.release(): nothing for a view released already; else the view's hold on its managed buffer goes,
-    which is the master's release where it was the last view (_memory_release)."""
+    """memoryview.release(): nothing for a view released already; BufferError while something holds a buffer of the view
+    itself; else the view's hold on its managed buffer goes, which is the master's release where it was the last view
+    (_memory_release)."""
+    if view.state["mbuf"] is UNSET:
+        return
+    if view.exports > 0:
+        raise BufferError(f"memoryview has {view.exports} exported buffer{'s' if view.exports > 1 else ''}")
     mbuf, view.state["mbuf"] = view.state["mbuf"], UNSET
     decref(mbuf)
 
 
 def resize_check(exporter: RefObject) -> None:
-    """bytearray's _canresize: a bytearray with an export cannot change its size."""
+    """bytearray's _canresize, and BytesIO's check_exports: an exporter with an export cannot change its size."""
     if exporter.exports > 0:
         raise BufferError("Existing exports of data: object cannot be re-sized")
 

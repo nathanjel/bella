@@ -8,7 +8,6 @@ BlockingIOError __sizeof__
 BrokenPipeError __sizeof__
 BufferError __sizeof__
 BufferedRWPair __sizeof__
-BytesIO getbuffer
 BytesWarning __sizeof__
 ChildProcessError __sizeof__
 Compress __sizeof__
@@ -101,10 +100,7 @@ blake2b __sizeof__
 bool __sizeof__
 builtin __sizeof__
 bytearray __alloc__
-bytearray __buffer__
-bytearray __release_buffer__
 bytearray __sizeof__
-bytes __buffer__
 bytes __sizeof__
 chain __sizeof__
 classmethod __sizeof__

@@ -25,6 +25,7 @@ reads back as its place in the program's list, or "elsewhere" once dropped.
 from __future__ import annotations
 
 import functools
+import io
 import gc
 import random
 import types
@@ -71,6 +72,18 @@ class TaggedBytes(bytes):
 
     tag: str
     _log: list[Any]
+
+    def __del__(self) -> None:
+        self._log.append(self.tag)
+
+
+class TaggedStream(io.BytesIO):
+    """A BytesIO whose death is logged: an exporter through its buffer object (getbuffer)."""
+
+    def __init__(self, tag: str, log: list[Any]) -> None:
+        super().__init__(b"ab")
+        self.tag = tag
+        self._log = log
 
     def __del__(self) -> None:
         self._log.append(self.tag)
@@ -1031,6 +1044,8 @@ class World:
         incref(m)
         if kind == "bytearray":
             r: Any = TaggedOctets(tag[1], self.real_deaths)
+        elif kind == "bytesio":
+            r = TaggedStream(tag[1], self.real_deaths)
         else:
             r = TaggedBytes(b"ab")
             r.tag, r._log = tag[1], self.real_deaths
@@ -1043,13 +1058,18 @@ class World:
         return ("value", None), ("value", None)
 
     def op_view_new(self, v: int, b: int) -> tuple[Outcome, Outcome]:
-        """memoryview(exporter), kept in a view slot."""
+        """memoryview(exporter), or a BytesIO's getbuffer(), kept in a view slot."""
         source = self.exporters[b]
         if source is None:
             return ("value", "empty"), ("value", "empty")
-        m = O.view_new(self.buffer_classes, source[0], is_view=False)
-        incref(m)
-        r = memoryview(source[1])
+        if source[2] == "bytesio":
+            m = O.bytesio_getbuffer(self.buffer_classes, source[0])
+            incref(m)
+            r = source[1].getbuffer()
+        else:
+            m = O.view_new(self.buffer_classes, source[0], is_view=False)
+            incref(m)
+            r = memoryview(source[1])
         del source
         self._set_view(v, (m, r))
         del m, r
@@ -1075,6 +1095,26 @@ class World:
         made.clear()
         return out
 
+    def op_view_export(self, v: int, w: int) -> tuple[Outcome, Outcome]:
+        """view.__buffer__(0): a view of a new managed buffer that holds the view, which cannot be released while it lasts."""
+        source = self.views[w]
+        if source is None:
+            return ("value", "empty"), ("value", "empty")
+        made: list[Any] = []
+
+        def model() -> None:
+            made.append(O.view_export(self.buffer_classes, source[0]))
+
+        def real() -> None:
+            made.append(source[1].__buffer__(0))
+
+        out = _outcome(model), _outcome(real)
+        if len(made) == 2:
+            incref(made[0])
+            self._set_view(v, (made[0], made[1]))
+        made.clear()
+        return out
+
     def op_view_release(self, v: int) -> tuple[Outcome, Outcome]:
         held = self.views[v]
         if held is None:
@@ -1087,31 +1127,39 @@ class World:
         return ("value", None), ("value", None)
 
     def op_resize(self, b: int) -> tuple[Outcome, Outcome]:
-        """A bytearray grown by one and shrunk again: BufferError while anything holds an export of it."""
+        """A bytearray grown by one and shrunk again, or a BytesIO written past its end and truncated: BufferError while
+        anything holds an export of it."""
         held = self.exporters[b]
-        if held is None or held[2] != "bytearray":
+        if held is None or held[2] == "bytes":
             return ("value", "no bytearray"), ("value", "no bytearray")
-        m, r, _ = held
+        m, r, kind = held
 
         def model() -> None:
             O.resize_check(m)
 
         def real() -> None:
-            r.append(1)
-            r.pop()
+            if kind == "bytesio":
+                r.seek(2)
+                r.write(b"x")
+                r.truncate(2)
+            else:
+                r.append(1)
+                r.pop()
 
         return _outcome(model), _outcome(real)
 
     def random_buffer_op(self, rng: random.Random) -> tuple[Any, ...]:
         roll = rng.random()
         if roll < 0.15:
-            return ("buffer_new", rng.randrange(BUFFER_SLOTS), rng.choice(("bytearray", "bytearray", "bytes")), self.new_tag())
+            return ("buffer_new", rng.randrange(BUFFER_SLOTS), rng.choice(("bytearray", "bytearray", "bytes", "bytesio")), self.new_tag())
         if roll < 0.22:
             return ("buffer_drop", rng.randrange(BUFFER_SLOTS))
         if roll < 0.42:
             return ("view_new", rng.randrange(VIEW_SLOTS), rng.randrange(BUFFER_SLOTS))
-        if roll < 0.58:
+        if roll < 0.52:
             return ("view_of", rng.randrange(VIEW_SLOTS), rng.randrange(VIEW_SLOTS), rng.random() < 0.5)
+        if roll < 0.58:
+            return ("view_export", rng.randrange(VIEW_SLOTS), rng.randrange(VIEW_SLOTS))
         if roll < 0.72:
             return ("view_release", rng.randrange(VIEW_SLOTS))
         if roll < 0.84:

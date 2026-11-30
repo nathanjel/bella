@@ -1,7 +1,4 @@
 # rows that stop by name: what the runtime lacks (conformance/names-baseline.txt and the stops it words)
-3 => memoryview.hex (CPython has it; the runtime does not yet)
-4 => memoryview.hex (CPython has it; the runtime does not yet)
-6 => memoryview.cast (CPython has it; the runtime does not yet)
 11 => binascii.b2a_uu
 12 => binascii.b2a_qp
 13 => binascii.a2b_qp

@@ -1,0 +1,12 @@
+{
+ "case": "C-6-27_a_views_own_methods.py",
+ "clause": "C-6-27",
+ "spec": "section 6 (built-in types: memoryview)",
+ "status": "P1",
+ "source": "the author's decisions of 2026-11-24 (Question 40: B) and 2026-11-28 (Question 62: A; RL-994); Objects/memoryobject.c",
+ "recorded_with": "3.15.2",
+ "authoritative": true,
+ "stdout": "hex: b901ef10 b9:01:ef:10 b901:ef10 b901:ef10 b9-01ef10 b9_01_ef_10 b9 01 ef 10 b901ef10 b901ef10  b9|ef 10ef01b9 01ef\nhex refused: ValueError ValueError TypeError ValueError TypeError TypeError 'b901ef10' TypeError TypeError ValueError ValueError\ncount: 3 2 0 0 0 2 0 TypeError ValueError\nindex: 0 1 3 6 2 4 0 6 2 ValueError ValueError TypeError TypeError TypeError ValueError\nasked: 2 7 2 10\ntoreadonly: True False True True b'abcd' TypeError TypeError True True True True\nafter: bytearray(b'Abcd') b'Abcd' ValueError BufferError ValueError TypeError\ncast: b 1 4 (4,) (1,) True [97, -1, 1, 122] | c 1 4 (4,) (1,) True [b'a', b'\\xff', b'\\x01', b'z'] | @B 1 4 (4,) (1,) True [97, 255, 1, 122] | B 1 4 (4,) (1,) True [97, 255, 1, 122] | B 1 4 (4,) (1,) True [97, 255, 1, 122] | b 1 4 (4,) (1,) True [97, -1, 1, 122] | c 1 0 (0,) (1,) True []\nitems: -1 122 b'a' [b'\\xff', b'\\x01'] [b'a', b'\\xff', b'\\x01', b'z'] [97, -1, 1, 122] 255 b'z\\x01\\xffa' True 1 3 1 2 61ff017a\ncast refused: TypeError ValueError ValueError ValueError TypeError ValueError TypeError TypeError TypeError ValueError ValueError TypeError ValueError TypeError TypeError 'c' UnicodeEncodeError\nequal: False False True True True True True True True False False\nhash: True True True\nwritten: bytearray(b'\\xfe\\x7fZd') ValueError ValueError TypeError TypeError ValueError TypeError ValueError TypeError ValueError bytearray(b'\\xfe\\x7fZd')\nslices: bytearray(b'1XY2efRS')\noverlap: bytearray(b'11XYefRS')\nreversed: bytearray(b'zzzzefgh') b'zzzzefgh'\nslices refused: ValueError ValueError TypeError TypeError ValueError ValueError TypeError TypeError TypeError None bytearray(b'zzzzefgh')\nformats alike: bytearray(b'QQWWefgh') ValueError\nreleased by a bound: ValueError ValueError\nthe source is held while the bounds are converted\nbounds: b'abyz' bytearray(b'ab')\n",
+ "stderr": "",
+ "exit_code": 0
+}

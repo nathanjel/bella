@@ -24,9 +24,10 @@ bool is_bytes_like(Obj v) { return is_kind(v, Kind::Bytes) || is_kind(v, Kind::B
 std::string& bytes_data(Obj v) { return static_cast<BytesObject*>(v.object())->data; }
 
 // ---- a memoryview's octets (runtime/prelude/memoryview.py; refmodel/objects.py, "Buffers") ----
-// A view keeps its hold on the exporter in `_hold` (None once released), where the hold's `_obj` is the exporter, and the
-// items in `_start`, `_step` and `_length`. While the hold lasts a bytearray cannot change its size, so a contiguous view's
-// octets can be read where they are for as long as the caller holds the view.
+// A view keeps its hold on the exporter in `_hold` (None once released), where the hold's `_obj` is the exporter and its
+// `_data` the bytes or bytearray the octets are in (the exporter itself, or what a view of a view or a BytesIO's buffer
+// object has them in), and the items in `_start`, `_step` and `_length`. While the hold lasts a bytearray cannot change its
+// size, so a contiguous view's octets can be read where they are for as long as the caller holds the view.
 bool is_memoryview(Obj v) { return types().memoryview != nullptr && v.is_object() && type_of(v) == types().memoryview; }
 namespace {
 struct ViewParts {
@@ -42,8 +43,8 @@ std::int64_t field_int(Obj v, const char* name) {
 ViewParts view_parts(Obj v) {                     // CHECK_RELEASED, and where the items are
     Ref hold = state_get(v, intern("_hold"));
     if (hold.get() == None()) raise_new("ValueError", "operation forbidden on released memoryview object");
-    Ref exporter = state_get(hold.get(), intern("_obj"));
-    return {exporter.get(), field_int(v, "_start"), field_int(v, "_step"), field_int(v, "_length")};   // the view holds the exporter
+    Ref data = state_get(hold.get(), intern("_data"));
+    return {data.get(), field_int(v, "_start"), field_int(v, "_step"), field_int(v, "_length")};   // the view holds what they are in
 }
 }  // namespace
 bool view_simple_ok(Obj v) {
@@ -97,6 +98,66 @@ Ref i_view_ok(Obj, Args a) {
     positional_only(a, "_view_ok", 1, 1);
     return Ref::steal(boolean(is_memoryview(a.pos(0)) && view_simple_ok(a.pos(0))));
 }
+
+// _view_target(view[, writable]): PyObject_GetBuffer(view, PyBUF_WRITABLE), or PyBUF_SIMPLE with writable false, as a
+// consumer takes it, without the hold (the caller's _buffer_export): (the bytearray, or bytes, the octets are in, the first
+// octet, how many) for a view that is not released, has its items next to each other and, asked to, is writable; None where
+// memory_getbuf would refuse
+Ref i_view_target(Obj, Args a) {
+    positional_only(a, "_view_target", 1, 2);
+    Obj v = a.pos(0);
+    bool writable = a.npos < 2 || truth(a.pos(1));
+    if (!is_memoryview(v) || !view_simple_ok(v) || (writable && truth(state_get(v, intern("_readonly")).get()))) return none_ref();
+    ViewParts p = view_parts(v);
+    if (writable && !is_kind(p.exporter, Kind::ByteArray)) return none_ref();   // a writable view's octets are a bytearray's
+    return tuple_new({p.exporter, Obj::small(p.start), Obj::small(p.length)});
+}
+
+// _view_of_memory(data, start, length, readonly): PyMemoryView_FromMemory for _io, memoryview.py's own function of that name
+Ref& view_of_memory_function() {
+    static Ref f;
+    return f;
+}
+Ref i_view_of_memory(Obj, Args a) {
+    positional_only(a, "_view_of_memory", 4, 4);
+    if (view_of_memory_function().get().is_unset()) throw NotImplemented("_view_of_memory before memoryview.py has run");
+    return invoke(view_of_memory_function().get(), {a.pos(0), a.pos(1), a.pos(2), a.pos(3)});
+}
+
+// __buffer__ of bytes and bytearray (wrap_buffer, then _PyMemoryView_FromBufferProc with bytes_buffer_getbuffer or
+// bytearray_getbuffer): the flags as a C int, PyBuffer_FillInfo's refusals, and a view made as memoryview._from_flags makes
+// one (PyObject_GetBuffer's own refusal of PyBUF_READ and PyBUF_WRITE, which it would word with another line, is met first)
+namespace {
+Ref buffer_m(Obj self, Args a) {
+    if (a.nkw != 0) raise_new("TypeError", "wrapper __buffer__() takes no keyword arguments");
+    if (a.npos != 1) raise_new("TypeError", "__buffer__ expected 1 argument, got " + std::to_string(a.npos));
+    Ref index = int_index_of(a.pos(0));          // PyNumber_AsSsize_t(arg, PyExc_OverflowError)
+    std::int64_t flags = 0;
+    if (!int_fits_i64(index.get(), flags)) raise_new("OverflowError", "cannot fit 'int' into an index-sized integer");
+    if (flags > 2147483647 || flags < -2147483648LL) raise_new("OverflowError", "buffer flags out of range");
+    if (flags == 0x100 || flags == 0x200) raise_new("SystemError", "Objects/abstract.c:785: bad argument to internal function");
+    if ((flags & 1) != 0 && is_kind(self, Kind::Bytes)) raise_new("BufferError", "Object is not writable.");
+    Ref from_flags = getattr(Obj::of(types().memoryview), intern("_from_flags"));
+    return invoke(from_flags.get(), {self, Obj::small(flags)});
+}
+// bytearray.__release_buffer__ (wrap_releasebuffer): a view whose buffer is this bytearray's is released. A view keeps the
+// identity of the object its buffer is of (`view.obj`) after its release, as `_obj_id`
+Ref release_buffer_m(Obj self, Args a) {
+    if (a.nkw != 0) raise_new("TypeError", "wrapper __release_buffer__() takes no keyword arguments");
+    if (a.npos != 1) raise_new("TypeError", "__release_buffer__ expected 1 argument, got " + std::to_string(a.npos));
+    Obj view = a.pos(0);
+    if (!is_memoryview(view)) raise_new("TypeError", "expected a memoryview object");
+    std::int64_t of = 0;
+    Ref kept = state_get(view, intern("_obj_id"));
+    int_fits_i64(kept.get(), of);
+    if (of == 0) return none_ref();              // a view of no object's (PyMemoryView_FromMemory): "Already released, ignore"
+    if (of != static_cast<std::int64_t>(reinterpret_cast<std::uintptr_t>(self.object()) >> 1))   // id(self)
+        raise_new("ValueError", "memoryview's buffer is not this object");
+    if (state_get(view, intern("_hold")).get() == None()) raise_new("ValueError", "memoryview's buffer has already been released");
+    Ref release = getattr(view, intern("release"));   // PyObject_CallMethodNoArgs(mview, "release")
+    return invoke(release.get(), {});
+}
+}  // namespace
 
 namespace {
 const Str* N(const char* s) { return intern(s); }
@@ -1898,6 +1959,9 @@ void init_bytes() {
         method(c, "fromhex", fromhex_m, Binding::ClassMethod);
     }
     method(t.bytes, "__bytes__", bytes_dunder_m);
+    method(t.bytes, "__buffer__", buffer_m);
+    method(t.bytearray, "__buffer__", buffer_m);
+    method(t.bytearray, "__release_buffer__", release_buffer_m);
     method(t.bytes, "__getnewargs__", getnewargs_m);
     method(t.bytearray, "__init__", bytearray_init_m);
     method(t.bytearray, "__setitem__", setitem_m);

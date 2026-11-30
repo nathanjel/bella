@@ -1,0 +1,12 @@
+{
+ "case": "C-6-28_the_buffer_protocol_of_octets.py",
+ "clause": "C-6-28",
+ "spec": "section 6 (built-in types: bytes, bytearray, memoryview), section 7 (io.BytesIO)",
+ "status": "P1",
+ "source": "the author's decisions of 2026-11-24 (Question 40: B) and 2026-11-28 (Question 62: A; RL-995, RL-997);",
+ "recorded_with": "3.15.2",
+ "authoritative": true,
+ "stdout": "bytes: B 3 True (3,) (1,) [97, 98, 99] True B 3 True (3,) (1,) [97, 98, 99] BufferError BufferError SystemError SystemError TypeError TypeError TypeError TypeError OverflowError OverflowError False wrapper_descriptor\nbytearray: B 4 False (4,) (1,) [65, 120, 121, 122] True bytearray(b'Axyz') BufferError TypeError TypeError ValueError ValueError wrapper_descriptor\nreleased: <released memory  bytearray(b'Axyz!') ValueError\na slice released: <released memory  b'Axyz!' BufferError\nview: B 6 True (6,) (1,) [97, 98, 99, 100, 101, 102] True True BufferError True BufferError BufferError B 3 True (3,) (2,) [97, 99, 101] BufferError BufferError BufferError BufferError B 1 True (1,) (1,) [98]\nformats: B c @b ValueError ValueError\ninner released: <released memory  ValueError None <released memory  ValueError\na buffer dropped: None <released memory \nfrom flags: B 2 True (2,) (1,) [97, 98] False True BufferError TypeError TypeError OverflowError SystemError b'q' classmethod_descriptor\nBuffer: [True, True, True, True, False, False, False] True True False True\ngetbuffer: B 11 False (11,) (1,) [74, 101, 108, 108, 111, 32, 87, 79, 82, 76, 68] b'Jello WORLD' _io _BytesIOBuffer b'WORLD' 11 0 b'Jello'\nheld: BufferError BufferError BufferError BufferError BufferError BufferError TypeError False\ntwo more: BufferError True True\nall released: 1 b'Jello!WORLD' 5 b'Jello'\nthe view keeps the stream: True b'kept'\nand lets it go: True\nclosed: ValueError B 0 False (0,) (1,) [] True True\nfile_digest: ba7816bf8f01cfea\n",
+ "stderr": "",
+ "exit_code": 0
+}

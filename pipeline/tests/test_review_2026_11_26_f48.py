@@ -28,8 +28,8 @@ argument list a line), one row a process, compared on standard output, standard 
   and what the program or a late finaliser stored in sys, which CPython lets go of when it clears sys's dict last.
 * A view wherever bytes-like data is taken (`views`, 564 rows, and `viewsmore`, 48: the q40 reviewer's sweeps, RL-992):
   `int()` and `float()` of a view, a bytearray compared with one, and `os.setxattr` agree now; what is not written yet
-  stops by name (codecs outside phase 1, six functions of binascii, a view written into), and a buffered writer's raw
-  write() waits for Question 40 (RL-991).
+  stops by name (codecs outside phase 1, six functions of binascii); a view written into and a buffered writer's raw
+  write() agree since Question 40's step (RL-991, C-6-27, C-6-28, C-7-100).
 * The fourteen names of the lock machinery, every way a program reaches one (`locknames`, the c07 reviewer's 467 rows, whose
   289 stops are its own `stops.txt`; RL-1065 to RL-1068): a read, a delete and a store stop with D-33's words; the import
   system's functions are the importlib module's attributes at each call (`importcalls`, 8 rows: a replaced `_find_and_load`,
@@ -177,19 +177,12 @@ KINDS = ("int", "none", "bytes", "float", "list", "tuple", "strsub", "strsub2", 
 HOOKED_NAME = "bella: not implemented: an import by a name whose class overrides str's "
 
 _CODEC = " (not a phase-1 codec: specification section 7)"
-_WRITTEN_INTO = "a memoryview as a writable buffer ("
 VIEW_STOPS: dict[str, str] = {
     **{"codecs." + name: "_codecs." + name + _CODEC for name in ("escape_decode", "unicode_escape_decode", "raw_unicode_escape_decode", "charmap_decode")},
     **{"binascii." + name: "binascii." + name for name in ("crc_hqx", "b2a_qp", "a2b_qp", "b2a_uu", "b2a_base85", "b2a_ascii85")},
     **{"binascii." + name: "binascii." + made for name, made in (("a2b_uu", "b2a_uu"), ("a2b_base85", "b2a_base85"), ("a2b_ascii85", "b2a_ascii85"))},
     **{"base64." + name: "binascii." + made for name, made in (("b85encode", "b2a_base85"), ("b85decode", "b2a_base85"), ("a85encode", "b2a_ascii85"),
                                                                ("a85decode", "b2a_ascii85"), ("z85encode", "b2a_base85"))},
-    **{row: _WRITTEN_INTO + said + ")" for row, said in (
-        ("BytesIO.readinto", "readinto() argument"), ("BufferedIOBase.readinto default", "readinto() argument"),
-        ("BufferedIOBase.readinto1 default", "readinto1() argument"), ("BufferedRandom.readinto", "readinto() argument"),
-        ("BufferedRWPair.readinto", "readinto() argument"), ("FileIO.readinto", "readinto() argument 1"),
-        ("os.readinto", "readinto() argument 2"), ("struct.pack_into", "pack_into() argument 2"), ("Struct.pack_into", "pack_into() argument 1"))},
-    **{row: "os: a memoryview as a buffer to read into" for row in ("os.readv", "os.preadv")},
 }
 # rows where the compiled program stops by name, CPython doing what a compiled program cannot
 STOPS: dict[tuple[str, tuple[str, ...]], str] = {
@@ -203,10 +196,9 @@ STOPS: dict[tuple[str, tuple[str, ...]], str] = {
     ("a45dir", ("subclass_plain",)): "bella: not implemented: a subclass of the module type (step 3b)",
     ("moduletype", ("iobase subclasses",)): "bella: not implemented: the subclasses of the built-in type '_io._IOBase': CPython's list names its own classes",
     ("moduletype", ("ref subclasses",)): "bella: not implemented: the subclasses of the built-in type 'weakref.ReferenceType': CPython's list names its own classes",
-    # the view sweep (RL-992): what stops by name there is what is not written yet, whatever the buffer, and a view where a
-    # buffer is written into (Question 40's queue)
+    # the view sweep (RL-992): what stops by name there is what is not written yet, whatever the buffer (a view written
+    # into agrees since Question 40's step, C-6-27, C-6-28, C-7-100)
     **{("views", (row, kind)): "bella: not implemented: " + words for row, words in VIEW_STOPS.items() for kind in "cws"},
-    **{("viewsmore", ("os.readinto", kind)): "bella: not implemented: a memoryview as a writable buffer (readinto() argument 2)" for kind in "cw"},
     **{("importnames", (entry, kind, target)): HOOKED_NAME for entry in ("__import__", "importlib.__import__")
        for kind in ("hashed", "equal", "added", "parted", "upper", "starts", "hooked") for target in ("found", "loaded", "missing")},
     # the names of sys that E-04 names stop with its words (RL-1102), as importlib.reload does
@@ -293,10 +285,9 @@ REGISTERED: dict[tuple[str, tuple[str, ...]], tuple[str, str]] = {
     ("cmodules", ("args", "12")): ("D-20", "Decimal(1).quantize(Decimal('1e-400'), context) -> InvalidOperation "
                                            "('quantize result has too many digits for current context',)\n"),
 }
-# rows that differ until the author has decided: a buffered writer hands a program's raw write() a bytes where CPython hands
-# a read-only memoryview (RL-991, with Question 40)
-OPEN: frozenset[tuple[str, tuple[str, ...]]] = frozenset({("viewsmore", ("BufferedRandom.write", kind)) for kind in "bacw"} |
-                                                          {("a45more", ("native_direct",))})   # sys's and builtins' order: RL-1061
+# rows that differ until the author has decided (a buffered writer's raw write() is handed CPython's read-only memoryview
+# since Question 40's step: RL-991, C-7-100)
+OPEN: frozenset[tuple[str, tuple[str, ...]]] = frozenset({("a45more", ("native_direct",))})   # sys's and builtins' order: RL-1061
 
 
 def rows_of(probe: str) -> list[tuple[str, ...]]:

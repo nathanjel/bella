@@ -1,0 +1,12 @@
+{
+ "case": "C-7-100_a_buffered_streams_views.py",
+ "clause": "C-7-100",
+ "spec": "section 7 (io: the buffered classes), section 6 (memoryview)",
+ "status": "P1",
+ "source": "the author's decision of 2026-11-28 (Question 62: A; RL-991, RL-993); Modules/_io/bufferedio.c",
+ "recorded_with": "3.15.2",
+ "authoritative": true,
+ "stdout": "  readinto: memoryview 8 False None B True ValueError\n  readinto: memoryview 8 False None B True ValueError\nread: b'ab' b'cdef'\nkept: <memory  b'def' 8 2 None None <released memory \n  readinto: memoryview 8 False None B True ValueError\naliases the buffer: b'def' b'g' b'ghi'\n  readinto: memoryview 18 False None B True ValueError\n  readinto: memoryview 15 False None B True ValueError\n  readinto: memoryview 12 False None B True ValueError\n  readinto: memoryview 9 False None B True ValueError\n  readinto: memoryview 8 False None B True ValueError\n  readinto: memoryview 5 False None B True ValueError\na large readinto: 20 bytearray(b'hijklmnopqrstuvwxyza')\ninto the program's: 5 False\nwritten through: bytearray(b'hijk') None None b'za' True\nrelease: None <memory  b'Z'\n  write: memoryview b'abcde' True None TypeError True\n  write: memoryview b'XYZ' True None TypeError True\nthe buffer again: b'XYZde' b'XYZ' TypeError\n  write: memoryview b'0123456789abcdef' True None TypeError True\na large write: b'#123' 16 None None\n  write: memoryview b'ABCDEFGHIJ' True None TypeError True\n  write: memoryview b'0123456789' True None TypeError True\nfrom views: [b'ABCDEFGHIJ', b'0123456789'] None\n",
+ "stderr": "",
+ "exit_code": 0
+}

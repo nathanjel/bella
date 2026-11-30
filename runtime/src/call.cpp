@@ -4444,7 +4444,7 @@ int run_program(int argc, char** argv, ModuleBody main_body, const char* main_fi
                 if (std::string_view(pm_entry.name) == "builtins")   // builtins.py: input()
                     for (auto [n, fn] : std::initializer_list<std::pair<const char*, NativeFn>>{
                              {"_bella_isatty", i_bella_isatty}, {"_bella_readline", i_bella_readline}, {"_bella_type_name", i_bella_type_name},
-                             {"_bella_refuse", i_bella_refuse}}) {
+                             {"_bella_refuse", i_bella_refuse}, {"_bella_holds", i_bella_holds}}) {   // memoryview.py: struct, where it compares
                         Ref b = own(new Builtin(n, fn));
                         put(pm->dict, n, b.get());
                     }
@@ -4500,6 +4500,7 @@ int run_program(int argc, char** argv, ModuleBody main_body, const char* main_fi
                             if (static_cast<ClassObject*>(v.object())->name == "memoryview") {   // the type the runtime's buffers ask for
                                 types().memoryview = static_cast<ClassObject*>(v.object());
                                 types().memoryview->final_type = cpython_has("final", "memoryview");
+                                view_of_memory_function() = Ref::share(dict_get(pm->dict, Obj::of(intern("_view_of_memory"))));
                             }
                         }
                         if (is_kind(v, Kind::PyFunction)) v.object()->cls = types().builtin;   // print is a builtin

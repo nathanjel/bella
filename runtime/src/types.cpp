@@ -169,6 +169,10 @@ static void wrapper_checks(const std::string& name, Args a) {
     static const std::unordered_set<std::string_view> ternary{"__setitem__", "__setattr__", "__set__"};
     static const std::unordered_set<std::string_view> variable{"__get__", "__pow__", "__rpow__", "__ipow__"};
     if (variable.contains(name)) return;
+    if (name == "__buffer__" || name == "__release_buffer__") {   // wrap_buffer, wrap_releasebuffer: PyArg_UnpackTuple, by name
+        if (a.npos != 1) raise_new("TypeError", name + " expected 1 argument, got " + std::to_string(a.npos));
+        return;
+    }
     if (ternary.contains(name)) {                // wrap_sq_setitem and the others: PyArg_UnpackTuple
         if (a.npos != 2) raise_new("TypeError", name + " expected 2 arguments, got " + std::to_string(a.npos));
         return;

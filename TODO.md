@@ -839,7 +839,8 @@ author has seen the measurement. In this order:
 * **The queue, in order** (RL-1097, RL-1098; written 2026-11-29, the author's to reorder). What closes phase 1 first,
   then the answered steps that change the call, together, then the rest:
   1. ~~*1c's gate*~~ (Question 32; its entry under Gate 0): reached 2026-11-29 (`e77c152`).
-  2. *The view of octets* (Questions 40 and 62, \[P1\]: "it needs to be solid early on").
+  2. ~~*The view of octets*~~ (Questions 40 and 62, \[P1\]: "it needs to be solid early on"): done 2026-11-30 (its entry
+     under the memoryview below; C-6-27, C-6-28, C-7-100).
   3. *Section 4's compile-time refusals and the eval legs* (RL-1102), which section 4 promises.
   4. *The stack's cost items* (Question 70, under Later): frame slots reused by liveness, `_json`'s walk in C++, a thin
      `invoke` measured; before 5, since both rewrite what a call keeps on the stack (RL-1098).
@@ -929,7 +930,16 @@ The review log has each with its reproduction (`docs/reviews/review-log.md`, RL-
 * **The minimal memoryview: done 2026-11-22 (C-6-25, spec v0.29; DECISIONS).** A consumer holds a buffer of a view while
   it runs: RL-702 and RL-583, done 2026-11-23 for the preludes' functions with a later converted argument. Of the nine
   \[P1\] cases outside the compiled baseline six are left, all waiting for the collector.
-* **All of a one-dimensional view of octets (the author, Question 40, 2026-11-24: B, "it needs to be solid early on";
+* ~~**All of a one-dimensional view of octets**~~ **done 2026-11-30** (C-6-27: `hex`, `count`, `index`, `toreadonly`, `cast`
+  and slice assignment; C-6-28: the buffer protocol of the three types, `_from_flags`, the Buffer ABC and
+  `io.BytesIO.getbuffer()` with its hold; C-7-100: the views a buffered stream hands its raw stream; the writers into a
+  buffer in `pipeline/tests/test_memoryview.py`'s `written_into`, which is the sweep; the model has a view exporting itself
+  and BytesIO's buffer object). Three things stop by name, each exotic: comparing views whose formats differ in a program
+  that imports no `struct` (CPython imports it to compare them; for the author by class, no use found), `_io._BytesIOBuffer`'s
+  `__buffer__` asked for `PyBUF_READ` or `PyBUF_WRITE` alone (CPython returns with an error set), and a raw `readinto()`
+  that keeps the view a `read()` or `read1()` handed it (CPython's is of the memory of the bytes it returns; here a
+  bytearray is copied out). `__sizeof__` stays with Question 35's step. The step's text:
+  **All of a one-dimensional view of octets (the author, Question 40, 2026-11-24: B, "it needs to be solid early on";
   spec v0.36; widened by Question 62, 2026-11-28: A, spec v0.57; DECISIONS).** Case first, CPython passing: `hex` (with a
   separator and bytes per separator), `count`, `index`, `toreadonly`, `cast` to a one-byte format (`B`, `b`, `c`; RL-994),
   `__buffer__` and `__release_buffer__` of the view and of `bytes` and `bytearray`, and `collections.abc.Buffer` for the

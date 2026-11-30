@@ -31,10 +31,14 @@ try:
     _repr_text                                   # noqa: B018  # %R: the characters of an object's repr, an exact str (RL-748's class)
     _type_name                                   # noqa: B018  # _PyType_Name(Py_TYPE(x)): tp_name after its last dot, no attribute of the class (RL-767)
     _is_view                                     # noqa: B018  # the object is a memoryview, whatever builtins.memoryview is now
+    _view_target                                 # noqa: B018  # a writable view's (bytearray, first octet, length), or None
 except NameError:
 
     def _is_view(value: object) -> bool:         # a stand-in for CPython's run of this file
         return type(value) is memoryview
+
+    def _view_target(value: object) -> tuple[bytearray, int, int] | None:   # a stand-in for CPython's run of this file
+        raise ImportError("this file needs the runtime's primitives")
 
     from collections.abc import Callable
     from typing import Any
@@ -140,12 +144,18 @@ def _buffer(value: object) -> bytes:             # Py_buffer, read-only: the byt
     return _buffer_bytes(value)
 
 
-def _rw_buffer(value: object, function: str, position: int) -> bytearray:   # Py_buffer(accept={rwbuffer}): a bytearray, the one writable buffer
+def _rw_buffer(value: object, function: str, position: int) -> tuple[bytearray, int, int]:
+    """Py_buffer(accept={rwbuffer}): PyObject_GetBuffer(PyBUF_WRITABLE), held until the caller's _buffer_export(value, -1): the
+    bytearray the octets are in, the first and how many (a bytearray's own, or a writable view's with its items next to each
+    other; any other view's refusal is the converter's TypeError)."""
     if issubclass(type(value), bytearray):
-        return value  # type: ignore[return-value]
-    if _is_view(value):
-        _bella_refuse("a memoryview as a writable buffer (" + function + "() argument " + str(position) + ")")
-    if not issubclass(type(value), bytes) and _has_slot(value, "__buffer__"):
+        _buffer_export(value, 1)
+        return value, 0, bytearray.__len__(value)  # type: ignore[arg-type, return-value]
+    target = _view_target(value) if _is_view(value) else None
+    if target is not None:
+        _buffer_export(value, 1)
+        return target
+    if not _is_view(value) and not issubclass(type(value), bytes) and _has_slot(value, "__buffer__"):
         _bella_refuse("[P2+] the buffer protocol (__buffer__)")
     raise TypeError(function + "() argument " + str(position) + " must be read-write bytes-like object, not " + _tp_name(value))
 
@@ -683,23 +693,26 @@ def _pack_values(s: Struct, name: str, values: tuple[object, ...]) -> bytes:   #
 
 
 def _pack_into_buffer(s: Struct, name: str, position: int, buffer: object, offset_arg: object, values: tuple[object, ...]) -> None:
-    """Struct_pack_into_impl; position is the buffer's place among the arguments (1 for the method, 2 for the function)."""
-    target = _rw_buffer(buffer, name, position)
-    offset = _ssize(offset_arg)
-    codes, size, length, little = _ready(s)      # the arguments are converted first, as the clinic's code does
-    if len(values) != length:
-        raise error(name + " expected " + str(length) + " items for packing (got " + str(len(values)) + ")")
-    buflen = bytearray.__len__(target)           # the buffer's length, whatever a subclass's __len__ says
-    if offset < 0:
-        if offset + size > 0:
-            raise error("no space to pack " + str(size) + " bytes at offset " + str(offset))
-        if offset + buflen < 0:
-            raise error("offset " + str(offset) + " out of range for " + str(buflen) + "-byte buffer")
-        offset += buflen
-    if buflen - offset < size:
-        raise error(name + " requires a buffer of at least " + str(size + offset) + " bytes for packing " + str(size)
-                    + " bytes at offset " + str(offset) + " (actual buffer size is " + str(buflen) + ")")
-    _pack_into(codes, size, length, little, values, target, offset)
+    """Struct_pack_into_impl; position is the buffer's place among the arguments (1 for the method, 2 for the function). The
+    buffer is held from its conversion to the clinic's exit, so the values' conversions cannot resize or release it."""
+    target, base, buflen = _rw_buffer(buffer, name, position)   # the buffer's length, whatever a subclass's __len__ says
+    try:
+        offset = _ssize(offset_arg)
+        codes, size, length, little = _ready(s)  # the arguments are converted first, as the clinic's code does
+        if len(values) != length:
+            raise error(name + " expected " + str(length) + " items for packing (got " + str(len(values)) + ")")
+        if offset < 0:
+            if offset + size > 0:
+                raise error("no space to pack " + str(size) + " bytes at offset " + str(offset))
+            if offset + buflen < 0:
+                raise error("offset " + str(offset) + " out of range for " + str(buflen) + "-byte buffer")
+            offset += buflen
+        if buflen - offset < size:
+            raise error(name + " requires a buffer of at least " + str(size + offset) + " bytes for packing " + str(size)
+                        + " bytes at offset " + str(offset) + " (actual buffer size is " + str(buflen) + ")")
+        _pack_into(codes, size, length, little, values, target, base + offset)
+    finally:
+        _buffer_export(buffer, -1)               # PyBuffer_Release: the clinic's exit
 
 
 def _unpack_buffer(s: Struct, buffer: object) -> tuple[object, ...]:   # Struct_unpack_impl

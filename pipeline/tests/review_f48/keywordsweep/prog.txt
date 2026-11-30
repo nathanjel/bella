@@ -1,7 +1,7 @@
 # Review F48, RL-1076: the reviewer's sweep of RL-924's class (review A43), kept as a test; it found RL-1075, fixed
 # 2026-11-27. A built-in given an unknown keyword refuses the call before it converts an argument (runs the program's
-# __index__, __int__, __float__ or __bool__), as CPython's argument clinic does: 135 calls. memoryview's hex and cast with
-# their arguments, and three of binascii's functions, stop by name.
+# __index__, __int__, __float__ or __bool__), as CPython's argument clinic does: 135 calls. Three of binascii's functions stop by
+# name.
 import binascii
 import bisect
 import collections

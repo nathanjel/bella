@@ -33,8 +33,6 @@ FrameLocalsProxy:values
 ItimerError:__weakref__
 PyCapsule:__doc__
 UnsupportedOperation:__weakref__
-_io._BytesIOBuffer:__buffer__
-_io._BytesIOBuffer:__release_buffer__
 _thread._ExceptHookArgs:__match_args__
 _thread._ExceptHookArgs:__reduce__
 _thread._ExceptHookArgs:__replace__
@@ -73,10 +71,7 @@ builtins:__build_class__
 builtins:aiter
 builtins:anext
 bytearray:__alloc__
-bytearray:__buffer__
-bytearray:__release_buffer__
 bytearray:__sizeof__
-bytes:__buffer__
 classmethod_descriptor:__text_signature__
 cmpop:__weakref__
 code:__new__
@@ -150,14 +145,6 @@ keyword:__weakref__
 lazy_import:__getattribute__
 list:__sizeof__
 match_case:__weakref__
-memoryview:__buffer__
-memoryview:__release_buffer__
-memoryview:_from_flags
-memoryview:cast
-memoryview:count
-memoryview:hex
-memoryview:index
-memoryview:toreadonly
 method-wrapper:__text_signature__
 method:__get__
 method:__getattribute__

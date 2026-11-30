@@ -553,6 +553,9 @@ bool view_simple_ok(Obj v);
 Ref i_bella_export(Obj, Args a);                 // (obj, delta): a bytearray's count of exports, as a view's hold takes and gives it
 Ref i_is_view(Obj, Args a);                      // whether the object is a memoryview, whatever builtins.memoryview is now
 Ref i_view_ok(Obj, Args a);
+Ref i_view_target(Obj, Args a);                  // a writable view's (bytearray, first octet, length), or None
+Ref i_view_of_memory(Obj, Args a);               // PyMemoryView_FromMemory: a view of a bytearray's octets that no object exports
+Ref& view_of_memory_function();                  // memoryview.py's _view_of_memory, which call.cpp keeps
 Ref i_buffer_export(Obj, Args a);                // (obj, delta): a Py_buffer taken or let go (a bytearray's exports, a view's own)                      // a memoryview whose simple buffer can be had: not released, its items next to each other
 Ref bytes_new(std::string_view s);
 Ref bytes_format(Obj format, Obj args, bool bytearray);   // bytes % args, bytearray % args (_PyBytes_FormatEx)
@@ -1436,6 +1439,7 @@ Ref i_bella_discover(Obj, Args a);               // bootstrap_external.py's: Pat
 ClassObject* no_instances_yet(const char* name, const char* module = nullptr);   // a C type without instances yet, made once (imports.cpp)
 Ref i_bella_exec(Obj, Args a);
 Ref i_bella_refuse(Obj, Args a);
+Ref i_bella_holds(Obj, Args a);                  // the program holds a module of this name (runtime/src/imports.cpp)
 Ref i_bella_caller_module(Obj, Args a);                      // caller(): the nearest program frame's module name
 Ref i_dict_next(Obj, Args a);                                // PyDict_Next for a prelude: (next position, key, value) or None
 Ref i_float_pack(Obj, Args a);                               // PyFloat_Pack2/4/8 for a prelude: (x, size, little_endian) -> bytes

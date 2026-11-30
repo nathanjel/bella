@@ -35,9 +35,13 @@ try:
     _type_fullname                               # noqa: B018  # %T: the fully qualified name of an object's type
     _buffer_export                               # noqa: B018  # a Py_buffer taken or let go: a bytearray's export, a view's own
     _is_view                                     # noqa: B018  # the object is a memoryview, whatever builtins.memoryview is now
+    _view_target                                 # noqa: B018  # a writable view's (bytearray, first octet, length), or None
 except NameError:
     def _buffer_export(value: object, delta: int) -> None:   # a stand-in for CPython's run of this file
         pass
+
+    def _view_target(value: object) -> tuple[bytearray, int, int] | None:   # a stand-in for CPython's run of this file
+        raise ImportError("this file needs the runtime's primitives")
 
 
     def _is_view(value: object) -> bool:         # a stand-in for CPython's run of this file
@@ -617,22 +621,44 @@ def _unsigned_bits(value: object) -> int:        # unsigned_int(bitwise=True): t
     return out & 0xFFFFFFFF
 
 
-def _buffers(buffers: object, count: int, writable: bool) -> list[object]:   # iov_setup: each item's buffer, in the sequence's order
-    out: list[object] = []
-    for i in range(count):
-        item = buffers[i]  # type: ignore[index]
-        if issubclass(type(item), bytearray) or (not writable and issubclass(type(item), bytes)):
-            out.append(item)
-        elif issubclass(type(item), bytes):
-            raise BufferError("Object is not writable.")
-        elif _is_view(item) and not writable:
-            out.append(_buffer_bytes(item))      # a memoryview to write from: its simple buffer
-        elif _is_view(item):
-            _refuse("os: a memoryview as a buffer to read into")
-        elif _has_slot(item, "__buffer__"):
-            _refuse("os: a buffer that is not bytes or bytearray")
-        else:
-            raise TypeError("a bytes-like object is required, not '" + _type_name(item) + "'")
+def _release_buffers(held: list[tuple[object, object, int, int]]) -> None:   # iov_cleanup: PyBuffer_Release of each, in order
+    for item, _, _, _ in held:
+        _buffer_export(item, -1)
+
+
+def _buffers(buffers: object, count: int, writable: bool) -> list[tuple[object, object, int, int]]:
+    """iov_setup: each item's buffer, in the sequence's order, held until _release_buffers: (the item, the bytes or bytearray its
+    octets are in, the first, how many). PyBUF_WRITABLE for a read: a view's own refusal, as memory_getbuf words it."""
+    out: list[tuple[object, object, int, int]] = []
+    try:
+        for i in range(count):
+            item = buffers[i]  # type: ignore[index]
+            if issubclass(type(item), bytearray):
+                _buffer_export(item, 1)
+                out.append((item, item, 0, bytearray.__len__(item)))  # type: ignore[arg-type]
+            elif issubclass(type(item), bytes):
+                if writable:
+                    raise BufferError("Object is not writable.")
+                out.append((item, item, 0, bytes.__len__(item)))  # type: ignore[arg-type]
+            elif _is_view(item) and writable:
+                target = _view_target(item)
+                if target is None:               # released (the property's ValueError), read-only, or not C-contiguous
+                    if item.readonly:  # type: ignore[attr-defined]
+                        raise BufferError("memoryview: underlying buffer is not writable")
+                    raise BufferError("memoryview: underlying buffer is not C-contiguous")
+                _buffer_export(item, 1)
+                out.append((item, target[0], target[1], target[2]))
+            elif _is_view(item):
+                data = _buffer_bytes(item)       # a memoryview to write from: its simple buffer
+                _buffer_export(item, 1)
+                out.append((item, data, 0, len(data)))
+            elif _has_slot(item, "__buffer__"):
+                _refuse("os: a buffer that is not bytes or bytearray")
+            else:
+                raise TypeError("a bytes-like object is required, not '" + _type_name(item) + "'")
+    except BaseException:
+        _release_buffers(out)                    # iov_setup's fail: what was taken let go of, and the error goes on
+        raise
     return out
 
 
@@ -643,19 +669,23 @@ def _read_vector(shown: str, fd: int, buffers: object, offset: int | None, flags
     if flags != 0:                               # the pinned build has no preadv2
         raise NotImplementedError("preadv2: flags unavailable on this platform")
     targets = _buffers(buffers, count, True)
-    sizes = tuple([bytearray.__len__(b) for b in targets])  # type: ignore[arg-type]
-    _sys("look_lean")                            # a lean build's look before a call that may wait, here and below (CPython has none: D-24)
-    result = _sys("readv", fd, sizes) if offset is None else _sys("readv", fd, sizes, offset)
+    try:
+        sizes = tuple([length for _, _, _, length in targets])
+        _sys("look_lean")                        # a lean build's look before a call that may wait, here and below (CPython has none: D-24)
+        result = _sys("readv", fd, sizes) if offset is None else _sys("readv", fd, sizes, offset)
+        if type(result) is not int:
+            at = 0
+            total = len(result)
+            for _, data, first, length in targets:   # as the kernel fills them: each to its end before the next
+                if at >= total:
+                    break
+                size = min(length, total - at)
+                bytearray.__setitem__(data, slice(first, first + size), result[at:at + size])  # type: ignore[arg-type]
+                at += size
+    finally:
+        _release_buffers(targets)                # iov_cleanup, before the error is raised
     if type(result) is int:
         _fail(-result)
-    at = 0
-    total = len(result)
-    for b in targets:                            # as the kernel fills them: each to its end before the next
-        if at >= total:
-            break
-        size = min(bytearray.__len__(b), total - at)  # type: ignore[arg-type]
-        bytearray.__setitem__(b, slice(0, size), result[at:at + size])  # type: ignore[arg-type]
-        at += size
     _sys("look")
     return total
 
@@ -666,9 +696,13 @@ def _write_vector(shown: str, fd: int, buffers: object, offset: int | None, flag
     count = len(buffers)  # type: ignore[arg-type]
     if flags != 0:                               # the pinned build has no pwritev2
         raise NotImplementedError("pwritev2: flags unavailable on this platform")
-    parts = tuple([_buffer_bytes(b) for b in _buffers(buffers, count, False)])
-    _sys("look_lean")
-    result = _sys("writev", fd, parts) if offset is None else _sys("writev", fd, parts, offset)
+    held = _buffers(buffers, count, False)
+    try:
+        parts = tuple([_buffer_bytes(data) for _, data, _, _ in held])
+        _sys("look_lean")
+        result = _sys("writev", fd, parts) if offset is None else _sys("writev", fd, parts, offset)
+    finally:
+        _release_buffers(held)                   # iov_cleanup
     if result < 0:
         _fail(-result)
     _sys("look")
@@ -2099,17 +2133,24 @@ def readinto(*args: object, **kwds: object) -> int:   # os_readinto_impl
     _positional("readinto", args, kwds, 2)
     fd = _int(args[0])
     buffer = args[1]
-    if _is_view(buffer):                         # CPython writes into a writable one (RL-992)
-        _refuse("a memoryview as a writable buffer (readinto() argument 2)")
-    if not issubclass(type(buffer), bytearray):  # Py_buffer(accept={rwbuffer})
-        if not issubclass(type(buffer), bytes) and _has_slot(buffer, "__buffer__"):
-            _refuse("os.readinto() into a buffer that is not a bytearray")
-        raise TypeError("readinto() argument 2 must be read-write bytes-like object, not " + _tp_name(buffer))
-    _sys("look_lean")
-    result = _sys("read", fd, bytearray.__len__(buffer))  # type: ignore[arg-type]
+    target = _view_target(buffer) if _is_view(buffer) else None   # Py_buffer(accept={rwbuffer}): a writable view of its
+    if target is None:                           # items next to each other, or a bytearray; any other refusal the converter's
+        if not issubclass(type(buffer), bytearray):
+            if not _is_view(buffer) and not issubclass(type(buffer), bytes) and _has_slot(buffer, "__buffer__"):
+                _refuse("os.readinto() into a buffer that is not a bytearray")
+            raise TypeError("readinto() argument 2 must be read-write bytes-like object, not " + _tp_name(buffer))
+        target = (buffer, 0, bytearray.__len__(buffer))  # type: ignore[assignment, arg-type]
+    data, first, length = target  # type: ignore[misc]
+    _buffer_export(buffer, 1)
+    try:
+        _sys("look_lean")
+        result = _sys("read", fd, length)
+        if type(result) is not int:
+            bytearray.__setitem__(data, slice(first, first + len(result)), result)
+    finally:
+        _buffer_export(buffer, -1)               # PyBuffer_Release: the clinic's exit
     if type(result) is int:
         _fail(-result)
-    bytearray.__setitem__(buffer, slice(0, len(result)), result)  # type: ignore[arg-type]
     _sys("look")
     return len(result)
 
