@@ -152,8 +152,11 @@ class _Function:
 
 class Emitter:
     def __init__(self, module: G.Module, namespace: str, filename: str, prelude: bool = False, looks: bool = True,
-                 state: frozenset[str] = frozenset(), unseen: bool = False) -> None:
+                 state: frozenset[str] = frozenset(), unseen: bool = False, refuse: tuple[tuple[str, str], ...] = ()) -> None:
         self.module = module
+        # the functions the closure's lock lists as unsupported (`unsupported_functions`): called, each stops by name with its
+        # words (decision S-4; the eval legs' _check_entry), by qualname
+        self.refuse = dict(refuse)
         self.namespace = namespace
         self.filename = filename
         self.prelude = prelude                   # the prelude: C functions in CPython, no frames
@@ -171,6 +174,7 @@ class Emitter:
         self.names: dict[str, str] = {}
         self.functions: list[_Function] = []
         self.parent_kind: dict[int, str] = {}       # a code's enclosing code's kind (CO_METHOD: defined in a class body)
+        self.parent_code: dict[int, G.Code] = {}    # and the enclosing code itself
         self.nested: dict[int, bool] = {}           # CO_NESTED: an enclosing code is a function's (a generic's parameter scope too)
         self.by_code: dict[int, _Function] = {}
         self.used: set[str] = set()
@@ -260,6 +264,8 @@ class Emitter:
         self.functions.append(fn)
         self.by_code[id(code)] = fn
         self.parent_kind[id(code)] = parent.kind if parent is not None else ""
+        if parent is not None:
+            self.parent_code[id(code)] = parent
         self.nested[id(code)] = parent is not None and (self.nested.get(id(parent), False) or parent.kind not in ("module", "classbody"))
         for c in _nested_codes(code.body):
             self.collect(c, code)
@@ -414,6 +420,7 @@ class Emitter:
             self.out += [f"// {c.kind} {c.qualname}  ({self.filename}:{c.first_line})",
                          f"static Ref {fn.entry}(rt::PyFunction* fn, rt::Args args) {{",
                          *([self._segment(f"{fn.entry}, fn, args")] if self._shown(c) else []),
+                         *([f"    throw rt::NotImplemented({c_string(self.refuse[c.qualname])});"] if c.qualname in self.refuse else []),
                          "    [[maybe_unused]] rt::Module* M = fn->module;"]
         for n in frame_locals:
             self.out.append(f"    Ref {self.vars[n]};")
@@ -1064,6 +1071,16 @@ class Emitter:
             return f"std::move({self.tn(a.n)})"
         return f"Ref::share({self.const(a.value)})"
 
+    def _free_in_frame(self, name: str) -> bool:
+        """A free variable of the code being emitted is free in the frame it runs in, unless the code is an inlined
+        comprehension (PEP 709), whose frame is its first enclosing code that is not one: there the variable is that frame's own
+        local or cell (CPython's LOAD_FAST_CHECK, LOAD_DEREF of a cell: UnboundLocalError) unless it is free there too (a free
+        variable's NameError, with its name)."""
+        c = self.code
+        while dict(c.meta).get("inlined", False) and id(c) in self.parent_code:
+            c = self.parent_code[id(c)]
+        return c is self.code or name in c.freevars
+
     def load(self, r: G.NameRef) -> str:
         match r.kind:
             case "local":
@@ -1071,7 +1088,7 @@ class Emitter:
             case "cell":
                 return f"rt::load_deref({self.vars[r.id]}, {c_string(r.id)}, false)"
             case "free":
-                return f"rt::load_deref({self.vars[r.id]}, {c_string(r.id)}, true)"
+                return f"rt::load_deref({self.vars[r.id]}, {c_string(r.id)}, {'true' if self._free_in_frame(r.id) else 'false'})"
             case "global":
                 return f"rt::load_global(M, {self.name(r.id)})"
             case "name" if r.mapping == "module":    # in a comprehension inlined into the module's code
@@ -1102,8 +1119,10 @@ class Emitter:
         match r.kind:
             case "local":
                 return f"rt::delete_fast({self.vars[r.id]}, {c_string(r.id)});"
-            case "cell" | "free":
-                return f"rt::delete_deref({self.vars[r.id]}, {c_string(r.id)});"
+            case "cell":
+                return f"rt::delete_deref({self.vars[r.id]}, {c_string(r.id)}, false);"
+            case "free":   # DELETE_DEREF's _PyEval_FormatExcUnbound: a free variable's NameError, a cell's UnboundLocalError
+                return f"rt::delete_deref({self.vars[r.id]}, {c_string(r.id)}, {'true' if self._free_in_frame(r.id) else 'false'});"
             case "global":
                 return f"rt::delete_global(M, {self.name(r.id)});"
             case "name":
@@ -1440,5 +1459,5 @@ def _returns_through_finally(body: tuple[G.Stmt, ...], in_finally: bool = False)
 
 
 def emit_module(module: G.Module, namespace: str, filename: str, prelude: bool = False, looks: bool = True,
-                state: frozenset[str] = frozenset(), unseen: bool = False) -> str:
-    return Emitter(module, namespace, filename, prelude, looks, state, unseen).emit()
+                state: frozenset[str] = frozenset(), unseen: bool = False, refuse: tuple[tuple[str, str], ...] = ()) -> str:
+    return Emitter(module, namespace, filename, prelude, looks, state, unseen, refuse).emit()

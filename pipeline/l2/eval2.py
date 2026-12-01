@@ -140,6 +140,15 @@ class _Runtime:
             return E1._reify(value, name, mapping)
         return self.lg(name)
 
+    def lfl(self, cell: Any, name: str) -> Any:
+        """An inlined comprehension's read of its frame's own variable (_Translator._frame_owns): unbound, it is the frame's
+        UnboundLocalError, raised outside the handler so that it has no context."""
+        try:
+            return cell()
+        except NameError:
+            pass
+        raise UnboundLocalError(f"cannot access local variable '{name}' where it is not associated with a value")
+
     def lcf(self, mapping: Any, name: str, cell: Any) -> Any:
         """LOAD_FROM_DICT_OR_DEREF: the mapping, then the cell (NameError when it is empty)."""
         found = True
@@ -327,6 +336,7 @@ class _Translator:
         self.unchecked: set[str] = set()       # codes whose body the translation replaced
         self.out = _Out()
         self.codes: dict[str, G.Code] = {}     # reserved def name -> its L2 code
+        self.nest: list[G.Code] = []           # the codes whose bodies are being emitted, outermost first
         self.consts: list[Any] = []            # constants with no literal spelling (inf, frozenset)
         self.k = 0
 
@@ -347,7 +357,22 @@ class _Translator:
         self.consts.append(v)
         return f"{RESERVED}K[{len(self.consts) - 1}]"
 
+    def _frame_owns(self, name: str) -> bool:
+        """A free variable of an inlined comprehension (PEP 709) that is its frame's own local or cell: the frame is the
+        first enclosing code that is not inlined, and CPython reads the variable there (LOAD_FAST_CHECK, LOAD_DEREF of a
+        cell), so an unbound one is an UnboundLocalError, where the host's nested def would raise a free variable's NameError."""
+        i = len(self.nest) - 1
+        if i < 0 or not dict(self.nest[i].meta).get("inlined", False):
+            return False
+        while i > 0 and dict(self.nest[i].meta).get("inlined", False):
+            i -= 1
+        frame = self.nest[i]
+        return frame.kind not in ("module", "classbody") and name not in frame.freevars and (
+            name in frame.varnames or name in frame.cellvars)
+
     def load(self, r: G.NameRef) -> str:
+        if r.kind == "free" and self._frame_owns(r.id):
+            return f"{RESERVED}R.lfl(lambda: {r.id}, {r.id!r})"
         if r.kind in ("local", "cell", "free"):
             return r.id
         if r.kind == "global":
@@ -525,7 +550,9 @@ class _Translator:
         temps = sorted(_assigned(code.body))
         self.out.add(body_indent, "try:", first)
         sources: dict[int, G.Op] = {}
+        self.nest.append(code)
         self.block(code.body, code, body_indent + 1, first, sources)
+        self.nest.pop()
         if not code.body:
             self.out.add(body_indent + 1, "pass", first)
         self.out.add(body_indent, f"except {RESERVED}BE as {RESERVED}u:", first)

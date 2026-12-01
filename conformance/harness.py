@@ -90,6 +90,7 @@ class Header:
     expect: str | None
     mask: frozenset[str] = frozenset()
     deviation: str | None = None
+    timeout: int = 120                           # `# timeout:` seconds a run of the case may take, its build included
 
 
 def read_header(path: Path) -> Header:
@@ -112,8 +113,11 @@ def read_header(path: Path) -> Header:
     if deviation is not None and deviation not in SIMULATIONS:
         raise ValueError(f"{path.name}: deviation {deviation} cannot be shown on CPython "
                          f"(the harness simulates {', '.join(sorted(SIMULATIONS))})")
+    timeout = fields.get("timeout", "120")
+    if not timeout.isdigit() or not 0 < int(timeout) <= 3600:
+        raise ValueError(f"{path.name}: '# timeout:' is a whole number of seconds from 1 to 3600, not {timeout!r}")
     return Header(fields.get("clause", path.stem), fields.get("spec", "?"), status,
-                  fields.get("source", ""), fields.get("expect"), mask, deviation)
+                  fields.get("source", ""), fields.get("expect"), mask, deviation, int(timeout))
 
 
 # ---- deviations the reference CPython can be made to show ---------------------------------
@@ -204,12 +208,12 @@ def mask_stderr(text: str, masked: frozenset[str] = frozenset()) -> str:
 
 
 def run_case(cmd: list[str], case: Path, masked: frozenset[str] = frozenset(),
-             extra_env: dict[str, str] | None = None) -> dict[str, object]:
+             extra_env: dict[str, str] | None = None, timeout: int = 120) -> dict[str, object]:
     env = dict(os.environ, PYTHONHASHSEED="0", PYTHONUTF8="1", PYTHONIOENCODING="utf-8", **(extra_env or {}))
     try:
-        proc = subprocess.run(cmd, cwd=CASES, capture_output=True, text=True, env=env, timeout=120, check=False)
+        proc = subprocess.run(cmd, cwd=CASES, capture_output=True, text=True, env=env, timeout=timeout, check=False)
     except subprocess.TimeoutExpired:            # this case fails; the run goes on to the others
-        return {"stdout": "", "stderr": "timed out after 120 seconds\n", "exit_code": -1}
+        return {"stdout": "", "stderr": f"timed out after {timeout} seconds\n", "exit_code": -1}
     if MARKER in proc.stderr:                    # the mask's own name for the cases' directory: a program that writes it would be taken for one that named the directory (RL-634)
         return {"stdout": proc.stdout, "stderr": f"the case writes {MARKER!r} itself, which is the harness's name for the cases' directory\n", "exit_code": -1}
     return {"stdout": proc.stdout, "stderr": mask_stderr(proc.stderr, masked), "exit_code": proc.returncode}
@@ -255,10 +259,10 @@ def cmd_record(args: argparse.Namespace) -> int:
         header = read_header(case)
         if header.status == "X":
             continue  # excluded constructs are rejected at compile time; nothing to record
-        traces: dict[str | None, dict[str, object]] = {None: run_case([args.python, case.name], case, header.mask)}
+        traces: dict[str | None, dict[str, object]] = {None: run_case([args.python, case.name], case, header.mask, timeout=header.timeout)}
         if header.deviation:
             traces[header.deviation] = run_case([args.python, case.name], case, header.mask,
-                                                simulation_env(header.deviation, args.python))
+                                                simulation_env(header.deviation, args.python), header.timeout)
             if traces[header.deviation] == traces[None]:
                 print(f"record: {case.name} declares {header.deviation}, but CPython shows no difference under "
                       f"its simulation", file=sys.stderr)
@@ -292,7 +296,7 @@ def _compare(cmd: list[str], case: Path, header: Header, allow_unpinned: bool, d
     expected = json.loads(expected_path.read_text(encoding="utf-8"))
     if not expected.get("authoritative") and not allow_unpinned:
         return "FAIL", [f"FAIL  {label:48} expectation recorded with {expected['recorded_with']}, not the pin"]
-    actual = run_case(cmd, case, header.mask, extra_env)
+    actual = run_case(cmd, case, header.mask, extra_env, header.timeout)
     diffs = [k for k in ("stdout", "stderr", "exit_code") if actual[k] != expected[k]]
     if not diffs:
         return "PASS", [f"PASS  {label}"]
@@ -320,11 +324,11 @@ def cmd_check(args: argparse.Namespace) -> int:
         header = read_header(case)
         cmd = [part.replace("{case}", case.name) for part in shlex.split(args.runner)]   # quoted arguments survive (G3 3.5)
         if header.status == "X":
-            trace = run_case(cmd, case)
+            trace = run_case(cmd, case, timeout=header.timeout)
             ok = trace["exit_code"] != 0 and (header.expect or "") in str(trace["stderr"])
             return ok, [f"{'PASS' if ok else 'FAIL'}  {case.name:48} (must be rejected with {header.expect})"]
         if header.status == "P2+":
-            trace = run_case(cmd, case)
+            trace = run_case(cmd, case, timeout=header.timeout)
             stderr = str(trace["stderr"])
             ok = trace["exit_code"] != 0 and P2_MARKER in stderr and (header.expect or "") in stderr
             return ok, [f"{'PASS' if ok else 'FAIL'}  {case.name:48} (must be refused with {P2_MARKER}"

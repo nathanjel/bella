@@ -519,11 +519,19 @@ void store_deref(const Ref& cell, Ref value) {
     Obj old = std::exchange(c->value, value.release());
     decref(old);
 }
-void delete_deref(const Ref& cell, const char* name) {
+void delete_deref(const Ref& cell, const char* name, bool free) {
     auto* c = static_cast<Cell*>(cell.get().object());
-    if (c->value.is_unset())
+    if (c->value.is_unset()) {
+        if (free) {                              // DELETE_DEREF's _PyEval_FormatExcUnbound: a free variable's NameError, named
+            Ref msg = str_new(std::string("cannot access free variable '") + name +
+                              "' where it is not associated with a value in enclosing scope");
+            Ref exc = invoke(Obj::of(exception_class("NameError")), {msg.get()});
+            set_exception_field(exc.get(), "name", Obj::of(intern(name)));
+            raise(exc.get());
+        }
         raise_new("UnboundLocalError", std::string("cannot access local variable '") + name +
                                            "' where it is not associated with a value");
+    }
     decref(std::exchange(c->value, Obj{}));
 }
 void delete_fast(Ref& slot, const char* name) {
@@ -566,20 +574,20 @@ Ref load_name(Obj ns, Module* m, const Str* name) {
 void store_name(Obj ns, const Str* name, Ref value) { mapping_set(ns, Obj::of(name), value.get()); }
 void store_global(Module* m, const Str* name, Ref value) { dict_set(m->dict, Obj::of(name), value.get()); }
 void delete_name(Obj ns, const Str* name) {
+    // DELETE_NAME and DELETE_GLOBAL: _PyEval_FormatExcCheckArg's NameError, which carries the name (RL-498)
     if (is_exact_dict(ns)) {                         // DELETE_NAME: an exact dict's, else __delitem__
-        if (!dict_del(static_cast<Dict*>(ns.object()), Obj::of(name)))
-            raise_new("NameError", "name '" + name->text + "' is not defined");
+        if (!dict_del(static_cast<Dict*>(ns.object()), Obj::of(name))) raise_name_error(name);
         return;
     }
     try {
         delitem(ns, Obj::of(name));
     } catch (const PyError& e) {
         if (!isinstance(e.exc.get(), exception_class("KeyError"))) rethrow(e);
-        raise_new("NameError", "name '" + name->text + "' is not defined");
+        raise_name_error(name);
     }
 }
 void delete_global(Module* m, const Str* name) {
-    if (!dict_del(m->dict, Obj::of(name))) raise_new("NameError", "name '" + name->text + "' is not defined");
+    if (!dict_del(m->dict, Obj::of(name))) raise_name_error(name);
 }
 
 // ---- sys.stdout and sys.stderr: UTF-8 text streams over file descriptors 1 and 2 ----
@@ -748,7 +756,8 @@ bool object_recursive_isinstance(Obj inst, Obj cls) {
         Ref args = getattr(cls, BELLA_NAME("__args__"));
         return object_recursive_isinstance(inst, args.get());
     }
-    if (is_kind(cls, Kind::Tuple)) {
+    if (is_kind(cls, Kind::Tuple)) {            // "Not a general sequence -- that opens up the road to recursion and stack overflow"
+        check_native_stack(" in __instancecheck__");   // _Py_EnterRecursiveCallTstate (left of RL-624, C11)
         for (Obj item : static_cast<Tuple*>(cls.object())->items)
             if (object_recursive_isinstance(inst, item)) return true;
         return false;
@@ -770,6 +779,7 @@ bool object_issubclass(Obj derived, Obj cls) {
         return object_issubclass(derived, args.get());
     }
     if (is_kind(cls, Kind::Tuple)) {
+        check_native_stack(" in __subclasscheck__");   // object_issubclass's _Py_EnterRecursiveCall (left of RL-624, C11)
         for (Obj item : static_cast<Tuple*>(cls.object())->items)
             if (object_issubclass(derived, item)) return true;
         return false;

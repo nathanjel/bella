@@ -678,9 +678,9 @@ means. Order matters: 1 constrains everything after it; 4 is where the next revi
 
 ## Later
 
-* C-8-20 under eval1 takes 37 s of the harness's 120-second limit when run alone (it builds chains 200 000 deep in the L1
-  evaluator), and on 2026-11-29 a full run at JOBS=8 lost it to the limit. A case of its own limit, or a shallower chain
-  under eval1 with the same rows, would keep a loaded run from failing on it.
+* ~~C-8-20 under eval1 takes 37 s of the harness's 120-second limit when run alone (it builds chains 200 000 deep in the L1
+  evaluator), and on 2026-11-29 a full run at JOBS=8 lost it to the limit.~~ (done 2026-12-01, the final round's A6: a
+  case's `# timeout:` header, 300 s for C-8-20.)
 * ~~The stack a compiled program needs: to analyse~~ (the author, 2026-11-22 with Question 28 and 2026-11-24 with Question
   42: "such stack growth might flag a deeper design issue"). Analysed 2026-11-28 (Question 70: A; RL-1004, RL-1005;
   design.md's paragraph on the stack): a frame on the native stack is the design and the speed, the limit is in its
@@ -901,9 +901,13 @@ author has seen the measurement. In this order:
   10. ~~*The Gate 0 report*~~ (task 6 above): done 2026-12-01 (`docs/gate0-report.md`), before item 9 (the author's direction,
      DECISIONS).
   11. *Phase 1's final round* (the author, 2026-12-01): the open items listed and decided 2026-12-01
-     (`docs/phase1-final-round.md`, DECISIONS). To do, in this order: A2 C-7-04's stop words, A6 eval1's C-8-20 limit, B5 the
-     five wrong exceptions, B8 `__classdictcell__` and `__suppress_context__`, C11 the stack guard of the other recursions, A1
-     the containers' `repr` in C++ and a lower stack default, E2 the plain missing names, A3 the exit's two sweeps, B2's words
+     (`docs/phase1-final-round.md`, DECISIONS). To do, in this order: ~~A2 C-7-04's stop words~~ (done 2026-12-01: a function of
+     the lock's `unsupported_functions` stops at its entry compiled with the eval legs' words), ~~A6 eval1's C-8-20 limit~~ (done:
+     a case's `# timeout:` header, C-8-20 300 s), ~~B5 the five wrong exceptions~~ (done: C-3-95; RL-498 to RL-500 fixed,
+     RL-506 and RL-509 found agreeing), B8 `__classdictcell__` and `__suppress_context__` (RL-254 found fixed by a6309a4;
+     RL-489 back to the author: its exact fix is a writable class dict, a change of the model), ~~C11 the stack guard of the
+     other recursions~~ (done: `isinstance` and `issubclass` over nested tuples, C-3-95; the report of a long chain of causes
+     already agreed, 100 000 links), A1 the containers' `repr` in C++ and a lower stack default, E2 the plain missing names, A3 the exit's two sweeps, B2's words
      under E-02 (to the author), C15 the upstream report drafted (to the author), D1 and D2 the documents; then an external
      review of phase 1; then phase 2, which takes the items marked P2 there.
 * **The walks CPython does in C, cheaper on the stack** (the author, 2026-12-01, option C; DECISIONS): the containers' `repr`
@@ -911,9 +915,6 @@ author has seen the measurement. In this order:
   the call path a level takes slimmed (`repr_unchecked` 528 bytes, `invoke_other` 432); then the main stack's default (64
   MiB) can come lower. On 8 MiB a list's `repr` reaches 2,301 levels (CPython 74,530), a deque's 1,221 (11,584), `==` of
   lists 12,467 (47,397). For the final round's list.
-* **C-7-04's stop words** (found writing the Gate 0 report, 2026-12-01): `shutil.make_archive` with a built-in format stops
-  with "importing 'zipfile' (the standard library: step 3b)" where the case asks for the \[P2+\] marker, so the compiled leg
-  fails it (it is outside the compiled baseline, which is why no run reported it). For the final round's list.
 * **The records** (the rows whose status is "Open (the records)"): corrected with the step that touches each.
 * **Sweeps owed** (RL-1076): the classes of A43's to A45's findings have no generated sweep kept but RL-924's
   (`keywordsweep`) and RL-947's (`strkeysweep`), both the F48 reviewer's. Owed: ~~RL-931 and RL-943 (a str subclass's

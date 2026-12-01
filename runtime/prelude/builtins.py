@@ -15,8 +15,10 @@ def print(*args: object, sep: object = " ", end: object = "\n", file: object = N
     """print(*args, sep=' ', end='\\n', file=None, flush=False), in builtin_print_impl's order:
     the file first (nothing at all when sys.stdout is None), then sep and end, each str(), then
     flush."""
-    if file is None:
-        file = sys.stdout
+    if file is None:                             # _PySys_GetOptionalAttr: lost when absent from sys's dict, nothing when None
+        if "stdout" not in sys.__dict__:
+            raise RuntimeError("lost sys.stdout")
+        file = sys.__dict__["stdout"]
         if file is None:
             return
     if sep is None:

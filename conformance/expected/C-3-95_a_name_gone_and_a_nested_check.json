@@ -1,0 +1,12 @@
+{
+ "case": "C-3-95_a_name_gone_and_a_nested_check.py",
+ "clause": "C-3-95",
+ "spec": "section 3; section 8 (Resources), D-17",
+ "status": "P1",
+ "source": "Python/bltinmodule.c (builtin_print_impl: \"lost sys.stdout\"; builtin_breakpoint), Objects/typeobject.c",
+ "recorded_with": "3.15.2",
+ "authoritative": true,
+ "stdout": "print after del sys.stdout RuntimeError -\nbreakpoint after del sys.breakpointhook RuntimeError -\nobject.__lt__() TypeError -\nobject.__lt__(o) TypeError -\nobject.__le__(o, o, o) TypeError -\nobject.__gt__(o, other=o) TypeError -\nobject.__ge__(o, o) no error\ndel an unbound global NameError never_bound\ndel an unbound name in a class body NameError missing\ndel an unbound name in exec NameError gone\na deleted local read in a comprehension UnboundLocalError None\na nonlocal deleted twice NameError y\nisinstance over tuples nested 2 000 000 deep RecursionError -\nissubclass over tuples nested 2 000 000 deep RecursionError -\nexcept a nested tuple TypeError -\n",
+ "stderr": "",
+ "exit_code": 0
+}

@@ -1091,7 +1091,7 @@ void dict_merge_dict(Dict* target, Dict* other);             // dict_dict_merge,
 Ref load_fast(const Ref& slot, const char* name);            // UnboundLocalError
 Ref load_deref(const Ref& cell, const char* name, bool free);
 void store_deref(const Ref& cell, Ref value);
-void delete_deref(const Ref& cell, const char* name);
+void delete_deref(const Ref& cell, const char* name, bool free);
 [[noreturn]] Obj unsupported_constant(const char* what);     // a constant the runtime cannot make yet
 Obj str_constant_cps(std::initializer_list<char32_t> cps);   // an immortal str with lone surrogates
 void delete_fast(Ref& slot, const char* name);

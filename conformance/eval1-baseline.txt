@@ -68,6 +68,7 @@ C-3-90_the_layout_sizes.py
 C-3-91_template_strings.py
 C-3-93_constants_folded.py
 C-3-94_the_runtimes_own_sizes.py
+C-3-95_a_name_gone_and_a_nested_check.py
 C-6-01_int_exactness.py
 C-6-02_float_int_exact_comparison.py
 C-6-03_container_order.py

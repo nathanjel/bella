@@ -606,6 +606,11 @@ class Interpreter:
                 found = False
             if found:
                 return _reify(value, name, mapping)
+        # PEP 709: an inlined comprehension runs in the frame of its first enclosing scope that is not one, where the
+        # frame's own variable is read as a local (LOAD_FAST_CHECK, or LOAD_DEREF of a cell): unbound, UnboundLocalError
+        frame = scope
+        while frame.node is not None and getattr(frame.node, "inlined", False) and frame.parent is not None:
+            frame = frame.parent
         s: Scope | None = scope.parent
         while s is not None and not s.is_module():
             if s.is_class and s.text and scope.module_frame:
@@ -633,6 +638,8 @@ class Interpreter:
                 continue
             if name in s.vars:
                 return s.vars[name]
+            if name in s.locals_ and s is frame and frame is not scope:
+                raise UnboundLocalError(f"cannot access local variable '{name}' where it is not associated with a value")
             if name in s.locals_:
                 # a free variable whose binding in the enclosing function does not exist (yet):
                 # NameError, never the global of the same name (review 2026-11-01, gemini 2.2.5.3)

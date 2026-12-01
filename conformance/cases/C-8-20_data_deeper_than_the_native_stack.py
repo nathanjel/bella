@@ -1,6 +1,7 @@
 # clause: C-8-20
 # spec: section 8 (Resources)
 # status: P1
+# timeout: 300
 # source: Objects/object.c (_Py_Dealloc, _PyTrash_thread_deposit_object, _PyTrash_thread_destroy_chain, PyObject_Repr,
 #         PyObject_Str, PyObject_RichCompare), Python/ceval.c (_Py_CheckRecursiveCall, _Py_InitializeRecursionLimits),
 #         Include/internal/pycore_pystate.h (_Py_RecursionLimit_GetMargin), Objects/tupleobject.c (tuple_hash)

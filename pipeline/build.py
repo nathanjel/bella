@@ -209,7 +209,7 @@ def prelude_state() -> frozenset[str]:
 def to_cpp(source: str, filename: str, namespace: str, prelude: bool = False, mode: str = "exec",
            future: frozenset[str] = frozenset(), looks: bool = True, tree: ast.Module | None = None,
            frames: dict[str, dict[str, typing.Any]] | None = None, unseen: bool = False,
-           class_lines: dict[str, int] | None = None) -> str:
+           class_lines: dict[str, int] | None = None, refuse: tuple[tuple[str, str], ...] = ()) -> str:
     # the passes walk the tree by recursion, and a chain of operators, calls or elif branches is as deep as it is long: the
     # limit eval1's run has (pipeline/l1/run.py), and past it a refusal by name, not a traceback (review F17 #14)
     limit = sys.getrecursionlimit()
@@ -218,7 +218,7 @@ def to_cpp(source: str, filename: str, namespace: str, prelude: bool = False, mo
         module: G.Module = lifetimes(to_l2(lower(source, filename, mode=mode, inherit_future=future, tree=tree, frames=frames,
                                                  class_lines=class_lines)))
         wf2.check(module, lifetimes=True)
-        return emit_module(module, namespace, filename, prelude, looks, prelude_state() if prelude else frozenset(), unseen)
+        return emit_module(module, namespace, filename, prelude, looks, prelude_state() if prelude else frozenset(), unseen, refuse)
     except RecursionError:
         raise Unsupported(f"{filename}: a chain of operators, calls or branches too long for the compiler's passes") from None
     finally:
@@ -240,17 +240,31 @@ def refused_in(shown: str, lowering: typing.Callable[..., str], *args: Any, **kw
         raise
 
 
+@cache
+def _unsupported() -> dict[str, list[str]]:
+    lock: dict[str, typing.Any] = json.loads((ROOT / "closure.lock.json").read_text(encoding="utf-8"))
+    return dict(lock.get("unsupported_functions", {}))
+
+
+def unsupported_functions(module: str) -> tuple[tuple[str, str], ...]:
+    """The functions of a module the closure's lock lists as unsupported, each with the words of its stop when it is called: the
+    eval legs' (decision S-4; C-7-04)."""
+    return tuple((q, f"[P2+] {module}:{q} is not supported in phase 1 (closure.lock.json unsupported_functions)")
+                 for q in _unsupported().get(module, ()))
+
+
 def lowered_unit(source: str, filename: str, namespace: str, mode: str = "exec", future: frozenset[str] = frozenset(),
-                 looks: bool = True, unseen: bool = False) -> str:
+                 looks: bool = True, unseen: bool = False, refuse: tuple[tuple[str, str], ...] = ()) -> str:
     """to_cpp, kept under build/compiled/lowered by what decides its text: a closure's modules are
     the same for every program that imports them, and lowering them takes seconds each time. The
     compiler's macros are part of it: they decide which names the emitter escapes."""
     key = _key(source.encode(), filename.encode(), namespace.encode(), mode.encode(), " ".join(sorted(future)).encode(), *_pipeline_bytes(),
-               " ".join(sorted(header_macros())).encode(), b"looks" if looks else b"no looks", b"unseen" if unseen else b"seen")
+               " ".join(sorted(header_macros())).encode(), b"looks" if looks else b"no looks", b"unseen" if unseen else b"seen",
+               repr(refuse).encode())
     kept = BUILD / "lowered" / f"{namespace.replace('::', '_')}-{key}.cpp"
     if kept.exists():
         return kept.read_text(encoding="utf-8")
-    text = to_cpp(source, filename, namespace, mode=mode, future=future, looks=looks, unseen=unseen)
+    text = to_cpp(source, filename, namespace, mode=mode, future=future, looks=looks, unseen=unseen, refuse=refuse)
     kept.parent.mkdir(parents=True, exist_ok=True)
     tmp = kept.with_name(kept.name + f".{os.getpid()}.tmp")
     tmp.write_text(text, encoding="utf-8")
@@ -926,7 +940,7 @@ def _build(program: Path, filename: str, cxx: str, std: str, keep: Path | None, 
             library = m.frozen or m.origin is not None or m.path.is_relative_to(STDLIB)
             source = read_source(m.path)
             cpp = refused_in(shown, lowered_unit, source, shown, namespace_of(m.name), looks=m.name not in STAND_FOR_C,
-                             unseen=m.name in STAND_FOR_C)
+                             unseen=m.name in STAND_FOR_C, refuse=unsupported_functions(m.name))
             units.append((cpp, m.name, LIBRARY_FLAGS if library else PROGRAM_FLAGS))
             entry_points(source, shown, namespace_of(m.name), m.name, LIBRARY_FLAGS if library else PROGRAM_FLAGS)
     said: list[str] = []
