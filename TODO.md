@@ -875,7 +875,9 @@ author has seen the measurement. In this order:
   error, 21 microseconds to 0.7; ~~RL-1084~~ the same day: the names table searched in the scope's own run, a class store
   37% fewer instructions, the start 3.4%; RL-1087 in part, the same day: Str::index without a u32string and one copy of
   an interned name, the start 98.4M to 82.2M instructions in all): an `N()` that still hashes at each call (a per-site
-  cache) and the static initialisation (13.2M of the start) are left (RL-1087).
+  cache) and the static initialisation (13.2M of the start) are left (RL-1087). 2026-12-01: the class lookup at every object made
+  (`BELLA_CLASS`) and the intern table sized once: the start 82.4M to 77.1M; left the names every compiled module interns at
+  static initialisation, run or not, and `N()` at the 48 places given a `const char*`.
 * **The queue, in order** (RL-1097, RL-1098; written 2026-11-29, the author's to reorder). What closes phase 1 first,
   then the answered steps that change the call, together, then the rest:
   1. ~~*1c's gate*~~ (Question 32; its entry under Gate 0): reached 2026-11-29 (`e77c152`).

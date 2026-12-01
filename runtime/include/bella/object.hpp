@@ -360,6 +360,9 @@ public:
 };
 
 ClassObject* builtin_class(const char* name);
+// A built-in class asked for where objects are made (each str, each dict): found once at each place, its pointer being the
+// class's for the program's whole run (RL-1087's cost: a lookup by a std::string made at every object)
+#define BELLA_CLASS(lit) ([]() -> ::bella::ClassObject* { static ::bella::ClassObject* const bella_class = ::bella::builtin_class(lit); return bella_class; }())
 
 // ---- strings: interned, immortal (attribute names) ----
 // ---- str: PEP 393 storage (spec decision 3, D-13): Latin-1, UCS-2 or UCS-4 code units per string,
@@ -373,12 +376,12 @@ struct Str : Object {
     bool ascii = true;
     mutable std::int64_t hash = -1;   // -1: not computed yet (as CPython's)
     explicit Str(std::string utf8, bool immortal = true) : Object(Kind::Str), text(std::move(utf8)) {
-        cls = builtin_class("str");
+        cls = BELLA_CLASS("str");
         if (immortal) flags |= IMMORTAL;
         index();
     }
     Str(std::u32string_view cps, bool immortal) : Object(Kind::Str) {
-        cls = builtin_class("str");
+        cls = BELLA_CLASS("str");
         if (immortal) flags |= IMMORTAL;
         for (char32_t c : cps) append_utf8(text, c);
         index();
@@ -450,11 +453,14 @@ private:
 // made where it stays): a name is copied once, when it is first interned, not at every look-up and not for the key (review
 // F48, RL-1086, RL-1087: a copy at each, 24% of a start's instructions)
 inline const Str* intern(std::string_view s) {
-    static std::unordered_map<std::string_view, std::unique_ptr<Str>> table;
+    static std::unordered_map<std::string_view, std::unique_ptr<Str>> table = [] {
+        std::unordered_map<std::string_view, std::unique_ptr<Str>> made;
+        made.reserve(16384);                     // a start interns some 7,000 names: no rehash on the way (RL-1087)
+        return made;
+    }();
     auto it = table.find(s);
     if (it == table.end()) {
-        auto made = std::make_unique<Str>(std::string(s));
-        made->cls = builtin_class("str");
+        auto made = std::make_unique<Str>(std::string(s));   // its class is str's (the constructor's)
         std::string_view key = made->text;
         it = table.emplace(key, std::move(made)).first;
     }
@@ -1049,24 +1055,30 @@ inline void release_type(ClassObject* c) {      // an object's class, let go of:
 
 // the builtin classes of the objects this header makes: immortal, no attributes
 inline ClassObject* builtin_class(const char* name) {
-    static std::unordered_map<std::string, std::unique_ptr<ClassObject>> made;
-    auto& c = made[name];
-    if (!c) {
-        c = std::make_unique<ClassObject>();
+    struct ByView {                              // looked up by the name's view: no std::string made for a look-up
+        using is_transparent = void;
+        std::size_t operator()(std::string_view s) const { return std::hash<std::string_view>{}(s); }
+    };
+    static std::unordered_map<std::string, std::unique_ptr<ClassObject>, ByView, std::equal_to<>> made;
+    std::string_view key(name);
+    auto it = made.find(key);
+    if (it == made.end()) {
+        auto c = std::make_unique<ClassObject>();
         c->name = name;
         c->qualname = name;                      // a built-in type's __qualname__ is its name
         c->mro = {c.get()};
+        it = made.emplace(std::string(key), std::move(c)).first;
     }
-    return c.get();
+    return it->second.get();
 }
-inline DictObject::DictObject() : Object(Kind::Dict) { cls = builtin_class("dict"); }
+inline DictObject::DictObject() : Object(Kind::Dict) { cls = BELLA_CLASS("dict"); }
 inline Function::Function(std::function<Obj(std::span<const Obj>)> f) : Object(Kind::Function), fn(std::move(f)) {
-    cls = builtin_class("function");
+    cls = BELLA_CLASS("function");
 }
 inline SlotDescriptor::SlotDescriptor(const Str* n) : Object(Kind::SlotDescriptor), name(n) {
-    cls = builtin_class("member_descriptor");
+    cls = BELLA_CLASS("member_descriptor");
 }
-inline Marker::Marker(std::string t) : Object(Kind::Marker), text(std::move(t)) { cls = builtin_class("marker"); }
+inline Marker::Marker(std::string t) : Object(Kind::Marker), text(std::move(t)) { cls = BELLA_CLASS("marker"); }
 
 // C3 linearisation (the algorithm CPython uses)
 inline std::vector<ClassObject*> c3(ClassObject* cls) {
@@ -1213,7 +1225,7 @@ inline ClassObject* make_class(const ClassSpec& spec) {
         c->flags &= ~IMMORTAL;
         c->refs = 1;
     }
-    c->cls = builtin_class("type");
+    c->cls = BELLA_CLASS("type");
     c->name = spec.name;
     c->qualname = spec.name;
     c->bases = spec.bases;
