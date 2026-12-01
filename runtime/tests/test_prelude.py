@@ -361,53 +361,6 @@ def test_what_the_three_hold_matches_the_builtins() -> None:
     assert got == want, "".join(f"\n  {i}: prelude {g!r}\n     builtin {w!r}" for i, (g, w) in enumerate(zip(got, want, strict=True)) if g != w)
 
 
-def test_container_repr_matches_the_builtins() -> None:
-    prelude = load("builtins")
-    funcs = {list: prelude._list_repr, tuple: prelude._tuple_repr, dict: prelude._dict_repr,
-             set: prelude._set_repr, frozenset: prelude._frozenset_repr, type({}.keys()): prelude._keys_repr,
-             type({}.values()): prelude._values_repr, type({}.items()): prelude._items_repr}
-
-    saved = builtins.repr
-
-    def prelude_repr(x: object) -> str:
-        f = funcs.get(type(x)) or next((g for t, g in funcs.items() if isinstance(x, t)), None)
-        return f(x) if f is not None else saved(x)
-
-    builtins.repr = prelude_repr  # type: ignore[assignment]  # nested containers through the prelude too
-    try:
-        loop: list[object] = [1]
-        loop.append(loop)
-        d: dict[object, object] = {}
-        d["self"] = d
-        class S(set[int]):
-            pass
-        view_loop: dict[str, object] = {}
-        view_loop["self"] = view_loop.values()
-        values: list[object] = [[], [1, "a"], (), (1,), (1, 2), {}, {"k": [1, (2,)]}, loop, (loop,), d, set(), {3},
-                                frozenset(), frozenset({1}), S({2}), S(), {}.keys(), {"a": 1}.keys(), {"a": [1]}.values(),
-                                {"a": (1,)}.items(), view_loop.values(), view_loop]
-        for v in values:
-            assert prelude_repr(v) == saved(v), f"{saved(v)}: prelude {prelude_repr(v)}"
-    finally:
-        builtins.repr = saved
-
-
-def test_type_methods_check_their_receiver_a9_2() -> None:
-    """list.__repr__(5) and the like: the prelude's methods of the C++ types refuse a receiver of
-    another type with the slot wrapper's TypeError (review 2026-11-03, A9-2)."""
-    prelude = load("builtins")
-    for key, methods in prelude.__type_methods__.items():
-        cls = key if isinstance(key, type) else getattr(builtins, key)
-        type_name = cls.__name__
-        for name, fn in methods.items():
-            for wrong in (5, [], (), {}, set(), frozenset()):
-                if isinstance(wrong, cls):
-                    continue
-                want = outcome(getattr(cls, name), wrong)
-                got = outcome(fn, wrong)
-                assert got == want, f"{type_name}.{name}({wrong!r}):\n  prelude {got}\n  builtin {want}"
-
-
 def _bootstrap(find: Any) -> Any:
     """runtime/prelude/bootstrap.py under CPython, as `_frozen_importlib`, with the runtime's
     primitives stood in for: what the compiled runtime gives it, for the spec it builds. bootstrap_c.py, the C's types it

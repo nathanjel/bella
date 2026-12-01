@@ -910,11 +910,17 @@ author has seen the measurement. In this order:
      already agreed, 100 000 links), A1 the containers' `repr` in C++ and a lower stack default, E2 the plain missing names, A3 the exit's two sweeps, B2's words
      under E-02 (to the author), C15 the upstream report drafted (to the author), D1 and D2 the documents; then an external
      review of phase 1; then phase 2, which takes the items marked P2 there.
-* **The walks CPython does in C, cheaper on the stack** (the author, 2026-12-01, option C; DECISIONS): the containers' `repr`
+* ~~**The walks CPython does in C, cheaper on the stack** (the author, 2026-12-01, option C; DECISIONS): the containers' `repr`
   (list, tuple, dict, set, frozenset, frozendict, the dict views) in C++ as CPython's C writes them, as `json`'s walk was, and
   the call path a level takes slimmed (`repr_unchecked` 528 bytes, `invoke_other` 432); then the main stack's default (64
   MiB) can come lower. On 8 MiB a list's `repr` reaches 2,301 levels (CPython 74,530), a deque's 1,221 (11,584), `==` of
-  lists 12,467 (47,397). For the final round's list.
+  lists 12,467 (47,397). For the final round's list.~~ (the `repr` done 2026-12-01, A1: `runtime/src/repr.cpp`, C-3-96; on
+  8 MiB a list's `repr` reaches 42,651 levels, a dict's 30,106, a tuple's 46,528, a frozenset's 17,649; a list nested 20 000
+  deep 0.43 s, CPython 0.17. The deque's `repr` and `==` are as they were. The default's new size goes to the author.)
+* **A str keeps an ASCII text twice** (found with A1, 2026-12-01): `Str::index()` copies `text` into `units` for every str
+  made, so each str costs a scan and a copy of its text beyond CPython's; the deep `repr` rows of C-3-96 take 2.5 to 4 times
+  CPython's time for it (a dict nested 20 000 deep, 0.96 s against 0.23). A width-1 str could read `text` itself. For phase
+  2's costs.
 * **The records** (the rows whose status is "Open (the records)"): corrected with the step that touches each.
 * **Sweeps owed** (RL-1076): the classes of A43's to A45's findings have no generated sweep kept but RL-924's
   (`keywordsweep`) and RL-947's (`strkeysweep`), both the F48 reviewer's. Owed: ~~RL-931 and RL-943 (a str subclass's
@@ -1196,3 +1202,11 @@ The review log has each with its reproduction (`docs/reviews/review-log.md`, RL-
   `docs/reviews/2026-11-22-codex-astra-34-review.md`). Before filing: search the tracker for an existing issue, check the
   main branch, and reduce the reproduction to the stock library. Filing is the author's, from the author's account: draft
   the issue text and show it; nothing is posted without the author's go-ahead. When upstream settles it, revisit D-32.
+  **Settled upstream (found 2026-12-01, the final round's C15): nothing to file.** gh-160811 ("io.TextIOWrapper.tell() can
+  read past its snapshot buffer after seek() past a carriage return", closed 2026-11-10; also gh-161053) was fixed by
+  GH-160812 on main and backported to 3.15 (GH-161702) and 3.14 (GH-161703), all merged 2026-11-09, after 3.15.2: an estimate
+  outside `0 <= estimate <= len(next_input)` makes `skip_bytes` 0 (the search starts at the snapshot's beginning), and the
+  assert is gone, in the C and in `_pyio`. The reduced reproduction on 3.15.2 (a logging wrapper of utf-8's decoder over
+  `b"\rc\n"`, `read(1); seek(tell()); read(1); tell()`): the C calls `decode(b'c\x00', False)`, `_pyio` raises
+  AssertionError. So when the pin moves to a 3.15 release with the fix (3.15.3), the prelude takes upstream's rule in place
+  of RL-347's cap, and D-32 closes (Later).

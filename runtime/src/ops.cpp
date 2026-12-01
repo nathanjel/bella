@@ -949,6 +949,18 @@ std::string address(Obj v) {
 }
 std::string str_repr(const Str* s) {
     // unicode_repr: single quotes unless the text has ' and no "
+    if (s->ascii) {                              // the common text: bytes that stand for themselves, but quotes, \\ and controls
+        bool plain = true;
+        for (char b : s->text) plain &= b >= 0x20 && b != 0x7f && b != '\'' && b != '\\';
+        if (plain) {
+            std::string out;
+            out.reserve(s->text.size() + 2);
+            out += '\'';
+            out += s->text;
+            out += '\'';
+            return out;
+        }
+    }
     bool has_single = false, has_double = false;
     for (std::size_t i = 0; i < s->length; ++i) {
         char32_t c = s->at(i);
@@ -1108,7 +1120,7 @@ Ref repr_unchecked(Obj v) {
             break;
         default: break;
     }
-    // the containers' repr is the prelude's (installed as their __repr__), as are the rest
+    if (ReprFn f = container_repr_of(v)) return f(v);   // the containers' own (repr.cpp), as their tp_repr
     bool has = false;
     Ref r = call_special(v, "__repr__", {}, &has);
     if (has) return r;
@@ -1117,12 +1129,18 @@ Ref repr_unchecked(Obj v) {
 
 // PyObject_Repr and PyObject_Str begin with PyErr_CheckSignals(): a handler that is owed runs before the object is asked, in the
 // frame that asks, and what it raises comes out of the call (C-7-85)
+namespace {
+[[noreturn, gnu::cold, gnu::noinline]] void repr_not_str(Obj v, Obj r) {
+    raise_new("TypeError", fully_qualified_name(type_of(v)) + ".__repr__() must return a str, not " + fully_qualified_name(type_of(r)));
+}
+}  // namespace
 Ref repr_of(Obj v) {                             // PyObject_Repr
     check_signals_if_tripped();
     check_native_stack(" while getting the repr of an object");
+    // a container's own tp_repr straight from here, with the large frame of repr_unchecked's switch off the stack of a nesting
+    if (ReprFn f = container_repr_of(v)) return f(v);
     Ref r = repr_unchecked(v);
-    if (as_str(r.get()) == nullptr)
-        raise_new("TypeError", fully_qualified_name(type_of(v)) + ".__repr__() must return a str, not " + fully_qualified_name(type_of(r.get())));
+    if (as_str(r.get()) == nullptr) repr_not_str(v, r.get());
     return r;
 }
 Ref str_of(Obj v) {                              // PyObject_Str

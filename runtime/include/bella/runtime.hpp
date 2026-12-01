@@ -919,11 +919,19 @@ StackValues(L&...) -> StackValues<sizeof...(L)>;
 
 // ---- strings ----
 Ref str_new(std::string_view utf8);                          // a new (counted) str
+Ref str_take(std::string&& utf8);                            // the same of text built for it, taken over
 Ref str_from_codepoints(std::u32string_view cps);
 const Str* as_str(Obj v);                                    // nullptr unless a str
 const Str* name_arg(Obj v);                                  // a str, or the program stops by name: for a primitive's own arguments (RL-1033)
 Ref str_of(Obj v);                                           // str(v)
 Ref repr_of(Obj v);                                          // repr(v)
+// the containers' repr (runtime/src/repr.cpp): Py_ReprEnter (1 when the object is in its list already) and Py_ReprLeave, and the
+// container's own tp_repr when its type's __repr__ is the built-in slot wrapper (null otherwise: the caller asks __repr__)
+using ReprFn = Ref (*)(Obj);
+int repr_enter(Obj v);
+void repr_leave(Obj v);
+ReprFn container_repr_of(Obj v);
+void init_container_reprs();
 
 // ---- tuples, lists, dicts ----
 Ref tuple_new(std::initializer_list<Obj> items);             // takes new counts of the items

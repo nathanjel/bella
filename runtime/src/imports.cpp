@@ -1130,14 +1130,15 @@ void fill_thread(Module* m) {
     auto* handle = static_cast<ClassObject*>(dict_get(m->dict, Obj::of(BELLA_NAME("_ThreadHandle"))).object());
     handle->attrs.set(BELLA_NAME("ident"), Obj::of(new GetSet("ident", handle, handle_ident, nullptr)));
 }
-// Py_ReprEnter and Py_ReprLeave: one list, with the containers' own (builtins.py)
+// Py_ReprEnter and Py_ReprLeave: one list, with the containers' own (repr.cpp); _repr_enter is false when the object is in it
 Ref i_repr_enter(Obj, Args a) {
     positional_only(a, "_repr_enter", 1, 1);
-    return invoke(builtin("_enter").get(), {a.pos(0)});
+    return Ref::steal(boolean(repr_enter(a.pos(0)) == 0));
 }
 Ref i_repr_leave(Obj, Args a) {
     positional_only(a, "_repr_leave", 1, 1);
-    return invoke(builtin("_leave").get(), {a.pos(0)});
+    repr_leave(a.pos(0));
+    return none_ref();
 }
 // _count_elements' fast path: each key hashed once, whatever its __hash__ does
 Ref i_count_element(Obj, Args a) {

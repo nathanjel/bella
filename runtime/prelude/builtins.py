@@ -7,8 +7,8 @@ function is checked against CPython directly, before Bella compiles it.
 import sys
 
 __all__ = ["print", "input", "breakpoint", "property", "staticmethod", "classmethod"]
-# Py_ReprEnter and Py_ReprLeave, for the built-in modules written in Python; _GetSet, which the runtime makes CPython's descriptors
-__intrinsics__ = ["_enter", "_leave", "_GetSet"]
+# _GetSet, which the runtime makes CPython's descriptors
+__intrinsics__ = ["_GetSet"]
 
 
 def print(*args: object, sep: object = " ", end: object = "\n", file: object = None, flush: object = False) -> None:
@@ -624,167 +624,10 @@ staticmethod.__new__ = _sm_new(staticmethod, _sm_new)  # type: ignore[assignment
 classmethod.__new__ = _sm_new(staticmethod, _cm_new)  # type: ignore[assignment, method-assign]
 
 
-# ---- the containers' repr, installed as list.__repr__, tuple.__repr__ and dict.__repr__ ----
-
-_running: list[object] = []      # the containers whose repr is being made (Py_ReprEnter)
-
-
-def _enter(obj: object) -> bool:
-    for x in _running:
-        if x is obj:
-            return False
-    _running.append(obj)
-    return True
-
-
-def _leave(obj: object) -> None:
-    i = len(_running) - 1
-    while i >= 0:
-        if _running[i] is obj:
-            del _running[i]
-            return
-        i -= 1
-
-
-def _receiver(self: object, cls: type, name: str) -> None:
-    """A slot wrapper's check (wrapperdescr_call): list.__repr__(5) is a TypeError, as for the
-    C++ types' methods (review 2026-11-03, A9-2)."""
-    if not issubclass(type(self), cls):
-        raise TypeError("descriptor '" + name + "' requires a '" + _class_name(cls) + "' object but received a '" +
-                        _type_name(self) + "'")
-
-
-def _list_repr(self: list[object]) -> str:
-    _receiver(self, list, "__repr__")
-    if not list.__len__(self):                   # list_repr: the items, whatever a subclass says
-        return "[]"
-    if not _enter(self):
-        return "[...]"
-    try:
-        return "[" + ", ".join([_repr_text(x) for x in list.__iter__(self)]) + "]"
-    finally:
-        _leave(self)
-
-
-def _tuple_repr(self: tuple[object, ...]) -> str:
-    _receiver(self, tuple, "__repr__")
-    items = list(tuple.__iter__(self))           # the items, whatever a subclass says
-    if not items:
-        return "()"
-    if not _enter(self):
-        return "(...)"
-    try:
-        if len(items) == 1:
-            return "(" + _repr_text(items[0]) + ",)"
-        return "(" + ", ".join([_repr_text(x) for x in items]) + ")"
-    finally:
-        _leave(self)
-
+# the containers' repr is the runtime's own (runtime/src/repr.cpp), with Py_ReprEnter's list, as CPython's C has them
 
 try:
-    _dict_next                                   # noqa: B018  # PyDict_Next, given to this module by the compiled runtime
     _repr_text                                   # noqa: B018  # %R: the characters of an object's repr, an exact str (RL-748's class)
 except NameError:
-    def _dict_next(d: dict[object, object], i: int) -> tuple[int, object, object] | None:
-        """Run by CPython (runtime/tests/test_prelude.py): the entries as they are at each step.
-        CPython walks its entry array, deleted slots included; this walk sees no deleted slots."""
-        items = list(d.items())
-        return (i + 1, *items[i]) if i < len(items) else None
-
     def _repr_text(value: object) -> str:        # a stand-in for CPython's run of this file
         return str.__str__(repr(value))
-
-
-def _dict_repr(self: dict[object, object]) -> str:
-    """dict_repr: the entries as PyDict_Next walks them, so an entry a key's or value's repr adds
-    is shown too, with no check of the size (review 2026-11-03, A9-17)."""
-    _receiver(self, dict, "__repr__")
-    return _anydict_repr(self)
-
-
-def _frozendict_repr(self: frozendict[object, object]) -> str:
-    """frozendict_repr: the type's name around what a dict shows, or nothing when it is empty."""
-    _receiver(self, frozendict, "__repr__")
-    if _dict_next(self, 0) is None:
-        return _type_name(self) + "()"
-    return _type_name(self) + "(" + _anydict_repr(self) + ")"
-
-
-def _anydict_repr(self: dict[object, object] | frozendict[object, object]) -> str:
-    if _dict_next(self, 0) is None:              # ma_used == 0: never a subclass's __len__ or __bool__
-        return "{}"
-    if not _enter(self):
-        return "{...}"
-    try:
-        parts: list[str] = []
-        i = 0
-        while True:
-            entry = _dict_next(self, i)
-            if entry is None:
-                break
-            i, k, v = entry
-            parts.append(_repr_text(k) + ": " + _repr_text(v))
-        return "{" + ", ".join(parts) + "}"
-    finally:
-        _leave(self)
-
-
-def _set_repr(self: set[object]) -> str:
-    _receiver(self, set, "__repr__")
-    return _set_like_repr(self)
-
-
-def _frozenset_repr(self: frozenset[object]) -> str:
-    _receiver(self, frozenset, "__repr__")
-    return _set_like_repr(self)
-
-
-def _set_like_repr(self: set[object] | frozenset[object]) -> str:
-    """set_repr: set() when empty; the type's name around the braces for a subclass and frozenset."""
-    name = _type_name(self)
-    if (set.__len__ if issubclass(type(self), set) else frozenset.__len__)(self) == 0:   # so->used: not what a subclass's __len__ says
-        return name + "()"
-    if not _enter(self):
-        return name + "(...)"
-    try:
-        inner = "{" + ", ".join([_repr_text(x) for x in self]) + "}"
-        return inner if type(self) is set else name + "(" + inner + ")"
-    finally:
-        _leave(self)
-
-
-_dict_keys = type({}.keys())
-_dict_values = type({}.values())
-_dict_items = type({}.items())
-
-
-def _keys_repr(self: object) -> str:
-    _receiver(self, _dict_keys, "__repr__")
-    return _view_repr(self)
-
-
-def _values_repr(self: object) -> str:
-    _receiver(self, _dict_values, "__repr__")
-    return _view_repr(self)
-
-
-def _items_repr(self: object) -> str:
-    _receiver(self, _dict_items, "__repr__")
-    return _view_repr(self)
-
-
-def _view_repr(self: object) -> str:
-    """dictview_repr: the type's name around the repr of a list of the view."""
-    if not _enter(self):
-        return "..."
-    try:
-        return _type_name(self) + "(" + _repr_text(list(self)) + ")"  # type: ignore[call-overload]  # a view is iterable
-    finally:
-        _leave(self)
-
-
-__type_methods__: dict[object, dict[str, object]] = {
-    "list": {"__repr__": _list_repr}, "tuple": {"__repr__": _tuple_repr}, "dict": {"__repr__": _dict_repr},
-    "frozendict": {"__repr__": _frozendict_repr},
-    "set": {"__repr__": _set_repr}, "frozenset": {"__repr__": _frozenset_repr},
-    _dict_keys: {"__repr__": _keys_repr}, _dict_values: {"__repr__": _values_repr}, _dict_items: {"__repr__": _items_repr}}

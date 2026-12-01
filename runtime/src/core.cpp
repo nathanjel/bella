@@ -600,6 +600,10 @@ Ref str_new(std::string_view utf8) {
         return Ref::share(Obj::of(intern(utf8)));
     return own(new Str(std::string(utf8), false));
 }
+Ref str_take(std::string&& utf8) {               // str_new of text built for it, which the str takes over without a copy
+    if (utf8.size() <= 2) return str_new(utf8);
+    return own(new Str(std::move(utf8), false));
+}
 Ref str_from_codepoints(std::u32string_view cps) {
     if (cps.empty() || (cps.size() == 1 && cps[0] < 0x100)) {
         std::string utf8;

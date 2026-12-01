@@ -280,6 +280,7 @@ void comparisons(ClassObject* c) {
 
 void init_slots() {
     Types& t = types();
+    init_container_reprs();                      // the containers' __repr__ (repr.cpp)
     ClassObject* i = t.int_;
     comparisons(i);
     slot(i, "__add__", int_slot<BinOp::Add, false>);

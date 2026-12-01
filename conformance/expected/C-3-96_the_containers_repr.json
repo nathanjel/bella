@@ -1,0 +1,12 @@
+{
+ "case": "C-3-96_the_containers_repr.py",
+ "clause": "C-3-96",
+ "spec": "section 3",
+ "status": "P1",
+ "source": "Objects/listobject.c (list_repr, list_repr_impl), Objects/tupleobject.c (tuple_repr), Objects/dictobject.c",
+ "recorded_with": "3.15.2",
+ "authoritative": true,
+ "stdout": "a list in itself [1, [...]]\na dict in itself {'self': {...}}\na tuple through an object (Box((...)), 2)\na view of its own dict {'v': dict_values([...])}\nan items view of its own dict {'i': dict_items([('i', ...)])}\na frozendict through an object frozendict({'a': Box(frozendict({...}))})\na frozenset through an object frozenset({Box(frozenset(...))})\na dict emptied by its value's repr {'k': cleared {...}}\na set emptied by an item's repr ['cleared set(...)}', '{1']\nand the set after set()\na list shortened by an item's repr [popped, 2]\na list lengthened by an item's repr [grew, 1]\na dict an entry's repr adds to {'a': adds, 1: 'added'}\na set an item's repr adds to {adds}\nand the set after [\"'late'\", 'adds']\na list subclass with its own __len__ and __iter__ [1, 2]\nset and frozenset subclasses ('Named({1})', 'Named()', 'FrozenNamed({2})', 'FrozenNamed()')\nfrozendict and dict subclasses (\"FdNamed({'a': 1})\", 'FdNamed()', \"{'a': 1}\", 'frozendict()')\nints, a bool and an int subclass [1, 1180591620717411303424, True, Shown!, 0]\na raising item in list ValueError\na raising item in tuple ValueError\na raising item in dict ValueError\na raising item in set ValueError\nand the same list after [['fine'], (['fine'],), {'k': ['fine']}]\nan item whose repr is no str TypeError\nthe views of a dict ('dict_keys([1])', 'dict_values([2])', 'dict_items([(1, 2)])', 'dict_items([])')\nthe empty ones ('[]', '()', '{}', 'set()', 'frozenset()', '(1,)')\na list nested 20 000 deep 40002\na dict nested 20 000 deep 100002\na frozenset nested 10 000 deep 130011\nlist.__repr__ of a int TypeError\nset.__repr__ of a frozenset TypeError\nfrozenset.__repr__ of a set TypeError\ndict.__repr__ of a frozendict TypeError\nfrozendict.__repr__ of a dict TypeError\ntuple.__repr__ of a list TypeError\ndict_keys.__repr__ of a dict_values TypeError\ndict_items.__repr__ of a dict TypeError\n[].__repr__(1) TypeError\n().__repr__(x=1) TypeError\nwhat they are (\"<slot wrapper '__repr__' of 'list' objects>\", \"<slot wrapper '__repr__' of 'frozenset' objects>\", \"<slot wrapper '__repr__' of 'dict_values' objects>\", \"<method-wrapper '__repr__' of dict o\")\n",
+ "stderr": "",
+ "exit_code": 0
+}
