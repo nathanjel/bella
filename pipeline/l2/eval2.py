@@ -31,6 +31,7 @@ import operator
 import string.templatelib as templatelib
 import sys
 import types
+import warnings
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
@@ -853,10 +854,14 @@ def compile_module(m: G.Module, refused: dict[str, str] | None = None, audit: bo
     tr.out.linemap.insert(0, 1)
     tr.out.add(1, f"return {fname}", 1)
     source = "\n".join(tr.out.lines) + "\n"
-    tree = ast.parse(source)
-    _fix_lines(tree, tr.out.linemap)
-    flags = 0
-    module_code = compile(tree, m.source, "exec", flags=flags, dont_inherit=True)
+    # the translation's own text: what its compiler would warn of is the translation's (a folded constant written as a
+    # literal beside `is`), never the program's, whose warnings its own text gives (C-8-19)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", SyntaxWarning)
+        tree = ast.parse(source)
+        _fix_lines(tree, tr.out.linemap)
+        flags = 0
+        module_code = compile(tree, m.source, "exec", flags=flags, dont_inherit=True)
     factory = next(c for c in module_code.co_consts if isinstance(c, types.CodeType))
     factory = _check_slots(factory, tr.codes, frozenset(tr.unchecked))
     return _Compiled(factory, tr.codes, tr.consts), source

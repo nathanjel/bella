@@ -21,6 +21,7 @@ class Level(Enum):
 
 
 class Fact(Enum):
+    CONSTANTS_FOLDED = "expressions of constants CPython's compiler folds are constants"
     NO_CHAINED_COMPARE = "no chained comparisons"
     NO_WITH = "no with statements"
     NO_TRY_STAR = "no try statements with except* clauses"

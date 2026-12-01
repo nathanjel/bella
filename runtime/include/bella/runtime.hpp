@@ -12,6 +12,7 @@
 //
 // What this does not do yet raises bella::NotImplemented naming it, never an approximation.
 #pragma once
+#include <bit>
 #include <array>
 
 #include "bella/int.hpp"

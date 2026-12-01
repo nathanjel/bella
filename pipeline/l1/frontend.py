@@ -21,6 +21,7 @@ from typing import Any
 
 
 from pipeline.l1 import grammar as L
+from pipeline.l1.constants import constant_key
 from pipeline.l1.captures import capture_plan
 from pipeline.passes import manager
 from pipeline.passes.spec import Discharge, Fact, Level, Obligation, PassSpec, register
@@ -302,6 +303,109 @@ def _folded_set_display(node: ast.Set) -> bool:
     constant, SET_UPDATE. Which expressions it folds is its own business (-1, 2**3, `not 1`, tuples of those), so the
     pinned compiler is asked; the items lower as they would anyway, since what it folds has no effect to observe."""
     return len(node.elts) >= 3 and _set_display_ops(node)[:3] == ["BUILD_SET", "LOAD_CONST", "SET_UPDATE"]
+
+
+# ---- constants folded as CPython's compiler folds them (Question 37: B; RL-623, RL-972, RL-978) ----
+_FOLD_UNARY = (ast.USub, ast.UAdd, ast.Invert, ast.Not)
+
+
+def _constant_tree(e: ast.expr) -> bool:
+    """Made of constants and of what CPython's optimiser folds over them (Python/flowgraph.c: fold_const_binop,
+    fold_const_unaryop, fold_tuple_of_constants and the subscription among the binary operations, by a key or by a slice of
+    constants); a name, a call, a comparison or a boolean operation is left to run."""
+    match e:
+        case ast.Constant():
+            return True
+        case ast.UnaryOp(op=op, operand=operand):
+            return isinstance(op, _FOLD_UNARY) and _constant_tree(operand)
+        case ast.BinOp(left=left, op=op, right=right):
+            return not isinstance(op, ast.MatMult) and _constant_tree(left) and _constant_tree(right)
+        case ast.Tuple(elts=items, ctx=ast.Load()):
+            return all(not isinstance(x, ast.Starred) and _constant_tree(x) for x in items)
+        case ast.Subscript(value=value, slice=ast.Slice(lower=lower, upper=upper, step=step), ctx=ast.Load()):
+            # a slice of constants is a constant (BUILD_SLICE folded), and the subscription by it folds too
+            return _constant_tree(value) and all(part is None or _constant_tree(part) for part in (lower, upper, step))
+        case ast.Subscript(value=value, slice=key, ctx=ast.Load()):
+            return _constant_tree(value) and _constant_tree(key)
+    return False
+
+
+def _folded(e: ast.expr) -> tuple[bool, object]:
+    """What CPython 3.15.2's compiler makes of an expression of constants: one LOAD_CONST, whose value is the constant it
+    folded, or operations left to run. The pinned compiler is asked, so the limits (MAX_INT_SIZE and the others), what it
+    refuses because it raises, and the very object it makes (a NaN's sign) are its own."""
+    if isinstance(e, ast.Constant) or not _constant_tree(e):
+        return False, None
+    with warnings.catch_warnings():              # the program's own warnings are the build's to give (C-8-19), not this probe's
+        warnings.simplefilter("ignore")
+        code = compile(ast.Expression(body=e), "<fold>", "eval")
+    ops = [i for i in dis.get_instructions(code) if i.opname not in ("RESUME", "NOT_TAKEN", "NOP")]
+    if len(ops) == 2 and ops[0].opname in ("LOAD_CONST", "LOAD_SMALL_INT") and ops[1].opname == "RETURN_VALUE":
+        return True, ops[0].argval
+    return False, None
+
+
+class _FoldConstants(ast.NodeTransformer):
+    """Folds what CPython's compiler folds, and gives the module's equal constants one object (the compiler's merge of
+    constants, keyed by _PyCode_ConstantKey): a folded tuple, a float or a big int written in two functions is one."""
+
+    def __init__(self, stringified: bool) -> None:
+        self.merged: dict[tuple[object, ...], object] = {}
+        self.stringified = stringified           # `from __future__ import annotations`: annotations are their text, unfolded
+
+    def one(self, value: object) -> object:
+        return self.merged.setdefault(constant_key(value), value)
+
+    def visit(self, node: ast.AST) -> ast.AST:
+        if self.stringified and isinstance(node, ast.arg):
+            return node
+        if self.stringified and isinstance(node, ast.AnnAssign):
+            node.target = self.visit(node.target)  # type: ignore[assignment]
+            if node.value is not None:
+                node.value = self.visit(node.value)  # type: ignore[assignment]
+            return node
+        if self.stringified and isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            returns, node.returns = node.returns, None
+            self.generic_visit(node)
+            node.returns = returns
+            return node
+        if (isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], (ast.Tuple, ast.List))
+                and not any(isinstance(t, ast.Starred) for t in node.targets[0].elts) and isinstance(node.value, ast.Tuple)
+                and len(node.value.elts) == len(node.targets[0].elts)):
+            # BUILD_TUPLE n then UNPACK_SEQUENCE n: the optimiser exchanges the stores (or drops both) instead of folding the
+            # tuple (optimize_basic_block), which _stores_exchanged reads from the display; only its items are folded
+            node.targets = [self.visit(node.targets[0])]  # type: ignore[list-item]
+            node.value.elts = [self.visit(e) for e in node.value.elts]  # type: ignore[misc]
+            return node
+        if isinstance(node, ast.expr):
+            done, value = _folded(node)
+            if done:
+                made = ast.copy_location(ast.Constant(self.one(value)), node)  # type: ignore[arg-type]   # a tuple too
+                made.bella_folded = True  # type: ignore[attr-defined]
+                return made
+            if isinstance(node, ast.Constant) and not isinstance(node.value, (str, bool)) and node.value is not None \
+                    and node.value is not Ellipsis:
+                node.value = self.one(node.value)  # type: ignore[assignment]
+                return node
+        return self.generic_visit(node)
+
+
+@register(PassSpec(
+    name="fold-constants", source=Level.L0, target=Level.L0,
+    produces=frozenset({Fact.CONSTANTS_FOLDED}),
+    obligations=(
+        Obligation("wf", "a folded expression is an ast.Constant marked bella_folded, in the place of the expression"),
+        Obligation("semantics", "exactly the expressions CPython 3.15.2's compiler makes one LOAD_CONST of (the pinned compiler is "
+                                "asked of each), the value its own object: a folded constant is the same object at every "
+                                "evaluation; equal constants of one module are one (the emitter's keys, _PyCode_ConstantKey's)"),
+        Obligation("terminates", "one probe a node, a folded node not entered"),
+    ),
+    discharge=Discharge.TESTED, status="tested",
+))
+def fold_constants(tree: ast.Module) -> ast.Module:
+    folded = _FoldConstants("annotations" in getattr(tree, "bella_future", frozenset())).visit(tree)
+    assert isinstance(folded, ast.Module)
+    return folded
 
 
 def _set_display_is_a_constant(node: ast.Set) -> bool:
@@ -2588,6 +2692,8 @@ class _ToL1:
         ln = e.lineno
         if isinstance(e, ast.Constant):
             value: object = e.value
+            if getattr(e, "bella_folded", False):     # what CPython's compiler folds: one object, whatever its kind
+                return L.Const(ln, value)  # type: ignore[arg-type]
             if isinstance(value, tuple) and all(isinstance(x, str) for x in value):
                 return L.TupleLit(ln, tuple(L.Const(ln, x) for x in value))       # an import's fromlist
             if isinstance(e.value, (int, float, complex, str, bytes, bool)) or e.value is None or e.value is Ellipsis:
@@ -2673,7 +2779,7 @@ def to_l1(tree: ast.Module) -> L.Module:
     return _ToL1WithWalrus().module(tree, getattr(tree, "bella_source", "<module>"))
 
 
-FRONTEND_PASSES = ["desugar-annotations", "desugar-type-params", "desugar-function-annotations", "desugar-class-body", "desugar-private-names", "desugar-imports", "desugar-several-targets", "desugar-match",
+FRONTEND_PASSES = ["fold-constants", "desugar-annotations", "desugar-type-params", "desugar-function-annotations", "desugar-class-body", "desugar-private-names", "desugar-imports", "desugar-several-targets", "desugar-match",
                    "desugar-chained-compare", "desugar-try-star", "desugar-with",
                    "desugar-listcomp", "desugar-fstring", "desugar-decorators", "to-l1"]
 

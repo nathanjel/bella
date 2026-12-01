@@ -50,7 +50,7 @@ rt::Ref module_body(rt::Module* m) {
     Obj ns = Obj::of(m->locals != nullptr ? m->locals : m->dict);
     rt::FrameGuard frame(code_module, M);
     BELLA_LOOK();
-    Ref t1, t2, t3, t4, t5, t6, t7, t8, t9;
+    Ref t1, t2, t3, t4, t5, t6, t7, t8;
     frame.line = 4;
     t1 = rt::make_function(code_gcd_annotate, f_gcd_annotate, M, Obj{}, Obj{}, {}, Obj{});
     t2 = rt::make_function(code_gcd, f_gcd, M, Obj{}, Obj{}, {}, t1.get());
@@ -122,8 +122,7 @@ rt::Ref module_body(rt::Module* m) {
     t3 = rt::load_name(ns, M, S_gcd);
     t3 = rt::invoke_moving(t3.release(), {Obj::small(1071), Obj::small(462)}, 0x0, true);
     t4 = rt::load_name(ns, M, S_gcd);
-    t5 = rt::unary_neg(Obj::small(48));
-    t4 = rt::invoke_moving(t4.release(), {t5.release(), Obj::small(18)}, 0x1, true);
+    t4 = rt::invoke_moving(t4.release(), {Obj::small(-48), Obj::small(18)}, 0x0, true);
     t1 = rt::invoke_moving(t1.release(), {K_2, t2.release(), K_3, t3.release(), t4.release()}, 0x1a, true);
     t1 = Ref{};
     frame.line = 28;
@@ -160,11 +159,9 @@ rt::Ref module_body(rt::Module* m) {
     t2 = rt::load_name(ns, M, S_signs);
     t2 = rt::invoke_moving(t2.release(), {Obj::small(7), Obj::small(2)}, 0x0, true);
     t3 = rt::load_name(ns, M, S_signs);
-    t4 = rt::unary_neg(Obj::small(7));
-    t3 = rt::invoke_moving(t3.release(), {t4.release(), Obj::small(2)}, 0x1, true);
+    t3 = rt::invoke_moving(t3.release(), {Obj::small(-7), Obj::small(2)}, 0x0, true);
     t4 = rt::load_name(ns, M, S_signs);
-    t5 = rt::unary_neg(Obj::small(2));
-    t4 = rt::invoke_moving(t4.release(), {Obj::small(7), t5.release()}, 0x2, true);
+    t4 = rt::invoke_moving(t4.release(), {Obj::small(7), Obj::small(-2)}, 0x0, true);
     t1 = rt::invoke_moving(t1.release(), {t2.release(), t3.release(), t4.release()}, 0x7, true);
     t1 = Ref{};
     frame.line = 35;
@@ -223,16 +220,10 @@ rt::Ref module_body(rt::Module* m) {
     t1 = Ref{};
     frame.line = 37;
     t1 = rt::load_name(ns, M, S_print);
-    t2 = rt::binary(rt::BinOp::LShift, Obj::small(1), Obj::small(40));
-    t3 = rt::unary_neg(Obj::small(1));
-    t4 = rt::binary(rt::BinOp::RShift, t3.get(), Obj::small(3));
-    t3 = Ref{};
-    t5 = rt::binary(rt::BinOp::And, Obj::small(6), Obj::small(3));
-    t6 = rt::binary(rt::BinOp::Or, Obj::small(6), Obj::small(3));
-    t7 = rt::binary(rt::BinOp::Xor, Obj::small(6), Obj::small(3));
-    t8 = rt::unary_invert(Obj::small(5));
-    t9 = rt::binary(rt::BinOp::Pow, Obj::small(2), Obj::small(20));
-    t1 = rt::invoke_moving(t1.release(), {K_7, t2.release(), t4.release(), t5.release(), t6.release(), t7.release(), t8.release(), t9.release()}, 0xfe, true);
+    t2 = rt::unary_neg(Obj::small(1));
+    t3 = rt::binary(rt::BinOp::RShift, t2.get(), Obj::small(3));
+    t2 = Ref{};
+    t1 = rt::invoke_moving(t1.release(), {K_7, Obj::small(1099511627776LL), t3.release(), Obj::small(2), Obj::small(7), Obj::small(5), Obj::small(-6), Obj::small(1048576)}, 0x4, true);
     t1 = Ref{};
     return rt::none_ref();
 }

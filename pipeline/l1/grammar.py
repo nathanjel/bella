@@ -48,7 +48,7 @@ class Expr(Node):
 
 @dataclass(frozen=True)
 class Const(Expr):
-    value: int | float | complex | str | bytes | bool | None | EllipsisType
+    value: int | float | complex | str | bytes | bool | None | EllipsisType | tuple[object, ...]   # a tuple: a folded constant
 
 
 @dataclass(frozen=True)

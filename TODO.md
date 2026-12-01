@@ -888,7 +888,8 @@ author has seen the measurement. In this order:
      (C-9-15, C-3-92); the cross-check, one for both, follows (codex). Question 38's depth counter was answered without a
      step (D-17).
   6. ~~*The inline caches, wired into compiled code*~~ (Question 82: B): done 2026-12-01 (`BELLA_SITE()`; methods -12%).
-  7. *The folding* (Question 37, with RL-972's NaN and RL-973) and *the runtime's own sizes* (Questions 35 and 67).
+  7. ~~*The folding*~~ (Question 37, with RL-972's NaN: done 2026-12-01), RL-973, and *the runtime's own sizes*
+     (Questions 35 and 67).
   8. *The other defects* and the *sweeps owed* (above), RL-1061's namespaces in CPython's order, and the *cost* rows.
   9. *Segmented stacks*, before the threads milestone (Question 70).
 * **The records** (the rows whose status is "Open (the records)"): corrected with the step that touches each.
@@ -942,7 +943,9 @@ The review log has each with its reproduction (`docs/reviews/review-log.md`, RL-
   (`is`/`is not` with a literal operand other than None, True, False and Ellipsis, as CPython warns, or one declared
   int, float, complex, str, bytes, tuple or frozenset; not operands declared object, a type parameter, a union or a
   protocol, nor `operator.is_` or `assertIs`: Question 73, 2026-11-29, RL-977).
-* **Tuples of constants folded as CPython's compiler folds them (the author, Question 37, 2026-11-24: B; RL-623).** Case
+* ~~**Tuples of constants folded as CPython's compiler folds them**~~ (the author, Question 37, 2026-11-24: B; RL-623): done
+  2026-12-01 (`fold-constants`, the pinned compiler asked of each expression of constants; one object for a module's
+  equal constants; C-3-93; RL-972's NaN agrees). Was: Case
   first, CPython passing, of identity and of the counts of objects made (`def pair(): return (11, 22)`, `pair() is
   pair()`; a nested tuple; `-1` and a folded operation inside one; `x in [1, 2]` and `for x in [1, 2]` as a tuple
   constant, `x in {1, 2}` as a frozenset; a folded NaN, `1e300 * 1e300 - 1e300 * 1e300`, whose `is`, `count`, `in`, `index`,

@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import math
 import os
+import struct
 import re
 import shutil
 import subprocess
@@ -40,6 +41,7 @@ from pathlib import Path
 
 from pipeline.l1.grammar import Unsupported
 from pipeline.l2 import grammar as G
+from pipeline.l1.constants import constant_key
 from pipeline.l2 import wf as _wf2
 from pipeline.l2.resolve import moved_on_use
 
@@ -164,7 +166,7 @@ class Emitter:
         # (rt::state_get, state_set, state_del).
         self.state = state
         self.looks = looks and not prelude       # BELLA_LOOK where CPython's eval loop looks; not in what stands for its C
-        self.consts: dict[tuple[str, object], str] = {}
+        self.consts: dict[tuple[object, ...], str] = {}
         self.const_init: list[str] = []
         self.names: dict[str, str] = {}
         self.functions: list[_Function] = []
@@ -216,21 +218,21 @@ class Emitter:
         if type(value) is bytes:
             return self.lazy(("bytes", value), f"rt::bytes_constant({c_bytes(value)}, {len(value)})")
         if type(value) is float:
-            # a hexadecimal literal is the value's exact bits; the key tells 0.0 from -0.0
-            text = "HUGE_VAL" if value == math.inf else value.hex()
-            return self.lazy(("float", value.hex()), f"rt::float_constant({text})")
+            # a hexadecimal literal is the value's exact bits; an infinity or a NaN (a folded one: its sign is the
+            # compiler's) is written as its bits. The key tells 0.0 from -0.0 and keeps each NaN its own
+            return self.lazy(constant_key(value), f"rt::float_constant({_double(value)})")
         if type(value) is complex:
-            # a literal's parts: 0.0 and a non-negative number, perhaps an infinity
-            parts = ", ".join("HUGE_VAL" if part == math.inf else part.hex() for part in (value.real, value.imag))
-            return self.lazy(("complex", (value.real.hex(), value.imag.hex())), f"rt::complex_constant({parts})")
+            parts = ", ".join(_double(part) for part in (value.real, value.imag))
+            return self.lazy(constant_key(value), f"rt::complex_constant({parts})")
         if type(value) is tuple and all(_supported_constant(v) for v in value):
+            # a tuple of constants (a folded one): equal tuples of one module are one object, keyed as CPython keys them
             items = ", ".join(self.const(v) for v in value)
-            return self.lazy(("tuple", value), f"rt::tuple_new({{{items}}}).release()")
+            return self.lazy(constant_key(value), f"rt::tuple_new({{{items}}}).release()")
         # refused where it is used, never when the module starts (P-1)
         kind = type(value).__name__
         return f"rt::unsupported_constant({c_string(f'a {kind} constant: {value!r}')})"
 
-    def lazy(self, key: tuple[str, object], init: str) -> str:
+    def lazy(self, key: tuple[object, ...], init: str) -> str:
         """A constant made when the module first runs, never at static initialisation."""
         if key not in self.consts:
             name = f"K_{len(self.consts) + 1}"
@@ -1197,6 +1199,14 @@ class Emitter:
             case G.Yield() | G.YieldFrom():
                 return 'throw rt::NotImplemented("yield (step 3b: generators)")'
         return f"(throw rt::NotImplemented({c_string(f'the operation {type(o).__name__} in compiled code')}), Ref{{}})"
+
+
+def _double(value: float) -> str:
+    """A double as C++: the hexadecimal literal of a finite one, the bits of an infinity or a NaN."""
+    if math.isfinite(value):
+        return value.hex()
+    bits = struct.unpack("<Q", struct.pack("<d", value))[0]
+    return f"std::bit_cast<double>({bits:#x}ULL)"
 
 
 def _supported_constant(v: object) -> bool:
