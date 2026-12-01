@@ -129,14 +129,15 @@ Ref invoke_method(Method* m, Args a) {
     data[0] = m->self;
     for (std::size_t i = 0; i + 1 < n; ++i) data[i + 1] = a.data[i];
     Ref hold = Ref::share(m->func);              // the method may die while its function runs
-    if (a.owned == nullptr) return invoke(hold.get(), Args{data, a.npos + 1, a.kwnames, a.nkw});
-    // what the caller handed over is the function's to take, self (the method's) not among it; what it took is no longer
-    // the caller's, whether the call returns or raises
+    if (a.handed == nullptr || a.handed->mask == 0) return invoke(hold.get(), Args{data, a.npos + 1, a.kwnames, a.nkw});
+    // the arguments handed over are the function's to take, self (the method's) not among them; what it took is no longer
+    // the caller's, whether the call returns or raises. A starred call's tuple and dict stay the caller's, and its tuple
+    // reaches no keeper: the function is given a new array (method_vectorcall, _PyObject_Call_Prepend)
     struct Back {
-        std::uint64_t inner;
-        std::uint64_t* outer;
-        ~Back() { *outer = inner >> 1; }
-    } back{*a.owned << 1, a.owned};
+        Handover inner;
+        Handover* outer;
+        ~Back() { outer->mask = inner.mask >> 1; }
+    } back{{a.handed->mask << 1}, a.handed};
     return invoke(hold.get(), Args{data, a.npos + 1, a.kwnames, a.nkw, &back.inner});
 }
 
@@ -144,8 +145,14 @@ Ref invoke_other(Obj f, Args a) {
     if (!f.is_object()) raise_new("TypeError", "'int' object is not callable");
     if (f.object()->kind == Kind::Method) return invoke_method(static_cast<Method*>(f.object()), a);
     // what a callable written in C is given stays the caller's (a class, a built-in, an instance's __call__, which CPython
-    // calls with a tuple of the arguments): nothing is taken past here
-    a.owned = nullptr;
+    // calls with a tuple of the arguments): nothing is taken past here, and only a starred call's tuple goes on
+    Handover star_only;
+    if (a.handed != nullptr && a.handed->star != nullptr) {
+        star_only.star = a.handed->star;
+        a.handed = &star_only;
+    } else {
+        a.handed = nullptr;
+    }
     Object* o = f.object();
     switch (o->kind) {
         case Kind::PyFunction: {                 // invoke's own case, for a caller that came here
@@ -210,7 +217,7 @@ Ref invoke_other(Obj f, Args a) {
         if (is_kind(call, Kind::PyFunction) && !presents_as_builtin(call)) {   // a prelude's built-in function has no __get__ (RL-877)
             std::vector<Obj> data{f};
             data.insert(data.end(), a.data, a.data + a.npos + a.nkw);
-            return invoke(call, Args{data.data(), a.npos + 1, a.kwnames, a.nkw});
+            return invoke(call, Args{data.data(), a.npos + 1, a.kwnames, a.nkw, a.handed});   // tp_call: a starred call's tuple goes on
         }
         Ref bound = descr_get(call, f, Obj::of(type_of(f)));
         return invoke(bound.get(), a);
@@ -226,10 +233,46 @@ Ref invoke_kw(Obj f, std::initializer_list<Obj> pos, std::initializer_list<const
     return invoke(f, Args{data.data(), pos.size(), kw.data(), kw.size()});
 }
 
-Ref call_ex(Obj f, Obj args, Obj kwargs) {
+// _DO_CALL_FUNCTION_EX: the tuple's items are the positional arguments, the dict's entries the keywords; an exact tuple is
+// handed on as itself for a keeper (Question 29). What the caller handed over (handed) a Python function's binding lets go
+// of once it has its arguments; else it goes when the call returns, the dict first (PyStackRef_XCLOSE(kwargs), then callargs)
+const Tuple* star_tuple_of(const Args& a, const Obj* items, std::size_t n) {
+    const Tuple* t = a.handed != nullptr ? a.handed->star : nullptr;
+    if (t == nullptr || t->items.size() != n) return nullptr;
+    for (std::size_t i = 0; i < n; ++i)
+        if (t->items[i] != items[i]) return nullptr;
+    return t;
+}
+// _star_tuple(args, start) for a prelude standing for C that keeps its arguments' tuple (BaseException's args aside, which the
+// runtime keeps: lru_cache's key, itemgetter's items, partial passing them on): the tuple a starred call handed the function
+// as itself, when args[start:] are its items one for one (Question 29); else args[start:], a new tuple unless start is 0. It is
+// asked first thing in the function, before another prelude's function is bound (detail::star_of_prelude_call)
+Ref i_star_tuple(Obj, Args a) {
+    positional_only(a, "_star_tuple", 2, 2);
+    if (!is_kind(a.pos(0), Kind::Tuple)) raise_new("TypeError", "_star_tuple() needs a tuple");
+    const auto& items = static_cast<Tuple*>(a.pos(0).object())->items;
+    auto start = static_cast<std::size_t>(std::clamp<std::int64_t>(index_value(a.pos(1)), 0, static_cast<std::int64_t>(items.size())));
+    const Tuple* star = detail::star_of_prelude_call();
+    if (star != nullptr && star->items.size() == items.size() - start &&
+        std::equal(star->items.begin(), star->items.end(), items.begin() + static_cast<std::ptrdiff_t>(start)))
+        return Ref::share(Obj::of(star));
+    if (start == 0) return Ref::share(a.pos(0));
+    return tuple_copy(std::span<const Obj>(items).subspan(start));
+}
+Ref call_ex(Obj f, Obj args, Obj kwargs, unsigned handed) {
+    struct Hold {
+        Handover h;
+        ~Hold() {
+            decref(std::exchange(h.after[1], Obj{}));
+            decref(std::exchange(h.after[0], Obj{}));
+        }
+    } hold;
+    if (handed & 1u) hold.h.after[0] = args;
+    if (handed & 2u) hold.h.after[1] = kwargs;
     std::vector<Obj> data;
     if (is_kind(args, Kind::Tuple)) data = static_cast<Tuple*>(args.object())->items;
     else throw NotImplemented("CALL_FUNCTION_EX with positional arguments that are not a tuple");
+    if (is_exact_tuple(args)) hold.h.star = static_cast<const Tuple*>(args.object());
     std::vector<const Str*> names;
     if (!kwargs.is_unset()) {
         if (!is_kind(kwargs, Kind::Dict)) throw NotImplemented("CALL_FUNCTION_EX with keywords that are not a dict");
@@ -243,7 +286,7 @@ Ref call_ex(Obj f, Obj args, Obj kwargs) {
         }
     }
     std::size_t npos = data.size() - names.size();
-    return invoke(f, Args{data.data(), npos, names.data(), names.size()});
+    return invoke(f, Args{data.data(), npos, names.data(), names.size(), &hold.h});
 }
 
 // The protocol object.hpp calls through (descriptors, __getattr__, finalisers): a new reference.
@@ -286,10 +329,24 @@ void bind(PyFunction* fn, Args args, std::initializer_list<Ref*> params) {
     // the name an argument error gives, built only by an error (RL-1086: built at every call, it was 42% of one)
     auto who = [&] { return (own != nullptr ? own->text : std::string(c.qualname)) + "()"; };
     std::uint64_t mine = 0;                      // what this binding was handed and has not yet placed or let go of
-    if (args.owned != nullptr && (c.shown || c.inlined)) {
-        mine = *args.owned;
-        *args.owned = 0;
+    bool takes = c.shown || c.inlined;           // Python in CPython: _PyEvalFramePushAndInit takes what it is handed
+    if (args.handed != nullptr && takes) {
+        mine = args.handed->mask;
+        args.handed->mask = 0;
     }
+    // a prelude's function is C in CPython, which a starred call hands its tuple as itself: kept for its _star_tuple (the
+    // binding of the call it asks about is the last a prelude's function had)
+    if (!takes) detail::star_of_prelude_call() = args.handed != nullptr ? args.handed->star : nullptr;
+    // _PyEvalFramePushAndInit_Ex: a starred call's tuple and dict, handed over, go once the frame has its arguments, the tuple
+    // first, whether the binding succeeded or not
+    struct After {
+        Handover* h;
+        ~After() {
+            if (h == nullptr) return;
+            decref(std::exchange(h->after[0], Obj{}));
+            decref(std::exchange(h->after[1], Obj{}));
+        }
+    } after{takes ? args.handed : nullptr};
     auto take = [&](std::size_t i) -> Ref {       // argument i: the caller's count when it was handed over, else a new one
         if (i < 64 && ((mine >> i) & 1u)) {
             mine &= ~(std::uint64_t{1} << i);
@@ -4483,7 +4540,7 @@ int run_program(int argc, char** argv, ModuleBody main_body, const char* main_fi
                              {"_set_context", i_set_context}, {"_type_name", i_type_name}, {"_class_name", i_class_name},
                              {"_class_fullname", i_class_fullname}, {"_type_fullname", i_type_fullname},
                              {"_is_c_type", i_is_c_type}, {"_own_dict", i_own_dict}, {"_tp_init_is", i_tp_init_is}, {"_tp_new_is", i_tp_new_is},
-                             {"_sequence_size", i_sequence_size}, {"_sequence_repeat", i_sequence_repeat}, {"_method_new", i_method_new},
+                             {"_sequence_size", i_sequence_size}, {"_sequence_repeat", i_sequence_repeat}, {"_method_new", i_method_new}, {"_star_tuple", i_star_tuple},
                              {"_bella_export", i_bella_export}, {"_is_view", i_is_view}, {"_view_ok", i_view_ok}}) {
                         Ref b = own(new Builtin(n, fn));   // a chained error's context, and a type's name as the C has it (RL-759, RL-767)
                         put(pm->dict, n, b.get());

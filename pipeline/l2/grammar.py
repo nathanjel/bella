@@ -212,10 +212,13 @@ class Call(Op):
 
 @dataclass(frozen=True)
 class CallEx(Op):
-    """CALL_FUNCTION_EX: the positional arguments as one tuple, the keywords as one dict or None."""
+    """CALL_FUNCTION_EX: the positional arguments as one tuple, the keywords as one dict or None. `moved`: 0 for the tuple, 1
+    for the dict, when the call takes the temporary over: a Python function's binding lets go of it once it has its arguments
+    (_PyEvalFramePushAndInit_Ex), else the call when it returns (Question 30)."""
     func: Atom
     args: Atom
     kwargs: Atom | None = None
+    moved: tuple[int, ...] = ()
 
 
 @dataclass(frozen=True)

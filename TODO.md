@@ -877,8 +877,9 @@ author has seen the measurement. In this order:
      `8f58a76`); the five rows section 4 named that run narrowed 2026-11-30 (Question 80, A).
   4. ~~*The stack's cost items*~~ (Question 70, under Later): frame slots reused by liveness, `_json`'s walk in C++ and a
      thin `invoke`, all three done 2026-11-30, before 5 as RL-1098 asked; the %T and %N sweep after them, done the same day.
-  5. *A call hands its temporaries over* (Question 30), then *a starred tuple as itself* (Question 29): the call protocol,
-     one cross-check for both; Question 38's depth counter was answered without a step (D-17).
+  5. ~~*A call hands its temporaries over* (Question 30), then *a starred tuple as itself* (Question 29)~~: done 2026-12-01
+     (C-9-15, C-3-92); the cross-check, one for both, follows (codex). Question 38's depth counter was answered without a
+     step (D-17).
   6. *The inline caches, wired into compiled code* (Question 82: B; under Later): after 5, measured.
   7. *The folding* (Question 37, with RL-972's NaN and RL-973) and *the runtime's own sizes* (Questions 35 and 67).
   8. *The other defects* and the *sweeps owed* (above), RL-1061's namespaces in CPython's order, and the *cost* rows.
@@ -917,7 +918,8 @@ The review log has each with its reproduction (`docs/reviews/review-log.md`, RL-
   runtime recurses on a program's data, to be swept with the same guard: `isinstance` and `issubclass` over nested tuples of
   classes, the runtime's report of a long chain of causes; `copy.deepcopy` and `json` are Python's own depth. And a speed
   seen with C-8-21: `repr` of a list nested 50 000 deep takes 73 s compiled, 1 s under CPython.
-* **A starred tuple reaches the callee as itself (the author, Question 29, 2026-11-24: A; RL-626; DECISIONS).** Case
+* ~~**A starred tuple reaches the callee as itself**~~ (the author, Question 29, 2026-11-24: A; RL-626; DECISIONS): done
+  2026-12-01 (C-3-92; design.md "A starred call's tuple and dict"), with Question 30's starred forms. Was: Case
   first, CPython passing, from the 30 rows of the measurement (an exception class of the program's, `StopIteration`,
   `super().__init__(*args)`, `e.__init__(*t)`, its reduce, `itemgetter`'s reduce, `partial(MyError)(*t)`, the untyped
   cache's `__hash__` calls with two items, one and a bound, and the controls that are False in CPython too: `Exception`,
@@ -1081,8 +1083,8 @@ The review log has each with its reproduction (`docs/reviews/review-log.md`, RL-
   removal for the import statement the runtime's to do. And the class RL-698 beyond the reviewer's sweep: each prelude
   function that takes a str, bytes, int, tuple, list or dict, gone through against its C for a read of the object by a method.
 * ~~**A call hands its temporaries over**~~ (the author, Question 30, 2026-11-24: A; RL-695; DECISIONS): done 2026-12-01 for
-  calls without a star (C-9-15; design.md "A call hands its temporaries over"); the starred forms with Question 29, next.
-  The codex review of every call after Question 29's step, for both. Was: Case first,
+  calls without a star (C-9-15; design.md "A call hands its temporaries over"); the starred forms with Question 29 the same
+  day. The codex review of every call follows. Was: Case first,
   CPython passing, from the 13 shapes measured (`del` and rebinding of a parameter given a temporary, two such in turn,
   `*args` deleted, `**kwds` cleared, a method's argument, `f(g(X()))`, a weak reference in the callee; the controls that
   agree: a caller's variable, an instance's `__call__` (CPython keeps a tuple), a lambda passing it on, `X().n`,

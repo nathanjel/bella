@@ -430,8 +430,11 @@ class _Translator:
                 parts = [given(i, x) for i, x in enumerate(args)]
                 parts += [f"{k}={given(len(args) + j, v)}" for j, (k, v) in enumerate(kw)]
                 return self.call(a(f), parts, code)
-            case G.CallEx(f, args, kwargs):
-                parts = [f"*{a(args)}"] + ([] if kwargs is None else [f"**{a(kwargs)}"])
+            case G.CallEx(f, args, kwargs, moved):
+                # a moved tuple or dict is handed over: the host's CALL_FUNCTION_EX then holds its only reference
+                def ex(i: int, x: G.Atom) -> str:
+                    return f"({a(x)}, {a(x)} := None)[0]" if i in moved else a(x)
+                parts = [f"*{ex(0, args)}"] + ([] if kwargs is None else [f"**{ex(1, kwargs)}"])
                 return self.call(a(f), parts, code)
             case G.Runtime(name, args, kw):
                 ns = f"{RESERVED}ns" if code.kind in ("module", "classbody") else "None"

@@ -120,8 +120,8 @@ class _Checker:
             self.use(code, live, a)
         if isinstance(o, G.Yield) and self.lifetimes and isinstance(o.value, G.Temp):
             live.discard(o.value.n)        # YIELD_VALUE hands the value to the caller at the suspension
-        if isinstance(o, G.Call) and o.moved:
-            given = [*o.args, *(v for _, v in o.kw)]
+        if isinstance(o, (G.Call, G.CallEx)) and o.moved:
+            given = [*o.args, *(v for _, v in o.kw)] if isinstance(o, G.Call) else [o.args, o.kwargs]
             for i in o.moved:
                 moved = given[i] if 0 <= i < len(given) else None
                 if not isinstance(moved, G.Temp) or [isinstance(g, G.Temp) and g.n == moved.n for g in given].count(True) != 1 \

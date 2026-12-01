@@ -1,0 +1,12 @@
+{
+ "case": "C-3-92_a_starred_tuple_as_itself.py",
+ "clause": "C-3-92",
+ "spec": "section 3 (calls: `f(*t)` hands an exact tuple to a callable written in C as itself; Question 29: A)",
+ "status": "P1",
+ "source": "Python/ceval.c (_DO_CALL_FUNCTION_EX: PyObject_Call(func, callargs, kwargs)), Objects/exceptions.c",
+ "recorded_with": "3.15.2",
+ "authoritative": true,
+ "stdout": "program's class True\nStopIteration True\nsuper().__init__ True\n__init__ again True\nreduce True\nitemgetter reduce True\npartial True\nException False\nKeyError False\nOSError True\nBaseException.__new__ False\ntwo stars False\na list False\na tuple subclass False\nkeywords True\nPython function False\ncache, two items 0\ncache, one item 0\nbounded cache 0\ntyped cache 4\nkeyword cache 4\ncache, list 0\n",
+ "stderr": "",
+ "exit_code": 0
+}

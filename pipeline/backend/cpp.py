@@ -1148,8 +1148,12 @@ class Emitter:
                 if mask:                         # the positional arguments, then the keywords' values
                     return f"rt::invoke_kw_moving({a(f)}, {{{', '.join(given)}}}, {{{names}}}, {mask:#x})"
                 return f"rt::invoke_kw({a(f)}, {{{', '.join(given)}}}, {{{names}}})"
-            case G.CallEx(f, args, kwargs):
-                return f"rt::call_ex({a(f)}, {a(args)}, {a(kwargs)})"
+            case G.CallEx(f, args, kwargs, moved):
+                def ex(i: int, x: G.Atom | None) -> str:   # a moved tuple or dict is handed over (Question 30)
+                    return f"{self.tn(x.n)}.release()" if i in moved and isinstance(x, G.Temp) else a(x)
+                handed = sum(1 << i for i in moved)
+                tail = f", {handed:#x}" if handed else ""
+                return f"rt::call_ex({a(f)}, {ex(0, args)}, {ex(1, kwargs)}{tail})"
             case G.Runtime(name, args, kw):
                 ns = "ns" if self.code.kind in ("module", "classbody") else "Obj{}"
                 tail = ""

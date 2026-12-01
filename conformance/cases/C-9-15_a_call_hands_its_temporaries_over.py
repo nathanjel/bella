@@ -145,6 +145,22 @@ row("__call__", lambda: Holder()(X("a")))
 row("lambda passes on", lambda: (lambda x: deleted(x))(X("a")))
 row("attribute", lambda: log.append(str(X("a").n)))
 row("C function", lambda: log.append(str(isinstance(X("a"), int))))
+
+
+def kept_tuple() -> None:
+    held = (X("a"),)
+    deleted(*held)
+    log.append("caller after call")
+    del held
+
+
+row("starred tuple", lambda: deleted(*(X("a"),)))
+row("starred list", lambda: deleted(*[X("a")]))
+row("starred caller's tuple", kept_tuple)
+row("starred keywords", lambda: keywords(**{"p": X("a"), "q": X("b")}))
+row("starred both", lambda: two(*(X("a"),), **{"b": X("b")}))
+row("starred too many", lambda: one(*(X("a"), X("b"))))  # type: ignore[call-arg]
+row("starred to C", lambda: log.append(str(isinstance(*(X("a"), int)))))
 row("too many", lambda: one(X("a"), X("b"), X("c")))  # type: ignore[call-arg]
 row("unknown keyword", lambda: one(X("a"), y=X("b")))  # type: ignore[call-arg]
 row("twice", lambda: one(X("a"), x=X("b")))  # type: ignore[misc]

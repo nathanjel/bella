@@ -16,6 +16,7 @@ __name__ = "_operator"
 try:
     _number_index                                # noqa: B018  # PyNumber_Index, given by the runtime
     _lookup_special                              # noqa: B018  # _PyObject_LookupSpecial
+    _star_tuple                                  # noqa: B018  # a starred call's tuple, handed a C function as itself
     _sequence_concat                             # noqa: B018  # PySequence_Concat, PySequence_InPlaceConcat
     _bella_new_instance                          # noqa: B018  # tp_alloc: a type's __new__ makes its instance
     _has_slot                                    # noqa: B018  # a slot of the type, by its own MRO and dicts: the runtime's (RL-644)
@@ -25,6 +26,10 @@ try:
     _type_name                                   # noqa: B018  # _PyType_Name(Py_TYPE(x)): tp_name after its last dot, no attribute of the class (RL-767)
     _class_fullname                              # noqa: B018  # %N: the fully qualified name of a class
 except NameError:
+
+    def _star_tuple(args: tuple[object, ...], start: int) -> tuple[object, ...]:   # a stand-in for CPython's run of this file
+        return args[start:] if start else args
+
     from collections.abc import Callable
     from typing import Any
 
@@ -380,6 +385,7 @@ class itemgetter:
     __slots__ = ("_item", "_nitems")
 
     def __new__(cls, *args: object, **kwds: object) -> object:
+        args = _star_tuple(args, 0)              # the tuple a starred call handed itemgetter_new as itself (Question 29)
         if kwds:
             raise TypeError("itemgetter() takes no keyword arguments")
         nitems = len(args)

@@ -12,6 +12,7 @@ __name__ = "_functools"
 try:
     _number_index                                # noqa: B018  # PyNumber_Index, given by the runtime
     _tp_name                                     # noqa: B018  # Py_TYPE(obj)->tp_name
+    _star_tuple                                  # noqa: B018  # a starred call's tuple, handed a C function as itself
     _repr_enter                                  # noqa: B018  # Py_ReprEnter: false when it is in there already
     _repr_leave                                  # noqa: B018  # Py_ReprLeave
     _bella_new_instance                          # noqa: B018  # an instance of a type with no __new__ of its own
@@ -34,6 +35,10 @@ try:
     _class_name                                  # noqa: B018  # _PyType_Name of a class itself
     _class_fullname                              # noqa: B018  # %N: the fully qualified name of a class
 except NameError:
+
+    def _star_tuple(args: tuple[object, ...], start: int) -> tuple[object, ...]:   # a stand-in for CPython's run of this file
+        return args[start:] if start else args
+
     from collections.abc import Callable
     from typing import Any
 
@@ -252,10 +257,10 @@ and keywords."""
     def __call__(*args: object, **kwds: object) -> object:      # partial_call
         if not args:
             raise TypeError("descriptor '__call__' of 'functools.partial' object needs an argument")
+        given = _star_tuple(args, 1)             # args[1:], or the tuple a starred call handed partial_call as itself (Question 29)
         self = args[0]
         if not issubclass(type(self), partial):
             raise TypeError("descriptor '__call__' requires a 'functools.partial' object but received a '" + _tp_name(self) + "'")
-        given = args[1:]
         count = self._p_phcount  # type: ignore[attr-defined]
         if len(given) < count:
             raise TypeError("missing positional arguments in 'partial' call; expected at least " + str(count) + ", got " + str(len(given)))
@@ -278,6 +283,8 @@ and keywords."""
                 items.append(given[j])
                 j += 1
             return self.func(*items, **total)  # type: ignore[attr-defined]
+        if not pto_args:                         # partial_call: the call's own tuple when nothing is stored (Question 29)
+            return self.func(*given, **total)  # type: ignore[attr-defined]
         return self.func(*pto_args, *given, **total)  # type: ignore[attr-defined]
 
     def __get__(*args: object, **kwds: object) -> object:       # partial_descr_get, by wrap_descr_get
@@ -618,11 +625,11 @@ cache_info_type:    namedtuple class with the fields:
     def __call__(*args: object, **kwds: object) -> object:      # lru_cache_call
         if not args:
             raise TypeError("descriptor '__call__' of 'functools._lru_cache_wrapper' object needs an argument")
+        given = _star_tuple(args, 1)             # args[1:], or the tuple a starred call handed lru_cache_call as itself (Question 29)
         self = args[0]
         if not issubclass(type(self), _lru_cache_wrapper):
             raise TypeError("descriptor '__call__' requires a 'functools._lru_cache_wrapper' object but received a '" + _tp_name(self) + "'")
         kind = self._l_kind  # type: ignore[attr-defined]
-        given = args[1:]
         if kind == "uncached":
             _set(self, "_l_misses", self._l_misses + 1)  # type: ignore[attr-defined]
             return self._l_func(*given, **kwds)  # type: ignore[attr-defined]

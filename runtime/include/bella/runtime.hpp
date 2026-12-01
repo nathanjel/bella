@@ -36,16 +36,34 @@ struct PyFunction;
 struct Module;
 
 // ---- the call protocol: positional values, then keyword values named by kwnames ----
+struct Tuple;
+// What a call is handed beside its arguments (Questions 30 and 29), which the caller keeps on its stack:
+// * mask: the arguments handed over, bit i for data[i] (positional, then the keywords' values), the count the caller held for
+//   it. A Python function's binding takes them as its parameters and clears their bits; what is still marked when the call
+//   ends the caller lets go of (rt::Handed), as CPython's CALL drops what a C function was given.
+// * after: a starred call's tuple and keywords' dict, handed over (CALL_FUNCTION_EX's): a Python function's binding lets go
+//   of them once it has its arguments (_PyEvalFramePushAndInit_Ex), else the call does when it returns.
+// * star: the exact tuple a starred call's positional arguments are the items of, which CPython hands a callable written in C
+//   as itself: an exception keeps it as its args, and a prelude's keeper asks for it (_star_tuple).
+// Only a Python function's binding takes the mask and the after; past a callable written in C only the star goes on (to its
+// __new__ and __init__, or a C type's __call__), and a bound method's function is handed the mask past its self alone.
+struct Handover {
+    std::uint64_t mask = 0;
+    Obj after[2] = {};
+    const Tuple* star = nullptr;
+};
+namespace detail {
+inline const Tuple*& star_of_prelude_call() {   // the star the last binding of a prelude's function was handed (_star_tuple)
+    static const Tuple* t = nullptr;
+    return t;
+}
+}  // namespace detail
 struct Args {
     const Obj* data = nullptr;
     std::size_t npos = 0;
     const Str* const* kwnames = nullptr;
     std::size_t nkw = 0;
-    // The arguments the caller handed over (Question 30): bit i for data[i], positional then keywords, the count the caller
-    // held for it. A Python function's binding takes them as its parameters and clears their bits; what is still marked when
-    // the call ends the caller lets go of (rt::Handed). Null for a call that hands nothing over, and never passed on to
-    // anything but a Python function's binding: what a callable written in C is given stays the caller's, as in CPython
-    std::uint64_t* owned = nullptr;
+    Handover* handed = nullptr;                  // null: a call that hands nothing over
     Obj pos(std::size_t i) const { return data[i]; }
     Obj kw(std::size_t i) const { return data[npos + i]; }
 };
@@ -1149,23 +1167,29 @@ inline Ref invoke_kw(Obj f, std::initializer_list<Obj> args, std::initializer_li
 struct Handed {
     const Obj* data;
     std::size_t n;
-    std::uint64_t mask;
+    Handover handover;
     ~Handed() {
         for (std::size_t i = n; i-- > 0;)
-            if ((mask >> i) & 1u) decref(data[i]);
+            if ((handover.mask >> i) & 1u) decref(data[i]);
     }
 };
 inline Ref invoke_moving(Obj f, std::initializer_list<Obj> args, std::uint64_t mask) {
-    Handed handed{args.begin(), args.size(), mask};
-    return invoke(f, Args{args.begin(), args.size(), nullptr, 0, &handed.mask});
+    Handed handed{args.begin(), args.size(), {mask}};
+    return invoke(f, Args{args.begin(), args.size(), nullptr, 0, &handed.handover});
 }
 inline Ref invoke_kw_moving(Obj f, std::initializer_list<Obj> args, std::initializer_list<const Str*> names, std::uint64_t mask) {
-    Handed handed{args.begin(), args.size(), mask};
-    return invoke(f, Args{args.begin(), args.size() - names.size(), names.begin(), names.size(), &handed.mask});
+    Handed handed{args.begin(), args.size(), {mask}};
+    return invoke(f, Args{args.begin(), args.size() - names.size(), names.begin(), names.size(), &handed.handover});
 }
 Ref invoke_kw(Obj f, std::initializer_list<Obj> pos, std::initializer_list<const Str*> names,
             std::initializer_list<Obj> values);
-Ref call_ex(Obj f, Obj args, Obj kwargs);                    // CALL_FUNCTION_EX; kwargs Unset for none
+// CALL_FUNCTION_EX; kwargs Unset for none. handed: bit 0 when the caller handed over its count of args (the tuple), bit 1 of
+// kwargs (the dict), which a Python function's binding lets go of once it has its arguments, else the call when it returns
+Ref call_ex(Obj f, Obj args, Obj kwargs, unsigned handed = 0);
+// The tuple a starred call handed a callable written in C as itself, when `items` (n of them) are its items one for one:
+// the keepers' (BaseException_new's args, a prelude's through _star_tuple); null otherwise
+const Tuple* star_tuple_of(const Args& a, const Obj* items, std::size_t n);
+Ref i_star_tuple(Obj, Args a);                   // _star_tuple(args, start): every prelude's (call.cpp)
 Ref runtime_call(const char* intrinsic, Obj ns, Module* m, std::initializer_list<Obj> args,
                  std::initializer_list<const Str*> kwnames = {}, std::initializer_list<Obj> kwvalues = {});
 Ref build_list(std::initializer_list<Obj> items);

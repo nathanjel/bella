@@ -125,7 +125,7 @@ std::vector<Obj> with_first(Obj first, Args a) {
 }
 Ref call_with_first(Obj f, Obj first, Args a) {
     auto data = with_first(first, a);
-    return invoke(f, Args{data.data(), a.npos + 1, a.kwnames, a.nkw});
+    return invoke(f, Args{data.data(), a.npos + 1, a.kwnames, a.nkw, a.handed});   // a starred call's tuple goes on (tp_new, tp_init)
 }
 Args rest(Args a) { return Args{a.data + 1, a.npos - 1, a.kwnames, a.nkw}; }
 bool callable_check(Obj v) {
@@ -190,7 +190,7 @@ Ref call_builtin(Builtin* b, Obj self, Args a) {
         return invoke(written, a);
     }
     auto data = with_first(self, a);
-    return invoke(written, Args{data.data(), a.npos + 1, a.kwnames, a.nkw});
+    return invoke(written, Args{data.data(), a.npos + 1, a.kwnames, a.nkw, a.handed});   // a C slot's: a starred call's tuple goes on
 }
 void check_classmethod_type(const Builtin* b, Obj type) {
     if (!is_kind(type, Kind::Class))
@@ -2461,26 +2461,39 @@ Ref slice_stop(Obj self) { return Ref::share(static_cast<SliceObject*>(self.obje
 Ref slice_step(Obj self) { return Ref::share(static_cast<SliceObject*>(self.object())->step); }
 
 // BaseException: args from __new__ and __init__, str() and repr()
+Ref exception_new(Obj self, Args a);
+Ref exception_init(Obj self, Args a);
+namespace {
+bool builtin_is(Obj f, NativeFn fn) { return is_kind(f, Kind::Builtin) && static_cast<Builtin*>(f.object())->fn == fn; }
+// _PyExc_InitTypes gives BaseException_vectorcall to a static exception type whose tp_new and tp_init are BaseException's:
+// a call of it makes a new tuple of its arguments, however it was called
+bool exception_vectorcall(ClassObject* cls) {
+    return !cls->heap_type && builtin_is(type_lookup(cls, BELLA_NAME("__new__")), exception_new) &&
+           builtin_is(type_lookup(cls, BELLA_NAME("__init__")), exception_init);
+}
+// the args an exception keeps (BaseException_new's and BaseException_init's `self->args = args`): the tuple a starred call
+// handed it as itself when the arguments are its items (Question 29), else a new tuple of them
+Ref exception_args_of(ClassObject* cls, const Args& a, std::size_t from) {
+    if (const Tuple* t = star_tuple_of(a, a.data + from, a.npos - from); t != nullptr && !exception_vectorcall(cls))
+        return Ref::share(Obj::of(t));
+    std::vector<Obj> items;
+    for (std::size_t i = from; i < a.npos; ++i) {
+        incref(a.pos(i));
+        items.push_back(a.pos(i));
+    }
+    return tuple_steal(std::move(items));
+}
+}  // namespace
 Ref exception_new(Obj self, Args a) {
     ClassObject* cls = new_wrapper_class(a, as_class(self));
     auto* e = new_instance(cls);
     Ref r = own(e);
-    std::vector<Obj> items;
-    for (std::size_t i = 1; i < a.npos; ++i) {
-        incref(a.pos(i));
-        items.push_back(a.pos(i));
-    }
-    Ref args = tuple_steal(std::move(items));
+    Ref args = exception_args_of(cls, a, 1);
     set_exception_field(r.get(), "args", args.get());
     return r;
 }
 void set_args(Obj self, Args a) {                // BaseException_init's args
-    std::vector<Obj> items;
-    for (std::size_t i = 0; i < a.npos; ++i) {
-        incref(a.pos(i));
-        items.push_back(a.pos(i));
-    }
-    Ref args = tuple_steal(std::move(items));
+    Ref args = exception_args_of(type_of(self), a, 0);
     set_exception_field(self, "args", args.get());
 }
 Ref exception_init(Obj self, Args a) {
@@ -2546,8 +2559,8 @@ bool number_check(Obj v) {                       // PyNumber_Check
     ClassObject* c = type_of(v);
     return is_complex(v) || !type_lookup(c, BELLA_NAME("__index__")).is_unset() || !type_lookup(c, BELLA_NAME("__int__")).is_unset() || !type_lookup(c, BELLA_NAME("__float__")).is_unset();
 }
-void oserror_init(Obj self, std::span<const Obj> args, const OsArgs& given) {
-    Ref kept = tuple_copy(args);
+void oserror_init(Obj self, std::span<const Obj> args, const OsArgs& given, const Tuple* star = nullptr) {
+    Ref kept = star != nullptr ? Ref::share(Obj::of(star)) : tuple_copy(args);   // args itself when a starred call handed it (Question 29)
     // "self->myerrno = Py_XNewRef(myerrno)": the C stores into its fields whatever they held, a NULL too, and lets go of
     // nothing. So when it runs again (a class with an __init__ of its own and OSError's __new__) errno and strerror are what
     // this call parsed, None for another count of arguments than two to five, and what they held before is never released
@@ -2630,7 +2643,7 @@ Ref oserror_new(Obj, Args a) {                   // OSError_new
     }
     Ref self = own(new_instance(type));
     if (!use_init) {
-        oserror_init(self.get(), args, given);
+        oserror_init(self.get(), args, given, star_tuple_of(a, args.data(), args.size()));
     } else {
         Ref empty = tuple_new({});
         set_exception_field(self.get(), "args", empty.get());
@@ -2641,7 +2654,7 @@ Ref oserror_init_m(Obj self, Args a) {           // OSError_init: all done in __
     if (!oserror_use_init(type_of(self))) return none_ref();
     if (a.nkw != 0) raise_new("TypeError", type_of(self)->name + "() takes no keyword arguments");
     std::span<const Obj> args(a.data, a.npos);
-    oserror_init(self, args, oserror_parse_args(args));
+    oserror_init(self, args, oserror_parse_args(args), star_tuple_of(a, args.data(), args.size()));
     return none_ref();
 }
 Ref or_none(Obj v) { return v.is_unset() ? none_ref() : Ref::share(v); }
