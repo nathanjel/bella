@@ -1,0 +1,290 @@
+"""RL-939's and RL-941's class, swept: what a class holds. CPython's type object keeps the objects it is given (ht_name,
+ht_qualname, ht_slots, tp_bases, the tuple of a metaclass's mro(), the namespace's entries, __module__ and __doc__ among
+them) and lets them go when they are replaced or the class dies. Each row makes a class, prints whether each part is the
+object it was given (and the same at each read), and whether a part made of a str subclass's or a tuple subclass's object is
+held while the class lives and let go of when the part is replaced or the class dies. prog.py <row>; `list` prints the rows."""
+import gc
+import sys
+import weakref
+from collections.abc import Callable
+
+
+class P(str):
+    pass
+
+
+class T(tuple):  # type: ignore[type-arg]
+    pass
+
+
+class Base:
+    pass
+
+
+ROWS: dict[str, Callable[[], None]] = {}
+
+
+def row(f: Callable[[], None]) -> Callable[[], None]:
+    ROWS[f.__name__] = f
+    return f
+
+
+def alive(ref: weakref.ref[object]) -> bool:
+    gc.collect()
+    return ref() is not None
+
+
+@row
+def bases_given() -> None:
+    bases = (Base,)
+    C = type("C", bases, {})
+    print(C.__bases__ is bases, C.__bases__ is C.__bases__, type(C.__bases__).__name__)
+
+
+@row
+def bases_subclass() -> None:
+    bases = T((Base,))
+    C = type("C", bases, {})
+    print(C.__bases__ is bases, type(C.__bases__).__name__)
+
+
+@row
+def bases_statement() -> None:
+    class C(Base):
+        pass
+    print(C.__bases__ is C.__bases__, C.__base__ is Base)
+
+
+@row
+def mro_tuple_from_metaclass() -> None:
+    given: list[tuple[type, ...]] = []
+
+    class Meta(type):
+        def mro(cls) -> list[type]:
+            t = (cls, Base, object)
+            given.append(t)
+            return t  # type: ignore[return-value]
+
+    class C(metaclass=Meta):
+        pass
+    print(C.__mro__ is given[0], C.__mro__ is C.__mro__)
+
+
+@row
+def mro_list_from_metaclass() -> None:
+    class Meta(type):
+        def mro(cls) -> list[type]:
+            return [cls, Base, object]
+
+    class C(metaclass=Meta):
+        pass
+    print(type(C.__mro__).__name__, C.__mro__ is C.__mro__, C.__mro__ == (C, Base, object))
+
+
+@row
+def mro_tuple_subclass() -> None:
+    class Meta(type):
+        def mro(cls) -> list[type]:
+            return T((cls, object))  # type: ignore[return-value]
+
+    class C(metaclass=Meta):
+        pass
+    print(type(C.__mro__).__name__)
+
+
+@row
+def mro_call_each_time() -> None:
+    class C(Base):
+        pass
+    print(C.mro() is C.mro(), C.mro() == list(C.__mro__))
+
+
+@row
+def namespace_values() -> None:
+    value = [1]
+    ns = {"k": value, "__module__": P("mod"), "__doc__": P("doc"), "__qualname__": P("Q")}
+    C = type("C", (), ns)
+    print(C.__dict__["k"] is value, C.__module__ is ns["__module__"], C.__doc__ is ns["__doc__"], C.__qualname__ is ns["__qualname__"],
+          "__qualname__" in C.__dict__, type(C.__module__).__name__, type(C.__doc__).__name__)
+
+
+@row
+def namespace_copied() -> None:
+    ns: dict[str, object] = {"k": 1}
+    C = type("C", (), ns)
+    ns["j"] = 2
+    print(hasattr(C, "j"), C.__dict__ is C.__dict__, type(C.__dict__).__name__)
+
+
+@row
+def slots_given() -> None:
+    slots = (P("a"), "b")
+    C = type("C", (), {"__slots__": slots})
+    print(C.__slots__ is slots, [type(s).__name__ for s in C.__slots__], sorted(C.__dict__.keys() & {"a", "b"}))
+
+
+@row
+def slot_names_held() -> None:
+    name = P("a")
+    ref = weakref.ref(name)
+    C = type("C", (), {"__slots__": [name]})
+    del name
+    C.__slots__.clear()  # type: ignore[attr-defined]
+    held = alive(ref)
+    del C
+    print(held, alive(ref))
+
+
+@row
+def slot_names_mangled() -> None:
+    name = P("__private")
+    ref = weakref.ref(name)
+    C = type("C", (), {"__slots__": [name]})
+    del name
+    C.__slots__.clear()  # type: ignore[attr-defined]
+    held = alive(ref)
+    print(held, [n for n in vars(C) if "private" in n])
+    del C
+
+
+@row
+def name_held_and_replaced() -> None:
+    name = P("N")
+    ref = weakref.ref(name)
+    C = type(name, (), {})
+    del name
+    held = alive(ref)
+    C.__name__ = "M"
+    after = alive(ref)
+    print(held, after, C.__name__)
+
+
+@row
+def qualname_held_and_replaced() -> None:
+    q = P("Q")
+    ref = weakref.ref(q)
+    C = type("C", (), {"__qualname__": q})
+    del q
+    held = alive(ref)
+    C.__qualname__ = "R"
+    print(held, alive(ref), C.__qualname__)
+
+
+@row
+def module_held_and_replaced() -> None:
+    m = P("mod")
+    ref = weakref.ref(m)
+    C = type("C", (), {"__module__": m})
+    del m
+    held = alive(ref)
+    C.__module__ = "other"
+    print(held, alive(ref), C.__module__)
+
+
+@row
+def doc_held_and_replaced() -> None:
+    d = P("doc")
+    ref = weakref.ref(d)
+    C = type("C", (), {"__doc__": d})
+    del d
+    held = alive(ref)
+    C.__doc__ = "other"
+    print(held, alive(ref), C.__doc__)
+
+
+@row
+def all_let_go_at_death() -> None:
+    parts = {"name": P("N"), "qualname": P("Q"), "module": P("mod"), "doc": P("doc"), "slot": P("s")}   # a tuple subclass has no weak references
+    refs = {k: weakref.ref(v) for k, v in parts.items()}
+    C = type(parts["name"], T((Base,)), {"__qualname__": parts["qualname"], "__module__": parts["module"],
+                                         "__doc__": parts["doc"], "__slots__": (parts["slot"],)})
+    parts.clear()
+    print({k: alive(r) for k, r in refs.items()})
+    del C
+    print({k: alive(r) for k, r in refs.items()})
+
+
+@row
+def exact_parts_given() -> None:                 # exact strs made at run time: the objects themselves, before and after a store
+    n, q, m, d = ("".join([k, "x"]) for k in "NQMD")
+    C = type(n, (), {"__qualname__": q, "__module__": m, "__doc__": d})
+    print(C.__name__ is n, C.__qualname__ is q, C.__module__ is m, C.__doc__ is d)
+    n2, q2 = "".join(["n", "2"]), "".join(["q", "2"])
+    C.__name__ = n2
+    C.__qualname__ = q2
+    print(C.__name__ is n2, C.__qualname__ is q2, C.__name__ is C.__name__)
+
+
+@row
+def orig_bases() -> None:
+    class C(list[int]):
+        pass
+    print(C.__orig_bases__ is C.__orig_bases__, type(C.__orig_bases__).__name__, C.__orig_bases__ == (list[int],))  # type: ignore[attr-defined]
+
+
+@row
+def type_params() -> None:
+    class C[X]:
+        pass
+    print(C.__type_params__ is C.__type_params__, len(C.__type_params__))
+
+
+@row
+def annotations_dict() -> None:
+    class C:
+        a: int
+    print(C.__annotations__ is C.__annotations__, list(C.__annotations__))
+
+
+@row
+def abstract_methods() -> None:
+    import abc
+
+    class C(abc.ABC):
+        @abc.abstractmethod
+        def f(self) -> None: ...
+    print(C.__abstractmethods__ is C.__abstractmethods__, sorted(C.__abstractmethods__))
+
+
+@row
+def name_and_qualname_reads() -> None:
+    class C:
+        pass
+    print(C.__name__ is C.__name__, C.__qualname__ is C.__qualname__, C.__module__ is C.__module__, C.__doc__ is None)
+
+
+@row
+def set_name_key() -> None:
+    seen: list[object] = []
+
+    class D:
+        def __set_name__(self, owner: type, name: str) -> None:
+            seen.append(name)
+
+    C = type("C", (), {P("attr"): D()})
+    print([type(n).__name__ for n in seen], [type(k).__name__ for k in vars(C) if k == "attr"])
+
+
+@row
+def bases_replaced() -> None:
+    class A:
+        pass
+
+    class B:
+        pass
+
+    class C(A):
+        pass
+    new = (B,)
+    C.__bases__ = new
+    print(C.__bases__ is new, C.__base__ is B)
+
+
+if __name__ == "__main__":
+    if sys.argv[1] == "list":
+        print("\n".join(ROWS))
+    else:
+        try:
+            ROWS[sys.argv[1]]()
+        except Exception as e:
+            print("raised", type(e).__name__)

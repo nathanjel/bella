@@ -897,7 +897,8 @@ author has seen the measurement. In this order:
 * **The records** (the rows whose status is "Open (the records)"): corrected with the step that touches each.
 * **Sweeps owed** (RL-1076): the classes of A43's to A45's findings have no generated sweep kept but RL-924's
   (`keywordsweep`) and RL-947's (`strkeysweep`), both the F48 reviewer's. Owed: ~~RL-931 and RL-943 (a str subclass's
-  object where CPython reads an exact str)~~ (done 2026-12-01: `test_str_subclass_sweep.py`, 100 rows; it found RL-1122), RL-939 and RL-941 (what a class holds), and, with the next step on the exit,
+  object where CPython reads an exact str)~~ (done 2026-12-01: `test_str_subclass_sweep.py`, 100 rows; it found RL-1122), ~~RL-939 and RL-941 (what a class holds)~~
+  (done 2026-12-01: `test_class_holds_sweep.py`, 25 rows, 19 agree and 6 stop by name; nothing new found), and, with the next step on the exit,
   RL-926 (a program's value on a namespace the runtime keeps) and RL-934 (an exception inside one step of the exit).
 * The review worktree (`../bella-r48`) keeps the reviewers' probes until the fixes' tests have taken their rows; then its
   probes are read through as the log's last section says, and it goes.

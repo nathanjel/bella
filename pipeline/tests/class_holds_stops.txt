@@ -1,0 +1,6 @@
+namespace_values	a subclass of str as a class's __qualname__
+name_held_and_replaced	a class named by a subclass of str
+qualname_held_and_replaced	a subclass of str as a class's __qualname__
+all_let_go_at_death	a class named by a subclass of str
+set_name_key	a subclass of str as a name in a class's namespace
+bases_replaced	assigning a class's __bases__ other bases than it has
