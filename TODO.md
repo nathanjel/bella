@@ -900,9 +900,12 @@ author has seen the measurement. In this order:
      stacks"); D-17's and section 8's words drafted for the author.
   10. ~~*The Gate 0 report*~~ (task 6 above): done 2026-12-01 (`docs/gate0-report.md`), before item 9 (the author's direction,
      DECISIONS).
-  11. *Phase 1's final round* (the author, 2026-12-01): after item 9, a list of every open item (the review log's open
-     findings, TODO's open entries, the cost rows, the stops a program can meet), each decided with the author one at a time
-     so that phase 1 does not run long; the round does what was kept for it; then phase 2.
+  11. *Phase 1's final round* (the author, 2026-12-01): the open items listed and decided 2026-12-01
+     (`docs/phase1-final-round.md`, DECISIONS). To do, in this order: A2 C-7-04's stop words, A6 eval1's C-8-20 limit, B5 the
+     five wrong exceptions, B8 `__classdictcell__` and `__suppress_context__`, C11 the stack guard of the other recursions, A1
+     the containers' `repr` in C++ and a lower stack default, E2 the plain missing names, A3 the exit's two sweeps, B2's words
+     under E-02 (to the author), C15 the upstream report drafted (to the author), D1 and D2 the documents; then an external
+     review of phase 1; then phase 2, which takes the items marked P2 there.
 * **The walks CPython does in C, cheaper on the stack** (the author, 2026-12-01, option C; DECISIONS): the containers' `repr`
   (list, tuple, dict, set, frozenset, frozendict, the dict views) in C++ as CPython's C writes them, as `json`'s walk was, and
   the call path a level takes slimmed (`repr_unchecked` 528 bytes, `invoke_other` 432); then the main stack's default (64
