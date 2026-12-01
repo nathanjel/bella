@@ -34,6 +34,7 @@ namespace bella {
 
 struct Code;
 struct PyFunction;
+struct Generator;
 struct Module;
 
 // ---- the call protocol: positional values, then keyword values named by kwnames ----
@@ -986,6 +987,24 @@ int on_main_stack(int (*body)(void*), void* arg);
 [[noreturn]] void native_stack_overflow(const char* where);
 inline void check_native_stack(const char* where) {
     if (static_cast<const char*>(__builtin_frame_address(0)) < detail::stack_watch.soft_limit) [[unlikely]] native_stack_overflow(where);
+}
+// Segmented stacks (Question 70: A; design.md "Segmented stacks"). A Python call's frame is on the native stack, where
+// CPython's is on the heap; so that a recursion of Python calls is bounded by the recursion limit and by memory, as CPython's
+// is, and not by one stack, a compiled Python function, class body or generator resume looks first at where its frame is:
+// below the segment mark of the stack it runs on, it runs again on a new segment (a stack of its own, made or taken from the
+// spare one), and what it returns or raises comes back to the stack below. A prelude's function stands for C and is bounded
+// by the native stack as CPython's C is. Under AddressSanitizer there are no segments.
+[[gnu::always_inline]] inline bool stack_short() {
+    return static_cast<const char*>(__builtin_frame_address(0)) < detail::stack_watch.segment_below;
+}
+Ref run_on_segment(Ref (*thunk)(void*), void* closure);   // runtime/src/core.cpp
+inline Ref on_new_segment(Ref (*entry)(PyFunction*, Args), PyFunction* fn, Args args) {
+    struct Call { Ref (*entry)(PyFunction*, Args); PyFunction* fn; Args args; } call{entry, fn, args};
+    return run_on_segment([](void* c) -> Ref { auto* k = static_cast<Call*>(c); return k->entry(k->fn, k->args); }, &call);
+}
+inline Ref on_new_segment(Ref (*resume)(Generator*), Generator* g) {
+    struct Call { Ref (*resume)(Generator*); Generator* g; } call{resume, g};
+    return run_on_segment([](void* c) -> Ref { auto* k = static_cast<Call*>(c); return k->resume(k->g); }, &call);
 }
 std::int64_t bytes_hash(Obj v);                  // bytes_hash: the bytes, whatever a subclass says
 std::int64_t frozenset_hash(Obj v);              // frozenset_hash_impl: the elements, whatever a subclass says

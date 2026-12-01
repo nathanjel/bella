@@ -79,6 +79,7 @@ rt::Ref module_body(rt::Module* m) {
 
 // function fib.__annotate__  (fib.py:4)
 static Ref f_fib_annotate(rt::PyFunction* fn, rt::Args args) {
+    if (rt::stack_short()) [[unlikely]] return rt::on_new_segment(f_fib_annotate, fn, args);
     [[maybe_unused]] rt::Module* M = fn->module;
     Ref _format0;
     Ref _ann1;
@@ -115,6 +116,7 @@ static Ref f_fib_annotate(rt::PyFunction* fn, rt::Args args) {
 
 // function fib  (fib.py:4)
 static Ref f_fib(rt::PyFunction* fn, rt::Args args) {
+    if (rt::stack_short()) [[unlikely]] return rt::on_new_segment(f_fib, fn, args);
     [[maybe_unused]] rt::Module* M = fn->module;
     Ref n;
     rt::bind(fn, args, {&n});

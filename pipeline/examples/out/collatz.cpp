@@ -115,6 +115,7 @@ rt::Ref module_body(rt::Module* m) {
 
 // function steps.__annotate__  (collatz.py:4)
 static Ref f_steps_annotate(rt::PyFunction* fn, rt::Args args) {
+    if (rt::stack_short()) [[unlikely]] return rt::on_new_segment(f_steps_annotate, fn, args);
     [[maybe_unused]] rt::Module* M = fn->module;
     Ref _format0;
     Ref _ann1;
@@ -151,6 +152,7 @@ static Ref f_steps_annotate(rt::PyFunction* fn, rt::Args args) {
 
 // function steps  (collatz.py:4)
 static Ref f_steps(rt::PyFunction* fn, rt::Args args) {
+    if (rt::stack_short()) [[unlikely]] return rt::on_new_segment(f_steps, fn, args);
     [[maybe_unused]] rt::Module* M = fn->module;
     Ref n;
     Ref count;

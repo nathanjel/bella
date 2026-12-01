@@ -688,7 +688,8 @@ means. Order matters: 1 constrains everything after it; 4 is where the next revi
   (372,548 levels), a function of 20 statements about 2.3 KiB (114,825), `json.dumps` of nested lists about 9.6 KiB
   (27,892; CPython's C about 145 bytes, 57,937 on 8 MiB), where CPython's Python frames are on the heap and bounded by the
   recursion limit alone. Left, in this order:
-  * **Segmented stacks, before the threads milestone (Question 70: A).** At the stack check a call that would overflow
+  * ~~**Segmented stacks, before the threads milestone (Question 70: A).**~~ Done 2026-12-01 (C-8-27; `threading.stack_size`
+    goes with the threads milestone). At the stack check a call that would overflow
     runs on a new segment, so depth is bounded by memory and the recursion limit, as in CPython, and a thread needs no
     stack size (`threading.stack_size` then honoured as CPython's). `on_main_stack` has the mechanism (`makecontext`,
     `swapcontext`); a C++ exception does not unwind across the switch, so each segment's base catches what reaches it and
@@ -895,7 +896,8 @@ author has seen the measurement. In this order:
      sizes*~~ (Questions 35 and 67; done 2026-12-01).
   8. *The other defects* and the *sweeps owed* (above), ~~RL-1061's namespaces in CPython's order~~ (done 2026-12-01), and the
      *cost* rows.
-  9. *Segmented stacks*, before the threads milestone (Question 70).
+  9. ~~*Segmented stacks*~~, before the threads milestone (Question 70): done 2026-12-01 (C-8-27; design.md "Segmented
+     stacks"); D-17's and section 8's words drafted for the author.
   10. ~~*The Gate 0 report*~~ (task 6 above): done 2026-12-01 (`docs/gate0-report.md`), before item 9 (the author's direction,
      DECISIONS).
   11. *Phase 1's final round* (the author, 2026-12-01): after item 9, a list of every open item (the review log's open

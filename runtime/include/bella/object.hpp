@@ -181,6 +181,7 @@ struct StackWatch {
     const char* soft_limit = nullptr;            // below it a recursion of the runtime's own raises RecursionError (check_native_stack)
     const char* deposit_below = nullptr;         // the soft limit and 2 units: a margin of less than 2
     const char* destroy_from = nullptr;          // the soft limit and 4 units: a margin of 4 or more
+    const char* segment_below = nullptr;         // a Python call whose frame starts below it runs on a new segment (run_on_segment)
     int room = -1;                               // the tests': how many deallocs fit inside one another; -1: the stack says
     int depth = 0;                               // deallocs in flight, counted under `room` only
     std::uint32_t later = 0;                     // how many are put off

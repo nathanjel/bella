@@ -340,7 +340,7 @@ class Emitter:
         # never enters a traceback (RL-223, RL-224); a function of CPython's import system in the bootstrap preludes has
         # CPython's frame, its file CPython's (Question 43, C-8-22)
         frame_file = str(dict(c.meta).get("frame_file", "") or "")
-        shown = "true" if frame_file else "false" if self.prelude or self.unseen or dict(c.meta).get("inlined", False) else "true"
+        shown = "true" if self._shown(c) else "false"
         inlined = "true" if dict(c.meta).get("inlined", False) and not (self.prelude or self.unseen) else "false"   # the prelude stands for C, which has none
         quiet = ", true" if self.unseen else ""
         def strings(ns: list[str]) -> str:
@@ -365,6 +365,19 @@ class Emitter:
         """co_varnames' order: positional, keyword-only, *args, **kwargs."""
         order = ("positional-only", "positional-or-keyword", "keyword-only", "*args", "**kwargs")
         return sorted(c.params, key=lambda p: order.index(p.kind))
+
+    def _shown(self, c: G.Code) -> bool:
+        """A frame CPython has: not the prelude's C functions nor an inlined comprehension, which never enter a traceback
+        (RL-223, RL-224), but a function of CPython's import system in the bootstrap preludes, whose frame and file are
+        CPython's (Question 43, C-8-22)."""
+        if str(dict(c.meta).get("frame_file", "") or ""):
+            return True
+        return not (self.prelude or self.unseen or dict(c.meta).get("inlined", False))
+
+    def _segment(self, call: str) -> str:
+        """A Python frame's first statement: below its stack's segment mark it runs again on a new segment (segmented stacks,
+        Question 70: A; runtime.hpp's stack_short). A prelude's frame stands for C and is bounded by the native stack."""
+        return f"    if (rt::stack_short()) [[unlikely]] return rt::on_new_segment({call});"
 
     def function(self, fn: _Function) -> list[str]:
         c = fn.code
@@ -393,12 +406,14 @@ class Emitter:
             # __build_class__ calls the body with the class namespace (runtime/prelude/build_class.py)
             self.out += [f"// the body of class {c.qualname}  ({self.filename}:{c.first_line})",
                          f"static Ref {fn.entry}(rt::PyFunction* fn, rt::Args args) {{",
+                         *([self._segment(f"{fn.entry}, fn, args")] if self._shown(c) else []),
                          "    [[maybe_unused]] rt::Module* M = fn->module;", "    Obj ns = args.pos(0);"]
         elif c.kind == "generator":
             return self.generator(fn, frame_locals, params)
         else:
             self.out += [f"// {c.kind} {c.qualname}  ({self.filename}:{c.first_line})",
                          f"static Ref {fn.entry}(rt::PyFunction* fn, rt::Args args) {{",
+                         *([self._segment(f"{fn.entry}, fn, args")] if self._shown(c) else []),
                          "    [[maybe_unused]] rt::Module* M = fn->module;"]
         for n in frame_locals:
             self.out.append(f"    Ref {self.vars[n]};")
@@ -480,6 +495,7 @@ class Emitter:
         guard = ", ".join(["", *(self.vars[n] for n in frame_locals)])
         out = [f"// generator {c.qualname}  ({self.filename}:{c.first_line}): one resume",
                f"static Ref {fn.entry}_resume(rt::Generator* gen1) {{",
+               *([self._segment(f"{fn.entry}_resume, gen1")] if self._shown(c) else []),
                "    [[maybe_unused]] rt::Module* M = gen1->module;"]
         out += [f"    Ref& {name} = gen1->slots[{i}];" for name, i in self.slots.items()]
         out += [f"    int& {name} = gen1->ints[{i}];" for i, name in enumerate(self.int_slots)]

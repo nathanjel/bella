@@ -1,0 +1,12 @@
+{
+ "case": "C-8-27_a_recursion_deeper_than_one_stack.py",
+ "clause": "C-8-27",
+ "spec": "section 8 (Resources), D-17",
+ "status": "P1",
+ "source": "Python/ceval.c (_Py_CheckRecursiveCall: a Python call's frame is on the heap, and the limit a program sets is",
+ "recorded_with": "3.15.2",
+ "authoritative": true,
+ "stdout": "---- under the stack the program was given\nthe limit raised to 1000000 | a function reaches: 999997\na method reaches: 999997\na value returned through 400000 levels: 80000200000\nan exception from 400000 levels down: entries and finallies: (400002, 400001)\ngenerators made at each of 400001 levels, resumed at the top: 400001 80000200000\nand back at 1000 | reached: 997\n---- and under a small one\nunder a stack of 1 MiB -> status 0\n    the limit raised to 250000 | a function reaches: 249997\n    a method reaches: 249997\n    a value returned through 200000 levels: 20000100000\n    an exception from 200000 levels down: entries and finallies: (200002, 200001)\n    generators made at each of 200001 levels, resumed at the top: 200001 20000100000\n    and back at 1000 | reached: 997\n",
+ "stderr": "",
+ "exit_code": 0
+}

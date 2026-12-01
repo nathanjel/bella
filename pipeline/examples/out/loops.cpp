@@ -230,6 +230,7 @@ rt::Ref module_body(rt::Module* m) {
 
 // function gcd.__annotate__  (loops.py:4)
 static Ref f_gcd_annotate(rt::PyFunction* fn, rt::Args args) {
+    if (rt::stack_short()) [[unlikely]] return rt::on_new_segment(f_gcd_annotate, fn, args);
     [[maybe_unused]] rt::Module* M = fn->module;
     Ref _format0;
     Ref _ann1;
@@ -271,6 +272,7 @@ static Ref f_gcd_annotate(rt::PyFunction* fn, rt::Args args) {
 
 // function gcd  (loops.py:4)
 static Ref f_gcd(rt::PyFunction* fn, rt::Args args) {
+    if (rt::stack_short()) [[unlikely]] return rt::on_new_segment(f_gcd, fn, args);
     [[maybe_unused]] rt::Module* M = fn->module;
     Ref a;
     Ref b;
@@ -312,6 +314,7 @@ static Ref f_gcd(rt::PyFunction* fn, rt::Args args) {
 
 // function signs.__annotate__  (loops.py:12)
 static Ref f_signs_annotate(rt::PyFunction* fn, rt::Args args) {
+    if (rt::stack_short()) [[unlikely]] return rt::on_new_segment(f_signs_annotate, fn, args);
     [[maybe_unused]] rt::Module* M = fn->module;
     Ref _format3;
     Ref _ann4;
@@ -353,6 +356,7 @@ static Ref f_signs_annotate(rt::PyFunction* fn, rt::Args args) {
 
 // function signs  (loops.py:12)
 static Ref f_signs(rt::PyFunction* fn, rt::Args args) {
+    if (rt::stack_short()) [[unlikely]] return rt::on_new_segment(f_signs, fn, args);
     [[maybe_unused]] rt::Module* M = fn->module;
     Ref a;
     Ref b;

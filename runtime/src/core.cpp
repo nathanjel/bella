@@ -948,25 +948,63 @@ bool process_stack(void*& low, std::size_t& size) {   // the stack the process g
     pthread_attr_destroy(&attr);
     return known;
 }
+// The marks of a stack from its bounds. CPython's soft limit is two of its margins (16 KiB each) above the stack's end. An
+// exception raised from compiled code, and what its handler then does, take more native stack than a bytecode loop's, so
+// the part kept back here is larger; the two marks of dealloc are CPython's, 2 and 4 margins above the soft limit. The
+// segment mark is 16 margins above the soft limit: room for a Python frame and what runs between it and the next Python
+// call (the runtime's calls, a prelude's frames) before that call looks and moves to a new segment
+void mark_stack(const char* base, std::size_t size) {
+    constexpr std::size_t margin = std::size_t{1} << 14;
+    std::size_t kept_back = std::min<std::size_t>(size / 4, 12 * margin);
+    detail::StackWatch& w = detail::stack_watch;
+    w.soft_limit = base + kept_back;
+    w.deposit_below = w.soft_limit + 2 * margin;
+    w.destroy_from = w.soft_limit + 4 * margin;
+    w.segment_below = w.soft_limit + std::min<std::size_t>(size / 4, 16 * margin);
+    native_stack_top() = base + size;
+}
 }  // namespace
 void measure_native_stack() {
     void* low = program_stack().low;
     std::size_t size = program_stack().size;
     if (low == nullptr && !process_stack(low, size)) return;   // unknown: nothing is ever short, as before there was a watch
-    {
-        // CPython's soft limit is two of its margins (16 KiB each) above the stack's end. An exception raised from compiled
-        // code, and what its handler then does, take more native stack than a bytecode loop's, so the part kept back here
-        // is larger; the two marks of dealloc are CPython's, 2 and 4 margins above the soft limit
-        constexpr std::size_t margin = std::size_t{1} << 14;
-        const char* base = static_cast<const char*>(low);
-        std::size_t kept_back = std::min<std::size_t>(size / 4, 12 * margin);
-        detail::StackWatch& w = detail::stack_watch;
-        w.soft_limit = base + kept_back;
-        w.deposit_below = w.soft_limit + 2 * margin;
-        w.destroy_from = w.soft_limit + 4 * margin;
-        native_stack_top() = base + size;
-    }
+    mark_stack(static_cast<const char*>(low), size);
 }
+
+// ---- segmented stacks (Question 70: A; runtime.hpp's stack_short and on_new_segment; design.md "Segmented stacks") ----
+// A segment is address space reserved with a guard below it and memory only as the call uses it. The one a call leaves is
+// kept as the spare for the next (a recursion that goes back and forth across a segment's end takes no mmap a call); any
+// other goes back to the system. What the call raises is caught at the segment's base, where nothing could unwind past the
+// first frame of a made stack, and raised again on the stack below; what it returns is handed back. The stack's marks are
+// the segment's while the call runs and the ones below again after it.
+namespace {
+struct Segment {
+    void* region = nullptr;                      // the guard, then the stack
+    std::size_t length = 0;
+};
+constexpr std::size_t segment_stack = std::size_t{64} << 20;
+constexpr std::size_t segment_guard = std::size_t{1} << 16;
+Segment& spare_segment() {
+    static Segment spare;
+    return spare;
+}
+struct SegmentCall {
+    Ref (*thunk)(void*);
+    void* closure;
+    Ref result;
+    std::exception_ptr error;
+    ucontext_t back;
+};
+void enter_segment(unsigned low, unsigned high) {
+    auto* call = reinterpret_cast<SegmentCall*>((static_cast<std::uintptr_t>(high) << 32) | low);
+    try {
+        call->result = call->thunk(call->closure);
+    } catch (...) {
+        call->error = std::current_exception();
+    }
+    pthread_sigmask(SIG_SETMASK, nullptr, &call->back.uc_sigmask);   // the program's mask now, as on_main_stack's way back
+}
+}  // namespace
 
 // ---- the stack the program runs on (decision 16 as the author changed it with Question 28, 2026-11-22) ----
 // A compiled call is a native call, so how deep a program recurses is how much native stack it has; CPython keeps the
@@ -996,6 +1034,48 @@ void enter_main_stack(unsigned low, unsigned high) {
     pthread_sigmask(SIG_SETMASK, nullptr, &entry->back.uc_sigmask);
 }
 }  // namespace
+Ref run_on_segment(Ref (*thunk)(void*), void* closure) {
+#if defined(__SANITIZE_ADDRESS__)
+    return thunk(closure);                       // a sanitizer keeps its own account of the stack it started on
+#else
+    Segment segment = std::exchange(spare_segment(), Segment{});
+    if (segment.region == nullptr) {
+        void* region = mmap(nullptr, segment_guard + segment_stack, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_STACK, -1, 0);
+        if (region == MAP_FAILED) return thunk(closure);   // no address space: the stack it is on, whose soft limit stops it
+        if (mprotect(static_cast<char*>(region) + segment_guard, segment_stack, PROT_READ | PROT_WRITE) != 0) {
+            munmap(region, segment_guard + segment_stack);
+            return thunk(closure);
+        }
+        segment = {region, segment_guard + segment_stack};
+    }
+    char* low = static_cast<char*>(segment.region) + segment_guard;
+    detail::StackWatch& w = detail::stack_watch;
+    const detail::StackWatch below = w;
+    const char* top_below = native_stack_top();
+    SegmentCall call{thunk, closure, Ref{}, nullptr, {}};
+    ucontext_t there;
+    if (getcontext(&there) != 0) {
+        munmap(segment.region, segment.length);
+        return thunk(closure);
+    }
+    there.uc_stack.ss_sp = low;
+    there.uc_stack.ss_size = segment_stack;
+    there.uc_link = &call.back;
+    auto at = reinterpret_cast<std::uintptr_t>(&call);
+    makecontext(&there, reinterpret_cast<void (*)()>(enter_segment), 2, static_cast<unsigned>(at), static_cast<unsigned>(at >> 32));
+    mark_stack(low, segment_stack);
+    swapcontext(&call.back, &there);             // returns when the call has returned or raised
+    w.soft_limit = below.soft_limit;             // the stack below's marks again; what dealloc counts is the watch's own
+    w.deposit_below = below.deposit_below;
+    w.destroy_from = below.destroy_from;
+    w.segment_below = below.segment_below;
+    native_stack_top() = top_below;
+    if (spare_segment().region == nullptr) spare_segment() = segment;
+    else munmap(segment.region, segment.length);
+    if (call.error) std::rethrow_exception(call.error);
+    return std::move(call.result);
+#endif
+}
 void set_main_stack_mib(std::size_t mib) {       // the build keeps the policy's number to 1 TiB; no number may wrap here (RL-885)
     constexpr std::size_t most = std::numeric_limits<std::size_t>::max() >> 20;
     wanted_main_stack() = std::min(mib, most) << 20;
