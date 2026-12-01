@@ -1724,7 +1724,8 @@ class Runtime:
 
     # ---- cached lookup: validity predicates per kind ------------------------------------
     def _plan_cached(self, obj: RefObject, name: str, site: Site) -> _Plan | None:
-        """The plan the cache alone selects, or None when no valid entry applies. Runs no user code."""
+        """The plan the cache alone selects, or None when no valid entry applies. Runs no user code but what the instance
+        dict's probe for the name runs, once, as the generic path's would."""
         cls = obj.cls
         e = site.find(cls.version, name)    # the version alone names the class (review log D-1)
         if e is None:
@@ -1753,10 +1754,13 @@ class Runtime:
             return None
         if e.kind == DATA_DESCRIPTOR:
             return _Plan(DATA_DESCRIPTOR, e.found, None, hook)
-        # ClassAttr / NonDataDescriptor / GetAttrHook: no instance storage may shadow the name
-        present, _ = self._instance_storage(obj, name)
+        # ClassAttr / NonDataDescriptor / GetAttrHook: instance storage that holds the name shadows them, and what it holds is
+        # the generic path's answer (the entry being valid, the class's object is no data descriptor): given here, so that
+        # the storage is asked once, as CPython's lookup asks it. A key of a dict's own can answer a second probe otherwise
+        # (review A50, RL-1118)
+        present, v = self._instance_storage(obj, name)
         if present:
-            return None
+            return _Plan(FIELD if (not obj.exposed and name in cls.promoted_fields) else INSTANCE_DICT, None, v, hook)
         if e.kind == CLASS_ATTR:
             return _Plan(CLASS_ATTR, e.found, e.found, hook)
         if e.kind == NON_DATA_DESCRIPTOR:

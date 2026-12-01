@@ -1,0 +1,13 @@
+class A: x = "class"
+class Key:
+    calls = 0
+    def __hash__(self): return hash("x")
+    def __eq__(self, other):
+        self.calls += 1
+        return self.calls == 1
+def read(obj): return obj.x
+a = A()
+print(read(a))
+k = Key()
+a.__dict__[k] = "instance"
+print(read(a), k.calls)

@@ -2476,8 +2476,10 @@ def clean_doc(doc: str) -> str:
 
 
 def _docstring(body: list[ast.stmt]) -> str | None:
+    # what CPython's compiler takes for a docstring is decided by the text as written: a first statement the fold-constants
+    # pass made a str of was none (`"a" + "b"`; Python/ast_preprocess.c keeps a body that had none without one; RL-1119)
     if body and isinstance(body[0], ast.Expr) and isinstance(body[0].value, ast.Constant) \
-            and isinstance(body[0].value.value, str):
+            and isinstance(body[0].value.value, str) and not getattr(body[0].value, "bella_folded", False):
         return clean_doc(body[0].value.value)
     return None
 

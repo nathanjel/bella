@@ -1,0 +1,9 @@
+class D(list):
+    def __get__(self, obj, owner): return "descriptor"
+class A: x = D()
+a = A()
+a.x = "instance"
+def read(): return a.x
+print(read())
+D.__set__ = lambda self, obj, value: None
+print(read())

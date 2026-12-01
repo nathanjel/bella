@@ -1778,6 +1778,9 @@ void unicode_getset(ClassObject* c, const char* name) {
     c->attrs.set(intern(name), Obj::of(member));
 }
 }  // namespace
+// PyUnicode_AsUTF8AndSize: a str with a lone surrogate has no UTF-8, and its strict codec's UnicodeEncodeError is raised
+// (a type's name, which CPython converts for tp_name: RL-1121)
+void require_utf8(Obj text) { (void)encode_utf8(as_str(text), text, "strict"); }
 
 // ---- what the operators and the rest of the runtime call ----
 CodecHooks& codec_hooks() {

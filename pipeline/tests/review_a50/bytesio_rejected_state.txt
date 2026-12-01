@@ -1,0 +1,5 @@
+from io import BytesIO
+s = BytesIO(b'abc')
+s.seek(2)
+try: s.__setstate__((None, 0, None))
+except TypeError: print(s.tell(), s.getvalue())

@@ -1,0 +1,6 @@
+"a" + "b"
+def f():
+    "c" * 2
+class C:
+    "ef"[1:]
+print(__doc__, f.__doc__, C.__doc__)

@@ -1,0 +1,9 @@
+class A: pass
+try:
+    A.__name__ = "a\ud800"
+    print(ascii(A.__name__))
+except Exception as e: print(type(e).__name__, A.__name__)
+try:
+    B = type("b\ud800", (), {})
+    print(ascii(B.__name__))
+except Exception as e: print(type(e).__name__)

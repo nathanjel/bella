@@ -11,6 +11,7 @@
 
 namespace bella {
 std::size_t own_size(Obj v);                     // runtime/src/sizes.cpp: the compiled object's own bytes
+void require_utf8(Obj text);                     // runtime/src/bytes.cpp: PyUnicode_AsUTF8AndSize's UnicodeEncodeError
 
 Obj type_lookup(ClassObject* c, const Str* name) {
     auto hit = c->lookup(name);
@@ -897,6 +898,7 @@ Ref type_new(ClassObject* meta, Obj name_obj, Obj bases_obj, Obj ns_obj, Args kw
         raise_new("TypeError", "type.__new__() argument 2 must be tuple, not " + type_of(bases_obj)->name);
     if (!is_kind(ns_obj, Kind::Dict))
         raise_new("TypeError", "type.__new__() argument 3 must be dict or frozendict, not " + fully_qualified_name(type_of(ns_obj)));   // %T
+    if (!name->ascii) require_utf8(name_obj);    // type_new_set_name: tp_name is the name's UTF-8, which a lone surrogate has not
     if (name->text.find('\0') != std::string::npos) raise_new("ValueError", "type name must not contain null characters");
     ClassObject* best = types().object;          // best_base: one instance layout must extend the others; the base that has it
     {
@@ -1737,6 +1739,7 @@ void set_type_name(Obj self, Obj v) {
     check_special(c, v, "__name__");
     const Str* s = as_str(v);
     if (s == nullptr) raise_new("TypeError", "can only assign string to " + c->name + ".__name__, not '" + type_of(v)->name + "'");
+    if (!s->ascii) require_utf8(v);              // type_set_name: tp_name is the name's UTF-8 (RL-1121)
     if (s->text.find('\0') != std::string::npos) raise_new("ValueError", "type name must not contain null characters");
     c->name = s->text;
     keep_given(given_names(), c, v);

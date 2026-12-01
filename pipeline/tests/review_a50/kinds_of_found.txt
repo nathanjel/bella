@@ -1,0 +1,76 @@
+# A50-01's class: a found object of each kind whose class can change, cached, then its class gains __set__ or __get__
+import sys
+
+
+def row(label, make_found, gain, instance_value=True):
+    holder = type("Holder", (), {"x": make_found()})
+    obj = holder()
+    if instance_value:
+        obj.__dict__["x"] = "instance"
+
+    def read():
+        try:
+            return obj.x
+        except Exception as e:
+            return type(e).__name__
+
+    first = read()
+    gain()
+    print(label, first, read())
+
+
+class L(list):
+    pass
+
+
+class I(int):
+    pass
+
+
+class F(float):
+    pass
+
+
+class S(str):
+    pass
+
+
+class T(tuple):
+    pass
+
+
+class D(dict):
+    pass
+
+
+class B(bytes):
+    pass
+
+
+class St(set):
+    pass
+
+
+class C(complex):
+    pass
+
+
+class Meta(type):
+    pass
+
+
+class WithMeta(metaclass=Meta):
+    pass
+
+
+def gains_set(cls):
+    return lambda: setattr(cls, "__set__", lambda self, obj, value: None) or setattr(cls, "__get__", lambda self, obj, owner: "descriptor")
+
+
+for label, make, cls in (("list", L, L), ("int", lambda: I(3), I), ("float", lambda: F(1.5), F), ("str", lambda: S("s"), S),
+                         ("tuple", T, T), ("dict", D, D), ("bytes", lambda: B(b"b"), B), ("set", St, St), ("complex", lambda: C(1j), C)):
+    row(label + " gains __set__", make, gains_set(cls))
+row("class whose metaclass gains __get__", lambda: WithMeta, lambda: setattr(Meta, "__get__", lambda self, obj, owner: "from meta"),
+    instance_value=False)
+row("class whose metaclass gains __set__", lambda: WithMeta, lambda: setattr(Meta, "__set__", lambda self, obj, value: None))
+sys.stdout.flush()

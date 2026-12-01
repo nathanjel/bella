@@ -1787,9 +1787,13 @@ inline std::pair<LookupPlan, std::optional<CacheEntry>> plan_generic(T* obj, con
     auto hit = cls->lookup(name);
     Obj found = hit ? hit->first : Obj{};
     // an entry that resolves to instance storage still depends on the version of found's class:
-    // a non-data descriptor can become a data descriptor through its own class alone
-    std::uint64_t found_version = is_instance(found) ? found.object()->cls->version : NO_VERSION;
-    bool cacheable = version != NO_VERSION && (found_version != NO_VERSION || !is_instance(found));
+    // a non-data descriptor can become a data descriptor through its own class alone. The model's
+    // RefObject is any object of a program's class: an instance of a built-in kind's subclass too
+    // (HAS_ATTRIBUTES), and a class whose metaclass is the program's (review A50, RL-1117)
+    bool changeable = is_instance(found) || (found.is_object() && found.object()->cls != nullptr &&
+                                             (has_attributes(found.object()) || found.object()->cls->heap_type));
+    std::uint64_t found_version = changeable ? found.object()->cls->version : NO_VERSION;
+    bool cacheable = version != NO_VERSION && (found_version != NO_VERSION || !changeable);
     auto entry = [&](Plan k, Obj f = Obj{}) -> std::optional<CacheEntry> {
         if (!cacheable) return std::nullopt;
         return CacheEntry{version, name, k, f, found_version, reinterpret_cast<std::uintptr_t>(cls)};
@@ -1825,7 +1829,8 @@ inline std::pair<LookupPlan, std::optional<CacheEntry>> plan_generic(T* obj, con
     return {{Plan::Raise, Obj{}, Obj{}, Obj{}}, std::nullopt};
 }
 
-// The plan the cache alone selects; nullopt when no valid entry applies. Runs no user code.
+// The plan the cache alone selects; nullopt when no valid entry applies. Runs no user code but what the instance dict's
+// probe for the name runs, once, as the generic path's would.
 template <class T>
 inline std::optional<LookupPlan> plan_cached(T* obj, const Str* name, const Site& site) {
     ClassObject* cls = obj->cls;
@@ -1858,8 +1863,13 @@ inline std::optional<LookupPlan> plan_cached(T* obj, const Str* name, const Site
         default:
             break;
     }
-    // ClassAttr / NonDataDescriptor / GetAttrHook: no instance storage may shadow the name
-    if (detail::instance_storage(obj, name).first) return std::nullopt;
+    // ClassAttr / NonDataDescriptor / GetAttrHook: instance storage that holds the name shadows them, and what it holds is the
+    // generic path's answer (the entry being valid, the class's object is no data descriptor): given here, so that the storage
+    // is asked once, as CPython's lookup asks it (the model's _plan_cached; review A50, RL-1118)
+    if (auto [present, v] = detail::instance_storage(obj, name); present) {
+        Plan k = (!obj->exposed() && detail::is_promoted(obj, name)) ? Plan::Field : Plan::InstanceDict;
+        return LookupPlan{k, Obj{}, v, hook};
+    }
     switch (e->kind) {
         case Plan::ClassAttr: return LookupPlan{Plan::ClassAttr, e->found, e->found, hook};
         case Plan::NonDataDescriptor: return LookupPlan{Plan::NonDataDescriptor, e->found, Obj{}, hook};

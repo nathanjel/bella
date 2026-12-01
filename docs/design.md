@@ -217,13 +217,16 @@ struct ICacheEntry {            // immutable metadata once published; a call sit
                                 //   the instance storage shadows); the class owns it, and the entry is valid only while
                                 //   version matches, so a replaced attribute is never read through a stale entry
   std::uint64_t found_version;  // the version of found's class: catches a descriptor whose own class gained or lost
-};                              //   __set__ without touching this class; 0: found cannot change its status
+};                              //   __set__ without touching this class; 0: found cannot change its status (its class is
+                                //   no program's: any object of a program's class is followed, an instance of a
+                                //   built-in kind's subclass and a class under a program's metaclass too, RL-1117)
 // An entry is used only if version equals the object's class version (never 0), and then, if found_version is not 0,
 // found->cls->version equals found_version: read only after the first check, when the class still owns found and found
 // holds its class (D-1); reading the class through found also sees a __class__ assignment to found. Then, by kind:
 //   Field          : the inline slot is not Unset and DICT_EXPOSED is clear; otherwise the slow path
 //   ClassAttr      : no instance storage shadows the name: the promoted inline field for name (if declared) is Unset,
-//                    and the instance dict is null or has no entry for name
+//                    and the instance dict is null or has no entry for name; where storage does hold it, its value is the
+//                    answer, given from that one probe (CPython asks the dict once: a key's own __eq__ runs once, RL-1118)
 //   GetAttrHook    : same instance-storage check as ClassAttr
 //   InstanceDict   : the dict pointer is non-null; probe by the cached hash; a miss falls back to the generic lookup
 //   ShapeSlot      : the instance's shape pointer equals shape

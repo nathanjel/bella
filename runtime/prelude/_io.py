@@ -2692,15 +2692,17 @@ class BytesIO(_BufferedIOBase):
             raise TypeError(_tp_name(self) + ".__setstate__ argument should be 3-tuple, got " + _tp_name(state))
         if self._d_exports > 0:                  # CHECK_EXPORTS, before the state is written
             raise BufferError("Existing exports of data: object cannot be re-sized")
-        # bytesio_setstate writes the buffer in with the stream's own write: a closed stream is its error, and so is what
-        # is no buffer, None among it (RL-595, RL-596)
+        # bytesio_setstate empties the stream (string_size and pos 0) and then writes the buffer in with the stream's own write:
+        # a closed stream is its error, and so is what is no buffer, None among it, each after the emptying (RL-595, RL-596,
+        # RL-1120). The state's bytes are copied in, never shared (getvalue gives a new object)
+        self._c_string_size = 0
+        self._b_pos = 0
+        if self._a_buf is not None:              # a closed stream stays closed
+            self._e_shared = None
+            self._a_buf = bytearray()
         _bio_check_closed(self)
         if tuple.__getitem__(state, 0) is None:  # type: ignore[arg-type]
             raise TypeError("a bytes-like object is required, not 'NoneType'")
-        self._e_shared = None                    # the stream emptied, then _io_BytesIO_write_impl: the state's bytes are copied
-        self._a_buf = bytearray()                # in, never shared (getvalue gives a new object)
-        self._c_string_size = 0
-        self._b_pos = 0
         _bio_write_bytes(self, _buffer(tuple.__getitem__(state, 0)))  # type: ignore[arg-type]
         position = tuple.__getitem__(state, 1)  # type: ignore[arg-type]
         if not issubclass(type(position), int):

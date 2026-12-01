@@ -93,6 +93,14 @@ def raising_shift() -> int:
     return 1 << -1
 
 
+def no_docstring() -> None:
+    "c" * 2  # noqa: B018
+
+
+class NoDocstring:
+    "ef"[1:]  # noqa: B018
+
+
 def check(label: str, f: object) -> None:
     try:
         a = f()  # type: ignore[operator]
@@ -116,3 +124,4 @@ print("nan", nan() is nan(), [nan()].count(nan()), nan() in [nan()], len({nan(),
       (nan(),) == (nan(),), {nan(): 1}.get(nan()), [nan()].index(nan()) if nan() in [nan()] else None)
 m = not_folded_nan()
 print("float('nan')", m is not_folded_nan(), [m].count(not_folded_nan()), len({m, not_folded_nan()}))
+print("a folded first statement is no docstring", no_docstring.__doc__, NoDocstring.__doc__)
