@@ -653,7 +653,7 @@ means. Order matters: 1 constrains everything after it; 4 is where the next revi
 * Revised 2026-11-01 after the reviews astra-low-05 and gemini-4-argon-high-04 (review log RL-88
   to RL-112) and decisions S-1 to S-5.
 
-## 6. Report
+## 6. ~~Report~~ Done 2026-12-01 (`docs/gate0-report.md`)
 
 * Write `docs/gate0-report.md`: what the closure found, which clauses pass, which the model
   changed in the design, what the toolchain probes say about GCC 16 (`make probes`), and the
@@ -896,6 +896,14 @@ author has seen the measurement. In this order:
   8. *The other defects* and the *sweeps owed* (above), ~~RL-1061's namespaces in CPython's order~~ (done 2026-12-01), and the
      *cost* rows.
   9. *Segmented stacks*, before the threads milestone (Question 70).
+  10. ~~*The Gate 0 report*~~ (task 6 above): done 2026-12-01 (`docs/gate0-report.md`), before item 9 (the author's direction,
+     DECISIONS).
+  11. *Phase 1's final round* (the author, 2026-12-01): after item 9, a list of every open item (the review log's open
+     findings, TODO's open entries, the cost rows, the stops a program can meet), each decided with the author one at a time
+     so that phase 1 does not run long; the round does what was kept for it; then phase 2.
+* **C-7-04's stop words** (found writing the Gate 0 report, 2026-12-01): `shutil.make_archive` with a built-in format stops
+  with "importing 'zipfile' (the standard library: step 3b)" where the case asks for the \[P2+\] marker, so the compiled leg
+  fails it (it is outside the compiled baseline, which is why no run reported it). For the final round's list.
 * **The records** (the rows whose status is "Open (the records)"): corrected with the step that touches each.
 * **Sweeps owed** (RL-1076): the classes of A43's to A45's findings have no generated sweep kept but RL-924's
   (`keywordsweep`) and RL-947's (`strkeysweep`), both the F48 reviewer's. Owed: ~~RL-931 and RL-943 (a str subclass's
