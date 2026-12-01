@@ -264,18 +264,25 @@ def program_includes(directory: Path) -> tuple[str, ...]:
     return ()
 
 
-MAIN_STACK_MIB = 256     # decision 16 as Question 28 changed it (2026-11-22): where a program's policy says nothing
+# where a program's policy says nothing: 64 MiB of address space, memory only as the program uses it (the author, 2026-12-01:
+# once a recursion of Python calls ran on segments of its own, a lower default than Question 28's 256 MiB; 64 keeps the
+# walks CPython does in C, which the runtime partly writes as preludes, at least as deep as CPython's on its 8 MiB)
+MAIN_STACK_MIB = 64
 MAIN_STACK_MIB_MOST = 1 << 20   # 1 TiB: more is no stack a process could have, and a number the runtime need not hold (RL-885)
 
 
 @cache
 def program_main_stack(directory: Path) -> int:
     """The size of the stack the program runs on, in MiB: `[platform] main_stack_mib` of the nearest `bella.toml` above the
-    program, 256 where there is no policy or it does not say (the runtime keeps to the process's hard limit: core.cpp)."""
+    program; 64 where there is no policy or it does not say (the runtime keeps to the process's hard limit and stays on the
+    process's stack where that is no smaller: core.cpp)."""
     for d in (directory, *directory.parents):
         policy = d / "bella.toml"
         if policy.is_file():
-            value = tomllib.loads(policy.read_text(encoding="utf-8")).get("platform", {}).get("main_stack_mib", MAIN_STACK_MIB)
+            platform = tomllib.loads(policy.read_text(encoding="utf-8")).get("platform", {})
+            if "main_stack_mib" not in platform:
+                return MAIN_STACK_MIB                # the policy says nothing: the default
+            value = platform["main_stack_mib"]
             if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= MAIN_STACK_MIB_MOST:
                 raise ValueError(f"{policy}: [platform] main_stack_mib must be a whole number of MiB from 1 to {MAIN_STACK_MIB_MOST}, "
                                  f"not {value!r}")

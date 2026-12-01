@@ -903,6 +903,11 @@ author has seen the measurement. In this order:
   11. *Phase 1's final round* (the author, 2026-12-01): after item 9, a list of every open item (the review log's open
      findings, TODO's open entries, the cost rows, the stops a program can meet), each decided with the author one at a time
      so that phase 1 does not run long; the round does what was kept for it; then phase 2.
+* **The walks CPython does in C, cheaper on the stack** (the author, 2026-12-01, option C; DECISIONS): the containers' `repr`
+  (list, tuple, dict, set, frozenset, frozendict, the dict views) in C++ as CPython's C writes them, as `json`'s walk was, and
+  the call path a level takes slimmed (`repr_unchecked` 528 bytes, `invoke_other` 432); then the main stack's default (64
+  MiB) can come lower. On 8 MiB a list's `repr` reaches 2,301 levels (CPython 74,530), a deque's 1,221 (11,584), `==` of
+  lists 12,467 (47,397). For the final round's list.
 * **C-7-04's stop words** (found writing the Gate 0 report, 2026-12-01): `shutil.make_archive` with a built-in format stops
   with "importing 'zipfile' (the standard library: step 3b)" where the case asks for the \[P2+\] marker, so the compiled leg
   fails it (it is outside the compiled baseline, which is why no run reported it). For the final round's list.

@@ -106,7 +106,7 @@ def test_a_generator_expressions_frame_is_at_its_clauses_line() -> None:
 
 def test_the_policys_stack_size_has_a_range() -> None:
     """RL-885: `[platform] main_stack_mib` is a whole number of MiB from 1 to 2**20, and anything else is refused when
-    the program is built (2**44 became no stack at all in the runtime's bytes). No policy is 256."""
+    the program is built (2**44 became no stack at all in the runtime's bytes). No number is 64 MiB."""
     with tempfile.TemporaryDirectory() as tmp:
         def said(text: str, name: str) -> int:
             folder = Path(tmp, name)
@@ -114,7 +114,7 @@ def test_the_policys_stack_size_has_a_range() -> None:
             (folder / "bella.toml").write_text(text, encoding="utf-8")
             return program_main_stack(folder)
 
-        assert said("", "nothing") == MAIN_STACK_MIB == 256
+        assert said("", "nothing") == MAIN_STACK_MIB == 64   # the default (the author, 2026-12-01)
         assert said("[platform]\nmain_stack_mib = 1\n", "one") == 1
         assert said(f"[platform]\nmain_stack_mib = {MAIN_STACK_MIB_MOST}\n", "most") == MAIN_STACK_MIB_MOST == 1 << 20
         for at, wrong in enumerate(("0", "-1", str(MAIN_STACK_MIB_MOST + 1), str(1 << 44), str(1 << 62), "true", "1.5", '"8"', "[8]")):
