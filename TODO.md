@@ -820,7 +820,8 @@ author has seen the measurement. In this order:
 * ~~**A str subclass with methods of its own as a name** (RL-1099, with RL-954 and RL-955).~~ Question 52, answered A on
   2026-11-27: an import by such a name stops (E-04, spec v0.47); RL-954 is excluded, and RL-955 is the import text's
   difference from CPython's, with Question 48 (below).
-* **`sys`'s and `builtins`' namespaces in CPython's order (RL-1061, RL-492).** RL-951 put every native module's names
+* ~~**`sys`'s and `builtins`' namespaces in CPython's order (RL-1061, RL-492).**~~ Done 2026-12-01 (start-up orders both by
+  CPython's tables; `nativeorder` rows `sysbuiltins` and `suggestion`). RL-951 put every native module's names
   in CPython's order (`order_as_cpython`), but `sys` and `builtins` are handed out before it runs: `sys.__dir__()` has
   CPython's 120 names with 113 in other places, `vars(sys)` 70 of them with 65 elsewhere (the other 50 are the
   names-baseline's), and `builtins` differs too (RL-492); the F48 row `a45more` `native_direct` is in `OPEN` for it.
@@ -890,7 +891,8 @@ author has seen the measurement. In this order:
   6. ~~*The inline caches, wired into compiled code*~~ (Question 82: B): done 2026-12-01 (`BELLA_SITE()`; methods -12%).
   7. ~~*The folding*~~ (Question 37, with RL-972's NaN: done 2026-12-01), ~~RL-973~~ (done 2026-12-01), and ~~*the runtime's own
      sizes*~~ (Questions 35 and 67; done 2026-12-01).
-  8. *The other defects* and the *sweeps owed* (above), RL-1061's namespaces in CPython's order, and the *cost* rows.
+  8. *The other defects* and the *sweeps owed* (above), ~~RL-1061's namespaces in CPython's order~~ (done 2026-12-01), and the
+     *cost* rows.
   9. *Segmented stacks*, before the threads milestone (Question 70).
 * **The records** (the rows whose status is "Open (the records)"): corrected with the step that touches each.
 * **Sweeps owed** (RL-1076): the classes of A43's to A45's findings have no generated sweep kept but RL-924's
@@ -1133,7 +1135,7 @@ The review log has each with its reproduction (`docs/reviews/review-log.md`, RL-
   `raise (` ... `)` the line of the `raise`; the frontend gives each expression its first line. 17 of the reviewer's 140 constructs.
   To do with a case of those constructs and CPython's rules (`update_start_location_to_match_attr`, `maybe_optimize_method_call`,
   the decorator and assert locations in Python/codegen.c).
-* **Suggestions:** the builtins' namespace in CPython's order, so that a tie picks the same name (RL-492); discovery of top-level
+* **Suggestions:** ~~the builtins' namespace in CPython's order, so that a tie picks the same name (RL-492)~~ (done 2026-12-01); discovery of top-level
   modules for a ModuleNotFoundError (RL-493); a ModuleNotFoundError whose `name` is no str (RL-495).
 * **Conversions and containers:** `struct`'s integer codes when `__index__` itself raises OverflowError, and `"P"` out of range
   (RL-466: it depends on the code and on native or standard size, so the prelude has to know which table a code is from);

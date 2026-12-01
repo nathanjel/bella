@@ -61,3 +61,66 @@ elif row == "changed":
     print(list(vars(math))[-4:], math.__dir__()[-4:], [n for n in vars(math)].index("sin"))
 elif row == "vars":
     print(list(vars(time))[:12], list(vars(errno))[:8])
+elif row == "sysbuiltins":
+    # RL-1061: sys's and builtins' namespaces too, laid out once start-up has filled them; the names both have, in their order
+    import builtins
+    SYS = {
+        '__breakpointhook__', '__displayhook__', '__doc__', '__excepthook__', '__loader__', '__name__',
+        '__package__', '__spec__', '__stderr__', '__stdin__', '__stdout__', '__unraisablehook__', '_base_executable',
+        '_current_exceptions', '_framework', '_get_cpu_count_config', '_getframe', '_getframemodulename', '_git',
+        '_home', '_is_gil_enabled', '_jit', '_stdlib_dir', '_xoptions', 'abi_info', 'abiflags', 'api_version',
+        'argv', 'audit', 'base_exec_prefix', 'base_prefix', 'breakpointhook', 'builtin_module_names', 'byteorder',
+        'copyright', 'displayhook', 'dont_write_bytecode', 'exc_info', 'excepthook', 'exception', 'exec_prefix',
+        'executable', 'exit', 'flags', 'float_info', 'float_repr_style', 'get_int_max_str_digits',
+        'get_lazy_imports', 'get_lazy_imports_filter', 'getdefaultencoding', 'getdlopenflags',
+        'getfilesystemencodeerrors', 'getfilesystemencoding', 'getrecursionlimit', 'getsizeof', 'getswitchinterval',
+        'hash_info', 'hexversion', 'implementation', 'int_info', 'intern', 'is_finalizing', 'maxsize', 'maxunicode',
+        'meta_path', 'modules', 'orig_argv', 'path', 'path_importer_cache', 'platform', 'platlibdir', 'prefix',
+        'pycache_prefix', 'set_int_max_str_digits', 'setdlopenflags', 'setrecursionlimit', 'setswitchinterval',
+        'stderr', 'stdin', 'stdlib_module_names', 'stdout', 'thread_info', 'unraisablehook', 'version',
+        'version_info', 'warnoptions',
+    }
+    BUILTINS = {
+        'ArithmeticError', 'AssertionError', 'AttributeError', 'BaseException', 'BaseExceptionGroup',
+        'BlockingIOError', 'BrokenPipeError', 'BufferError', 'BytesWarning', 'ChildProcessError',
+        'ConnectionAbortedError', 'ConnectionError', 'ConnectionRefusedError', 'ConnectionResetError',
+        'DeprecationWarning', 'EOFError', 'Ellipsis', 'EncodingWarning', 'EnvironmentError', 'Exception',
+        'ExceptionGroup', 'False', 'FileExistsError', 'FileNotFoundError', 'FloatingPointError', 'FutureWarning',
+        'GeneratorExit', 'IOError', 'ImportCycleError', 'ImportError', 'ImportWarning', 'IndentationError',
+        'IndexError', 'InterruptedError', 'IsADirectoryError', 'KeyError', 'KeyboardInterrupt', 'LookupError',
+        'MemoryError', 'ModuleNotFoundError', 'NameError', 'None', 'NotADirectoryError', 'NotImplemented',
+        'NotImplementedError', 'OSError', 'OverflowError', 'PendingDeprecationWarning', 'PermissionError',
+        'ProcessLookupError', 'PythonFinalizationError', 'RecursionError', 'ReferenceError', 'ResourceWarning',
+        'RuntimeError', 'RuntimeWarning', 'StopAsyncIteration', 'StopIteration', 'SyntaxError', 'SyntaxWarning',
+        'SystemError', 'SystemExit', 'TabError', 'TimeoutError', 'True', 'TypeError', 'UnboundLocalError',
+        'UnicodeDecodeError', 'UnicodeEncodeError', 'UnicodeError', 'UnicodeTranslateError', 'UnicodeWarning',
+        'UserWarning', 'ValueError', 'Warning', 'ZeroDivisionError', '_IncompleteInputError', '__debug__', '__doc__',
+        '__import__', '__lazy_import__', '__loader__', '__name__', '__package__', '__spec__', 'abs', 'all', 'any',
+        'ascii', 'bin', 'bool', 'breakpoint', 'bytearray', 'bytes', 'callable', 'chr', 'classmethod', 'compile',
+        'complex', 'delattr', 'dict', 'dir', 'divmod', 'enumerate', 'eval', 'exec', 'filter', 'float', 'format',
+        'frozendict', 'frozenset', 'getattr', 'globals', 'hasattr', 'hash', 'hex', 'id', 'input', 'int',
+        'isinstance', 'issubclass', 'iter', 'len', 'list', 'locals', 'map', 'max', 'memoryview', 'min', 'next',
+        'object', 'oct', 'open', 'ord', 'pow', 'print', 'property', 'range', 'repr', 'reversed', 'round', 'sentinel',
+        'set', 'setattr', 'slice', 'sorted', 'staticmethod', 'str', 'sum', 'super', 'tuple', 'type', 'vars', 'zip',
+    }
+    print([n for n in vars(sys) if n in SYS])
+    print([n for n in vars(builtins) if n in BUILTINS])
+    print(sys.__dir__().index("modules") < sys.__dir__().index("stderr") < sys.__dir__().index("stdout"))
+elif row == "suggestion":
+    # RL-492: a NameError's suggestion among the builtins is the first of a tie in the namespace's order: `dic` is `dir`'s
+    import traceback
+
+    def a():
+        return dic  # noqa: F821
+
+    def b():
+        return prnt  # noqa: F821
+
+    def c():
+        return lis  # noqa: F821
+
+    for f in (a, b, c):
+        try:
+            f()
+        except NameError as e:
+            print(traceback.format_exception(e)[-1].strip())

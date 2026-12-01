@@ -287,7 +287,7 @@ REGISTERED: dict[tuple[str, tuple[str, ...]], tuple[str, str]] = {
 }
 # rows that differ until the author has decided (a buffered writer's raw write() is handed CPython's read-only memoryview
 # since Question 40's step: RL-991, C-7-100)
-OPEN: frozenset[tuple[str, tuple[str, ...]]] = frozenset({("a45more", ("native_direct",))})   # sys's and builtins' order: RL-1061
+OPEN: frozenset[tuple[str, tuple[str, ...]]] = frozenset({("a45more", ("native_direct",))})   # sys's names the runtime lacks (RL-1061's order done)
 
 
 def rows_of(probe: str) -> list[tuple[str, ...]]:

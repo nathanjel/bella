@@ -10,7 +10,9 @@ compared on standard output, standard error and the exit status:
   `builtin`, `frozen`: RL-949).
 * A property's getter and setter each have CPython's lines (`getters/lines`, `raised`: RL-952).
 * A native module's namespace is in CPython's order: all 47 native modules' `__dir__()` (`nativeorder/dir`, the sweep of the
-  class), and the program's own changes after it (`changed`, `vars`: RL-951).
+  class), and the program's own changes after it (`changed`, `vars`: RL-951); sys's and builtins' namespaces, the names the
+  runtime has of them, once start-up has filled them (`sysbuiltins`: RL-1061), and so a NameError's suggestion on a tie among
+  the builtins (`suggestion`: RL-492).
 
 The class of RL-948, the names and counts of the code objects of the import system's functions, is swept by `codeobjects`:
 every function `runtime/prelude/bootstrap_frames.json` names, reached by name on both sides in the module CPython defines
@@ -40,7 +42,7 @@ TABLE = Path(__file__).resolve().parents[2] / "runtime" / "prelude" / "bootstrap
 ROWS: dict[str, tuple[str, ...]] = {
     "decorators": ("wrongname", "rightname", "extra", "names", "builtin", "frozen"),
     "getters": ("lines", "raised"),
-    "nativeorder": ("dir", "changed", "vars"),
+    "nativeorder": ("dir", "changed", "vars", "sysbuiltins", "suggestion"),
     "rewrites": ("relax", "loaders"),
     "codeobjects": ("all",),
 }

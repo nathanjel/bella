@@ -4852,6 +4852,12 @@ int run_program(int argc, char** argv, ModuleBody main_body, const char* main_fi
                     }
                 }
             }
+            // sys's and builtins' namespaces laid out as CPython's are once start-up has filled them, as a native module's is when
+            // made (RL-951's rule, which their being made before the import system had left out: RL-1061): CPython's names in its
+            // order, which has stderr and __stderr__ after modules as above, then any other in the order it came. No code of the
+            // program's has run, and the copies of them start-up keeps are made below
+            order_as_cpython(native_modules()["sys"], "sys");
+            order_as_cpython(builtins_module(), "builtins");
             hide_bootstrap_names();              // start-up is over: what the two import-system modules hold beyond CPython's names
             Module* main = make_main(main_file);
             main_module = main;
