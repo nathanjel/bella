@@ -1146,6 +1146,11 @@ std::string module_text(const ClassObject* c) {
     return {};
 }
 std::string fully_qualified_name(const ClassObject* c) {
+    // type_fullyqualname: a class's own __module__, when it is a str but builtins and __main__ (an empty one too), a dot and
+    // the qualname (review A49, RL-1116)
+    if (const Obj* mod = c->attrs.find(BELLA_NAME("__module__")))
+        if (const Str* ms = as_str(*mod))
+            return ms->text == "builtins" || ms->text == "__main__" ? c->qualname : ms->text + "." + c->qualname;
     std::string module = module_text(c);
     if (!module.empty() && module != "builtins" && module != "__main__") return module + "." + c->qualname;
     return c->qualname;

@@ -710,7 +710,14 @@ means. Order matters: 1 constrains everything after it; 4 is where the next revi
     plain function or a method of a class of the program's, its arguments known), the call goes to the C++ function
     directly, with no `invoke` at all; the thin `invoke` first. Not heap frames (a new function model) and not larger
     reservations (an address-space limit undoes them, Question 69).
-  * **The inline caches, wired into compiled code (found 2026-11-30; Question 82: B, queue item 6, after item 5).** The model (`refmodel/objects.py`
+  * **What a method call costs after the inline caches (2026-12-01).** A loop of method calls is 893 ms compiled against
+    CPython's 70 after the sites (design.md "The inline caches, in compiled code"). The rest, measured with callgrind: (a)
+    `plan_cached` calls `hook_of` at every hit, a lookup of `__getattr__` up the MRO, which the class version covers: keep it
+    with the entry, a change to the model first (`refmodel/objects.py` CacheEntry, selftest), then object.hpp; (b) a bound
+    method made at every `obj.m(...)`, where CPython's LOAD_ATTR method form pushes the function and self (a GetMethod in L2
+    and a call that takes self, the method's descriptor read by the same plan); (c) the instance dict probed for a field the
+    class keeps in the object. Each measured before it is kept.
+  * ~~**The inline caches, wired into compiled code**~~ (found 2026-11-30; Question 82: B; done 2026-12-01). The model (`refmodel/objects.py`
     Site, CacheEntry), the header (`object.hpp` `plan_cached`, `getattr(obj, name, Site*)`, the checking mode that compares a
     cached plan with the generic one) and design section 3 ("callers keep inline caches") have them; the emitter passes no
     site, so every attribute access plans from the MRO (a loop of method calls 15 times CPython's time after the names were
@@ -880,7 +887,7 @@ author has seen the measurement. In this order:
   5. ~~*A call hands its temporaries over* (Question 30), then *a starred tuple as itself* (Question 29)~~: done 2026-12-01
      (C-9-15, C-3-92); the cross-check, one for both, follows (codex). Question 38's depth counter was answered without a
      step (D-17).
-  6. *The inline caches, wired into compiled code* (Question 82: B; under Later): after 5, measured.
+  6. ~~*The inline caches, wired into compiled code*~~ (Question 82: B): done 2026-12-01 (`BELLA_SITE()`; methods -12%).
   7. *The folding* (Question 37, with RL-972's NaN and RL-973) and *the runtime's own sizes* (Questions 35 and 67).
   8. *The other defects* and the *sweeps owed* (above), RL-1061's namespaces in CPython's order, and the *cost* rows.
   9. *Segmented stacks*, before the threads milestone (Question 70).

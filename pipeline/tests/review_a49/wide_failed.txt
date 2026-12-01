@@ -1,0 +1,13 @@
+class X:
+    def __init__(self, n):
+        self.n = n
+    def __del__(self):
+        print(self.n)
+
+def f():
+    pass
+
+try:
+    f(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, X(1), X(2))
+except TypeError:
+    print("caught")

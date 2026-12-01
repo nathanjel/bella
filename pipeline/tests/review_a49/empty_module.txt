@@ -1,0 +1,15 @@
+import json
+
+class Rows(list):
+    __module__ = ""
+
+class Problem(Exception):
+    pass
+
+def fail(obj):
+    raise Problem
+
+try:
+    json.dumps(Rows([object()]), default=fail)
+except Problem as error:
+    print(error.__notes__)

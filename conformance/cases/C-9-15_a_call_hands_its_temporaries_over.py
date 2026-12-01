@@ -128,6 +128,24 @@ def one(x: X) -> None:
     log.append("never")
 
 
+def pair(a: X, b: X, *, c: X) -> None:
+    log.append("never")
+
+
+class Receiver(X):
+    def method(self, x: X) -> None:
+        log.append("in")
+        del self
+        log.append("after self")
+        del x
+        log.append("after x")
+
+
+def wide(*args: object) -> None:
+    del args
+    log.append("after args")
+
+
 row("del", lambda: deleted(X("a")))
 row("rebind", lambda: rebound(X("a")))
 row("transform", lambda: transformed(X("a")))
@@ -161,6 +179,13 @@ row("starred keywords", lambda: keywords(**{"p": X("a"), "q": X("b")}))
 row("starred both", lambda: two(*(X("a"),), **{"b": X("b")}))
 row("starred too many", lambda: one(*(X("a"), X("b"))))  # type: ignore[call-arg]
 row("starred to C", lambda: log.append(str(isinstance(*(X("a"), int)))))
+row("receiver", lambda: Receiver("r").method(X("a")))
+row("missing keyword-only", lambda: pair(X("a"), X("b")))  # type: ignore[call-arg]
+row("duplicate", lambda: pair(X("a"), X("b"), a=X("d"), c=X("c")))  # type: ignore[misc]
+row("surplus and keyword-only", lambda: pair(X("a"), X("b"), X("e"), c=X("c")))  # type: ignore[misc]
+row("wide", lambda: wide(*range(30), X("a")))
+row("wide spelled out", lambda: wide(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26,
+                                     27, 28, 29, 30, X("a")))
 row("too many", lambda: one(X("a"), X("b"), X("c")))  # type: ignore[call-arg]
 row("unknown keyword", lambda: one(X("a"), y=X("b")))  # type: ignore[call-arg]
 row("twice", lambda: one(X("a"), x=X("b")))  # type: ignore[misc]

@@ -129,15 +129,32 @@ Ref invoke_method(Method* m, Args a) {
     data[0] = m->self;
     for (std::size_t i = 0; i + 1 < n; ++i) data[i + 1] = a.data[i];
     Ref hold = Ref::share(m->func);              // the method may die while its function runs
-    if (a.handed == nullptr || a.handed->mask == 0) return invoke(hold.get(), Args{data, a.npos + 1, a.kwnames, a.nkw});
-    // the arguments handed over are the function's to take, self (the method's) not among them; what it took is no longer
-    // the caller's, whether the call returns or raises. A starred call's tuple and dict stay the caller's, and its tuple
-    // reaches no keeper: the function is given a new array (method_vectorcall, _PyObject_Call_Prepend)
+    bool handed = a.handed != nullptr && (a.handed->mask != 0 || a.handed->callable);
+    if (!handed) return invoke(hold.get(), Args{data, a.npos + 1, a.kwnames, a.nkw});
+    // The arguments handed over are the function's to take. A bound method handed over that nothing else holds is CPython's
+    // method form (LOAD_ATTR's, or CALL's unpacking of a bound method): its self goes to the function as an argument handed
+    // over too, and the method object, which CPython never made, goes now (review A49, RL-1111). Whatever the function does not
+    // take goes when it returns or raises, the last first and self after the others, as CALL drops a C function's arguments;
+    // the function itself after them (hold). A starred call's tuple and dict stay the caller's, and its tuple reaches no
+    // keeper: the function is given a new array (method_vectorcall, _PyObject_Call_Prepend). A 64th argument has no place in
+    // the shifted mask: it stays the caller's (review A49, RL-1112)
+    constexpr std::uint64_t LAST = std::uint64_t{1} << 63;
     struct Back {
         Handover inner;
-        Handover* outer;
-        ~Back() { outer->mask = inner.mask >> 1; }
-    } back{{a.handed->mask << 1}, a.handed};
+        Obj* data;
+        std::size_t n;
+        ~Back() {
+            for (std::size_t i = n; i-- > 0;)
+                if (i < 64 && ((inner.mask >> i) & 1u)) decref(data[i]);
+        }
+    } back{{(a.handed->mask & ~LAST) << 1}, data, std::min<std::size_t>(n, 64)};
+    a.handed->mask &= LAST;                      // the rest are this call's now
+    if (a.handed->callable && m->refs == 1) {
+        data[0] = std::exchange(m->self, Obj{});   // the method's count of self, handed on
+        back.inner.mask |= 1u;
+        a.handed->callable = false;
+        decref(Obj::of(m));
+    }
     return invoke(hold.get(), Args{data, a.npos + 1, a.kwnames, a.nkw, &back.inner});
 }
 
@@ -468,9 +485,9 @@ void bind(PyFunction* fn, Args args, std::initializer_list<Ref*> params) {
             raise_new("TypeError", who() + " missing " + std::to_string(missing.size()) + " required keyword-only argument" +
                                        (missing.size() == 1 ? "" : "s") + ": " + quoted_list(missing));
     } catch (const PyError& e) {
-        // the frame that was being made is cleared (clear_thread_frame): its variables first to last, *args and **kwds after
-        // the parameters, as they are in the frame
-        for (Ref* s : params) *s = Ref{};
+        // the frame that was being made is cleared (clear_thread_frame, _PyFrame_ClearLocals): its variables from the last
+        // to the first, **kwds and *args before the parameters, as they are in the frame (review A49, RL-1114)
+        for (auto s = params.end(); s != params.begin();) **--s = Ref{};
         rethrow(e);
     }
 }

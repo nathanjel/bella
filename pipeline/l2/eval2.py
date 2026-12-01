@@ -429,7 +429,7 @@ class _Translator:
                     return f"({a(x)}, {a(x)} := None)[0]" if i in moved else a(x)
                 parts = [given(i, x) for i, x in enumerate(args)]
                 parts += [f"{k}={given(len(args) + j, v)}" for j, (k, v) in enumerate(kw)]
-                return self.call(a(f), parts, code)
+                return self.call(a(f), parts, code, callee=given(-1, f))
             case G.CallEx(f, args, kwargs, moved):
                 # a moved tuple or dict is handed over: the host's CALL_FUNCTION_EX then holds its only reference
                 def ex(i: int, x: G.Atom) -> str:
@@ -472,14 +472,16 @@ class _Translator:
                 return f"(yield from {a(x)})"
         raise Unsupported(f"eval2: operation {type(o).__name__}")
 
-    def call(self, f: str, parts: list[str], code: G.Code) -> str:
+    def call(self, f: str, parts: list[str], code: G.Code, callee: str | None = None) -> str:
         """A call; locals(), vars(), dir() and the staged eval, exec and compile are recognised by
-        identity, so that they see the frame's own variables, never the translation's."""
+        identity, so that they see the frame's own variables, never the translation's. `callee`: what
+        the call itself is made with, the callable handed over when the call takes it (a bound
+        method's self then goes to the frame, Question 30), read once, in the call's own branch."""
         ns = f"{RESERVED}ns" if code.kind in ("module", "classbody") else "None"
         hidden = self.atom(G.Const(_hidden(code)))
         special = " or ".join(f"{f} is {RESERVED}h{i}" for i in range(len(_HOST_STATE)))
         state = f"{RESERVED}R.host_state({', '.join([f, ns, f'{RESERVED}locals_()', hidden, *parts])})"
-        return f"({state} if ({special}) else {f}({', '.join(parts)}))"
+        return f"({state} if ({special}) else {callee or f}({', '.join(parts)}))"
 
     # code objects ------------------------------------------------------------------------------
 

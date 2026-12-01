@@ -1179,14 +1179,15 @@ bool overrides_builtin(Obj v, const char* name) {
 }
 
 namespace {
-Ref getattr_impl(Obj obj, const Str* name, bool suppress = false);
+Ref getattr_impl(Obj obj, const Str* name, bool suppress = false, Site* site = nullptr);
 }  // namespace
 
 // PyObject_GetAttr: an AttributeError that leaves the lookup without a name and an object gets
 // both (set_attribute_error_context), as the suggestions in CPython's report read them
-Ref getattr(Obj obj, const Str* name) {
+Ref getattr(Obj obj, const Str* name) { return getattr(obj, name, nullptr); }
+Ref getattr(Obj obj, const Str* name, Site* site) {
     try {
-        return getattr_impl(obj, name);
+        return getattr_impl(obj, name, false, site);
     } catch (const PyError& e) {
         Obj exc = e.exc.get();
         if (isinstance(exc, exception_class("AttributeError")) && exception_field(exc, "name").is_unset() &&
@@ -1239,7 +1240,7 @@ Ref instance_member(Obj obj, const Str* name) {
 }
 // With suppress (PyObject_GetOptionalAttr), a name the generic lookup of an instance, a class or a C type's object finds
 // nowhere is Unset and no error is made; the other kinds raise, and the caller reads an AttributeError as absent
-Ref getattr_impl(Obj obj, const Str* name, bool suppress) {
+Ref getattr_impl(Obj obj, const Str* name, bool suppress, Site* site) {
     if (obj.is_object() && obj.object()->cls->dict_without_getset && name == BELLA_NAME("__dict__"))   // local_getattro
         return instance_dict_of(obj);
     if (obj.is_object() && obj.object()->cls->weak_proxy) {   // proxy_getattr
@@ -1258,7 +1259,7 @@ Ref getattr_impl(Obj obj, const Str* name, bool suppress) {
     Ref out;
     if (with_attribute_storage(obj, [&](auto* inst) {
             try {
-                out = suppress ? bella::optional_getattr(inst, name) : bella::getattr(inst, name);
+                out = suppress ? bella::optional_getattr(inst, name) : bella::getattr(inst, name, site);
             } catch (const bella::AttributeError&) {
                 raise_attribute_error(obj, name, missing_text(obj, name));
             } catch (const bella::TypeError& e) {

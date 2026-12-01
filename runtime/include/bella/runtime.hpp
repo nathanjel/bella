@@ -51,6 +51,7 @@ struct Handover {
     std::uint64_t mask = 0;
     Obj after[2] = {};
     const Tuple* star = nullptr;
+    bool callable = false;                       // the caller's count of the callable, handed over: a bound method's self may go on
 };
 namespace detail {
 inline const Tuple*& star_of_prelude_call() {   // the star the last binding of a prelude's function was handed (_star_tuple)
@@ -1110,6 +1111,12 @@ inline bool test(Ref& b) {                       // an If consumes its test
     return v;
 }
 Ref getattr(Obj obj, const Str* name);
+// LOAD_ATTR at a place of the program's: the lookup an instance's attribute takes is kept in the place's inline cache (refmodel
+// Site, CacheEntry; design section 3), valid while the class's version is the same; anything else as getattr (Question 82)
+Ref getattr(Obj obj, const Str* name, Site* site);
+// the inline cache of the place it is written, made at its first use and never let go of (a program's sites live as long as
+// the program; their entries hold no reference, a class version naming each)
+#define BELLA_SITE() ([]() -> ::bella::Site* { static ::bella::Site* const bella_site = new ::bella::Site; return bella_site; }())
 // A built-in type's own field (RL-507; object.hpp's state_get): what a prelude unit's `self._name` is, for the names the
 // prelude's classes declare as slots. An object whose type keeps a field under the name gives the field, with no lookup and
 // no hook of any class; any other object is asked as getattr, setattr and delattr ask it.
@@ -1168,17 +1175,22 @@ struct Handed {
     const Obj* data;
     std::size_t n;
     Handover handover;
+    Obj f;                                       // the callable, when it was handed over: it goes after the arguments
     ~Handed() {
         for (std::size_t i = n; i-- > 0;)
             if ((handover.mask >> i) & 1u) decref(data[i]);
+        if (handover.callable) decref(f);
     }
 };
-inline Ref invoke_moving(Obj f, std::initializer_list<Obj> args, std::uint64_t mask) {
-    Handed handed{args.begin(), args.size(), {mask}};
+// callable: the caller handed over its count of f too (Call.moved's -1), which a bound method nothing else holds gives up to
+// its function's frame as self (CPython's method form); any other callable goes after the arguments, as CALL drops it
+inline Ref invoke_moving(Obj f, std::initializer_list<Obj> args, std::uint64_t mask, bool callable = false) {
+    Handed handed{args.begin(), args.size(), {mask, {}, nullptr, callable}, f};
     return invoke(f, Args{args.begin(), args.size(), nullptr, 0, &handed.handover});
 }
-inline Ref invoke_kw_moving(Obj f, std::initializer_list<Obj> args, std::initializer_list<const Str*> names, std::uint64_t mask) {
-    Handed handed{args.begin(), args.size(), {mask}};
+inline Ref invoke_kw_moving(Obj f, std::initializer_list<Obj> args, std::initializer_list<const Str*> names, std::uint64_t mask,
+                            bool callable = false) {
+    Handed handed{args.begin(), args.size(), {mask, {}, nullptr, callable}, f};
     return invoke(f, Args{args.begin(), args.size() - names.size(), names.begin(), names.size(), &handed.handover});
 }
 Ref invoke_kw(Obj f, std::initializer_list<Obj> pos, std::initializer_list<const Str*> names,

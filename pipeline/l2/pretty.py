@@ -70,7 +70,8 @@ def op(o: G.Op) -> str:
             return f"for_next({atom(a)})"
         case G.Call(f, args, kw, moved):
             given = [*map(atom, args), *_kw(kw)]
-            return f"call({', '.join([atom(f), *(('move ' if i in moved else '') + g for i, g in enumerate(given))])})"
+            callee = ("move " if -1 in moved else "") + atom(f)
+            return f"call({', '.join([callee, *(('move ' if i in moved else '') + g for i, g in enumerate(given))])})"
         case G.CallEx(f, args, kwargs, moved):
             return f"call_ex({atom(f)}, {'move ' if 0 in moved else ''}{atom(args)}, {'move ' if 1 in moved else ''}{atom(kwargs)})"
         case G.Runtime(name, args, kw):

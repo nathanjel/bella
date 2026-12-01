@@ -65,72 +65,67 @@ rt::Ref module_body(rt::Module* m) {
     rt::store_name(ns, S_total, Ref::share(Obj::small(0)));
     frame.line = 18;
     t1 = rt::load_name(ns, M, S_range);
-    t2 = rt::invoke(t1.get(), {Obj::small(1), Obj::small(50)});
+    t1 = rt::invoke_moving(t1.release(), {Obj::small(1), Obj::small(50)}, 0x0, true);
+    t2 = rt::iter(t1.get());
     t1 = Ref{};
-    t3 = rt::iter(t2.get());
-    t2 = Ref{};
     bool ended1 = false;
     for (;; BELLA_LOOK()) {
         frame.line = 18;
-        t4 = rt::for_next(t3.get());
-        if (rt::is_end(t4)) {
-            t3 = Ref{};
+        t3 = rt::for_next(t2.get());
+        if (rt::is_end(t3)) {
+            t2 = Ref{};
             ended1 = true;
             break;
         } else {
-            rt::store_name(ns, S_n, std::move(t4));
+            rt::store_name(ns, S_n, std::move(t3));
             frame.line = 19;
-            t4 = rt::load_name(ns, M, S_n);
-            t5 = rt::binary(rt::BinOp::Mod, t4.get(), Obj::small(7));
-            t4 = Ref{};
-            t6 = rt::compare(rt::CmpOp::Eq, t5.get(), Obj::small(0));
-            t5 = Ref{};
-            t7 = rt::truth_ref(t6.get());
-            t6 = Ref{};
-            if (rt::test(t7)) {
-                frame.line = 20;
-                continue;
-            }
-            frame.line = 21;
-            t4 = rt::load_name(ns, M, S_n);
-            t5 = rt::compare(rt::CmpOp::Gt, t4.get(), Obj::small(40));
+            t3 = rt::load_name(ns, M, S_n);
+            t4 = rt::binary(rt::BinOp::Mod, t3.get(), Obj::small(7));
+            t3 = Ref{};
+            t5 = rt::compare(rt::CmpOp::Eq, t4.get(), Obj::small(0));
             t4 = Ref{};
             t6 = rt::truth_ref(t5.get());
             t5 = Ref{};
             if (rt::test(t6)) {
+                frame.line = 20;
+                continue;
+            }
+            frame.line = 21;
+            t3 = rt::load_name(ns, M, S_n);
+            t4 = rt::compare(rt::CmpOp::Gt, t3.get(), Obj::small(40));
+            t3 = Ref{};
+            t5 = rt::truth_ref(t4.get());
+            t4 = Ref{};
+            if (rt::test(t5)) {
                 frame.line = 22;
-                t3 = Ref{};
+                t2 = Ref{};
                 break;
             }
             frame.line = 23;
-            t4 = rt::load_name(ns, M, S_total);
-            t5 = rt::load_name(ns, M, S_n);
-            t6 = rt::inplace(rt::BinOp::Add, t4.get(), t5.get());
-            t5 = Ref{};
+            t3 = rt::load_name(ns, M, S_total);
+            t4 = rt::load_name(ns, M, S_n);
+            t5 = rt::inplace(rt::BinOp::Add, t3.get(), t4.get());
             t4 = Ref{};
-            rt::store_name(ns, S_total, std::move(t6));
+            t3 = Ref{};
+            rt::store_name(ns, S_total, std::move(t5));
         }
     }
     if (ended1) {
         frame.line = 25;
         t1 = rt::load_name(ns, M, S_print);
-        t2 = rt::invoke(t1.get(), {K_1});
+        t1 = rt::invoke_moving(t1.release(), {K_1}, 0x0, true);
         t1 = Ref{};
-        t2 = Ref{};
     }
     frame.line = 26;
     t1 = rt::load_name(ns, M, S_print);
     t2 = rt::load_name(ns, M, S_total);
     t3 = rt::load_name(ns, M, S_gcd);
-    t4 = rt::invoke(t3.get(), {Obj::small(1071), Obj::small(462)});
-    t3 = Ref{};
-    t5 = rt::load_name(ns, M, S_gcd);
-    t6 = rt::unary_neg(Obj::small(48));
-    t6 = rt::invoke_moving(t5.get(), {t6.release(), Obj::small(18)}, 0x1);
-    t5 = Ref{};
-    t2 = rt::invoke_moving(t1.get(), {K_2, t2.release(), K_3, t4.release(), t6.release()}, 0x1a);
+    t3 = rt::invoke_moving(t3.release(), {Obj::small(1071), Obj::small(462)}, 0x0, true);
+    t4 = rt::load_name(ns, M, S_gcd);
+    t5 = rt::unary_neg(Obj::small(48));
+    t4 = rt::invoke_moving(t4.release(), {t5.release(), Obj::small(18)}, 0x1, true);
+    t1 = rt::invoke_moving(t1.release(), {K_2, t2.release(), K_3, t3.release(), t4.release()}, 0x1a, true);
     t1 = Ref{};
-    t2 = Ref{};
     frame.line = 28;
     rt::store_name(ns, S_k, Ref::share(Obj::small(0)));
     frame.line = 29;
@@ -157,26 +152,21 @@ rt::Ref module_body(rt::Module* m) {
         frame.line = 32;
         t1 = rt::load_name(ns, M, S_print);
         t2 = rt::load_name(ns, M, S_k);
-        t2 = rt::invoke_moving(t1.get(), {K_4, t2.release()}, 0x2);
+        t1 = rt::invoke_moving(t1.release(), {K_4, t2.release()}, 0x2, true);
         t1 = Ref{};
-        t2 = Ref{};
     }
     frame.line = 34;
     t1 = rt::load_name(ns, M, S_print);
     t2 = rt::load_name(ns, M, S_signs);
-    t3 = rt::invoke(t2.get(), {Obj::small(7), Obj::small(2)});
-    t2 = Ref{};
+    t2 = rt::invoke_moving(t2.release(), {Obj::small(7), Obj::small(2)}, 0x0, true);
+    t3 = rt::load_name(ns, M, S_signs);
+    t4 = rt::unary_neg(Obj::small(7));
+    t3 = rt::invoke_moving(t3.release(), {t4.release(), Obj::small(2)}, 0x1, true);
     t4 = rt::load_name(ns, M, S_signs);
-    t5 = rt::unary_neg(Obj::small(7));
-    t5 = rt::invoke_moving(t4.get(), {t5.release(), Obj::small(2)}, 0x1);
-    t4 = Ref{};
-    t6 = rt::load_name(ns, M, S_signs);
-    t7 = rt::unary_neg(Obj::small(2));
-    t7 = rt::invoke_moving(t6.get(), {Obj::small(7), t7.release()}, 0x2);
-    t6 = Ref{};
-    t2 = rt::invoke_moving(t1.get(), {t3.release(), t5.release(), t7.release()}, 0x7);
+    t5 = rt::unary_neg(Obj::small(2));
+    t4 = rt::invoke_moving(t4.release(), {Obj::small(7), t5.release()}, 0x2, true);
+    t1 = rt::invoke_moving(t1.release(), {t2.release(), t3.release(), t4.release()}, 0x7, true);
     t1 = Ref{};
-    t2 = Ref{};
     frame.line = 35;
     t1 = rt::load_name(ns, M, S_print);
     t2 = rt::truth_ref(Obj::small(0));
@@ -203,9 +193,8 @@ rt::Ref module_body(rt::Module* m) {
     } else {
         t5 = Ref::share(Obj::small(0));
     }
-    t2 = rt::invoke_moving(t1.get(), {K_5, t2.release(), t3.release(), t4.release(), t5.release()}, 0x1e);
+    t1 = rt::invoke_moving(t1.release(), {K_5, t2.release(), t3.release(), t4.release(), t5.release()}, 0x1e, true);
     t1 = Ref{};
-    t2 = Ref{};
     frame.line = 36;
     t1 = rt::load_name(ns, M, S_print);
     t2 = rt::compare(rt::CmpOp::Lt, Obj::small(1), Obj::small(2));
@@ -230,9 +219,8 @@ rt::Ref module_body(rt::Module* m) {
     } else {
         t7 = Ref::share(Obj::small(6));
     }
-    t2 = rt::invoke_moving(t1.get(), {K_6, t3.release(), t6.release(), t7.release()}, 0xe);
+    t1 = rt::invoke_moving(t1.release(), {K_6, t3.release(), t6.release(), t7.release()}, 0xe, true);
     t1 = Ref{};
-    t2 = Ref{};
     frame.line = 37;
     t1 = rt::load_name(ns, M, S_print);
     t2 = rt::binary(rt::BinOp::LShift, Obj::small(1), Obj::small(40));
@@ -244,9 +232,8 @@ rt::Ref module_body(rt::Module* m) {
     t7 = rt::binary(rt::BinOp::Xor, Obj::small(6), Obj::small(3));
     t8 = rt::unary_invert(Obj::small(5));
     t9 = rt::binary(rt::BinOp::Pow, Obj::small(2), Obj::small(20));
-    t2 = rt::invoke_moving(t1.get(), {K_7, t2.release(), t4.release(), t5.release(), t6.release(), t7.release(), t8.release(), t9.release()}, 0xfe);
+    t1 = rt::invoke_moving(t1.release(), {K_7, t2.release(), t4.release(), t5.release(), t6.release(), t7.release(), t8.release(), t9.release()}, 0xfe, true);
     t1 = Ref{};
-    t2 = Ref{};
     return rt::none_ref();
 }
 
@@ -424,9 +411,8 @@ static Ref f_signs(rt::PyFunction* fn, rt::Args args) {
     t25 = rt::binary(rt::BinOp::Mod, t22.get(), t24.get());
     t24 = Ref{};
     t22 = Ref{};
-    t2 = rt::invoke_moving(t1.get(), {t2.release(), t3.release(), t6.release(), t9.release(), t13.release(), t17.release(), t21.release(), t25.release()}, 0xff);
+    t1 = rt::invoke_moving(t1.release(), {t2.release(), t3.release(), t6.release(), t9.release(), t13.release(), t17.release(), t21.release(), t25.release()}, 0xff, true);
     t1 = Ref{};
-    t2 = Ref{};
     frame.line = 14;
     t1 = rt::load_fast(a, "a");
     t2 = rt::load_fast(b, "b");

@@ -684,7 +684,7 @@ Ref mapping_items(Obj dct) {
             auto& entries = static_cast<Dict*>(dct.object())->entries;
             while (pos < entries.size() && entries[pos].key.is_unset()) ++pos;
             if (pos >= entries.size()) break;
-            Ref key = Ref::share(entries[pos].key), value = Ref::share(entries[pos].value);
+            Ref value = Ref::share(entries[pos].value), key = Ref::share(entries[pos].key);   // the key goes first (review A49)
             ++pos;
             encode_key_value(e, first, dct, key.get(), value.get(), level, separator);
         }

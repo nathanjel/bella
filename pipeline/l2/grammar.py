@@ -203,7 +203,8 @@ class Call(Op):
     """A call with its arguments spelled out: positional, then keyword (CALL, CALL_KW). `moved`: the places (in the positional
     arguments, then the keywords' values) of the temporaries the call takes over, which are not released after it: a Python
     function's frame takes them as its parameters (_PyEvalFramePushAndInit consumes its arguments), and what nothing takes
-    dies when the call returns, as the caller's would have (Question 30)."""
+    dies when the call returns, as the caller's would have (Question 30). -1 is the callable: a bound method nothing else
+    holds then gives its self to the function's frame, as CPython's method form does (review A49)."""
     func: Atom
     args: tuple[Atom, ...]
     kw: tuple[tuple[str, Atom], ...] = ()

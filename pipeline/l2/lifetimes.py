@@ -106,8 +106,12 @@ def _moved(call: G.Call | G.CallEx, dying: set[int]) -> tuple[int, ...]:
     given = [*call.args, *(v for _, v in call.kw)] if isinstance(call, G.Call) else [call.args, call.kwargs]
     numbers = [g.n if isinstance(g, G.Temp) else None for g in given]
     func = call.func.n if isinstance(call.func, G.Temp) else None
-    return tuple(i for i, n in enumerate(numbers)                    # a call's mask has 64 places (rt::Handed)
-                 if i < 64 and n is not None and n in dying and numbers.count(n) == 1 and n != func)
+    places = tuple(i for i, n in enumerate(numbers)                  # a call's mask has 64 places (rt::Handed)
+                   if i < 64 and n is not None and n in dying and numbers.count(n) == 1 and n != func)
+    # the callable too, when it dies at a call that is not starred: a bound method may give its self to the frame (-1)
+    if isinstance(call, G.Call) and func is not None and func in dying and func not in numbers:
+        places = (-1, *places)
+    return places
 
 
 def _max_temp(body: tuple[G.Stmt, ...]) -> int:
@@ -216,6 +220,8 @@ class _Pass:
                 s = replace(s, op=replace(call, moved=moved))
                 given = [*call.args, *(v for _, v in call.kw)] if isinstance(call, G.Call) else [call.args, call.kwargs]
                 dying -= {g.n for i, g in enumerate(given) if i in moved and isinstance(g, G.Temp)}
+                if -1 in moved and isinstance(call.func, G.Temp):
+                    dying.discard(call.func.n)
         if isinstance(s, G.Let) and isinstance(s.op, G.MakeFunction):
             s = replace(s, op=replace(s.op, code=lifetimes_code(s.op.code)))
         return [s, *_ordered_releases(s, dying)], frozenset(live_before)

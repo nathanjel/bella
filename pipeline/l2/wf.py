@@ -123,6 +123,12 @@ class _Checker:
         if isinstance(o, (G.Call, G.CallEx)) and o.moved:
             given = [*o.args, *(v for _, v in o.kw)] if isinstance(o, G.Call) else [o.args, o.kwargs]
             for i in o.moved:
+                if i == -1 and isinstance(o, G.Call):     # the callable, given nowhere else
+                    if not isinstance(o.func, G.Temp) or any(isinstance(g, G.Temp) and g.n == o.func.n for g in given):
+                        self.fail(code, "call: the callable is moved but is no temporary of its own")
+                    elif self.lifetimes:
+                        live.discard(o.func.n)
+                    continue
                 moved = given[i] if 0 <= i < len(given) else None
                 if not isinstance(moved, G.Temp) or [isinstance(g, G.Temp) and g.n == moved.n for g in given].count(True) != 1 \
                         or (isinstance(o.func, G.Temp) and o.func.n == moved.n):

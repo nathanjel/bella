@@ -1,0 +1,19 @@
+import sys
+
+class X:
+    def __init__(self, name):
+        self.name = name
+    def __del__(self):
+        print(self.name, type(sys.exception()).__name__)
+    def method(self, x):
+        del self, x
+        print("body")
+
+def f(a):
+    pass
+
+X("receiver").method(X("argument"))
+try:
+    f(X("bound"), extra=X("unexpected"), tail=X("tail"))
+except TypeError:
+    print("caught")

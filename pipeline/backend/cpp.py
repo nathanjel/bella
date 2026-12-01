@@ -1120,7 +1120,9 @@ class Emitter:
             case G.Compare(op, x, y):
                 return f"rt::compare(rt::CmpOp::{_COMPARE[op]}, {a(x)}, {a(y)})"
             case G.GetAttr(obj, name):
-                return f"rt::{'state_get' if name in self.state else 'getattr'}({a(obj)}, {self.name(name)})"
+                if name in self.state:
+                    return f"rt::state_get({a(obj)}, {self.name(name)})"
+                return f"rt::getattr({a(obj)}, {self.name(name)}, BELLA_SITE())"   # the place's inline cache (Question 82)
             case G.SetAttr(obj, name, value):
                 return f"rt::{'state_set' if name in self.state else 'setattr'}({a(obj)}, {self.name(name)}, {a(value)})"
             case G.DelAttr(obj, name):
@@ -1139,14 +1141,17 @@ class Emitter:
                 # a moved argument is handed over (its Ref emptied), the call taking it or letting go of it (Question 30)
                 given = [f"{self.tn(x.n)}.release()" if i in moved and isinstance(x, G.Temp) else a(x)
                          for i, x in enumerate([*args, *(v for _, v in kw)])]
-                mask = sum(1 << i for i in moved)
+                mask = sum(1 << i for i in moved if i >= 0)
+                callable_handed = -1 in moved and isinstance(f, G.Temp)   # the callable handed over too (a bound method's self)
+                callee = f"{self.tn(f.n)}.release()" if callable_handed and isinstance(f, G.Temp) else a(f)
+                tail = f", {mask:#x}, true" if callable_handed else f", {mask:#x}"
                 if not kw:
-                    if mask:
-                        return f"rt::invoke_moving({a(f)}, {{{', '.join(given)}}}, {mask:#x})"
+                    if mask or callable_handed:
+                        return f"rt::invoke_moving({callee}, {{{', '.join(given)}}}{tail})"
                     return f"rt::invoke({a(f)}, {{{', '.join(given)}}})"
                 names = ", ".join(self.name(k) for k, _ in kw)
-                if mask:                         # the positional arguments, then the keywords' values
-                    return f"rt::invoke_kw_moving({a(f)}, {{{', '.join(given)}}}, {{{names}}}, {mask:#x})"
+                if mask or callable_handed:      # the positional arguments, then the keywords' values
+                    return f"rt::invoke_kw_moving({callee}, {{{', '.join(given)}}}, {{{names}}}{tail})"
                 return f"rt::invoke_kw({a(f)}, {{{', '.join(given)}}}, {{{names}}})"
             case G.CallEx(f, args, kwargs, moved):
                 def ex(i: int, x: G.Atom | None) -> str:   # a moved tuple or dict is handed over (Question 30)

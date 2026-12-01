@@ -1,0 +1,12 @@
+import json
+class Key(str):
+    def __del__(self):
+        print("key")
+class Value:
+    def __del__(self):
+        print("value")
+def replace(obj):
+    data.clear()
+    return 1
+data = {Key("k"): Value()}
+print(json.dumps(data, default=replace))

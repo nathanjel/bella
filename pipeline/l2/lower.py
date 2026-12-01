@@ -469,7 +469,9 @@ class _Code:
             kw = tuple((k, self.expr(v)) for k, v in e.kwargs if k is not None)
             return self.let(G.Runtime(e.func.name, args, kw))
         fn = self.expr(e.func)
-        if simple:
+        # codegen_call_helper_impl: past _PY_STACK_USE_GUIDELINE (30) the call is CALL_FUNCTION_EX, its arguments built into a
+        # tuple and a dict even with no star (review A49, RL-1110)
+        if simple and len(e.args) + 2 * len(e.kwargs) <= 30:
             args = tuple(self.expr(a) for a in e.args)
             kw = tuple((k, self.expr(v)) for k, v in e.kwargs if k is not None)
             return self.let(G.Call(fn, args, kw))
