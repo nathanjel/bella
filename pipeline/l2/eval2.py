@@ -422,8 +422,13 @@ class _Translator:
                 return f"{R}.iter({a(x)})"
             case G.ForNext(it):
                 return f"{R}.next({a(it)})"
-            case G.Call(f, args, kw):
-                parts = [*map(a, args), *(f"{k}={a(v)}" for k, v in kw)]
+            case G.Call(f, args, kw, moved):
+                # a moved argument is handed over: the local is emptied as the argument is taken, so the call's stack entry is
+                # its only reference, which a Python function's frame takes (Question 30)
+                def given(i: int, x: G.Atom) -> str:
+                    return f"({a(x)}, {a(x)} := None)[0]" if i in moved else a(x)
+                parts = [given(i, x) for i, x in enumerate(args)]
+                parts += [f"{k}={given(len(args) + j, v)}" for j, (k, v) in enumerate(kw)]
                 return self.call(a(f), parts, code)
             case G.CallEx(f, args, kwargs):
                 parts = [f"*{a(args)}"] + ([] if kwargs is None else [f"**{a(kwargs)}"])

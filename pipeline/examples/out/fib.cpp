@@ -36,7 +36,7 @@ rt::Ref module_body(rt::Module* m) {
     Obj ns = Obj::of(m->locals != nullptr ? m->locals : m->dict);
     rt::FrameGuard frame(code_module, M);
     BELLA_LOOK();
-    Ref t1, t2, t3, t4, t5, t6, t7, t8, t9;
+    Ref t1, t2, t3, t4, t5, t6, t7;
     frame.line = 4;
     t1 = rt::make_function(code_fib_annotate, f_fib_annotate, M, Obj{}, Obj{}, {}, Obj{});
     t2 = rt::make_function(code_fib, f_fib, M, Obj{}, Obj{}, {}, t1.get());
@@ -61,14 +61,11 @@ rt::Ref module_body(rt::Module* m) {
             t5 = rt::load_name(ns, M, S_i);
             t6 = rt::load_name(ns, M, S_fib);
             t7 = rt::load_name(ns, M, S_i);
-            t8 = rt::invoke(t6.get(), {t7.get()});
-            t7 = Ref{};
+            t7 = rt::invoke_moving(t6.get(), {t7.release()}, 0x1);
             t6 = Ref{};
-            t9 = rt::invoke(t4.get(), {t5.get(), t8.get()});
-            t8 = Ref{};
-            t5 = Ref{};
+            t5 = rt::invoke_moving(t4.get(), {t5.release(), t7.release()}, 0x3);
             t4 = Ref{};
-            t9 = Ref{};
+            t5 = Ref{};
         }
     }
     frame.line = 12;
@@ -79,11 +76,9 @@ rt::Ref module_body(rt::Module* m) {
     t4 = rt::binary(rt::BinOp::Mul, t3.get(), Obj::small(1000));
     t3 = Ref{};
     t5 = rt::compare(rt::CmpOp::Gt, Obj::small(60), Obj::small(30));
-    t6 = rt::invoke(t1.get(), {K_1, t4.get(), t5.get()});
-    t5 = Ref{};
-    t4 = Ref{};
+    t2 = rt::invoke_moving(t1.get(), {K_1, t4.release(), t5.release()}, 0x6);
     t1 = Ref{};
-    t6 = Ref{};
+    t2 = Ref{};
     return rt::none_ref();
 }
 
@@ -130,7 +125,7 @@ static Ref f_fib(rt::PyFunction* fn, rt::Args args) {
     rt::bind(fn, args, {&n});
     rt::FrameGuard frame(code_fib, M, n);
     BELLA_LOOK();
-    Ref t1, t2, t3, t4, t5, t6, t7, t8, t9;
+    Ref t1, t2, t3, t4, t5;
     frame.line = 5;
     t1 = rt::load_fast(n, "n");
     t2 = rt::compare(rt::CmpOp::Lt, t1.get(), Obj::small(2));
@@ -147,20 +142,18 @@ static Ref f_fib(rt::PyFunction* fn, rt::Args args) {
     t2 = rt::load_fast(n, "n");
     t3 = rt::binary(rt::BinOp::Sub, t2.get(), Obj::small(1));
     t2 = Ref{};
-    t4 = rt::invoke(t1.get(), {t3.get()});
-    t3 = Ref{};
+    t2 = rt::invoke_moving(t1.get(), {t3.release()}, 0x1);
     t1 = Ref{};
-    t5 = rt::load_global(M, S_fib);
-    t6 = rt::load_fast(n, "n");
-    t7 = rt::binary(rt::BinOp::Sub, t6.get(), Obj::small(2));
-    t6 = Ref{};
-    t8 = rt::invoke(t5.get(), {t7.get()});
-    t7 = Ref{};
-    t5 = Ref{};
-    t9 = rt::binary(rt::BinOp::Add, t4.get(), t8.get());
-    t8 = Ref{};
+    t3 = rt::load_global(M, S_fib);
+    t4 = rt::load_fast(n, "n");
+    t5 = rt::binary(rt::BinOp::Sub, t4.get(), Obj::small(2));
     t4 = Ref{};
-    return std::move(t9);
+    t4 = rt::invoke_moving(t3.get(), {t5.release()}, 0x1);
+    t3 = Ref{};
+    t5 = rt::binary(rt::BinOp::Add, t2.get(), t4.get());
+    t4 = Ref{};
+    t2 = Ref{};
+    return std::move(t5);
 }
 
 }  // namespace bella::m_main

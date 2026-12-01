@@ -252,6 +252,7 @@ C-9-11_a_traceback_keeps_its_frames_locals.py
 C-9-12_a_kept_frame_keeps_its_caller.py
 C-9-13_the_steps_of_the_exit.py
 C-9-14_when_a_module_dies.py
+C-9-15_a_call_hands_its_temporaries_over.py
 X-4-01_eval_rejected.py
 X-4-02_set_lazy_imports_rejected.py
 X-4-03_second_builtin_module_rejected.py

@@ -34,7 +34,7 @@ rt::Ref module_body(rt::Module* m) {
     Obj ns = Obj::of(m->locals != nullptr ? m->locals : m->dict);
     rt::FrameGuard frame(code_module, M);
     BELLA_LOOK();
-    Ref t1, t2, t3, t4, t5, t6, t7;
+    Ref t1, t2, t3, t4, t5, t6;
     frame.line = 4;
     t1 = rt::make_function(code_factorial_annotate, f_factorial_annotate, M, Obj{}, Obj{}, {}, Obj{});
     t2 = rt::make_function(code_factorial, f_factorial, M, Obj{}, Obj{}, {}, t1.get());
@@ -45,19 +45,17 @@ rt::Ref module_body(rt::Module* m) {
     t2 = rt::load_name(ns, M, S_factorial);
     t3 = rt::invoke(t2.get(), {Obj::small(20)});
     t2 = Ref{};
-    t4 = rt::invoke(t1.get(), {t3.get()});
-    t3 = Ref{};
+    t2 = rt::invoke_moving(t1.get(), {t3.release()}, 0x1);
     t1 = Ref{};
-    t4 = Ref{};
+    t2 = Ref{};
     frame.line = 12;
     t1 = rt::load_name(ns, M, S_print);
     t2 = rt::load_name(ns, M, S_factorial);
     t3 = rt::invoke(t2.get(), {Obj::small(25)});
     t2 = Ref{};
-    t4 = rt::invoke(t1.get(), {t3.get()});
-    t3 = Ref{};
+    t2 = rt::invoke_moving(t1.get(), {t3.release()}, 0x1);
     t1 = Ref{};
-    t4 = Ref{};
+    t2 = Ref{};
     frame.line = 13;
     t1 = rt::load_name(ns, M, S_print);
     t2 = rt::load_name(ns, M, S_factorial);
@@ -69,10 +67,9 @@ rt::Ref module_body(rt::Module* m) {
     t6 = rt::binary(rt::BinOp::FloorDiv, t3.get(), t5.get());
     t5 = Ref{};
     t3 = Ref{};
-    t7 = rt::invoke(t1.get(), {t6.get()});
-    t6 = Ref{};
+    t2 = rt::invoke_moving(t1.get(), {t6.release()}, 0x1);
     t1 = Ref{};
-    t7 = Ref{};
+    t2 = Ref{};
     return rt::none_ref();
 }
 
@@ -121,7 +118,7 @@ static Ref f_factorial(rt::PyFunction* fn, rt::Args args) {
     rt::bind(fn, args, {&n});
     rt::FrameGuard frame(code_factorial, M, n, result, i);
     BELLA_LOOK();
-    Ref t1, t2, t3, t4, t5, t6, t7, t8;
+    Ref t1, t2, t3, t4, t5, t6;
     frame.line = 5;
     result = Ref::share(Obj::small(1));
     frame.line = 6;
@@ -129,26 +126,25 @@ static Ref f_factorial(rt::PyFunction* fn, rt::Args args) {
     t2 = rt::load_fast(n, "n");
     t3 = rt::binary(rt::BinOp::Add, t2.get(), Obj::small(1));
     t2 = Ref{};
-    t4 = rt::invoke(t1.get(), {Obj::small(2), t3.get()});
-    t3 = Ref{};
+    t2 = rt::invoke_moving(t1.get(), {Obj::small(2), t3.release()}, 0x2);
     t1 = Ref{};
-    t5 = rt::iter(t4.get());
-    t4 = Ref{};
+    t3 = rt::iter(t2.get());
+    t2 = Ref{};
     for (;; BELLA_LOOK()) {
         frame.line = 6;
-        t6 = rt::for_next(t5.get());
-        if (rt::is_end(t6)) {
-            t5 = Ref{};
+        t4 = rt::for_next(t3.get());
+        if (rt::is_end(t4)) {
+            t3 = Ref{};
             break;
         } else {
-            i = std::move(t6);
+            i = std::move(t4);
             frame.line = 7;
-            t6 = rt::load_fast(result, "result");
-            t7 = rt::load_fast(i, "i");
-            t8 = rt::inplace(rt::BinOp::Mul, t6.get(), t7.get());
-            t7 = Ref{};
-            t6 = Ref{};
-            result = std::move(t8);
+            t4 = rt::load_fast(result, "result");
+            t5 = rt::load_fast(i, "i");
+            t6 = rt::inplace(rt::BinOp::Mul, t4.get(), t5.get());
+            t5 = Ref{};
+            t4 = Ref{};
+            result = std::move(t6);
         }
     }
     frame.line = 8;

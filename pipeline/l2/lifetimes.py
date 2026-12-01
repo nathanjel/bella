@@ -99,6 +99,17 @@ def _ordered_releases(s: G.Stmt, dying: set[int]) -> list[G.Stmt]:
     return [G.Release(G.Temp(n)) for n in order]
 
 
+def _moved(call: G.Call, dying: set[int]) -> tuple[int, ...]:
+    """The places of the arguments a call takes over: a temporary that dies at the call and is given once (CPython's CALL
+    moves each stack entry into the callee's frame; a temporary given twice is two references there, and stays the
+    caller's). The callable is not among them."""
+    given = [*call.args, *(v for _, v in call.kw)]
+    numbers = [g.n if isinstance(g, G.Temp) else None for g in given]
+    func = call.func.n if isinstance(call.func, G.Temp) else None
+    return tuple(i for i, n in enumerate(numbers)                    # a call's mask has 64 places (rt::Handed)
+                 if i < 64 and n is not None and n in dying and numbers.count(n) == 1 and n != func)
+
+
 def _max_temp(body: tuple[G.Stmt, ...]) -> int:
     top = 0
     for st in body:
@@ -198,6 +209,13 @@ class _Pass:
         used, consumed, defined = _uses(s)
         live_before = (live_after - defined) | used
         dying = (used | defined) - live_after - consumed - self.holds_all
+        if isinstance(s, G.Let) and isinstance(s.op, G.Call):
+            call: G.Call = s.op
+            moved = _moved(call, dying)
+            if moved:                              # the call takes them over: no release after it
+                s = replace(s, op=replace(call, moved=moved))
+                given = [*call.args, *(v for _, v in call.kw)]
+                dying -= {g.n for i, g in enumerate(given) if i in moved and isinstance(g, G.Temp)}
         if isinstance(s, G.Let) and isinstance(s.op, G.MakeFunction):
             s = replace(s, op=replace(s.op, code=lifetimes_code(s.op.code)))
         return [s, *_ordered_releases(s, dying)], frozenset(live_before)

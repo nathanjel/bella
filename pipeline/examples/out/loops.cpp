@@ -50,7 +50,7 @@ rt::Ref module_body(rt::Module* m) {
     Obj ns = Obj::of(m->locals != nullptr ? m->locals : m->dict);
     rt::FrameGuard frame(code_module, M);
     BELLA_LOOK();
-    Ref t1, t2, t3, t4, t5, t6, t7, t8, t9, t10;
+    Ref t1, t2, t3, t4, t5, t6, t7, t8, t9;
     frame.line = 4;
     t1 = rt::make_function(code_gcd_annotate, f_gcd_annotate, M, Obj{}, Obj{}, {}, Obj{});
     t2 = rt::make_function(code_gcd, f_gcd, M, Obj{}, Obj{}, {}, t1.get());
@@ -126,15 +126,11 @@ rt::Ref module_body(rt::Module* m) {
     t3 = Ref{};
     t5 = rt::load_name(ns, M, S_gcd);
     t6 = rt::unary_neg(Obj::small(48));
-    t7 = rt::invoke(t5.get(), {t6.get(), Obj::small(18)});
-    t6 = Ref{};
+    t6 = rt::invoke_moving(t5.get(), {t6.release(), Obj::small(18)}, 0x1);
     t5 = Ref{};
-    t8 = rt::invoke(t1.get(), {K_2, t2.get(), K_3, t4.get(), t7.get()});
-    t7 = Ref{};
-    t4 = Ref{};
-    t2 = Ref{};
+    t2 = rt::invoke_moving(t1.get(), {K_2, t2.release(), K_3, t4.release(), t6.release()}, 0x1a);
     t1 = Ref{};
-    t8 = Ref{};
+    t2 = Ref{};
     frame.line = 28;
     rt::store_name(ns, S_k, Ref::share(Obj::small(0)));
     frame.line = 29;
@@ -161,10 +157,9 @@ rt::Ref module_body(rt::Module* m) {
         frame.line = 32;
         t1 = rt::load_name(ns, M, S_print);
         t2 = rt::load_name(ns, M, S_k);
-        t3 = rt::invoke(t1.get(), {K_4, t2.get()});
-        t2 = Ref{};
+        t2 = rt::invoke_moving(t1.get(), {K_4, t2.release()}, 0x2);
         t1 = Ref{};
-        t3 = Ref{};
+        t2 = Ref{};
     }
     frame.line = 34;
     t1 = rt::load_name(ns, M, S_print);
@@ -173,20 +168,15 @@ rt::Ref module_body(rt::Module* m) {
     t2 = Ref{};
     t4 = rt::load_name(ns, M, S_signs);
     t5 = rt::unary_neg(Obj::small(7));
-    t6 = rt::invoke(t4.get(), {t5.get(), Obj::small(2)});
-    t5 = Ref{};
+    t5 = rt::invoke_moving(t4.get(), {t5.release(), Obj::small(2)}, 0x1);
     t4 = Ref{};
-    t7 = rt::load_name(ns, M, S_signs);
-    t8 = rt::unary_neg(Obj::small(2));
-    t9 = rt::invoke(t7.get(), {Obj::small(7), t8.get()});
-    t8 = Ref{};
-    t7 = Ref{};
-    t10 = rt::invoke(t1.get(), {t3.get(), t6.get(), t9.get()});
-    t9 = Ref{};
+    t6 = rt::load_name(ns, M, S_signs);
+    t7 = rt::unary_neg(Obj::small(2));
+    t7 = rt::invoke_moving(t6.get(), {Obj::small(7), t7.release()}, 0x2);
     t6 = Ref{};
-    t3 = Ref{};
+    t2 = rt::invoke_moving(t1.get(), {t3.release(), t5.release(), t7.release()}, 0x7);
     t1 = Ref{};
-    t10 = Ref{};
+    t2 = Ref{};
     frame.line = 35;
     t1 = rt::load_name(ns, M, S_print);
     t2 = rt::truth_ref(Obj::small(0));
@@ -213,13 +203,9 @@ rt::Ref module_body(rt::Module* m) {
     } else {
         t5 = Ref::share(Obj::small(0));
     }
-    t6 = rt::invoke(t1.get(), {K_5, t2.get(), t3.get(), t4.get(), t5.get()});
-    t5 = Ref{};
-    t4 = Ref{};
-    t3 = Ref{};
-    t2 = Ref{};
+    t2 = rt::invoke_moving(t1.get(), {K_5, t2.release(), t3.release(), t4.release(), t5.release()}, 0x1e);
     t1 = Ref{};
-    t6 = Ref{};
+    t2 = Ref{};
     frame.line = 36;
     t1 = rt::load_name(ns, M, S_print);
     t2 = rt::compare(rt::CmpOp::Lt, Obj::small(1), Obj::small(2));
@@ -244,12 +230,9 @@ rt::Ref module_body(rt::Module* m) {
     } else {
         t7 = Ref::share(Obj::small(6));
     }
-    t8 = rt::invoke(t1.get(), {K_6, t3.get(), t6.get(), t7.get()});
-    t7 = Ref{};
-    t6 = Ref{};
-    t3 = Ref{};
+    t2 = rt::invoke_moving(t1.get(), {K_6, t3.release(), t6.release(), t7.release()}, 0xe);
     t1 = Ref{};
-    t8 = Ref{};
+    t2 = Ref{};
     frame.line = 37;
     t1 = rt::load_name(ns, M, S_print);
     t2 = rt::binary(rt::BinOp::LShift, Obj::small(1), Obj::small(40));
@@ -261,16 +244,9 @@ rt::Ref module_body(rt::Module* m) {
     t7 = rt::binary(rt::BinOp::Xor, Obj::small(6), Obj::small(3));
     t8 = rt::unary_invert(Obj::small(5));
     t9 = rt::binary(rt::BinOp::Pow, Obj::small(2), Obj::small(20));
-    t10 = rt::invoke(t1.get(), {K_7, t2.get(), t4.get(), t5.get(), t6.get(), t7.get(), t8.get(), t9.get()});
-    t9 = Ref{};
-    t8 = Ref{};
-    t7 = Ref{};
-    t6 = Ref{};
-    t5 = Ref{};
-    t4 = Ref{};
-    t2 = Ref{};
+    t2 = rt::invoke_moving(t1.get(), {K_7, t2.release(), t4.release(), t5.release(), t6.release(), t7.release(), t8.release(), t9.release()}, 0xfe);
     t1 = Ref{};
-    t10 = Ref{};
+    t2 = Ref{};
     return rt::none_ref();
 }
 
@@ -405,7 +381,7 @@ static Ref f_signs(rt::PyFunction* fn, rt::Args args) {
     rt::bind(fn, args, {&a, &b});
     rt::FrameGuard frame(code_signs, M, a, b);
     BELLA_LOOK();
-    Ref t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12, t13, t14, t15, t16, t17, t18, t19, t20, t21, t22, t23, t24, t25, t26;
+    Ref t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12, t13, t14, t15, t16, t17, t18, t19, t20, t21, t22, t23, t24, t25;
     frame.line = 13;
     t1 = rt::load_global(M, S_print);
     t2 = rt::load_fast(a, "a");
@@ -448,17 +424,9 @@ static Ref f_signs(rt::PyFunction* fn, rt::Args args) {
     t25 = rt::binary(rt::BinOp::Mod, t22.get(), t24.get());
     t24 = Ref{};
     t22 = Ref{};
-    t26 = rt::invoke(t1.get(), {t2.get(), t3.get(), t6.get(), t9.get(), t13.get(), t17.get(), t21.get(), t25.get()});
-    t25 = Ref{};
-    t21 = Ref{};
-    t17 = Ref{};
-    t13 = Ref{};
-    t9 = Ref{};
-    t6 = Ref{};
-    t3 = Ref{};
-    t2 = Ref{};
+    t2 = rt::invoke_moving(t1.get(), {t2.release(), t3.release(), t6.release(), t9.release(), t13.release(), t17.release(), t21.release(), t25.release()}, 0xff);
     t1 = Ref{};
-    t26 = Ref{};
+    t2 = Ref{};
     frame.line = 14;
     t1 = rt::load_fast(a, "a");
     t2 = rt::load_fast(b, "b");

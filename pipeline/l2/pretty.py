@@ -68,8 +68,9 @@ def op(o: G.Op) -> str:
             return f"iter({atom(a)})"
         case G.ForNext(a):
             return f"for_next({atom(a)})"
-        case G.Call(f, args, kw):
-            return f"call({', '.join([atom(f), *map(atom, args), *_kw(kw)])})"
+        case G.Call(f, args, kw, moved):
+            given = [*map(atom, args), *_kw(kw)]
+            return f"call({', '.join([atom(f), *(('move ' if i in moved else '') + g for i, g in enumerate(given))])})"
         case G.CallEx(f, args, kwargs):
             return f"call_ex({atom(f)}, {atom(args)}, {atom(kwargs)})"
         case G.Runtime(name, args, kw):

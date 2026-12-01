@@ -1080,7 +1080,9 @@ The review log has each with its reproduction (`docs/reviews/review-log.md`, RL-
   its own, with the recursion limit's count of those frames (RL-639): the bootstrap's functions as shown frames, and the
   removal for the import statement the runtime's to do. And the class RL-698 beyond the reviewer's sweep: each prelude
   function that takes a str, bytes, int, tuple, list or dict, gone through against its C for a read of the object by a method.
-* **A call hands its temporaries over (the author, Question 30, 2026-11-24: A; RL-695; DECISIONS).** Case first,
+* ~~**A call hands its temporaries over**~~ (the author, Question 30, 2026-11-24: A; RL-695; DECISIONS): done 2026-12-01 for
+  calls without a star (C-9-15; design.md "A call hands its temporaries over"); the starred forms with Question 29, next.
+  The codex review of every call after Question 29's step, for both. Was: Case first,
   CPython passing, from the 13 shapes measured (`del` and rebinding of a parameter given a temporary, two such in turn,
   `*args` deleted, `**kwds` cleared, a method's argument, `f(g(X()))`, a weak reference in the callee; the controls that
   agree: a caller's variable, an instance's `__call__` (CPython keeps a tuple), a lambda passing it on, `X().n`,

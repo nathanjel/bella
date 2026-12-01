@@ -129,11 +129,23 @@ Ref invoke_method(Method* m, Args a) {
     data[0] = m->self;
     for (std::size_t i = 0; i + 1 < n; ++i) data[i + 1] = a.data[i];
     Ref hold = Ref::share(m->func);              // the method may die while its function runs
-    return invoke(hold.get(), Args{data, a.npos + 1, a.kwnames, a.nkw});
+    if (a.owned == nullptr) return invoke(hold.get(), Args{data, a.npos + 1, a.kwnames, a.nkw});
+    // what the caller handed over is the function's to take, self (the method's) not among it; what it took is no longer
+    // the caller's, whether the call returns or raises
+    struct Back {
+        std::uint64_t inner;
+        std::uint64_t* outer;
+        ~Back() { *outer = inner >> 1; }
+    } back{*a.owned << 1, a.owned};
+    return invoke(hold.get(), Args{data, a.npos + 1, a.kwnames, a.nkw, &back.inner});
 }
 
 Ref invoke_other(Obj f, Args a) {
     if (!f.is_object()) raise_new("TypeError", "'int' object is not callable");
+    if (f.object()->kind == Kind::Method) return invoke_method(static_cast<Method*>(f.object()), a);
+    // what a callable written in C is given stays the caller's (a class, a built-in, an instance's __call__, which CPython
+    // calls with a tuple of the arguments): nothing is taken past here
+    a.owned = nullptr;
     Object* o = f.object();
     switch (o->kind) {
         case Kind::PyFunction: {                 // invoke's own case, for a caller that came here
@@ -257,109 +269,153 @@ Ref make_function(const Code& code, Ref (*entry)(PyFunction*, Args), Module* m, 
     return r;
 }
 
+// initialize_locals (Python/ceval.c), the binding of a Python function's parameters, in its order. What the caller handed over
+// (Args::owned; Question 30) is taken, by code that is Python in CPython too (a frame of its own, shown, or a comprehension
+// CPython inlines): the parameter holds the caller's count, so the argument dies when the function lets go of it. A prelude's
+// function is C in CPython, which takes nothing: what it is given stays the caller's. Where the C drops an argument it does
+// not keep (a surplus positional, a keyword's value put in **kwds, the keywords left when one fails), this does there; and
+// when the binding fails, the parameters already bound go first to last, as the frame that was being made is cleared.
 void bind(PyFunction* fn, Args args, std::initializer_list<Ref*> params) {
     const Code& c = *fn->code;
     Ref* const* slot = params.begin();            // the generated call's own array: no copy (RL-1086)
     auto n = static_cast<std::size_t>(c.argcount);
     auto nkwonly = static_cast<std::size_t>(c.kwonlyargcount);
+    std::size_t total = n + nkwonly;
     // the function's own __qualname__ (func_qualname), which functools.wraps, _wrap and an assignment change (RL-1060)
     const Str* own = fn->qualname.get().is_unset() ? nullptr : as_str(fn->qualname.get());
     // the name an argument error gives, built only by an error (RL-1086: built at every call, it was 42% of one)
     auto who = [&] { return (own != nullptr ? own->text : std::string(c.qualname)) + "()"; };
-    std::size_t varargs_slot = n + nkwonly;
+    std::uint64_t mine = 0;                      // what this binding was handed and has not yet placed or let go of
+    if (args.owned != nullptr && (c.shown || c.inlined)) {
+        mine = *args.owned;
+        *args.owned = 0;
+    }
+    auto take = [&](std::size_t i) -> Ref {       // argument i: the caller's count when it was handed over, else a new one
+        if (i < 64 && ((mine >> i) & 1u)) {
+            mine &= ~(std::uint64_t{1} << i);
+            return Ref::steal(args.data[i]);
+        }
+        return Ref::share(args.data[i]);
+    };
+    auto drop_from = [&](std::size_t i) {         // kw_fail: the keywords' values from i on, first to last
+        for (; i < args.npos + args.nkw; ++i)
+            if (i < 64 && ((mine >> i) & 1u)) Ref dropped = take(i);
+    };
+    std::size_t varargs_slot = total;
     std::size_t varkw_slot = varargs_slot + (c.varargs ? 1 : 0);
-    Dict* kwdict = nullptr;
-    if (c.varkw) {
-        *slot[varkw_slot] = dict_new();
-        kwdict = static_cast<Dict*>(slot[varkw_slot]->get().object());
-    }
-    std::size_t take = std::min(args.npos, n);
-    for (std::size_t i = 0; i < take; ++i) *slot[i] = Ref::share(args.pos(i));
-    if (c.varargs) {
-        std::vector<Obj> extra;
-        for (std::size_t i = take; i < args.npos; ++i) {
-            incref(args.pos(i));
-            extra.push_back(args.pos(i));
+    try {
+        Dict* kwdict = nullptr;
+        if (c.varkw) {
+            *slot[varkw_slot] = dict_new();
+            kwdict = static_cast<Dict*>(slot[varkw_slot]->get().object());
         }
-        *slot[varargs_slot] = tuple_steal(std::move(extra));
-    }
-    std::vector<std::string> posonly_as_kw;
-    for (std::size_t k = 0; k < args.nkw; ++k) {
-        const Str* name = args.kwnames[k];
-        Obj value = args.kw(k);
-        std::size_t found = SIZE_MAX;
-        for (std::size_t j = 0; j < n + nkwonly; ++j)
-            if (name->text == c.varnames[j]) { found = j; break; }
-        if (found != SIZE_MAX && found < static_cast<std::size_t>(c.posonlyargcount)) {
-            if (kwdict == nullptr) { posonly_as_kw.push_back(name->text); continue; }
-            found = SIZE_MAX;
+        std::size_t placed = std::min(args.npos, n);
+        for (std::size_t i = 0; i < placed; ++i) *slot[i] = take(i);
+        if (c.varargs) {                          // the other positional arguments, into *args
+            std::vector<Obj> extra;
+            for (std::size_t i = placed; i < args.npos; ++i) extra.push_back(take(i).release());
+            *slot[varargs_slot] = tuple_steal(std::move(extra));
+        } else {
+            for (std::size_t i = placed; i < args.npos; ++i) Ref dropped = take(i);   // too many: dropped now, reported later
         }
-        if (found == SIZE_MAX) {
-            if (kwdict == nullptr) {             // ceval's kw_fail: _Py_CalculateSuggestions over the keyword-capable parameters
-                std::vector<std::string> possible(c.varnames.begin() + c.posonlyargcount, c.varnames.begin() + static_cast<std::ptrdiff_t>(n + nkwonly));
-                std::string suggestion = keyword_suggestion(name->text, possible);
-                raise_new("TypeError", who() + " got an unexpected keyword argument '" + name->text + "'" +
-                                           (suggestion.empty() ? "" : ". Did you mean '" + suggestion + "'?"));
+        for (std::size_t k = 0; k < args.nkw; ++k) {
+            const Str* name = args.kwnames[k];
+            std::size_t at = args.npos + k;
+            std::size_t found = SIZE_MAX;
+            if (c.interned_params.size() != total) {
+                c.interned_params.clear();
+                for (std::size_t j = 0; j < total; ++j) c.interned_params.push_back(intern(c.varnames[j]));
             }
-            dict_set(kwdict, Obj::of(name), value);
-            continue;
+            for (std::size_t j = static_cast<std::size_t>(c.posonlyargcount); j < total; ++j)   // the pointers first
+                if (name == c.interned_params[j]) { found = j; break; }
+            if (found == SIZE_MAX)                // then the text (PyObject_RichCompareBool)
+                for (std::size_t j = static_cast<std::size_t>(c.posonlyargcount); j < total; ++j)
+                    if (name->text == c.varnames[j]) { found = j; break; }
+            if (found == SIZE_MAX) {
+                if (kwdict == nullptr) {
+                    // positional_only_passed_as_keyword: every keyword that names a positional-only parameter, in the
+                    // parameters' order, one quoted list; else kw_fail's unexpected keyword, with _Py_CalculateSuggestions
+                    std::string conflicts;
+                    for (int p = 0; p < c.posonlyargcount; ++p)
+                        for (std::size_t k2 = 0; k2 < args.nkw; ++k2)
+                            if (args.kwnames[k2]->text == c.varnames[static_cast<std::size_t>(p)])
+                                conflicts += (conflicts.empty() ? "" : ", ") + args.kwnames[k2]->text;
+                    std::string message;
+                    if (!conflicts.empty()) {
+                        message = who() + " got some positional-only arguments passed as keyword arguments: '" + conflicts + "'";
+                    } else {
+                        std::vector<std::string> possible(c.varnames.begin() + c.posonlyargcount, c.varnames.begin() + static_cast<std::ptrdiff_t>(total));
+                        std::string suggestion = keyword_suggestion(name->text, possible);
+                        message = who() + " got an unexpected keyword argument '" + name->text + "'" +
+                                  (suggestion.empty() ? "" : ". Did you mean '" + suggestion + "'?");
+                    }
+                    drop_from(at);
+                    raise_new("TypeError", message);
+                }
+                Ref value = take(at);             // into **kwds, the handed count dropped after (PyDict_SetItem, then the close)
+                dict_set(kwdict, Obj::of(name), value.get());
+                continue;
+            }
+            if (!slot[found]->get().is_unset()) {
+                std::string message = who() + " got multiple values for argument '" + name->text + "'";
+                drop_from(at);
+                raise_new("TypeError", message);
+            }
+            *slot[found] = take(at);
         }
-        if (!slot[found]->get().is_unset())
-            raise_new("TypeError", who() + " got multiple values for argument '" + name->text + "'");
-        *slot[found] = Ref::share(value);
+        // the number of positional arguments, after the keywords (RL-303)
+        if (!c.varargs && args.npos > n) {
+            std::size_t ndefaults = fn->defaults.get().is_unset() ? 0 : static_cast<Tuple*>(fn->defaults.get().object())->items.size();
+            std::size_t given_kwonly = 0;
+            for (std::size_t k = 0; k < args.nkw; ++k)
+                for (std::size_t j = n; j < total; ++j)
+                    if (args.kwnames[k]->text == c.varnames[j]) ++given_kwonly;
+            // too_many_positional's atleast: co_argcount - defcount, which is negative when __defaults__ was given more than there are parameters
+            std::string takes = ndefaults ? "from " + std::to_string(static_cast<std::int64_t>(n) - static_cast<std::int64_t>(ndefaults)) + " to " + std::to_string(n) : std::to_string(n);
+            std::string plural = (ndefaults == 0 && n == 1) ? "" : "s";
+            std::string kwpart = given_kwonly ? " positional argument" + std::string(args.npos == 1 ? "" : "s") + " (and " +
+                                                    std::to_string(given_kwonly) + " keyword-only argument" +
+                                                    (given_kwonly == 1 ? "" : "s") + ")"
+                                              : "";
+            // too_many_positional: the keyword-only clause, then was or were (A10-13)
+            raise_new("TypeError", who() + " takes " + takes + " positional argument" + plural + " but " +
+                                       std::to_string(args.npos) + kwpart + (args.npos == 1 && !given_kwonly ? " was" : " were") +
+                                       " given");
+        }
+        // defaults for the positional parameters not given
+        std::size_t ndefaults = 0;
+        std::vector<Obj>* defaults = nullptr;
+        if (!fn->defaults.get().is_unset()) {
+            defaults = &static_cast<Tuple*>(fn->defaults.get().object())->items;
+            ndefaults = defaults->size();
+        }
+        std::vector<std::string> missing;
+        // initialize_locals' m = co_argcount - defcount, signed: defaults line up with the last parameters, and those past the first are never reached
+        const std::int64_t first_default = static_cast<std::int64_t>(n) - static_cast<std::int64_t>(ndefaults);
+        for (std::size_t i = args.npos; i < n; ++i) {
+            if (!slot[i]->get().is_unset()) continue;
+            if (static_cast<std::int64_t>(i) >= first_default) *slot[i] = Ref::share((*defaults)[static_cast<std::size_t>(static_cast<std::int64_t>(i) - first_default)]);
+            else missing.push_back(c.varnames[i]);
+        }
+        if (!missing.empty())
+            raise_new("TypeError", who() + " missing " + std::to_string(missing.size()) + " required positional argument" +
+                                       (missing.size() == 1 ? "" : "s") + ": " + quoted_list(missing));
+        for (std::size_t j = n; j < total; ++j) {
+            if (!slot[j]->get().is_unset()) continue;
+            Obj d = fn->kwdefaults.get().is_unset() ? Obj{} : dict_get(static_cast<Dict*>(fn->kwdefaults.get().object()),
+                                                                       Obj::of(intern(c.varnames[j])));
+            if (!d.is_unset()) *slot[j] = Ref::share(d);
+            else missing.push_back(c.varnames[j]);
+        }
+        if (!missing.empty())
+            raise_new("TypeError", who() + " missing " + std::to_string(missing.size()) + " required keyword-only argument" +
+                                       (missing.size() == 1 ? "" : "s") + ": " + quoted_list(missing));
+    } catch (const PyError& e) {
+        // the frame that was being made is cleared (clear_thread_frame): its variables first to last, *args and **kwds after
+        // the parameters, as they are in the frame
+        for (Ref* s : params) *s = Ref{};
+        rethrow(e);
     }
-    if (!posonly_as_kw.empty()) {
-        std::string list;
-        for (std::size_t i = 0; i < posonly_as_kw.size(); ++i) list += (i ? ", '" : "'") + posonly_as_kw[i] + "'";
-        raise_new("TypeError", who() + " got some positional-only arguments passed as keyword arguments: " + list);
-    }
-    // initialize_locals: the keywords' errors come before too many positional arguments (RL-303)
-    if (!c.varargs && args.npos > n) {
-        std::size_t ndefaults = fn->defaults.get().is_unset() ? 0 : static_cast<Tuple*>(fn->defaults.get().object())->items.size();
-        std::size_t given_kwonly = 0;
-        for (std::size_t k = 0; k < args.nkw; ++k)
-            for (std::size_t j = n; j < n + nkwonly; ++j)
-                if (args.kwnames[k]->text == c.varnames[j]) ++given_kwonly;
-        // too_many_positional's atleast: co_argcount - defcount, which is negative when __defaults__ was given more than there are parameters
-        std::string takes = ndefaults ? "from " + std::to_string(static_cast<std::int64_t>(n) - static_cast<std::int64_t>(ndefaults)) + " to " + std::to_string(n) : std::to_string(n);
-        std::string plural = (ndefaults == 0 && n == 1) ? "" : "s";
-        std::string kwpart = given_kwonly ? " positional argument" + std::string(args.npos == 1 ? "" : "s") + " (and " +
-                                                std::to_string(given_kwonly) + " keyword-only argument" +
-                                                (given_kwonly == 1 ? "" : "s") + ")"
-                                          : "";
-        // too_many_positional: the keyword-only clause, then was or were (A10-13)
-        raise_new("TypeError", who() + " takes " + takes + " positional argument" + plural + " but " +
-                                   std::to_string(args.npos) + kwpart + (args.npos == 1 && !given_kwonly ? " was" : " were") +
-                                   " given");
-    }
-    // defaults for the positional parameters not given
-    std::size_t ndefaults = 0;
-    std::vector<Obj>* defaults = nullptr;
-    if (!fn->defaults.get().is_unset()) {
-        defaults = &static_cast<Tuple*>(fn->defaults.get().object())->items;
-        ndefaults = defaults->size();
-    }
-    std::vector<std::string> missing;
-    // initialize_locals' m = co_argcount - defcount, signed: defaults line up with the last parameters, and those past the first are never reached
-    const std::int64_t first_default = static_cast<std::int64_t>(n) - static_cast<std::int64_t>(ndefaults);
-    for (std::size_t i = args.npos; i < n; ++i) {
-        if (!slot[i]->get().is_unset()) continue;
-        if (static_cast<std::int64_t>(i) >= first_default) *slot[i] = Ref::share((*defaults)[static_cast<std::size_t>(static_cast<std::int64_t>(i) - first_default)]);
-        else missing.push_back(c.varnames[i]);
-    }
-    if (!missing.empty())
-        raise_new("TypeError", who() + " missing " + std::to_string(missing.size()) + " required positional argument" +
-                                   (missing.size() == 1 ? "" : "s") + ": " + quoted_list(missing));
-    for (std::size_t j = n; j < n + nkwonly; ++j) {
-        if (!slot[j]->get().is_unset()) continue;
-        Obj d = fn->kwdefaults.get().is_unset() ? Obj{} : dict_get(static_cast<Dict*>(fn->kwdefaults.get().object()),
-                                                                   Obj::of(intern(c.varnames[j])));
-        if (!d.is_unset()) *slot[j] = Ref::share(d);
-        else missing.push_back(c.varnames[j]);
-    }
-    if (!missing.empty())
-        raise_new("TypeError", who() + " missing " + std::to_string(missing.size()) + " required keyword-only argument" +
-                                   (missing.size() == 1 ? "" : "s") + ": " + quoted_list(missing));
 }
 
 // ---- names ----

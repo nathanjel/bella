@@ -1135,13 +1135,19 @@ class Emitter:
                 return f"rt::iter({a(x)})"
             case G.ForNext(it):
                 return f"rt::for_next({a(it)})"
-            case G.Call(f, args, kw):
-                pos = ", ".join(map(a, args))
+            case G.Call(f, args, kw, moved):
+                # a moved argument is handed over (its Ref emptied), the call taking it or letting go of it (Question 30)
+                given = [f"{self.tn(x.n)}.release()" if i in moved and isinstance(x, G.Temp) else a(x)
+                         for i, x in enumerate([*args, *(v for _, v in kw)])]
+                mask = sum(1 << i for i in moved)
                 if not kw:
-                    return f"rt::invoke({a(f)}, {{{pos}}})"
+                    if mask:
+                        return f"rt::invoke_moving({a(f)}, {{{', '.join(given)}}}, {mask:#x})"
+                    return f"rt::invoke({a(f)}, {{{', '.join(given)}}})"
                 names = ", ".join(self.name(k) for k, _ in kw)
-                every = ", ".join([*map(a, args), *(a(v) for _, v in kw)])   # the positional arguments, then the keywords' values
-                return f"rt::invoke_kw({a(f)}, {{{every}}}, {{{names}}})"
+                if mask:                         # the positional arguments, then the keywords' values
+                    return f"rt::invoke_kw_moving({a(f)}, {{{', '.join(given)}}}, {{{names}}}, {mask:#x})"
+                return f"rt::invoke_kw({a(f)}, {{{', '.join(given)}}}, {{{names}}})"
             case G.CallEx(f, args, kwargs):
                 return f"rt::call_ex({a(f)}, {a(args)}, {a(kwargs)})"
             case G.Runtime(name, args, kw):

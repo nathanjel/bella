@@ -120,6 +120,15 @@ class _Checker:
             self.use(code, live, a)
         if isinstance(o, G.Yield) and self.lifetimes and isinstance(o.value, G.Temp):
             live.discard(o.value.n)        # YIELD_VALUE hands the value to the caller at the suspension
+        if isinstance(o, G.Call) and o.moved:
+            given = [*o.args, *(v for _, v in o.kw)]
+            for i in o.moved:
+                moved = given[i] if 0 <= i < len(given) else None
+                if not isinstance(moved, G.Temp) or [isinstance(g, G.Temp) and g.n == moved.n for g in given].count(True) != 1 \
+                        or (isinstance(o.func, G.Temp) and o.func.n == moved.n):
+                    self.fail(code, f"call: place {i} is moved but is no temporary given once")
+                elif self.lifetimes:
+                    live.discard(moved.n)  # the call takes it over
         if isinstance(o, G.MakeFunction):
             if len(o.closure) != len(o.code.freevars):
                 self.fail(code, f"make_function {o.code.qualname}: {len(o.closure)} cells for freevars {list(o.code.freevars)}")

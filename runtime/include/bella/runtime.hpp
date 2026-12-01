@@ -41,6 +41,11 @@ struct Args {
     std::size_t npos = 0;
     const Str* const* kwnames = nullptr;
     std::size_t nkw = 0;
+    // The arguments the caller handed over (Question 30): bit i for data[i], positional then keywords, the count the caller
+    // held for it. A Python function's binding takes them as its parameters and clears their bits; what is still marked when
+    // the call ends the caller lets go of (rt::Handed). Null for a call that hands nothing over, and never passed on to
+    // anything but a Python function's binding: what a callable written in C is given stays the caller's, as in CPython
+    std::uint64_t* owned = nullptr;
     Obj pos(std::size_t i) const { return data[i]; }
     Obj kw(std::size_t i) const { return data[npos + i]; }
 };
@@ -187,6 +192,9 @@ struct Code {
     bool quiet = false;
     mutable bool module_rebound = false;         // a function of this code had its __module__ rebound: a frame's name is no longer its globals'
     mutable Ref object;                          // its code object, made at the first f.__code__ (one per record: equality is identity)
+    // the parameters' names interned, made at the first binding with keywords: a keyword is found by its pointer first, as
+    // initialize_locals' "speed hack" does, and by its text after (a name a mapping gave need not be interned)
+    mutable std::vector<const Str*> interned_params;
 };
 
 struct StagedCompile;
@@ -1134,6 +1142,26 @@ inline Ref invoke(Obj f, std::initializer_list<Obj> pos) { return invoke(f, Args
 // a call with keywords as the compiled program makes it: the positional arguments, then the keywords' values, in one list
 inline Ref invoke_kw(Obj f, std::initializer_list<Obj> args, std::initializer_list<const Str*> names) {
     return invoke(f, Args{args.begin(), args.size() - names.size(), names.begin(), names.size()});
+}
+// A call that hands temporaries over (Question 30): the arguments marked in `mask` carry the count the caller held, which a
+// Python function's binding takes; what is still marked when the call returns or raises is let go of here, the last first,
+// as CPython's CALL drops what the callee did not take
+struct Handed {
+    const Obj* data;
+    std::size_t n;
+    std::uint64_t mask;
+    ~Handed() {
+        for (std::size_t i = n; i-- > 0;)
+            if ((mask >> i) & 1u) decref(data[i]);
+    }
+};
+inline Ref invoke_moving(Obj f, std::initializer_list<Obj> args, std::uint64_t mask) {
+    Handed handed{args.begin(), args.size(), mask};
+    return invoke(f, Args{args.begin(), args.size(), nullptr, 0, &handed.mask});
+}
+inline Ref invoke_kw_moving(Obj f, std::initializer_list<Obj> args, std::initializer_list<const Str*> names, std::uint64_t mask) {
+    Handed handed{args.begin(), args.size(), mask};
+    return invoke(f, Args{args.begin(), args.size() - names.size(), names.begin(), names.size(), &handed.mask});
 }
 Ref invoke_kw(Obj f, std::initializer_list<Obj> pos, std::initializer_list<const Str*> names,
             std::initializer_list<Obj> values);

@@ -40,7 +40,7 @@ rt::Ref module_body(rt::Module* m) {
     Obj ns = Obj::of(m->locals != nullptr ? m->locals : m->dict);
     rt::FrameGuard frame(code_module, M);
     BELLA_LOOK();
-    Ref t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12;
+    Ref t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11;
     frame.line = 4;
     t1 = rt::make_function(code_steps_annotate, f_steps_annotate, M, Obj{}, Obj{}, {}, Obj{});
     t2 = rt::make_function(code_steps, f_steps, M, Obj{}, Obj{}, {}, t1.get());
@@ -67,10 +67,9 @@ rt::Ref module_body(rt::Module* m) {
             frame.line = 18;
             t4 = rt::load_name(ns, M, S_steps);
             t5 = rt::load_name(ns, M, S_start);
-            t6 = rt::invoke(t4.get(), {t5.get()});
-            t5 = Ref{};
+            t5 = rt::invoke_moving(t4.get(), {t5.release()}, 0x1);
             t4 = Ref{};
-            rt::store_name(ns, S_s, std::move(t6));
+            rt::store_name(ns, S_s, std::move(t5));
             frame.line = 19;
             t4 = rt::load_name(ns, M, S_s);
             t5 = rt::load_name(ns, M, S_longest);
@@ -93,11 +92,9 @@ rt::Ref module_body(rt::Module* m) {
     t1 = rt::load_name(ns, M, S_print);
     t2 = rt::load_name(ns, M, S_arg);
     t3 = rt::load_name(ns, M, S_longest);
-    t4 = rt::invoke(t1.get(), {K_1, t2.get(), t3.get()});
-    t3 = Ref{};
-    t2 = Ref{};
+    t2 = rt::invoke_moving(t1.get(), {K_1, t2.release(), t3.release()}, 0x6);
     t1 = Ref{};
-    t4 = Ref{};
+    t2 = Ref{};
     frame.line = 23;
     t1 = rt::load_name(ns, M, S_print);
     t2 = rt::load_name(ns, M, S_steps);
@@ -118,11 +115,9 @@ rt::Ref module_body(rt::Module* m) {
     t11 = rt::binary(rt::BinOp::Add, t8.get(), t10.get());
     t10 = Ref{};
     t8 = Ref{};
-    t12 = rt::invoke(t1.get(), {K_2, t6.get(), t11.get()});
-    t11 = Ref{};
-    t6 = Ref{};
+    t2 = rt::invoke_moving(t1.get(), {K_2, t6.release(), t11.release()}, 0x6);
     t1 = Ref{};
-    t12 = Ref{};
+    t2 = Ref{};
     return rt::none_ref();
 }
 

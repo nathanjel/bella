@@ -1,0 +1,12 @@
+{
+ "case": "C-9-15_a_call_hands_its_temporaries_over.py",
+ "clause": "C-9-15",
+ "spec": "section 9 (lifetimes: an object is finalised when its last reference goes away, as under CPython; Question 30: A)",
+ "status": "P1",
+ "source": "Python/ceval.c (_PyEvalFramePushAndInit: \"Consumes references to func, locals and all the args\"), Python/ceval.c",
+ "recorded_with": "3.15.2",
+ "authoritative": true,
+ "stdout": "del ['in', 'dies a', 'after del', 'returned']\nrebind ['in', 'dies a', 'after rebind None', 'returned']\ntransform ['dies a', 'after transform', \"dies a'\", 'returned']\ntwo ['dies a', 'after a', 'dies b', 'after b', 'returned']\nstarred ['dies b', 'dies a', 'after args', 'returned']\nkeywords ['dies a', 'dies b', 'after clear', 'returned']\nkeyword parameter ['dies a', 'after del', 'returned']\ndefaulted ['dies a', 'after del 2', 'returned']\nmethod ['dies a', 'after del', 'returned']\nnested ['in', 'dies n', 'after del', 'returned']\nweak ['dies a', 'alive False', 'returned']\ngenerator ['made', 'gen in', 'dies g', 'gen after del', 'after next', 'returned']\ncaller's name ['in', 'after del', 'caller after call', 'dies v', 'returned']\n__call__ ['after del', 'dies a', 'returned']\nlambda passes on ['in', 'after del', 'dies a', 'returned']\nattribute ['dies a', '1', 'returned']\nC function ['dies a', 'False', 'returned']\ntoo many ['dies b', 'dies c', 'dies a', 'TypeError TypeError']\nunknown keyword ['dies b', 'dies a', 'TypeError TypeError']\ntwice ['dies b', 'dies a', 'TypeError TypeError']\n",
+ "stderr": "",
+ "exit_code": 0
+}

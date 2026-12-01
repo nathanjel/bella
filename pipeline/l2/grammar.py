@@ -200,10 +200,14 @@ class ForNext(Op):
 
 @dataclass(frozen=True)
 class Call(Op):
-    """A call with its arguments spelled out: positional, then keyword (CALL, CALL_KW)."""
+    """A call with its arguments spelled out: positional, then keyword (CALL, CALL_KW). `moved`: the places (in the positional
+    arguments, then the keywords' values) of the temporaries the call takes over, which are not released after it: a Python
+    function's frame takes them as its parameters (_PyEvalFramePushAndInit consumes its arguments), and what nothing takes
+    dies when the call returns, as the caller's would have (Question 30)."""
     func: Atom
     args: tuple[Atom, ...]
     kw: tuple[tuple[str, Atom], ...] = ()
+    moved: tuple[int, ...] = ()
 
 
 @dataclass(frozen=True)
