@@ -856,7 +856,7 @@ def compile_module(m: G.Module, refused: dict[str, str] | None = None, audit: bo
     source = "\n".join(tr.out.lines) + "\n"
     # the translation's own text: what its compiler would warn of is the translation's (a folded constant written as a
     # literal beside `is`), never the program's, whose warnings its own text gives (C-8-19)
-    with warnings.catch_warnings():
+    with warnings.catch_warnings(module=warnings):   # the host's own: under `--modules closure` sys.modules has the program's, or none
         warnings.simplefilter("ignore", SyntaxWarning)
         tree = ast.parse(source)
         _fix_lines(tree, tr.out.linemap)
