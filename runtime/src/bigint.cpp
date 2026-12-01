@@ -376,8 +376,19 @@ Ref int_true_divide(Obj a, Obj b) {              // long_true_divide: exact unti
     return float_ref(negate ? -result : result);
 }
 Ref big_negate(Obj v) { IntView x(v); return make_int(!x.neg, nat(x.mag)); }
-Ref big_absolute(Obj v) { IntView x(v); return make_int(false, nat(x.mag)); }
-Ref big_plain(Obj v) { IntView x(v); return make_int(x.neg, nat(x.mag)); }
+// long_long: an exact int is given back as it is (Py_NewRef), an instance of a subclass (or a bool) copied into an exact one; so
+// +x, abs(x) of a non-negative x, x.real, int(x), x.__index__() and the rest are x itself, as under CPython (RL-973)
+static bool exact_int(Obj v) { return v.is_small() || is_kind(v, Kind::BigInt); }
+Ref big_absolute(Obj v) {                         // long_abs: long_long of a non-negative int, else its negation
+    IntView x(v);
+    if (!x.neg && exact_int(v)) return Ref::share(v);
+    return make_int(false, nat(x.mag));
+}
+Ref big_plain(Obj v) {
+    if (exact_int(v)) return Ref::share(v);
+    IntView x(v);
+    return make_int(x.neg, nat(x.mag));
+}
 Ref big_invert(Obj v) {                          // ~x == -x - 1
     IntView x(v);
     const std::array<std::uint64_t, 1> unit{1};

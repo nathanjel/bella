@@ -1,0 +1,85 @@
+"""RL-973's class, swept: an operation that may give back the exact immutable object it is given. Each row prints its label,
+whether the result is the argument itself, and the result's repr; the test asks that the compiled program gives the argument
+back wherever CPython does, and that the values agree (D-03 lets it give back where CPython copies)."""
+import copy
+import math
+import operator
+import os
+import sys
+from collections.abc import Callable
+
+s = "".join(["ab", "cd"])                   # made at run time: no constant, no interned str
+b = bytes([97, 98, 99, 100])
+t = tuple([s, 10 ** 30])
+fs = frozenset([1, 2, 3])
+n = 10 ** 30 + int(sys.argv[0] != "")       # beyond any immediate
+f = float(n % 1000) / 8.0 + 0.5
+c = complex(f, 2.0)
+
+ROWS: list[tuple[str, object, Callable[[], object]]] = [
+    ("str(s)", s, lambda: str(s)), ("s[:]", s, lambda: s[:]), ("s[0:]", s, lambda: s[0:]), ("s[::1]", s, lambda: s[::1]),
+    ("s[0:99]", s, lambda: s[0:99]), ("s + ''", s, lambda: s + ""), ("'' + s", s, lambda: "" + s), ("s * 1", s, lambda: s * 1),
+    ("1 * s", s, lambda: 1 * s), ("s.strip()", s, lambda: s.strip()), ("s.lstrip()", s, lambda: s.lstrip()),
+    ("s.rstrip()", s, lambda: s.rstrip()), ("s.strip('z')", s, lambda: s.strip("z")),
+    ("s.replace('z', 'y')", s, lambda: s.replace("z", "y")), ("s.replace('a', 'a')", s, lambda: s.replace("a", "a")),
+    ("s.replace('a', 'b', 0)", s, lambda: s.replace("a", "b", 0)), ("s.ljust(2)", s, lambda: s.ljust(2)),
+    ("s.rjust(2)", s, lambda: s.rjust(2)), ("s.center(2)", s, lambda: s.center(2)), ("s.zfill(2)", s, lambda: s.zfill(2)),
+    ("s.expandtabs()", s, lambda: s.expandtabs()), ("s.lower()", s, lambda: s.lower()), ("s.casefold()", s, lambda: s.casefold()),
+    ("s.translate({})", s, lambda: s.translate({})), ("s.format()", s, lambda: s.format()), ("format(s)", s, lambda: format(s)),
+    ("format(s, '')", s, lambda: format(s, "")), ("f'{s}'", s, lambda: f"{s}"), ("f'{s!s}'", s, lambda: f"{s!s}"),
+    ("'%s' % s", s, lambda: "%s" % s), ("''.join([s])", s, lambda: "".join([s])), ("'-'.join([s])", s, lambda: "-".join([s])),
+    ("s.partition('z')[0]", s, lambda: s.partition("z")[0]), ("s.rpartition('z')[2]", s, lambda: s.rpartition("z")[2]),
+    ("s.split()[0]", s, lambda: s.split()[0]), ("s.split('z')[0]", s, lambda: s.split("z")[0]),
+    ("s.rsplit()[0]", s, lambda: s.rsplit()[0]), ("s.rsplit('z')[0]", s, lambda: s.rsplit("z")[0]),
+    ("s.splitlines()[0]", s, lambda: s.splitlines()[0]), ("s.removeprefix('z')", s, lambda: s.removeprefix("z")),
+    ("s.removesuffix('z')", s, lambda: s.removesuffix("z")), ("s.__str__()", s, lambda: s.__str__()),
+    ("str.__new__(str, s)", s, lambda: str.__new__(str, s)), ("s.__getnewargs__()[0]", s, lambda: s.__getnewargs__()[0]),
+    ("copy.copy(s)", s, lambda: copy.copy(s)), ("copy.deepcopy(s)", s, lambda: copy.deepcopy(s)),
+    ("os.fspath(s)", s, lambda: os.fspath(s)), ("os.fsdecode(s)", s, lambda: os.fsdecode(s)),
+    ("os.path.join(s)", s, lambda: os.path.join(s)), ("min([s])", s, lambda: min([s])), ("str(s, )", s, lambda: str(s, )),
+    ("bytes(b)", b, lambda: bytes(b)), ("b[:]", b, lambda: b[:]), ("b[0:99]", b, lambda: b[0:99]), ("b + b''", b, lambda: b + b""),
+    ("b'' + b", b, lambda: b"" + b), ("b * 1", b, lambda: b * 1), ("b.strip()", b, lambda: b.strip()),
+    ("b.lstrip()", b, lambda: b.lstrip()), ("b.rstrip()", b, lambda: b.rstrip()), ("b.replace(b'z', b'y')", b, lambda: b.replace(b"z", b"y")),
+    ("b.ljust(2)", b, lambda: b.ljust(2)), ("b.rjust(2)", b, lambda: b.rjust(2)), ("b.center(2)", b, lambda: b.center(2)),
+    ("b.zfill(2)", b, lambda: b.zfill(2)), ("b.expandtabs()", b, lambda: b.expandtabs()), ("b.translate(None)", b, lambda: b.translate(None)),
+    ("b''.join([b])", b, lambda: b"".join([b])), ("b.partition(b'z')[0]", b, lambda: b.partition(b"z")[0]),
+    ("b.split()[0]", b, lambda: b.split()[0]), ("b.split(b'z')[0]", b, lambda: b.split(b"z")[0]),
+    ("b.removeprefix(b'z')", b, lambda: b.removeprefix(b"z")), ("b.removesuffix(b'z')", b, lambda: b.removesuffix(b"z")),
+    ("b.__bytes__()", b, lambda: b.__bytes__()), ("bytes.__new__(bytes, b)", b, lambda: bytes.__new__(bytes, b)),
+    ("copy.copy(b)", b, lambda: copy.copy(b)), ("copy.deepcopy(b)", b, lambda: copy.deepcopy(b)),
+    ("os.fsencode(b)", b, lambda: os.fsencode(b)), ("os.fspath(b)", b, lambda: os.fspath(b)),
+    ("tuple(t)", t, lambda: tuple(t)), ("t[:]", t, lambda: t[:]), ("t[0:99]", t, lambda: t[0:99]), ("t + ()", t, lambda: t + ()),
+    ("() + t", t, lambda: () + t), ("t * 1", t, lambda: t * 1), ("tuple.__new__(tuple, t)", t, lambda: tuple.__new__(tuple, t)),
+    ("copy.copy(t)", t, lambda: copy.copy(t)), ("copy.deepcopy(t)", t, lambda: copy.deepcopy(t)),
+    ("frozenset(fs)", fs, lambda: frozenset(fs)), ("fs.copy()", fs, lambda: fs.copy()), ("copy.copy(fs)", fs, lambda: copy.copy(fs)),
+    ("copy.deepcopy(fs)", fs, lambda: copy.deepcopy(fs)), ("frozenset.__new__(frozenset, fs)", fs, lambda: frozenset.__new__(frozenset, fs)),
+    ("+n", n, lambda: +n), ("abs(n)", n, lambda: abs(n)), ("n.real", n, lambda: n.real), ("n.numerator", n, lambda: n.numerator),
+    ("n.conjugate()", n, lambda: n.conjugate()), ("n.__index__()", n, lambda: n.__index__()), ("int(n)", n, lambda: int(n)),
+    ("n.__int__()", n, lambda: n.__int__()), ("n.__trunc__()", n, lambda: n.__trunc__()), ("n.__floor__()", n, lambda: n.__floor__()),
+    ("n.__ceil__()", n, lambda: n.__ceil__()), ("round(n)", n, lambda: round(n)), ("round(n, 0)", n, lambda: round(n, 0)),
+    ("round(n, 3)", n, lambda: round(n, 3)), ("round(n, -3)", n, lambda: round(n, -3)), ("math.floor(n)", n, lambda: math.floor(n)),
+    ("math.ceil(n)", n, lambda: math.ceil(n)), ("math.trunc(n)", n, lambda: math.trunc(n)),
+    ("n.as_integer_ratio()[0]", n, lambda: n.as_integer_ratio()[0]), ("operator.index(n)", n, lambda: operator.index(n)),
+    ("int.__new__(int, n)", n, lambda: int.__new__(int, n)), ("n.__pos__()", n, lambda: n.__pos__()),
+    ("n.__abs__()", n, lambda: n.__abs__()), ("n.__round__()", n, lambda: n.__round__()), ("math.gcd(n)", n, lambda: math.gcd(n)),
+    ("math.gcd(n, 0)", n, lambda: math.gcd(n, 0)), ("math.lcm(n)", n, lambda: math.lcm(n)), ("max(n, 0)", n, lambda: max(n, 0)),
+    ("n + 0", n, lambda: n + 0), ("n * 1", n, lambda: n * 1), ("n << 0", n, lambda: n << 0), ("pow(n, 1)", n, lambda: pow(n, 1)),
+    ("copy.copy(n)", n, lambda: copy.copy(n)), ("copy.deepcopy(n)", n, lambda: copy.deepcopy(n)),
+    ("range(n).stop", n, lambda: range(n).stop), ("range(0, n, n).step", n, lambda: range(0, n, n).step),
+    ("slice(n).stop", n, lambda: slice(n).stop), ("int(str(n))", n, lambda: int(str(n))),
+    ("float(f)", f, lambda: float(f)), ("+f", f, lambda: +f), ("abs(f)", f, lambda: abs(f)), ("f.real", f, lambda: f.real),
+    ("f.conjugate()", f, lambda: f.conjugate()), ("f.__float__()", f, lambda: f.__float__()), ("f.__pos__()", f, lambda: f.__pos__()),
+    ("float.__new__(float, f)", f, lambda: float.__new__(float, f)), ("math.fabs(f)", f, lambda: math.fabs(f)),
+    ("f * 1", f, lambda: f * 1), ("f + 0.0", f, lambda: f + 0.0), ("max(f, 0)", f, lambda: max(f, 0)),
+    ("copy.copy(f)", f, lambda: copy.copy(f)), ("copy.deepcopy(f)", f, lambda: copy.deepcopy(f)),
+    ("complex(c)", c, lambda: complex(c)), ("+c", c, lambda: +c), ("c.conjugate()", c, lambda: c.conjugate()),
+    ("c.__complex__()", c, lambda: c.__complex__()), ("complex.__new__(complex, c)", c, lambda: complex.__new__(complex, c)),
+    ("c * 1", c, lambda: c * 1), ("copy.copy(c)", c, lambda: copy.copy(c)), ("copy.deepcopy(c)", c, lambda: copy.deepcopy(c)),
+]
+
+for label, given, make in ROWS:
+    try:
+        made = make()
+        print(label, "|", made is given, "|", repr(made)[:60])
+    except Exception as e:
+        print(label, "|", "raised", type(e).__name__)

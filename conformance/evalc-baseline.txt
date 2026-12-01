@@ -114,6 +114,7 @@ C-6-25_a_view_of_bytes.py
 C-6-26_writes_to_the_builtins.py
 C-6-27_a_views_own_methods.py
 C-6-28_the_buffer_protocol_of_octets.py
+C-6-29_an_object_given_back.py
 C-7-01_hash_and_hmac_surface.py
 C-7-02_traceback_formats_module_not_found.py
 C-7-03_phase1_omissions_observable.py

@@ -883,6 +883,11 @@ GetSet* weakref_getset() {                        // CPython's belongs to object
 
 Obj class_dict_of(ClassObject* c);               // below, with the mappingproxy
 Ref class_proxy(ClassObject* c);
+namespace {
+std::unordered_map<const ClassObject*, Ref>& given_names();
+std::unordered_map<const ClassObject*, Ref>& given_qualnames();
+bool interned_str(Obj v);
+}  // namespace
 Ref type_new(ClassObject* meta, Obj name_obj, Obj bases_obj, Obj ns_obj, Args kw) {
     const Str* name = as_str(name_obj);
     if (name == nullptr) raise_new("TypeError", "type.__new__() argument 1 must be str, not " + type_of(name_obj)->name);
@@ -926,6 +931,7 @@ Ref type_new(ClassObject* meta, Obj name_obj, Obj bases_obj, Obj ns_obj, Args kw
     spec.mro_hook = meta != types().type;         // mro_internal calls the metaclass's mro() with tp_mro NULL (RL-940)
     Ref slot_names;                              // ht_slots, where a name is an object of a str subclass's (RL-939)
     std::string qualname = name->text;
+    Obj qualname_obj = name_obj;                 // ht_qualname: the namespace's __qualname__, else the name itself
     Obj classcell, classdictcell;
     std::vector<std::pair<const Str*, Obj>> entries;   // borrowed from ns, which outlives this call
     bool has_eq = false, has_hash = false;
@@ -939,6 +945,7 @@ Ref type_new(ClassObject* meta, Obj name_obj, Obj bases_obj, Obj ns_obj, Args kw
             if (q == nullptr) raise_new("TypeError", "type __qualname__ must be a str, not " + type_of(e.value)->name);
             if (!is_exact_str(e.value)) throw NotImplemented("a subclass of str as a class's __qualname__ (CPython keeps the object; the runtime keeps text)");
             qualname = q->text;
+            qualname_obj = e.value;
             continue;
         }
         if (k->text == "__classcell__") { classcell = e.value; continue; }
@@ -1070,6 +1077,9 @@ Ref type_new(ClassObject* meta, Obj name_obj, Obj bases_obj, Obj ns_obj, Args kw
     c->cls = meta;
     c->qualname = qualname;
     c->heap_type = true;
+    // ht_name and ht_qualname: the objects given, read back as they are; one intern has (a literal's) is found by its text
+    if (!interned_str(name_obj)) given_names()[c] = Ref::share(name_obj);
+    if (!interned_str(qualname_obj)) given_qualnames()[c] = Ref::share(qualname_obj);
     if (!static_cast<Tuple*>(bases_obj.object())->items.empty()) {   // type_new keeps the tuple it is given as tp_bases
         incref(bases_obj);
         c->bases_tuple = bases_obj;
@@ -1690,15 +1700,29 @@ void forget_class(const ClassObject* c) {
     given_qualnames().erase(c);
 }
 const bool class_forgetting = (detail::class_forgotten = forget_class, true);
+// a str intern holds for its text (a literal's, a name's): read back by its text, so a class need not keep it
+bool interned_str(Obj v) {
+    if (!is_exact_str(v) || !(v.object()->flags & IMMORTAL)) return false;
+    const Str* s = as_str(v);
+    return intern(s->text) == s;
+}
 void keep_given(std::unordered_map<const ClassObject*, Ref>& table, const ClassObject* c, Obj v) {
-    if (is_exact_str(v)) table.erase(c);
+    if (interned_str(v)) table.erase(c);
     else table[c] = Ref::share(v);
+}
+// type_name, type_qualname: a heap type's ht_name and ht_qualname, the same object at every read; a static type's a new str
+// each time (PyUnicode_FromString of tp_name). A program's class is a heap type, and so is a type of CPython's whose flags say so
+bool heap_named(const ClassObject* c) {
+    if (!c_type(c)) return true;
+    auto flags = cpython_type_number("flags", c);
+    return flags && (*flags & (1 << 9)) != 0;
 }
 }  // namespace
 Ref type_name(Obj self) {
     ClassObject* c = self_class(self);
     if (!given_names().empty())
         if (auto given = given_names().find(c); given != given_names().end()) return Ref::share(given->second.get());
+    if (heap_named(c)) return Ref::share(Obj::of(intern(c->name.substr(c->name_prefix))));   // RL-973
     return str_new(c->name.substr(c->name_prefix));
 }
 // check_set_special_type_attr: a delete is refused first, then a store to an immutable type
@@ -1720,6 +1744,7 @@ Ref type_qualname(Obj self) {
     ClassObject* c = self_class(self);
     if (!given_qualnames().empty())
         if (auto given = given_qualnames().find(c); given != given_qualnames().end()) return Ref::share(given->second.get());
+    if (heap_named(c)) return Ref::share(Obj::of(intern(c->qualname)));
     return str_new(c->qualname);
 }
 void set_type_qualname(Obj self, Obj v) {

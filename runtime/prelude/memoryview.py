@@ -100,6 +100,15 @@ def _is_bytesio_buffer(value: object) -> bool:   # io.BytesIO.getbuffer()'s expo
     return _is_c_type(value) and _tp_name(value) == "_io._BytesIOBuffer"
 
 
+def _bytesio_data(stream: object) -> object:   # bytesiobuf_getbuffer: with no exports, a stream sharing its buffer copies it first
+    shared = stream._e_shared  # type: ignore[attr-defined]  # (unshare_buffer, as _io's _bio_unshare)
+    if shared is not None and stream._d_exports == 0:  # type: ignore[attr-defined]
+        stream._e_shared = None  # type: ignore[attr-defined]
+        if bytearray.__len__(stream._a_buf) != stream._c_string_size:  # type: ignore[attr-defined]
+            stream._a_buf = bytearray(shared)  # type: ignore[attr-defined]
+    return stream._a_buf  # type: ignore[attr-defined]
+
+
 def _fill_from_exporter(view: memoryview, source: object, flags: int) -> bool:
     """_PyManagedBuffer_FromObject(source, flags) and mbuf_add_view: PyObject_GetBuffer of a bytes, a bytearray or a BytesIO's
     buffer object into a new managed buffer, and `view` its first view; False for anything else."""
@@ -113,7 +122,7 @@ def _fill_from_exporter(view: memoryview, source: object, flags: int) -> bool:
         readonly = False
     elif _is_bytesio_buffer(source):
         stream = source._source  # type: ignore[attr-defined]
-        data = stream._a_buf
+        data = _bytesio_data(stream)
         length = stream._c_string_size
         readonly = False
     else:
@@ -322,7 +331,7 @@ def _other_side(other: object) -> tuple[object, str, int, int, int] | None:
         return other, "B", 0, 1, bytearray.__len__(other)  # type: ignore[arg-type]
     if _is_bytesio_buffer(other):                # its buffer, taken and let go of around the comparison: nothing runs between
         stream = other._source  # type: ignore[attr-defined]
-        return stream._a_buf, "B", 0, 1, stream._c_string_size
+        return _bytesio_data(stream), "B", 0, 1, stream._c_string_size
     if _has_slot(other, "__buffer__"):
         _bella_refuse("[P2+] comparing a memoryview with a buffer of a type other than bytes, bytearray and memoryview")
     return None

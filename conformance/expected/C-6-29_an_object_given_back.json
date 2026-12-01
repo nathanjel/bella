@@ -1,0 +1,12 @@
+{
+ "case": "C-6-29_an_object_given_back.py",
+ "clause": "C-6-29",
+ "spec": "section 2 (identity of equal immutable values, D-03); RL-973 (review F48): where CPython gives the object back",
+ "status": "P1",
+ "source": "Objects/longobject.c (long_long: an exact int as it is; long_abs, long_round, int___floor__ and the rest),",
+ "recorded_with": "3.15.2",
+ "authoritative": true,
+ "stdout": "int True True False True True True True True True True True True True True True True True\nsubclass int False False False int\nbool int False False False int\nname True True\ntype() True True True\nset True True True\ntypes False True True True\nbytesio True True 20\nreadline True True\npart False False\nwritten False False True b'ONE'\nread after True\nexported False True\none byte True\nlines b'first\\n' [b'second\\n', b'third'] [b'a\\n', b'b']\nreadinto 4 b'rst\\n' b'sec' b'on'\nwritten in the middle b'fXrst\\nsecond\\nthird'\ntruncated b'abc' b'abcdef'\nthrough a view b'Abcdef' b'abcdef'\nbeyond the end b'abcdef\\x00\\x00z' b'abcdef'\nmade again b'other' b'other'\nstate False b'cdef'\n",
+ "stderr": "",
+ "exit_code": 0
+}

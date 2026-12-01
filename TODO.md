@@ -835,7 +835,7 @@ author has seen the measurement. In this order:
 * ~~**Promises stronger than CPython's** (the author's rule of 2026-11-28, Question 58)~~: done the same day (Question
   65): section 2's tables, section 9, and every "never", "always", "complete", "exactly" and "guarantee" read; the
   promises of that kind were those Questions 58 to 61 corrected, and `__subclasses__()`' "complete" (spec v0.60).
-* **Where exact is the cheaper direction (RL-973).** D-03 lets a library give back an equal new object where CPython
+* ~~**Where exact is the cheaper direction (RL-973).**~~ Done 2026-12-01 (C-6-29, test_given_back's 153-row sweep). D-03 lets a library give back an equal new object where CPython
   gives back the one it was given; there the compiled program does extra work: `BytesIO` holds a `bytearray` of its
   initial bytes and `getvalue` copies three times where CPython copies none, 15 int operations copy an int beyond the
   immediates, a class's `__name__` is a new str at each read. Give the object back as CPython does, a sweep of the class
@@ -888,7 +888,7 @@ author has seen the measurement. In this order:
      (C-9-15, C-3-92); the cross-check, one for both, follows (codex). Question 38's depth counter was answered without a
      step (D-17).
   6. ~~*The inline caches, wired into compiled code*~~ (Question 82: B): done 2026-12-01 (`BELLA_SITE()`; methods -12%).
-  7. ~~*The folding*~~ (Question 37, with RL-972's NaN: done 2026-12-01), RL-973, and *the runtime's own sizes*
+  7. ~~*The folding*~~ (Question 37, with RL-972's NaN: done 2026-12-01), ~~RL-973~~ (done 2026-12-01), and *the runtime's own sizes*
      (Questions 35 and 67).
   8. *The other defects* and the *sweeps owed* (above), RL-1061's namespaces in CPython's order, and the *cost* rows.
   9. *Segmented stacks*, before the threads milestone (Question 70).

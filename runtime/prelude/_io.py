@@ -2391,8 +2391,21 @@ def _bio_check_closed(self: BytesIO) -> None:
         raise ValueError("I/O operation on closed file.")
 
 
+def _bio_data(self: BytesIO) -> bytes | bytearray:   # PyBytes_AS_STRING(self->buf): the shared object while there is one
+    shared: bytes | None = self._e_shared
+    return shared if shared is not None else self._a_buf  # type: ignore[return-value]
+
+
+def _bio_unshare(self: BytesIO) -> None:   # unshare_buffer: before a write, a resize or an export, a buffer of the stream's own
+    shared: bytes | None = self._e_shared
+    if shared is not None:
+        self._e_shared = None
+        if bytearray.__len__(self._a_buf) != self._c_string_size:   # made of the shared object and never filled: copied now
+            self._a_buf = bytearray(shared)
+
+
 def _bio_scan_eol(self: BytesIO, length: int) -> int:   # scan_eol: the bytes up to and including the next newline, at most `length` (-1: all)
-    buf: bytearray = self._a_buf  # type: ignore[assignment]
+    buf = _bio_data(self)
     if self._b_pos >= self._c_string_size:
         return 0
     maxlen = self._c_string_size - self._b_pos
@@ -2402,6 +2415,15 @@ def _bio_scan_eol(self: BytesIO, length: int) -> int:   # scan_eol: the bytes up
     return maxlen if found < 0 else found - self._b_pos + 1
 
 
+def _bio_read_bytes(self: BytesIO, size: int) -> bytes:   # read_bytes: the buffer itself when it is all that is read, from 0
+    if size > 1 and self._b_pos == 0 and self._e_shared is not None and size == bytes.__len__(self._e_shared) and self._d_exports == 0:
+        self._b_pos += size
+        return self._e_shared
+    out = bytes(_bio_data(self)[self._b_pos:self._b_pos + size])
+    self._b_pos += size
+    return out
+
+
 def _bio_write_bytes(self: BytesIO, data: bytes) -> int:   # write_bytes
     _bio_check_closed(self)
     if self._d_exports > 0:
@@ -2409,6 +2431,7 @@ def _bio_write_bytes(self: BytesIO, data: bytes) -> int:   # write_bytes
     length = bytes.__len__(data)
     if length == 0:
         return 0
+    _bio_unshare(self)                           # what was given out stays as it was
     buf: bytearray = self._a_buf  # type: ignore[assignment]
     endpos = self._b_pos + length
     if self._b_pos > self._c_string_size:
@@ -2421,8 +2444,11 @@ def _bio_write_bytes(self: BytesIO, data: bytes) -> int:   # write_bytes
 
 
 class BytesIO(_BufferedIOBase):
-    __slots__ = ("_a_buf", "_b_pos", "_c_string_size", "_d_exports")
-    __release__ = ("_a_buf", "_b_pos", "_c_string_size", "_d_exports", "__dict__", "__weakref__")   # bytesio_dealloc: the weak references last
+    # _e_shared: the bytes object CPython's buffer is while the stream shares it (an exact bytes it was made with, or what
+    # getvalue gave out): getvalue, and a read of all of it from 0, give that object back, as CPython's do, and a stream made
+    # of one reads it in place; _a_buf is filled from it at the first write, resize or export (unshare_buffer; RL-973)
+    __slots__ = ("_a_buf", "_b_pos", "_c_string_size", "_d_exports", "_e_shared")
+    __release__ = ("_a_buf", "_e_shared", "_b_pos", "_c_string_size", "_d_exports", "__dict__", "__weakref__")   # bytesio_dealloc: the weak references last
 
     def __new__(cls, *args: object, **kwds: object) -> BytesIO:
         self: BytesIO = _bella_new_instance(cls)
@@ -2430,6 +2456,7 @@ class BytesIO(_BufferedIOBase):
         self._b_pos = 0
         self._c_string_size = 0
         self._d_exports = 0
+        self._e_shared = None
         return self
 
     def __init__(*args: object, **kwds: object) -> None:  # noqa: N805
@@ -2439,12 +2466,14 @@ class BytesIO(_BufferedIOBase):
             raise BufferError("Existing exports of data: object cannot be re-sized")
         self._c_string_size = 0                  # "In case, __init__ is called multiple times."
         self._b_pos = 0
+        self._e_shared = None
         if initial_bytes is _ABSENT or initial_bytes is None:
             if self._a_buf is not None:          # nothing more: a closed stream stays closed (RL-789)
                 self._a_buf = bytearray()
         elif type(initial_bytes) is bytes:       # Py_XSETREF(self->buf, initvalue): the buffer of a closed stream too, open again
-            self._a_buf = bytearray(initial_bytes)
+            self._a_buf = bytearray()            # filled from the shared object when it is first written (_bio_unshare)
             self._c_string_size = bytes.__len__(initial_bytes)
+            self._e_shared = initial_bytes       # the object itself
         else:                                    # _io_BytesIO_write_impl: the argument's buffer first, then a closed stream's refusal
             data = _buffer(initial_bytes)
             _bio_check_closed(self)
@@ -2456,13 +2485,18 @@ class BytesIO(_BufferedIOBase):
         _noargs("BytesIO.getvalue", args, kwds)
         self: BytesIO = args[0]  # type: ignore[assignment]
         _bio_check_closed(self)
-        return bytes(self._a_buf[:self._c_string_size])  # type: ignore[index]
+        if self._c_string_size <= 1 or self._d_exports > 0:
+            return bytes(_bio_data(self)[:self._c_string_size])
+        if self._e_shared is None:               # the buffer made the size of the stream, and kept: given out from now on
+            self._e_shared = bytes(self._a_buf[:self._c_string_size])  # type: ignore[index]
+        return self._e_shared
 
     def getbuffer(*args: object, **kwds: object) -> object:  # noqa: N805
         if len(args) > 1 or kwds:                # the clinic's defining class: METH_METHOD, and no arguments
             raise TypeError("getbuffer() takes no arguments")
         self: BytesIO = args[0]  # type: ignore[assignment]
         _bio_check_closed(self)
+        _bio_unshare(self)                       # bytesio_getbuffer unshares the buffer first: a view writes into it
         buf: _BytesIOBuffer = _bella_new_instance(_BytesIOBuffer)   # the buffer object, which holds the stream; the view's
         buf._source = self                       # managed buffer holds it, and counts an export on the stream while it lasts
         return memoryview(buf)                   # PyMemoryView_FromObject
@@ -2477,9 +2511,7 @@ class BytesIO(_BufferedIOBase):
             avail = 0
         if size < 0 or size > avail:
             size = avail
-        out = bytes(self._a_buf[self._b_pos:self._b_pos + size])  # type: ignore[index]
-        self._b_pos += size
-        return out
+        return _bio_read_bytes(self, size)
 
     def read1(*args: object, **kwds: object) -> bytes:  # noqa: N805
         n = _positional("read1", "BytesIO.read1", args, kwds, 0, 1)
@@ -2493,9 +2525,7 @@ class BytesIO(_BufferedIOBase):
         size = _ssize_or_none(args[1]) if n else -1
         _bio_check_closed(self)
         count = _bio_scan_eol(self, size)
-        out = bytes(self._a_buf[self._b_pos:self._b_pos + count])  # type: ignore[index]
-        self._b_pos += count
-        return out
+        return _bio_read_bytes(self, count)
 
     def readlines(*args: object, **kwds: object) -> list[bytes]:  # noqa: N805
         n = _positional("readlines", "BytesIO.readlines", args, kwds, 0, 1)
@@ -2514,7 +2544,7 @@ class BytesIO(_BufferedIOBase):
             count = _bio_scan_eol(self, -1)
             if count == 0:
                 break
-            result.append(bytes(self._a_buf[self._b_pos:self._b_pos + count]))  # type: ignore[index]
+            result.append(bytes(_bio_data(self)[self._b_pos:self._b_pos + count]))
             self._b_pos += count
             size += count
             if maxsize > 0 and size >= maxsize:
@@ -2532,7 +2562,7 @@ class BytesIO(_BufferedIOBase):
                 length = avail
             if length < 0:
                 length = 0
-            bytearray.__setitem__(target, slice(first, first + length), self._a_buf[self._b_pos:self._b_pos + length])  # type: ignore[index]
+            bytearray.__setitem__(target, slice(first, first + length), _bio_data(self)[self._b_pos:self._b_pos + length])
             self._b_pos += length
         finally:
             _buffer_export(b, -1)                # PyBuffer_Release: the clinic's exit
@@ -2555,6 +2585,7 @@ class BytesIO(_BufferedIOBase):
             if self._d_exports > 0:
                 raise BufferError("Existing exports of data: object cannot be re-sized")
         if size < self._c_string_size:
+            _bio_unshare(self)                   # resize_buffer: unshared first
             self._c_string_size = size
             del self._a_buf[size:]  # type: ignore[union-attr]
         return size
@@ -2619,6 +2650,7 @@ class BytesIO(_BufferedIOBase):
         if self._d_exports > 0:
             raise BufferError("Existing exports of data: object cannot be re-sized")
         self._a_buf = None
+        self._e_shared = None
 
     def flush(*args: object, **kwds: object) -> None:  # noqa: N805
         _noargs("BytesIO.flush", args, kwds)
@@ -2664,7 +2696,11 @@ class BytesIO(_BufferedIOBase):
         _bio_check_closed(self)
         if tuple.__getitem__(state, 0) is None:  # type: ignore[arg-type]
             raise TypeError("a bytes-like object is required, not 'NoneType'")
-        BytesIO.__init__(self, tuple.__getitem__(state, 0))  # type: ignore[arg-type]
+        self._e_shared = None                    # the stream emptied, then _io_BytesIO_write_impl: the state's bytes are copied
+        self._a_buf = bytearray()                # in, never shared (getvalue gives a new object)
+        self._c_string_size = 0
+        self._b_pos = 0
+        _bio_write_bytes(self, _buffer(tuple.__getitem__(state, 0)))  # type: ignore[arg-type]
         position = tuple.__getitem__(state, 1)  # type: ignore[arg-type]
         if not issubclass(type(position), int):
             raise TypeError("second item of state must be an integer, not " + _tp_name(position))
@@ -2697,9 +2733,7 @@ class BytesIO(_BufferedIOBase):
         count = _bio_scan_eol(self, -1)
         if count == 0:
             raise StopIteration
-        out = bytes(self._a_buf[self._b_pos:self._b_pos + count])  # type: ignore[index]
-        self._b_pos += count
-        return out
+        return _bio_read_bytes(self, count)
 
     @property
     def closed(self) -> bool:
