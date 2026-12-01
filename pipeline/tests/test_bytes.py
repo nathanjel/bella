@@ -100,7 +100,6 @@ REFUSED = {
     # __reduce__ is written (C-3-64); its __getstate__ imports copyreg, as CPython's _PyType_GetSlotNames does, and a closure
     # does not reach what a prelude function imports (TODO)
     "pickling": ("bytearray(b'').__reduce__()\n", "importing 'copyreg'"),
-    "sizeof": ("bytearray().__sizeof__()\n", "__sizeof__"),
 }
 
 

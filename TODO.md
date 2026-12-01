@@ -888,8 +888,8 @@ author has seen the measurement. In this order:
      (C-9-15, C-3-92); the cross-check, one for both, follows (codex). Question 38's depth counter was answered without a
      step (D-17).
   6. ~~*The inline caches, wired into compiled code*~~ (Question 82: B): done 2026-12-01 (`BELLA_SITE()`; methods -12%).
-  7. ~~*The folding*~~ (Question 37, with RL-972's NaN: done 2026-12-01), ~~RL-973~~ (done 2026-12-01), and *the runtime's own sizes*
-     (Questions 35 and 67).
+  7. ~~*The folding*~~ (Question 37, with RL-972's NaN: done 2026-12-01), ~~RL-973~~ (done 2026-12-01), and ~~*the runtime's own
+     sizes*~~ (Questions 35 and 67; done 2026-12-01).
   8. *The other defects* and the *sweeps owed* (above), RL-1061's namespaces in CPython's order, and the *cost* rows.
   9. *Segmented stacks*, before the threads milestone (Question 70).
 * **The records** (the rows whose status is "Open (the records)"): corrected with the step that touches each.
@@ -1017,7 +1017,8 @@ The review log has each with its reproduction (`docs/reviews/review-log.md`, RL-
   identity and `is None` answer as CPython's do; but a stub changes what the runtime's own lookups find (`__buffer__` on
   bytes, `__length_hint__`, `__reduce_ex__`), so every `type_lookup` of a name the table may lack needs checking first, and
   `tools/missing_names.py` must tell a stub from a name. A listing alone (len, iteration) could stop today without that.
-* **The runtime's own sizes (the author, Question 35, 2026-11-24: A; narrowed by Question 67, 2026-11-28: A; DECISIONS).**
+* ~~**The runtime's own sizes (the author, Question 35, 2026-11-24: A; narrowed by Question 67, 2026-11-28: A; DECISIONS).**~~
+  Done 2026-12-01 (C-3-94; runtime/src/sizes.cpp; design.md "The runtime's own sizes"). The rest of this entry is its brief:
   No deviation: section 2 declares `sys.getsizeof` values and the `__sizeof__` they are made from unobservable (Question 41: A,
   spec v0.37); a type's `__basicsize__` and `__itemsize__` are CPython's numbers since v0.62 (done: C-3-90, the names table's
   `sizes:` rows and type_new's rule for a class, which `object.__getstate__`'s test uses, RL-592). Case first (CPython passes

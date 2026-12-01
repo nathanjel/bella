@@ -383,6 +383,7 @@ Ref a_get_cache_token(Obj, Args a) {
 }
 
 }  // namespace
+std::size_t abc_data_size(const Object*) { return sizeof(AbcData); }   // sizes.cpp: its sets are objects of their own
 
 
 void fill_abc(Module* m) {

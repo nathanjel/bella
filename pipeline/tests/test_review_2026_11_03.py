@@ -69,8 +69,9 @@ FOUND: list[tuple[str, str]] = [
 REFUSED = {
     "a builtin": "aiter([])",
     "an attribute of sys": "import sys\nsys.getallocatedblocks",
-    "an object method": "class C:\n    pass\nC().__sizeof__()",
-    "before __getattr__": "class H:\n    def __getattr__(self, n):\n        print('hook', n)\nH().__sizeof__()",
+    # a name of a C type in the class's MRO (object lacks none since the runtime's own sizes, C-3-94)
+    "an inherited name": "import io\nclass C(io.UnsupportedOperation):\n    pass\nC().__weakref__",
+    "before __getattr__": "import io\nclass H(io.UnsupportedOperation):\n    def __getattr__(self, n):\n        print('hook', n)\nH().__weakref__",
     "a member of type": "class C:\n    pass\nC.__text_signature__",   # __basicsize__ is CPython's since Question 67
 }
 

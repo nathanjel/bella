@@ -589,8 +589,12 @@ class Struct:
         _ready(self)
         return _type_name(self) + "(" + _repr_text(_bella_state_get(self, "format")) + ")"
 
-    def __sizeof__(self) -> int:
-        return 64 + 32 * (len(_ready(self)[0]) + 1)
+    def __sizeof__(self) -> int:                 # s_sizeof: the struct and its format codes; the runtime's own sizes (spec section 2)
+        codes = _ready(self)[0]
+        size: int = object.__sizeof__(self) + list.__sizeof__(codes)
+        for code in codes:
+            size += object.__sizeof__(code)
+        return size
 
     def pack(self, *values: object, **kwds: object) -> bytes:
         """Pack values and return the packed bytes.

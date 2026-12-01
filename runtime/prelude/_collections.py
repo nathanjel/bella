@@ -700,9 +700,10 @@ class deque:
             return (type(self), (), state, it)
         return (type(self), ((), self._c_maxlen), state, it)  # type: ignore[attr-defined]
 
-    def __sizeof__(*args: object, **kwds: object) -> int:
+    def __sizeof__(*args: object, **kwds: object) -> int:   # deque_sizeof: the struct and where its items are; the runtime's own sizes
         _noargs(args, kwds, deque, "__sizeof__", "deque")
-        _bella_refuse("deque.__sizeof__: the size of the C's blocks")
+        self = args[0]
+        return object.__sizeof__(self) + list.__sizeof__(self._a_items)  # type: ignore[attr-defined, no-any-return]
 
 
 def _d_inplace_repeat(self: object, n: int) -> object:   # deque_inplace_repeat_lock_held
@@ -1298,9 +1299,19 @@ class OrderedDict(dict):  # type: ignore[type-arg]
             del key                              # _PyDict_FromKeys lets go of the key before the next (RL-807)
         return d
 
-    def __sizeof__(*args: object, **kwds: object) -> int:
+    def __sizeof__(*args: object, **kwds: object) -> int:   # odict_sizeof: the dict's, its nodes and its fast-node table
         _noargs(args, kwds, OrderedDict, "__sizeof__", "OrderedDict")
-        _bella_refuse("OrderedDict.__sizeof__ (the C's node and fast-node table sizes)")
+        self = args[0]
+        size: int = dict.__sizeof__(self)  # type: ignore[arg-type]   # the runtime's own sizes (spec section 2)
+        try:
+            fields: list[Any] = _od_field.__get__(self, None)
+        except AttributeError:                   # no node made yet
+            return size
+        nodes: dict[object, list[Any]] = fields[_NODES]
+        size += list.__sizeof__(fields) + dict.__sizeof__(nodes) + list.__sizeof__(fields[_FAST])
+        for node in dict.values(nodes):
+            size += list.__sizeof__(node)
+        return size
 
     def __reduce__(*args: object, **kwds: object) -> object:   # OrderedDict___reduce___impl
         _noargs(args, kwds, OrderedDict, "__reduce__", "OrderedDict")

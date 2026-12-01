@@ -1007,7 +1007,8 @@ void fill_in_python(Module* m, const char* name, const char* types_module, Ref (
 }  // namespace
 void fill_itertools(Module* m) {
     fill_in_python(m, "itertools", "itertools", prelude_itertools::module_body,
-                   {{"_number_index", i_number_index}, {"_held_once", i_held_once}, {"_tuple_set", i_tuple_set}, {"_keyword_suggestion", i_keyword_suggestion}});
+                   {{"_number_index", i_number_index}, {"_held_once", i_held_once}, {"_tuple_set", i_tuple_set}, {"_keyword_suggestion", i_keyword_suggestion},
+                    {"_tp_name", i_tp_name}});
 }
 // _weakref's primitives: the object model's lists (object.hpp), as the prelude's file reads them
 namespace {

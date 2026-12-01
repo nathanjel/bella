@@ -5,8 +5,8 @@ preludes write for collections, functools, itertools, operator, io, struct, zlib
 ast and typing) and calls every method CPython's type has (a wrapper, a method or a class method descriptor, a built-in
 function: 4,933 names) as `T.name()`, `T.name(x)`, `T.name(x, 0)`, with two and three extra arguments, and with a keyword,
 printing the class of what is raised or the type of what comes back. One process a type on both sides; where the compiled
-one stops by name at a method, it goes on in a new process at the next (`argument_counts_stops.txt` lists the 178 stops:
-163 are `__sizeof__`, which the runtime does not answer yet).
+one stops by name at a method, it goes on in a new process at the next (`argument_counts_stops.txt` lists the 15 stops;
+the 163 of `__sizeof__` went on 2026-12-01, when the runtime gave its own sizes, C-3-94).
 
 Review A33's saved outputs showed `object.__lt__(x)` returning NotImplemented without an operand (RL-752), and review A34's
 sweep of the same class ended at each type's first stop. This one found, beyond RL-752: `range.__init__(r, 1)` and the same

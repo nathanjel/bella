@@ -2156,7 +2156,8 @@ def _bf_make_methods(cls: type, shown: str, can_read: bool, can_write: bool) -> 
     def __sizeof__(*args: object, **kwds: object) -> int:
         _noargs(shown + ".__sizeof__", args, kwds)
         self: _Buffered = args[0]  # type: ignore[assignment]
-        return 152 + (self._g_buffer_size if bytearray.__len__(self._f_buffer) else 0)
+        # buffered_sizeof: the struct and its buffer once made; the runtime's own sizes (spec section 2)
+        return object.__sizeof__(self) + bytearray.__sizeof__(self._f_buffer)
 
     def __next__(*args: object, **kwds: object) -> object:   # buffered_iternext
         _noargs(shown + ".__next__", args, kwds)
@@ -2720,7 +2721,9 @@ class BytesIO(_BufferedIOBase):
     def __sizeof__(*args: object, **kwds: object) -> int:  # noqa: N805
         _noargs("BytesIO.__sizeof__", args, kwds)
         self: BytesIO = args[0]  # type: ignore[assignment]
-        return 64 + (bytearray.__len__(self._a_buf) + 1 if self._a_buf is not None else 0)
+        # bytesio_sizeof: the struct, and the buffer unless it is shared (what it shares is the bytes object's own); the
+        # runtime's own sizes (spec section 2)
+        return object.__sizeof__(self) + (bytearray.__sizeof__(self._a_buf) if self._a_buf is not None else 0)
 
     def __iter__(*args: object, **kwds: object) -> object:  # noqa: N805
         _noargs("BytesIO.__iter__", args, kwds)

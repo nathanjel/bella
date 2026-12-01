@@ -1528,16 +1528,15 @@ Ref sys_getsizeof(Obj, Args a) {                  // sys_getsizeof, _PySys_GetSi
     if (twice) raise_new("TypeError", "argument for getsizeof() given by name ('object') and position (1)");
     for (std::size_t k = 0; k < a.nkw; ++k)
         if (a.kwnames[k]->text != "object" && a.kwnames[k]->text != "default") unexpected_keyword("getsizeof()", a.kwnames[k], {"object", "default"});
-    Obj method = object.is_object() ? type_lookup(type_of(object), BELLA_NAME("__sizeof__")) : Obj{};
-    if (method.is_unset()) return int_from_i64(64);
     try {
         bool has = false;
         Ref size = call_special(object, "__sizeof__", {}, &has);
+        if (!has) raise_new("TypeError", "Type " + type_of(object)->name + " doesn't define __sizeof__");
         if (!is_int(size.get())) raise_new("TypeError", "an integer is required");   // PyLong_AsSsize_t
         std::int64_t fits = 0;
         if (!int_fits_i64(size.get(), fits)) raise_new("OverflowError", "Python int too large to convert to C ssize_t");
         if (fits < 0) raise_new("ValueError", "__sizeof__() should return >= 0");
-        return big_binary(BinOp::Add, size.get(), int_from_i64(16).get());
+        return int_from_i64(fits);               // PyLong_FromSize_t of the size and the pre-header: the runtime puts none before an object
     } catch (const PyError& e) {                 // a TypeError, when a default was given, is the default
         if (fallback.is_unset() || !isinstance(e.exc.get(), exception_class("TypeError"))) rethrow(e);
     }

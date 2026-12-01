@@ -29,7 +29,7 @@ Seven programs, each run once under CPython and once compiled:
 
 STOPS: what stops by name, each in a program of its own.
 
-What stops by name and is not here: `__sizeof__`, pickling. Left out as well: `vars(memoryview)` lists only the names the
+What stops by name and is not here: pickling. Left out as well: `vars(memoryview)` lists only the names the
 runtime has, as `vars(dict)` does (TODO.md).
 
 Run under pytest or directly: python3 -m pipeline.tests.test_memoryview

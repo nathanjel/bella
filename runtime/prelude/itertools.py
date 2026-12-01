@@ -30,6 +30,8 @@ try:
     _raise_as_is                                 # noqa: B018  # a pending error sent on as it is, after work done with no handler open
     _tp_init_is                                  # noqa: B018  # type->tp_init == base->tp_init
     _type_name                                   # noqa: B018  # _PyType_Name(Py_TYPE(x)): tp_name after its last dot, no attribute of the class (RL-767)
+    _tp_name                                     # noqa: B018  # Py_TYPE(obj)->tp_name
+    _class_fullname                              # noqa: B018  # %N: the fully qualified name of a class
 except NameError:
     from collections.abc import Callable
     from typing import Any
@@ -51,6 +53,12 @@ except NameError:
 
     def _type_name(value: object) -> str:        # a stand-in for CPython's run of this file
         return type(value).__name__
+
+    def _tp_name(value: object) -> str:          # a stand-in for CPython's run of this file
+        return type(value).__name__
+
+    def _class_fullname(cls: type) -> str:       # a stand-in for CPython's run of this file
+        return cls.__module__ + "." + cls.__qualname__
 
 _SSIZE_MAX = 2**63 - 1
 _SSIZE_MIN = -(2**63)
@@ -116,6 +124,18 @@ def _unpack(name: str, args: tuple[object, ...], kwds: dict[str, object], names:
                     raise TypeError(name + "() got an unexpected keyword argument '" + keyword + "'. Did you mean '" + suggestion + "'?")  # type: ignore[operator]
                 raise TypeError(name + "() got an unexpected keyword argument '" + keyword + "'")
     return out
+
+
+def _noargs_self(args: tuple[object, ...], kwds: dict[str, object], cls: type, name: str, shown: str) -> Any:   # METH_NOARGS
+    if not args:                                 # a method descriptor's checks, then the method's
+        raise TypeError("unbound method " + shown + "." + name + "() needs an argument")
+    if not issubclass(type(args[0]), cls):
+        raise TypeError("descriptor '" + name + "' for '" + _class_fullname(cls) + "' objects doesn't apply to a '" + _tp_name(args[0]) + "' object")
+    if kwds:
+        raise TypeError(shown + "." + name + "() takes no keyword arguments")
+    if len(args) != 1:
+        raise TypeError(shown + "." + name + "() takes no arguments (" + str(len(args) - 1) + " given)")
+    return args[0]
 
 
 def _bad_argument(function: str, which: str, expected: str, arg: object) -> TypeError:  # _PyArg_BadArgument
@@ -796,6 +816,10 @@ def _chain_new(cls: type, source: object) -> object:   # chain_new_internal
 class product:
     __slots__ = ("_indices", "_pools", "_result", "_stopped")
 
+    def __sizeof__(*args: object, **kwds: object) -> int:  # noqa: N805   # product_sizeof: the struct and its arrays;
+        self = _noargs_self(args, kwds, product, "__sizeof__", "product")   # the runtime's own sizes (spec section 2)
+        return object.__sizeof__(self) + list.__sizeof__(self._indices)  # type: ignore[no-any-return]
+
     def __new__(cls, *args: object, **kwds: object) -> object:
         repeat = 1
         if kwds:
@@ -855,6 +879,10 @@ class product:
 class combinations:
     __slots__ = ("_indices", "_pool", "_r", "_result", "_stopped")
 
+    def __sizeof__(*args: object, **kwds: object) -> int:  # noqa: N805   # combinations_sizeof: the struct and its arrays;
+        self = _noargs_self(args, kwds, combinations, "__sizeof__", "combinations")   # the runtime's own sizes (spec section 2)
+        return object.__sizeof__(self) + list.__sizeof__(self._indices)  # type: ignore[no-any-return]
+
     def __new__(cls, *args: object, **kwds: object) -> object:
         iterable, r_arg = _unpack("combinations", args, kwds, ("iterable", "r"), 2, 2)
         r = _nonnegative(r_arg, "r")
@@ -904,6 +932,10 @@ class combinations:
 class combinations_with_replacement:
     __slots__ = ("_indices", "_pool", "_r", "_result", "_stopped")
 
+    def __sizeof__(*args: object, **kwds: object) -> int:  # noqa: N805   # combinations_with_replacement_sizeof: the struct and its arrays;
+        self = _noargs_self(args, kwds, combinations_with_replacement, "__sizeof__", "combinations_with_replacement")   # the runtime's own sizes (spec section 2)
+        return object.__sizeof__(self) + list.__sizeof__(self._indices)  # type: ignore[no-any-return]
+
     def __new__(cls, *args: object, **kwds: object) -> object:
         iterable, r_arg = _unpack("combinations_with_replacement", args, kwds, ("iterable", "r"), 2, 2)
         r = _nonnegative(r_arg, "r")
@@ -950,6 +982,10 @@ class combinations_with_replacement:
 
 class permutations:
     __slots__ = ("_cycles", "_indices", "_pool", "_r", "_result", "_stopped")
+
+    def __sizeof__(*args: object, **kwds: object) -> int:  # noqa: N805   # permutations_sizeof: the struct and its arrays;
+        self = _noargs_self(args, kwds, permutations, "__sizeof__", "permutations")   # the runtime's own sizes (spec section 2)
+        return object.__sizeof__(self) + list.__sizeof__(self._indices) + list.__sizeof__(self._cycles)  # type: ignore[no-any-return]
 
     def __new__(cls, *args: object, **kwds: object) -> object:
         iterable, r_arg = _unpack("permutations", args, kwds, ("iterable", "r"), 1, 2)

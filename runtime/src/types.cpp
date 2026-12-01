@@ -10,6 +10,7 @@
 #include <cctype>
 
 namespace bella {
+std::size_t own_size(Obj v);                     // runtime/src/sizes.cpp: the compiled object's own bytes
 
 Obj type_lookup(ClassObject* c, const Str* name) {
     auto hit = c->lookup(name);
@@ -1641,6 +1642,7 @@ Ref object_delattr(Obj self, Args a) {
     });
     return none_ref();
 }
+Ref size_ref(Obj self) { return int_from_i64(static_cast<std::int64_t>(own_size(self))); }
 Ref object_format(Obj self, Args a) {
     onearg(a, "object.__format__");
     const Str* spec = as_str(a.pos(0));
@@ -3875,6 +3877,25 @@ void init_types() {
     method(t.object, "__repr__", object_repr);
     method(t.object, "__str__", object_str);
     method(t.object, "__format__", object_format);
+    // __sizeof__: the compiled object's own bytes (runtime/src/sizes.cpp; spec section 2), object's and the types' that
+    // CPython gives one of their own (a coroutine and an async generator have no instances yet)
+#define BELLA_SIZEOF(cls, text) method(cls, "__sizeof__", [](Obj self, Args a) -> Ref { noargs(a, text ".__sizeof__"); return size_ref(self); })
+    BELLA_SIZEOF(t.object, "object");
+    BELLA_SIZEOF(t.int_, "int");
+    BELLA_SIZEOF(t.str, "str");
+    BELLA_SIZEOF(t.list, "list");
+    BELLA_SIZEOF(t.dict, "dict");
+    BELLA_SIZEOF(t.frozendict, "frozendict");
+    BELLA_SIZEOF(t.set, "set");
+    BELLA_SIZEOF(t.frozenset, "frozenset");
+    BELLA_SIZEOF(t.bytearray, "bytearray");
+    BELLA_SIZEOF(t.type, "type");
+    BELLA_SIZEOF(t.code, "code");
+    BELLA_SIZEOF(t.generator, "generator");
+    BELLA_SIZEOF(no_instances_yet("frame"), "frame");
+    BELLA_SIZEOF(no_instances_yet("coroutine"), "coroutine");
+    BELLA_SIZEOF(no_instances_yet("async_generator"), "async_generator");
+#undef BELLA_SIZEOF
     method(t.object, "__setattr__", object_setattr);
     method(t.object, "__delattr__", object_delattr);
     method(t.object, "__init_subclass__", object_init_subclass, Binding::ClassMethod);

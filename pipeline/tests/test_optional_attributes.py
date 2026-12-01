@@ -150,15 +150,17 @@ for kind, obj in KINDS.items():
 
 
 # A name CPython has and the runtime lacks (conformance/names-baseline.txt) stops by name on the optional path as on the
-# other, through each of its three lookups: an instance's (the header's missing-name hook), a class's and a C type's object's
-# (refuse_absent_attribute)
-STOPS = {"instance": ("Plain()", "__sizeof__", "object.__sizeof__"), "class": ("Plain", "__text_signature__", "type.__text_signature__"),
-         "list": ("[]", "__sizeof__", "list.__sizeof__")}
+# other, through each of its three lookups: an instance's (the header's missing-name hook; a class of the program's over
+# one of CPython's that lacks a name, object lacking none since the runtime's own sizes, C-3-94), a class's and a C type's
+# object's (refuse_absent_attribute)
+STOPS = {"instance": ("Plain()", "__weakref__", "UnsupportedOperation.__weakref__"),
+         "class": ("Plain", "__text_signature__", "type.__text_signature__"), "range": ("range(1)", "__bool__", "range.__bool__")}
 STOP_PROGRAM = '''\
+import io
 import sys
 
 
-class Plain:
+class Plain(io.UnsupportedOperation):
     pass
 
 
