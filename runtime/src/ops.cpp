@@ -8,6 +8,7 @@
 #include <tuple>
 
 namespace bella {
+void refuse_own_hash_name(Obj v);                // runtime/src/call.cpp: a str subclass's name whose hash or equality is its own
 
 // an int's value when it is an immediate's size: an immediate, a bool, or an int subclass's instance
 // holding one. A big int answers false here, and is_int true: a path that takes every int asks is_int.
@@ -1338,6 +1339,7 @@ Ref object_getattribute(Obj self, Args a) {
     if (a.npos != 1) raise_new("TypeError", "expected 1 argument, got " + std::to_string(a.npos));
     const Str* n = as_str(a.pos(0));
     if (n == nullptr) raise_new("TypeError", "attribute name must be string, not '" + type_of(a.pos(0))->name + "'");
+    refuse_own_hash_name(a.pos(0));              // as the builtin getattr's (the str subclass sweep)
     if (is_kind(self, Kind::Class)) throw NotImplemented("object.__getattribute__ of a class");
     if (!type_lookup(type_of(self), BELLA_NAME("__getattr__")).is_unset())
         throw NotImplemented("object.__getattribute__ of an object whose class has __getattr__");

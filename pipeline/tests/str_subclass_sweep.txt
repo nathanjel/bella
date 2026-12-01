@@ -1,0 +1,421 @@
+"""RL-931's and RL-943's class, swept: a str subclass's object where CPython's C reads an exact str. Each row hands one
+fresh object of S (its __hash__ and __eq__ log their calls; a weak reference tells whether it is kept) to one entry point
+that takes a name or a key, and prints what comes back (its type and value), the calls, and whether the object is still
+alive once the row lets go of its own reference; each row again with P, a subclass with str's own hash and equality
+(` [plain]`). prog.py <row>; `list` prints the rows."""
+import gc
+import json
+import operator
+import os
+import sys
+import types
+import weakref
+from collections.abc import Callable
+
+log: list[str] = []
+KEEP: list[object] = []                          # what a row made, alive past the row: whether it holds the object shows
+
+
+class S(str):
+    def __hash__(self) -> int:
+        log.append("hash " + str.__str__(self))
+        return str.__hash__(self)
+
+    def __eq__(self, other: object) -> bool:
+        log.append("eq " + str.__str__(self))
+        return str.__eq__(self, other)
+
+    __ne__ = str.__ne__
+
+
+class P(str):                                    # a subclass with str's own hash and equality
+    pass
+
+
+class Holder:
+    pass
+
+
+def shown(v: object) -> str:
+    if isinstance(v, str):
+        return type(v).__name__ + ":" + str.__str__(v)
+    if isinstance(v, (list, tuple)):
+        return type(v).__name__ + "[" + ", ".join(shown(x) for x in v) + "]"
+    return type(v).__name__ + ":" + repr(v)
+
+
+ROWS: dict[str, Callable[[S], object]] = {}
+
+
+def row(name: str) -> Callable[[Callable[[S], object]], Callable[[S], object]]:
+    def put(f: Callable[[S], object]) -> Callable[[S], object]:
+        ROWS[name] = f
+        return f
+    return put
+
+
+@row("getattr")
+def _(s: S) -> object:
+    h = Holder()
+    h.x = 1  # type: ignore[attr-defined]
+    KEEP.append(h)
+    return getattr(h, s)
+
+
+@row("getattr default")
+def _(s: S) -> object:
+    return getattr(Holder(), s, "default")
+
+
+@row("hasattr")
+def _(s: S) -> object:
+    h = Holder()
+    h.x = 1  # type: ignore[attr-defined]
+    KEEP.append(h)
+    return hasattr(h, s)
+
+
+@row("setattr then key")
+def _(s: S) -> object:
+    h = Holder()
+    setattr(h, s, 1)
+    KEEP.append(h)
+    return [k for k in vars(h)]
+
+
+@row("setattr then read")
+def _(s: S) -> object:
+    h = Holder()
+    setattr(h, s, 1)
+    KEEP.append(h)
+    return h.x  # type: ignore[attr-defined]
+
+
+@row("delattr")
+def _(s: S) -> object:
+    h = Holder()
+    h.x = 1  # type: ignore[attr-defined]
+    delattr(h, s)
+    KEEP.append(h)
+    return hasattr(h, "x")
+
+
+@row("object.__getattribute__")
+def _(s: S) -> object:
+    h = Holder()
+    h.x = 1  # type: ignore[attr-defined]
+    KEEP.append(h)
+    return object.__getattribute__(h, s)
+
+
+@row("object.__setattr__")
+def _(s: S) -> object:
+    h = Holder()
+    object.__setattr__(h, s, 1)
+    KEEP.append(h)
+    return [k for k in vars(h)]
+
+
+@row("object.__delattr__")
+def _(s: S) -> object:
+    h = Holder()
+    h.x = 1  # type: ignore[attr-defined]
+    object.__delattr__(h, s)
+    return hasattr(h, "x")
+
+
+@row("attrgetter")
+def _(s: S) -> object:
+    h = Holder()
+    h.x = 1  # type: ignore[attr-defined]
+    KEEP.append(h)
+    return operator.attrgetter(s)(h)
+
+
+@row("vars key then attribute")
+def _(s: S) -> object:
+    h = Holder()
+    vars(h)[s] = 1
+    KEEP.append(h)
+    return h.x  # type: ignore[attr-defined]
+
+
+@row("class setattr then key")
+def _(s: S) -> object:
+    C = type("C", (), {})
+    setattr(C, s, 1)
+    KEEP.append(C)
+    return [k for k in vars(C) if str.__str__(k) == "x"]
+
+
+@row("module setattr then key")
+def _(s: S) -> object:
+    m = types.ModuleType("m")
+    setattr(m, s, 1)
+    KEEP.append(m)
+    return [k for k in vars(m) if str.__str__(k) == "x"]
+
+
+@row("module getattr")
+def _(s: S) -> object:
+    m = types.ModuleType("m")
+    m.x = 1  # type: ignore[attr-defined]
+    KEEP.append(m)
+    return getattr(m, s)
+
+
+@row("globals key then name")
+def _(s: S) -> object:
+    g: dict[str, object] = {}
+    g[s] = 5
+    KEEP.append(g)
+    return [k for k in g]
+
+
+@row("keyword argument")
+def _(s: S) -> object:
+    def f(**kw: object) -> object:
+        return [k for k in kw]
+    KEEP.append(f)
+    return f(**{s: 1})
+
+
+@row("keyword to a parameter")
+def _(s: S) -> object:
+    def f(x: int = 0) -> int:
+        return x
+    KEEP.append(f)
+    return f(**{s: 7})
+
+
+@row("dict(**)")
+def _(s: S) -> object:
+    return [k for k in dict(**{s: 1})]
+
+
+@row("dict lookup by str")
+def _(s: S) -> object:
+    return {s: 1}["x"]
+
+
+@row("str in set")
+def _(s: S) -> object:
+    return "x" in {s}
+
+
+@row("module name")
+def _(s: S) -> object:
+    m = types.ModuleType(s)
+    KEEP.append(m)
+    return m.__name__
+
+
+@row("function __name__")
+def _(s: S) -> object:
+    def f() -> None:
+        pass
+    f.__name__ = s
+    KEEP.append(f)
+    return f.__name__
+
+
+@row("function __qualname__")
+def _(s: S) -> object:
+    def f() -> None:
+        pass
+    f.__qualname__ = s
+    KEEP.append(f)
+    return f.__qualname__
+
+
+@row("class __name__")
+def _(s: S) -> object:
+    C = type("C", (), {})
+    C.__name__ = s
+    KEEP.append(C)
+    return C.__name__
+
+
+@row("class __qualname__")
+def _(s: S) -> object:
+    C = type("C", (), {})
+    C.__qualname__ = s
+    KEEP.append(C)
+    return C.__qualname__
+
+
+@row("module __name__ replaced")
+def _(s: S) -> object:
+    m = types.ModuleType(s)
+    m.__name__ = "other"
+    KEEP.append(m)
+    return m.__name__
+
+
+@row("function __name__ replaced")
+def _(s: S) -> object:
+    def f() -> None:
+        pass
+    f.__name__ = s
+    f.__name__ = "y"
+    KEEP.append(f)
+    return f.__name__
+
+
+@row("class __name__ replaced")
+def _(s: S) -> object:
+    C = type("C", (), {})
+    C.__name__ = s
+    C.__name__ = "Y"
+    KEEP.append(C)
+    return C.__name__
+
+
+@row("join one")
+def _(s: S) -> object:
+    return "".join([s])
+
+
+@row("join two")
+def _(s: S) -> object:
+    return "-".join([s, s])
+
+
+@row("format")
+def _(s: S) -> object:
+    return format(s)
+
+
+@row("f-string")
+def _(s: S) -> object:
+    return f"{s}"
+
+
+@row("str()")
+def _(s: S) -> object:
+    return str(s)
+
+
+@row("concatenate")
+def _(s: S) -> object:
+    return s + ""
+
+
+@row("percent")
+def _(s: S) -> object:
+    return "%s" % s
+
+
+@row("__str__")
+def _(s: S) -> object:
+    return s.__str__()
+
+
+@row("upper")
+def _(s: S) -> object:
+    return s.upper()
+
+
+@row("sys.intern")
+def _(s: S) -> object:
+    return sys.intern(s)
+
+
+@row("os.fspath")
+def _(s: S) -> object:
+    return os.fspath(s)
+
+
+@row("os.path.join")
+def _(s: S) -> object:
+    return os.path.join(s, "b")
+
+
+@row("json.dumps key")
+def _(s: S) -> object:
+    return json.dumps({s: 1})
+
+
+@row("int()")
+def _(s: S) -> object:
+    return int(type(s)("5"))
+
+
+@row("compare")
+def _(s: S) -> object:
+    return s == "x"
+
+
+@row("hash")
+def _(s: S) -> object:
+    return hash(s) == hash("x")
+
+
+@row("__import__")
+def _(s: S) -> object:
+    return __import__(type(s)("json")).__name__
+
+
+@row("importlib")
+def _(s: S) -> object:
+    import importlib
+    return importlib.import_module(type(s)("json")).__name__
+
+
+@row("super attribute")
+def _(s: S) -> object:
+    class B:
+        x = 1
+
+    class D(B):
+        def get(self) -> object:
+            return getattr(super(), s)
+    return D().get()
+
+
+@row("__slots__ name")
+def _(s: S) -> object:
+    C = type("C", (), {"__slots__": (s,)})
+    c = C()
+    setattr(c, "x", 3)
+    KEEP.append(C)
+    KEEP.append(c)
+    return [type(k).__name__ for k in C.__slots__], getattr(c, "x")  # type: ignore[attr-defined]
+
+
+@row("type namespace key")
+def _(s: S) -> object:
+    C = type("C", (), {s: 1})
+    KEEP.append(C)
+    return [k for k in vars(C) if str.__str__(k) == "x"], getattr(C, "x")
+
+
+@row("dict get")
+def _(s: S) -> object:
+    h = Holder()
+    h.x = 1  # type: ignore[attr-defined]
+    KEEP.append(h)
+    return h.__dict__.get(s)
+
+
+def run(name: str) -> None:
+    plain = name.endswith(" [plain]")
+    name = name.removesuffix(" [plain]")
+    s = P("x") if plain else S("x")
+    alive = weakref.ref(s)
+    log.clear()
+    try:
+        what = shown(ROWS[name](s))             # the result is let go of here
+    except Exception as e:
+        what = "raised " + type(e).__name__
+    calls = list(log)
+    del s
+    gc.collect()
+    print(name + (" [plain]" if plain else ""), "|", what, "|", calls, "| kept", alive() is not None)
+
+
+if __name__ == "__main__":
+    if sys.argv[1] == "list":
+        print("\n".join([*ROWS, *(r + " [plain]" for r in ROWS)]))
+    else:
+        run(sys.argv[1])

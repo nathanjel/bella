@@ -820,6 +820,18 @@ bool real_issubclass(Obj derived, Obj cls) {
     return false;
 }
 
+// An attribute name of a subclass of str whose __hash__ or __eq__ is its own: CPython's dict calls them in the lookup, and the
+// runtime's lookups are by intern's str (the builtins getattr, hasattr, setattr, delattr and object's three methods)
+void refuse_own_hash_name(Obj v) {
+    if (!is_exact_str(v) && (type_lookup(type_of(v), BELLA_NAME("__hash__")) != type_lookup(types().str, BELLA_NAME("__hash__")) ||
+                             type_lookup(type_of(v), BELLA_NAME("__eq__")) != type_lookup(types().str, BELLA_NAME("__eq__"))))
+        throw NotImplemented("an attribute name of a subclass of str with a __hash__ or __eq__ of its own (CPython has it; the runtime does not yet)");
+}
+// what CPython's dict keeps as its key is the object given: a store by a subclass of str's object stops (setattr, object.__setattr__)
+void refuse_subclass_name_store(Obj v) {
+    if (as_str(v) != nullptr && !is_exact_str(v))
+        throw NotImplemented("storing an attribute by a name of a subclass of str (CPython has it; the runtime does not yet)");
+}
 namespace {
 Ref b_isinstance(Obj, Args a) {
     clinic(a, "isinstance", "isinstance", 2, 2);
@@ -828,9 +840,7 @@ Ref b_isinstance(Obj, Args a) {
 Ref attr_name(Obj v) {
     const Str* s = as_str(v);
     if (s == nullptr) raise_new("TypeError", "attribute name must be string, not '" + type_of(v)->name + "'");
-    if (!is_exact_str(v) && (type_lookup(type_of(v), BELLA_NAME("__hash__")) != type_lookup(types().str, BELLA_NAME("__hash__")) ||
-                             type_lookup(type_of(v), BELLA_NAME("__eq__")) != type_lookup(types().str, BELLA_NAME("__eq__"))))
-        throw NotImplemented("an attribute name of a subclass of str with a __hash__ or __eq__ of its own (CPython has it; the runtime does not yet)");
+    refuse_own_hash_name(v);
     return Ref::share(Obj::of(intern(s->text)));
 }
 Ref b_getattr(Obj, Args a) {
@@ -850,8 +860,7 @@ Ref b_hasattr(Obj, Args a) {
 Ref b_setattr(Obj, Args a) {
     clinic(a, "setattr", "setattr", 3, 3);
     Ref n = attr_name(a.pos(1));
-    if (as_str(a.pos(1)) != nullptr && !is_exact_str(a.pos(1)))   // CPython's dict keeps the object as its key
-        throw NotImplemented("storing an attribute by a name of a subclass of str (CPython has it; the runtime does not yet)");
+    refuse_subclass_name_store(a.pos(1));
     setattr(a.pos(0), static_cast<const Str*>(n.get().object()), a.pos(2));
     return none_ref();
 }

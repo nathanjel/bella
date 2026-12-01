@@ -12,6 +12,8 @@
 namespace bella {
 std::size_t own_size(Obj v);                     // runtime/src/sizes.cpp: the compiled object's own bytes
 void require_utf8(Obj text);                     // runtime/src/bytes.cpp: PyUnicode_AsUTF8AndSize's UnicodeEncodeError
+void refuse_own_hash_name(Obj v);                // runtime/src/call.cpp: a str subclass's name whose hash or equality is its own
+void refuse_subclass_name_store(Obj v);          // runtime/src/call.cpp: a store by a str subclass's name
 
 Obj type_lookup(ClassObject* c, const Str* name) {
     auto hit = c->lookup(name);
@@ -1616,6 +1618,8 @@ Ref object_setattr(Obj self, Args a) {
     arity(a, "__setattr__", 2, 2);
     const Str* n = as_str(a.pos(0));
     if (n == nullptr) raise_new("TypeError", "attribute name must be string, not '" + type_of(a.pos(0))->name + "'");
+    refuse_own_hash_name(a.pos(0));              // as the builtin setattr's (the str subclass sweep)
+    refuse_subclass_name_store(a.pos(0));
     if (!is_kind(self, Kind::Instance) && !is_subclass_instance(self)) throw NotImplemented("object.__setattr__ on a C++ type's object");
     refuse_readonly_member(self, intern(n->text), a.pos(1));
     if (type_lookup(type_of(self), intern(n->text)).is_unset()) refuse_absent_data_descriptor(self, intern(n->text));
@@ -1632,6 +1636,7 @@ Ref object_delattr(Obj self, Args a) {
     arity(a, "__delattr__", 1, 1);
     const Str* n = as_str(a.pos(0));
     if (n == nullptr) raise_new("TypeError", "attribute name must be string, not '" + type_of(a.pos(0))->name + "'");
+    refuse_own_hash_name(a.pos(0));              // as the builtin delattr's (the str subclass sweep)
     if (!is_kind(self, Kind::Instance) && !is_subclass_instance(self)) throw NotImplemented("object.__delattr__ on a C++ type's object");
     refuse_readonly_member(self, intern(n->text), Obj{});
     if (type_lookup(type_of(self), intern(n->text)).is_unset()) refuse_absent_data_descriptor(self, intern(n->text));

@@ -1,0 +1,28 @@
+getattr	an attribute name of a subclass of str with a __hash__ or __eq__ of its own
+getattr default	an attribute name of a subclass of str with a __hash__ or __eq__ of its own
+hasattr	an attribute name of a subclass of str with a __hash__ or __eq__ of its own
+setattr then key	an attribute name of a subclass of str with a __hash__ or __eq__ of its own
+setattr then read	an attribute name of a subclass of str with a __hash__ or __eq__ of its own
+delattr	an attribute name of a subclass of str with a __hash__ or __eq__ of its own
+object.__getattribute__	an attribute name of a subclass of str with a __hash__ or __eq__ of its own
+object.__setattr__	an attribute name of a subclass of str with a __hash__ or __eq__ of its own
+object.__delattr__	an attribute name of a subclass of str with a __hash__ or __eq__ of its own
+attrgetter	an attribute name of a subclass of str with a __hash__ or __eq__ of its own
+class setattr then key	an attribute name of a subclass of str with a __hash__ or __eq__ of its own
+module setattr then key	an attribute name of a subclass of str with a __hash__ or __eq__ of its own
+module getattr	an attribute name of a subclass of str with a __hash__ or __eq__ of its own
+keyword argument	a subclass of str as a keyword's name
+keyword to a parameter	a subclass of str as a keyword's name
+dict(**)	a subclass of str as a keyword's name
+__import__	an import by a name whose class overrides str's __eq__
+super attribute	an attribute name of a subclass of str with a __hash__ or __eq__ of its own
+type namespace key	a subclass of str as a name in a class's namespace
+setattr then key [plain]	storing an attribute by a name of a subclass of str
+setattr then read [plain]	storing an attribute by a name of a subclass of str
+object.__setattr__ [plain]	storing an attribute by a name of a subclass of str
+class setattr then key [plain]	storing an attribute by a name of a subclass of str
+module setattr then key [plain]	storing an attribute by a name of a subclass of str
+keyword argument [plain]	a subclass of str as a keyword's name
+keyword to a parameter [plain]	a subclass of str as a keyword's name
+dict(**) [plain]	a subclass of str as a keyword's name
+type namespace key [plain]	a subclass of str as a name in a class's namespace
