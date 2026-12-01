@@ -10,7 +10,9 @@ log = []
 
 def shown(e):
     """an exception as the row prints it: its type, its args, its notes, its context's type (no machine numbers)"""
-    args = e.args if not isinstance(e, RecursionError) else (str(e).split(")")[-1],)
+    # a RecursionError's message says which of CPython's two depth checks fired first, which the native stack's addresses
+    # decide (they move with ASLR): not the same at each run of CPython itself, so its type and notes are what is shown
+    args = e.args if not isinstance(e, RecursionError) else ()
     ctx = type(e.__context__).__name__ if e.__context__ is not None else None
     if isinstance(e, json.JSONDecodeError):
         args = (e.msg, e.pos, e.lineno, e.colno, type(e.doc).__name__)
