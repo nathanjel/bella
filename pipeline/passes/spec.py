@@ -2,7 +2,8 @@
 
 The pass manager refuses to run a pass whose record is incomplete, and derives the pass order
 from the facts (design document, section 8). The proof ladder (section 9) is recorded in
-``status``: stated -> tested -> validated -> proved.
+``status``: stated -> tested -> validated -> proved; ``evidence`` names what holds a status past "stated": the test modules,
+the conformance cases (by clause id) and the make targets that run the pass against CPython (the final round's D2).
 """
 from __future__ import annotations
 
@@ -71,6 +72,7 @@ class PassSpec:
     obligations: tuple[Obligation, ...] = ()
     discharge: Discharge = Discharge.TESTED
     status: str = "stated"          # stated | tested | validated | proved
+    evidence: tuple[str, ...] = ()  # what holds the status: "pipeline/tests/...py", "conformance/cases/C-x-yy", "make <target>"
 
     def complete(self) -> list[str]:
         """Reasons the record is incomplete (empty means runnable)."""
@@ -84,6 +86,8 @@ class PassSpec:
             problems.append("a lowering pass needs a semantics-preservation obligation")
         if self.status not in ("stated", "tested", "validated", "proved"):
             problems.append(f"unknown status {self.status}")
+        if self.status != "stated" and not self.evidence:
+            problems.append(f"status {self.status} names no evidence")
         return problems
 
 

@@ -243,6 +243,7 @@ def lifetimes_code(code: G.Code) -> G.Code:
         Obligation("terminates", "structural recursion; the loop fixpoint grows a finite set of temporaries"),
     ),
     discharge=Discharge.TESTED, status="tested",
+    evidence=("pipeline/tests/test_l2.py", "pipeline/tests/test_temp_slots.py", "pipeline/tests/test_item_lifetime.py", "make eval2-corpus", "make compiled-corpus"),
 ))
 def lifetimes(m: G.Module) -> G.Module:
     return replace(m, code=lifetimes_code(m.code))

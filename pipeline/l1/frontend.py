@@ -401,6 +401,7 @@ class _FoldConstants(ast.NodeTransformer):
         Obligation("terminates", "one probe a node, a folded node not entered"),
     ),
     discharge=Discharge.TESTED, status="tested",
+    evidence=("conformance/cases/C-3-93", "pipeline/tests/test_review_2026_11_26_f48.py", "make eval1-corpus", "make targets-eval1", "make compiled-corpus"),
 ))
 def fold_constants(tree: ast.Module) -> ast.Module:
     folded = _FoldConstants("annotations" in getattr(tree, "bella_future", frozenset())).visit(tree)
@@ -636,6 +637,7 @@ def _setup_annotations() -> ast.stmt:
         Obligation("terminates", "one rewrite per annotated statement and per scope"),
     ),
     discharge=Discharge.TESTED, status="tested",
+    evidence=("pipeline/tests/test_l1_annotations.py", "conformance/cases/C-3-21", "make eval1-corpus", "make targets-eval1", "make compiled-corpus"),
 ))
 def desugar_annotations(tree: ast.Module) -> ast.Module:
     return _Annotations("annotations" in getattr(tree, "bella_future", ())).run(tree)
@@ -832,6 +834,7 @@ def _assign_tuple(names: list[str], value: ast.expr) -> ast.stmt:
         Obligation("terminates", "one rewrite per generic definition or alias"),
     ),
     discharge=Discharge.TESTED, status="tested",
+    evidence=("pipeline/tests/test_l1_annotations.py", "conformance/cases/C-3-24", "conformance/cases/C-3-25", "make eval1-corpus", "make targets-eval1", "make compiled-corpus"),
 ))
 def desugar_type_params(tree: ast.Module) -> ast.Module:
     return ast.fix_missing_locations(_TypeParams().run(tree))
@@ -945,6 +948,7 @@ class _FunctionAnnotations:
         Obligation("terminates", "one rewrite per annotated function"),
     ),
     discharge=Discharge.TESTED, status="tested",
+    evidence=("pipeline/tests/test_l1_functions.py", "conformance/cases/C-3-26", "make eval1-corpus", "make targets-eval1", "make compiled-corpus"),
 ))
 def desugar_function_annotations(tree: ast.Module) -> ast.Module:
     return ast.fix_missing_locations(_FunctionAnnotations("annotations" in getattr(tree, "bella_future", ())).run(tree))
@@ -1260,6 +1264,7 @@ class _ClassBodies:
         Obligation("terminates", "one rewrite per class and per super() call"),
     ),
     discharge=Discharge.TESTED, status="tested",
+    evidence=("pipeline/tests/test_l1_classes.py", "conformance/cases/C-3-27", "make eval1-corpus", "make targets-eval1", "make compiled-corpus"),
 ))
 def desugar_class_body(tree: ast.Module) -> ast.Module:
     return ast.fix_missing_locations(_ClassBodies("annotations" in getattr(tree, "bella_future", ())).run(tree))
@@ -1353,6 +1358,7 @@ class _PrivateNames:
         Obligation("terminates", "one visit per node"),
     ),
     discharge=Discharge.TESTED, status="tested",
+    evidence=("pipeline/tests/test_l1_classes.py", "conformance/cases/C-3-20", "make eval1-corpus", "make targets-eval1", "make compiled-corpus"),
 ))
 def desugar_private_names(tree: ast.Module) -> ast.Module:
     _PrivateNames().visit(tree)
@@ -1473,6 +1479,7 @@ def _call(intrinsic: str, *args: ast.expr) -> ast.Call:
         Obligation("terminates", "one rewrite per import statement"),
     ),
     discharge=Discharge.TESTED, status="tested",
+    evidence=("pipeline/tests/test_l1_imports.py", "conformance/cases/C-8-01", "conformance/cases/C-8-02", "make eval1-corpus", "make targets-eval1", "make compiled-corpus"),
 ))
 def desugar_imports(tree: ast.Module) -> ast.Module:
     return ast.fix_missing_locations(_Imports().run(tree))
@@ -1502,6 +1509,7 @@ class _SeveralTargets(ast.NodeTransformer):
         Obligation("terminates", "one rewrite per assignment"),
     ),
     discharge=Discharge.TESTED, status="tested",
+    evidence=("pipeline/tests/test_l1_forms.py", "conformance/cases/C-3-28", "make eval1-corpus", "make targets-eval1", "make compiled-corpus"),
 ))
 def desugar_several_targets(tree: ast.Module) -> ast.Module:
     return _as_module(ast.fix_missing_locations(_SeveralTargets().visit(tree)))
@@ -1766,6 +1774,7 @@ def _is_not_none(name: str) -> ast.expr:
         Obligation("terminates", "one rewrite per match statement and per pattern node"),
     ),
     discharge=Discharge.TESTED, status="tested",
+    evidence=("pipeline/tests/test_l1_match.py", "pipeline/tests/test_match_stores.py", "conformance/cases/C-3-66", "make eval1-corpus", "make targets-eval1", "make compiled-corpus"),
 ))
 def desugar_match(tree: ast.Module) -> ast.Module:
     return _as_module(ast.fix_missing_locations(_Match().visit(tree)))
@@ -1800,6 +1809,7 @@ class _ChainedCompare(ast.NodeTransformer):
         Obligation("terminates", "one rewrite per Compare node"),
     ),
     discharge=Discharge.TESTED, status="tested",
+    evidence=("pipeline/tests/test_review_2026_11_01.py", "conformance/cases/C-2-01", "make eval1-corpus", "make targets-eval1", "make compiled-corpus"),
 ))
 def desugar_chained_compare(tree: ast.Module) -> ast.Module:
     return _as_module(ast.fix_missing_locations(_ChainedCompare().visit(tree)))
@@ -1896,6 +1906,7 @@ finally:
         Obligation("terminates", "one expansion per with-item"),
     ),
     discharge=Discharge.TESTED, status="tested",
+    evidence=("pipeline/tests/test_frontend_eval1.py", "conformance/cases/C-3-13", "conformance/cases/C-3-41", "make eval1-corpus", "make targets-eval1", "make compiled-corpus"),
 ))
 def desugar_with(tree: ast.Module) -> ast.Module:
     return _as_module(ast.fix_missing_locations(_With().visit(tree)))
@@ -1985,6 +1996,7 @@ class _TryStar(ast.NodeTransformer):
         Obligation("terminates", "one expansion per try statement"),
     ),
     discharge=Discharge.TESTED, status="tested",
+    evidence=("pipeline/tests/test_frontend_eval1.py", "conformance/cases/C-3-49", "conformance/cases/C-3-62", "make eval1-corpus", "make targets-eval1", "make compiled-corpus"),
 ))
 def desugar_try_star(tree: ast.Module) -> ast.Module:
     return _as_module(ast.fix_missing_locations(_TryStar().visit(tree)))
@@ -2252,6 +2264,7 @@ def _hoist(stmts: list[ast.stmt], scope: str = "module", globals_: frozenset[str
         Obligation("terminates", "one helper per comprehension"),
     ),
     discharge=Discharge.TESTED, status="tested",
+    evidence=("pipeline/tests/test_l1_forms.py", "conformance/cases/C-3-14", "make eval1-corpus", "make targets-eval1", "make compiled-corpus"),
 ))
 def desugar_listcomp(tree: ast.Module) -> ast.Module:
     tree.body = _hoist(tree.body, "module", module_frame=True)
@@ -2389,6 +2402,7 @@ class _TemplateStr(_FString):
         Obligation("terminates", "one rewrite per JoinedStr"),
     ),
     discharge=Discharge.TESTED, status="tested",
+    evidence=("conformance/cases/C-3-26", "conformance/cases/C-3-45", "make eval1-corpus", "make targets-eval1", "make compiled-corpus"),
 ))
 def desugar_fstring(tree: ast.Module) -> ast.Module:
     return _as_module(ast.fix_missing_locations(_TemplateStr().visit(tree)))
@@ -2430,6 +2444,7 @@ class _Decorators(ast.NodeTransformer):
         Obligation("terminates", "one rewrite per decorated def"),
     ),
     discharge=Discharge.TESTED, status="tested",
+    evidence=("pipeline/tests/test_l1_functions.py", "conformance/cases/C-3-22", "make eval1-corpus", "make targets-eval1", "make compiled-corpus"),
 ))
 def desugar_decorators(tree: ast.Module) -> ast.Module:
     return _as_module(ast.fix_missing_locations(_Decorators().visit(tree)))
@@ -2776,6 +2791,7 @@ class _ToL1WithWalrus(_ToL1):
         Obligation("terminates", "structural recursion over the ast"),
     ),
     discharge=Discharge.TESTED, status="tested",
+    evidence=("pipeline/tests/test_frontend_eval1.py", "pipeline/tests/test_l1_pretty.py", "make slice", "make eval1-corpus", "make targets-eval1", "make compiled-corpus"),
 ))
 def to_l1(tree: ast.Module) -> L.Module:
     return _ToL1WithWalrus().module(tree, getattr(tree, "bella_source", "<module>"))

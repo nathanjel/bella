@@ -908,7 +908,7 @@ author has seen the measurement. In this order:
      RL-489 dropped and noted, the author, 2026-12-02), ~~C11 the stack guard of the
      other recursions~~ (done: `isinstance` and `issubclass` over nested tuples, C-3-95; the report of a long chain of causes
      already agreed, 100 000 links), ~~A1 the containers' `repr` in C++ and a lower stack default~~ (done: 5cc8f48, C-3-96; 32 MiB, the author's A, spec v0.77), ~~E2 the plain missing names~~ (done 2026-12-02: C-3-97; 33 names, with `struct.error`'s `__weakref__` and tp_name; the missing list 195 -> 162; `inspect.signature` of a built-in type now reaches E-01's parser stop or CPython's ValueError), ~~A3 the exit's two sweeps~~ (done 2026-12-02: `test_exit_sweep.py`, 90 rows; the step rows all agree; one class found, RL-1123, 36 rows, to the author), B2's words
-     under E-02 (to the author), C15 the upstream report drafted (to the author), D1 and D2 the documents; then an external
+     under E-02 (to the author), C15 the upstream report drafted (to the author), D1 and D2 the documents (D2 done 2026-12-02: each PassSpec names its evidence, `test_pass_evidence.py`; D1 drafted, in review); then an external
      review of phase 1; then phase 2, which takes the items marked P2 there.
 * ~~**The walks CPython does in C, cheaper on the stack** (the author, 2026-12-01, option C; DECISIONS): the containers' `repr`
   (list, tuple, dict, set, frozenset, frozendict, the dict views) in C++ as CPython's C writes them, as `json`'s walk was, and

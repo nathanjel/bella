@@ -599,6 +599,7 @@ class _Code:
         Obligation("terminates", "structural recursion over L1"),
     ),
     discharge=Discharge.TESTED, status="tested",
+    evidence=("pipeline/tests/test_l2.py", "pipeline/tests/test_l2_resolve.py", "make eval2-corpus", "make targets-eval2", "make compiled-corpus"),
 ))
 def to_l2(m: L.Module) -> G.Module:
     scopes = resolve(m)
