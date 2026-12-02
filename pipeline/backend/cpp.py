@@ -24,7 +24,7 @@ order, and `frame.line = n` marks the source lines. The rules (docs/emitter.md):
   inlined comprehension's entry, a generator's making, a resume into `yield from`, by `throw()` or by
   `close()`; nor in the prelude (design item 2), which stands for CPython's C and for its importlib,
   whose looks a compiled program does not repeat, nor in a library module that stands for a C
-  accelerator (pipeline/build.py, LOOK_FREE).
+  accelerator (pipeline/build.py, STAND_FOR_C).
 """
 from __future__ import annotations
 
@@ -755,7 +755,7 @@ class Emitter:
     def look(self, indent: int) -> None:
         """Where CPython's eval loop looks for signals at a frame's start (RESUME). None in a prelude unit (design item
         2): the prelude stands for CPython's C, and for its importlib, whose looks a compiled program does not repeat;
-        nor in a library module that stands for a C accelerator (pipeline/build.py, LOOK_FREE)."""
+        nor in a library module that stands for a C accelerator (pipeline/build.py, STAND_FOR_C)."""
         if self.looks:
             self.add(indent, "BELLA_LOOK();")
 

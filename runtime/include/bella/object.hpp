@@ -1,9 +1,10 @@
 // bella/object.hpp -- the object model: values, counting, classes, instance storage and inline
 // caches, written from the reference model (refmodel/objects.py), rule for rule (TODO task 3).
 //
-// Single-threaded first, as task 3 says: plain counters, no atomics, no collector. The design's
-// biased counting (design section 3) comes with threads; classes are never freed here (the cycle
-// collector frees them later: a class's MRO holds itself, spec D-04), only disposed.
+// Single-threaded first, as task 3 says: plain counters, no atomics. The cycle collector, by trial
+// deletion (D-12; the author, 2026-11-14), is written from the model too (runtime/src/gc.cpp), and a
+// class is counted and freed when its last reference goes (C-3-12). The design's biased counting
+// (design section 3) comes with threads.
 //
 // What the model states, and this header implements:
 //  * Attribute lookup in Python's order: data descriptor on the class (slots are data

@@ -9,8 +9,8 @@ Invariants of the level (checked by ``pipeline.l1.wf``):
   ``Truth`` node, so a later pass can resolve it per type;
 * every bare name is statically bound somewhere in its scope chain or is a builtin.
 
-This is the toy subset used by the first slice. It is deliberately smaller than Python: nodes
-the frontend does not produce yet raise ``Unsupported`` with the construct's name, so the gap
+It began as the first slice's toy subset and now carries the dialect the frontend lowers; a
+node the frontend does not produce raises ``Unsupported`` with the construct's name, so a gap
 is visible rather than approximated.
 """
 from __future__ import annotations

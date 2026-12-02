@@ -68,7 +68,7 @@ The **decision** column is the author's, filled in as each is decided.
 
 | # | Item | Source | Kind, effort | Recommendation | Decision |
 | --- | --- | --- | --- | --- | --- |
-| D1 | The documents consolidated: design sections 3 to 10 rewritten around the final decisions, 13 to 15 kept as history | review log D-2 | docs, one to two days | now (the review round reads them) || now (as recommended, 2026-12-01) |
+| D1 | The documents consolidated: design sections 3 to 10 rewritten around the final decisions, 13 to 15 kept as history | review log D-2 | docs, one to two days | now (the review round reads them) || now (as recommended, 2026-12-01) Done 2026-12-02: sections 3 to 10 rewritten as built (978 lines to 679), each claim checked against the code by a second reader (26 corrections); 13 to 15 kept with a note; CLAUDE.md, docs/README.md and measurements.md aligned |
 | D2 | Each `PassSpec`'s status naming its evidence ("tested" pointing at the tests) | review log D-2 | docs, half a day | now (with D1) || now (as recommended, 2026-12-01) Done 2026-12-02: `PassSpec.evidence`, required past "stated"; the 18 records name their tests, cases and gates; `test_pass_evidence.py` |
 | D3 | `bella-lint`, which the deviations' lint rules wait for | spec section 2, E | tooling, days | P2 (or a milestone of its own) || P2, as a variant of ruff rather than a linter of our own (the author, 2026-12-01) |
 

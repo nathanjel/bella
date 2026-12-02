@@ -275,7 +275,7 @@ MAIN_STACK_MIB_MOST = 1 << 20   # 1 TiB: more is no stack a process could have, 
 @cache
 def program_main_stack(directory: Path) -> int:
     """The size of the stack the program runs on, in MiB: `[platform] main_stack_mib` of the nearest `bella.toml` above the
-    program; 64 where there is no policy or it does not say (the runtime keeps to the process's hard limit and stays on the
+    program; 32 where there is no policy or it does not say (the runtime keeps to the process's hard limit and stays on the
     process's stack where that is no smaller: core.cpp)."""
     for d in (directory, *directory.parents):
         policy = d / "bella.toml"

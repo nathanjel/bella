@@ -6,10 +6,10 @@ agent or person working here. It is short on purpose; the documents it points to
 ## Authority
 
 1. `docs/dialect-spec.md` decides what a compiled program must do. On semantics it wins.
-2. `docs/design.md` decides how the compiler and runtime are built (sections 13-15 hold the
-   review resolutions of rounds 1-3; where earlier sections disagree, 13-15 win). Reviews from
-   2026-11-01 on are resolved in `docs/reviews/review-log.md`, and their decisions are folded
-   into the sections they change.
+2. `docs/design.md` decides how the compiler and runtime are built (sections 3-10 describe
+   phase 1 as built, rewritten 2026-12-02; sections 13-15 keep the review rounds of 2026-10-30 as
+   history, and where they differ, 3-10 are current). Reviews from 2026-11-01 on are resolved in
+   `docs/reviews/review-log.md`, and their decisions are folded into the sections they change.
 3. `docs/DECISIONS.md` lists every decision taken; do not reopen one silently. If a decision
    turns out wrong, say so in the PR and record the change there and in the living document.
 4. `docs/feasibility-study.md` is history.

@@ -22,7 +22,7 @@ Gate 0 is design section 14's four requirements. All four are met, and phase 1's
 `make closure` computes the closure of the phase-1 manifest from the pinned standard library, on CPython 3.15.2 (uv-managed,
 the same build as the image's), not by inspection. It is authoritative only under the pinned interpreter; CI fails when the
 committed lock is not what the image computes. Today: 183 modules, of which 121 are compiled from CPython's own source, 37
-mapped (CPython's C modules, written here in C++ or as a Python prelude standing for the C), 18 core and 7 shims; 4 functions
+mapped (CPython's C modules, written here in C++ or as a Python prelude standing for the C), 18 core and 7 shims; 8 functions (of 4 modules)
 in the lock's `unsupported_functions`, which exist as objects and stop by name when called (`shutil`'s archive formats among
 them, C-7-04, \[P2+\]).
 

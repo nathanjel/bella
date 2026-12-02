@@ -908,7 +908,7 @@ author has seen the measurement. In this order:
      RL-489 dropped and noted, the author, 2026-12-02), ~~C11 the stack guard of the
      other recursions~~ (done: `isinstance` and `issubclass` over nested tuples, C-3-95; the report of a long chain of causes
      already agreed, 100 000 links), ~~A1 the containers' `repr` in C++ and a lower stack default~~ (done: 5cc8f48, C-3-96; 32 MiB, the author's A, spec v0.77), ~~E2 the plain missing names~~ (done 2026-12-02: C-3-97; 33 names, with `struct.error`'s `__weakref__` and tp_name; the missing list 195 -> 162; `inspect.signature` of a built-in type now reaches E-01's parser stop or CPython's ValueError), ~~A3 the exit's two sweeps~~ (done 2026-12-02: `test_exit_sweep.py`, 90 rows; the step rows all agree; one class found, RL-1123, 36 rows, to the author), B2's words
-     under E-02 (to the author), C15 the upstream report drafted (to the author), D1 and D2 the documents (D2 done 2026-12-02: each PassSpec names its evidence, `test_pass_evidence.py`; D1 drafted, in review); then an external
+     under E-02 (to the author), C15 the upstream report drafted (to the author), ~~D1 and D2 the documents~~ (done 2026-12-02: D2, each PassSpec names its evidence, `test_pass_evidence.py`; D1, design sections 3 to 10 rewritten as built, drafted and checked claim by claim by a second reader, 26 corrections; 978 lines to 679); then an external
      review of phase 1; then phase 2, which takes the items marked P2 there.
 * ~~**The walks CPython does in C, cheaper on the stack** (the author, 2026-12-01, option C; DECISIONS): the containers' `repr`
   (list, tuple, dict, set, frozenset, frozendict, the dict views) in C++ as CPython's C writes them, as `json`'s walk was, and
@@ -918,6 +918,18 @@ author has seen the measurement. In this order:
   8 MiB a list's `repr` reaches 42,651 levels, a dict's 30,106, a tuple's 46,528, a frozenset's 17,649; a list nested 20 000
   deep 0.43 s, CPython 0.17. The deque's `repr` and `==` are as they were. The default is 32 MiB since 2026-12-02: there
   everything but the deque's `repr` reaches CPython's depths on 8 MiB.)
+* **Found by D1's check of the design document against the code (2026-12-02), for the author or phase 2.** (a) Spec rows the
+  runtime runs: sections 3 and 5 mark `type(name, bases, ns)` at runtime, class bodies that depend on runtime values and
+  stateful multiple inheritance \[P2+\] ("compiles to an error"), and the runtime runs all three (C-3-40 and 26 more cases
+  call `type()` with three arguments; `data_tricky_toml`'s `tomlkit` has classes over `int`, `float` and `datetime`): words
+  drafted for the author. (b) Spec section 7 names libraries never used: `json` "mapped onto yyjson" (it is a port of
+  `_json.c`, `runtime/src/json.cpp`), the digests "onto BearSSL or libsodium" (written in-house, L-04); `manifest.toml`'s
+  `hmac` line repeats the second: words drafted for the author. (c) D-24 does not list when a lean build collects cycles
+  (only at `gc.collect()`, the runtime's looks and the exit), which the decision of 2026-11-14 said it would: a clause for
+  the author. (d) `docs/l2.md` decision 6, a per-site cache for global reads as CPython's `LOAD_GLOBAL_MODULE`, was never
+  built: `rt::load_global` probes the module's dict and then the builtins at each read; with phase 2's glue pass (C3). (e)
+  `bella.toml`'s `[runtime]` and `[staging]` tables are read by nothing (the build reads `main_stack_mib`, `[closure]
+  include`, `[dynamic]` and `[reference]`'s pins).
 * **A str keeps an ASCII text twice** (found with A1, 2026-12-01): `Str::index()` copies `text` into `units` for every str
   made, so each str costs a scan and a copy of its text beyond CPython's; the deep `repr` rows of C-3-96 take 2.5 to 4 times
   CPython's time for it (a dict nested 20 000 deep, 0.96 s against 0.23). A width-1 str could read `text` itself. For phase

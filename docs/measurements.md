@@ -29,7 +29,7 @@ operations on boxed Python integers (`BINARY_OPERATION_MULT_OBJECT_OBJECT_OBJECT
 CPython 3.15's specialising interpreter already runs. Bella uses the annotations: `int` becomes
 `bella::Int`, an unboxed word whose every operation checks for overflow, so the result stays
 exact. The gap to the hand-written version is the cost of those checks, which range analysis is
-meant to remove where it can prove the values small (design document, sections 4 and 9).
+meant to remove where it can prove the values small (design document, sections 6 and 9).
 
 **What it does not show.** One integer microbenchmark, where boxing dominates; Nuitka's gains
 usually show in code dominated by calls and attribute access. Nuitka compiles nearly all of

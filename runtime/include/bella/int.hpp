@@ -23,7 +23,8 @@ struct ValueError : std::runtime_error {      // Python's ValueError (e.g. a neg
 };
 
 class Int {
-    std::uintptr_t w_;   // bit 0 = 1: signed 63-bit immediate (value << 1 | 1); bit 0 = 0: BigInt* (unused yet)
+    std::uintptr_t w_;   // bit 0 = 1: signed 63-bit immediate (value << 1 | 1); bit 0 = 0: not used here (an int past
+                         // 63 bits is the runtime's BigInt object, runtime/src/bigint.cpp, which an Obj holds)
     explicit constexpr Int(std::uintptr_t raw) : w_(raw) {}
 public:
     static constexpr std::int64_t kMin = -(std::int64_t{1} << 62);
