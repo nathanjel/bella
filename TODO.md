@@ -907,7 +907,7 @@ author has seen the measurement. In this order:
      RL-506 and RL-509 found agreeing), B8 `__classdictcell__` and `__suppress_context__` (RL-254 found fixed by a6309a4;
      RL-489 dropped and noted, the author, 2026-12-02), ~~C11 the stack guard of the
      other recursions~~ (done: `isinstance` and `issubclass` over nested tuples, C-3-95; the report of a long chain of causes
-     already agreed, 100 000 links), ~~A1 the containers' `repr` in C++ and a lower stack default~~ (done: 5cc8f48, C-3-96; 32 MiB, the author's A, spec v0.77), ~~E2 the plain missing names~~ (done 2026-12-02: C-3-97; 33 names, with `struct.error`'s `__weakref__` and tp_name; the missing list 195 -> 162; `inspect.signature` of a built-in type now reaches E-01's parser stop or CPython's ValueError), A3 the exit's two sweeps, B2's words
+     already agreed, 100 000 links), ~~A1 the containers' `repr` in C++ and a lower stack default~~ (done: 5cc8f48, C-3-96; 32 MiB, the author's A, spec v0.77), ~~E2 the plain missing names~~ (done 2026-12-02: C-3-97; 33 names, with `struct.error`'s `__weakref__` and tp_name; the missing list 195 -> 162; `inspect.signature` of a built-in type now reaches E-01's parser stop or CPython's ValueError), ~~A3 the exit's two sweeps~~ (done 2026-12-02: `test_exit_sweep.py`, 90 rows; the step rows all agree; one class found, RL-1123, 36 rows, to the author), B2's words
      under E-02 (to the author), C15 the upstream report drafted (to the author), D1 and D2 the documents; then an external
      review of phase 1; then phase 2, which takes the items marked P2 there.
 * ~~**The walks CPython does in C, cheaper on the stack** (the author, 2026-12-01, option C; DECISIONS): the containers' `repr`
@@ -926,8 +926,10 @@ author has seen the measurement. In this order:
 * **Sweeps owed** (RL-1076): the classes of A43's to A45's findings have no generated sweep kept but RL-924's
   (`keywordsweep`) and RL-947's (`strkeysweep`), both the F48 reviewer's. Owed: ~~RL-931 and RL-943 (a str subclass's
   object where CPython reads an exact str)~~ (done 2026-12-01: `test_str_subclass_sweep.py`, 100 rows; it found RL-1122), ~~RL-939 and RL-941 (what a class holds)~~
-  (done 2026-12-01: `test_class_holds_sweep.py`, 25 rows, 19 agree and 6 stop by name; nothing new found), and, with the next step on the exit,
-  RL-926 (a program's value on a namespace the runtime keeps) and RL-934 (an exception inside one step of the exit).
+  (done 2026-12-01: `test_class_holds_sweep.py`, 25 rows, 19 agree and 6 stop by name; nothing new found), ~~RL-926 (a program's
+  value on a namespace the runtime keeps) and RL-934 (an exception inside one step of the exit)~~ (done 2026-12-02, the final round's
+  A3: `test_exit_sweep.py`, 90 rows; RL-934's class agrees in every step; RL-926's found RL-1123, the order of a run-time-imported
+  module's values against the main module's, to the author).
 * The review worktree (`../bella-r48`) keeps the reviewers' probes until the fixes' tests have taken their rows; then its
   probes are read through as the log's last section says, and it goes.
 

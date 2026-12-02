@@ -1,0 +1,159 @@
+"""RL-926's and RL-934's classes, swept (owed since review A43, RL-1076; the final round's A3): what the exit does with the
+program's values, and with an exception raised in one of its steps. An `ns:<module>` row stores a value with a finaliser on a
+module's namespace (the runtime keeps some for its own code: sys, builtins, the import system's two, the preludes' and the C
+modules') and another in the main module, so the order in which the finalisers run is the order of the wiping. A
+`step:<step>:<exception>` row makes one step of the exit raise (an atexit callback, a finaliser when the main module is wiped,
+when a module leaves sys.modules, at the exit's collection or when the builtins are restored, a weakref callback, flushing
+stdout or stderr, sys.excepthook, the main module itself) and prints what the unraisable hook is handed. Output goes through
+os.write captured in default arguments, which the wiping does not take. prog.py <row>; `list` prints the rows."""
+import atexit
+import builtins
+import gc
+import importlib
+import os
+import sys
+import types
+import weakref
+from collections.abc import Callable
+
+MODULES = ["builtins", "sys", "posix", "_abc", "_codecs", "_frozen_importlib", "_frozen_importlib_external", "_imp", "_io", "_signal",
+           "_warnings", "_weakref", "importlib._bootstrap", "importlib._bootstrap_external", "_tokenize", "_suggestions", "_ast", "_types",
+           "atexit", "binascii", "cmath", "errno", "gc", "grp", "itertools", "pwd", "time", "unicodedata", "zlib", "_bisect", "_blake2",
+           "_collections", "_contextvars", "_csv", "_functools", "_heapq", "_json", "_locale", "_md5", "_opcode", "_operator", "_random",
+           "_sha1", "_sha2", "_sha3", "_sre", "_stat", "_statistics", "_string", "_struct", "_typing", "math", "_hmac", "_thread",
+           "subprocess", "os", "re", "collections", "io", "functools"]
+STEPS = ["atexit", "wipe", "modules", "collect", "weakref", "builtins", "stdout", "stderr", "excepthook", "main"]
+EXCEPTIONS = ["ValueError", "KeyboardInterrupt", "SystemExit"]
+
+
+def say(text: str, write: Callable[[int, bytes], int] = os.write) -> None:
+    write(1, (text + "\n").encode())
+
+
+def make(name: str) -> BaseException:
+    if name == "ValueError":
+        return ValueError("v")
+    if name == "KeyboardInterrupt":
+        return KeyboardInterrupt()
+    return SystemExit(3)
+
+
+class Noisy:
+    """Says when it is let go of, and raises then if it was given an exception."""
+
+    def __init__(self, name: str, raises: BaseException | None = None) -> None:
+        self.name = name
+        self.raises = raises
+        self.say = say
+
+    def __del__(self) -> None:
+        self.say("del " + self.name)
+        if self.raises is not None:
+            raise self.raises
+
+
+class Raiser:
+    """An atexit callback or a weakref callback that raises, with a repr of its own (no address)."""
+
+    def __init__(self, exc: BaseException) -> None:
+        self.exc = exc
+        self.say = say
+
+    def __call__(self, *args: object) -> None:
+        self.say("call raiser")
+        raise self.exc
+
+    def __repr__(self) -> str:
+        return "Raiser()"
+
+
+class After:
+    def __init__(self) -> None:
+        self.say = say
+
+    def __call__(self) -> None:
+        self.say("atexit after")
+
+
+def hook(u: "sys.UnraisableHookArgs", write: Callable[[int, bytes], int] = os.write, cut: str = " at 0x") -> None:
+    """The unraisable hook: what the exit reports, without the addresses of what it names, by attributes alone."""
+    msg = u.err_msg if u.err_msg is not None else "-"
+    if cut in msg:
+        msg = msg.split(cut)[0]
+    write(1, ("unraisable " + u.exc_type.__name__ + ": " + msg + "\n").encode())
+
+
+class Flaky:
+    """A stream whose writes reach the file descriptor and whose flush raises."""
+
+    def __init__(self, fd: int, exc: BaseException) -> None:
+        self.fd = fd
+        self.exc = exc
+        self.write_fd = os.write
+
+    def write(self, text: str) -> int:
+        return self.write_fd(self.fd, text.encode())
+
+    def flush(self) -> None:
+        raise self.exc
+
+
+def namespace_row(module: str) -> None:
+    m = builtins if module == "builtins" else sys if module == "sys" else importlib.import_module(module)
+    setattr(m, "_bella_probe", Noisy("ns " + module))
+    globals()["kept"] = Noisy("main")
+    say("end")
+
+
+def step_row(step: str, name: str) -> None:
+    sys.unraisablehook = hook
+    exc = make(name)
+    if step == "atexit":
+        atexit.register(After())
+        atexit.register(Raiser(exc))
+    elif step == "wipe":
+        globals()["kept"] = Noisy("wipe", exc)
+    elif step == "modules":
+        module = types.ModuleType("_bella_module")
+        module.kept = Noisy("module", exc)  # type: ignore[attr-defined]
+        sys.modules["_bella_module"] = module
+        del module
+    elif step == "collect":
+        first, second = Noisy("cycle", exc), Noisy("cycle partner")
+        first.other = second  # type: ignore[attr-defined]
+        second.other = first  # type: ignore[attr-defined]
+        del first, second
+    elif step == "weakref":
+        target = Noisy("target")
+        globals()["kept"] = target
+        globals()["ref"] = weakref.ref(target, Raiser(exc))
+        del target
+    elif step == "builtins":
+        builtins.ascii = Noisy("builtin", exc)  # type: ignore[assignment]
+    elif step == "stdout":
+        sys.stdout = Flaky(1, exc)  # type: ignore[assignment]
+    elif step == "stderr":
+        sys.stderr = Flaky(2, exc)  # type: ignore[assignment]
+    elif step == "excepthook":
+        sys.excepthook = Raiser(exc)
+        say("end")
+        raise RuntimeError("uncaught")
+    elif step == "main":
+        say("end")
+        raise exc
+    say("end")
+
+
+def rows() -> list[str]:
+    return [f"ns:{m}" for m in MODULES] + [f"step:{s}:{e}" for s in STEPS for e in EXCEPTIONS]
+
+
+if sys.argv[1] == "list":
+    for r in rows():
+        print(r)
+elif sys.argv[1].startswith("ns:"):
+    namespace_row(sys.argv[1][3:])
+else:
+    _, step, name = sys.argv[1].split(":")
+    gc.collect()
+    step_row(step, name)
