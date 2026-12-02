@@ -4,6 +4,7 @@
 #include "bella/runtime.hpp"
 
 namespace bella {
+void refuse_own_hash_name(Obj v);                // runtime/src/call.cpp: a str subclass's name whose hash or equality is its own
 
 SuperObject::SuperObject() : Object(Kind::Super) { cls = types().super_; }
 
@@ -131,6 +132,15 @@ Ref super_getattr(Obj self, const Str* name) {
     return generic_getattr(self, name);
 }
 
+Ref super_getattribute_m(Obj self, Args a) {     // super_getattro as a slot wrapper: one argument, a str
+    if (a.nkw != 0) raise_new("TypeError", "wrapper __getattribute__() takes no keyword arguments");
+    if (a.npos != 1) raise_new("TypeError", "expected 1 argument, got " + std::to_string(a.npos));
+    const Str* n = as_str(a.pos(0));
+    if (n == nullptr) raise_new("TypeError", "attribute name must be string, not '" + type_of(a.pos(0))->name + "'");
+    refuse_own_hash_name(a.pos(0));              // as the builtin getattr's (the str subclass sweep)
+    return super_getattr(self, intern(n->text));
+}
+
 void init_super() {
     ClassObject* c = types().super_;
     auto add = [c](const char* name, NativeFn fn, Binding b = Binding::Method) {
@@ -143,6 +153,7 @@ void init_super() {
     add("__init__", super_init_m);
     add("__repr__", super_repr_m);
     add("__get__", super_get_m);
+    add("__getattribute__", super_getattribute_m);
     for (auto [name, get] : std::initializer_list<std::pair<const char*, Ref (*)(Obj)>>{
              {"__thisclass__", super_thisclass}, {"__self__", super_self}, {"__self_class__", super_self_class}}) {
         auto* g = new GetSet(name, c, get, readonly);

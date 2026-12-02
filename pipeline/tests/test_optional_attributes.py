@@ -153,14 +153,13 @@ for kind, obj in KINDS.items():
 # other, through each of its three lookups: an instance's (the header's missing-name hook; a class of the program's over
 # one of CPython's that lacks a name, object lacking none since the runtime's own sizes, C-3-94), a class's and a C type's
 # object's (refuse_absent_attribute)
-STOPS = {"instance": ("Plain()", "__weakref__", "UnsupportedOperation.__weakref__"),
-         "class": ("Plain", "__text_signature__", "type.__text_signature__"), "range": ("range(1)", "__bool__", "range.__bool__")}
+STOPS = {"instance": ("Plain()", "__alloc__", "bytearray.__alloc__"),
+         "class": ("Plain", "__alloc__", "bytearray.__alloc__"), "generator": ("(x for x in ())", "gi_code", "generator.gi_code")}
 STOP_PROGRAM = '''\
-import io
 import sys
 
 
-class Plain(io.UnsupportedOperation):
+class Plain(bytearray):
     pass
 
 

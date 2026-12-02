@@ -258,6 +258,9 @@ Ref descr_get(Obj found, Obj obj, Obj type) {
                 });
                 return out;
             }
+            case Kind::Method:                       // method_descr_get: a bound method is itself, whatever it is got from
+                if (!has_attributes(o)) return Ref::share(found);
+                break;
             default:
                 break;
         }
@@ -887,6 +890,8 @@ GetSet* weakref_getset() {                        // CPython's belongs to object
 
 Obj class_dict_of(ClassObject* c);               // below, with the mappingproxy
 Ref class_proxy(ClassObject* c);
+void note_made_doc(ClassObject* c);              // below, with type.__text_signature__
+std::unordered_map<const ClassObject*, std::string>& made_docs();
 namespace {
 std::unordered_map<const ClassObject*, Ref>& given_names();
 std::unordered_map<const ClassObject*, Ref>& given_qualnames();
@@ -1124,6 +1129,7 @@ Ref type_new(ClassObject* meta, Obj name_obj, Obj bases_obj, Obj ns_obj, Args kw
     for (auto& [k, v] : members)
         if (!c->attrs.contains(k)) c->set_attr(k, v.get());
     if (!c->attrs.contains(BELLA_NAME("__doc__"))) c->set_attr(BELLA_NAME("__doc__"), None());   // type_dict_set_doc: after the getsets
+    note_made_doc(c);
     if (has_eq && !has_hash) c->set_attr(BELLA_NAME("__hash__"), None());               // type_ready_set_hash: then __hash__
     if (!classcell.is_unset()) {
         if (!is_kind(classcell, Kind::Cell))
@@ -1707,6 +1713,7 @@ std::unordered_map<const ClassObject*, Ref>& given_qualnames() {
 void forget_class(const ClassObject* c) {
     given_names().erase(c);
     given_qualnames().erase(c);
+    if (!made_docs().empty()) made_docs().erase(c);   // and its tp_doc
 }
 const bool class_forgetting = (detail::class_forgotten = forget_class, true);
 // a str intern holds for its text (a literal's, a name's): read back by its text, so a class need not keep it
@@ -1843,6 +1850,88 @@ Ref type_doc(Obj self) {
         if (Obj d = cpython_doc("type:" + c->name); d != None() && !name_arg(d)->text.empty()) return Ref::share(d);
     if (const Obj* d = c->attrs.find(BELLA_NAME("__doc__"))) return descr_get(*d, None(), self);
     return none_ref();
+}
+// type_get_type_params: type's own is (); a class's is what its own dict holds, never a base's, else ()
+Ref type_type_params(Obj self) {
+    ClassObject* c = self_class(self);
+    if (c != types().type)
+        if (const Obj* v = c->attrs.find(BELLA_NAME("__type_params__"))) return Ref::share(*v);
+    return tuple_new({});
+}
+// type_set_type_params: check_set_special_type_attr, then any value into the class's own dict
+void set_type_type_params(Obj self, Obj value) {
+    ClassObject* c = self_class(self);
+    check_special(c, value, "__type_params__");
+    c->set_attr(BELLA_NAME("__type_params__"), value);
+}
+// type_get_text_signature: _PyType_GetTextSignatureFromInternalDoc(tp_name, tp_doc). A built-in type's is CPython's, recorded in
+// the names table (sig:<tp_name>); a class's tp_doc is the __doc__ it was made with (type_new_set_doc), kept where it could hold a
+// signature at all, and read against the class's name now
+std::unordered_map<const ClassObject*, std::string>& made_docs() {
+    static auto* table = new std::unordered_map<const ClassObject*, std::string>;
+    return *table;
+}
+Ref text_signature_of(std::string_view name, std::string_view doc) {
+    if (std::size_t dot = name.rfind('.'); dot != std::string_view::npos) name = name.substr(dot + 1);   // find_signature
+    if (!doc.starts_with(name) || doc.size() <= name.size() || doc[name.size()] != '(') return none_ref();
+    for (std::size_t i = name.size(); i < doc.size(); ++i) {       // skip_signature: ")\n--\n\n" before any blank line
+        if (doc.compare(i, 6, ")\n--\n\n") == 0) return str_new(doc.substr(name.size(), i + 1 - name.size()));
+        if (doc[i] == '\n' && i + 1 < doc.size() && doc[i + 1] == '\n') return none_ref();
+    }
+    return none_ref();
+}
+Ref type_text_signature(Obj self) {
+    ClassObject* c = self_class(self);
+    if (c_type(c)) {
+        Obj recorded = cpython_doc("sig:" + c->name);
+        return recorded == None() ? none_ref() : Ref::share(recorded);
+    }
+    if (made_docs().empty()) return none_ref();
+    auto made = made_docs().find(c);
+    return made == made_docs().end() ? none_ref() : text_signature_of(c->name, made->second);
+}
+// type_new_set_doc: a __doc__ given as a str is the class's tp_doc, its UTF-8 (a lone surrogate fails the class), cut at a NUL
+void note_made_doc(ClassObject* c) {
+    const Obj* d = c->attrs.find(BELLA_NAME("__doc__"));
+    const Str* s = d == nullptr ? nullptr : as_str(*d);
+    if (s == nullptr) return;
+    if (!s->ascii) require_utf8(*d);
+    std::string_view text(s->text);
+    text = text.substr(0, text.find('\0'));
+    if (text.find(")\n--\n\n") != std::string_view::npos) made_docs()[c] = std::string(text);   // only such a doc has a signature
+}
+// tb_dir: the four names, in the C's order
+Ref traceback_dir(Obj self, Args a) {
+    dunder_args(self, a, "__dir__", 0);
+    Ref f = str_new("tb_frame"), n = str_new("tb_next"), l = str_new("tb_lasti"), ln = str_new("tb_lineno");
+    return list_new({f.get(), n.get(), l.get(), ln.get()});
+}
+// tb_new: tp_new_wrapper's checks, then the clinic's (tb_next, tb_frame: a frame, tb_lasti and tb_lineno: C ints, by position or
+// name, in that order: the count, then each one missing, then their types), then tb_next a traceback or None. A traceback over a
+// frame object is not made here: the runtime's frame objects are E-02's
+Ref traceback_new(Obj self, Args a) {
+    new_wrapper_class(a, static_cast<ClassObject*>(self.object()));
+    Args rest{a.data + 1, a.npos - 1, a.kwnames, a.nkw};
+    if (rest.npos + rest.nkw > 4) raise_new("TypeError", "traceback() takes at most 4 arguments (" + std::to_string(rest.npos + rest.nkw) + " given)");
+    static constexpr const char* names[] = {"tb_next", "tb_frame", "tb_lasti", "tb_lineno"};
+    Obj given[4];
+    for (std::size_t i = 0; i < 4; ++i) {
+        if (i < rest.npos) {
+            given[i] = rest.pos(i);
+            continue;
+        }
+        for (std::size_t k = 0; k < rest.nkw; ++k)
+            if (rest.kwnames[k]->text == names[i]) given[i] = rest.kw(k);
+        if (given[i].is_unset())
+            raise_new("TypeError", std::string("traceback() missing required argument '") + names[i] + "' (pos " + std::to_string(i + 1) + ")");
+    }
+    if (!is_kind(given[1], Kind::Frame) && type_of(given[1]) != no_instances_yet("frame"))
+        raise_new("TypeError", "traceback() argument 'tb_frame' must be frame, not " + type_of(given[1])->name);
+    c_int_arg(given[2]);
+    c_int_arg(given[3]);
+    if (given[0] != None() && !is_kind(given[0], Kind::Traceback))
+        raise_new("TypeError", "expected traceback object or None, got '" + type_of(given[0])->name + "'");
+    throw NotImplemented("types.TracebackType(...) over a frame object (the runtime's frame objects: E-02)");
 }
 // type_set_doc: a class's own __doc__, after check_set_special_type_attr
 void set_type_doc(Obj self, Obj value) {
@@ -3717,8 +3806,15 @@ void present_type_method(ClassObject* c, const Str* name) {
     decref(c->attrs.set(name, Obj::of(b)));
 }
 void forget_python_origin(ClassObject* c) {
-    for (const char* n : {"__slots__", "__firstlineno__", "__static_attributes__", "__weakref__"})   // a C type's list has no getset
+    for (const char* n : {"__slots__", "__firstlineno__", "__static_attributes__"})
         if (c->attrs.contains(N(n))) c->del_attr(N(n));
+    // __weakref__: a C type's list has no getset, but a heap type of CPython's whose base has no weak references has subtype's
+    // own (io.UnsupportedOperation, ast.expr); a class of the prelude's has what CPython's type has in its own dict
+    if (cpython_attribute_kind(c, "__weakref__") == "getset_descriptor") {
+        if (!c->attrs.contains(N("__weakref__"))) c->set_attr(N("__weakref__"), Obj::of(weakref_getset()));
+    } else if (c->attrs.contains(N("__weakref__"))) {
+        c->del_attr(N("__weakref__"));
+    }
 }
 // PyObject_GenericSetDict, the __dict__ of a C type with a tp_dictoffset (staticmethod, classmethod): any dict, and never none
 static void set_generic_dict(Obj self, Obj d) {
@@ -3942,6 +4038,9 @@ void init_types() {
     getset(t.type, "__qualname__", type_qualname, set_type_qualname);
     getset(t.type, "__module__", type_module, set_type_module);
     getset(t.type, "__doc__", type_doc, set_type_doc);
+    getset(t.type, "__type_params__", type_type_params, set_type_type_params);
+    static_cast<GetSet*>(t.type->attrs.find(BELLA_NAME("__type_params__"))->object())->deletable = true;   // the setter refuses it
+    getset(t.type, "__text_signature__", type_text_signature);
     getset(t.type, "__annotations__", type_annotations, set_type_annotations);
     static_cast<GetSet*>(t.type->attrs.find(BELLA_NAME("__annotations__"))->object())->deletable = true;
     getset(t.type, "__annotate__", type_annotate, set_type_annotate);
@@ -3960,7 +4059,7 @@ void init_types() {
     for (const char* n : {"__name__", "__qualname__", "__module__", "__doc__", "__bases__"})
         static_cast<GetSet*>(t.type->attrs.find(N(n))->object())->deletable = true;
     // descriptors' own __get__ (and a getset's __set__ and __delete__)
-    for (ClassObject* c : {t.function, t.method_descriptor, t.classmethod_descriptor, t.wrapper_descriptor, t.getset_descriptor, t.member_descriptor}) method(c, "__get__", get_native);
+    for (ClassObject* c : {t.function, t.method_descriptor, t.classmethod_descriptor, t.wrapper_descriptor, t.getset_descriptor, t.member_descriptor, t.method}) method(c, "__get__", get_native);
     for (ClassObject* c : {t.method_descriptor, t.classmethod_descriptor, t.wrapper_descriptor, t.method_wrapper}) {   // descr_members, descr_getset, wrapper_getsets
         auto member = [&](const char* name, Ref (*get)(Obj)) {
             auto* g = new GetSet(name, c, get, nullptr);
@@ -4089,6 +4188,8 @@ void init_types() {
     method(exception_class("NameError"), "__init__", name_error_init);
     method(exception_class("SystemExit"), "__init__", system_exit_init);
     deletable_getset(exception_class("SystemExit"), "code", system_exit_code_get, system_exit_code_set);
+    method(t.traceback, "__dir__", traceback_dir);
+    new_method(t.traceback, traceback_new);
     {
         auto* lineno = new GetSet("tb_lineno", t.traceback, traceback_lineno, nullptr);
         t.traceback->attrs.set(BELLA_NAME("tb_lineno"), Obj::of(lineno));

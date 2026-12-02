@@ -386,6 +386,7 @@ void init_slots() {
     slot(fd, "__hash__", frozendict_hash_slot);
     for (ClassObject* c : {t.str, t.list, t.tuple, t.range, t.set, t.frozenset, t.slice, t.bytes, t.bytearray}) comparisons(c);
     for (ClassObject* c : {t.range, t.slice}) slot(c, "__hash__", own_hash);
+    slot(t.range, "__bool__", own_bool);           // range_as_number's nb_bool (range_bool)
     slot(t.bytes, "__hash__", bytes_hash_slot);
     slot(t.frozenset, "__hash__", frozenset_hash_slot);
     for (ClassObject* c : {t.bytes, t.bytearray}) {

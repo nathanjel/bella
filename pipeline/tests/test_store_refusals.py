@@ -3,9 +3,11 @@ whether a C type of the MRO (the metaclass's, for a class) has the name as a mem
 would take the store where CPython's type does (`refuse_absent_data_descriptor`). The table is searched in the run of the
 type's own names now, found once, without a key built per question; what the refusal says is unchanged, and this holds it.
 
-Each row is a store whose name CPython's C type has as a data descriptor and the runtime lacks (conformance/names-baseline.txt):
-under CPython the store does what the type's descriptor does; compiled it stops with the name, before the program goes on.
-The rows that store a name nothing defines are every other test's.
+Each stopping row is a store whose name CPython's C type has as a data descriptor and the runtime lacks
+(conformance/names-baseline.txt): under CPython the store does what the type's descriptor does; compiled it stops with the
+name, before the program goes on. Since the final round's E2 (2026-12-02) `type` lacks no data descriptor, so a class's store
+has no such name left: the `class` row, a store to type's `__type_params__`, agrees with CPython. The rows that store a name
+nothing defines are every other test's.
 
 Run under pytest or directly: python3 -m pipeline.tests.test_store_refusals
 """
@@ -50,7 +52,8 @@ ROWS = {"class": class_store, "instance": instance_store}
 print("start")
 print(ROWS[sys.argv[1]]())
 '''
-STOPS = {"class": "type.__type_params__", "instance": "functools.partial.__vectorcalloffset__"}
+STOPS = {"instance": "functools.partial.__vectorcalloffset__"}
+AGREE = ("class",)
 
 
 def test_a_store_of_a_name_the_runtime_lacks_stops() -> None:
@@ -67,6 +70,10 @@ def test_a_store_of_a_name_the_runtime_lacks_stops() -> None:
             assert (got.returncode, got.stdout) == (70, "start\n"), (row, got)
             said = got.stderr.strip().splitlines()[-1]
             assert said.startswith(f"bella: not implemented: {words} ("), (row, said)
+        for row in AGREE:
+            ref = subprocess.run([sys.executable, str(main), row], capture_output=True, text=True, cwd=tmp, stdin=subprocess.DEVNULL)
+            got = subprocess.run([binary, row], capture_output=True, text=True, cwd=tmp, stdin=subprocess.DEVNULL)
+            assert (got.returncode, got.stdout) == (ref.returncode, ref.stdout) == (0, "start\n()\n"), (row, got, ref)
 
 
 if __name__ == "__main__":

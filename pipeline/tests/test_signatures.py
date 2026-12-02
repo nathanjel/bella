@@ -95,14 +95,23 @@ print(inspect.isasyncgenfunction(agen), inspect.signature(agen), inspect.iscorou
       inspect.unwrap(cached) is cached.__wrapped__, inspect.signature(lambda *, k: k), inspect.signature(lambda: 0))
 print(inspect.signature(outer).parameters["n"].kind is inspect.Parameter.POSITIONAL_OR_KEYWORD, len(inspect.signature(f).parameters),
       inspect.signature(f).parameters == inspect.signature(outer(5)).parameters, inspect.signature(f) == inspect.signature(outer(6)))
+for t in (int, range):   # a built-in type without a text signature (type.__text_signature__, the final round's E2): CPython's error
+    try:
+        print(t.__name__, inspect.signature(t))
+    except ValueError as e:
+        print(t.__name__, "ValueError", e)
 """
 
-# CPython parses these from __text_signature__, which the names table does not carry yet
+# CPython parses these from __text_signature__: a built-in function's and a method descriptor's the names table does not carry
+# yet; a type's it does (type.__text_signature__, the final round's E2), and inspect then parses the text with ast.parse, the
+# parser at run time (E-01)
+TEXT = "__text_signature__"
+PARSER = "the parser at runtime: E-01"
 STOPS = {
-    "a built-in function": "import inspect\ninspect.signature(len)",
-    "a method descriptor": "import inspect\ninspect.signature(dict.get)",
-    "a built-in type": "import inspect\ninspect.signature(int)",
-    "a class with neither __init__ nor __new__ (object's)": "import inspect\nclass C:\n    pass\ninspect.signature(C)",
+    "a built-in function": ("import inspect\ninspect.signature(len)", TEXT),
+    "a method descriptor": ("import inspect\ninspect.signature(dict.get)", TEXT),
+    "a built-in type with a text signature": ("import inspect\ninspect.signature(list)", PARSER),
+    "a class with neither __init__ nor __new__ (object's)": ("import inspect\nclass C:\n    pass\ninspect.signature(C)", PARSER),
 }
 
 
@@ -117,12 +126,12 @@ def test_shapes() -> None:
 def test_a_builtins_signature_stops_by_name() -> None:
     if shutil.which("g++") is None:
         return
-    for what, body in STOPS.items():
+    for what, (body, words) in STOPS.items():
         with tempfile.TemporaryDirectory() as tmp:
             prog = Path(tmp, "prog.py")
             prog.write_text("print('start')\n" + body + "\nprint('not reached')\n", encoding="utf-8")
             got = subprocess.run([str(build(prog, "prog.py"))], capture_output=True, text=True, check=False, cwd=tmp)
-        assert (got.returncode, got.stdout) == (70, "start\n") and "__text_signature__" in got.stderr, (what, got)
+        assert (got.returncode, got.stdout) == (70, "start\n") and words in got.stderr, (what, got)
 
 
 if __name__ == "__main__":

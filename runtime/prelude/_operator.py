@@ -384,6 +384,10 @@ class itemgetter:
     __module__ = "operator"
     __slots__ = ("_item", "_nitems")
 
+    @property
+    def __text_signature__(self) -> str:         # text_signature (Modules/_operator.c's common_getset): an instance's call
+        return "(obj, /)"
+
     def __new__(cls, *args: object, **kwds: object) -> object:
         args = _star_tuple(args, 0)              # the tuple a starred call handed itemgetter_new as itself (Question 29)
         if kwds:
@@ -429,6 +433,10 @@ class itemgetter:
 class attrgetter:
     __module__ = "operator"
     __slots__ = ("_attr", "_nattrs")
+
+    @property
+    def __text_signature__(self) -> str:         # text_signature (Modules/_operator.c's common_getset): an instance's call
+        return "(obj, /)"
 
     def __new__(cls, *args: object, **kwds: object) -> object:
         if kwds:
@@ -489,6 +497,10 @@ class methodcaller:
     # methodcaller_clear's order. The C keeps the arguments a second time, as one tuple for the call (the positional
     # ones, then the keywords' values), and that tuple is the last to hold them: they go last one first
     __slots__ = ("_a_name", "_b_args", "_c_kwds", "_d_vectorcall_args")
+
+    @property
+    def __text_signature__(self) -> str:         # text_signature (Modules/_operator.c's common_getset): an instance's call
+        return "(obj, /)"
 
     def __new__(cls, *args: object, **kwds: object) -> object:
         if len(args) < 1:

@@ -75,6 +75,7 @@ ROWS = [
     lambda: [attempt(lambda: Template("a", v)) for v in ODD],
     lambda: attempt(lambda: types.SimpleNamespace.__new__(Outer.NS).__replace__()),
     lambda: attempt(lambda: __import__("_abc")._abc_init(Outer.Meta("A", (), {}))),
+    lambda: [attempt(lambda: getattr(e, "x")) for e in (struct.error(), __import__("zlib").error())],   # tp_name "error" (E2)
 ]
 if sys.argv[1] == "count":
     print(len(ROWS))

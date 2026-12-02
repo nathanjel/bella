@@ -1795,6 +1795,12 @@ Ref c_bool(Obj, Args a) {
     clinic(a, "bool", "bool", 0, 1);
     return Ref::steal(boolean(a.npos == 1 && truth(a.pos(0))));
 }
+Ref c_range(Obj, Args a);
+// range.__new__ as tp_new_wrapper makes it of range_new: the type checked, then range's own arguments (no keywords)
+Ref range_new_m(Obj self, Args a) {
+    new_wrapper_class(a, static_cast<ClassObject*>(self.object()));
+    return c_range(Obj{}, Args{a.data + 1, a.npos - 1, a.kwnames, a.nkw});
+}
 Ref c_range(Obj, Args a) {
     clinic(a, "range", "range", 1, 3);
     // range_from_array: PyNumber_Index on start, stop, step in that order
@@ -1939,6 +1945,12 @@ Module* make_builtins() {
     for (ClassObject* c : {t.list, t.dict, t.set, t.dict_keys, t.dict_items}) {
         incref(None());
         decref(c->attrs.set(BELLA_NAME("__hash__"), None()));
+    }
+    {   // range.__new__: a function bound to the type (tp_new_wrapper)
+        auto* f = new Builtin("__new__", range_new_m, Obj::of(t.range), Binding::Function);
+        f->owner = t.range;
+        f->flags |= IMMORTAL;
+        t.range->attrs.set(BELLA_NAME("__new__"), Obj::of(f));
     }
     method(t.list, "__init__", list_init_m);
     method(t.list, "append", list_append_m);
