@@ -16,8 +16,9 @@ checker = "mypy"         # or "pyrefly" / "ty"; pinned exactly in uv.lock
 
 [platform]
 targets = ["linux-x86_64", "linux-aarch64"]   # decision 14
-# main_stack_mib: not given, so 64 MiB (the author, 2026-12-01, once a recursion of Python calls ran on segments of its own;
-# Question 28's 256 MiB lowered); a number of MiB asks for another size (decision 16)
+# main_stack_mib: not given, so 32 MiB (the author, 2026-12-02, once a recursion of Python calls ran on segments of its own
+# and the containers' repr was the runtime's C++; Question 28's 256 MiB, then 64); a number of MiB asks for another size
+# (decision 16)
                                               # other threads' stack: decided with threading ([P2+]; Question 42, 2026-11-24)
 
 [runtime]

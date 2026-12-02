@@ -905,9 +905,9 @@ author has seen the measurement. In this order:
      the lock's `unsupported_functions` stops at its entry compiled with the eval legs' words), ~~A6 eval1's C-8-20 limit~~ (done:
      a case's `# timeout:` header, C-8-20 300 s), ~~B5 the five wrong exceptions~~ (done: C-3-95; RL-498 to RL-500 fixed,
      RL-506 and RL-509 found agreeing), B8 `__classdictcell__` and `__suppress_context__` (RL-254 found fixed by a6309a4;
-     RL-489 back to the author: its exact fix is a writable class dict, a change of the model), ~~C11 the stack guard of the
+     RL-489 dropped and noted, the author, 2026-12-02), ~~C11 the stack guard of the
      other recursions~~ (done: `isinstance` and `issubclass` over nested tuples, C-3-95; the report of a long chain of causes
-     already agreed, 100 000 links), A1 the containers' `repr` in C++ and a lower stack default, E2 the plain missing names, A3 the exit's two sweeps, B2's words
+     already agreed, 100 000 links), ~~A1 the containers' `repr` in C++ and a lower stack default~~ (done: 5cc8f48, C-3-96; 32 MiB, the author's A, spec v0.77), E2 the plain missing names, A3 the exit's two sweeps, B2's words
      under E-02 (to the author), C15 the upstream report drafted (to the author), D1 and D2 the documents; then an external
      review of phase 1; then phase 2, which takes the items marked P2 there.
 * ~~**The walks CPython does in C, cheaper on the stack** (the author, 2026-12-01, option C; DECISIONS): the containers' `repr`
@@ -916,7 +916,8 @@ author has seen the measurement. In this order:
   MiB) can come lower. On 8 MiB a list's `repr` reaches 2,301 levels (CPython 74,530), a deque's 1,221 (11,584), `==` of
   lists 12,467 (47,397). For the final round's list.~~ (the `repr` done 2026-12-01, A1: `runtime/src/repr.cpp`, C-3-96; on
   8 MiB a list's `repr` reaches 42,651 levels, a dict's 30,106, a tuple's 46,528, a frozenset's 17,649; a list nested 20 000
-  deep 0.43 s, CPython 0.17. The deque's `repr` and `==` are as they were. The default's new size goes to the author.)
+  deep 0.43 s, CPython 0.17. The deque's `repr` and `==` are as they were. The default is 32 MiB since 2026-12-02: there
+  everything but the deque's `repr` reaches CPython's depths on 8 MiB.)
 * **A str keeps an ASCII text twice** (found with A1, 2026-12-01): `Str::index()` copies `text` into `units` for every str
   made, so each str costs a scan and a copy of its text beyond CPython's; the deep `repr` rows of C-3-96 take 2.5 to 4 times
   CPython's time for it (a dict nested 20 000 deep, 0.96 s against 0.23). A width-1 str could read `text` itself. For phase

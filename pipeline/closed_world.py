@@ -264,10 +264,11 @@ def program_includes(directory: Path) -> tuple[str, ...]:
     return ()
 
 
-# where a program's policy says nothing: 64 MiB of address space, memory only as the program uses it (the author, 2026-12-01:
-# once a recursion of Python calls ran on segments of its own, a lower default than Question 28's 256 MiB; 64 keeps the
-# walks CPython does in C, which the runtime partly writes as preludes, at least as deep as CPython's on its 8 MiB)
-MAIN_STACK_MIB = 64
+# where a program's policy says nothing: 32 MiB of address space, memory only as the program uses it (the author, 2026-12-02:
+# once a recursion of Python calls ran on segments of its own and the containers' repr was the runtime's C++, the final
+# round's A1; 32 is the least on which the repr of nested lists, tuples, dicts and frozensets and == of nested lists reach
+# CPython's depths on its 8 MiB, measured; a deque's repr, a prelude's, does not; 64 MiB from 2026-12-01, 256 before)
+MAIN_STACK_MIB = 32
 MAIN_STACK_MIB_MOST = 1 << 20   # 1 TiB: more is no stack a process could have, and a number the runtime need not hold (RL-885)
 
 

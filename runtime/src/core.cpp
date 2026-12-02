@@ -942,7 +942,7 @@ StackRegion& program_stack() {                   // the stack on_main_stack made
     return region;
 }
 std::size_t& wanted_main_stack() {               // the policy's main_stack_mib, in bytes (pipeline/build.py main_unit hands it over);
-    static std::size_t bytes = std::size_t{64} << 20;   // where the policy says nothing (pipeline/closed_world.py MAIN_STACK_MIB)
+    static std::size_t bytes = std::size_t{32} << 20;   // where the policy says nothing (pipeline/closed_world.py MAIN_STACK_MIB)
     return bytes;
 }
 bool process_stack(void*& low, std::size_t& size) {   // the stack the process gave its first thread
@@ -1013,8 +1013,8 @@ void enter_segment(unsigned low, unsigned high) {
 // ---- the stack the program runs on (decision 16; Question 28, 2026-11-22; the author, 2026-12-01) ----
 // A recursion of Python calls runs on segments of its own (run_on_segment); the stack the program starts on bounds the walks
 // CPython does in C (repr, comparison, json), some of which the runtime writes as preludes that take more stack a level than
-// CPython's C. So the program runs on a stack of the policy's size (`main_stack_mib` in bella.toml, 64 MiB where it says
-// nothing; the author, 2026-12-01) and not on the 8 MiB a shell gives: address space reserved at the start and memory only as
+// CPython's C. So the program runs on a stack of the policy's size (`main_stack_mib` in bella.toml, 32 MiB where it says
+// nothing; the author, 2026-12-02) and not on the 8 MiB a shell gives: address space reserved at the start and memory only as
 // the program uses it, with the thread it runs on still the process's first (its id is the process's).
 // The process's hard limit on its stack is kept: the size is no more than `ulimit -Hs` says (a plain `ulimit -s` in a
 // shell sets it), and where that leaves no more than the stack the process already has, the program stays on it.
