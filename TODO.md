@@ -659,6 +659,11 @@ means. Order matters: 1 constrains everything after it; 4 is where the next revi
   changed in the design, what the toolchain probes say about GCC 16 (`make probes`), and the
   measured compile time of the slice. That document is review round four's input.
 
+## Phase 2
+
+The work list, `docs/phase2-work-list.md` (2026-12-03): everything decided for phase 2, with an order the author decides
+item by item, as the final round's list was. Its first step is B1, `_decimal` over libmpdec.
+
 ## After Gate 0
 
 * Consolidate the documents (review log D-2): rewrite design sections 3-10 around the final
