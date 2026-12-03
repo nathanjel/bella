@@ -521,20 +521,42 @@ Ref b_divmod(Obj, Args a) {                      // PyNumber_Divmod: binary_op1 
 namespace {
 // ternary_op's slots (Objects/abstract.c), for a three-argument power: which nb_power an object's type has. A class of the
 // program's that defines __pow__ or __rpow__ has slot_nb_power (update_one_slot); int's, float's and complex's own are
-// long_pow, float_pow and complex_pow (a bool's is int's); anything else has none
-enum class PowSlot { None, Long, Float, Complex, Generic };
-PowSlot pow_slot(Obj o) {
+// long_pow, float_pow and complex_pow (a bool's is int's); a C type written in Python has its C's (Native, below); anything
+// else has none
+enum class PowSlot { None, Long, Float, Complex, Generic, Native };
+struct Slot {
+    PowSlot kind = PowSlot::None;
+    ClassObject* native = nullptr;               // Native: the C type whose function it is
+    bool operator==(const Slot&) const = default;
+};
+// A C type written in Python (a prelude's class: decimal.Decimal) has the C's own nb_power (nm_mpd_qpow), the function its
+// __pow__ and __rpow__ both wrap, called with the three operands in their places whichever is its instance: update_one_slot
+// keeps that specific function when both names find the type's own wrappers, so a subclass that defines neither inherits
+// it, and one that defines either has slot_nb_power
+ClassObject* native_power(ClassObject* t) {
+    ClassObject* pow_owner = nullptr;
+    ClassObject* rpow_owner = nullptr;
+    for (ClassObject* c : t->mro) {
+        if (pow_owner == nullptr && c->attrs.contains(BELLA_NAME("__pow__"))) pow_owner = c;
+        if (rpow_owner == nullptr && c->attrs.contains(BELLA_NAME("__rpow__"))) rpow_owner = c;
+    }
+    if (pow_owner == nullptr || pow_owner != rpow_owner || !pow_owner->heap_type || !c_type(pow_owner)) return nullptr;
+    Obj f = *pow_owner->attrs.find(BELLA_NAME("__pow__"));
+    return is_kind(f, Kind::Builtin) && !static_cast<Builtin*>(f.object())->written.get().is_unset() ? pow_owner : nullptr;
+}
+Slot pow_slot(Obj o) {
     bool heap = (o.is_object() && o.object()->kind == Kind::Instance) || has_python_type(o);
     if (heap) {
+        if (ClassObject* native = native_power(type_of(o)); native != nullptr) return {PowSlot::Native, native};
         if (!type_lookup(type_of(o), BELLA_NAME("__pow__")).is_unset() || !type_lookup(type_of(o), BELLA_NAME("__rpow__")).is_unset())
-            return PowSlot::Generic;
-        return PowSlot::None;
+            return {PowSlot::Generic};
+        return {};
     }
-    if (is_subclass_instance(o) && (overrides_builtin(o, "__pow__") || overrides_builtin(o, "__rpow__"))) return PowSlot::Generic;
-    if (is_int(o)) return PowSlot::Long;
-    if (is_float(o)) return PowSlot::Float;
-    if (is_complex(o)) return PowSlot::Complex;
-    return PowSlot::None;
+    if (is_subclass_instance(o) && (overrides_builtin(o, "__pow__") || overrides_builtin(o, "__rpow__"))) return {PowSlot::Generic};
+    if (is_int(o)) return {PowSlot::Long};
+    if (is_float(o)) return {PowSlot::Float};
+    if (is_complex(o)) return {PowSlot::Complex};
+    return {};
 }
 bool declined(const Ref& r) { return r.get() == Obj::of(NOTIMPLEMENTED); }
 Ref not_implemented_ref() { return Ref::share(Obj::of(NOTIMPLEMENTED)); }
@@ -547,8 +569,8 @@ Ref call_maybe(Obj self, const char* name, Obj a, Obj b) {
 // slot_nb_power with a modulus: SLOT1BINFULL for three arguments (3.14 on: the right operand's __rpow__ is tried, and a
 // subclass on the right that overrides it goes first; method_is_overloaded)
 Ref slot_nb_power3(Obj self, Obj other, Obj mod) {
-    bool do_other = type_of(self) != type_of(other) && pow_slot(other) == PowSlot::Generic;
-    if (pow_slot(self) == PowSlot::Generic) {
+    bool do_other = type_of(self) != type_of(other) && pow_slot(other).kind == PowSlot::Generic;
+    if (pow_slot(self).kind == PowSlot::Generic) {
         if (do_other && is_subclass(type_of(other), type_of(self))) {
             Obj b = type_lookup(type_of(other), BELLA_NAME("__rpow__"));
             if (!b.is_unset() && type_lookup(type_of(self), BELLA_NAME("__rpow__")) != b) {
@@ -563,8 +585,8 @@ Ref slot_nb_power3(Obj self, Obj other, Obj mod) {
     if (do_other) return call_maybe(other, "__rpow__", self, mod);
     return not_implemented_ref();
 }
-Ref call_pow_slot(PowSlot s, Obj v, Obj w, Obj z) {
-    switch (s) {
+Ref call_pow_slot(Slot slot, Obj v, Obj w, Obj z) {
+    switch (slot.kind) {
         case PowSlot::Long:                      // long_pow: CHECK_BINOP, then a modulus that is an int
             if (!is_int(v) || !is_int(w) || !is_int(z)) return not_implemented_ref();
             return power_mod(v, w, z);
@@ -572,6 +594,10 @@ Ref call_pow_slot(PowSlot s, Obj v, Obj w, Obj z) {
             raise_new("TypeError", "pow() 3rd argument not allowed unless all arguments are integers");
         case PowSlot::Complex: return complex_power(v, w, z);
         case PowSlot::Generic: return slot_nb_power3(v, w, z);
+        case PowSlot::Native: {
+            Obj f = *slot.native->attrs.find(BELLA_NAME("__pow__"));
+            return invoke(static_cast<Builtin*>(f.object())->written.get(), {v, w, z});
+        }
         case PowSlot::None: break;
     }
     return not_implemented_ref();
@@ -579,24 +605,24 @@ Ref call_pow_slot(PowSlot s, Obj v, Obj w, Obj z) {
 // ternary_op(v, w, z, NB_SLOT(nb_power), "** or pow()"): the left's slot, a right subclass's first, then the right's, then the
 // modulus's (RL-1131)
 Ref ternary_power(Obj v, Obj w, Obj z) {
-    PowSlot sv = pow_slot(v);
-    PowSlot sw = type_of(w) != type_of(v) ? pow_slot(w) : PowSlot::None;
-    if (sw == sv) sw = PowSlot::None;
-    if (sv != PowSlot::None) {
-        if (sw != PowSlot::None && is_subclass(type_of(w), type_of(v))) {
+    Slot sv = pow_slot(v);
+    Slot sw = type_of(w) != type_of(v) ? pow_slot(w) : Slot{};
+    if (sw == sv) sw = {};
+    if (sv.kind != PowSlot::None) {
+        if (sw.kind != PowSlot::None && is_subclass(type_of(w), type_of(v))) {
             Ref x = call_pow_slot(sw, v, w, z);
             if (!declined(x)) return x;
-            sw = PowSlot::None;
+            sw = {};
         }
         Ref x = call_pow_slot(sv, v, w, z);
         if (!declined(x)) return x;
     }
-    if (sw != PowSlot::None) {
+    if (sw.kind != PowSlot::None) {
         Ref x = call_pow_slot(sw, v, w, z);
         if (!declined(x)) return x;
     }
-    PowSlot sz = pow_slot(z);
-    if (sz != PowSlot::None && sz != sv && sz != sw) {
+    Slot sz = pow_slot(z);
+    if (sz.kind != PowSlot::None && sz != sv && sz != sw) {
         Ref x = call_pow_slot(sz, v, w, z);
         if (!declined(x)) return x;
     }

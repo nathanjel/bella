@@ -670,7 +670,7 @@ item by item, as the final round's list was. Its first step is B1, `_decimal` ov
   (`tools/decimal/harness.py`); the docstrings are the C module's (`tools/decimal/docstrings.py --check`). D-20's and section 7's
   words approved (spec v0.80, 2026-12-03). Left: the stops this brings (a signal dict compared with an object
   whose memory CPython's C reads as a signal dict's; a dead context's signal dict given to a context, where CPython reads
-  through a null pointer), and CPython's own `test_decimal`, which this session may not run (the author can, or allow it).
+  through a null pointer), and CPython's own `test_decimal`, run 2026-12-03 with the author's permission (`tools/decimal/run_test_decimal.py`: 731 tests, one real defect, a C type's power with a modulus, fixed as C-7-106; DECISIONS). Open from it: built-in functions' `__text_signature__` (a stop by name for every built-in; the types' are CPython's).
   The build compiles what Python text imports, so the modules `_decimal.c` imports itself are listed for it
   (`pipeline/closed_world.py`, `C_IMPORTS`: a program that imports `_decimal` alone has them). Others of the class, a C module
   whose prelude imports a library module only inside a function (`_json`'s `json.decoder`), reach it through their Python

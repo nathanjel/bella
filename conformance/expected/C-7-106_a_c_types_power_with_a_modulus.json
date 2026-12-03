@@ -1,0 +1,12 @@
+{
+ "case": "C-7-106_a_c_types_power_with_a_modulus.py",
+ "clause": "C-7-106",
+ "spec": "section 7",
+ "status": "P1",
+ "source": "Objects/abstract.c (ternary_op: the modulus's nb_power last), Objects/typeobject.c (update_one_slot: a subclass",
+ "recorded_with": "3.15.2",
+ "authoritative": true,
+ "stdout": "int int D Decimal 2\nD int int Decimal 2\nint D int Decimal 2\nD D D Decimal 2\nint D D Decimal 2\nfloat int D TypeError pow() 3rd argument not allowed unless all arguments are integers\nint int Plain Decimal 2\nint int OwnRpow TypeError unsupported operand type(s) for ** or pow(): 'int', 'int', 'OwnRpow'\nint int OwnPow TypeError unsupported operand type(s) for ** or pow(): 'int', 'int', 'OwnPow'\nOwnPow int int str own pow\nint OwnRpow int str own rpow\nPlain D int Decimal 2\nD int str TypeError unsupported operand type(s) for ** or pow(): 'decimal.Decimal', 'int', 'str'\nD int 0 InvalidOperation [<class 'decimal.InvalidOperation'>]\nD frac int InvalidOperation [<class 'decimal.InvalidOperation'>]\ntwo args tuple (Decimal('100'), Decimal('100'), Decimal('100'))\n",
+ "stderr": "",
+ "exit_code": 0
+}
