@@ -124,7 +124,7 @@ locale = "C and UTF-8 locales only; the rest of locale is [P2+]"
 decimal = "C accelerator omitted so the pure-Python _pydecimal is used (see [omissions])"
 datetime = "C accelerator omitted so the pure-Python _pydatetime is used (see [omissions])"
 hashlib = "the OpenSSL module _hashlib is omitted (see [omissions]): the built-in digests are mapped, and pbkdf2_hmac and scrypt, which only _hashlib provides, are absent, as in a CPython built without OpenSSL"
-hmac = "_hashlib omitted; _hmac mapped like the digests (spec section 7: onto BearSSL or libsodium), so hmac behaves as in a CPython built without OpenSSL and hmac.digest still accepts any buffer as key (review log RL-61)"
+hmac = "_hashlib omitted; _hmac the runtime's own, as the digests are (spec section 7; runtime/src/hashes.cpp), so hmac behaves as in a CPython built without OpenSSL and hmac.digest still accepts any buffer as key (review log RL-61)"
 encodings = "codec lookup finds the phase-1 codecs listed in [dynamic]; any other encoding raises LookupError (the full registry is [P2+])"
 "re._compiler" = "_bytes_to_codes reads a charset's bitmap as the engine's code words from the bytes themselves, little-endian as every target is, where CPython casts a memoryview ([P2+]): the same list (see [replaced]; runtime/replaced/re._compiler.py)"
 
