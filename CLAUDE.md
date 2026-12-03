@@ -76,6 +76,8 @@ make compiled-corpus    the corpus compiled through L2 into C++ (pipeline/build.
 make targets-eval1      the easy three under eval1 with their whole closures lowered (the gates' second leg)
 make targets-eval2      the easy three through L2 under eval2, each with its whole closure
 make lint               ruff and mypy, both clean; dialect programs and target drivers under strict mypy
+make bench              phase 2's benchmark set vs the boxed baseline at phase 1's close (not in check; noisy on a
+                        shared host); BENCH_SYSTEMS=cpython,compiled,nuitka adds Nuitka as a reference
 make check              closure, targets-closure, lint, test, verify, probes, slice, int-test, float-diff, object-test, targets-check,
                         staging-check, eval1-corpus, eval2-corpus, compiled-corpus, targets-eval1, targets-eval2 (CI)
 make checks             the same without the two closure steps

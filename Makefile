@@ -16,7 +16,8 @@ CHECKS   = lint test verify probes slice int-test float-diff object-test targets
 
 .PHONY: help prune-builds test selftest closure record verify check-conformance probes slice int-test float-diff object-test \
         object-test-lockstep object-test-sanitized object-test-reentrancy targets-record targets-check targets-closure \
-        staging-check eval1-corpus eval2-corpus compiled-corpus targets-eval1 targets-eval2 targets-compiled lint check checks clean
+        staging-check eval1-corpus eval2-corpus compiled-corpus targets-eval1 targets-eval2 targets-compiled lint check checks clean \
+        bench
 
 help:
 	@echo "make test              pytest (refmodel, pipeline, validation, tools) + refmodel self-check"
@@ -80,6 +81,14 @@ targets-eval2:
 COMPILED_RUNNER = $(shell $(PY) -c "import sys; print(sys.executable)") -P $(CURDIR)/pipeline/build.py --run {driver} {argv}
 targets-compiled:
 	$(PY) targets/run_targets.py check --runner "$(COMPILED_RUNNER)"
+
+# phase 2's benchmark set (design section 11, the gate): the seven work rows, a program that does nothing and the six targets,
+# CPython against the compiled program, compared with the boxed baseline at phase 1's close. BENCH_SYSTEMS=cpython,compiled,nuitka
+# adds Nuitka's times as a reference (an environment of its own: tools/bench.py says how). Not part of `make check`: times on
+# a shared host are noisy, and a gate claim is measured on a quiet machine
+BENCH_SYSTEMS ?= cpython,compiled
+bench:
+	$(PY) tools/bench.py --systems $(BENCH_SYSTEMS) --against bench/baseline-phase1.json
 
 staging-check:
 	$(PY) pipeline/staging/check.py
@@ -157,7 +166,7 @@ prune-builds:
 lint:
 	$(PY) -m ruff check . && $(PY) -m mypy
 	# dialect programs: the input contract of design section 2 (strict, no explicit Any)
-	$(PY) -m mypy --disallow-any-explicit conformance/cases pipeline/examples
+	$(PY) -m mypy --disallow-any-explicit conformance/cases pipeline/examples bench
 	# the target drivers too; the vendored libraries they import are read, not reported
 	MYPYPATH=targets/vendor $(PY) -m mypy --disallow-any-explicit --follow-imports=silent targets/drivers
 

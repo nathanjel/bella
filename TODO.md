@@ -665,6 +665,10 @@ The work list, `docs/phase2-work-list.md` (2026-12-03): everything decided for p
 11; the order (A2, the author's A): B1 (done), A3 the benchmark set and baseline, B2 with D1, the batch, C1, C2, C3, C4, C5,
 C6 (DECISIONS, 2026-12-03).
 
+* **A3, the benchmark set** (done 2026-12-03): `bench/`, `tools/bench.py`, `make bench`; the baseline at phase 1's close is
+  `bench/baseline-phase1.json`. Nuitka's environment: `build/nuitka-env` (the runner's docstring says how to make it). The
+  profile put D5 (link order) and D6 (`list.sort`'s direct compares for ints, floats and latin-1 strs) on the list for the author's decision.
+
 * **B1, `_decimal` over libmpdec 4.0.0** (2026-12-03, begun with the author's go-ahead): `runtime/prelude/_decimal.py` from
   `_decimal.c`, `runtime/src/decimal_core.hpp` (libmpdec's calls on packed numbers) and `decimal.cpp`; manifest `_decimal`
   mapped. Under the pinned CPython the prelude equals the C module on 417 probes, 130,442 decTest runs and C-7-105
