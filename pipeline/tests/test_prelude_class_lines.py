@@ -22,7 +22,9 @@ PRELUDE = ROOT / "runtime" / "prelude"
 SKIPPED = {"bootstrap.py", "bootstrap_external.py"}   # the import system's: probe `classlines`
 
 ASK = '''
-import importlib
+import collections   # what _decimal.c imports itself (pipeline/closed_world.py, C_IMPORTS), which the computed
+import importlib     # import below does not show the build
+import numbers
 import sys
 
 

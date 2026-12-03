@@ -42,6 +42,11 @@ ROOT = Path(__file__).resolve().parents[1]
 STDLIB = Path(os.path.dirname(os.__file__)).resolve()
 FROZEN = frozenset(_imp._frozen_module_names())  # type: ignore[attr-defined]  # CPython's; no stub
 FIRST = frozenset(sys.builtin_module_names) | FROZEN   # found before sys.path
+# the library modules a C module of CPython's imports itself (PyImport_ImportModule), which no Python text shows the build: the
+# runtime's prelude for that C imports them as the C does, so a program that reaches the C module has them compiled even when no
+# module of its own or the library's imports them (an `import _decimal` without `decimal`). _decimal.c: numbers, collections and
+# collections.abc at its exec, _pydecimal for a format specification libmpdec does not take (dec_format)
+C_IMPORTS: dict[str, tuple[str, ...]] = {"_decimal": ("numbers", "collections", "collections.abc", "_pydecimal")}
 
 
 def read_source(path: Path) -> str:
@@ -364,6 +369,10 @@ def find_program_modules(program: Path, also: tuple[str, ...] = ()) -> list[Prog
                                        name in FROZEN, origin if source != origin else None)
         if result is None:
             absent.add(name)
+            for target in C_IMPORTS.get(name, ()):
+                parts = target.split(".")
+                for i in range(1, len(parts) + 1):
+                    find(".".join(parts[:i]))
             return None
         found[name] = result
         queue.append(result)

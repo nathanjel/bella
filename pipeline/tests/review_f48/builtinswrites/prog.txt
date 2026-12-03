@@ -3,8 +3,8 @@
 writes in C, which calls its C functions: the runtime's own Python that stands for it finds a builtin in the builtins as the
 program started with them (the preludes; bootstrap_c.py's types). Each row replaces one name with an object that raises when
 called, runs every entry below, puts the name back, and prints the entries whose result is not what it was before. Not here:
-`decimal` and `datetime`, which are CPython's Python text, and `hashlib.new` without OpenSSL (D-20); a codec outside
-phase 1 (section 7); site's six names, absent in a closed world (D-18)."""
+`datetime`, which is CPython's Python text, and `hashlib.new` without OpenSSL (D-20); a codec outside phase 1 (section 7);
+site's six names, absent in a closed world (D-18). `decimal` is the C module (phase 2's B1) and is here."""
 import ast
 import base64
 import binascii
@@ -17,6 +17,7 @@ import contextvars
 import copy
 import csv
 import dataclasses
+import decimal
 import enum
 import errno
 import fractions
@@ -435,6 +436,11 @@ ENTRIES: dict[str, Callable[[], object]] = {
     "time": lambda: (type(time.time()).__name__, time.strftime("%Y", time.gmtime(0)), time.gmtime(0).tm_year,
                      type(time.monotonic()).__name__),
     "fractions": lambda: (str(fractions.Fraction(1, 3) + fractions.Fraction(1, 6)), fractions.Fraction("0.25")),
+    "decimal": lambda: (str(decimal.Decimal("1.1") + decimal.Decimal(2)), str(decimal.Decimal(1) / 7), decimal.Decimal("-1.50").as_tuple(),
+                        format(decimal.Decimal("1234.5"), ",.2f"), decimal.Decimal(2).sqrt(), repr(decimal.getcontext()),
+                        int(decimal.Decimal("2.5")), decimal.Decimal(0.1), hash(decimal.Decimal("1.5")), decimal.Decimal("1") == 1.0,
+                        decimal.Decimal("1.55").quantize(decimal.Decimal("0.1")), decimal.Decimal((0, (1, 2), -1)),
+                        decimal.Context(prec=5, traps=[decimal.Inexact]).flags.copy()),
     "statistics": lambda: (statistics.mean([1, 2, 3]), statistics.median([1, 3, 2]), statistics.NormalDist().inv_cdf(0.5)),
     "hashlib": lambda: (hashlib.sha256(b"abc").hexdigest()[:8], hashlib.md5(b"").hexdigest()[:8], hashlib.sha1(b"").hexdigest()[:8],
                         hashlib.blake2b(b"x").hexdigest()[:8], hashlib.sha3_256(b"").hexdigest()[:8]),

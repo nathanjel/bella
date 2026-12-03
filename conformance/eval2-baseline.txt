@@ -119,6 +119,7 @@ C-7-101_inspect_source.py
 C-7-102_library_rows_of_r51.py
 C-7-103_datetime_as_the_c_module.py
 C-7-104_reconfigure_and_whole_reads.py
+C-7-105_decimal_as_the_c_module.py
 C-7-10_files_and_os.py
 C-7-11_process_signals_gc.py
 C-7-12_zlib.py

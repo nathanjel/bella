@@ -663,13 +663,13 @@ def test_a_missing_native_module_or_name_is_refused_and_an_omitted_one_is_not_in
         return
     for body, refused in (("import resource", "resource"),   # a C module outside the manifest (posix.wait3 and wait4 want it)
                           ("import _types\n_types.nothing_here\nprint('absent')", None),
-                          ("try:\n    import _decimal\nexcept ImportError as e:\n    print(type(e).__name__, e.name)", None),
+                          ("try:\n    import _datetime\nexcept ImportError as e:\n    print(type(e).__name__, e.name)", None),
                           ("try:\n    import not_a_module_anywhere\nexcept ImportError as e:\n    print(type(e).__name__, e.name)", None)):
         with tempfile.TemporaryDirectory() as tmp:
             main = Path(tmp, "main.py")
             main.write_text(body + "\n", encoding="utf-8")
             got = subprocess.run([str(build(main, str(main)))], capture_output=True, text=True, check=False, cwd=tmp)
-            ref = subprocess.run([sys.executable, "-c", "import sys\nsys.modules['_decimal'] = None\n" + body], capture_output=True, text=True, check=False, cwd=tmp)
+            ref = subprocess.run([sys.executable, "-c", "import sys\nsys.modules['_datetime'] = None\n" + body], capture_output=True, text=True, check=False, cwd=tmp)
         if refused is not None:
             assert got.returncode == 70 and f"importing '{refused}'" in got.stderr, got
         else:

@@ -86,9 +86,14 @@ BUILD = ROOT / "build" / "compiled"
 INCLUDE = ROOT / "runtime" / "include"
 SOURCES = sorted((ROOT / "runtime" / "src").glob("*.cpp"))
 INCLUDED = sorted((ROOT / "runtime" / "src").glob("*.inc"))       # generated tables the sources include
-# vendored C libraries built into the runtime (docs/licences.md): zlib 1.3.2, the pin's, for the zlib module (runtime/src/zlib.cpp)
-VENDORED_C = sorted((ROOT / "runtime" / "vendor" / "zlib-1.3.2").glob("*.c"))
-VENDORED_H = sorted((ROOT / "runtime" / "vendor" / "zlib-1.3.2").glob("*.h"))
+# vendored C libraries built into the runtime (docs/licences.md), each with the defines its own build gives it: zlib 1.3.2, the
+# pin's, for the zlib module (runtime/src/zlib.cpp); libmpdec 4.0.0, the pin's, for _decimal (runtime/src/decimal.cpp), as its
+# ./configure compiles it on x86-64 (MACHINE=x64: the 64-bit configuration and the gcc inline assembler)
+VENDORED: dict[Path, list[str]] = {ROOT / "runtime" / "vendor" / "zlib-1.3.2": [],
+                                   ROOT / "runtime" / "vendor" / "mpdecimal-4.0.0": ["-DCONFIG_64", "-DASM", "-DNDEBUG"]}
+VENDORED_C = sorted(c for d in VENDORED for c in d.glob("*.c"))
+VENDORED_H = sorted(h for d in VENDORED for h in d.glob("*.h"))
+assert len({c.stem for c in VENDORED_C}) == len(VENDORED_C), "two vendored units would share an object file"
 # the prelude's modules, in this order, each run as the module it names (runtime/src/call.cpp, run_main)
 PRELUDE = [(ROOT / "runtime" / "prelude" / "build_class.py", "builtins"), (ROOT / "runtime" / "prelude" / "builtins.py", "builtins"),
            (ROOT / "runtime" / "prelude" / "iterating.py", "builtins"), (ROOT / "runtime" / "prelude" / "memoryview.py", "builtins"),
@@ -123,7 +128,7 @@ NATIVE_IN_PYTHON = [ROOT / "runtime" / "prelude" / "itertools.py", ROOT / "runti
                     ROOT / "runtime" / "prelude" / "_codecs.py", ROOT / "runtime" / "prelude" / "_io.py",
                     ROOT / "runtime" / "prelude" / "pwd.py", ROOT / "runtime" / "prelude" / "grp.py", ROOT / "runtime" / "prelude" / "_locale.py",
                     ROOT / "runtime" / "prelude" / "zlib.py", ROOT / "runtime" / "prelude" / "_ast.py", ROOT / "runtime" / "prelude" / "_typing.py",
-                    ROOT / "runtime" / "prelude" / "_json.py", ROOT / "runtime" / "prelude" / "binascii.py",
+                    ROOT / "runtime" / "prelude" / "_json.py", ROOT / "runtime" / "prelude" / "_decimal.py", ROOT / "runtime" / "prelude" / "binascii.py",
                     ROOT / "runtime" / "prelude" / "_struct.py", ROOT / "runtime" / "prelude" / "time.py",
                     ROOT / "runtime" / "prelude" / "_math_integer.py", ROOT / "runtime" / "prelude" / "math.py", ROOT / "runtime" / "prelude" / "cmath.py", ROOT / "runtime" / "prelude" / "unicodedata.py",
                     ROOT / "runtime" / "prelude" / "_md5.py", ROOT / "runtime" / "prelude" / "_sha1.py", ROOT / "runtime" / "prelude" / "_sha2.py",
@@ -140,10 +145,11 @@ NATIVE_IN_PYTHON = [ROOT / "runtime" / "prelude" / "itertools.py", ROOT / "runti
 # and match's MATCH_* instructions, which eval1 and eval2 run too (runtime/src/call.cpp, load_match)
 RUNTIME_PYTHON = [ROOT / "pipeline" / "staging" / "annotate_rt.py", ROOT / "runtime" / "prelude" / "match.py"]
 # standard-library modules that stand for a C accelerator CPython has and the closure omits (manifest.toml [adaptations],
-# decimal and datetime): CPython's C looks for signals nowhere in them, so their units have no looks, and its C functions
-# have no frames, so theirs are none a program sees: not in a traceback, not counted by the recursion limit (the author's
-# decision of 2026-11-26, Question 50; pipeline/backend/cpp.py)
-STAND_FOR_C = frozenset({"_pydecimal", "_pydatetime"})
+# datetime): CPython's C looks for signals nowhere in them, so their units have no looks, and its C functions have no
+# frames, so theirs are none a program sees: not in a traceback, not counted by the recursion limit (the author's decision
+# of 2026-11-26, Question 50; pipeline/backend/cpp.py). _pydecimal left the set with phase 2's B1: decimal is the C module,
+# which calls _pydecimal's text for the format specifications libmpdec does not take, and CPython shows those frames
+STAND_FOR_C = frozenset({"_pydatetime"})
 CXX = os.environ.get("CXX", "g++")
 STD = os.environ.get("CXXSTD", "c++26")
 # -ffp-contract=off: a*b + c is two operations with two roundings, as the reference computes it. A compiler that
@@ -385,7 +391,7 @@ def _runtime_key(cxx: str, std: str) -> str:
     return _key(*(s.read_bytes() for s in [*SOURCES, *INCLUDED, *VENDORED_C, *VENDORED_H]), *(p.read_bytes() for p, _ in PRELUDE),
                 BOOTSTRAP_FRAMES.read_bytes(),
                 *(p.read_bytes() for p in [*NATIVE_IN_PYTHON, *RUNTIME_PYTHON]), *_pipeline_bytes(),
-                " ".join([cxx, std, *RUNTIME_FLAGS, *PRELUDE_FLAGS, *VENDORED_FLAGS]).encode())
+                " ".join([cxx, std, *RUNTIME_FLAGS, *PRELUDE_FLAGS, *VENDORED_FLAGS, *(f for d in VENDORED.values() for f in d)]).encode())
 
 
 def runtime_library(cxx: str = CXX, std: str = STD) -> Path:
@@ -395,7 +401,7 @@ def runtime_library(cxx: str = CXX, std: str = STD) -> Path:
         if lib.exists():
             return lib
         out.mkdir(parents=True, exist_ok=True)
-        units = [(u, RUNTIME_FLAGS) for u in SOURCES] + [(u, VENDORED_FLAGS) for u in VENDORED_C]
+        units = [(u, RUNTIME_FLAGS) for u in SOURCES] + [(u, [*VENDORED_FLAGS, *VENDORED[u.parent]]) for u in VENDORED_C]
         for p in [*(p for p, _ in PRELUDE), *NATIVE_IN_PYTHON, *RUNTIME_PYTHON]:
             cpp = out / f"prelude_{p.stem}.cpp"
             cpp.write_text(to_cpp(p.read_text(encoding="utf-8"), f"<bella prelude {p.name}>", f"bella::prelude_{p.stem.lstrip('_')}", prelude=True,

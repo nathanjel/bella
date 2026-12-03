@@ -667,9 +667,14 @@ ClassObject* tp_base(ClassObject* c) {
 // from deque or dict ran with its override never asked)
 void refuse_getattribute_override(ClassObject* cls) {
     static const Str* const name = intern("__getattribute__");   // looked up at each instance made: interned once (RL-1086)
-    if (cls->lookup(name).has_value() && type_lookup(cls, name) != type_lookup(types().object, name) &&
-        !is_kind(type_lookup(cls, name), Kind::Builtin))   // _thread._local's is no program's
-        throw NotImplemented("[P2+] a class that overrides __getattribute__ (spec section 3)");
+    if (!cls->lookup(name).has_value()) return;
+    Obj found = type_lookup(cls, name);
+    if (found == type_lookup(types().object, name) || is_kind(found, Kind::Builtin)) return;   // _thread._local's is no program's
+    if (is_kind(found, Kind::PyFunction)) {      // nor the runtime's own text, a C type's tp_getattro (decimal.Context's), before
+        Module* home = static_cast<PyFunction*>(found.object())->module;   // fill_in_python presents it (the module's own contexts)
+        if (home != nullptr && runtime_namespace(home)) return;
+    }
+    throw NotImplemented("[P2+] a class that overrides __getattribute__ (spec section 3)");
 }
 // A class of the program's inherits its base's tp_new where it defines no __new__ (type_ready_set_new), so one that derives
 // from a type that cannot be instantiated cannot be either: type_call finds tp_new NULL, and object.__new__ finds it on the

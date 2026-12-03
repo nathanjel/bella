@@ -27,7 +27,7 @@ a stop by name, focused checks per step and the nightly full check.
 
 | # | Item | Source | Kind, effort | Recommendation | Decision |
 | --- | --- | --- | --- | --- | --- |
-| B1 | `_decimal` ported over libmpdec (BSD-2-Clause, in the pinned tree): the C module's arithmetic, contexts, signals and messages, so `decimal` is CPython's C module, not `_pydecimal`; ends D-20's decimal clauses and the 4,300-digit limit on decimal's conversions (RL-1137) | R51, the author's C (2026-12-03) | surface, several days | 1: first (decided "early") | |
+| B1 | `_decimal` ported over libmpdec (BSD-2-Clause, in the pinned tree): the C module's arithmetic, contexts, signals and messages, so `decimal` is CPython's C module, not `_pydecimal`; ends D-20's decimal clauses and the 4,300-digit limit on decimal's conversions (RL-1137) | R51, the author's C (2026-12-03) | surface, several days | 1: first (decided "early") | begun 2026-12-03 with the author's go-ahead, while the rest of the list is decided (TODO, Phase 2) |
 | B2 | The glue pass for module globals: an L2-to-L2 pass after `resolve-names` that gives every global the closed world sees a field in one application object, the module dict a view over the fields (the model first); with `docs/l2.md` decision 6's per-site cache for global reads, never built (D1's (d)); D-36 ends with it (RL-1123) | the author's P-3 (2026-11-02); final round C3 | pass and model, about a week | 2 | |
 
 ## C. The typed path

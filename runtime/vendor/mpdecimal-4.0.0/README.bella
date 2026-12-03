@@ -1,0 +1,12 @@
+libmpdec 4.0.0, the version the pinned CPython 3.15.2 links (decimal.__libmpdec_version__; python-build-standalone builds
+the release library, not the 2.5.1 copy in CPython's Modules/_decimal/libmpdec), vendored on 2026-12-03 for the runtime's
+_decimal module (runtime/src/decimal.cpp, runtime/prelude/_decimal.py; licence entry L-11). The files are those of the release
+tarball's libmpdec directory that the library needs: bench.c, bench_full.c, the examples, the literature, the build files and
+the two Windows headers are left out. mpdecimal.h is mpdecimal.h.in with @MPD_HEADER_CONFIG@ replaced by configure.ac's
+CONFIG_64 block, what ./configure writes on x86-64; the library is compiled with -DCONFIG_64 -DASM -DNDEBUG, as ./configure
+compiles it there (MACHINE=x64, the gcc inline assembler). Nothing else is changed.
+
+Source: https://www.bytereef.org/software/mpdecimal/releases/mpdecimal-4.0.0.tar.gz
+        (315,325 bytes; the size and hash python-build-standalone's pythonbuild/downloads.json records for it)
+SHA-256: 942445c3245b22730fd41a67a7c5c231d11cb1b9936b9c0f76334fb7d0b4468c
+Licence: COPYRIGHT.txt (BSD-2-Clause)

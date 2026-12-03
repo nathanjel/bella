@@ -664,6 +664,19 @@ means. Order matters: 1 constrains everything after it; 4 is where the next revi
 The work list, `docs/phase2-work-list.md` (2026-12-03): everything decided for phase 2, with an order the author decides
 item by item, as the final round's list was. Its first step is B1, `_decimal` over libmpdec.
 
+* **B1, `_decimal` over libmpdec 4.0.0** (2026-12-03, begun with the author's go-ahead): `runtime/prelude/_decimal.py` from
+  `_decimal.c`, `runtime/src/decimal_core.hpp` (libmpdec's calls on packed numbers) and `decimal.cpp`; manifest `_decimal`
+  mapped. Under the pinned CPython the prelude equals the C module on 417 probes, 130,442 decTest runs and C-7-105
+  (`tools/decimal/harness.py`); the docstrings are the C module's (`tools/decimal/docstrings.py --check`). Left: the words of
+  D-20 and section 7 for the author (drafted: decimal's clauses go, `_pydecimal` loses the frameless rule, as CPython shows
+  its frames when `_decimal` falls back to it for a format), the stops this brings (a signal dict compared with an object
+  whose memory CPython's C reads as a signal dict's; a dead context's signal dict given to a context, where CPython reads
+  through a null pointer), and CPython's own `test_decimal`, which this session may not run (the author can, or allow it).
+  The build compiles what Python text imports, so the modules `_decimal.c` imports itself are listed for it
+  (`pipeline/closed_world.py`, `C_IMPORTS`: a program that imports `_decimal` alone has them). Others of the class, a C module
+  whose prelude imports a library module only inside a function (`_json`'s `json.decoder`), reach it through their Python
+  parent today; a direct import of such a C module that takes that path stops by name.
+
 ## After Gate 0
 
 * Consolidate the documents (review log D-2): rewrite design sections 3-10 around the final

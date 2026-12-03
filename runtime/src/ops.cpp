@@ -1295,6 +1295,9 @@ Ref getattr_impl(Obj obj, const Str* name, bool suppress, Site* site) {
         Ref origin = instance_member(obj, BELLA_NAME("__origin__"));
         return getattr(origin.get(), name);
     }
+    if (obj.is_object() && obj.object()->cls->state_attributes != nullptr)   // context_getattr: traps and flags from the struct,
+        for (const auto& [shown, field] : *obj.object()->cls->state_attributes)  // whatever a subclass's dict holds
+            if (name->text == shown->text) return state_get(obj, field);
     Ref out;
     if (with_attribute_storage(obj, [&](auto* inst) {
             try {

@@ -269,6 +269,14 @@ std::string in_base(Obj v, int base) {           // PyNumber_ToBase: bases 2, 8,
     return (x.neg ? "-" : "") + std::string(prefix) + digits;
 }
 }  // namespace
+// An int's sign and magnitude (little-endian 64-bit words, no zero word on top), and an int from them: _decimal's import and
+// export (runtime/src/decimal.cpp), the words mpd_qimport_u64 takes and mpd_qexport_u64 gives
+void int_words(Obj v, bool& negative, std::vector<std::uint64_t>& words) {
+    IntView view(v);
+    negative = view.neg && !view.zero();
+    words.assign(view.mag.begin(), view.mag.end());
+}
+Ref int_from_words(bool negative, std::vector<std::uint64_t> words) { return make_int(negative, std::move(words)); }
 
 // ---- what the runtime calls ----
 Ref big_from_i64(std::int64_t v) {

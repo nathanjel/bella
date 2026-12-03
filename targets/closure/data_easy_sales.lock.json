@@ -17,7 +17,7 @@
    "nt"
   ]
  },
- "module_count": 154,
+ "module_count": 155,
  "errors": [],
  "notes": [],
  "unsupported_functions": {
@@ -304,6 +304,15 @@
    "kind": "builtin",
    "status": "mapped",
    "reached_by": "csv:eager:67",
+   "dynamic_unknown_lines": [],
+   "path": null,
+   "edges": []
+  },
+  "_decimal": {
+   "name": "_decimal",
+   "kind": "builtin",
+   "status": "mapped",
+   "reached_by": "decimal:optional:102",
    "dynamic_unknown_lines": [],
    "path": null,
    "edges": []

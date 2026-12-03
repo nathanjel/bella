@@ -1,5 +1,4 @@
 GenericAlias __getattribute__
-TextIOWrapper reconfigure
 UnionType __getattribute__
 bytearray __alloc__
 function __new__

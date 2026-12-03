@@ -955,6 +955,9 @@ struct ClassObject : Object {
     bool stored_new_wrapper = false;             // the name __new__ finds a built-in's wrapper stored in a class of the program's,
                                                  // which CPython's slot ignores: the allocator is the built-in base's (RL-841)
     bool forwards_attributes = false;            // types.GenericAlias's tp_getattro (getattr_impl), inherited
+    // a C type's tp_getattro that answers these names from its struct before the generic lookup (getattr_impl): the name shown,
+    // and the prelude's state field that holds the answer (decimal.Context's context_getattr: traps, flags); inherited
+    const std::vector<std::pair<const Str*, const Str*>>* state_attributes = nullptr;
     bool struct_sequence = false;                // Objects/structseq.c's type: structseq_dealloc's order of release (RL-593)
     bool slots_ordered = false;                  // its own slots stand in the order type_new's sort of the name objects left them (RL-588)
     std::uint32_t repeated_slots = 0;            // names its own __slots__ has more than once: CPython makes a cell for each, which
@@ -1260,6 +1263,8 @@ inline ClassObject* make_class(const ClassSpec& spec) {
     bool own_weak = !spec.slots || std::find(spec.slots->begin(), spec.slots->end(), "__weakref__") != spec.slots->end();
     c->has_weakref = own_weak || std::any_of(c->bases.begin(), c->bases.end(), [](ClassObject* b) { return b->has_weakref; });
     c->forwards_attributes = std::any_of(c->bases.begin(), c->bases.end(), [](ClassObject* b) { return b->forwards_attributes; });
+    for (ClassObject* b : c->bases)
+        if (b->state_attributes != nullptr) c->state_attributes = b->state_attributes;
     {
         auto own = c->own_slot_names();
         for (const auto& h : spec.hidden) {

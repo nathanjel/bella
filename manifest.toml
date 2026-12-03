@@ -95,6 +95,7 @@ mapped = [
   "_csv", "_functools", "_heapq", "_json", "_locale", "_md5",
   "_opcode", "_operator", "_random", "_sha1", "_sha2", "_sha3", "_sre", "_stat",
   "_statistics", "_string", "_struct", "_typing", "math", "math.integer", "_math_integer", "_hmac",
+  "_decimal",   # the C module over libmpdec 4.0.0 (runtime/prelude/_decimal.py; RL-1137, the author's C, 2026-12-03)
 ]
 
 core = [
@@ -121,7 +122,6 @@ traceback = "formatting from source maps; file and line in release builds (D-06)
 contextvars = "single-threaded implementation over _contextvars mapping"
 threading = "CPython's own module over the single-threaded _thread (see [phase1.shim]): Thread.start, and every wait only another thread could end, stop with the milestone name ([P2+]); the rest behaves as with one thread (2026-11-08, in place of a shim to write)"
 locale = "C and UTF-8 locales only; the rest of locale is [P2+]"
-decimal = "C accelerator omitted so the pure-Python _pydecimal is used (see [omissions])"
 datetime = "C accelerator omitted so the pure-Python _pydatetime is used (see [omissions])"
 _pydatetime = "the reprs name a subclass by __name__, a datetime gives fold before tzinfo, a date and an aware time hash as the C module hashes them, and date - datetime is no subtraction of the date's, as _datetime does (see [replaced]; RL-1129)"
 hashlib = "the OpenSSL module _hashlib is omitted (see [omissions]): the built-in digests are mapped, and pbkdf2_hmac and scrypt, which only _hashlib provides, are absent, as in a CPython built without OpenSSL"
@@ -211,7 +211,7 @@ logging = ["Logger.findCaller", "Handler.handleError"]  # walk frame objects (E-
 # 2026-11-01 (closure on 3.15.2): an omitted module may not also be provided. _decimal,
 # _datetime, _hashlib and _uuid left `mapped`; random's _sha2, pathlib's pwd and grp and locale's
 # _locale left this table, since hashlib, posixpath and the locale subset need them mapped.
-decimal = ["_decimal"]
+# 2026-12-03 (phase 2, B1): _decimal mapped again, the C module over libmpdec (RL-1137, the author's C).
 datetime = ["_datetime"]
 shutil = ["bz2", "lzma", "compression", "compression.zstd"]   # compression.zstd is [P2+], spec section 7
 hashlib = ["_hashlib"]           # OpenSSL (Apache-2.0); see [adaptations]

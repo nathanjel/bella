@@ -40,6 +40,7 @@ namespace prelude_zlib { Ref module_body(Module* m); }        // runtime/prelude
 namespace prelude_ast { Ref module_body(Module* m); }         // runtime/prelude/_ast.py
 namespace prelude_typing { Ref module_body(Module* m); }      // runtime/prelude/_typing.py
 namespace prelude_json { Ref module_body(Module* m); }        // runtime/prelude/_json.py
+namespace prelude_decimal { Ref module_body(Module* m); }     // runtime/prelude/_decimal.py
 namespace prelude_binascii { Ref module_body(Module* m); }    // runtime/prelude/binascii.py
 namespace prelude_struct { Ref module_body(Module* m); }      // runtime/prelude/_struct.py
 namespace prelude_time { Ref module_body(Module* m); }        // runtime/prelude/time.py
@@ -777,7 +778,7 @@ struct NativeModule {
 };
 std::unordered_map<std::string, NativeModule>& native_registry() {
     static std::unordered_map<std::string, NativeModule> table{{"_types", {fill_types}}, {"_abc", {fill_abc}}, {"itertools", {fill_itertools}}, {"_operator", {fill_operator}}, {"_thread", {fill_thread}}, {"_collections", {fill_collections}}, {"_string", {fill_string}}, {"_stat", {fill_stat}}, {"_functools", {fill_functools}}, {"errno", {fill_errno}}, {"posix", {fill_posix}}, {"_sre", {fill_sre}}, {"_weakref", {fill_weakref}}, {"_codecs", {fill_codecs}}, {"_io", {fill_io}}, {"pwd", {fill_pwd}}, {"grp", {fill_grp}}, {"_locale", {fill_locale}}, {"zlib", {fill_zlib}}, {"_ast", {fill_ast}}, {"_typing", {fill_typing}}, {"_json", {fill_json}}, {"binascii", {fill_binascii}}, {"_struct", {fill_struct}}, {"time", {fill_time}}, {"_math_integer", {fill_math_integer}}, {"math", {fill_math}}, {"cmath", {fill_cmath}}, {"unicodedata", {fill_unicodedata}}, {"_md5", {fill_md5}}, {"_sha1", {fill_sha1}}, {"_sha2", {fill_sha2}},
-        {"_sha3", {fill_sha3}}, {"_blake2", {fill_blake2}}, {"_hmac", {fill_hmac}}, {"_csv", {fill_csv}}, {"_contextvars", {fill_contextvars}}, {"_bisect", {fill_bisect}}, {"_random", {fill_random}}, {"_statistics", {fill_statistics}}, {"_heapq", {fill_heapq}}, {"_opcode", {fill_opcode}}, {"_warnings", {fill_warnings}}, {"_tokenize", {fill_tokenize}}, {"_suggestions", {fill_suggestions}}, {"_imp", {fill_imp}}, {"atexit", {fill_atexit}}, {"_signal", {fill_signal}}, {"gc", {fill_gc}}};
+        {"_sha3", {fill_sha3}}, {"_blake2", {fill_blake2}}, {"_hmac", {fill_hmac}}, {"_csv", {fill_csv}}, {"_contextvars", {fill_contextvars}}, {"_bisect", {fill_bisect}}, {"_random", {fill_random}}, {"_statistics", {fill_statistics}}, {"_heapq", {fill_heapq}}, {"_opcode", {fill_opcode}}, {"_warnings", {fill_warnings}}, {"_tokenize", {fill_tokenize}}, {"_suggestions", {fill_suggestions}}, {"_imp", {fill_imp}}, {"atexit", {fill_atexit}}, {"_signal", {fill_signal}}, {"gc", {fill_gc}}, {"_decimal", {fill_decimal}}};
     return table;
 }
 }  // namespace
@@ -991,11 +992,22 @@ void fill_in_python(Module* m, const char* name, const char* types_module, Ref (
             auto* c = static_cast<ClassObject*>(dict_get(ns->dict, n).object());
             const Obj* own = c->attrs.find(BELLA_NAME("__module__"));
             present_native_class(c, own != nullptr && as_str(*own) != nullptr ? name_arg(*own)->text : std::string(types_module));
-            c->disallow_instantiation = cpython_attribute_kind(c, "__new__").empty();
+            // no tp_new of its own: type_ready_set_new gives it its base's, which over object is object_new unless the flags
+            // say DISALLOW_INSTANTIATION (decimal's SignalDictMixin); over another C type it is that one's, none here (odict_keys)
+            auto flags = cpython_type_number("flags", c);
+            bool object_new_inherited = flags && !(*flags & (1 << 7)) && c->bases.size() == 1 && c->bases[0] == types().object;
+            c->disallow_instantiation = cpython_attribute_kind(c, "__new__").empty() && !object_new_inherited;
         }
+    Obj python_classes = dict_get(ns->dict, Obj::of(BELLA_NAME("__python_classes__")));   // a class CPython's C makes with Python
+    auto made_in_python = [&](Obj n) {                                                        // code (_decimal's DecimalTuple, a
+        if (python_classes.is_unset()) return false;                                          // namedtuple): exported as it is
+        for (Obj p : static_cast<List*>(python_classes.object())->items)
+            if (name_arg(p)->text == name_arg(n)->text) return true;
+        return false;
+    };
     for (Obj n : static_cast<List*>(dict_get(ns->dict, Obj::of(BELLA_NAME("__all__"))).object())->items) {
         Obj v = dict_get(ns->dict, n);
-        if (is_kind(v, Kind::Class) && !c_type(static_cast<ClassObject*>(v.object()))) {   // a class may have two names
+        if (is_kind(v, Kind::Class) && !c_type(static_cast<ClassObject*>(v.object())) && !made_in_python(n)) {   // a class may have two names
             auto* c = static_cast<ClassObject*>(v.object());
             const Obj* own = c->attrs.find(BELLA_NAME("__module__"));   // the class statement's __module__ is the file's name; the type's is its tp_name's
             if (own != nullptr && as_str(*own) != nullptr && name_arg(*own)->text == name && std::string_view(name) != types_module)
@@ -1539,6 +1551,14 @@ void fill_imp(Module* m) {
                    {{"_bella_refuse", i_bella_refuse}, {"_tp_name", i_tp_name}, {"_cpython_table", i_cpython_table}, {"_source_hash", i_source_hash},
                     {"_bella_create_builtin", i_bella_create_builtin}, {"_bella_set_lazy_attributes", i_bella_set_lazy_attributes},
                     {"_bella_is_builtin", i_bella_is_builtin}});
+}
+void fill_decimal(Module* m) {                   // _decimal, the C module: libmpdec 4.0.0 under the prelude (RL-1137, the author's C)
+    fill_in_python(m, "_decimal", "decimal", prelude_decimal::module_body,
+                   {{"_bella_refuse", i_bella_refuse}, {"_tp_name", i_tp_name}, {"_warn", i_bella_import_warning}, {"_mpd", i_mpd},
+                    {"_context_var_type", i_context_var_type}});
+    static const std::vector<std::pair<const Str*, const Str*>> context_getattr{{BELLA_NAME("traps"), BELLA_NAME("_traps_dict")},
+                                                                                {BELLA_NAME("flags"), BELLA_NAME("_flags_dict")}};
+    static_cast<ClassObject*>(dict_get(m->dict, Obj::of(BELLA_NAME("Context"))).object())->state_attributes = &context_getattr;
 }
 void fill_contextvars(Module* m) { fill_in_python(m, "_contextvars", "_contextvars", prelude_contextvars::module_body, {{"_bella_refuse", i_bella_refuse}, {"_tp_name", i_tp_name}}); }
 void fill_typing(Module* m) {

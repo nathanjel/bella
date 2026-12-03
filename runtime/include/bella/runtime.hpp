@@ -625,6 +625,7 @@ void fill_zlib(Module* m);                        // runtime/prelude/zlib.py: it
 void fill_ast(Module* m);                         // runtime/prelude/_ast.py: the node classes, presented as ast's
 void fill_typing(Module* m);                      // runtime/prelude/_typing.py: typing's C types and PEP 695's intrinsics
 void fill_json(Module* m);                        // runtime/prelude/_json.py: the json package's scanner and encoder
+void fill_decimal(Module* m);                     // runtime/prelude/_decimal.py over decimal.cpp and libmpdec 4.0.0: _decimal, the C module
 // runtime/src/json.cpp: _json's walks, which the prelude's types call (Modules/_json.c; Question 70's cost item)
 Ref i_json_escape(Obj, Args a);                  // (s, ascii): encode_basestring_ascii's or encode_basestring's text
 Ref i_json_scanstring(Obj, Args a);              // (s, end, strict, raise_errmsg): scanstring's (str, end)
@@ -959,6 +960,8 @@ inline constexpr std::int64_t SMALL_MAX = (std::int64_t{1} << 62) - 1;
 // as_int (below) answers for an int that is an immediate's size; is_int for every int.
 enum class BinOp : std::uint8_t;
 bool is_int(Obj v);                              // PyLong_Check
+void int_words(Obj v, bool& negative, std::vector<std::uint64_t>& words);   // an int's sign and magnitude, low word first (bigint.cpp)
+Ref int_from_words(bool negative, std::vector<std::uint64_t> words);         // and an int from them: _decimal's import and export
 Ref object_id(Obj v);                            // id(v) (call.cpp)
 Ref int_from_decimal_text(const std::string& t); // PyLong_FromString(t, NULL, 10) of a valid text: the limit of digits (types.cpp)
 bool int_fits_i64(Obj v, std::int64_t& out);     // an int within 64 bits, and its value
@@ -1584,6 +1587,8 @@ Ref i_hash_update(Obj, Args a);                              // (state, data) ->
 Ref i_hash_digest(Obj, Args a);                              // (state) -> bytes
 Ref i_hash_xof(Obj, Args a);                                 // (state, length) -> bytes, a SHAKE's
 Ref i_zlib(Obj, Args a);                                     // runtime/src/zlib.cpp: _zlib(name, ...) over zlib 1.3.2
+Ref i_mpd(Obj, Args a);                                      // runtime/src/decimal.cpp: _mpd(op, ...) over libmpdec 4.0.0
+Ref i_context_var_type(Obj, Args a);                         // and contextvars.ContextVar, for _decimal's current context
 Ref i_tokenizer(Obj, Args a);                                // runtime/src/tokenizer.cpp: _tokenizer(name, ...) over CPython's lexer
 Ref i_bella_import_warning(Obj, Args a);
 void runtime_warn(const char* category, const std::string& message);   // PyErr_WarnEx through the _warnings prelude (imports.cpp)

@@ -108,6 +108,7 @@ C-7-08_number_modules.py
 C-7-100_a_buffered_streams_views.py
 C-7-103_datetime_as_the_c_module.py
 C-7-104_reconfigure_and_whole_reads.py
+C-7-105_decimal_as_the_c_module.py
 C-7-10_files_and_os.py
 C-7-11_process_signals_gc.py
 C-7-12_zlib.py

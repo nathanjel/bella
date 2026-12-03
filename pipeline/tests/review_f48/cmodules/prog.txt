@@ -1,12 +1,13 @@
-"""Review F48 (RL-983; Question 50: B): `decimal` and `datetime` are CPython's Python versions here, and their functions'
-frames are no frames a program sees, as CPython's C modules have none. A row a process.
+"""Review F48 (RL-983; Question 50: B): `datetime` is CPython's Python version here, and its functions' frames are no
+frames a program sees, as CPython's C modules have none; `decimal` is the C module itself since phase 2's B1 (its
+rows compare the same way). A row a process.
 
 frames N      the Nth operation that raises: the exception's type and the entries of its traceback
 uncaught      a traceback through `datetime` on standard error
 callback N    the Nth way the two modules call the program back: the stack there, and a warning charged two levels up
 depth KIND    a recursion that ends in an operation, counted at the RecursionError under limits of 60 and 150
 warning N     the two deprecation warnings of `datetime`: the file and line each is charged to
-args N        what a signal of `decimal` carries: registered (D-20), the Python version's text for the C module's list
+args N        what a signal of `decimal` carries: the C module's list, as CPython's
 """
 import datetime
 import decimal
