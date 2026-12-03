@@ -1,0 +1,12 @@
+{
+ "case": "C-3-99_class_making_order.py",
+ "clause": "C-3-99",
+ "spec": "section 3",
+ "status": "P1",
+ "source": "Objects/typeobject.c (type_new, type_new_init: _PyDict_CopyAsDict, type_new_get_slots; type_new_set_attrs:",
+ "recorded_with": "3.15.2",
+ "authoritative": true,
+ "stdout": "mutated namespace (42, 7)\nqualname after slots ('LookupError', ['slots'])\nname after slots ('LookupError', ['slots'])\ndoc before mro (['mro (x)'], '(x)', 'replaced')\ncell before mro ('TypeError', [])\nduplicate with mro ('TypeError', ['mro None'])\nduplicate after qualname TypeError\nmodule of local __main__\nmodule of parameter __main__\nmodule of closure __main__closure\nconditional value {'p': <class 'int'>, 'q': <class 'str'>, 'r': <class 'float'>, 'plain': list[int]}\nconditional string {'p': 'int', 'q': 'str', 'r': 'float', 'never': 'bytes', 'plain': 'list[int]'}\nconditional forwardref {'p': <class 'int'>, 'q': <class 'str'>, 'r': <class 'float'>, 'plain': list[int]}\nconditional names (['__annotate_func__', '__annotations_cache__', '__dict__', '__doc__', '__firstlineno__', '__module__', '__static_attributes__', '__weakref__', '_i'], ('__classdict__', '__conditional_annotations__'))\nconditional dataclass (Row(x=1, y=2), ['x', 'y'])\nconditional in a function {'a': ForwardRef('Missing', is_class=True, owner=<class '__main__.in_function.<locals>.Inner'>)}\n",
+ "stderr": "",
+ "exit_code": 0
+}

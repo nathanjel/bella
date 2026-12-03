@@ -564,7 +564,7 @@ class _Annotations:
 
     def class_(self, c: ast.ClassDef) -> ast.ClassDef:
         self.classes.append(c.name)
-        condition_name = _tmp("cond")
+        condition_name = "__conditional_annotations__"   # a cell of the class body, which __annotate__ reads (RL-1142)
         entries: list[tuple[str, ast.expr, int | None]] = []
         doc = _docstring(c.body)
         rest = c.body[1:] if doc is not None else c.body
@@ -1231,7 +1231,9 @@ class _ClassBodies:
 
         def store(name: str, value: ast.expr) -> ast.stmt:
             return ast.Assign(targets=[ast.Name(id=name, ctx=ast.Store())], value=value)
-        prologue = [store("__module__", ast.Name(id="__name__", ctx=ast.Load())),
+        # compiler_class_body: LOAD_NAME __name__ outside the symbol table, which an enclosing function's __name__ does not
+        # reach (the class namespace, the globals, the builtins; RL-1130)
+        prologue = [store("__module__", ast.Call(func=_intrinsic("class_module"), args=[], keywords=[])),
                     store("__qualname__", ast.Constant(qual)), store("__firstlineno__", ast.Constant(first))]
         if getattr(c, "bella_type_params", None):
             prologue.append(store("__type_params__", ast.Name(id=c.bella_type_params, ctx=ast.Load())))  # type: ignore[attr-defined]

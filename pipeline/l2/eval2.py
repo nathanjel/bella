@@ -1063,6 +1063,9 @@ class Interpreter:
     def call_intrinsic(self, rt: _Runtime, name: str, ns: Any, args: tuple[Any, ...], kwargs: dict[str, Any]) -> Any:
         if name in ("type_params", "generic_class", "typealias"):
             return E1._pep695(name, list(args), rt.G.get("__name__", "__main__"))
+        if name == "class_module":               # a class body's LOAD_NAME __name__ (RL-1130)
+            assert ns is not None, "the __module__ prologue runs in a class body"
+            return rt.ln(ns, "__name__")
         if name == "setup_annotations":
             assert ns is not None, "SETUP_ANNOTATIONS runs in a module or class body"
             E1.setup_annotations(ns)

@@ -90,6 +90,8 @@ C-3-94_the_runtimes_own_sizes.py
 C-3-95_a_name_gone_and_a_nested_check.py
 C-3-96_the_containers_repr.py
 C-3-97_plain_missing_names.py
+C-3-98_operator_turns.py
+C-3-99_class_making_order.py
 C-6-01_int_exactness.py
 C-6-02_float_int_exact_comparison.py
 C-6-03_container_order.py
@@ -119,6 +121,7 @@ C-6-26_writes_to_the_builtins.py
 C-6-27_a_views_own_methods.py
 C-6-28_the_buffer_protocol_of_octets.py
 C-6-29_an_object_given_back.py
+C-6-30_dict_room_and_bytearray_self.py
 C-7-01_hash_and_hmac_surface.py
 C-7-02_traceback_formats_module_not_found.py
 C-7-03_phase1_omissions_observable.py
@@ -130,6 +133,7 @@ C-7-08_number_modules.py
 C-7-09_date_modules.py
 C-7-100_a_buffered_streams_views.py
 C-7-101_inspect_source.py
+C-7-102_library_rows_of_r51.py
 C-7-10_files_and_os.py
 C-7-11_process_signals_gc.py
 C-7-12_zlib.py

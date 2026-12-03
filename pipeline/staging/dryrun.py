@@ -481,7 +481,7 @@ def main() -> int:
             calls += module_calls
         # probes: each literal namedtuple call, made once, stages its text wherever it sits
         for call in calls:
-            if intrinsics.namedtuple_fields(call.fields, call.rename) is not None:
+            if intrinsics.namedtuple_fields(call.fields, call.rename, call.typename) is not None:
                 _bodies.append("<probe>")
                 try:
                     collections.namedtuple(call.typename, call.fields, rename=call.rename)

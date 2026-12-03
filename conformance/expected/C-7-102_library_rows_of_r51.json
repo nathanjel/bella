@@ -1,0 +1,12 @@
+{
+ "case": "C-7-102_library_rows_of_r51.py",
+ "clause": "C-7-102",
+ "spec": "section 7",
+ "status": "P1",
+ "source": "Lib/collections/__init__.py (namedtuple's checks of the type name), Modules/itertoolsmodule.c (itertools_count_impl:",
+ "recorded_with": "3.15.2",
+ "authoritative": true,
+ "stdout": "bad type name ValueError\nkeyword type name ValueError\ngood Good(a=1, b=2)\ncount complex ([(1+2j), (1+3j), (1+4j)], 'count((1+2j), 1j)')\ncount complex start [2j, (1+2j)]\n<f ('000000200000f87f', '0100c07f')\n=f ('000000200000f87f', '0100c07f')\n@f ('000000200000f87f', '0100c07f')\n>f ('000000200000f07f', '0100807f')\nunpack_from 0100c07f\nmany writes (2288890, 'line 0\\nline 1\\n', 'line 199999\\n', 2288890)\nmixed stream [20, 'start\\n', 'one ', 'start\\nONE two three\\ntail', 10, 'start\\nONE ', \"'start\\\\nONE \\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00x\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00end'\", \"'start\\\\nONE \\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00x!\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00end'\", ['row 0\\n', 'row 1\\n', 'row 2\\n']]\nlogging error (True, True, ['C-7-102_library_rows_of_r51.py:show', 'C-7-102_library_rows_of_r51.py:logging_error'], [\"Message: 'value %d'\", \"Arguments: ('not a number',)\"])\nwent on\n",
+ "stderr": "",
+ "exit_code": 0
+}

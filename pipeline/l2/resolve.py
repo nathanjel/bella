@@ -351,7 +351,7 @@ def _analyze(s: Scope, bound: set[str] | None, class_entry: Scope | None) -> set
         elif class_entry is not None and name in class_entry.globals:
             s.scopes[name] = GLOBAL_EXPLICIT
         elif (class_entry is not None and name in class_entry.bound and name not in class_entry.nonlocals
-              and name != "__classdict__"):
+              and name not in ("__classdict__", "__conditional_annotations__")):   # the class's own cells (RL-1142)
             s.scopes[name] = GLOBAL_IMPLICIT     # the class namespace or the globals, never the enclosing function
         elif bound is not None and name in bound:
             s.scopes[name] = FREE
@@ -383,7 +383,10 @@ def _analyze(s: Scope, bound: set[str] | None, class_entry: Scope | None) -> set
             if implicit in allfree:
                 setattr(s, flag, True)
                 allfree.discard(implicit)
-        allfree.discard("__conditional_annotations__")
+        if "__conditional_annotations__" in allfree:   # the set of the annotations that ran: the body's cell (RL-1142)
+            if s.scopes.get("__conditional_annotations__") == LOCAL:
+                s.scopes["__conditional_annotations__"] = CELL
+            allfree.discard("__conditional_annotations__")
     # update_symbols: a local some child captures is a cell; a name free in a child and bound
     # further out is free here too; in a class, a name it also uses itself is a free variable of
     # the class code as well (DEF_FREE_CLASS)
@@ -519,11 +522,12 @@ def _slots(s: Scope, class_free: set[str]) -> None:
     # (co_cellvars lists the localsplus entries marked CO_FAST_CELL)
     cells = [n for n in params if s.scopes.get(n) == CELL]
     cells += sorted(n for n, sc in s.scopes.items() if sc == CELL and n not in params)
-    if s.kind == "class":
-        if s.needs_class_cell:
+    if s.kind == "class":                # a class body has no parameters: its cells are sorted together (dictbytype), the
+        if s.needs_class_cell:           # implicit ones among them (__conditional_annotations__ sorts after __classdict__)
             cells.append("__class__")
         if s.needs_classdict:
             cells.append("__classdict__")
+        cells.sort()
     s.cellvars = tuple(cells)
     s.freevars = tuple(sorted({n for n in s.order if s.scopes.get(n) == FREE} | class_free))
 
@@ -549,6 +553,8 @@ class Scopes:
         if sc == CELL:
             return G.NameRef("cell", name)
         if sc == FREE:
+            if name == "__conditional_annotations__":    # LOAD_DEREF, never the class namespace first (codegen_annotations)
+                return G.NameRef("free", name)
             if ctx == "load" and s.kind == "class":
                 return G.NameRef("classdict", name, then="free", mapping="locals")
             if ctx == "load" and s.can_see_class:

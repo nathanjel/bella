@@ -3819,6 +3819,15 @@ def _sio_check(self: StringIO) -> None:
         raise ValueError("I/O operation on closed file")
 
 
+def _sio_text(self: StringIO) -> str:            # realize(): the pieces written at the end, joined once
+    parts = self._j_parts
+    if parts:
+        self._d_text = self._d_text + "".join(parts)
+        self._j_parts = []
+        self._k_pending = 0
+    return self._d_text
+
+
 def _sio_write_str(self: StringIO, obj: str) -> None:   # write_str
     decoded: str = _nl_decode(self._c_decoder, obj, True) if self._c_decoder is not None else obj
     if type(decoded) is not str:                 # the C copies code points: a subclass's +, slicing and replace are not asked (review F17 #4)
@@ -3828,7 +3837,13 @@ def _sio_write_str(self: StringIO, obj: str) -> None:   # write_str
     length = str.__len__(decoded)
     if self._e_pos > _SSIZE_MAX - length:
         raise OverflowError("new position too large")
-    text = self._d_text
+    if self._e_pos == str.__len__(self._d_text) + self._k_pending:
+        # STATE_ACCUMULATING: a write at the end is kept as a piece until something reads the text (RL-1144)
+        list.append(self._j_parts, decoded)
+        self._k_pending += length
+        self._e_pos += length
+        return
+    text = _sio_text(self)
     size = str.__len__(text)
     if self._e_pos > size:
         text = text + "\0" * (self._e_pos - size)
@@ -3837,7 +3852,7 @@ def _sio_write_str(self: StringIO, obj: str) -> None:   # write_str
 
 
 def _sio_readline(self: StringIO, limit: int) -> str:   # _stringio_readline
-    size = str.__len__(self._d_text)
+    size = str.__len__(_sio_text(self))
     if self._e_pos >= size:
         return ""
     if limit < 0 or limit > size - self._e_pos:
@@ -3852,10 +3867,11 @@ def _sio_readline(self: StringIO, limit: int) -> str:   # _stringio_readline
 
 
 class StringIO(_TextIOBase):
-    __slots__ = ("_a_ok", "_b_closed", "_c_decoder", "_d_text", "_e_pos", "_f_readuniversal", "_g_readtranslate", "_h_writenl", "_i_readnl")
+    __slots__ = ("_a_ok", "_b_closed", "_c_decoder", "_d_text", "_e_pos", "_f_readuniversal", "_g_readtranslate", "_h_writenl", "_i_readnl",
+                 "_j_parts", "_k_pending")
     # stringio_dealloc: what it holds and its dict (stringio_clear), then the weak references
     __release__ = ("_a_ok", "_b_closed", "_c_decoder", "_d_text", "_e_pos", "_f_readuniversal", "_g_readtranslate", "_h_writenl", "_i_readnl",
-                   "__dict__", "__weakref__")
+                   "_j_parts", "_k_pending", "__dict__", "__weakref__")
 
     def __new__(cls, *args: object, **kwds: object) -> StringIO:
         self: StringIO = _bella_new_instance(cls)
@@ -3868,6 +3884,8 @@ class StringIO(_TextIOBase):
         self._g_readtranslate = False
         self._h_writenl = None
         self._i_readnl = None
+        self._j_parts = []
+        self._k_pending = 0
         return self
 
     def __init__(*args: object, **kwds: object) -> None:  # noqa: N805
@@ -3895,6 +3913,8 @@ class StringIO(_TextIOBase):
         self._h_writenl = newline if newline is not None and newline[:1] == "\r" else None
         self._c_decoder = IncrementalNewlineDecoder(None, self._g_readtranslate) if self._f_readuniversal else None
         self._d_text = ""
+        self._j_parts = []
+        self._k_pending = 0
         self._e_pos = 0
         if value is not _ABSENT and value is not None and str.__len__(value) > 0:
             _sio_write_str(self, value)
@@ -3906,7 +3926,7 @@ class StringIO(_TextIOBase):
         _noargs("StringIO.getvalue", args, kwds)
         self: StringIO = args[0]  # type: ignore[assignment]
         _sio_check(self)
-        return self._d_text
+        return _sio_text(self)
 
     def tell(*args: object, **kwds: object) -> int:  # noqa: N805
         _noargs("StringIO.tell", args, kwds)
@@ -3919,10 +3939,11 @@ class StringIO(_TextIOBase):
         self: StringIO = args[0]  # type: ignore[assignment]
         size = _ssize_or_none(args[1]) if n else -1
         _sio_check(self)
-        avail = str.__len__(self._d_text) - self._e_pos
+        text = _sio_text(self)
+        avail = str.__len__(text) - self._e_pos
         if size < 0 or size > avail:
             size = avail if avail > 0 else 0
-        out = self._d_text[self._e_pos:self._e_pos + size]
+        out = text[self._e_pos:self._e_pos + size]
         self._e_pos += size
         return out
 
@@ -3958,8 +3979,9 @@ class StringIO(_TextIOBase):
             size = _off(pos)
             if size < 0:
                 raise ValueError("negative pos value " + str(size))
-        if size < str.__len__(self._d_text):
-            self._d_text = self._d_text[:size]
+        text = _sio_text(self)
+        if size < str.__len__(text):
+            self._d_text = text[:size]
         return size
 
     def seek(*args: object, **kwds: object) -> int:  # noqa: N805
@@ -3977,7 +3999,7 @@ class StringIO(_TextIOBase):
         if whence == 1:
             pos = self._e_pos
         elif whence == 2:
-            pos = str.__len__(self._d_text)
+            pos = str.__len__(self._d_text) + self._k_pending   # string_size, the pieces included
         self._e_pos = pos
         return pos
 
@@ -3999,6 +4021,8 @@ class StringIO(_TextIOBase):
         self: StringIO = args[0]  # type: ignore[assignment]
         self._b_closed = True
         self._d_text = ""
+        self._j_parts = []
+        self._k_pending = 0
 
     def readable(*args: object, **kwds: object) -> bool:  # noqa: N805
         _noargs("StringIO.readable", args, kwds)
@@ -4031,6 +4055,8 @@ class StringIO(_TextIOBase):
         StringIO.__init__(self, tuple.__getitem__(state, 0), tuple.__getitem__(state, 1))
         initial = tuple.__getitem__(state, 0)
         self._d_text = str.__str__(initial) if issubclass(type(initial), str) else ""  # type: ignore[arg-type]
+        self._j_parts = []                       # the text as given: what __init__ wrote is replaced
+        self._k_pending = 0
         position_obj = tuple.__getitem__(state, 2)
         if not issubclass(type(position_obj), int):
             raise TypeError("third item of state must be an integer, got " + _tp_name(position_obj))

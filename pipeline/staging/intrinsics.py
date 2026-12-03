@@ -21,8 +21,11 @@ from pipeline.staging.scan import NamedTupleCall
 NAMEDTUPLE_SITE = "collections:namedtuple:447"
 
 
-def namedtuple_fields(fields: str | tuple[str, ...], rename: bool) -> tuple[str, ...] | None:
-    """The field names namedtuple ends up with, or None where it raises before generating code."""
+def namedtuple_fields(fields: str | tuple[str, ...], rename: bool, typename: str | None = None) -> tuple[str, ...] | None:
+    """The field names namedtuple ends up with, or None where it raises before generating code: a type name that is no
+    identifier or is a keyword raises too (namedtuple checks it with the fields; RL-1138)."""
+    if typename is not None and (not typename.isidentifier() or keyword.iskeyword(typename)):
+        return None
     names = fields.replace(",", " ").split() if isinstance(fields, str) else [str(f) for f in fields]
     if rename:
         seen: set[str] = set()
@@ -50,7 +53,7 @@ def intrinsic_table(calls: list[NamedTupleCall]) -> dict[tuple[str, ...], str]:
     """Field list -> text of `__new__`, for every namedtuple the compiler can see statically."""
     table: dict[tuple[str, ...], str] = {}
     for call in calls:
-        fields = namedtuple_fields(call.fields, call.rename)
+        fields = namedtuple_fields(call.fields, call.rename, call.typename)
         if fields is not None:
             table[fields] = namedtuple_new_text(fields)
     return table

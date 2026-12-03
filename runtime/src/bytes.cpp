@@ -1872,7 +1872,15 @@ void bytes_iadd(Obj a, Obj b) {
     if ((!is_bytes_like(b) && !is_memoryview(b) && type_lookup(type_of(b), BELLA_NAME("__buffer__")).is_unset()) || (is_memoryview(b) && !view_simple_ok(b)))
         raise_new("TypeError", "can't concat " + type_of(b)->name + " to bytearray");
     std::string copy(buffer_of(b));
-    can_resize(a, bytes_data(a).size() + copy.size());
+    // bytearray_iconcat holds other's buffer while it resizes self: `a += a` is a resize under its own export (RL-1135)
+    auto* self = static_cast<BytesObject*>(a.object());
+    if (b == a) ++self->exports;
+    struct Held {
+        BytesObject* o;
+        bool on;
+        ~Held() { if (on) --o->exports; }
+    } held{self, b == a};
+    can_resize(a, self->data.size() + copy.size());
     bytes_data(a) += copy;
 }
 Ref bytes_repeat(Obj self, std::int64_t count, bool in_place) {

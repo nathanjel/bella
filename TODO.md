@@ -931,6 +931,14 @@ author has seen the measurement. In this order:
   built: `rt::load_global` probes the module's dict and then the builtins at each read; with phase 2's glue pass (C3). (e)
   `bella.toml`'s `[runtime]` and `[staging]` tables are read by nothing (the build reads `main_stack_mib`, `[closure]
   include`, `[dynamic]` and `[reference]`'s pins).
+* **Open from review R51 (2026-12-03), with the author** (`docs/reviews/review-log.md`, RL-1124 to RL-1149; DECISIONS of the day):
+  RL-1126 (AttributeError.name keeps a str subclass's object: an exact fix carries the given name to every place an
+  attribute error is made); RL-1129 and RL-1137 (datetime and decimal, compiled from the Python versions, differ from the C
+  modules beyond D-20's list: list, patch the compiled text, or port); RL-1136 (an allocation the host cannot give ends the
+  process with SIGABRT where CPython raises MemoryError or OverflowError); RL-1141 (a name first bound in a `finally` takes
+  its slot where CPython emits the finally body first, at the first early exit); RL-1143 (a missing submodule of a
+  standard-library package: ModuleNotFoundError where a missing module stops by name; the exact rule needs the build to list
+  CPython's submodules); RL-1147 (the stops on \[P1\] features the reviewers met).
 * **A str keeps an ASCII text twice** (found with A1, 2026-12-01): `Str::index()` copies `text` into `units` for every str
   made, so each str costs a scan and a copy of its text beyond CPython's; the deep `repr` rows of C-3-96 take 2.5 to 4 times
   CPython's time for it (a dict nested 20 000 deep, 0.96 s against 0.23). A width-1 str could read `text` itself. For phase

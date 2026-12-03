@@ -401,8 +401,8 @@ def _unpack_item(kind: str, data: bytes, little: bool) -> object:
         return data[0] != 0
     if kind == "char":
         return data
-    if kind == "float":
-        return _float_unpack(data, little)
+    if kind == "float":                          # nu_float's (double)x for '<', '=' and '@' quiets a signalling NaN (RL-1146)
+        return _float_unpack(data, little, little)
     half = len(data) // 2                        # complex: nu_float_complex's (double)float for '<' and '=', PyFloat_Unpack4 for '>'
     return complex(_float_unpack(data[:half], little, little), _float_unpack(data[half:], little, little))
 

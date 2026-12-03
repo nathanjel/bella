@@ -890,7 +890,6 @@ GetSet* weakref_getset() {                        // CPython's belongs to object
 
 Obj class_dict_of(ClassObject* c);               // below, with the mappingproxy
 Ref class_proxy(ClassObject* c);
-void note_made_doc(ClassObject* c);              // below, with type.__text_signature__
 std::unordered_map<const ClassObject*, std::string>& made_docs();
 namespace {
 std::unordered_map<const ClassObject*, Ref>& given_names();
@@ -905,8 +904,6 @@ Ref type_new(ClassObject* meta, Obj name_obj, Obj bases_obj, Obj ns_obj, Args kw
         raise_new("TypeError", "type.__new__() argument 2 must be tuple, not " + type_of(bases_obj)->name);
     if (!is_kind(ns_obj, Kind::Dict))
         raise_new("TypeError", "type.__new__() argument 3 must be dict or frozendict, not " + fully_qualified_name(type_of(ns_obj)));   // %T
-    if (!name->ascii) require_utf8(name_obj);    // type_new_set_name: tp_name is the name's UTF-8, which a lone surrogate has not
-    if (name->text.find('\0') != std::string::npos) raise_new("ValueError", "type name must not contain null characters");
     ClassObject* best = types().object;          // best_base: one instance layout must extend the others; the base that has it
     {
         ClassObject* winner = nullptr;
@@ -921,11 +918,12 @@ Ref type_new(ClassObject* meta, Obj name_obj, Obj bases_obj, Obj ns_obj, Args kw
         }
     }
     std::vector<ClassObject*> bases;
+    std::string duplicate;                       // a base named twice: the MRO's error, when type_ready makes it (below)
     for (Obj b : static_cast<Tuple*>(bases_obj.object())->items) {
         ClassObject* bc = as_class(b);
         if (bc == nullptr) raise_new("TypeError", "bases must be types");
-        if (std::find(bases.begin(), bases.end(), bc) != bases.end())       // A9-9
-            raise_new("TypeError", "duplicate base class " + bc->name);
+        if (std::find(bases.begin(), bases.end(), bc) != bases.end() && duplicate.empty())   // A9-9
+            duplicate = bc->name;                // kept: a metaclass's mro() sees the bases as given, and type.mro() refuses them
         if (bc->final_type) raise_new("TypeError", "type '" + bc->name + "' is not an acceptable base type");
         if (!bc->heap_type && bc != types().object && bc != types().type && bc != types().dict && bc != types().frozendict && bc != types().str && bc != types().int_ && bc != types().complex_ && bc != types().tuple && bc != types().list && bc != types().float_ && bc != types().set && bc != types().frozenset && bc != types().bytes && bc != types().bytearray &&
             bc != types().module &&              // a class statement over ModuleType (importlib.util._LazyModule): instances and __class__ assignment stop by name
@@ -934,9 +932,9 @@ Ref type_new(ClassObject* meta, Obj name_obj, Obj bases_obj, Obj ns_obj, Args kw
         bases.push_back(bc);
     }
     if (bases.empty()) bases.push_back(types().object);
-    Ref ns_copy;
-    if (is_subclass_instance(ns_obj)) ns_copy = dict_copy(static_cast<Dict*>(ns_obj.object()));   // type_new: PyDict_Copy
-    auto* ns = static_cast<Dict*>((ns_copy.get().is_unset() ? ns_obj : ns_copy.get()).object());
+    // type_new_init: _PyDict_CopyAsDict first, so what the slots' iteration does to the program's namespace is not read (RL-1127)
+    Ref ns_copy = dict_copy(static_cast<Dict*>(ns_obj.object()));
+    auto* ns = static_cast<Dict*>(ns_copy.get().object());
     ClassSpec spec{.name = name->text, .bases = bases};
     spec.mro_hook = meta != types().type;         // mro_internal calls the metaclass's mro() with tp_mro NULL (RL-940)
     Ref slot_names;                              // ht_slots, where a name is an object of a str subclass's (RL-939)
@@ -950,11 +948,7 @@ Ref type_new(ClassObject* meta, Obj name_obj, Obj bases_obj, Obj ns_obj, Args kw
         const Str* k = as_str(e.key);
         if (k != nullptr && !is_exact_str(e.key)) throw NotImplemented("a subclass of str as a name in a class's namespace (CPython has it; the runtime does not yet)");
         if (k == nullptr) throw NotImplemented("a class namespace with a key that is not a str");
-        if (k->text == "__qualname__") {
-            const Str* q = as_str(e.value);
-            if (q == nullptr) raise_new("TypeError", "type __qualname__ must be a str, not " + type_of(e.value)->name);
-            if (!is_exact_str(e.value)) throw NotImplemented("a subclass of str as a class's __qualname__ (CPython keeps the object; the runtime keeps text)");
-            qualname = q->text;
+        if (k->text == "__qualname__") {         // looked at when the attributes are set (type_new_set_ht_name, below)
             qualname_obj = e.value;
             continue;
         }
@@ -1041,6 +1035,28 @@ Ref type_new(ClassObject* meta, Obj name_obj, Obj bases_obj, Obj ns_obj, Args kw
         }
         spec.slots = slots;
     }
+    // type_new_set_attrs, after the slots were taken (RL-1128): the name (type_new_set_name), __qualname__ (type_new_set_ht_name),
+    // the doc (type_new_set_doc: its UTF-8 is tp_doc, which __text_signature__ reads, a metaclass's mro() included: RL-1124),
+    // __classcell__ (type_new_set_classcell); then type_ready, whose MRO finds a base named twice
+    if (!name->ascii) require_utf8(name_obj);    // tp_name is the name's UTF-8, which a lone surrogate has not
+    if (name->text.find('\0') != std::string::npos) raise_new("ValueError", "type name must not contain null characters");
+    if (qualname_obj != name_obj) {
+        const Str* q = as_str(qualname_obj);
+        if (q == nullptr) raise_new("TypeError", "type __qualname__ must be a str, not " + type_of(qualname_obj)->name);
+        if (!is_exact_str(qualname_obj)) throw NotImplemented("a subclass of str as a class's __qualname__ (CPython keeps the object; the runtime keeps text)");
+        qualname = q->text;
+    }
+    std::optional<std::string> made_doc;
+    if (Obj d = dict_get(ns, Obj::of(BELLA_NAME("__doc__"))); !d.is_unset())
+        if (const Str* s = as_str(d)) {
+            if (!s->ascii) require_utf8(d);
+            std::string_view text(s->text);
+            text = text.substr(0, text.find('\0'));
+            if (text.find(")\n--\n\n") != std::string_view::npos) made_doc = std::string(text);   // only such a doc has a signature
+        }
+    if (!classcell.is_unset() && !is_kind(classcell, Kind::Cell))
+        raise_new("TypeError", "__classcell__ must be a nonlocal cell, not " + type_of(classcell)->name);
+    if (!duplicate.empty() && meta == types().type) raise_new("TypeError", "duplicate base class " + duplicate);   // a metaclass's mro() is asked first
     for (auto& [k, v] : entries) spec.attrs.emplace_back(k->text, v);
     if (Obj sa = dict_get(ns, Obj::of(BELLA_NAME("__static_attributes__"))); is_kind(sa, Kind::Tuple))
         for (Obj s : static_cast<Tuple*>(sa.object())->items)
@@ -1120,6 +1136,12 @@ Ref type_new(ClassObject* meta, Obj name_obj, Obj bases_obj, Obj ns_obj, Args kw
         c->has_weakref = false;
     if (c->has_weakref && !base_has_weak && !c->attrs.contains(BELLA_NAME("__weakref__")))
         c->attrs.set(BELLA_NAME("__weakref__"), Obj::of(weakref_getset()));
+    if (made_doc) made_docs()[c] = std::move(*made_doc);   // tp_doc, from type_new_set_attrs
+    if (!classcell.is_unset()) {                            // type_new_set_classcell: the cell holds the class before type_ready
+        auto* cell = static_cast<Cell*>(classcell.object());
+        incref(c);                                          // PyCell_Set: the cell holds the class
+        decref(std::exchange(cell->value, Obj::of(c)));
+    }
     // A metaclass's mro() is the first code that can see the class, and may keep a view of its dict:
     // from here each insertion goes through set_attr.
     if (meta != types().type) mro_invoke(c);
@@ -1129,15 +1151,7 @@ Ref type_new(ClassObject* meta, Obj name_obj, Obj bases_obj, Obj ns_obj, Args kw
     for (auto& [k, v] : members)
         if (!c->attrs.contains(k)) c->set_attr(k, v.get());
     if (!c->attrs.contains(BELLA_NAME("__doc__"))) c->set_attr(BELLA_NAME("__doc__"), None());   // type_dict_set_doc: after the getsets
-    note_made_doc(c);
     if (has_eq && !has_hash) c->set_attr(BELLA_NAME("__hash__"), None());               // type_ready_set_hash: then __hash__
-    if (!classcell.is_unset()) {
-        if (!is_kind(classcell, Kind::Cell))
-            raise_new("TypeError", "__classcell__ must be a nonlocal cell, not " + type_of(classcell)->name);
-        auto* cell = static_cast<Cell*>(classcell.object());
-        incref(c);                                          // PyCell_Set: the cell holds the class
-        decref(std::exchange(cell->value, Obj::of(c)));
-    }
     if (!classdictcell.is_unset() && is_kind(classdictcell, Kind::Cell)) {
         auto* cell = static_cast<Cell*>(classdictcell.object());
         Ref proxy = class_proxy(c);                         // CPython's cell holds tp_dict itself (RL-489): here a proxy of it
@@ -1889,16 +1903,6 @@ Ref type_text_signature(Obj self) {
     if (made_docs().empty()) return none_ref();
     auto made = made_docs().find(c);
     return made == made_docs().end() ? none_ref() : text_signature_of(c->name, made->second);
-}
-// type_new_set_doc: a __doc__ given as a str is the class's tp_doc, its UTF-8 (a lone surrogate fails the class), cut at a NUL
-void note_made_doc(ClassObject* c) {
-    const Obj* d = c->attrs.find(BELLA_NAME("__doc__"));
-    const Str* s = d == nullptr ? nullptr : as_str(*d);
-    if (s == nullptr) return;
-    if (!s->ascii) require_utf8(*d);
-    std::string_view text(s->text);
-    text = text.substr(0, text.find('\0'));
-    if (text.find(")\n--\n\n") != std::string_view::npos) made_docs()[c] = std::string(text);   // only such a doc has a signature
 }
 // tb_dir: the four names, in the C's order
 Ref traceback_dir(Obj self, Args a) {

@@ -86,3 +86,8 @@ The round does what was marked **now**, a step at a time as before (a case first
 words marked **register** go to the author as spec text; the rest moves to `TODO.md` under phase 2 or its milestone. Then
 an external review of phase 1 as a whole (codex and a Sonnet swarm, the review log's procedure), its findings verdicted
 under Question 72's rule, and phase 2 begins.
+
+Done 2026-12-03: the external review of phase 1 ran as R51 (codex A51 and eight Sonnet reviewers S51,
+`docs/reviews/2026-12-03-*`): 26 verdicts (RL-1124 to RL-1149), eighteen fixed the same day with four cases and a sweep;
+seven classes went to the author (TODO, "Open from review R51"), whose answers close phase 1.
+

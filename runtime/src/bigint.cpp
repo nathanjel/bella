@@ -510,25 +510,98 @@ Ref b_divmod(Obj, Args a) {                      // PyNumber_Divmod: binary_op1 
     }
     raise_new("TypeError", "unsupported operand type(s) for divmod(): '" + tx->name + "' and '" + ty->name + "'");
 }
+namespace {
+// ternary_op's slots (Objects/abstract.c), for a three-argument power: which nb_power an object's type has. A class of the
+// program's that defines __pow__ or __rpow__ has slot_nb_power (update_one_slot); int's, float's and complex's own are
+// long_pow, float_pow and complex_pow (a bool's is int's); anything else has none
+enum class PowSlot { None, Long, Float, Complex, Generic };
+PowSlot pow_slot(Obj o) {
+    bool heap = (o.is_object() && o.object()->kind == Kind::Instance) || has_python_type(o);
+    if (heap) {
+        if (!type_lookup(type_of(o), BELLA_NAME("__pow__")).is_unset() || !type_lookup(type_of(o), BELLA_NAME("__rpow__")).is_unset())
+            return PowSlot::Generic;
+        return PowSlot::None;
+    }
+    if (is_subclass_instance(o) && (overrides_builtin(o, "__pow__") || overrides_builtin(o, "__rpow__"))) return PowSlot::Generic;
+    if (is_int(o)) return PowSlot::Long;
+    if (is_float(o)) return PowSlot::Float;
+    if (is_complex(o)) return PowSlot::Complex;
+    return PowSlot::None;
+}
+bool declined(const Ref& r) { return r.get() == Obj::of(NOTIMPLEMENTED); }
+Ref not_implemented_ref() { return Ref::share(Obj::of(NOTIMPLEMENTED)); }
+// vectorcall_maybe: the method looked up on the first operand's type, NotImplemented where it has none
+Ref call_maybe(Obj self, const char* name, Obj a, Obj b) {
+    bool found = false;
+    Ref r = call_special(self, name, {a, b}, &found);
+    return found ? r : not_implemented_ref();
+}
+// slot_nb_power with a modulus: SLOT1BINFULL for three arguments (3.14 on: the right operand's __rpow__ is tried, and a
+// subclass on the right that overrides it goes first; method_is_overloaded)
+Ref slot_nb_power3(Obj self, Obj other, Obj mod) {
+    bool do_other = type_of(self) != type_of(other) && pow_slot(other) == PowSlot::Generic;
+    if (pow_slot(self) == PowSlot::Generic) {
+        if (do_other && is_subclass(type_of(other), type_of(self))) {
+            Obj b = type_lookup(type_of(other), BELLA_NAME("__rpow__"));
+            if (!b.is_unset() && type_lookup(type_of(self), BELLA_NAME("__rpow__")) != b) {
+                Ref r = call_maybe(other, "__rpow__", self, mod);
+                if (!declined(r)) return r;
+                do_other = false;
+            }
+        }
+        Ref r = call_maybe(self, "__pow__", other, mod);
+        if (!declined(r) || type_of(other) == type_of(self)) return r;
+    }
+    if (do_other) return call_maybe(other, "__rpow__", self, mod);
+    return not_implemented_ref();
+}
+Ref call_pow_slot(PowSlot s, Obj v, Obj w, Obj z) {
+    switch (s) {
+        case PowSlot::Long:                      // long_pow: CHECK_BINOP, then a modulus that is an int
+            if (!is_int(v) || !is_int(w) || !is_int(z)) return not_implemented_ref();
+            return power_mod(v, w, z);
+        case PowSlot::Float:                     // float_pow refuses a modulus before it converts anything
+            raise_new("TypeError", "pow() 3rd argument not allowed unless all arguments are integers");
+        case PowSlot::Complex: return complex_power(v, w, z);
+        case PowSlot::Generic: return slot_nb_power3(v, w, z);
+        case PowSlot::None: break;
+    }
+    return not_implemented_ref();
+}
+// ternary_op(v, w, z, NB_SLOT(nb_power), "** or pow()"): the left's slot, a right subclass's first, then the right's, then the
+// modulus's (RL-1131)
+Ref ternary_power(Obj v, Obj w, Obj z) {
+    PowSlot sv = pow_slot(v);
+    PowSlot sw = type_of(w) != type_of(v) ? pow_slot(w) : PowSlot::None;
+    if (sw == sv) sw = PowSlot::None;
+    if (sv != PowSlot::None) {
+        if (sw != PowSlot::None && is_subclass(type_of(w), type_of(v))) {
+            Ref x = call_pow_slot(sw, v, w, z);
+            if (!declined(x)) return x;
+            sw = PowSlot::None;
+        }
+        Ref x = call_pow_slot(sv, v, w, z);
+        if (!declined(x)) return x;
+    }
+    if (sw != PowSlot::None) {
+        Ref x = call_pow_slot(sw, v, w, z);
+        if (!declined(x)) return x;
+    }
+    PowSlot sz = pow_slot(z);
+    if (sz != PowSlot::None && sz != sv && sz != sw) {
+        Ref x = call_pow_slot(sz, v, w, z);
+        if (!declined(x)) return x;
+    }
+    raise_new("TypeError", "unsupported operand type(s) for ** or pow(): '" + type_of(v)->name + "', '" + type_of(w)->name + "', '" + type_of(z)->name + "'");
+}
+}  // namespace
 Ref b_pow(Obj, Args a) {                         // builtin_pow_impl: pow(base, exp, mod=None)
     std::vector<Obj> given;
     unpack(a, "pow", {"base", "exp", "mod"}, 3, given);
     if (given[0].is_unset()) raise_new("TypeError", "pow() missing required argument 'base' (pos 1)");
     if (given[1].is_unset()) raise_new("TypeError", "pow() missing required argument 'exp' (pos 2)");
     if (given[2].is_unset() || given[2] == None()) return binary(BinOp::Pow, given[0], given[1]);
-    // ternary_op: a three-argument power is the first operand's alone (slot_nb_power never reflects)
-    bool found = false;
-    Ref r = call_special(given[0], "__pow__", {given[1], given[2]}, &found);
-    if (found && r.get() != Obj::of(NOTIMPLEMENTED)) return r;
-    for (Obj other : {given[1], given[2]}) {        // but a built-in's slot takes its turn: float_pow says no for all three, complex_pow if it may
-        if (is_complex(other)) {
-            Ref power = complex_power(given[0], given[1], given[2]);
-            if (power.get() != Obj::of(NOTIMPLEMENTED)) return power;
-        } else if (is_float(other)) {
-            raise_new("TypeError", "pow() 3rd argument not allowed unless all arguments are integers");
-        }
-    }
-    raise_new("TypeError", "unsupported operand type(s) for ** or pow(): '" + type_of(given[0])->name + "', '" + type_of(given[1])->name + "', '" + type_of(given[2])->name + "'");
+    return ternary_power(given[0], given[1], given[2]);
 }
 Ref b_round(Obj, Args a) {                       // builtin_round_impl
     std::vector<Obj> given;

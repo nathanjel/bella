@@ -3205,6 +3205,7 @@ Ref runtime_call(const char* intrinsic, Obj ns, Module* m, std::initializer_list
     std::vector<Obj> a(args);
     if (name == "import_name") return import_name(a.at(0), a.at(1), a.at(2), a.at(3), m, ns);
     if (name == "import_from") return import_from(a.at(0), intern(name_arg(a.at(1))->text));
+    if (name == "class_module") return load_name(ns, m, BELLA_NAME("__name__"));   // a class body's LOAD_NAME __name__ (RL-1130)
     if (name == "import_star") {
         import_star(a.at(0), ns);
         return none_ref();

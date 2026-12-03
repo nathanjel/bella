@@ -569,6 +569,12 @@ class Interpreter:
     def load(self, name: str, scope: Scope, line: int) -> Any:
         if name in self._syn(scope):
             return self._load_synthetic(name, scope)
+        if name == "__conditional_annotations__" and not scope.is_module():
+            walk: Scope | None = scope   # a class's cell (above), read by the class body and its __annotate__ (RL-1142)
+            while walk is not None and not walk.is_module():
+                if name in walk.temps:
+                    return walk.temps[name]
+                walk = walk.parent
         if scope.is_module():
             if name in scope.vars:
                 return _reify(scope.vars[name], name, scope.vars)
@@ -658,8 +664,8 @@ class Interpreter:
         raise SyntaxError(f"no binding for nonlocal '{name}' found")
 
     def store(self, name: str, value: Any, scope: Scope) -> None:
-        if name in self._syn(scope):
-            scope.temps[name] = value
+        if name in self._syn(scope) or (name == "__conditional_annotations__" and scope.is_class):
+            scope.temps[name] = value      # a class's set of the annotations that ran is a cell of its body (RL-1142)
             return
         if name in scope.globals_:
             assert scope.module is not None
@@ -1422,6 +1428,13 @@ class Interpreter:
             if isinstance(e.func, L.Intrinsic) and e.func.name in ("type_params", "generic_class", "typealias"):
                 args, _ = self.arguments(e, e.func, scope)
                 return _pep695(e.func.name, args, _module_of(scope).vars.get("__name__", "__main__"))
+            if isinstance(e.func, L.Intrinsic) and e.func.name == "class_module":
+                # a class body's LOAD_NAME __name__: its namespace, then the globals and the builtins (RL-1130)
+                assert scope.is_class, "the __module__ prologue runs in a class body"
+                try:
+                    return scope.vars["__name__"]
+                except KeyError:
+                    return self.load("__name__", scope.module or scope, getattr(e, "line", 0))
             if isinstance(e.func, L.Intrinsic) and e.func.name == "setup_annotations":
                 assert scope.is_module() or scope.is_class, "SETUP_ANNOTATIONS runs in a module or class body"
                 setup_annotations(scope.vars)

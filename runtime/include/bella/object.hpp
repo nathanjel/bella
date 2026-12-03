@@ -550,6 +550,8 @@ struct DictObject : Object {
     std::vector<Entry> entries;
     std::vector<std::int64_t> indices;           // -1 empty, -2 dummy, else an entry index
     std::size_t used = 0;
+    std::size_t taken = 0;                       // entries popitem gave back since the table was built: their index slots stay
+                                                 // dummies, so their room is not usable again (dk_usable, RL-1139)
     std::uint64_t version = 0;                   // changes on every mutation
     std::uint64_t layout = 0;                    // changes when the table is rebuilt: a lookup restarts
     std::shared_ptr<SharedKeys> split;           // the class keys it shares, or null: an ordinary dict
@@ -641,6 +643,7 @@ inline void rebuild(DictObject* d, std::size_t minsize) {
     for (auto& e : d->entries) if (!e.key.is_unset()) live.push_back(e);
     d->entries = std::move(live);
     d->indices.assign(size, DKIX_EMPTY);
+    d->taken = 0;
     ++d->layout;
     std::size_t mask = size - 1;
     for (std::size_t ix = 0; ix < d->entries.size(); ++ix) {
@@ -669,10 +672,11 @@ inline std::size_t find_empty_slot(const DictObject* d, std::int64_t hash) {
 
 // insert_combined_dict: a key the lookup did not find goes at the end, at the slot the lookup
 // found, or after a resize (to three times the entries in use) at the first free one; the key's
-// count is taken here, value's is the caller's
+// count is taken here, value's is the caller's. The table is full when dk_usable is spent: every
+// entry made since it was built counts, those popitem gave back too (RL-1139)
 inline void insert_new(DictObject* d, Obj key, std::int64_t hash, Obj value, std::size_t slot) {
     if (d->split) d->note_key(static_cast<const Str*>(key.object()));
-    if (d->entries.size() >= usable(d)) {
+    if (d->entries.size() + d->taken >= usable(d)) {
         rebuild(d, d->used * 3);
         slot = find_empty_slot(d, hash);
     }
@@ -766,7 +770,8 @@ inline std::pair<Obj, Obj> dict_take_last(DictObject* d) {
     }
     d->indices[i] = detail::DKIX_DUMMY;
     std::pair<Obj, Obj> out{std::exchange(e.key, Obj{}), std::exchange(e.value, Obj{})};
-    d->entries.resize(ix);
+    d->taken += d->entries.size() - ix;          // "We can't dk_usable++ since there is DKIX_DUMMY in indices"
+    d->entries.resize(ix);                       // STORE_KEYS_NENTRIES(keys, i)
     --d->used;
     ++d->version;
     return out;
@@ -780,6 +785,7 @@ inline std::vector<std::pair<Obj, Obj>> dict_take_all(DictObject* d) {
     d->entries.clear();
     d->indices.clear();
     d->used = 0;
+    d->taken = 0;
     ++d->version;
     ++d->layout;
     return out;
@@ -827,6 +833,7 @@ inline void dict_clone_into(DictObject* to, const DictObject* from) {
         }
     to->indices = from->indices;
     to->used = from->used;
+    to->taken = from->taken;                     // the keys object is copied whole, dk_usable with it
     to->split = from->split;
     ++to->version;
     ++to->layout;

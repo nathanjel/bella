@@ -1144,8 +1144,8 @@ class count:
         return name + "(" + _repr_text(self._long_cnt) + ", " + _repr_text(step) + ")"
 
 
-def _is_number(v: object) -> bool:               # PyNumber_Check; the runtime has no complex object yet
-    return _has_slot(v, "__index__") or _has_slot(v, "__int__") or _has_slot(v, "__float__")
+def _is_number(v: object) -> bool:               # PyNumber_Check: nb_index, nb_int, nb_float, or a complex (RL-1145)
+    return _has_slot(v, "__index__") or _has_slot(v, "__int__") or _has_slot(v, "__float__") or issubclass(type(v), complex)
 
 
 class repeat:

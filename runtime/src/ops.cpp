@@ -428,7 +428,8 @@ Ref binary_op1(BinOp op, Obj a, Obj b) {
     bool sequence_without_slot = (op == BinOp::Add || op == BinOp::Mul) && repeatable(b) && is_subclass_instance(b) && !generic_number_slot(b, op);
     if (ta != tb && (is_heap_obj(b) || is_subclass_instance(b)) && is_subclass(tb, ta) && !sequence_without_slot) {   // a subclass's reflected method first
         Obj rb = type_lookup(tb, intern(rname));
-        Obj ra = is_heap_obj(a) ? type_lookup(ta, intern(rname)) : Obj{};
+        // method_is_overloaded: the right class's reflected method against the left's, whatever the left derives from (RL-1132)
+        Obj ra = is_heap_obj(a) || is_subclass_instance(a) ? type_lookup(ta, intern(rname)) : Obj{};
         if (!rb.is_unset() && rb != ra) {
             tried_reflected = true;
             Ref r = call_special(b, rname, {a});
@@ -455,19 +456,27 @@ Ref binary(BinOp op, Obj a, Obj b) {
     unsupported(symbol(op), a, b);
 }
 
-// PyNumber_InPlace*: the left operand's in-place method, then binary_op1, then the sequence step
+// PyNumber_InPlace*: the left operand's in-place method, then binary_op1, then the sequence step. A class of the program's
+// over list or bytearray has the built-in's in-place concatenation as its nb_inplace_add (update_one_slot: resolve_slotdups
+// finds sq_inplace_concat alone under __iadd__, whose wrapper is nb_inplace_add's), so `+=` concatenates before any __add__ of
+// the class's is asked; __imul__'s wrapper is not nb_inplace_multiply's, which stays empty, and `*=` asks __mul__ (RL-1133)
 Ref inplace(BinOp op, Obj a, Obj b) {
-    if ((is_heap_obj(a) || overridden(a, BIN_NAMES[static_cast<int>(op)][2])) &&
-        !((op == BinOp::Add || op == BinOp::Mul) && sequence_slot_of(a, BIN_NAMES[static_cast<int>(op)][2]))) {
+    const char* iname = BIN_NAMES[static_cast<int>(op)][2];
+    bool sequence_inplace = (op == BinOp::Add || op == BinOp::Mul) && sequence_slot_of(a, iname);
+    if ((is_heap_obj(a) || overridden(a, iname)) && !sequence_inplace) {
         bool has = false;
-        Ref r = call_special(a, BIN_NAMES[static_cast<int>(op)][2], {b}, &has);
+        Ref r = call_special(a, iname, {b}, &has);
         if (has && !not_implemented(r)) return r;
+    } else if (op == BinOp::Add && is_subclass_instance(a) && keeps_inplace_concat(a)) {
+        return builtin_concat(a, b, true);           // list_inplace_concat, bytearray_iconcat: the subclass's nb_inplace_add
     }
-    if (is_kind(a, Kind::Set) && set_like_operator(op)) {
+    // a set's or a dict's own in-place operation is its in-place slot: one the class overrode and that declined is not
+    // asked again, binary_op1 answers with a new object of the base type (RL-1134)
+    if (is_kind(a, Kind::Set) && set_like_operator(op) && !overridden(a, iname)) {
         Ref r = set_inplace(op, a, b);
         if (!not_implemented(r)) return r;
     }
-    if (op == BinOp::Or && is_dict(a)) {               // dict_ior: any mapping or pairs
+    if (op == BinOp::Or && is_dict(a) && !overridden(a, iname)) {   // dict_ior: any mapping or pairs
         dict_update_arg(a, b);
         return Ref::share(a);
     }
@@ -786,7 +795,10 @@ Ref compare(CmpOp op, Obj a, Obj b) {
     if ((op == CmpOp::Eq || op == CmpOp::Ne) && (presents_as_builtin(a) || presents_as_builtin(b)) && a.is_object() && b.is_object() &&
         a.object()->cls == types().builtin && b.object()->cls == types().builtin)   // the prelude's print and another built-in function
         return Ref::steal(boolean((a == b) == (op == CmpOp::Eq)));
-    refuse_unimplemented_operator("cmp", a, symbol(op), b);
+    // a class's own method that declined has answered for that operand, as in binary(): the table speaks of the built-ins'
+    // comparisons, which CPython does not reach through a class's own slot (RL-1148)
+    if (!overridden(a, cmp_name(op)) && !overridden(b, cmp_name(swapped(op))))
+        refuse_unimplemented_operator("cmp", a, symbol(op), b);
     if (op == CmpOp::Eq) return Ref::steal(boolean(a == b));
     if (op == CmpOp::Ne) return Ref::steal(boolean(a != b));
     raise_new("TypeError", std::string("'") + symbol(op) + "' not supported between instances of '" + type_of(a)->name +

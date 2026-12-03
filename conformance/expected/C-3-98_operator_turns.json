@@ -1,0 +1,12 @@
+{
+ "case": "C-3-98_operator_turns.py",
+ "clause": "C-3-98",
+ "spec": "section 3",
+ "status": "P1",
+ "source": "Objects/abstract.c (binary_op1, binary_iop1, ternary_op, PyNumber_InPlaceAdd), Objects/typeobject.c (SLOT1BINFULL,",
+ "recorded_with": "3.15.2",
+ "authoritative": true,
+ "stdout": "int inherited forward ('F-add', ['F.__add__'])\nint inherited reflected (3, [])\nint own reflected ('R-radd', ['R.__radd__'])\nstr inherited forward ('SF-mul', ['SF.__mul__'])\nlist inherited reflected ([1, 2], [])\nlist own reflected ('LR-radd', ['LR.__radd__'])\npow int rpow ('rpow', 2, 5)\npow float rpow TypeError\npow str rpow ('rpow', 'a', 5)\npow subclass first ('Q.rpow', 'P', 7)\npow int subclass ('IS.rpow', 5, 7)\npow ints 1\npow negative 5\npow declined TypeError\npow modulus float TypeError\npow modulus own TypeError\npow two (('rpow', 2, None), ('rpow', 2, None))\ninplace list ('str', 'L-mul', ['L.__mul__'])\ninplace list bad TypeError\ninplace bytearray ('B', b'ab', [])\ninplace set ('set', [1, 2], 'set', [2])\ninplace dict ('dict', [('a', 1), ('b', 2)])\neq declined (True, False, True, False)\nlt inherited True\n",
+ "stderr": "",
+ "exit_code": 0
+}

@@ -24,7 +24,7 @@ from pipeline.passes.spec import Discharge, Fact, Level, Obligation, PassSpec, r
 STACK_USE_GUIDELINE = 30        # _PY_STACK_USE_GUIDELINE (Include/internal/pycore_compile.h)
 
 # intrinsics that eval1 serves with the running frame's context; the rest are plain values
-FRAME_INTRINSICS = ("type_params", "generic_class", "typealias", "setup_annotations", "import_name", "import_star")
+FRAME_INTRINSICS = ("type_params", "generic_class", "typealias", "setup_annotations", "import_name", "import_star", "class_module")
 
 
 @dataclass
