@@ -661,8 +661,9 @@ means. Order matters: 1 constrains everything after it; 4 is where the next revi
 
 ## Phase 2
 
-The work list, `docs/phase2-work-list.md` (2026-12-03): everything decided for phase 2, with an order the author decides
-item by item, as the final round's list was. Its first step is B1, `_decimal` over libmpdec.
+The work list, `docs/phase2-work-list.md` (2026-12-03): everything decided for phase 2. The gate (A1) is in design section
+11; the order (A2, the author's A): B1 (done), A3 the benchmark set and baseline, B2 with D1, the batch, C1, C2, C3, C4, C5,
+C6 (DECISIONS, 2026-12-03).
 
 * **B1, `_decimal` over libmpdec 4.0.0** (2026-12-03, begun with the author's go-ahead): `runtime/prelude/_decimal.py` from
   `_decimal.c`, `runtime/src/decimal_core.hpp` (libmpdec's calls on packed numbers) and `decimal.cpp`; manifest `_decimal`

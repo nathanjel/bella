@@ -21,60 +21,61 @@ a stop by name, focused checks per step and the nightly full check.
 | # | Item | Source | Kind, effort | Recommendation | Decision |
 | --- | --- | --- | --- | --- | --- |
 | A1 | Phase 2's gate. Design section 11 says each phase is closed by a measurement, and phase 2's is not written. Proposed: (i) phase 1's gates still hold (the corpus on its three legs, the six targets compiled, staging); (ii) a benchmark set, the Gate 0 report's eight rows and the six targets' runs, written as the dialect asks (annotated, checked strict), runs typed at no more than CPython's time on each row, and boxed no slower than at phase 1's close; (iii) every typed pass has its `PassSpec` with evidence, and each pass that removes a check emits a certificate the validator decides | design section 11; Gate 0 report section 5 | words, the author's | first: the gate's words, with the ratio the author picks | B (2026-12-03): typed rows within CPython's time, the integer rows within half; start-up, targets and boxed builds no slower than at phase 1's close; Nuitka timed beside each row as a reference, not a bar. Words in design section 11 |
-| A2 | The order of this list | this list | the author's | as numbered below | |
+| A2 | The order of this list | this list | the author's | as numbered below | A (2026-12-03): as numbered, with A3 second (the gate's baseline before anything changes boxed costs) |
+| A3 | The benchmark set (`bench/`): the Gate 0 report's seven work rows written as the dialect asks, a program that does nothing and the six targets, with a runner that times CPython, the compiled program (boxed now, typed when it exists) and Nuitka beside them as a reference; the boxed baseline at phase 1's close (`f6e4e8a`) committed; the four library rows (strings, dicts, sorting, `json.dumps`) profiled, and what the profile finds put on this list as new items | A1's B; A2's A | tooling, a day | 2 | A2 |
 
 ## B. Decided, early
 
 | # | Item | Source | Kind, effort | Recommendation | Decision |
 | --- | --- | --- | --- | --- | --- |
 | B1 | `_decimal` ported over libmpdec (BSD-2-Clause, in the pinned tree): the C module's arithmetic, contexts, signals and messages, so `decimal` is CPython's C module, not `_pydecimal`; ends D-20's decimal clauses and the 4,300-digit limit on decimal's conversions (RL-1137) | R51, the author's C (2026-12-03) | surface, several days | 1: first (decided "early") | done 2026-12-03 (f10d44b; words v0.80; CPython's test_decimal run, C-7-106) |
-| B2 | The glue pass for module globals: an L2-to-L2 pass after `resolve-names` that gives every global the closed world sees a field in one application object, the module dict a view over the fields (the model first); with `docs/l2.md` decision 6's per-site cache for global reads, never built (D1's (d)); D-36 ends with it (RL-1123) | the author's P-3 (2026-11-02); final round C3 | pass and model, about a week | 2 | |
+| B2 | The glue pass for module globals: an L2-to-L2 pass after `resolve-names` that gives every global the closed world sees a field in one application object, the module dict a view over the fields (the model first); with `docs/l2.md` decision 6's per-site cache for global reads, never built (D1's (d)); D-36 ends with it (RL-1123) | the author's P-3 (2026-11-02); final round C3 | pass and model, about a week | 3 | A2 |
 
 ## C. The typed path
 
 | # | Item | Source | Kind, effort | Recommendation | Decision |
 | --- | --- | --- | --- | --- | --- |
-| C1 | The oracle's types in L2 (`Fact.TYPES`, the marked gap of Gate 0's task 4): the strict checker's type of every L2 expression, carried and checked by `wf2` | TODO "After Gate 0"; `docs/l2.md` | pass, days | 4 | |
-| C2 | L3 and L4: their grammars, well-formedness predicates, `PassSpec`s and an evaluator for each, as L1 and L2 have (design section 9: they come with the typed path) | design sections 9 and 11 | levels, a week | 5 | |
-| C3 | Typed bodies: where a function's annotations are checked, a typed body runs for exact values and the boxed body takes the rest (`int` admits `bool` and subclasses); unboxed `int` with range analysis and its certificates, `bool`, `float`; no veneer, the generated code shows the operation | the author, 2026-11-03 | the phase's core, weeks | 6, measured on A1's set at its end | |
-| C4 | Direct C++ calls where annotations make a call certain (a binding that provably never changes), and a method call without a bound method object (Gate 0: method calls that each make an object take 14.3 times CPython's time) | the author, 2026-11-30; Gate 0 section 5 | pass, days | 7 | |
-| C5 | A pass for the common try-and-except idioms (a C++ throw costs about ten times a CPython raise) | TODO "After Gate 0" | pass, days | 8 | |
-| C6 | Ownership: reference-count traffic removed where a value's lifetime is proved, with certificates | design section 11 ("the typed fast path and ownership") | pass, a week or more | 9 | |
+| C1 | The oracle's types in L2 (`Fact.TYPES`, the marked gap of Gate 0's task 4): the strict checker's type of every L2 expression, carried and checked by `wf2` | TODO "After Gate 0"; `docs/l2.md` | pass, days | 5 | A2 |
+| C2 | L3 and L4: their grammars, well-formedness predicates, `PassSpec`s and an evaluator for each, as L1 and L2 have (design section 9: they come with the typed path) | design sections 9 and 11 | levels, a week | 6 | A2 |
+| C3 | Typed bodies: where a function's annotations are checked, a typed body runs for exact values and the boxed body takes the rest (`int` admits `bool` and subclasses); unboxed `int` with range analysis and its certificates, `bool`, `float`; no veneer, the generated code shows the operation | the author, 2026-11-03 | the phase's core, weeks | 7, measured on A1's set at its end | A2 |
+| C4 | Direct C++ calls where annotations make a call certain (a binding that provably never changes), and a method call without a bound method object (Gate 0: method calls that each make an object take 14.3 times CPython's time) | the author, 2026-11-30; Gate 0 section 5 | pass, days | 8 | A2 |
+| C5 | A pass for the common try-and-except idioms (a C++ throw costs about ten times a CPython raise) | TODO "After Gate 0" | pass, days | 9 | A2 |
+| C6 | Ownership: reference-count traffic removed where a value's lifetime is proved, with certificates | design section 11 ("the typed fast path and ownership") | pass, a week or more | 10 | A2 |
 
 ## D. Costs (the final round's P2 rows)
 
 | # | Item | Source | Kind, effort | Recommendation | Decision |
 | --- | --- | --- | --- | --- | --- |
-| D1 | The names each compiled module interns at its start whether or not it runs (most of 9.6M of a start's 77M instructions), and `N()` at 48 places given a `const char*` | final round A4, A5 (RL-1087) | cost, a day | with B2 (a module's names become its fields) | |
-| D2 | `unicodedata` at 27 times CPython's time, str's character properties in two copies, helpers typed again in two preludes | final round B11 (RL-436, RL-438, RL-439) | cost, a day or two | batch (3) | |
-| D3 | A str keeps an ASCII text twice (`Str::index()` copies `text` into `units`): the deep `repr` rows take 2.5 to 4 times CPython's time | TODO (found with A1, 2026-12-01) | cost, a day | batch (3) | |
-| D4 | `ops.cpp` at GCC's limit of a unit's growth by inlining; `isinstance` against an ABC four times CPython's, a plain class eight, `ABCMeta`'s classes nine | final round C1, C2 | cost | with C3 and C4 (the typed path calls past them) | |
+| D1 | The names each compiled module interns at its start whether or not it runs (most of 9.6M of a start's 77M instructions), and `N()` at 48 places given a `const char*` | final round A4, A5 (RL-1087) | cost, a day | with B2 (a module's names become its fields) | A2 |
+| D2 | `unicodedata` at 27 times CPython's time, str's character properties in two copies, helpers typed again in two preludes | final round B11 (RL-436, RL-438, RL-439) | cost, a day or two | batch (4) | A2 |
+| D3 | A str keeps an ASCII text twice (`Str::index()` copies `text` into `units`): the deep `repr` rows take 2.5 to 4 times CPython's time | TODO (found with A1, 2026-12-01) | cost, a day | batch (4) | A2 |
+| D4 | `ops.cpp` at GCC's limit of a unit's growth by inlining; `isinstance` against an ABC four times CPython's, a plain class eight, `ABCMeta`'s classes nine | final round C1, C2 | cost | with C3 and C4 (the typed path calls past them) | A2 |
 
 ## E. The lowering's positions and orders
 
 | # | Item | Source | Kind, effort | Recommendation | Decision |
 | --- | --- | --- | --- | --- | --- |
-| E1 | A traceback entry's line inside a statement of several lines (17 of about 140 constructs): expression positions through L1 and L2 | final round B1 | older, one to two days | with C2 (the new levels carry positions from the start) | |
-| E2 | A comprehension's helper stays a variable of its frame until the frame ends; where a `match` statement's temporaries go (8 of 14 shapes) | final round C10, C12 | older, low | with C2 | |
+| E1 | A traceback entry's line inside a statement of several lines (17 of about 140 constructs): expression positions through L1 and L2 | final round B1 | older, one to two days | with C2 (the new levels carry positions from the start) | A2 |
+| E2 | A comprehension's helper stays a variable of its frame until the frame ends; where a `match` statement's temporaries go (8 of 14 shapes) | final round C10, C12 | older, low | with C2 | A2 |
 
 ## F. Exact steps decided for phase 2
 
 | # | Item | Source | Kind, effort | Recommendation | Decision |
 | --- | --- | --- | --- | --- | --- |
-| F1 | Integer conversions through `__index__` (RL-466 to RL-469), with a sweep of the class | final round B3 | exotic, a day | batch (3) | |
-| F2 | `io` over a raw stream of the program's own (RL-474, RL-475, RL-478) | final round B4 | exotic, half a day | batch (3) | |
-| F3 | Suggestions: `import jsn` (RL-493), a ModuleNotFoundError whose `name` is no str (RL-495) | final round B9 | older, half a day | batch (3) | |
-| F4 | `PYTHONWARNINGS`, `PYTHONDEVMODE`, `PYTHONWARNDEFAULTENCODING` honoured; `PYTHONOPTIMIZE` with D-09 | final round C7 (RL-483, RL-527) | surface, a day | batch (3) | |
-| F5 | A staged text that makes CPython's compiler warn stops by name | final round C8 | surface, half a day | batch (3) | |
-| F6 | The stops on \[P1\] features R51's reviewers met (RL-1147: about 25, from binascii's uu and base85 to a metaclass with `__del__`) | R51, the author's B | surface, each small | by use; the rest stay stops | |
-| F7 | `bella.toml`'s `[runtime]` and `[staging]` tables, read by nothing | D1's check (e) | docs, an hour | batch (3): read them or remove them | |
+| F1 | Integer conversions through `__index__` (RL-466 to RL-469), with a sweep of the class | final round B3 | exotic, a day | batch (4) | A2 |
+| F2 | `io` over a raw stream of the program's own (RL-474, RL-475, RL-478) | final round B4 | exotic, half a day | batch (4) | A2 |
+| F3 | Suggestions: `import jsn` (RL-493), a ModuleNotFoundError whose `name` is no str (RL-495) | final round B9 | older, half a day | batch (4) | A2 |
+| F4 | `PYTHONWARNINGS`, `PYTHONDEVMODE`, `PYTHONWARNDEFAULTENCODING` honoured; `PYTHONOPTIMIZE` with D-09 | final round C7 (RL-483, RL-527) | surface, a day | batch (4) | A2 |
+| F5 | A staged text that makes CPython's compiler warn stops by name | final round C8 | surface, half a day | batch (4) | A2 |
+| F6 | The stops on \[P1\] features R51's reviewers met (RL-1147: about 25, from binascii's uu and base85 to a metaclass with `__del__`) | R51, the author's B | surface, each small | by use; the rest stay stops | A2 |
+| F7 | `bella.toml`'s `[runtime]` and `[staging]` tables, read by nothing | D1's check (e) | docs, an hour | batch (4): read them or remove them | A2 |
 
 ## G. Tooling and the register
 
 | # | Item | Source | Kind, effort | Recommendation | Decision |
 | --- | --- | --- | --- | --- | --- |
-| G1 | `bella-lint` as a variant of ruff (the deviations' lint rules; ruff has no plugin API: a pinned fork or configured rules first) | final round D3, the author 2026-12-01 | tooling, days | after C3 (its type rules read the same checker) | |
-| G2 | Deviations due for a look in phase 2: D-08 (exception message text free), D-20 (B1 ends its decimal clauses), D-23 (after `del obj.__dict__`), D-25 (where an exact build looks for signals), D-36 (B2 ends it) | `docs/deviations.toml` (`expires`) | words | each with its step; D-08 and D-25 at the phase's end, with evidence | |
+| G1 | `bella-lint` as a variant of ruff (the deviations' lint rules; ruff has no plugin API: a pinned fork or configured rules first) | final round D3, the author 2026-12-01 | tooling, days | after C3 (its type rules read the same checker) | A2 |
+| G2 | Deviations due for a look in phase 2: D-08 (exception message text free), D-20 (B1 ends its decimal clauses), D-23 (after `del obj.__dict__`), D-25 (where an exact build looks for signals), D-36 (B2 ends it) | `docs/deviations.toml` (`expires`) | words | each with its step; D-08 and D-25 at the phase's end, with evidence | A2 |
 
 ## Later (named milestones, not phase 2)
 
