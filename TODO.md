@@ -668,9 +668,11 @@ item by item, as the final round's list was. Its first step is B1, `_decimal` ov
   `_decimal.c`, `runtime/src/decimal_core.hpp` (libmpdec's calls on packed numbers) and `decimal.cpp`; manifest `_decimal`
   mapped. Under the pinned CPython the prelude equals the C module on 417 probes, 130,442 decTest runs and C-7-105
   (`tools/decimal/harness.py`); the docstrings are the C module's (`tools/decimal/docstrings.py --check`). D-20's and section 7's
-  words approved (spec v0.80, 2026-12-03). Left: the stops this brings (a signal dict compared with an object
-  whose memory CPython's C reads as a signal dict's; a dead context's signal dict given to a context, where CPython reads
-  through a null pointer), and CPython's own `test_decimal`, run 2026-12-03 with the author's permission (`tools/decimal/run_test_decimal.py`: 731 tests, one real defect, a C type's power with a modulus, fixed as C-7-106; DECISIONS). Open from it: built-in functions' `__text_signature__` (a stop by name for every built-in; the types' are CPython's).
+  words approved (spec v0.80, 2026-12-03). The stops this brings, both at bugs of the pin, decided 2026-12-03 (DECISIONS;
+  `pipeline/tests/test_decimal_stops.py`): a signal dict compared with an object whose memory CPython's C reads as a signal
+  dict's, `None` included (gh-158063, open); a signal dict of no context given to a context, where CPython reads through a
+  null pointer (gh-161389): **when the pin moves to 3.15.3** that stop becomes upstream's `ValueError("invalid signal dict")`,
+  recorded then, and gh-158063 is looked at again. CPython's own `test_decimal`, run 2026-12-03 with the author's permission (`tools/decimal/run_test_decimal.py`: 731 tests, one real defect, a C type's power with a modulus, fixed as C-7-106; DECISIONS). Open from it: built-in functions' `__text_signature__` (a stop by name for every built-in; the types' are CPython's).
   The build compiles what Python text imports, so the modules `_decimal.c` imports itself are listed for it
   (`pipeline/closed_world.py`, `C_IMPORTS`: a program that imports `_decimal` alone has them). Others of the class, a C module
   whose prelude imports a library module only inside a function (`_json`'s `json.decoder`), reach it through their Python

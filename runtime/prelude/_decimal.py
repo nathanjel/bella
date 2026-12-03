@@ -484,9 +484,10 @@ def _other_context(fname: str, args: tuple[object, ...], kwds: dict[str, object]
 
 def _sd_null(w: object) -> bool:
     """SdFlagAddr(w) == NULL in signaldict_richcompare, which reads the word after the other operand's header whatever its
-    type: a signal dict's pointer, the size of a dict, a list, a tuple, a str, a bytes or a bytearray, an int's tag (never
-    zero), a float's or a complex's first double, and past None (zero in the pinned build). Any other object's memory is no
-    value a program could know: that comparison stops."""
+    type (CPython's bug gh-158063, open): a signal dict's pointer, the size of a dict, a list, a tuple, a str, a bytes or a
+    bytearray, an int's tag (never zero), a float's or a complex's first double. Any other object's memory is no value a
+    program could know, None's included (the read goes past it, to whatever the pinned binary's linker put there): that
+    comparison stops (the author's B, 2026-12-03)."""
     t = type(w)
     if issubclass(t, SignalDictMixin):
         return w._cell is None  # type: ignore[attr-defined]
@@ -503,8 +504,6 @@ def _sd_null(w: object) -> bool:
         return float.hex(float.__float__(w)) == "0x0.0p+0"  # type: ignore[arg-type]
     if issubclass(t, complex):
         return float.hex(complex.__complex__(w).real) == "0x0.0p+0"  # type: ignore[arg-type]
-    if w is None:
-        return True
     _bella_refuse("comparing a decimal signal dict with a '" + _tp_name(w) + "' object (CPython's signaldict_richcompare "
                   "reads that object's memory as a signal dict's)")
     return False
@@ -673,6 +672,8 @@ def _set_clamp(ctx: Context, value: object) -> None:
 def _signal_dict_bits(value: object) -> int:     # SdFlags(value) of an exact SignalDict
     cell = value._cell  # type: ignore[attr-defined]
     if cell is None:
+        # CPython's bug gh-161389, fixed after 3.15.2 (a ValueError from 3.15.3): the stop stays until the pin moves to a
+        # release with the fix, and that release's answer is recorded then (the author's A, 2026-12-03)
         _bella_refuse("a decimal signal dict with no context given to a context's traps or flags (CPython's "
                       "context_settraps_dict and context_setstatus_dict read through its null pointer)")
     return cell[0]  # type: ignore[no-any-return]

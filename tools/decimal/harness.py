@@ -473,7 +473,6 @@ repr(C(flags=[M.Inexact, M.InvalidOperation, M.DivisionByZero, M.Clamped]))
 (c := fresh(), c.flags == 5)[1]
 (c := fresh(), c.flags == 0.0)[1]
 (c := fresh(), c.flags == 1.5)[1]
-(c := fresh(), c.flags == None)[1]
 (c := fresh(), c.flags != C().flags)[1]
 (c := fresh(), c.flags == c.flags)[1]
 (c := fresh(), c.flags < c.flags)[1]
