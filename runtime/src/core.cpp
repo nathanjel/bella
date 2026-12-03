@@ -1441,6 +1441,10 @@ Obj str_constant_cps(std::initializer_list<char32_t> cps) {
 // PyErr_SetString calls the type with the message, so its tp_init sets what one argument sets: ImportError's and
 // SyntaxError's msg (ImportError_init, SyntaxError_init), SystemExit's code and StopIteration's value (review F48, RL-277:
 // a SyntaxError's msg was None)
+void raise_no_memory() {
+    Ref exc = new_exception(exception_class("MemoryError"), tuple_new({}));
+    raise(exc.get());
+}
 void raise_new(const char* type, const std::string& message) {
     Ref msg = str_new(message);
     ClassObject* cls = exception_class(type);

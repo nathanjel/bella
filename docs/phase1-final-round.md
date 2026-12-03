@@ -89,5 +89,8 @@ under Question 72's rule, and phase 2 begins.
 
 Done 2026-12-03: the external review of phase 1 ran as R51 (codex A51 and eight Sonnet reviewers S51,
 `docs/reviews/2026-12-03-*`): 26 verdicts (RL-1124 to RL-1149), eighteen fixed the same day with four cases and a sweep;
-seven classes went to the author (TODO, "Open from review R51"), whose answers close phase 1.
+seven classes went to the author (TODO, "Open from review R51"), whose answers close phase 1. The author decided them the same day (DECISIONS): four done at once (allocation failures as MemoryError,
+datetime's ordinary rows as the C module's, `TextIOWrapper.reconfigure`, a missing submodule of a library package stopping by
+name), two dropped and noted, decimal's C module for phase 2; the spec's words that follow (D-37, D-20's datetime rows,
+E-02's `co_varnames`) went to the author as drafts.
 

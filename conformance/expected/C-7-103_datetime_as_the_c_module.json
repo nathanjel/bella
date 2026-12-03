@@ -1,0 +1,12 @@
+{
+ "case": "C-7-103_datetime_as_the_c_module.py",
+ "clause": "C-7-103",
+ "spec": "section 7",
+ "status": "P1",
+ "source": "Modules/_datetimemodule.c (date_hash, time_hash: generic_hash, delta_subtract; date_repr, time_repr, datetime_repr,",
+ "recorded_with": "3.15.2",
+ "authoritative": true,
+ "stdout": "date hash 7258198328644207850\ndate set [datetime.date(2024, 1, 6), datetime.date(2024, 1, 1), datetime.date(2024, 1, 3), datetime.date(2024, 1, 4), datetime.date(2024, 1, 2), datetime.date(2024, 1, 7), datetime.date(2024, 1, 8), datetime.date(2024, 1, 5)]\ndatetime set [datetime.datetime(2024, 1, 2, 12, 0), datetime.datetime(2024, 1, 4, 12, 0), datetime.datetime(2024, 1, 1, 12, 0), datetime.datetime(2024, 1, 5, 12, 0), datetime.datetime(2024, 1, 3, 12, 0)]\nnaive time hash (-9219788893830229495, -9219788893830229495)\naware time hash 239582614319993773\nutc time hash 3049169754884452050\nseconds offset hash 1764484017829170956\nequal times hash True\ntime set ['00:00:00+00:00', '01:00:00+00:00', '02:00:00+00:00', '03:00:00+00:00']\ndatetime repr datetime.datetime(2024, 1, 2, 3, 4, 5, fold=1, tzinfo=datetime.timezone.utc)\ntime repr datetime.time(3, 4, 5, tzinfo=datetime.timezone.utc, fold=1)\ndate minus datetime TypeError\ndatetime minus date TypeError\ndate minus date 395 days, 0:00:00\ndate sub datetime NotImplemented\nsubclass reprs ['Top(2020, 1, 2)', 'Nested(days=1)', 'Local(2020, 1, 2)', 'Moment(2020, 1, 2, 3, 0)', 'Clock(3, 4)']\nbase reprs ['datetime.date(2020, 1, 2)', 'datetime.timedelta(days=1, seconds=2)', 'datetime.time(1, 0)', 'datetime.datetime(2020, 1, 2, 0, 0)']\n",
+ "stderr": "",
+ "exit_code": 0
+}

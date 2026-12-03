@@ -431,6 +431,19 @@ struct PyError {
 };
 [[noreturn]] void raise(Obj exc);                // raise exc (an instance); the caller keeps its count
 [[noreturn]] void raise_new(const char* type, const std::string& message);
+[[noreturn]] void raise_no_memory();             // PyErr_NoMemory: a MemoryError with no arguments
+// An allocation the host cannot give (std::bad_alloc, std::length_error past a container's max_size) is PyErr_NoMemory's
+// MemoryError, where the runtime calls a built-in, a type's own constructor or an operator (RL-1136; the author, 2026-12-03,
+// A): no cost until it is thrown. Where CPython's own size checks say OverflowError first, this says MemoryError (D-37)
+template <class F> Ref no_memory_as_error(F&& f) {
+    try {
+        return f();
+    } catch (const std::bad_alloc&) {
+        raise_no_memory();
+    } catch (const std::length_error&) {
+        raise_no_memory();
+    }
+}
 [[noreturn]] void raise_type(Obj type_or_instance, Obj cause = Obj{}, bool has_cause = false);
 ClassObject* exception_class(const char* name);
 bool exception_matches(Obj exc, Obj spec);       // except clause matching (a class or a tuple of them)
@@ -1494,7 +1507,7 @@ Ref b_compile(Obj, Args a);
 // __file__, and whether it is a package: an __init__.py, __path__ its directory), as a source
 // file or a frozen module of CPython's; a namespace package, refused when imported; or one the
 // manifest omits, which behaves as not installed.
-enum class ModuleKind : std::uint8_t { Source, Frozen, Namespace, Omitted, Refused };
+enum class ModuleKind : std::uint8_t { Source, Frozen, Namespace, Omitted, Refused, Unbuilt };   // Unbuilt: CPython has it, the build not (RL-1143)
 struct ModuleEntry {
     const char* name;
     ModuleBody body;

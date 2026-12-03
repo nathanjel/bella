@@ -69,7 +69,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from pipeline.backend.cpp import c_bytes, c_string, emit_module, header_macros  # noqa: E402
-from pipeline.closed_world import FROZEN, STDLIB, ProgramModule, find_program_modules, namespace_of, omitted_modules, program_main_stack, read_source  # noqa: E402
+from pipeline.closed_world import FROZEN, STDLIB, ProgramModule, find_program_modules, namespace_of, omitted_modules, program_main_stack, read_source, unbuilt_submodules  # noqa: E402
 from pipeline.exclusions import excluded_uses  # noqa: E402
 from pipeline.l1 import grammar as L  # noqa: E402
 from pipeline.l1.frontend import lower  # noqa: E402
@@ -786,6 +786,8 @@ def main_unit(main_file: Path, modules: list[ProgramModule], staged: tuple[str, 
     rows += [f"    {{{c_string(n)}, nullptr, \"\", false, ::bella::ModuleKind::Omitted}}" for n in sorted(omitted_modules() - known)]
     # CPython finds these whatever the program's files say; one the build does not compile is refused
     rows += [f"    {{{c_string(n)}, nullptr, \"\", false, ::bella::ModuleKind::Refused}}" for n in sorted(FROZEN - known - omitted_modules())]
+    # what CPython has of a library package the build compiles, and the build does not: stops by name when imported (RL-1143)
+    rows += [f"    {{{c_string(n)}, nullptr, \"\", false, ::bella::ModuleKind::Unbuilt}}" for n in unbuilt_submodules(modules) if n not in FROZEN]
     entries = ",\n".join(rows)
     table = f"static const ::bella::ModuleEntry MODULES[] = {{\n{entries}\n}};\n"
     count = len(rows)

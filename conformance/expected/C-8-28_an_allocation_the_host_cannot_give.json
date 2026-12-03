@@ -1,0 +1,12 @@
+{
+ "case": "C-8-28_an_allocation_the_host_cannot_give.py",
+ "clause": "C-8-28",
+ "spec": "section 8",
+ "status": "P1",
+ "source": "Objects/obmalloc.c and Python/errors.c (PyErr_NoMemory), Objects/unicodeobject.c (PyUnicode_New, pad, unicode_zfill),",
+ "recorded_with": "3.15.2",
+ "authoritative": true,
+ "stdout": "zfill MemoryError ()\nbytes zfill MemoryError ()\nbytearray zfill MemoryError ()\nbytes center MemoryError ()\npercent width MemoryError ()\nformat width MemoryError ()\nformat str width MemoryError ()\nbytes MemoryError ()\nbytearray MemoryError ()\nstr join 'a'\nwent on\n",
+ "stderr": "",
+ "exit_code": 0
+}

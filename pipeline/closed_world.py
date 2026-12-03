@@ -29,6 +29,7 @@ import ast
 import io
 import json
 import os
+import pkgutil
 import sys
 import tokenize
 import tomllib
@@ -81,6 +82,29 @@ def library_modules() -> dict[str, tuple[Path, Path]]:
             cpython = name.replace(".", "/") + ".py"
             out[name] = (ROOT / path, STDLIB / cpython)
     return out
+
+
+def unbuilt_submodules(modules: list[ProgramModule]) -> list[str]:
+    """RL-1143 (the author's decision of 2026-12-03, A): the submodules the pinned CPython has of each standard-library package
+    the build compiles, where the build has none of them; importing one stops by name, as importing a module of the standard
+    library the build lacks does, where it was a ModuleNotFoundError a program could take a fallback for. Not `encodings`,
+    whose codecs outside phase 1 are not installed (D-20: the codec search takes their ModuleNotFoundError), nor a module the
+    manifest omits (not installed either), nor a shim's package."""
+    known = {m.name for m in modules}
+    omitted = omitted_modules()
+    library = library_modules()
+    out: list[str] = []
+    for m in modules:
+        if not m.package or m.name == "encodings" or m.name not in library:
+            continue
+        source, cpython = library[m.name]
+        if source != cpython:                    # a shim stands for this package
+            continue
+        for info in pkgutil.iter_modules([str(cpython.parent)]):
+            name = f"{m.name}.{info.name}"
+            if name not in known and name not in omitted:
+                out.append(name)
+    return sorted(out)
 
 
 @cache

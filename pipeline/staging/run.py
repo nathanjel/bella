@@ -179,7 +179,10 @@ def main(argv: list[str] | None = None) -> int:
                BELLA_STAGING_ARTEFACTS=os.pathsep.join(str(a.with_suffix(".bin")) for a in artefacts),
                BELLA_STAGING_SHIMS=str(SHIMS), BELLA_STAGING_MECHANISM=ours.mechanism,
                BELLA_STAGING_RT=str(HERE / "annotate_rt.py"),
-               PYTHONPATH=os.pathsep.join(filter(None, [str(HERE / "boot"), os.environ.get("PYTHONPATH", "")])))
+               # after boot: the phase-1 configuration's stand-ins (conformance/simulate/_pydatetime.py: datetime as phase 1
+               # compiles it, RL-1129); boot's sitecustomize is the one that runs
+               PYTHONPATH=os.pathsep.join(filter(None, [str(HERE / "boot"), str(REPO / "conformance" / "simulate"),
+                                                        os.environ.get("PYTHONPATH", "")])))
     sys.stdout.flush()
     os.execve(sys.executable, [sys.executable, *python_options, *rest], env)
 

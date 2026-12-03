@@ -135,6 +135,7 @@ def _tp_iter(iterable: object) -> object:        # PyObject_GetIter, once
 DEFAULT_BUFFER_SIZE = 128 * 1024
 _ABSENT = object()
 _SSIZE_MAX = 2**63 - 1
+_SSIZE_MIN = -(2**63)
 _READ_MAX = 2**31 - 1                            # _PY_READ_MAX
 _SMALLCHUNK = 8 * 1024
 _LARGE_BUFFER_CUTOFF_SIZE = 65536
@@ -3111,7 +3112,10 @@ def _tw_read_chunk(self: TextIOWrapper, size_hint: int) -> bool:   # textiowrapp
     if self._f_telling:
         dec_buffer, dec_flags = _tw_decoder_state(self)
     if size_hint > 0:
-        size_hint = int(max(self._l_b2cratio, 1.0) * size_hint)
+        scaled = max(self._l_b2cratio, 1.0) * size_hint
+        # (Py_ssize_t) of a double past the range is what x86-64's conversion gives, INT64_MIN, so a read(sys.maxsize) reads
+        # by chunks (RL-1136; the C's cast is undefined there, and an aarch64 CPython saturates instead)
+        size_hint = int(scaled) if scaled < 9.223372036854775807e18 else _SSIZE_MIN
     chunk_size = max(self._e_chunk_size, size_hint)
     input_chunk = self._c_buffer.read1(chunk_size) if self._g_has_read1 else self._c_buffer.read(chunk_size)  # type: ignore[attr-defined]
     if not _is_bytes_like(input_chunk) or (_is_view(input_chunk) and not _view_ok(input_chunk)):   # PyObject_GetBuffer's failure (RL-893)
@@ -3303,6 +3307,67 @@ def _tw_encoder_reset(self: TextIOWrapper, start_of_stream: bool) -> None:   # _
         self._s_encoding_start_of_stream = False
 
 
+def _tw_optional_bool(value: object, default: bool) -> bool:   # convert_optional_bool: None keeps it, else PyLong_AsLong != 0
+    if value is None:
+        return default
+    out = _number_index(value)
+    if out > _SSIZE_MAX or out < _SSIZE_MIN:
+        raise OverflowError("Python int too large to convert to C long")
+    return out != 0
+
+
+def _tw_set_decoder(self: TextIOWrapper, codec_info: object, errors: str) -> None:   # _textiowrapper_set_decoder
+    if not self._c_buffer.readable():  # type: ignore[attr-defined]
+        return
+    self._h_decoder = None
+    self._h_decoder = codec_info.incrementaldecoder(errors)  # type: ignore[attr-defined]
+    if self._q_readuniversal:
+        self._h_decoder = IncrementalNewlineDecoder(self._h_decoder, self._p_readtranslate)
+
+
+def _tw_set_encoder(self: TextIOWrapper, codec_info: object, errors: str) -> None:   # _textiowrapper_set_encoder
+    if not self._c_buffer.writable():  # type: ignore[attr-defined]
+        return
+    self._i_encoder = None
+    self._zz_encodefunc = None
+    self._i_encoder = codec_info.incrementalencoder(errors)  # type: ignore[attr-defined]
+    self._zz_encodefunc = _tw_encodefunc(codec_info)
+
+
+def _tw_fix_encoder_state(self: TextIOWrapper) -> None:   # _textiowrapper_fix_encoder_state
+    if not self._u_seekable or self._i_encoder is None:
+        return
+    self._s_encoding_start_of_stream = True
+    cookie = self._c_buffer.tell()  # type: ignore[attr-defined]
+    if not cookie == 0:
+        self._s_encoding_start_of_stream = False
+        self._i_encoder.setstate(0)  # type: ignore[attr-defined]
+
+
+def _tw_change_encoding(self: TextIOWrapper, encoding: object, errors: object, newline_changed: bool) -> None:
+    """textiowrapper_change_encoding: the settings not given are the stream's own; "locale" is the locale's encoding (UTF-8,
+    D-15); a new decoder and encoder from the codec, then the names, then the encoder's state."""
+    if encoding is None and errors is None and not newline_changed:
+        return
+    if encoding is None:
+        encoding = self._d_encoding
+        if errors is None:
+            errors = self._t_errors
+    else:
+        if str.__eq__(encoding, "locale"):  # type: ignore[arg-type]
+            encoding = "UTF-8"
+        if errors is None:
+            errors = "strict"
+    c_encoding = _c_string(encoding, "reconfigure() argument 'encoding'")
+    c_errors = _c_string(errors, "reconfigure() argument 'errors'")
+    codec_info = _io_call("lookup_text", c_encoding)
+    _tw_set_decoder(self, codec_info, c_errors)
+    _tw_set_encoder(self, codec_info, c_errors)
+    self._d_encoding = encoding
+    self._t_errors = errors
+    _tw_fix_encoder_state(self)
+
+
 class TextIOWrapper(_TextIOBase):
     # in textiowrapper_clear's order, which is the order an object lets go of them: the buffer, the encoding, the encoder, the
     # decoder, readnl, the decoded characters, the pending bytes, the snapshot, errors, the cached raw stream (RL-819)
@@ -3436,7 +3501,37 @@ class TextIOWrapper(_TextIOBase):
         return buffer
 
     def reconfigure(*args: object, **kwds: object) -> None:  # noqa: N805
-        _refuse("TextIOWrapper.reconfigure (_io: step 3b)")
+        """_io_TextIOWrapper_reconfigure_impl (the author's decision of 2026-12-03 on RL-1147): the arguments' types, the
+        refusal once something is read, the newline, the two flags, a flush, then the newline and the encoding set."""
+        self: TextIOWrapper = args[0]  # type: ignore[assignment]
+        encoding, errors, newline_obj, line_buffering_obj, write_through_obj = _unpack(
+            "reconfigure", args[1:], kwds, ("encoding", "errors", "newline", "line_buffering", "write_through"), 0, 0)
+        encoding = None if encoding is _ABSENT else encoding
+        errors = None if errors is _ABSENT else errors
+        line_buffering_obj = None if line_buffering_obj is _ABSENT else line_buffering_obj
+        write_through_obj = None if write_through_obj is _ABSENT else write_through_obj
+        if encoding is not None and not issubclass(type(encoding), str):
+            raise TypeError("reconfigure() argument 'encoding' must be str or None, not " + _tp_name(encoding))
+        if errors is not None and not issubclass(type(errors), str):
+            raise TypeError("reconfigure() argument 'errors' must be str or None, not " + _tp_name(errors))
+        if newline_obj is not _ABSENT and newline_obj is not None and not issubclass(type(newline_obj), str):
+            raise TypeError("reconfigure() argument 'newline' must be str or None, not " + _tp_name(newline_obj))
+        if self._j_decoded_chars is not None:     # something is in the read buffer
+            if encoding is not None or errors is not None or newline_obj is not _ABSENT:
+                _unsupported("It is not possible to set the encoding or newline of stream after the first read")
+        newline: str | None = None
+        if newline_obj is not _ABSENT and newline_obj is not None:
+            newline = _c_string(newline_obj, "reconfigure() argument 'newline'")
+            _tw_validate_newline(newline)
+        line_buffering = _tw_optional_bool(line_buffering_obj, self._v_line_buffering)
+        write_through = _tw_optional_bool(write_through_obj, self._w_write_through)
+        self.flush()  # type: ignore[attr-defined]  # _PyFile_Flush
+        self._l_b2cratio = 0.0
+        if newline_obj is not _ABSENT:
+            _tw_set_newline(self, newline)
+        _tw_change_encoding(self, encoding, errors, newline_obj is not _ABSENT)
+        self._v_line_buffering = line_buffering
+        self._w_write_through = write_through
 
     def write(*args: object, **kwds: object) -> int:  # noqa: N805
         text = _one("TextIOWrapper.write", args, kwds)

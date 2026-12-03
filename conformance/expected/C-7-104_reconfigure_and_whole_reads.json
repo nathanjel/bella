@@ -1,0 +1,12 @@
+{
+ "case": "C-7-104_reconfigure_and_whole_reads.py",
+ "clause": "C-7-104",
+ "spec": "section 7",
+ "status": "P1",
+ "source": "Modules/_io/textio.c (_io_TextIOWrapper_reconfigure_impl, textiowrapper_change_encoding, set_newline,",
+ "recorded_with": "3.15.2",
+ "authoritative": true,
+ "stdout": "encoding ('latin-1', 'strict', b'\\xc3\\xa9\\xe9')\nerrors ('ascii', 'replace', b'a?')\nnewline b'a\\r\\nb\\r\\n'\nafter a read ['UnsupportedOperation', 'UnsupportedOperation', 'UnsupportedOperation', (True, True)]\nbad arguments (['TypeError', 'TypeError', 'TypeError', 'ValueError', 'TypeError', 'TypeError', 'LookupError', 'TypeError', 'TypeError'], 'utf-8')\nutf-16 after the start b'ab\\x00'\nstdout True utf-8\nwhole read, short (200, 'abc\\n', 200)\nwhole read, long ('MemoryError', 12000)\n",
+ "stderr": "",
+ "exit_code": 0
+}

@@ -311,7 +311,8 @@ Ref i_bella_import_if_held(Obj, Args a) {         // (importer, name): importer(
 Ref i_bella_holds(Obj, Args a) {                  // the program holds a module of this name: its own, or the library's, compiled in
     positional_only(a, "_bella_holds", 1, 1);
     auto it = registry().find(name_arg(a.pos(0))->text);
-    return Ref::steal(boolean(it != registry().end() && it->second.kind != ModuleKind::Omitted && it->second.kind != ModuleKind::Refused));
+    return Ref::steal(boolean(it != registry().end() && it->second.kind != ModuleKind::Omitted && it->second.kind != ModuleKind::Refused &&
+                              it->second.kind != ModuleKind::Unbuilt));
 }
 
 // The prelude's primitives for bootstrap.py, which no program can name.
@@ -482,6 +483,10 @@ Ref i_bella_find(Obj, Args a) {                  // the registry's (origin, is_p
         return none_ref();
     }
     if (it->second.kind == ModuleKind::Omitted) return none_ref();
+    if (it->second.kind == ModuleKind::Unbuilt) {   // a submodule of a library package CPython has and the build does not (RL-1143)
+        if (may_be_absent) return none_ref();
+        throw NotImplemented("importing '" + name->text + "' (the standard library: step 3b)");
+    }
     if (it->second.kind == ModuleKind::Namespace)              // CPython's NamespaceLoader
         throw NotImplemented("importing '" + name->text + "', a namespace package (step 3b)");
     Ref origin = str_new(it->second.origin);
@@ -505,7 +510,8 @@ Ref i_bella_discover(Obj, Args a) {
         std::string where;
         switch (c.kind) {
         case ModuleKind::Omitted:
-        case ModuleKind::Refused: continue;
+        case ModuleKind::Refused:
+        case ModuleKind::Unbuilt: continue;
         case ModuleKind::Namespace:
             throw NotImplemented("discovering the modules of '" + directory + "' beside '" + name + "', a namespace package (step 3b)");
         case ModuleKind::Source:

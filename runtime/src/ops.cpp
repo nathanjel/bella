@@ -445,7 +445,14 @@ Ref binary_op1(BinOp op, Obj a, Obj b) {
     return Ref::steal(Obj::of(NOTIMPLEMENTED));
 }
 
-Ref binary(BinOp op, Obj a, Obj b) {
+namespace {
+Ref binary_impl(BinOp op, Obj a, Obj b);
+Ref inplace_impl(BinOp op, Obj a, Obj b);
+}  // namespace
+Ref binary(BinOp op, Obj a, Obj b) { return no_memory_as_error([&] { return binary_impl(op, a, b); }); }   // RL-1136
+Ref inplace(BinOp op, Obj a, Obj b) { return no_memory_as_error([&] { return inplace_impl(op, a, b); }); }
+namespace {
+Ref binary_impl(BinOp op, Obj a, Obj b) {
     Ref r = binary_op1(op, a, b);
     if (!not_implemented(r)) return r;
     r = sequence_op(op, a, b, false);
@@ -460,7 +467,7 @@ Ref binary(BinOp op, Obj a, Obj b) {
 // over list or bytearray has the built-in's in-place concatenation as its nb_inplace_add (update_one_slot: resolve_slotdups
 // finds sq_inplace_concat alone under __iadd__, whose wrapper is nb_inplace_add's), so `+=` concatenates before any __add__ of
 // the class's is asked; __imul__'s wrapper is not nb_inplace_multiply's, which stays empty, and `*=` asks __mul__ (RL-1133)
-Ref inplace(BinOp op, Obj a, Obj b) {
+Ref inplace_impl(BinOp op, Obj a, Obj b) {
     const char* iname = BIN_NAMES[static_cast<int>(op)][2];
     bool sequence_inplace = (op == BinOp::Add || op == BinOp::Mul) && sequence_slot_of(a, iname);
     if ((is_heap_obj(a) || overridden(a, iname)) && !sequence_inplace) {
@@ -496,6 +503,7 @@ Ref inplace(BinOp op, Obj a, Obj b) {
         refuse_unimplemented_operator("iop", a, sym, b);
     unsupported(sym.c_str(), a, b);
 }
+}  // namespace
 
 namespace {
 Ref unary_special(Obj a, const char* dunder, const char* sym) {

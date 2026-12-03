@@ -216,7 +216,7 @@ Ref invoke_other(Obj f, Args a) {
                 }
             }
             auto it = constructors().find(c);       // a C++ type's own constructor
-            if (it != constructors().end()) return it->second(Obj::of(c), a);
+            if (it != constructors().end()) return no_memory_as_error([&] { return it->second(Obj::of(c), a); });   // RL-1136
             return type_call(c, a);
         }
         case Kind::Function: {
@@ -4546,6 +4546,16 @@ int run_program(int argc, char** argv, ModuleBody main_body, const char* main_fi
             print_traceback(raised);
         }
     };
+    // an allocation failure no built-in or operator turned into a MemoryError on its way out of the program: reported as an
+    // uncaught MemoryError (RL-1136), its traceback empty
+    auto report_no_memory = [&]() {
+        try {
+            raise_no_memory();
+        } catch (const PyError& m) {
+            flush_io();
+            report_uncaught(m);
+        }
+    };
     try {
         try {
             ignore_what_cpython_ignores();
@@ -4937,6 +4947,10 @@ int run_program(int argc, char** argv, ModuleBody main_body, const char* main_fi
         } catch (const PyError& e) {
             flush_io();                          // before the report (RL-227)
             report_uncaught(e);
+        } catch (const std::bad_alloc&) {       // an allocation the host could not give, where no built-in or operator turned it
+            report_no_memory();                  // into a MemoryError on the way (RL-1136): reported as an uncaught MemoryError
+        } catch (const std::length_error&) {
+            report_no_memory();
         }
         // _PyRun_SimpleFile's `done:`: the __file__ it set is taken out of the program's globals again, after the
         // report of an uncaught exception and before anything that runs at exit (an atexit callback, a __del__) (RL-501)

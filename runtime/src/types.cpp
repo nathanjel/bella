@@ -187,7 +187,7 @@ static void wrapper_checks(const std::string& name, Args a) {
 }
 Ref call_builtin(Builtin* b, Obj self, Args a) {
     Obj written = b->written.get();
-    if (written.is_unset()) return b->fn(self, a);
+    if (written.is_unset()) return no_memory_as_error([&] { return b->fn(self, a); });   // RL-1136
     if (b->cls == types().wrapper_descriptor || b->cls == types().method_wrapper) wrapper_checks(b->name, a);
     if (self.is_unset()) {                       // a __new__: tp_new_wrapper's checks, then the type as the first argument
         new_wrapper_class(a, b->owner);

@@ -106,6 +106,8 @@ C-7-06_core_data_enum_contextlib_weakref.py
 C-7-07_text_modules.py
 C-7-08_number_modules.py
 C-7-100_a_buffered_streams_views.py
+C-7-103_datetime_as_the_c_module.py
+C-7-104_reconfigure_and_whole_reads.py
 C-7-10_files_and_os.py
 C-7-11_process_signals_gc.py
 C-7-12_zlib.py
@@ -190,6 +192,7 @@ C-8-17_the_encoding_of_the_standard_streams.py
 C-8-20_data_deeper_than_the_native_stack.py
 C-8-25_the_lazy_imports_mode_read.py
 C-8-26_genericpath_imported_before_os.py
+C-8-28_an_allocation_the_host_cannot_give.py
 C-9-01_cyclic_disposal_order.py
 C-9-02_cyclic_resurrection.py
 C-9-03_refcount_disposal_order.py
