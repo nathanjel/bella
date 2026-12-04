@@ -222,7 +222,10 @@ inline void destroy_later() {                    // _PyTrash_thread_destroy_chai
     --w.depth;
     if (w.later != 0 && margin >= 4 && holds) destroy_later();
 }
-inline void dealloc_or_later(Object* o) {        // _Py_Dealloc
+// Not inlined (D5, 2026-12-04): decref inlines everywhere, and with this inside it every release paid for a body built
+// around the rarest case (the stack's mark, the deposit): the sort row ran 9 per cent slower when the runtime's own copies
+// of decref won the link. Out of line, as possible_root is, a release that keeps its object is a test and a decrement.
+[[gnu::noinline]] inline void dealloc_or_later(Object* o) {        // _Py_Dealloc
     StackWatch& w = stack_watch;
     if (w.room >= 0) [[unlikely]] return dealloc_counted(o);
     const char* here = static_cast<const char*>(__builtin_frame_address(0));

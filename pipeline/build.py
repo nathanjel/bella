@@ -977,7 +977,8 @@ def _build(program: Path, filename: str, cxx: str, std: str, keep: Path | None, 
         return exe
     out.mkdir(parents=True, exist_ok=True)
     tmp = str(exe) + f".{os.getpid()}.tmp"
-    proc = subprocess.run([cxx, f"-std={std}", *PROGRAM_FLAGS, *strip, *map(str, objs), str(lib), "-o", tmp],
+    proc = subprocess.run([cxx, f"-std={std}", *PROGRAM_FLAGS, *strip, *RUNTIME_FIRST[:1], str(lib), *RUNTIME_FIRST[1:],
+                           *map(str, objs), "-o", tmp],
                           capture_output=True, text=True, check=False)
     if proc.returncode != 0:
         raise RuntimeError(f"{cxx} failed linking {program}:\n{proc.stderr[-4000:]}")
@@ -986,11 +987,20 @@ def _build(program: Path, filename: str, cxx: str, std: str, keep: Path | None, 
     return exe
 
 
+# The runtime's members are linked first, all of them (D5 of docs/phase2-work-list.md, 2026-12-04). C++ keeps one copy of
+# each inline function, the first the linker meets; with the archive last, that was the first unit's, often a standard-library
+# unit built at -O0, so the runtime's out-of-line calls (std::string's move and size(), Str::index()) ran unoptimised code.
+# The three members a program may not reference (zlib's compress and uncompr, libmpdec's mpsignal) are plain C with no
+# static initialisers: about 21 KB more. The runtime's static initialisers now run before the units', not after.
+RUNTIME_FIRST = ["-Wl,--whole-archive", "-Wl,--no-whole-archive"]
+
+
 def _link_key(objs: list[Path], lib: Path, strip: list[str], fidelity: str) -> str:
     """A binary's key: its objects and its library by their names, which hold their keys, and how it is linked. A lean
     build's objects differ from an exact one's already, by their flags; the fidelity is named as well, so that the two
     binaries of one program are two by what this says and not by that reasoning."""
-    return _key(*(o.name.encode() for o in objs), lib.parent.name.encode(), " ".join(strip).encode(), fidelity.encode())
+    return _key(*(o.name.encode() for o in objs), lib.parent.name.encode(), " ".join(strip).encode(), fidelity.encode(),
+                " ".join(RUNTIME_FIRST).encode())
 
 
 def _pointer(program: Path, fidelity: str, syntax_warnings: bool = True) -> Path:
