@@ -6,7 +6,7 @@
 bound by the module's own code or from outside, deleted (the module's `__getattr__` then, or AttributeError), in a second
 namespace of the same module (an import after it left sys.modules, exec_module), under a key that is a str subclass's object.
 The names the module type keeps for itself (`__class__`, `__dict__`) are its own whatever the namespace holds: each is read
-once at its place, since CPython 3.15.2's specialised read of a later visit gives the namespace's entry instead. A
+once at its place, since CPython 3.15.2's specialised read of a later visit gives the namespace's entry instead (D-38). A
 subclass of the module type is not here: its instances stop compiled (step 3b), and a module's class changed to one stops
 ([P2+] `__class__` assignment)."""
 import builtins

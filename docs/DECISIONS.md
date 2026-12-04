@@ -2283,3 +2283,14 @@ words above did not say, each within the option chosen:
   module type's own `__class__` and `__dict__` from a place's second read (gh-162565, open), and over a subclass's data
   descriptor after the module's class is changed (gh-156399, fixed on main on 2026-10-22, after 3.15.2, not backported). A
   compiled program gives the descriptor's answer at every read, as CPython's first read does. C-8-30 reads each such name once.
+
+**2026-12-04 — Question 83 answered by the author: A (D-38; spec v0.81).** CPython 3.15.2's specialised module attribute read
+(`LOAD_ATTR_MODULE`) gives, from a place's second read on, a module namespace's entry under a name the module type keeps as a
+data descriptor (`__class__`, `__dict__`; gh-162565, open) and, after a module's class is changed to a subclass of the module
+type, the entry in place of the subclass's data descriptor (gh-156399, fixed on CPython's main branch after 3.15.2). A compiled
+program gives the type's answer at every read, as CPython's first read, `getattr` and the language reference do. Offered: A,
+registered as D-38 until the pin moves to a release with both fixes; B, a stop by name when a read finds such an entry
+(imitating the specialiser was not offered: its counters after a miss cannot be followed exactly). The author: "Id say A - zero
+code and no need to reproduce a code already flagged wrong". D-38's words as drafted; lint yes (a write under `__class__` or
+`__dict__` to a module's namespace). Point 3 of B2 (the hold) is still the author's to answer.
+
