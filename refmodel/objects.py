@@ -1394,6 +1394,206 @@ class RefFunction:
 
 
 # ---------------------------------------------------------------------------------------------
+# A module's globals in cells (phase 2's B2, the author's decisions of 2026-12-04; docs/l2.md decision 6)
+# ---------------------------------------------------------------------------------------------
+#
+# The names a module's code reads, binds or declares global (resolve-names finds them) are its layout, which its compiled
+# unit lays out once; every namespace the module's body runs into has a cell for each. The namespace stays the real dict:
+# a cell refers to the dict's entry for its name, or to none, and the compiled code reads, stores and deletes a global
+# through its cell (LOAD_GLOBAL, STORE_GLOBAL, DELETE_GLOBAL), the dict's own lookup only on the slow way. Every change of
+# the dict's keys, whoever makes it (`globals()[k] = v`, `setattr(module, ...)`, `del`, `pop`, `popitem`, `clear`, a star
+# import), keeps the cells: an entry made for a name of the layout is the cell's, an entry gone leaves it referring to
+# none. A store to a name whose cell refers to its entry changes the entry's value and nothing else (insertdict: the new
+# value in, then the old one let go of); a store to an empty cell is the dict's insert, which makes the entry at the end
+# of the order (so `del x` then `x = 3` moves x after y, and binding a new global while the dict is iterated raises
+# RuntimeError, as a dict's size changes).
+#
+# A key that is not an exact str (an int, a str subclass's object) makes CPython's table a general one, whose lookups
+# compare with == and may run the key's own __eq__ at each read of a global. Such a namespace is *general* here: its
+# cells refer to nothing from then on and every read takes the dict's lookup, which is CPython's. The cells are a way
+# to the entries and nothing more: what a namespace holds, its order, and when its values die are the dict's.
+#
+# The builtins are a namespace too, whose layout grows: a cell is made for a name the first time a module's code asks
+# for it (the module's layout keeps the builtins' cell for each of its names), and refers to none while the builtins
+# have no such name. A read of a global goes to the module's cell, then to the builtins' cell, then raises NameError.
+
+class RefLayout:
+    """A compiled module's names, in its unit's order: the cells of every namespace its body runs into. The builtins'
+    layout grows (`grows`): a name gets its cell when code first asks for it."""
+
+    def __init__(self, names: tuple[str, ...] = (), grows: bool = False) -> None:
+        self.names: list[str] = list(names)
+        self.index: dict[str, int] = {n: i for i, n in enumerate(self.names)}
+        if len(self.index) != len(self.names):
+            raise ValueError("a layout names each global once")
+        self.grows = grows
+
+
+class RefNamespace(RefDict):
+    """A module's namespace: the real dict, with a cell for each name of its module's layout (`cells[i]`: the cell
+    refers to the entry for `layout.names[i]`). `general`: a key that is not an exact str has entered, and the cells
+    refer to nothing from then on."""
+
+    def __init__(self, layout: RefLayout, items: tuple[tuple[str, Any], ...] = ()) -> None:
+        super().__init__()
+        self.layout = layout
+        self.cells: list[bool] = [False] * len(layout.names)
+        self.general = False
+        for k, v in items:
+            self.store(k, v)
+
+    def cell_of(self, name: str) -> int:
+        """The cell for a name: the layout's, or, for a layout that grows, one made now (referring to the entry if the
+        dict has it)."""
+        i = self.layout.index.get(name)
+        if i is not None:
+            return i
+        if not self.layout.grows:
+            raise ModelError(f"{name!r} is not in the layout")
+        self.layout.index[name] = i = len(self.layout.names)
+        self.layout.names.append(name)
+        self.cells.append(not self.general and name in self)
+        return i
+
+    def _entered(self, key: Any) -> None:
+        """An entry was made for `key`: a name of the layout's has its cell refer to it; a key that is not an exact str
+        makes the namespace general."""
+        if self.general:
+            return
+        if type(key) is not str:
+            self.general = True
+            self.cells = [False] * len(self.cells)
+            return
+        i = self.layout.index.get(key)
+        if i is not None:
+            self.cells[i] = True
+
+    def _left(self, key: Any) -> None:
+        if not self.general and type(key) is str and (i := self.layout.index.get(key)) is not None:
+            self.cells[i] = False
+
+    def check_cells(self) -> None:
+        """The cells' invariant: each refers to its name's entry exactly while the dict has one, and to none once the
+        namespace is general."""
+        if self.general:
+            if any(self.cells):
+                raise ModelError(f"{self!r}: a general namespace's cell refers to an entry")
+            return
+        if len(self.cells) != len(self.layout.names):
+            raise ModelError(f"{self!r}: {len(self.cells)} cells for {len(self.layout.names)} names")
+        for i, name in enumerate(self.layout.names):
+            if self.cells[i] != (name in self):
+                raise ModelError(f"{self!r}: the cell of {name!r} {'refers' if self.cells[i] else 'does not refer'} to an entry")
+
+    # ---- the dict's changes of keys keep the cells ----
+    def store(self, key: Any, value: Any) -> None:
+        new = key not in self
+        super().store(key, value)
+        if new:
+            self._entered(key)                    # a new entry keeps the key it was given
+
+    def put(self, key: Any, value: Any) -> None:
+        new = key not in self
+        super().put(key, value)
+        if new:
+            self._entered(key)
+
+    def delete(self, key: Any) -> None:
+        # the entry's own key, which a str subclass's equal object finds: an exact str while the namespace is not general
+        stored = key if self.general else next((k for k in self if k == key), key)
+        super().delete(key)
+        self._left(stored)
+
+    def popitem_(self) -> tuple[Any, Any]:
+        key, value = super().popitem_()
+        self._left(key)
+        return key, value
+
+    def clear_(self) -> None:
+        super().clear_()
+        self.cells = [False] * len(self.cells)
+
+    def dealloc(self) -> None:
+        super().dealloc()
+        self.cells = [False] * len(self.cells)
+
+    def __repr__(self) -> str:
+        return f"<RefNamespace {dict.__repr__(self)}>"
+
+
+def global_load(ns: RefNamespace, i: int, builtins: RefNamespace) -> Any:
+    """LOAD_GLOBAL (_PyEval_LoadGlobalStackRef): the module's cell, else the builtins' cell for the name, else NameError;
+    a general namespace's read is the dict's lookup. What is read is a new reference, the caller's."""
+    name = ns.layout.names[i]
+    if ns.cells[i]:
+        v = dict.__getitem__(ns, name)
+    elif ns.general and name in ns:
+        v = ns[name]
+    else:
+        j = builtins.cell_of(name)
+        if builtins.cells[j]:
+            v = dict.__getitem__(builtins, name)
+        elif builtins.general and name in builtins:
+            v = builtins[name]
+        else:
+            raise NameError(name)
+    incref(v)
+    return v
+
+
+def global_store(ns: RefNamespace, i: int, value: Any) -> None:
+    """STORE_GLOBAL (PyDict_SetItem on the globals): through the cell when it refers to an entry, the new value in and
+    then the old one let go of; else the dict's insert, which makes the cell's entry."""
+    name = ns.layout.names[i]
+    if ns.cells[i]:
+        old = dict.__getitem__(ns, name)
+        incref(value)
+        dict.__setitem__(ns, name, value)
+        decref(old)
+        return
+    ns.store(name, value)
+
+
+def global_delete(ns: RefNamespace, i: int) -> None:
+    """DELETE_GLOBAL (PyDict_Pop on the globals): the entry gone, its value let go of; NameError when there is none."""
+    name = ns.layout.names[i]
+    if not ns.cells[i] and not (ns.general and name in ns):
+        raise NameError(name)
+    ns.delete(name)
+
+
+class RefModuleSite:
+    """A place in compiled code that reads an attribute of a module (B2's point 4): it keeps the layout of the namespace it
+    last found the name in and the name's place there, not the module, so every namespace of one module's unit (a second
+    import, exec_module) is read through it. A namespace of another layout, a general one, or a cell that refers to no
+    entry takes the attribute lookup's way, which is the dict's for a module (a module's `__getattr__` when it is absent)."""
+
+    def __init__(self) -> None:
+        self.layout: RefLayout | None = None
+        self.slot = -1
+        self.hits = 0
+
+
+def module_attr_load(site: RefModuleSite, ns: RefNamespace, name: str) -> Any:
+    """`module.name` at a site, for a module whose class has no data descriptor of the name (ModuleType's own names are
+    fixed): the entry's value, a new reference, or AttributeError. The site learns the name's place on a read the cell
+    could have served; a layout that grows (the builtins') gives the name a cell when the site first asks."""
+    if site.layout is ns.layout and ns.cells[site.slot]:
+        if ns.layout.names[site.slot] != name:
+            raise ModelError(f"a site of {name!r} keeps the place of {ns.layout.names[site.slot]!r}")
+        site.hits += 1
+        v = dict.__getitem__(ns, name)
+    else:
+        if name not in ns:                       # the dict's lookup: a general namespace's equal key counts
+            raise AttributeError(name)
+        v = ns[name]
+        if not ns.general and (name in ns.layout.index or ns.layout.grows):
+            site.layout, site.slot = ns.layout, ns.cell_of(name)
+    incref(v)
+    return v
+
+
+# ---------------------------------------------------------------------------------------------
 # Buffers: an exporter's holds, and the views that share them (Objects/memoryobject.c)
 # ---------------------------------------------------------------------------------------------
 #

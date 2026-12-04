@@ -671,7 +671,11 @@ C6 (DECISIONS, 2026-12-03).
 
 * **B2 with D1, module globals in cells** (detailed by the author 2026-12-04, DECISIONS; `docs/l2.md` decision 6): the model
   first, then the header, the pass, reads, writes, module attribute sites and the hold (a function holds the namespace;
-  D-36's 36 rows looked at again). D7 (a comprehension's adds) placed in the batch.
+  D-36's 36 rows looked at again). D7 (a comprehension's adds) placed in the batch. Built 2026-12-04 (DECISIONS): points 1, 2,
+  4 and 5 and D1 (C-8-29, C-8-30). Back to the author with measurements: point 3, whose premise (the hold makes D-36) the
+  exit's trace refutes, and Question 83, CPython 3.15.2's specialised module reads (gh-162565, gh-156399).
+  Found with its profile, for the batch: `cpython_find` hashes two `string_view`s each time an instance is made
+  (`refuse_getattribute_override`, `allocator_is_objects`), 41 million instructions of the methods row's 3,600 (1.1 per cent).
 
 * **B1, `_decimal` over libmpdec 4.0.0** (2026-12-03, begun with the author's go-ahead): `runtime/prelude/_decimal.py` from
   `_decimal.c`, `runtime/src/decimal_core.hpp` (libmpdec's calls on packed numbers) and `decimal.cpp`; manifest `_decimal`

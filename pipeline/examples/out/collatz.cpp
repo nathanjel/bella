@@ -7,15 +7,16 @@ using rt::Obj;
 using rt::Ref;
 
 static bool constants_made = false;      // made once, by the module's first run
-static const rt::Str* const S_arg = rt::intern("arg");
-static const rt::Str* const S_int = rt::intern("int");
-static const rt::Str* const S_longest = rt::intern("longest");
-static const rt::Str* const S_print = rt::intern("print");
-static const rt::Str* const S_range = rt::intern("range");
-static const rt::Str* const S_s = rt::intern("s");
-static const rt::Str* const S_start = rt::intern("start");
-static const rt::Str* const S_steps = rt::intern("steps");
+static const rt::Str* S_arg = nullptr;
+static const rt::Str* S_int = nullptr;
+static const rt::Str* S_longest = nullptr;
+static const rt::Str* S_print = nullptr;
+static const rt::Str* S_range = nullptr;
+static const rt::Str* S_s = nullptr;
+static const rt::Str* S_start = nullptr;
+static const rt::Str* S_steps = nullptr;
 static Obj K_1, K_2, K_3, K_4;
+static rt::Layout* GLOBALS = nullptr;   // the module's globals, a cell each (made once, lives to the end)
 
 static const rt::Code code_module{"<module>", "<module>", "collatz.py", 1, 0, 0, 0, false, false, {}, nullptr, true, {}, {}, 0, false, {}};
 static const rt::Code code_steps_annotate{"__annotate__", "steps.__annotate__", "collatz.py", 4, 1, 1, 0, false, false, {"format"}, nullptr, true, {}, {}, 3, false, {0}};
@@ -27,16 +28,26 @@ static Ref f_steps(rt::PyFunction* fn, rt::Args args);
 static void init_constants() {
     if (constants_made) return;
     constants_made = true;
+    S_arg = rt::intern("arg");
+    S_int = rt::intern("int");
+    S_longest = rt::intern("longest");
+    S_print = rt::intern("print");
+    S_range = rt::intern("range");
+    S_s = rt::intern("s");
+    S_start = rt::intern("start");
+    S_steps = rt::intern("steps");
     K_1 = Obj::of(rt::intern("longest collatz chain below 300:"));
     K_2 = Obj::of(rt::intern("evaluation order:"));
     K_3 = Obj::of(rt::intern("n"));
     K_4 = Obj::of(rt::intern("return"));
+    GLOBALS = new rt::Layout(std::vector<const rt::Str*>{S_steps, S_longest, S_arg, S_range, S_start, S_s, S_print, S_int});
 }
 
 // the module body of collatz.py
 rt::Ref module_body(rt::Module* m) {
     rt::Module* M = m;
     init_constants();
+    rt::module_cells(m, GLOBALS);
     Obj ns = Obj::of(m->locals != nullptr ? m->locals : m->dict);
     rt::FrameGuard frame(code_module, M);
     BELLA_LOOK();
@@ -45,13 +56,13 @@ rt::Ref module_body(rt::Module* m) {
     t1 = rt::make_function(code_steps_annotate, f_steps_annotate, M, Obj{}, Obj{}, {}, Obj{});
     t2 = rt::make_function(code_steps, f_steps, M, Obj{}, Obj{}, {}, t1.get());
     t1 = Ref{};
-    rt::store_name(ns, S_steps, std::move(t2));
+    rt::store_module_name(M, GLOBALS, 0, S_steps, std::move(t2));
     frame.line = 15;
-    rt::store_name(ns, S_longest, Ref::share(Obj::small(0)));
+    rt::store_module_name(M, GLOBALS, 1, S_longest, Ref::share(Obj::small(0)));
     frame.line = 16;
-    rt::store_name(ns, S_arg, Ref::share(Obj::small(0)));
+    rt::store_module_name(M, GLOBALS, 2, S_arg, Ref::share(Obj::small(0)));
     frame.line = 17;
-    t1 = rt::load_name(ns, M, S_range);
+    t1 = rt::load_module_name(M, GLOBALS, 3, S_range);
     t1 = rt::invoke_moving(t1.release(), {Obj::small(1), Obj::small(300)}, 0x0, true);
     t2 = rt::iter(t1.get());
     t1 = Ref{};
@@ -62,15 +73,15 @@ rt::Ref module_body(rt::Module* m) {
             t2 = Ref{};
             break;
         } else {
-            rt::store_name(ns, S_start, std::move(t3));
+            rt::store_module_name(M, GLOBALS, 4, S_start, std::move(t3));
             frame.line = 18;
-            t3 = rt::load_name(ns, M, S_steps);
-            t4 = rt::load_name(ns, M, S_start);
+            t3 = rt::load_module_name(M, GLOBALS, 0, S_steps);
+            t4 = rt::load_module_name(M, GLOBALS, 4, S_start);
             t3 = rt::invoke_moving(t3.release(), {t4.release()}, 0x1, true);
-            rt::store_name(ns, S_s, std::move(t3));
+            rt::store_module_name(M, GLOBALS, 5, S_s, std::move(t3));
             frame.line = 19;
-            t3 = rt::load_name(ns, M, S_s);
-            t4 = rt::load_name(ns, M, S_longest);
+            t3 = rt::load_module_name(M, GLOBALS, 5, S_s);
+            t4 = rt::load_module_name(M, GLOBALS, 1, S_longest);
             t5 = rt::compare(rt::CmpOp::Gt, t3.get(), t4.get());
             t4 = Ref{};
             t3 = Ref{};
@@ -78,32 +89,32 @@ rt::Ref module_body(rt::Module* m) {
             t5 = Ref{};
             if (rt::test(t6)) {
                 frame.line = 20;
-                t3 = rt::load_name(ns, M, S_s);
-                rt::store_name(ns, S_longest, std::move(t3));
+                t3 = rt::load_module_name(M, GLOBALS, 5, S_s);
+                rt::store_module_name(M, GLOBALS, 1, S_longest, std::move(t3));
                 frame.line = 21;
-                t3 = rt::load_name(ns, M, S_start);
-                rt::store_name(ns, S_arg, std::move(t3));
+                t3 = rt::load_module_name(M, GLOBALS, 4, S_start);
+                rt::store_module_name(M, GLOBALS, 2, S_arg, std::move(t3));
             }
         }
     }
     frame.line = 22;
-    t1 = rt::load_name(ns, M, S_print);
-    t2 = rt::load_name(ns, M, S_arg);
-    t3 = rt::load_name(ns, M, S_longest);
+    t1 = rt::load_module_name(M, GLOBALS, 6, S_print);
+    t2 = rt::load_module_name(M, GLOBALS, 2, S_arg);
+    t3 = rt::load_module_name(M, GLOBALS, 1, S_longest);
     t1 = rt::invoke_moving(t1.release(), {K_1, t2.release(), t3.release()}, 0x6, true);
     t1 = Ref{};
     frame.line = 23;
-    t1 = rt::load_name(ns, M, S_print);
-    t2 = rt::load_name(ns, M, S_steps);
+    t1 = rt::load_module_name(M, GLOBALS, 6, S_print);
+    t2 = rt::load_module_name(M, GLOBALS, 0, S_steps);
     t2 = rt::invoke_moving(t2.release(), {Obj::small(27)}, 0x0, true);
-    t3 = rt::load_name(ns, M, S_steps);
+    t3 = rt::load_module_name(M, GLOBALS, 0, S_steps);
     t3 = rt::invoke_moving(t3.release(), {Obj::small(9)}, 0x0, true);
     t4 = rt::binary(rt::BinOp::Sub, t2.get(), t3.get());
     t3 = Ref{};
     t2 = Ref{};
-    t5 = rt::load_name(ns, M, S_steps);
+    t5 = rt::load_module_name(M, GLOBALS, 0, S_steps);
     t5 = rt::invoke_moving(t5.release(), {Obj::small(97)}, 0x0, true);
-    t6 = rt::load_name(ns, M, S_steps);
+    t6 = rt::load_module_name(M, GLOBALS, 0, S_steps);
     t6 = rt::invoke_moving(t6.release(), {Obj::small(871)}, 0x0, true);
     t7 = rt::binary(rt::BinOp::Add, t5.get(), t6.get());
     t6 = Ref{};
@@ -136,12 +147,12 @@ static Ref f_steps_annotate(rt::PyFunction* fn, rt::Args args) {
     }
     t1 = rt::build_map({}, {});
     _ann1 = std::move(t1);
-    t1 = rt::load_global(M, S_int);
+    t1 = rt::load_global(M, GLOBALS, 7, S_int);
     t2 = rt::load_fast(_ann1, "_ann1");
     rt::setitem(t2.get(), K_3, t1.get());
     t2 = Ref{};
     t1 = Ref{};
-    t1 = rt::load_global(M, S_int);
+    t1 = rt::load_global(M, GLOBALS, 7, S_int);
     t2 = rt::load_fast(_ann1, "_ann1");
     rt::setitem(t2.get(), K_4, t1.get());
     t2 = Ref{};

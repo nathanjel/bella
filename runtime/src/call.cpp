@@ -566,6 +566,20 @@ Ref load_global(Module* m, const Str* name) {
     if (is_kind(v, Kind::LazyImport)) return lazy_reify(v, name, Obj::of(ns));
     return Ref::share(v);
 }
+// The builtins' cells: a builtins namespace gets a layout that grows the first time a module's code asks it for a name, and
+// the asking layout keeps the cell's index for that builtins namespace (another namespace's start the cache again)
+Obj builtin_cell_slow(Dict* builtins, Layout* layout, std::size_t i) {
+    if (builtins == nullptr) builtins = builtins_module()->dict;
+    if (builtins->cells == nullptr) namespace_cells(builtins, new Layout({}, true));   // a builtins namespace lives to the end
+    const Layout* of = builtins->cells->layout;
+    if (layout->builtins_of != of) {
+        layout->builtins_of = of;
+        layout->builtins_at.assign(layout->names.size(), -1);
+    }
+    if (layout->builtins_at[i] < 0)
+        layout->builtins_at[i] = static_cast<std::int32_t>(namespace_cell_of(builtins, layout->names[i]));
+    return cell_get(builtins, static_cast<std::size_t>(layout->builtins_at[i]));
+}
 Ref load_name(Obj ns, Module* m, const Str* name) {
     Ref v = mapping_get(ns, Obj::of(name));      // a class namespace may be any mapping (__prepare__)
     if (!v.get().is_unset()) return is_kind(v.get(), Kind::LazyImport) ? lazy_reify(v.get(), name, ns) : v;
@@ -1856,6 +1870,7 @@ void method(ClassObject* c, const char* name, NativeFn fn) {
 Module* make_builtins() {
     auto* m = new Module("builtins");
     Dict* d = m->dict;
+    builtins_namespace() = d;                    // the namespace a module's cells look in for what it does not bind
     put(d, "__name__", m->name.get());           // PyModule_New's names, as for sys
     put(d, "__doc__", cpython_doc("builtins"));
     for (const char* n : {"__package__", "__loader__", "__spec__"}) put(d, n, None());
@@ -4114,18 +4129,7 @@ void release_program_class_values(const Module* m) {
 void release_other_keys(Dict* d) {
     for (std::size_t ix = 0; ix < d->entries.size(); ++ix) {
         if (d->entries[ix].key.is_unset() || as_str(d->entries[ix].key) != nullptr || d->indices.empty()) continue;
-        const std::size_t mask = d->indices.size() - 1;
-        auto perturb = static_cast<std::uint64_t>(d->entries[ix].hash);
-        std::size_t i = static_cast<std::size_t>(d->entries[ix].hash) & mask;
-        while (d->indices[i] != static_cast<std::int64_t>(ix)) {
-            perturb >>= 5;
-            i = (i * 5 + perturb + 1) & mask;
-        }
-        d->indices[i] = detail::DKIX_DUMMY;
-        Obj k = std::exchange(d->entries[ix].key, Obj{});
-        Obj v = std::exchange(d->entries[ix].value, Obj{});
-        --d->used;
-        ++d->version;
+        auto [k, v] = dict_remove_at(d, ix);
         decref(k);
         decref(v);
     }

@@ -12,7 +12,8 @@ from hypothesis import assume, settings, strategies as st  # noqa: E402
 from hypothesis.stateful import RuleBasedStateMachine, invariant, rule  # noqa: E402
 
 from refmodel.oracle import (  # noqa: E402
-    BUFFER_SLOTS, FUNCTION_SLOTS, MODULE_SLOTS, NAMES, RUNTIME_CLASS, RUNTIME_OBJECTS, RUNTIME_VARIANTS, VIEW_SLOTS, World,
+    BUFFER_SLOTS, FUNCTION_SLOTS, MODULE_SLOTS, NAMES, NS_KEYS, NS_LAYOUT, NS_SLOTS, RUNTIME_CLASS, RUNTIME_OBJECTS,
+    RUNTIME_VARIANTS, VIEW_SLOTS, World,
 )
 
 objects = st.integers(0, 11)
@@ -26,7 +27,7 @@ ring_classes = st.lists(st.integers(0, 7).filter(lambda c: c != RUNTIME_CLASS), 
 class AttributeModel(RuleBasedStateMachine):
     def __init__(self) -> None:
         super().__init__()
-        self.world = World(cycles=True, buffers=True, modules=True)
+        self.world = World(cycles=True, buffers=True, modules=True, namespaces=True)
         assert len(self.world.objects) == 12 and len(self.world.classes) == 9
 
     def teardown(self) -> None:
@@ -189,6 +190,74 @@ class AttributeModel(RuleBasedStateMachine):
     @rule(variant=st.integers(0, RUNTIME_VARIANTS - 1))
     def recreate_class(self, variant: int) -> None:
         self.world.apply(("recreate_class", variant))
+
+    # ---- a module's namespace with cells (refmodel/objects.py, RefNamespace; phase 2's B2) ----
+    # A key of the dict's: one of the layout's names, a name no code names (d), a str subclass's object, an int
+    _ns_keys = st.one_of(st.sampled_from(NS_KEYS), st.sampled_from(NS_KEYS).map(lambda k: ("S", k)), st.just(7))
+    _ns_slot = st.integers(0, NS_SLOTS - 1)
+    _ns_cell = st.integers(0, len(NS_LAYOUT) - 1)
+
+    def _ns(self, slot: int) -> None:
+        assume(self.world.ns_slots[slot] is not None)
+
+    def _ns_value(self, value: int | str) -> object:
+        return self._value(value) if value != "held" else ("O", 0)
+
+    @rule(slot=_ns_slot)
+    def ns_new(self, slot: int) -> None:
+        self.world.apply(("ns_new", slot))
+
+    @rule(slot=_ns_slot, cell=_ns_cell)
+    def ns_read(self, slot: int, cell: int) -> None:
+        self._ns(slot)
+        self.world.apply(("ns_read", slot, cell))
+
+    @rule(slot=_ns_slot, cell=_ns_cell, value=st.one_of(values, st.just("held")))
+    def ns_store(self, slot: int, cell: int, value: int | str) -> None:
+        self._ns(slot)
+        self.world.apply(("ns_store", slot, cell, self._ns_value(value)))
+
+    @rule(slot=_ns_slot, cell=_ns_cell)
+    def ns_delete(self, slot: int, cell: int) -> None:
+        self._ns(slot)
+        self.world.apply(("ns_delete", slot, cell))
+
+    @rule(slot=_ns_slot, key=_ns_keys, value=values)
+    def ns_set(self, slot: int, key: object, value: int | str) -> None:
+        self._ns(slot)
+        self.world.apply(("ns_set", slot, key, self._value(value)))
+
+    @rule(slot=_ns_slot, key=_ns_keys)
+    def ns_del(self, slot: int, key: object) -> None:
+        self._ns(slot)
+        self.world.apply(("ns_del", slot, key))
+
+    @rule(slot=_ns_slot, key=_ns_keys, value=values)
+    def ns_setdefault(self, slot: int, key: object, value: int | str) -> None:
+        self._ns(slot)
+        self.world.apply(("ns_setdefault", slot, key, self._value(value)))
+
+    @rule(slot=_ns_slot, pairs=st.lists(st.tuples(_ns_keys, values), min_size=1, max_size=3))
+    def ns_update(self, slot: int, pairs: list[tuple[object, int | str]]) -> None:
+        self._ns(slot)
+        self.world.apply(("ns_update", slot, tuple(k for k, _ in pairs), tuple(self._value(v) for _, v in pairs)))
+
+    @rule(slot=_ns_slot, which=st.sampled_from(("ns_popitem", "ns_clear", "ns_items", "ns_drop")))
+    def ns_whole(self, slot: int, which: str) -> None:
+        self._ns(slot)
+        self.world.apply((which, slot))
+
+    @rule(slot=st.integers(-1, NS_SLOTS - 1), name=st.sampled_from(NS_KEYS))
+    def ns_attr(self, slot: int, name: str) -> None:
+        """`module.name` at the name's site; slot -1: the builtins module."""
+        if slot >= 0:
+            self._ns(slot)
+        self.world.apply(("ns_attr", slot, name))
+
+    @rule(slot=_ns_slot, cell=_ns_cell, value=values)
+    def ns_iter_store(self, slot: int, cell: int, value: int | str) -> None:
+        self._ns(slot)
+        self.world.apply(("ns_iter_store", slot, cell, self._value(value)))
 
     @invariant()
     def model_agrees_with_cpython(self) -> None:

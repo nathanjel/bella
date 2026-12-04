@@ -1086,19 +1086,8 @@ Ref i_del_at(Obj, Args a) {                      // (dict, index)
     auto* d = static_cast<Dict*>(a.pos(0).object());
     std::int64_t ix = 0;
     int_fits_i64(a.pos(1), ix);
-    auto& e = d->entries.at(static_cast<std::size_t>(ix));
-    std::size_t mask = d->indices.size() - 1;
-    auto perturb = static_cast<std::uint64_t>(e.hash);
-    std::size_t i = static_cast<std::size_t>(e.hash) & mask;
-    while (d->indices[i] != ix) {
-        perturb >>= 5;
-        i = (i * 5 + perturb + 1) & mask;
-    }
-    d->indices[i] = detail::DKIX_DUMMY;
-    Obj key = std::exchange(e.key, Obj{});
-    Obj value = std::exchange(e.value, Obj{});
-    --d->used;
-    ++d->version;
+    (void)d->entries.at(static_cast<std::size_t>(ix));   // an index past the table is the runtime's error, not a stray read
+    auto [key, value] = dict_remove_at(d, static_cast<std::size_t>(ix));
     decref(key);
     decref(value);
     return none_ref();

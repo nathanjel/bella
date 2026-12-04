@@ -74,9 +74,229 @@ struct World {
         for (ClassObject* c : {A, A, B, B, S, T, E, G, X, I, R, R}) objects.push_back(held(new_instance(c)));
         for (const auto& n : NAMES) sites[n] = std::make_unique<Site>();
         sites["<computed>"] = std::make_unique<Site>();
+        ns_builtins = new DictObject();
+        incref(ns_builtins);
+        namespace_cells(ns_builtins, &builtins_layout);
+        ns_put(ns_builtins, Obj::of(intern("abs")), marker("('B', 'abs')"));
+        ns_put(ns_builtins, Obj::of(intern("len")), marker("('B', 'len')"));
+        ns_put(ns_builtins, Obj::of(intern("__name__")), Obj::of(intern("builtins")));
+    }
+
+    // ---- namespaces with cells (refmodel World.op_ns_*, objects.py "A module's globals in cells"; B2) ----
+    struct NameErr {};
+    struct KeyErr {};
+    struct RuntimeErr {};
+    Layout ns_layout{{intern("a"), intern("b"), intern("c"), intern("abs"), intern("__name__")}};
+    Layout builtins_layout{{}, true};
+    DictObject* ns_builtins = nullptr;
+    DictObject* ns_slots[2] = {nullptr, nullptr};
+
+    static void ns_put(DictObject* d, Obj key, Obj owned) {   // a value the caller made, stored and its count given up
+        dict_store(d, key, owned);
+        decref(owned);
+    }
+    static Obj ns_key(const std::string& k) {    // "n:a" a name, "S:a" a str subclass's object, "k:7" an int
+        if (k.starts_with("k:")) return Obj::small(std::stoll(k.substr(2)));
+        if (k.starts_with("S:")) {
+            auto* str = new Str(k.substr(2));     // immortal: a key the test makes, kept to the end
+            str->flags |= HAS_ATTRIBUTES;         // not an exact str
+            return Obj::of(str);
+        }
+        return Obj::of(intern(k.substr(2)));
+    }
+    std::string key_lit(Obj k) const {
+        if (k.is_small()) return std::to_string(k.small_value());
+        const auto* str = static_cast<const Str*>(k.object());
+        return (str->flags & HAS_ATTRIBUTES) ? "('S', " + quote(str->text) + ")" : quote(str->text);
+    }
+    // refmodel global_load: the module's cell, the builtins' cell, else NameError; a general namespace's read is the
+    // dict's lookup. Borrowed here
+    Obj ns_load(DictObject* ns, std::size_t i) {
+        const Str* name = ns_layout.names[i];
+        Obj v = cell_get(ns, i);
+        if (v.is_unset() && ns->cells->general) v = dict_find(ns, Obj::of(name));
+        if (!v.is_unset()) return v;
+        std::size_t j = namespace_cell_of(ns_builtins, name);
+        v = cell_get(ns_builtins, j);
+        if (v.is_unset() && ns_builtins->cells->general) v = dict_find(ns_builtins, Obj::of(name));
+        if (v.is_unset()) throw NameErr{};
+        return v;
+    }
+    void ns_store(DictObject* ns, std::size_t i, Obj v) {   // refmodel global_store
+        if (!cell_store(ns, i, v)) dict_store(ns, Obj::of(ns_layout.names[i]), v);
+    }
+    void ns_delete(DictObject* ns, std::size_t i) {         // refmodel global_delete
+        auto [k, v] = cell_remove(ns, i);
+        if (!k.is_unset()) {
+            decref(k);
+            decref(v);
+            return;
+        }
+        if (!ns->cells->general) throw NameErr{};
+        Obj value = dict_pop(ns, Obj::of(ns_layout.names[i]));
+        if (value.is_unset()) throw NameErr{};
+        decref(value);
+    }
+    void ns_check() const {
+        for (const DictObject* d : {ns_builtins, ns_slots[0], ns_slots[1]})
+            if (d != nullptr)
+                if (std::string wrong = namespace_check(d); !wrong.empty()) throw ModelError("namespace cells: " + wrong);
+    }
+    // refmodel module_attr_load: `module.name` at the name's site, through the cell the site keeps, else the dict's lookup
+    // (a module of the module type: no data descriptor of these names), after which the site learns the name's place
+    struct AttrErr {};
+    std::map<std::string, std::unique_ptr<Site>> ns_sites;
+    std::uint64_t ns_site_hits = 0;
+    Obj ns_attr(DictObject* ns, const Str* name) {
+        auto& site = ns_sites[name->text];
+        if (!site) site = std::make_unique<Site>();
+        if (Obj v = namespace_site_get(ns, *site); !v.is_unset()) {
+            if (ns->cells->layout->names[static_cast<std::size_t>(site->module_slot)] != name)
+                throw ModelError("a module site of " + name->text + " keeps another name's place");
+            ++ns_site_hits;
+            return v;
+        }
+        Obj v = dict_find(ns, Obj::of(name));
+        if (v.is_unset()) throw AttrErr{};
+        namespace_site_learn(ns, *site, name);
+        return v;
+    }
+    std::string ns_op(const std::string& op, std::istringstream& in) {
+        if (op == "ns_attr") {                   // slot -1: the builtins module
+            long s;
+            std::string name;
+            in >> s >> name;
+            DictObject* ns = s < 0 ? ns_builtins : ns_slots[s];
+            if (ns == nullptr) return "('value', 'empty')";
+            try {
+                return "('value', " + lit(ns_attr(ns, intern(name))) + ")";
+            } catch (const AttrErr&) {
+                return "('error', 'AttributeError')";
+            }
+        }
+        std::size_t s;
+        in >> s;
+        if (op == "ns_new") {                    // types.ModuleType(name).__dict__'s entries
+            auto* d = new DictObject();
+            incref(d);
+            namespace_cells(d, &ns_layout);
+            ns_put(d, Obj::of(intern("__name__")), Obj::of(intern("n" + std::to_string(s))));
+            for (const char* n : {"__doc__", "__package__", "__loader__", "__spec__"}) ns_put(d, Obj::of(intern(n)), marker("None"));
+            if (DictObject* old = std::exchange(ns_slots[s], d)) decref(old);
+            return "('value', None)";
+        }
+        if (op == "ns_drop") {
+            if (DictObject* old = std::exchange(ns_slots[s], nullptr)) decref(old);
+            return "('value', None)";
+        }
+        DictObject* ns = ns_slots[s];
+        if (ns == nullptr) return "('value', 'empty')";
+        try {
+            if (op == "ns_read") {
+                std::size_t i;
+                in >> i;
+                return "('value', " + lit(ns_load(ns, i)) + ")";
+            }
+            if (op == "ns_store") {
+                std::size_t i; std::string v;
+                in >> i >> v;
+                Ref value_ = Ref::steal(value(v));
+                ns_store(ns, i, value_.get());
+                return "('value', None)";
+            }
+            if (op == "ns_delete") {
+                std::size_t i;
+                in >> i;
+                ns_delete(ns, i);
+                return "('value', None)";
+            }
+            if (op == "ns_set") {
+                std::string k, v;
+                in >> k >> v;
+                Ref value_ = Ref::steal(value(v));
+                dict_store(ns, ns_key(k), value_.get());
+                return "('value', None)";
+            }
+            if (op == "ns_del") {
+                std::string k;
+                in >> k;
+                Obj gone = dict_pop(ns, ns_key(k));
+                if (gone.is_unset()) throw KeyErr{};
+                decref(gone);
+                return "('value', None)";
+            }
+            if (op == "ns_setdefault") {
+                std::string k, v;
+                in >> k >> v;
+                Ref value_ = Ref::steal(value(v));
+                Obj key = ns_key(k);
+                return "('value', " + lit(dict_setdefault(ns, key, detail::key_hash(key), value_.get())) + ")";
+            }
+            if (op == "ns_update") {             // each key in turn; the values the program held let go of first to last
+                std::string ks, vs;
+                in >> ks >> vs;
+                std::vector<std::string> keys = split(ks), values = split(vs);
+                std::vector<Obj> made;
+                for (const auto& v : values) made.push_back(value(v));
+                for (std::size_t k = 0; k < keys.size(); ++k) dict_store(ns, ns_key(keys[k]), made[k]);
+                for (Obj v : made) decref(v);
+                return "('value', None)";
+            }
+            if (op == "ns_popitem") {
+                if (ns->used == 0) throw KeyErr{};
+                auto [k, v] = dict_take_last(ns);
+                std::string out = "('value', " + key_lit(k) + ")";
+                decref(k);
+                decref(v);
+                return out;
+            }
+            if (op == "ns_clear") {
+                dict_clear(ns);
+                return "('value', None)";
+            }
+            if (op == "ns_items") {
+                std::string out = "('value', (" + std::to_string(ns->used) + ", [";
+                bool first = true;
+                for (const auto& e : ns->entries) {
+                    if (e.key.is_unset()) continue;
+                    out += std::string(first ? "" : ", ") + "(" + key_lit(e.key) + ", " + lit(e.value) + ")";
+                    first = false;
+                }
+                return out + "]))";
+            }
+            if (op == "ns_iter_store") {         // dictiter: the size checked at each step, deleted entries passed over
+                std::size_t i; std::string v;
+                in >> i >> v;
+                Ref value_ = Ref::steal(value(v));
+                const std::size_t used = ns->used;
+                std::size_t pos = 0;
+                std::string seen;
+                bool first = true;
+                for (;;) {
+                    if (ns->used != used) throw RuntimeErr{};
+                    while (pos < ns->entries.size() && ns->entries[pos].key.is_unset()) ++pos;
+                    if (pos >= ns->entries.size()) break;
+                    Obj k = ns->entries[pos++].key;
+                    std::string shown = key_lit(k);
+                    if (first) ns_store(ns, i, value_.get());
+                    seen += std::string(first ? "" : ", ") + shown;
+                    first = false;
+                }
+                return "('value', [" + seen + "])";
+            }
+        } catch (const NameErr&) {
+            return "('error', 'NameError')";
+        } catch (const KeyErr&) {
+            return "('error', 'KeyError')";
+        } catch (const RuntimeErr&) {
+            return "('error', 'RuntimeError')";
+        }
+        return "('error', 'UnknownOperation')";
     }
 
     ~World() {
+        for (DictObject*& d : ns_slots) if (DictObject* old = std::exchange(d, nullptr)) decref(old);
+        decref(std::exchange(ns_builtins, nullptr));
         for (Instance* o : objects) {
             forget(o);
             decref(o);
@@ -154,6 +374,7 @@ struct World {
         if (v.is_unset()) return "None";
         Object* o = v.object();
         if (o->kind == Kind::Marker) return static_cast<Marker*>(o)->text;
+        if (o->kind == Kind::Str) return quote(static_cast<const Str*>(o)->text);
         if (auto it = reviver_number.find(o); it != reviver_number.end()) return "('R', " + std::to_string(it->second) + ")";
         if (o->kind == Kind::Instance) {
             std::int64_t tag = static_cast<Instance*>(o)->tag;
@@ -580,6 +801,11 @@ struct World {
                 classes.push_back(fresh);
                 for (std::size_t k = 0; k < std::size(RUNTIME_OBJECTS); ++k) objects.push_back(held(new_instance(fresh)));
                 return "('value', " + quote(fresh->name) + ")";
+            }
+            if (op.starts_with("ns_")) {
+                std::string out = ns_op(op, in);
+                ns_check();
+                return out;
             }
             return "('error', 'UnknownOperation')";
         } catch (const AttributeError&) {

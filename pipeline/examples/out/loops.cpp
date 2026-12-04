@@ -7,15 +7,16 @@ using rt::Obj;
 using rt::Ref;
 
 static bool constants_made = false;      // made once, by the module's first run
-static const rt::Str* const S_gcd = rt::intern("gcd");
-static const rt::Str* const S_int = rt::intern("int");
-static const rt::Str* const S_k = rt::intern("k");
-static const rt::Str* const S_n = rt::intern("n");
-static const rt::Str* const S_print = rt::intern("print");
-static const rt::Str* const S_range = rt::intern("range");
-static const rt::Str* const S_signs = rt::intern("signs");
-static const rt::Str* const S_total = rt::intern("total");
+static const rt::Str* S_gcd = nullptr;
+static const rt::Str* S_int = nullptr;
+static const rt::Str* S_k = nullptr;
+static const rt::Str* S_n = nullptr;
+static const rt::Str* S_print = nullptr;
+static const rt::Str* S_range = nullptr;
+static const rt::Str* S_signs = nullptr;
+static const rt::Str* S_total = nullptr;
 static Obj K_1, K_2, K_3, K_4, K_5, K_6, K_7, K_8, K_9, K_10;
+static rt::Layout* GLOBALS = nullptr;   // the module's globals, a cell each (made once, lives to the end)
 
 static const rt::Code code_module{"<module>", "<module>", "loops.py", 1, 0, 0, 0, false, false, {}, nullptr, true, {}, {}, 0, false, {}};
 static const rt::Code code_gcd_annotate{"__annotate__", "gcd.__annotate__", "loops.py", 4, 1, 1, 0, false, false, {"format"}, nullptr, true, {}, {}, 3, false, {0}};
@@ -31,6 +32,14 @@ static Ref f_signs(rt::PyFunction* fn, rt::Args args);
 static void init_constants() {
     if (constants_made) return;
     constants_made = true;
+    S_gcd = rt::intern("gcd");
+    S_int = rt::intern("int");
+    S_k = rt::intern("k");
+    S_n = rt::intern("n");
+    S_print = rt::intern("print");
+    S_range = rt::intern("range");
+    S_signs = rt::intern("signs");
+    S_total = rt::intern("total");
     K_1 = Obj::of(rt::intern("never printed: the loop broke"));
     K_2 = Obj::of(rt::intern("total"));
     K_3 = Obj::of(rt::intern("gcd"));
@@ -41,12 +50,14 @@ static void init_constants() {
     K_8 = Obj::of(rt::intern("a"));
     K_9 = Obj::of(rt::intern("b"));
     K_10 = Obj::of(rt::intern("return"));
+    GLOBALS = new rt::Layout(std::vector<const rt::Str*>{S_gcd, S_signs, S_total, S_range, S_n, S_print, S_k, S_int});
 }
 
 // the module body of loops.py
 rt::Ref module_body(rt::Module* m) {
     rt::Module* M = m;
     init_constants();
+    rt::module_cells(m, GLOBALS);
     Obj ns = Obj::of(m->locals != nullptr ? m->locals : m->dict);
     rt::FrameGuard frame(code_module, M);
     BELLA_LOOK();
@@ -55,16 +66,16 @@ rt::Ref module_body(rt::Module* m) {
     t1 = rt::make_function(code_gcd_annotate, f_gcd_annotate, M, Obj{}, Obj{}, {}, Obj{});
     t2 = rt::make_function(code_gcd, f_gcd, M, Obj{}, Obj{}, {}, t1.get());
     t1 = Ref{};
-    rt::store_name(ns, S_gcd, std::move(t2));
+    rt::store_module_name(M, GLOBALS, 0, S_gcd, std::move(t2));
     frame.line = 12;
     t1 = rt::make_function(code_signs_annotate, f_signs_annotate, M, Obj{}, Obj{}, {}, Obj{});
     t2 = rt::make_function(code_signs, f_signs, M, Obj{}, Obj{}, {}, t1.get());
     t1 = Ref{};
-    rt::store_name(ns, S_signs, std::move(t2));
+    rt::store_module_name(M, GLOBALS, 1, S_signs, std::move(t2));
     frame.line = 17;
-    rt::store_name(ns, S_total, Ref::share(Obj::small(0)));
+    rt::store_module_name(M, GLOBALS, 2, S_total, Ref::share(Obj::small(0)));
     frame.line = 18;
-    t1 = rt::load_name(ns, M, S_range);
+    t1 = rt::load_module_name(M, GLOBALS, 3, S_range);
     t1 = rt::invoke_moving(t1.release(), {Obj::small(1), Obj::small(50)}, 0x0, true);
     t2 = rt::iter(t1.get());
     t1 = Ref{};
@@ -77,9 +88,9 @@ rt::Ref module_body(rt::Module* m) {
             ended1 = true;
             break;
         } else {
-            rt::store_name(ns, S_n, std::move(t3));
+            rt::store_module_name(M, GLOBALS, 4, S_n, std::move(t3));
             frame.line = 19;
-            t3 = rt::load_name(ns, M, S_n);
+            t3 = rt::load_module_name(M, GLOBALS, 4, S_n);
             t4 = rt::binary(rt::BinOp::Mod, t3.get(), Obj::small(7));
             t3 = Ref{};
             t5 = rt::compare(rt::CmpOp::Eq, t4.get(), Obj::small(0));
@@ -91,7 +102,7 @@ rt::Ref module_body(rt::Module* m) {
                 continue;
             }
             frame.line = 21;
-            t3 = rt::load_name(ns, M, S_n);
+            t3 = rt::load_module_name(M, GLOBALS, 4, S_n);
             t4 = rt::compare(rt::CmpOp::Gt, t3.get(), Obj::small(40));
             t3 = Ref{};
             t5 = rt::truth_ref(t4.get());
@@ -102,46 +113,46 @@ rt::Ref module_body(rt::Module* m) {
                 break;
             }
             frame.line = 23;
-            t3 = rt::load_name(ns, M, S_total);
-            t4 = rt::load_name(ns, M, S_n);
+            t3 = rt::load_module_name(M, GLOBALS, 2, S_total);
+            t4 = rt::load_module_name(M, GLOBALS, 4, S_n);
             t5 = rt::inplace(rt::BinOp::Add, t3.get(), t4.get());
             t4 = Ref{};
             t3 = Ref{};
-            rt::store_name(ns, S_total, std::move(t5));
+            rt::store_module_name(M, GLOBALS, 2, S_total, std::move(t5));
         }
     }
     if (ended1) {
         frame.line = 25;
-        t1 = rt::load_name(ns, M, S_print);
+        t1 = rt::load_module_name(M, GLOBALS, 5, S_print);
         t1 = rt::invoke_moving(t1.release(), {K_1}, 0x0, true);
         t1 = Ref{};
     }
     frame.line = 26;
-    t1 = rt::load_name(ns, M, S_print);
-    t2 = rt::load_name(ns, M, S_total);
-    t3 = rt::load_name(ns, M, S_gcd);
+    t1 = rt::load_module_name(M, GLOBALS, 5, S_print);
+    t2 = rt::load_module_name(M, GLOBALS, 2, S_total);
+    t3 = rt::load_module_name(M, GLOBALS, 0, S_gcd);
     t3 = rt::invoke_moving(t3.release(), {Obj::small(1071), Obj::small(462)}, 0x0, true);
-    t4 = rt::load_name(ns, M, S_gcd);
+    t4 = rt::load_module_name(M, GLOBALS, 0, S_gcd);
     t4 = rt::invoke_moving(t4.release(), {Obj::small(-48), Obj::small(18)}, 0x0, true);
     t1 = rt::invoke_moving(t1.release(), {K_2, t2.release(), K_3, t3.release(), t4.release()}, 0x1a, true);
     t1 = Ref{};
     frame.line = 28;
-    rt::store_name(ns, S_k, Ref::share(Obj::small(0)));
+    rt::store_module_name(M, GLOBALS, 6, S_k, Ref::share(Obj::small(0)));
     frame.line = 29;
     bool ended2 = false;
     for (;; BELLA_LOOK()) {
         frame.line = 29;
-        t1 = rt::load_name(ns, M, S_k);
+        t1 = rt::load_module_name(M, GLOBALS, 6, S_k);
         t2 = rt::compare(rt::CmpOp::Lt, t1.get(), Obj::small(10));
         t1 = Ref{};
         t3 = rt::truth_ref(t2.get());
         t2 = Ref{};
         if (rt::test(t3)) {
             frame.line = 30;
-            t1 = rt::load_name(ns, M, S_k);
+            t1 = rt::load_module_name(M, GLOBALS, 6, S_k);
             t2 = rt::inplace(rt::BinOp::Add, t1.get(), Obj::small(3));
             t1 = Ref{};
-            rt::store_name(ns, S_k, std::move(t2));
+            rt::store_module_name(M, GLOBALS, 6, S_k, std::move(t2));
         } else {
             ended2 = true;
             break;
@@ -149,23 +160,23 @@ rt::Ref module_body(rt::Module* m) {
     }
     if (ended2) {
         frame.line = 32;
-        t1 = rt::load_name(ns, M, S_print);
-        t2 = rt::load_name(ns, M, S_k);
+        t1 = rt::load_module_name(M, GLOBALS, 5, S_print);
+        t2 = rt::load_module_name(M, GLOBALS, 6, S_k);
         t1 = rt::invoke_moving(t1.release(), {K_4, t2.release()}, 0x2, true);
         t1 = Ref{};
     }
     frame.line = 34;
-    t1 = rt::load_name(ns, M, S_print);
-    t2 = rt::load_name(ns, M, S_signs);
+    t1 = rt::load_module_name(M, GLOBALS, 5, S_print);
+    t2 = rt::load_module_name(M, GLOBALS, 1, S_signs);
     t2 = rt::invoke_moving(t2.release(), {Obj::small(7), Obj::small(2)}, 0x0, true);
-    t3 = rt::load_name(ns, M, S_signs);
+    t3 = rt::load_module_name(M, GLOBALS, 1, S_signs);
     t3 = rt::invoke_moving(t3.release(), {Obj::small(-7), Obj::small(2)}, 0x0, true);
-    t4 = rt::load_name(ns, M, S_signs);
+    t4 = rt::load_module_name(M, GLOBALS, 1, S_signs);
     t4 = rt::invoke_moving(t4.release(), {Obj::small(7), Obj::small(-2)}, 0x0, true);
     t1 = rt::invoke_moving(t1.release(), {t2.release(), t3.release(), t4.release()}, 0x7, true);
     t1 = Ref{};
     frame.line = 35;
-    t1 = rt::load_name(ns, M, S_print);
+    t1 = rt::load_module_name(M, GLOBALS, 5, S_print);
     t2 = rt::truth_ref(Obj::small(0));
     if (rt::test(t2)) {
         t2 = Ref::share(Obj::small(0));
@@ -193,7 +204,7 @@ rt::Ref module_body(rt::Module* m) {
     t1 = rt::invoke_moving(t1.release(), {K_5, t2.release(), t3.release(), t4.release(), t5.release()}, 0x1e, true);
     t1 = Ref{};
     frame.line = 36;
-    t1 = rt::load_name(ns, M, S_print);
+    t1 = rt::load_module_name(M, GLOBALS, 5, S_print);
     t2 = rt::compare(rt::CmpOp::Lt, Obj::small(1), Obj::small(2));
     t3 = rt::truth_ref(t2.get());
     if (rt::test(t3)) {
@@ -219,7 +230,7 @@ rt::Ref module_body(rt::Module* m) {
     t1 = rt::invoke_moving(t1.release(), {K_6, t3.release(), t6.release(), t7.release()}, 0xe, true);
     t1 = Ref{};
     frame.line = 37;
-    t1 = rt::load_name(ns, M, S_print);
+    t1 = rt::load_module_name(M, GLOBALS, 5, S_print);
     t2 = rt::unary_neg(Obj::small(1));
     t3 = rt::binary(rt::BinOp::RShift, t2.get(), Obj::small(3));
     t2 = Ref{};
@@ -251,17 +262,17 @@ static Ref f_gcd_annotate(rt::PyFunction* fn, rt::Args args) {
     }
     t1 = rt::build_map({}, {});
     _ann1 = std::move(t1);
-    t1 = rt::load_global(M, S_int);
+    t1 = rt::load_global(M, GLOBALS, 7, S_int);
     t2 = rt::load_fast(_ann1, "_ann1");
     rt::setitem(t2.get(), K_8, t1.get());
     t2 = Ref{};
     t1 = Ref{};
-    t1 = rt::load_global(M, S_int);
+    t1 = rt::load_global(M, GLOBALS, 7, S_int);
     t2 = rt::load_fast(_ann1, "_ann1");
     rt::setitem(t2.get(), K_9, t1.get());
     t2 = Ref{};
     t1 = Ref{};
-    t1 = rt::load_global(M, S_int);
+    t1 = rt::load_global(M, GLOBALS, 7, S_int);
     t2 = rt::load_fast(_ann1, "_ann1");
     rt::setitem(t2.get(), K_10, t1.get());
     t2 = Ref{};
@@ -335,17 +346,17 @@ static Ref f_signs_annotate(rt::PyFunction* fn, rt::Args args) {
     }
     t1 = rt::build_map({}, {});
     _ann4 = std::move(t1);
-    t1 = rt::load_global(M, S_int);
+    t1 = rt::load_global(M, GLOBALS, 7, S_int);
     t2 = rt::load_fast(_ann4, "_ann4");
     rt::setitem(t2.get(), K_8, t1.get());
     t2 = Ref{};
     t1 = Ref{};
-    t1 = rt::load_global(M, S_int);
+    t1 = rt::load_global(M, GLOBALS, 7, S_int);
     t2 = rt::load_fast(_ann4, "_ann4");
     rt::setitem(t2.get(), K_9, t1.get());
     t2 = Ref{};
     t1 = Ref{};
-    t1 = rt::load_global(M, S_int);
+    t1 = rt::load_global(M, GLOBALS, 7, S_int);
     t2 = rt::load_fast(_ann4, "_ann4");
     rt::setitem(t2.get(), K_10, t1.get());
     t2 = Ref{};
@@ -365,7 +376,7 @@ static Ref f_signs(rt::PyFunction* fn, rt::Args args) {
     BELLA_LOOK();
     Ref t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12, t13, t14, t15, t16, t17, t18, t19, t20, t21, t22, t23, t24, t25;
     frame.line = 13;
-    t1 = rt::load_global(M, S_print);
+    t1 = rt::load_global(M, GLOBALS, 5, S_print);
     t2 = rt::load_fast(a, "a");
     t3 = rt::load_fast(b, "b");
     t4 = rt::load_fast(a, "a");

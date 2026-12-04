@@ -7,12 +7,13 @@ using rt::Obj;
 using rt::Ref;
 
 static bool constants_made = false;      // made once, by the module's first run
-static const rt::Str* const S_fib = rt::intern("fib");
-static const rt::Str* const S_i = rt::intern("i");
-static const rt::Str* const S_int = rt::intern("int");
-static const rt::Str* const S_print = rt::intern("print");
-static const rt::Str* const S_range = rt::intern("range");
+static const rt::Str* S_fib = nullptr;
+static const rt::Str* S_i = nullptr;
+static const rt::Str* S_int = nullptr;
+static const rt::Str* S_print = nullptr;
+static const rt::Str* S_range = nullptr;
 static Obj K_1, K_2, K_3;
+static rt::Layout* GLOBALS = nullptr;   // the module's globals, a cell each (made once, lives to the end)
 
 static const rt::Code code_module{"<module>", "<module>", "fib.py", 1, 0, 0, 0, false, false, {}, nullptr, true, {}, {}, 0, false, {}};
 static const rt::Code code_fib_annotate{"__annotate__", "fib.__annotate__", "fib.py", 4, 1, 1, 0, false, false, {"format"}, nullptr, true, {}, {}, 3, false, {0}};
@@ -24,15 +25,22 @@ static Ref f_fib(rt::PyFunction* fn, rt::Args args);
 static void init_constants() {
     if (constants_made) return;
     constants_made = true;
+    S_fib = rt::intern("fib");
+    S_i = rt::intern("i");
+    S_int = rt::intern("int");
+    S_print = rt::intern("print");
+    S_range = rt::intern("range");
     K_1 = Obj::of(rt::intern("fib(60) fits the 63-bit immediate:"));
     K_2 = Obj::of(rt::intern("n"));
     K_3 = Obj::of(rt::intern("return"));
+    GLOBALS = new rt::Layout(std::vector<const rt::Str*>{S_fib, S_range, S_i, S_print, S_int});
 }
 
 // the module body of fib.py
 rt::Ref module_body(rt::Module* m) {
     rt::Module* M = m;
     init_constants();
+    rt::module_cells(m, GLOBALS);
     Obj ns = Obj::of(m->locals != nullptr ? m->locals : m->dict);
     rt::FrameGuard frame(code_module, M);
     BELLA_LOOK();
@@ -41,9 +49,9 @@ rt::Ref module_body(rt::Module* m) {
     t1 = rt::make_function(code_fib_annotate, f_fib_annotate, M, Obj{}, Obj{}, {}, Obj{});
     t2 = rt::make_function(code_fib, f_fib, M, Obj{}, Obj{}, {}, t1.get());
     t1 = Ref{};
-    rt::store_name(ns, S_fib, std::move(t2));
+    rt::store_module_name(M, GLOBALS, 0, S_fib, std::move(t2));
     frame.line = 10;
-    t1 = rt::load_name(ns, M, S_range);
+    t1 = rt::load_module_name(M, GLOBALS, 1, S_range);
     t1 = rt::invoke_moving(t1.release(), {Obj::small(0), Obj::small(25)}, 0x0, true);
     t2 = rt::iter(t1.get());
     t1 = Ref{};
@@ -54,20 +62,20 @@ rt::Ref module_body(rt::Module* m) {
             t2 = Ref{};
             break;
         } else {
-            rt::store_name(ns, S_i, std::move(t3));
+            rt::store_module_name(M, GLOBALS, 2, S_i, std::move(t3));
             frame.line = 11;
-            t3 = rt::load_name(ns, M, S_print);
-            t4 = rt::load_name(ns, M, S_i);
-            t5 = rt::load_name(ns, M, S_fib);
-            t6 = rt::load_name(ns, M, S_i);
+            t3 = rt::load_module_name(M, GLOBALS, 3, S_print);
+            t4 = rt::load_module_name(M, GLOBALS, 2, S_i);
+            t5 = rt::load_module_name(M, GLOBALS, 0, S_fib);
+            t6 = rt::load_module_name(M, GLOBALS, 2, S_i);
             t5 = rt::invoke_moving(t5.release(), {t6.release()}, 0x1, true);
             t3 = rt::invoke_moving(t3.release(), {t4.release(), t5.release()}, 0x3, true);
             t3 = Ref{};
         }
     }
     frame.line = 12;
-    t1 = rt::load_name(ns, M, S_print);
-    t2 = rt::load_name(ns, M, S_fib);
+    t1 = rt::load_module_name(M, GLOBALS, 3, S_print);
+    t2 = rt::load_module_name(M, GLOBALS, 0, S_fib);
     t2 = rt::invoke_moving(t2.release(), {Obj::small(30)}, 0x0, true);
     t3 = rt::binary(rt::BinOp::Mul, t2.get(), Obj::small(1000));
     t2 = Ref{};
@@ -100,12 +108,12 @@ static Ref f_fib_annotate(rt::PyFunction* fn, rt::Args args) {
     }
     t1 = rt::build_map({}, {});
     _ann1 = std::move(t1);
-    t1 = rt::load_global(M, S_int);
+    t1 = rt::load_global(M, GLOBALS, 4, S_int);
     t2 = rt::load_fast(_ann1, "_ann1");
     rt::setitem(t2.get(), K_2, t1.get());
     t2 = Ref{};
     t1 = Ref{};
-    t1 = rt::load_global(M, S_int);
+    t1 = rt::load_global(M, GLOBALS, 4, S_int);
     t2 = rt::load_fast(_ann1, "_ann1");
     rt::setitem(t2.get(), K_3, t1.get());
     t2 = Ref{};
@@ -135,12 +143,12 @@ static Ref f_fib(rt::PyFunction* fn, rt::Args args) {
         return std::move(t1);
     }
     frame.line = 7;
-    t1 = rt::load_global(M, S_fib);
+    t1 = rt::load_global(M, GLOBALS, 0, S_fib);
     t2 = rt::load_fast(n, "n");
     t3 = rt::binary(rt::BinOp::Sub, t2.get(), Obj::small(1));
     t2 = Ref{};
     t1 = rt::invoke_moving(t1.release(), {t3.release()}, 0x1, true);
-    t2 = rt::load_global(M, S_fib);
+    t2 = rt::load_global(M, GLOBALS, 0, S_fib);
     t3 = rt::load_fast(n, "n");
     t4 = rt::binary(rt::BinOp::Sub, t3.get(), Obj::small(2));
     t3 = Ref{};

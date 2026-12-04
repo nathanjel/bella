@@ -540,6 +540,34 @@ struct SharedKeys {
     }
 };
 
+// ---- a module's globals in cells (refmodel RefLayout, RefNamespace; docs/l2.md decision 6, phase 2's B2) ----
+// A compiled module's names, in its unit's order: the cells of every namespace its body runs into. The builtins' layout
+// grows: a name gets its cell when code first asks for it. A layout is looked up by a name's hash and text when the dict
+// makes or removes an entry, never when a global is read or stored.
+struct Layout {
+    std::vector<const Str*> names;
+    std::vector<std::int64_t> hashes;
+    std::vector<std::int32_t> table;             // a name's index + 1 at its hash's place, open addressing; 0: none
+    bool grows = false;
+    // the runtime's: the builtins' cell for each name, in the builtins namespace whose layout is builtins_of (-1: not asked)
+    const Layout* builtins_of = nullptr;
+    std::vector<std::int32_t> builtins_at;
+    Layout() = default;
+    explicit Layout(std::vector<const Str*> n, bool grows_ = false);
+    std::int32_t find(Obj key, std::int64_t hash) const;   // the index of the name an exact str key equals, or -1
+    std::int32_t add(const Str* name);           // the name's index, made if new (a layout that grows)
+private:
+    void place(std::size_t i);
+};
+// A namespace's cells: at[i] is the entry the cell for layout->names[i] refers to, or -1. A namespace that a key which is
+// not an exact str has entered is general (CPython's table a general one, whose lookups may run a key's __eq__): its cells
+// refer to nothing from then on, and every read of a global takes the dict's own lookup.
+struct Cells {
+    Layout* layout;
+    std::vector<std::int64_t> at;
+    bool general = false;
+};
+
 // ---- the dict: one type for every dict, an instance's __dict__ included (refmodel RefDict) ----
 // CPython's compact dict (Objects/dictobject.c): an index table probed with the perturbation
 // scheme over entries in insertion order, resized to the smallest power of two above three times
@@ -560,6 +588,7 @@ struct DictObject : Object {
     std::shared_ptr<SharedKeys> split;           // the class keys it shares, or null: an ordinary dict
     const Object* embedded = nullptr;            // the live object whose values these are (exposure)
     std::int64_t frozen_hash = -1;               // a frozendict's hash once asked (ma_hash); -1: not yet
+    std::unique_ptr<Cells> cells;                // a module's namespace: the cells of its module's globals (B2); else null
     DictObject();
     void note_key(const Str* n) {
         if (split && !split->note(n)) split.reset();   // the keys are full: an ordinary dict from now on
@@ -594,6 +623,38 @@ inline bool key_eq(Obj a, Obj b) {
     return is_str(a) && is_str(b) && static_cast<const Str*>(a.object())->text == static_cast<const Str*>(b.object())->text;
 }
 inline std::size_t usable(const DictObject* d) { return d->indices.size() * 2 / 3; }
+
+// The cells follow the dict's keys (refmodel RefNamespace._entered, _left): an entry made for a name of the layout is its
+// cell's; a key that is not an exact str makes the namespace general; an entry gone leaves its cell referring to none
+inline void cells_general(Cells& c) {
+    c.general = true;
+    std::fill(c.at.begin(), c.at.end(), -1);
+}
+inline void cells_entered(DictObject* d, Obj key, std::int64_t hash, std::size_t ix) {
+    Cells& c = *d->cells;
+    if (c.general) return;
+    if (!is_exact_str_key(key)) {
+        cells_general(c);
+        return;
+    }
+    if (std::int32_t i = c.layout->find(key, hash); i >= 0) c.at[static_cast<std::size_t>(i)] = static_cast<std::int64_t>(ix);
+}
+inline void cells_left(DictObject* d, Obj key, std::int64_t hash) {
+    Cells& c = *d->cells;
+    if (c.general) return;
+    if (std::int32_t i = c.layout->find(key, hash); i >= 0) c.at[static_cast<std::size_t>(i)] = -1;
+}
+// The index slot that holds entry ix (lookdict_index): nothing compared
+inline std::size_t slot_of_entry(const DictObject* d, std::size_t ix) {
+    std::size_t mask = d->indices.size() - 1;
+    auto perturb = static_cast<std::uint64_t>(d->entries[ix].hash);
+    std::size_t i = static_cast<std::size_t>(d->entries[ix].hash) & mask;
+    while (d->indices[i] != static_cast<std::int64_t>(ix)) {
+        perturb >>= 5;
+        i = (i * 5 + perturb + 1) & mask;
+    }
+    return i;
+}
 
 // The index slot where `key` is, or where it would go, and its entry index (or DKIX_EMPTY). A
 // comparison that changed the table or the entry starts the lookup again, as CPython does
@@ -643,8 +704,18 @@ inline void rebuild(DictObject* d, std::size_t minsize) {
     std::size_t size = 8;
     while (size < minsize) size <<= 1;
     std::vector<DictObject::Entry> live;
-    for (auto& e : d->entries) if (!e.key.is_unset()) live.push_back(e);
+    std::vector<std::int64_t> moved;             // a namespace's: each entry's index in the new table, for its cell
+    const bool cells = d->cells && !d->cells->general;
+    if (cells) [[unlikely]] moved.assign(d->entries.size(), -1);
+    for (std::size_t ix = 0; ix < d->entries.size(); ++ix) {
+        if (d->entries[ix].key.is_unset()) continue;
+        if (cells) [[unlikely]] moved[ix] = static_cast<std::int64_t>(live.size());
+        live.push_back(d->entries[ix]);
+    }
     d->entries = std::move(live);
+    if (cells) [[unlikely]]
+        for (std::int64_t& at : d->cells->at)
+            if (at >= 0) at = moved[static_cast<std::size_t>(at)];
     d->indices.assign(size, DKIX_EMPTY);
     d->taken = 0;
     ++d->layout;
@@ -687,6 +758,7 @@ inline void insert_new(DictObject* d, Obj key, std::int64_t hash, Obj value, std
     d->indices[slot] = static_cast<std::int64_t>(d->entries.size());
     d->entries.push_back({hash, key, value});
     ++d->used;
+    if (d->cells) [[unlikely]] cells_entered(d, key, hash, d->entries.size() - 1);
 }
 }  // namespace detail
 
@@ -748,6 +820,7 @@ inline Obj dict_pop(DictObject* d, Obj key, std::int64_t hash) {
     if (ix < 0) return Obj{};
     auto& e = d->entries[static_cast<std::size_t>(ix)];
     d->indices[slot] = detail::DKIX_DUMMY;
+    if (d->cells) [[unlikely]] detail::cells_left(d, e.key, e.hash);
     Obj k = std::exchange(e.key, Obj{});
     Obj v = std::exchange(e.value, Obj{});
     --d->used;
@@ -764,14 +837,8 @@ inline std::pair<Obj, Obj> dict_take_last(DictObject* d) {
     while (d->entries[ix - 1].key.is_unset()) --ix;
     --ix;
     auto& e = d->entries[ix];
-    std::size_t mask = d->indices.size() - 1;
-    auto perturb = static_cast<std::uint64_t>(e.hash);
-    std::size_t i = static_cast<std::size_t>(e.hash) & mask;
-    while (d->indices[i] != static_cast<std::int64_t>(ix)) {
-        perturb >>= 5;
-        i = (i * 5 + perturb + 1) & mask;
-    }
-    d->indices[i] = detail::DKIX_DUMMY;
+    d->indices[detail::slot_of_entry(d, ix)] = detail::DKIX_DUMMY;
+    if (d->cells) [[unlikely]] detail::cells_left(d, e.key, e.hash);
     std::pair<Obj, Obj> out{std::exchange(e.key, Obj{}), std::exchange(e.value, Obj{})};
     d->taken += d->entries.size() - ix;          // "We can't dk_usable++ since there is DKIX_DUMMY in indices"
     d->entries.resize(ix);                       // STORE_KEYS_NENTRIES(keys, i)
@@ -791,6 +858,19 @@ inline std::vector<std::pair<Obj, Obj>> dict_take_all(DictObject* d) {
     d->taken = 0;
     ++d->version;
     ++d->layout;
+    if (d->cells) [[unlikely]] std::fill(d->cells->at.begin(), d->cells->at.end(), -1);
+    return out;
+}
+
+// An entry removed by its index, nothing compared (lookdict_index): its key and value, with their counts. For what removes
+// entries by their place (a WeakValueDictionary's _del_at, the exit's release of a C module's other keys, RL-1072)
+inline std::pair<Obj, Obj> dict_remove_at(DictObject* d, std::size_t ix) {
+    auto& e = d->entries[ix];
+    d->indices[detail::slot_of_entry(d, ix)] = detail::DKIX_DUMMY;
+    if (d->cells) [[unlikely]] detail::cells_left(d, e.key, e.hash);
+    std::pair<Obj, Obj> out{std::exchange(e.key, Obj{}), std::exchange(e.value, Obj{})};
+    --d->used;
+    ++d->version;
     return out;
 }
 
@@ -827,7 +907,7 @@ inline void dict_clear(DictObject* d) {
 inline void dict_unsplit(DictObject* d) { d->split.reset(); }
 // clone_combined_dict_keys (and copy_values for a split dict): `to`, empty, takes from's table as
 // it stands, deleted entries and all; no key is compared. A split dict's copy shares its keys.
-inline void dict_clone_into(DictObject* to, const DictObject* from) {
+inline void dict_clone_into(DictObject* to, const DictObject* from) {   // `to` a new dict: a copy has no cells
     to->entries = from->entries;
     for (auto& e : to->entries)
         if (!e.key.is_unset()) {
@@ -840,6 +920,118 @@ inline void dict_clone_into(DictObject* to, const DictObject* from) {
     to->split = from->split;
     ++to->version;
     ++to->layout;
+}
+
+// ---- a module's globals in cells: the layout, the namespace, the compiled code's ways through a cell ----
+inline Layout::Layout(std::vector<const Str*> n, bool grows_) : names(std::move(n)), grows(grows_) {
+    hashes.reserve(names.size());
+    for (const Str* name : names) hashes.push_back(detail::key_hash(Obj::of(name)));
+    std::size_t size = 8;
+    while (size < names.size() * 2) size <<= 1;
+    table.assign(size, 0);
+    for (std::size_t i = 0; i < names.size(); ++i) place(i);
+}
+inline void Layout::place(std::size_t i) {
+    std::size_t mask = table.size() - 1;
+    auto perturb = static_cast<std::uint64_t>(hashes[i]);
+    std::size_t at = static_cast<std::size_t>(hashes[i]) & mask;
+    while (table[at] != 0) {
+        perturb >>= detail::PERTURB_SHIFT;
+        at = (at * 5 + static_cast<std::size_t>(perturb) + 1) & mask;
+    }
+    table[at] = static_cast<std::int32_t>(i + 1);
+}
+inline std::int32_t Layout::find(Obj key, std::int64_t hash) const {
+    if (table.empty()) return -1;
+    std::size_t mask = table.size() - 1;
+    auto perturb = static_cast<std::uint64_t>(hash);
+    std::size_t at = static_cast<std::size_t>(hash) & mask;
+    const auto* text = static_cast<const Str*>(key.object());
+    for (;;) {
+        std::int32_t i = table[at];
+        if (i == 0) return -1;
+        const std::size_t k = static_cast<std::size_t>(i - 1);
+        if (hashes[k] == hash && (names[k] == text || names[k]->text == text->text)) return i - 1;
+        perturb >>= detail::PERTURB_SHIFT;
+        at = (at * 5 + static_cast<std::size_t>(perturb) + 1) & mask;
+    }
+}
+inline std::int32_t Layout::add(const Str* name) {
+    std::int64_t hash = detail::key_hash(Obj::of(name));
+    if (std::int32_t i = find(Obj::of(name), hash); i >= 0) return i;
+    names.push_back(name);
+    hashes.push_back(hash);
+    if (table.empty() || names.size() * 2 > table.size()) {
+        std::size_t size = table.empty() ? 8 : table.size() * 2;
+        while (size < names.size() * 2) size <<= 1;
+        table.assign(size, 0);
+        for (std::size_t i = 0; i < names.size(); ++i) place(i);
+    } else {
+        place(names.size() - 1);
+    }
+    return static_cast<std::int32_t>(names.size() - 1);
+}
+
+// A dict becomes a module's namespace: a cell for each name of the layout, each referring to its entry if the dict has one
+inline void namespace_cells(DictObject* d, Layout* layout) {
+    d->cells = std::make_unique<Cells>(Cells{layout, std::vector<std::int64_t>(layout->names.size(), -1)});
+    for (std::size_t ix = 0; ix < d->entries.size(); ++ix)
+        if (!d->entries[ix].key.is_unset()) detail::cells_entered(d, d->entries[ix].key, d->entries[ix].hash, ix);
+}
+// The cell for a name in a namespace whose layout grows (the builtins'), made the first time code asks for it, referring to
+// the name's entry if the dict has one (a lookup of an exact str in a table of exact strs: nothing but text is compared)
+inline std::size_t namespace_cell_of(DictObject* d, const Str* name) {
+    Cells& c = *d->cells;
+    std::int64_t hash = detail::key_hash(Obj::of(name));
+    if (std::int32_t i = c.layout->find(Obj::of(name), hash); i >= 0) return static_cast<std::size_t>(i);
+    std::int32_t i = c.layout->add(name);
+    std::int64_t at = -1;
+    if (!c.general && !d->indices.empty()) {
+        auto [slot, ix] = detail::probe(d, Obj::of(name), hash);
+        at = ix;
+    }
+    c.at.push_back(at < 0 ? -1 : at);
+    return static_cast<std::size_t>(i);
+}
+// LOAD_GLOBAL's way through a cell: the value of the entry it refers to, borrowed, or Unset (it refers to none)
+inline Obj cell_get(const DictObject* ns, std::size_t i) {
+    std::int64_t ix = ns->cells->at[i];
+    return ix >= 0 ? ns->entries[static_cast<std::size_t>(ix)].value : Obj{};
+}
+// STORE_GLOBAL's way through a cell that refers to an entry: the new value in, then the old one let go of (insertdict); false
+// when it refers to none, and the dict's insert is the way (which makes the cell's entry, at the end of the order)
+inline bool cell_store(DictObject* ns, std::size_t i, Obj value) {
+    std::int64_t ix = ns->cells->at[i];
+    if (ix < 0) return false;
+    incref(value);
+    Obj old = std::exchange(ns->entries[static_cast<std::size_t>(ix)].value, value);
+    ++ns->version;
+    decref(old);
+    return true;
+}
+// DELETE_GLOBAL's way through a cell that refers to an entry: the entry removed, its key and value with their counts
+// (PyDict_Pop: the key let go of first, then the value by the caller); Unset ones when it refers to none
+inline std::pair<Obj, Obj> cell_remove(DictObject* ns, std::size_t i) {
+    std::int64_t ix = ns->cells->at[i];
+    if (ix < 0) return {};
+    return dict_remove_at(ns, static_cast<std::size_t>(ix));
+}
+// The checking mode's look at a namespace (refmodel RefNamespace.check_cells): what is wrong with its cells, or nothing
+inline std::string namespace_check(const DictObject* d) {
+    const Cells& c = *d->cells;
+    if (c.at.size() != c.layout->names.size()) return "cells and layout differ in size";
+    for (std::size_t i = 0; i < c.at.size(); ++i) {
+        const std::string& name = c.layout->names[i]->text;
+        std::int64_t found = -1;
+        for (std::size_t ix = 0; ix < d->entries.size(); ++ix) {
+            const auto& e = d->entries[ix];
+            if (!e.key.is_unset() && detail::is_exact_str_key(e.key) && static_cast<const Str*>(e.key.object())->text == name)
+                found = static_cast<std::int64_t>(ix);
+        }
+        if (c.general ? c.at[i] != -1 : c.at[i] != found)
+            return "the cell of '" + name + "' refers to " + std::to_string(c.at[i]) + ", its entry is " + std::to_string(found);
+    }
+    return {};
 }
 
 // ---- native functions: what a class attribute holds where the model holds a Python callable ----
@@ -1734,6 +1926,10 @@ struct Site {
     std::vector<CacheEntry> entries;
     bool megamorphic = false;
     std::uint64_t hits = 0, misses = 0;
+    // a module attribute's place (phase 2's B2, point 4; refmodel RefModuleSite): the layout of the namespace the site last
+    // read the name in and the name's place there, which every namespace of that layout shares
+    const Layout* module_layout = nullptr;
+    std::int32_t module_slot = -1;
     Site() { heap().sites.push_back(this); }
     ~Site() { std::erase(heap().sites, this); }
     Site(const Site&) = delete;
@@ -1754,6 +1950,26 @@ struct Site {
         entries.push_back(e);
     }
 };
+
+// ---- a module attribute through its site (refmodel module_attr_load) ----
+// `module.name` where the site keeps the namespace's layout: the entry's value, borrowed; Unset for a namespace of another
+// layout or none, a general one, or an empty cell (the attribute lookup's way then)
+inline Obj namespace_site_get(const DictObject* ns, const Site& site) {
+    const Cells* c = ns->cells.get();
+    if (c == nullptr || c->layout != site.module_layout) [[unlikely]] return Obj{};
+    return cell_get(ns, static_cast<std::size_t>(site.module_slot));
+}
+// After the lookup's way: the site learns the name's place in the namespace's layout, which a layout that grows (the
+// builtins') makes; nothing for a namespace with no cells, a general one, or a name its unit does not lay out
+inline void namespace_site_learn(DictObject* ns, Site& site, const Str* name) {
+    Cells* c = ns->cells.get();
+    if (c == nullptr || c->general) return;
+    std::int32_t i = c->layout->find(Obj::of(name), detail::key_hash(Obj::of(name)));
+    if (i < 0 && c->layout->grows) i = static_cast<std::int32_t>(namespace_cell_of(ns, name));
+    if (i < 0) return;
+    site.module_layout = c->layout;
+    site.module_slot = i;
+}
 
 // The operation a lookup selects, decided without running user code (refmodel _Plan).
 struct LookupPlan {

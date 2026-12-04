@@ -3,6 +3,7 @@
 #include "bella/runtime.hpp"
 
 #include <algorithm>
+#include <array>
 #include <charconv>
 #include <cstdio>
 #include <tuple>
@@ -151,6 +152,19 @@ const char* const BIN_NAMES[][3] = {
 }  // namespace
 const char* binop_dunder(BinOp op, bool reflected) { return BIN_NAMES[static_cast<int>(op)][reflected ? 1 : 0]; }
 namespace {
+// The same names interned, once (D1 of docs/phase2-work-list.md: an operator's sequence step interned its name at each call).
+// A call costs some fifteen instructions: its callers ask only for an operand that is an object (sequence_slot_of's first test)
+const Str* bin_name(BinOp op, int which) {
+    static const auto table = [] {
+        std::array<std::array<const Str*, 3>, std::size(BIN_NAMES)> t{};
+        for (std::size_t i = 0; i < t.size(); ++i)
+            for (std::size_t j = 0; j < 3; ++j) t[i][j] = intern(BIN_NAMES[i][j]);
+        return t;
+    }();
+    return table[static_cast<std::size_t>(op)][static_cast<std::size_t>(which)];
+}
+}  // namespace
+namespace {
 // an object whose type is a class of the program's: an instance, or a class whose metaclass is one
 bool is_heap_obj(Obj v) { return (v.is_object() && v.object()->kind == Kind::Instance) || has_python_type(v); }
 // a subclass instance of a built-in whose class overrides this special method (decision 2026-11-03)
@@ -163,11 +177,10 @@ bool has_index_method(Obj v) {
 bool not_implemented(const Ref& r) { return r.get() == Obj::of(NOTIMPLEMENTED); }
 
 // a method a C type has as a sequence slot, where the C has no number slot: the first class to name it says
-bool sequence_slot_of(Obj v, const char* name) {
+bool sequence_slot_of(Obj v, const Str* name) {
     if (!v.is_object()) return false;
-    const Str* n = intern(name);
     for (ClassObject* c : type_of(v)->mro)
-        if (c->attrs.contains(n)) return c->sequence_slots;
+        if (c->attrs.contains(name)) return c->sequence_slots;
     return false;
 }
 
@@ -181,7 +194,7 @@ bool generic_number_slot(Obj self, BinOp op) {
 
 // one operand's method: a class's dunder (absent: *has false), or the C++ type's operation
 Ref operand_method(Obj self, Obj other, BinOp op, bool reflected, bool& has) {
-    if ((op == BinOp::Add || op == BinOp::Mul) && sequence_slot_of(self, BIN_NAMES[static_cast<int>(op)][reflected ? 1 : 0])) {
+    if ((op == BinOp::Add || op == BinOp::Mul) && self.is_object() && sequence_slot_of(self, bin_name(op, reflected ? 1 : 0))) {
         has = false;
         return Ref{};
     }
@@ -308,10 +321,10 @@ Ref builtin_concat(Obj a, Obj b, bool in_place) {
 // (sq_inplace_concat first for +=), or repetition by the first operand that has sq_repeat (for *=, sq_inplace_repeat first,
 // and the right operand only when the left has no sequence methods at all)
 Ref sequence_op(BinOp op, Obj a, Obj b, bool in_place) {
-    if (op == BinOp::Add && sequence_slot_of(a, in_place ? "__iadd__" : "__add__")) return call_special(a, in_place ? "__iadd__" : "__add__", {b});
+    if (op == BinOp::Add && sequence_slot_of(a, in_place ? BELLA_NAME("__iadd__") : BELLA_NAME("__add__"))) return call_special(a, in_place ? "__iadd__" : "__add__", {b});
     if (op == BinOp::Mul) {                          // sequence_repeat, on the first operand with a slot
         const char* name = in_place ? "__imul__" : "__mul__";
-        Obj seq = sequence_slot_of(a, name) ? a : !repeatable(a) && sequence_slot_of(b, "__mul__") ? b : Obj{};
+        Obj seq = sequence_slot_of(a, in_place ? BELLA_NAME("__imul__") : BELLA_NAME("__mul__")) ? a : !repeatable(a) && sequence_slot_of(b, BELLA_NAME("__mul__")) ? b : Obj{};
         if (!seq.is_unset()) {
             Obj n = seq == a ? b : a;
             if (type_lookup(type_of(n), BELLA_NAME("__index__")).is_unset())
@@ -469,7 +482,7 @@ Ref binary_impl(BinOp op, Obj a, Obj b) {
 // the class's is asked; __imul__'s wrapper is not nb_inplace_multiply's, which stays empty, and `*=` asks __mul__ (RL-1133)
 Ref inplace_impl(BinOp op, Obj a, Obj b) {
     const char* iname = BIN_NAMES[static_cast<int>(op)][2];
-    bool sequence_inplace = (op == BinOp::Add || op == BinOp::Mul) && sequence_slot_of(a, iname);
+    bool sequence_inplace = (op == BinOp::Add || op == BinOp::Mul) && a.is_object() && sequence_slot_of(a, bin_name(op, 2));
     if ((is_heap_obj(a) || overridden(a, iname)) && !sequence_inplace) {
         bool has = false;
         Ref r = call_special(a, iname, {b}, &has);
@@ -1224,7 +1237,29 @@ Ref getattr_impl(Obj obj, const Str* name, bool suppress = false, Site* site = n
 // PyObject_GetAttr: an AttributeError that leaves the lookup without a name and an object gets
 // both (set_attribute_error_context), as the suggestions in CPython's report read them
 Ref getattr(Obj obj, const Str* name) { return getattr(obj, name, nullptr); }
+namespace {
+// A module's attribute at a site (phase 2's B2, point 4; docs/l2.md decision 6): through the cell the site keeps, for a module
+// whose class is the module type and whose namespace the program sees as it is; the module's own way otherwise (a lazy
+// import, an empty cell and the module's __getattr__, a name the type keeps), after which the site learns the name's place,
+// unless the type keeps the name (a data descriptor: __class__, __dict__) or the runtime hides it in the import system's module
+[[gnu::noinline]] Ref module_attribute(Module* m, const Str* name, Site& site) {
+    if (m->cls != types().module) return getattr(Obj::of(m), name, nullptr);   // a subclass's instance: the type's way
+    Dict* d = m->program_view == nullptr ? m->dict : nullptr;
+    if (d != nullptr) {
+        Obj v = namespace_site_get(d, site);
+        if (!v.is_unset() && !is_kind(v, Kind::LazyImport)) [[likely]] return Ref::share(v);
+    }
+    Ref out = getattr(Obj::of(m), name, nullptr);
+    if (d != nullptr && d == m->dict && d->cells != nullptr && !d->cells->general && !bootstrap_hides(m, name)) {
+        Obj found = type_lookup(types().module, name);
+        if (found.is_unset() || !is_data_descriptor(found)) namespace_site_learn(d, site, name);
+    }
+    return out;
+}
+}  // namespace
 Ref getattr(Obj obj, const Str* name, Site* site) {
+    if (site != nullptr && obj.is_object() && obj.object()->kind == Kind::Module) [[unlikely]]   // the kind first: one load
+        return module_attribute(static_cast<Module*>(obj.object()), name, *site);
     try {
         return getattr_impl(obj, name, false, site);
     } catch (const PyError& e) {
@@ -1690,7 +1725,7 @@ Ref dict_subscript(Obj self, Obj key) {
 
 // PyObject_GetItem and its kin on a type with sq_item alone: the key must be an index, and an index that does
 // not fit is an IndexError here, where the slot wrapper itself says OverflowError
-static void check_sequence_key(Obj obj, Obj key, const char* name) {
+static void check_sequence_key(Obj obj, Obj key, const Str* name) {
     if (!sequence_slot_of(obj, name)) return;
     if (type_lookup(type_of(key), BELLA_NAME("__index__")).is_unset())
         raise_new("TypeError", "sequence index must be integer, not '" + type_of(key)->name + "'");
@@ -1738,7 +1773,7 @@ Ref str_subscript(Obj self, Obj key) {
     return str_from_codepoints(out);
 }
 Ref getitem(Obj obj, Obj key) {
-    check_sequence_key(obj, key, "__getitem__");
+    check_sequence_key(obj, key, BELLA_NAME("__getitem__"));
     bool slice = is_kind(key, Kind::Slice);
     if (is_kind(obj, Kind::Tuple) && !overridden(obj, "__getitem__")) return tuple_subscript(obj, key);
     if (is_kind(obj, Kind::List) && !overridden(obj, "__getitem__")) return list_subscript(obj, key);
@@ -1861,7 +1896,7 @@ void list_ass_subscript(Obj obj, Obj key, Obj value) {   // list_ass_subscript: 
     decref(old);
 }
 void setitem(Obj obj, Obj key, Obj value) {
-    check_sequence_key(obj, key, "__setitem__");
+    check_sequence_key(obj, key, BELLA_NAME("__setitem__"));
     if (is_kind(obj, Kind::List) && !overridden(obj, "__setitem__")) {
         list_ass_subscript(obj, key, value);
         return;
@@ -1877,7 +1912,7 @@ void setitem(Obj obj, Obj key, Obj value) {
 }
 
 void delitem(Obj obj, Obj key) {
-    check_sequence_key(obj, key, "__delitem__");
+    check_sequence_key(obj, key, BELLA_NAME("__delitem__"));
     if (is_dict(obj) && !overridden(obj, "__delitem__")) {
         if (!dict_del(static_cast<Dict*>(obj.object()), key)) {
             Ref exc = invoke(Obj::of(exception_class("KeyError")), {key});

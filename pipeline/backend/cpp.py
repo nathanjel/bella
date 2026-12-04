@@ -57,6 +57,7 @@ int long mutable namespace new noexcept not not_eq nullptr operator or or_eq pri
 reinterpret_cast requires return short signed sizeof static static_assert static_cast struct switch template this
 thread_local throw true try typedef typeid typename union unsigned using virtual void volatile wchar_t while xor xor_eq
 final override import module contract_assert main std rt Obj Ref Args fn args frame stack_values ns M ret init_constants module_body
+GLOBALS
 BELLA_LEAN BELLA_LOOK BELLA_IS_LEAN
 """.split())
 # Every name the emitter makes matches this (review 2026-11-03, A9-20); a Python name that matches
@@ -163,6 +164,11 @@ class Emitter:
         # a module of the standard library compiled from CPython's Python version where CPython runs a C module (decimal,
         # datetime): no frames either, and a warning its own text raises counts its frames as levels (rt::Code::quiet)
         self.unseen = unseen
+        # A module's unit keeps its globals in cells (phase 2's B2, docs/l2.md decision 6): each name its code reads, binds or
+        # deletes as a global has a slot in the unit's layout, GLOBALS, in the order the emitter first names it. A staged
+        # text's unit runs against whatever dict it is given, and reads it as a dict.
+        self.cells = not namespace.startswith("bella::staged")
+        self.globals: dict[str, int] = {}
         # The prelude's units only: the names its classes declare as slots. A built-in type's C function reads a field of
         # its struct, which has no name (RL-507): an attribute of one of these names is that field where the object's type
         # keeps one, with no lookup and no hook of any class, and the attribute it ever was on any other object
@@ -197,6 +203,12 @@ class Emitter:
             dunder = len(text) > 4 and text.startswith("__") and text.endswith("__")
             self.names[text] = self.unique("S_" + ("dunder_" if dunder else "") + _ident(text))
         return self.names[text]
+
+    def cell(self, text: str) -> str:
+        """A global's place in the unit's layout, and its name: the arguments of the runtime's ways through its cell."""
+        if text not in self.globals:
+            self.globals[text] = len(self.globals)
+        return f"GLOBALS, {self.globals[text]}, {self.name(text)}"
 
     def const(self, value: object) -> str:
         """A constant as a C++ expression of type Obj."""
@@ -280,10 +292,13 @@ class Emitter:
                '#include "bella/runtime.hpp"', "", f"namespace {self.namespace} {{",
                "namespace rt = ::bella;", "using rt::Obj;", "using rt::Ref;", "",
                "static bool constants_made = false;      // made once, by the module's first run"]
-        for text, ident in sorted(self.names.items(), key=lambda kv: kv[1]):
-            out.append(f"static const rt::Str* const {ident} = rt::intern({c_string(text)});")
+        named = sorted(self.names.items(), key=lambda kv: kv[1])
+        for _, ident in named:                # made by the module's first run, before its constants (D1)
+            out.append(f"static const rt::Str* {ident} = nullptr;")
         if self.consts:
             out.append("static Obj " + ", ".join(sorted(self.consts.values(), key=lambda k: int(k[2:]))) + ";")
+        if self.cells:
+            out.append("static rt::Layout* GLOBALS = nullptr;   // the module's globals, a cell each (made once, lives to the end)")
         out.append("")
         for fn in self.functions:
             out.append(self.code_record(fn))
@@ -295,7 +310,10 @@ class Emitter:
         out.append("static void init_constants() {")
         out.append("    if (constants_made) return;")
         out.append("    constants_made = true;")
+        out += [f"    {ident} = rt::intern({c_string(text)});" for text, ident in named]
         out += self.const_init
+        if self.cells:
+            out.append("    GLOBALS = new rt::Layout(std::vector<const rt::Str*>{" + ", ".join(self.name(t) for t in self.globals) + "});")
         out.append("}")
         out.append("")
         for body in bodies:
@@ -407,6 +425,7 @@ class Emitter:
             # a module whose body failed runs again in a new module object (spec section 8): the
             # module pointer is the body's argument, and each function's is the one it was made in
             self.out += [f"// the module body of {self.filename}", head, "    rt::Module* M = m;", "    init_constants();",
+                         *(["    rt::module_cells(m, GLOBALS);"] if self.cells else []),
                          "    Obj ns = Obj::of(m->locals != nullptr ? m->locals : m->dict);"]
         elif c.kind == "classbody":
             # __build_class__ calls the body with the class namespace (runtime/prelude/build_class.py)
@@ -1089,8 +1108,12 @@ class Emitter:
                 return f"rt::load_deref({self.vars[r.id]}, {c_string(r.id)}, false)"
             case "free":
                 return f"rt::load_deref({self.vars[r.id]}, {c_string(r.id)}, {'true' if self._free_in_frame(r.id) else 'false'})"
+            case "global" if self.cells:
+                return f"rt::load_global(M, {self.cell(r.id)})"
             case "global":
                 return f"rt::load_global(M, {self.name(r.id)})"
+            case "name" if self.cells and (r.mapping == "module" or self.code.kind == "module"):   # the module's own names
+                return f"rt::load_module_name(M, {self.cell(r.id)})"
             case "name" if r.mapping == "module":    # in a comprehension inlined into the module's code
                 return f"rt::load_module_name(M, {self.name(r.id)})"
             case "name":
@@ -1109,8 +1132,12 @@ class Emitter:
                 return f"{self.vars[r.id]} = {value};"
             case "cell" | "free":
                 return f"rt::store_deref({self.vars[r.id]}, {value});"
+            case "global" if self.cells:
+                return f"rt::store_global(M, {self.cell(r.id)}, {value});"
             case "global":
                 return f"rt::store_global(M, {self.name(r.id)}, {value});"
+            case "name" if self.cells and self.code.kind == "module":
+                return f"rt::store_module_name(M, {self.cell(r.id)}, {value});"
             case "name":
                 return f"rt::store_name(ns, {self.name(r.id)}, {value});"
         raise Unsupported(f"the C++ emitter: a {r.kind} store to {r.id}")
@@ -1123,8 +1150,12 @@ class Emitter:
                 return f"rt::delete_deref({self.vars[r.id]}, {c_string(r.id)}, false);"
             case "free":   # DELETE_DEREF's _PyEval_FormatExcUnbound: a free variable's NameError, a cell's UnboundLocalError
                 return f"rt::delete_deref({self.vars[r.id]}, {c_string(r.id)}, {'true' if self._free_in_frame(r.id) else 'false'});"
+            case "global" if self.cells:
+                return f"rt::delete_global(M, {self.cell(r.id)});"
             case "global":
                 return f"rt::delete_global(M, {self.name(r.id)});"
+            case "name" if self.cells and self.code.kind == "module":
+                return f"rt::delete_module_name(M, {self.cell(r.id)});"
             case "name":
                 return f"rt::delete_name(ns, {self.name(r.id)});"
         raise Unsupported(f"the C++ emitter: a {r.kind} delete of {r.id}")

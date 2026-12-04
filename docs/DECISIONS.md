@@ -2250,3 +2250,36 @@ about 150 instructions a read of a module's own name and 300 a builtin's (two pr
    module's own code; a text run by `exec` against a dict and a class body's own namespace read the dict as today.
 D1 goes with it: a module's names are made with its namespace, not at the start, and `sequence_slot_of` interns its name once.
 The order: the model (`refmodel/objects.py`), the header, the pass, reads, writes, module attribute sites, the hold.
+
+**2026-12-04 — B2's points 1, 2, 4 and 5 built, with D1; point 3 and a finding back to the author.** As decided, with what the
+words above did not say, each within the option chosen:
+* *No pass of its own.* The emitter numbers the globals each unit names, in the order it first meets them, and makes the unit's
+  layout (`GLOBALS`) in `init_constants`; `rt::module_cells` gives a module's namespace its cells when its body starts. Every
+  namespace the unit's body runs into shares the layout (point 2); a staged text's unit, run against a dict, keeps the dict's way.
+* *A cell holds its entry's place* in the dict, where point 1's words had the entry refer to the cell: the dict's own insert,
+  delete and resize keep the places, so every other reader of the dict is unchanged. A key that is not an exact str makes the
+  namespace general (every cell empty from then on), and its reads take the dict's lookup.
+* *A builtin's read* goes through the builtins' cells: a builtins dict gets a layout that grows as units ask for names, and a
+  unit's layout keeps where its names lie there.
+* *The module attribute site keeps the layout and the place*, not the module (point 4): one site then serves every namespace of
+  a unit (an import after `del sys.modules[name]`, `exec_module`). It serves a module whose class is the module type and whose
+  namespace the program sees as it is, and learns no name the module type keeps as a data descriptor.
+* *D1.* A unit's names are interned by its module's first run (`init_constants`), not at the program's start;
+  `sequence_slot_of` takes an interned name, asked for only when the operand is an object.
+* *Measured* (callgrind, `bench/rows.py` compiled, c3e33cd against the working tree; each row's work less the start, the
+  `none` row, in millions of instructions): fib 648.7 to 582.1 (-10.3 per cent), strings 2,027 to 1,776 (-12.4), dicts 2,338
+  to 2,014 (-13.9), json 348 to 336 (-3.5), methods 3,725 to about 3,630 (-2 to -3: a run varies by 15 million with the hash
+  seed), sort -1.8, loop -1.3; the start 178.2 to 165.8 (-7.0, D1's names). A read of a module's own name takes about 29
+  instructions, where it took about 150. The first measure found D1's name table on the path of every in-place operation on
+  ints (loop +3.8 per cent): fixed before it landed.
+* *Point 3 goes back to the author*: a function already holds its namespace and not its module (Question 36, `hold_globals`),
+  and the exit's trace (`python -v`, a weak reference to the module) puts D-36's rows elsewhere. `collections` and `functools`
+  leave `sys.modules` and die there on both sides, and their namespaces and the main module's go in one collection, in
+  CPython's order or the runtime's (D-04's "finalised in a different order"). The 34 C modules are the runtime's own, kept for
+  its code, so a value stored on one keeps what it refers to (the main module's namespace, through the value's class) past the
+  exit's collection, and goes at the wiping, before the main module's. The step would change none of the 36 rows
+  (`test_exit_sweep.py` holds them as before); it would save a load a read.
+* *Found on the way, Question 83*: CPython 3.15.2's specialised `LOAD_ATTR_MODULE` gives a module namespace's entry over the
+  module type's own `__class__` and `__dict__` from a place's second read (gh-162565, open), and over a subclass's data
+  descriptor after the module's class is changed (gh-156399, fixed on main on 2026-10-22, after 3.15.2, not backported). A
+  compiled program gives the descriptor's answer at every read, as CPython's first read does. C-8-30 reads each such name once.

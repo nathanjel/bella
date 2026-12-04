@@ -24,6 +24,7 @@ reads back as its place in the program's list, or "elsewhere" once dropped.
 """
 from __future__ import annotations
 
+import builtins
 import functools
 import io
 import gc
@@ -45,10 +46,34 @@ RUNTIME_OBJECTS = (10, 11)            # indices in World.objects of its instance
 BUFFER_SLOTS = 3                      # the exporters a world with buffers keeps, and its views
 VIEW_SLOTS = 4
 MODULE_SLOTS = 2                      # the modules a world with modules keeps, and the functions made in them
+NS_SLOTS = 2                          # the namespaces with cells a world with namespaces keeps (B2)
+NS_LAYOUT = ("a", "b", "c", "abs", "__name__")   # the layout of their module: abs and __name__ are also the builtins'
+NS_KEYS = (*NS_LAYOUT, "d")           # d: a name no code of the module's names, bound only through the dict
 FUNCTION_SLOTS = 3
 RUNTIME_VARIANTS = 5
 
 Outcome = tuple[str, Any]   # ("value", v) | ("error", "AttributeError") | ("dict", [(k, v), ...])
+
+
+class NsKey(str):
+    """A str subclass's object as a namespace's key: CPython's table becomes a general one."""
+
+
+_NS_CODES: dict[tuple[str, str], types.CodeType] = {}
+
+
+def _ns_code(kind: str, name: str) -> types.CodeType:
+    """The code of a function that reads, stores or deletes the global `name` (LOAD_GLOBAL, STORE_GLOBAL, DELETE_GLOBAL),
+    run on CPython's side with a namespace as its globals; one code object a name, so CPython's specialising applies."""
+    key = (kind, name)
+    if key not in _NS_CODES:
+        text = {"read": f"def f():\n    return {name}\n",
+                "store": f"def f(v):\n    global {name}\n    {name} = v\n",
+                "delete": f"def f():\n    global {name}\n    del {name}\n"}[kind]
+        scratch: dict[str, Any] = {}
+        exec(compile(text, "<namespace>", "exec"), scratch)  # noqa: S102 -- the oracle's own text
+        _NS_CODES[key] = scratch["f"].__code__
+    return _NS_CODES[key]
 
 
 class Mismatch(AssertionError):
@@ -114,6 +139,10 @@ def _norm(v: Any) -> Any:
         return ("O", CURRENT.which(v))
     if CURRENT is not None and isinstance(v, (O.RefModule, types.ModuleType)):
         return ("M", CURRENT.which_module(v))
+    if isinstance(v, NsKey):
+        return ("S", str.__str__(v))
+    if v is abs or v is len:                       # the builtins' functions a namespace's read finds
+        return ("B", v.__name__)
     if isinstance(v, (list, tuple)):
         return type(v)(_norm(x) for x in v)
     return v
@@ -143,10 +172,11 @@ class DescriptorPair:
 class World:
     """A model world and a CPython world built from the same class definitions."""
 
-    def __init__(self, cycles: bool = False, buffers: bool = False, modules: bool = False) -> None:
+    def __init__(self, cycles: bool = False, buffers: bool = False, modules: bool = False, namespaces: bool = False) -> None:
         global CURRENT
         CURRENT = self
         self.cycles = cycles
+        self.namespaces = namespaces              # module namespaces with cells and the code that runs in them (B2)
         self.buffers = buffers                    # memoryviews and their exporters too (the header has no buffers yet)
         self.modules = modules                    # module objects and functions made in them (the runtime's, not the header's)
         self.module_slots: list[tuple[O.RefModule, Any] | None] = [None] * MODULE_SLOTS
@@ -242,6 +272,12 @@ class World:
         self.exporter_m = RefClass("Exporter")
         self.exporters: list[tuple[RefObject, Any, str] | None] = [None] * BUFFER_SLOTS
         self.views: list[tuple[RefObject, Any] | None] = [None] * VIEW_SLOTS
+        # ---- namespaces with cells: the builtins' (a layout that grows) and the program's, in slots ---------------------
+        self.ns_layout = O.RefLayout(NS_LAYOUT)
+        self.ns_builtins = O.RefNamespace(O.RefLayout(grows=True), (("abs", abs), ("len", len), ("__name__", "builtins")))
+        self.ns_slots: list[tuple[O.RefNamespace, dict[str, Any]] | None] = [None] * NS_SLOTS
+        self.ns_modules: list[types.ModuleType | None] = [None] * NS_SLOTS   # CPython's module of each slot's namespace
+        self.ns_sites = {name: O.RefModuleSite() for name in NS_KEYS}       # a place reading `module.name`, one a name
         if buffers:                                # a world starts with its exporters, so that its few operations meet them
             for b, kind in enumerate(("bytearray", "bytearray", "bytes")[:BUFFER_SLOTS]):
                 self.op_buffer_new(b, kind, ("T", f"x{b}"))
@@ -943,7 +979,6 @@ class World:
         m.namespace.store("y", vm)
         decref(vm)
         r.y = vr
-        del m, r, held, vm, vr
         return ("value", None), ("value", None)
 
     def op_module_read(self, f: int) -> tuple[Outcome, Outcome]:
@@ -1018,6 +1053,270 @@ class World:
         if roll < 0.94:
             return ("module_table", rng.randrange(MODULE_SLOTS), rng.random() < 0.6)
         return ("module_weak", rng.randrange(MODULE_SLOTS))
+
+    # ---- namespaces with cells (refmodel/objects.py, "A module's globals in cells") -----------------------------------
+    def _set_ns(self, s: int, new: tuple[O.RefNamespace, dict[str, Any]] | None, module: types.ModuleType | None = None) -> None:
+        old = self.ns_slots[s]
+        self.ns_slots[s] = new
+        self.ns_modules[s] = module                # CPython's namespace dies with the last of the module and the dict
+        if old is not None:
+            m, r = old
+            del old
+            decref(m)
+            del m, r
+
+    def _ns(self, s: int) -> tuple[O.RefNamespace, dict[str, Any]] | None:
+        return self.ns_slots[s]
+
+    def check_namespaces(self) -> None:
+        self.ns_builtins.check_cells()
+        for held in self.ns_slots:
+            if held is not None:
+                held[0].check_cells()
+
+    def op_ns_new(self, s: int) -> tuple[Outcome, Outcome]:
+        """A module's namespace (types.ModuleType's: __name__ and the rest), in the slot; the old one let go of."""
+        module = types.ModuleType(f"n{s}")
+        r = module.__dict__
+        m = O.RefNamespace(self.ns_layout, tuple(r.items()))
+        m.made()
+        incref(m)
+        self._set_ns(s, (m, r), module)
+        del m, r, module
+        return ("value", None), ("value", None)
+
+    def op_ns_drop(self, s: int) -> tuple[Outcome, Outcome]:
+        self._set_ns(s, None)
+        return ("value", None), ("value", None)
+
+    def op_ns_read(self, s: int, i: int) -> tuple[Outcome, Outcome]:
+        """The module's code reads a global (LOAD_GLOBAL): its value, the builtins', or NameError."""
+        held = self._ns(s)
+        if held is None:
+            return ("value", "empty"), ("value", "empty")
+        m, r = held
+
+        def model() -> Any:
+            v = O.global_load(m, i, self.ns_builtins)
+            out = _norm(v)
+            decref(v)
+            return out
+
+        return _outcome(model), _outcome(lambda: types.FunctionType(_ns_code("read", NS_LAYOUT[i]), r)())
+
+    def op_ns_attr(self, s: int, name: str) -> tuple[Outcome, Outcome]:
+        """Code elsewhere reads `module.name` at the name's site (B2's point 4): the module of a slot, or, for slot -1,
+        the builtins module."""
+        site = self.ns_sites[name]
+        module: types.ModuleType | None = builtins
+        m = self.ns_builtins
+        if s >= 0:
+            held = self._ns(s)
+            if held is None:
+                return ("value", "empty"), ("value", "empty")
+            m, module = held[0], self.ns_modules[s]
+
+        def model() -> Any:
+            v = O.module_attr_load(site, m, name)
+            out = _norm(v)
+            decref(v)
+            return out
+
+        return _outcome(model), _outcome(lambda: getattr(module, name))
+
+    def op_ns_store(self, s: int, i: int, value: Any) -> tuple[Outcome, Outcome]:
+        """The module's code binds a global (STORE_GLOBAL)."""
+        held = self._ns(s)
+        if held is None:
+            return ("value", "empty"), ("value", "empty")
+        m, r = held
+        vm, vr = self.value(value)
+        out = (_outcome(lambda: O.global_store(m, i, vm)),
+               _outcome(lambda: types.FunctionType(_ns_code("store", NS_LAYOUT[i]), r)(vr)))
+        decref(vm)
+        return out
+
+    def op_ns_delete(self, s: int, i: int) -> tuple[Outcome, Outcome]:
+        """The module's code deletes a global (DELETE_GLOBAL): NameError when it is not bound."""
+        held = self._ns(s)
+        if held is None:
+            return ("value", "empty"), ("value", "empty")
+        m, r = held
+        return (_outcome(lambda: O.global_delete(m, i)),
+                _outcome(lambda: types.FunctionType(_ns_code("delete", NS_LAYOUT[i]), r)()))
+
+    @staticmethod
+    def _ns_key(key: Any) -> Any:
+        return NsKey(key[1]) if isinstance(key, tuple) else key
+
+    def op_ns_set(self, s: int, key: Any, value: Any) -> tuple[Outcome, Outcome]:
+        """globals()[key] = value: a name, a str subclass's object (("S", name)) or an int."""
+        held = self._ns(s)
+        if held is None:
+            return ("value", "empty"), ("value", "empty")
+        m, r = held
+        vm, vr = self.value(value)
+        out = (_outcome(lambda: m.store(self._ns_key(key), vm)), _outcome(lambda: r.__setitem__(self._ns_key(key), vr)))
+        decref(vm)
+        return out
+
+    def op_ns_del(self, s: int, key: Any) -> tuple[Outcome, Outcome]:
+        """del globals()[key]: KeyError when absent."""
+        held = self._ns(s)
+        if held is None:
+            return ("value", "empty"), ("value", "empty")
+        m, r = held
+        return _outcome(lambda: m.delete(self._ns_key(key))), _outcome(lambda: r.__delitem__(self._ns_key(key)))
+
+    def op_ns_setdefault(self, s: int, key: Any, value: Any) -> tuple[Outcome, Outcome]:
+        held = self._ns(s)
+        if held is None:
+            return ("value", "empty"), ("value", "empty")
+        m, r = held
+        vm, vr = self.value(value)
+        k = self._ns_key(key)
+
+        def model() -> Any:
+            if k in m:
+                return _norm(m[k])
+            m.store(k, vm)
+            return _norm(vm)
+
+        out = _outcome(model), _outcome(lambda: _norm(r.setdefault(self._ns_key(key), vr)))
+        decref(vm)
+        return out
+
+    def op_ns_update(self, s: int, keys: tuple[Any, ...], values: tuple[Any, ...]) -> tuple[Outcome, Outcome]:
+        """globals().update({...}): each key in the other dict's order, its old value let go of as it goes."""
+        held = self._ns(s)
+        if held is None:
+            return ("value", "empty"), ("value", "empty")
+        m, r = held
+        pairs = [self.value(v) for v in values]
+
+        def model() -> None:
+            for k, (vm, _) in zip(keys, pairs, strict=True):
+                m.store(self._ns_key(k), vm)
+
+        other = {self._ns_key(k): vr for k, (_, vr) in zip(keys, pairs, strict=True)}
+        out = _outcome(model), _outcome(lambda: r.update(other))
+        other.clear()
+        for vm, _ in pairs:                        # the values the program held, let go of first to last on both sides (a
+            decref(vm)                             # list's own release is last to first): those a repeated key replaced die
+        while pairs:
+            pairs.pop(0)
+        return out
+
+    def op_ns_popitem(self, s: int) -> tuple[Outcome, Outcome]:
+        """globals().popitem(): the last entry's key; the value the caller took is let go of after."""
+        held = self._ns(s)
+        if held is None:
+            return ("value", "empty"), ("value", "empty")
+        m, r = held
+        got: list[Any] = []
+
+        def model() -> Any:
+            k, v = m.popitem_()
+            got.append(v)
+            return _norm(k)
+
+        def real() -> Any:
+            k, v = r.popitem()
+            got.append(v)
+            return _norm(k)
+
+        out = _outcome(model), _outcome(real)
+        if len(got) == 2:
+            decref(got[0])
+        got.clear()
+        return out
+
+    def op_ns_clear(self, s: int) -> tuple[Outcome, Outcome]:
+        held = self._ns(s)
+        if held is None:
+            return ("value", "empty"), ("value", "empty")
+        m, r = held
+        return _outcome(m.clear_), _outcome(r.clear)
+
+    def op_ns_items(self, s: int) -> tuple[Outcome, Outcome]:
+        """The namespace as the program sees it: its keys and values in order, and its size."""
+        held = self._ns(s)
+        if held is None:
+            return ("value", "empty"), ("value", "empty")
+        m, r = held
+        return (_outcome(lambda: (len(m), [(_norm(k), _norm(v)) for k, v in dict.items(m)])),
+                _outcome(lambda: (len(r), [(_norm(k), _norm(v)) for k, v in r.items()])))
+
+    def op_ns_iter_store(self, s: int, i: int, value: Any) -> tuple[Outcome, Outcome]:
+        """The namespace iterated while the module's code binds a global at its first key: RuntimeError when that makes
+        a new entry (the size changes), else the keys."""
+        held = self._ns(s)
+        if held is None:
+            return ("value", "empty"), ("value", "empty")
+        m, r = held
+        vm, vr = self.value(value)
+
+        def model() -> Any:
+            seen: list[Any] = []
+            for k in dict.__iter__(m):
+                if not seen:
+                    O.global_store(m, i, vm)
+                seen.append(_norm(k))
+            return seen
+
+        def real() -> Any:
+            seen: list[Any] = []
+            for k in r:
+                if not seen:
+                    types.FunctionType(_ns_code("store", NS_LAYOUT[i]), r)(vr)
+                seen.append(_norm(k))
+            return seen
+
+        out = _outcome(model), _outcome(real)
+        decref(vm)
+        return out
+
+    def random_ns_op(self, rng: random.Random) -> tuple[Any, ...]:
+        s = rng.randrange(NS_SLOTS)
+        if self.ns_slots[s] is None or rng.random() < 0.04:
+            return ("ns_new", s)
+
+        def value() -> Any:
+            pick = rng.random()
+            return self.new_tag() if pick < 0.55 else ("O", rng.randrange(RUNTIME_OBJECTS[0])) if pick < 0.65 else rng.randrange(100)
+
+        def key() -> Any:
+            pick = rng.random()
+            return ("S", rng.choice(NS_KEYS)) if pick < 0.03 else 7 if pick < 0.05 else rng.choice(NS_KEYS)
+
+        i = rng.randrange(len(NS_LAYOUT))
+        roll = rng.random()
+        if roll < 0.22:
+            return ("ns_read", s, i)
+        if roll < 0.42:
+            return ("ns_store", s, i, value())
+        if roll < 0.52:
+            return ("ns_delete", s, i)
+        if roll < 0.62:
+            return ("ns_set", s, key(), value())
+        if roll < 0.69:
+            return ("ns_del", s, key())
+        if roll < 0.73:
+            return ("ns_setdefault", s, key(), value())
+        if roll < 0.77:
+            k = rng.randrange(1, 4)
+            return ("ns_update", s, tuple(key() for _ in range(k)), tuple(value() for _ in range(k)))
+        if roll < 0.81:
+            return ("ns_popitem", s)
+        if roll < 0.83:
+            return ("ns_clear", s)
+        if roll < 0.86:
+            return ("ns_items", s)
+        if roll < 0.90:
+            return ("ns_attr", -1 if rng.random() < 0.15 else s, rng.choice(NS_KEYS))
+        if roll < 0.96:
+            return ("ns_iter_store", s, i, value())
+        return ("ns_drop", s)
 
     # ---- buffers (refmodel/objects.py, "Buffers") ---------------------------------------------------------------------
     def _set_exporter(self, b: int, new: tuple[RefObject, Any, str] | None) -> None:
@@ -1179,6 +1478,8 @@ class World:
             raise Mismatch(f"{op}: deaths in the model {self.heap.deaths} != in cpython {self.real_deaths}\nlog:\n"
                            + "\n".join(map(repr, self.log)))
         self.deaths_compared += len(self.real_deaths)
+        if self.namespaces:
+            self.check_namespaces()
         self.last = (m, r)                         # for a third implementation run in lockstep
         self.last_deaths = list(self.real_deaths)
         self.heap.deaths.clear()
@@ -1206,6 +1507,8 @@ class World:
             return self.random_buffer_op(rng)
         if self.modules and rng.random() < 0.25:
             return self.random_module_op(rng)
+        if self.namespaces and rng.random() < 0.3:
+            return self.random_ns_op(rng)
         if self.cycles:
             roll = rng.random()
             if roll < 0.06:

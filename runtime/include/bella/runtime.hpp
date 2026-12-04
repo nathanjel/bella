@@ -1128,6 +1128,76 @@ void store_name(Obj ns, const Str* name, Ref value);
 void store_global(Module* m, const Str* name, Ref value);
 void delete_name(Obj ns, const Str* name);
 void delete_global(Module* m, const Str* name);
+
+// ---- a module's globals in cells (phase 2's B2; refmodel global_load, global_store, global_delete; docs/l2.md decision 6) ----
+// A module's compiled unit lays out its globals (`GLOBALS`); its body gives the namespace it runs into the cells of that
+// layout, unless the namespace has cells already (another module's body ran into it first) or the body is a text's run with
+// locals of its own. Its code reads, stores and deletes a global through the cell while the namespace's cells are its
+// layout's, and the way every global took before, the dict's, otherwise: a lazy import, a general namespace, a name that is
+// bound nowhere (NameError, or the runtime's refusal of a name CPython has).
+inline void module_cells(Module* m, Layout* layout) {
+    if (m->locals == nullptr && m->dict != nullptr && m->dict->cells == nullptr) namespace_cells(m->dict, layout);
+}
+inline Dict*& builtins_namespace() {             // the builtins module's namespace, set when the module is made
+    static Dict* d = nullptr;
+    return d;
+}
+Obj builtin_cell_slow(Dict* builtins, Layout* layout, std::size_t i);   // gives the builtins their cells, finds the name's
+// The builtins' entry for a global the module does not bind, through the builtins' cell for its name (the module's builtins:
+// a text's own, a runtime namespace's start builtins, else the builtins module's), borrowed, or Unset
+inline Obj builtin_cell(const Module* m, Layout* layout, std::size_t i) {
+    Dict* b = m->builtins != nullptr ? m->builtins : builtins_namespace();
+    const Cells* c = b != nullptr ? b->cells.get() : nullptr;
+    if (c == nullptr || layout->builtins_of != c->layout || layout->builtins_at[i] < 0) [[unlikely]] return builtin_cell_slow(b, layout, i);
+    return cell_get(b, static_cast<std::size_t>(layout->builtins_at[i]));
+}
+inline Ref load_global(Module* m, Layout* layout, std::size_t i, const Str* name) {
+    Dict* d = m->dict;
+    const Cells* c = d->cells.get();
+    if (c != nullptr && c->layout == layout) [[likely]] {
+        Obj v = cell_get(d, i);
+        if (v.is_unset() && !c->general) v = builtin_cell(m, layout, i);
+        if (!v.is_unset() && !is_kind(v, Kind::LazyImport)) [[likely]] return Ref::share(v);
+    }
+    return load_global(m, name);
+}
+inline void store_global(Module* m, Layout* layout, std::size_t i, const Str* name, Ref value) {
+    Dict* d = m->dict;
+    const Cells* c = d->cells.get();
+    if (c != nullptr && c->layout == layout) [[likely]] {
+        if (std::int64_t ix = c->at[i]; ix >= 0) [[likely]] {   // insertdict: the new value in, then the old one let go of
+            Obj old = std::exchange(d->entries[static_cast<std::size_t>(ix)].value, value.release());
+            ++d->version;
+            decref(old);
+            return;
+        }
+    }
+    store_global(m, name, std::move(value));
+}
+inline void delete_global(Module* m, Layout* layout, std::size_t i, const Str* name) {
+    Dict* d = m->dict;
+    const Cells* c = d->cells.get();
+    if (c != nullptr && c->layout == layout && c->at[i] >= 0) [[likely]] {
+        auto [key, value] = cell_remove(d, i);      // PyDict_Pop: the key let go of, then the value
+        decref(key);
+        decref(value);
+        return;
+    }
+    delete_global(m, name);
+}
+// LOAD_NAME, STORE_NAME and DELETE_NAME in a module's body: its namespace is its globals, unless a text was run with locals
+// of its own
+inline Ref load_module_name(Module* m, Layout* layout, std::size_t i, const Str* name) {
+    return m->locals != nullptr ? load_name(Obj::of(m->locals), m, name) : load_global(m, layout, i, name);
+}
+inline void store_module_name(Module* m, Layout* layout, std::size_t i, const Str* name, Ref value) {
+    if (m->locals != nullptr) store_name(Obj::of(m->locals), name, std::move(value));
+    else store_global(m, layout, i, name, std::move(value));
+}
+inline void delete_module_name(Module* m, Layout* layout, std::size_t i, const Str* name) {
+    if (m->locals != nullptr) delete_name(Obj::of(m->locals), name);
+    else delete_global(m, layout, i, name);
+}
 Ref builtin(const char* name);                               // the interpreter's own builtin
 
 // ---- operations ----

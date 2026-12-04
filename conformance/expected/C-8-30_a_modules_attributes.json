@@ -1,0 +1,12 @@
+{
+ "case": "C-8-30_a_modules_attributes.py",
+ "clause": "C-8-30",
+ "spec": "section 8 (program model), section 3 (attribute lookup)",
+ "status": "P1",
+ "source": "Objects/moduleobject.c (_Py_module_getattro_impl), Python/specialize.c (specialize_module_load_attr), Python/ceval.c (LOAD_ATTR)",
+ "recorded_with": "3.15.2",
+ "authoritative": true,
+ "stdout": "first: 1 1\nbound inside: 2\nbound outside: 3\ndeleted, the hook: hook value hook value\nbound again: 4 value\nfrom outside only: 5\ndeleted, no hook: AttributeError value\ntwo namespaces: [4, 6, 4, 6, 'AttributeError value']\nexec_module: [7, 4, 7, 6]\nthe type's own: True True an entry\na str subclass's key: 8 ['Name']\nother objects: 9 AttributeError value\nbuiltins: True True\n",
+ "stderr": "",
+ "exit_code": 0
+}

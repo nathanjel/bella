@@ -215,6 +215,8 @@ C-8-20_data_deeper_than_the_native_stack.py
 C-8-25_the_lazy_imports_mode_read.py
 C-8-26_genericpath_imported_before_os.py
 C-8-28_an_allocation_the_host_cannot_give.py
+C-8-29_a_modules_globals.py
+C-8-30_a_modules_attributes.py
 C-9-01_cyclic_disposal_order.py
 C-9-02_cyclic_resurrection.py
 C-9-03_refcount_disposal_order.py

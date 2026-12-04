@@ -536,7 +536,9 @@ nine strings and nine substrings with eight pairs of bounds, and each argument e
   known edges).
 * Later: the slot wrappers' own types (`wrapper_descriptor`, `method-wrapper`), whose repr and
   type are refused today (RL-218); the names RL-211's table refuses, as programs need them.
-* Later: the global read caches of decision 6, the Unicode database
-  for `repr` beyond Latin-1, the rest of the builtins.
+* Later: the Unicode database for `repr` beyond Latin-1, the rest of the builtins. (Decision 6's
+  global reads were built in phase 2 as cells, B2: a module's unit lays out its globals in
+  `GLOBALS` and reads, binds and deletes them through `rt::load_global(M, GLOBALS, i, name)` and
+  its kin; a staged text's unit and a class body read their namespace as a dict.)
 * Speed is not a goal yet: everything is boxed and every call binds generically, so the compiled
   `fib` takes about twice CPython's time. Phase 2's types change that.

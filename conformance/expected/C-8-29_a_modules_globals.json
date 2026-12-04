@@ -1,0 +1,12 @@
+{
+ "case": "C-8-29_a_modules_globals.py",
+ "clause": "C-8-29",
+ "spec": "section 8 (program model), section 3 (dicts)",
+ "status": "P1",
+ "source": "Python/ceval.c (LOAD_GLOBAL, STORE_GLOBAL, DELETE_GLOBAL, LOAD_NAME), Objects/dictobject.c (insertdict, dictiter)",
+ "recorded_with": "3.15.2",
+ "authoritative": true,
+ "stdout": "read: 1 2\nbound: 5 5\ndropped: NameError x NameError x\norder: ['y', 'x']\ndict write: 30\ndict delete: NameError x\nsetdefault: 31 31\nupdate: 32 33 ['y', 'x']\na new name while iterated: RuntimeError\na name it has, while iterated: 34\nbuiltin: 2\nthe module's own: -1 2\nbuiltin again: 3\nanother module's: 1 2\nset from outside: 11 11\ndeleted from outside: NameError count NameError count\nthrough vars: 21 count\npopitem: count 21 NameError count\nsecond namespace: True 1 2 1 1 2\nexec_module: 1 2 2 2\na str subclass's key: 7 ['Name'] 34\nan int key: one 40 7\ndeleted by an equal key: NameError w\nbound again: 8 ['str']\na class body: 40 50 [40, 41]\na function's globals: True True True\n",
+ "stderr": "",
+ "exit_code": 0
+}

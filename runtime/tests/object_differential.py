@@ -62,6 +62,18 @@ def encode(op: tuple[Any, ...]) -> str:
             return f"t:{v[1][1:]}"            # ("T", "t5")
         return f"i:{v}"
     kind, *args = op
+
+    def key(k: Any) -> str:
+        return f"S:{k[1]}" if isinstance(k, tuple) else f"k:{k}" if isinstance(k, int) else f"n:{k}"
+
+    if kind in ("ns_store", "ns_iter_store"):
+        return f"{kind} {args[0]} {args[1]} {value(args[2])}"
+    if kind in ("ns_set", "ns_setdefault"):
+        return f"{kind} {args[0]} {key(args[1])} {value(args[2])}"
+    if kind == "ns_del":
+        return f"ns_del {args[0]} {key(args[1])}"
+    if kind == "ns_update":
+        return f"ns_update {args[0]} {','.join(key(k) for k in args[1])} {','.join(value(v) for v in args[2])}"
     if kind == "ring":                        # classes, name, extra, tags, weaks, reviver, hold
         classes, name, extra, tags, weaks, reviver, hold = args
         listed = ",".join(str(c) for c in classes)
@@ -109,7 +121,7 @@ def run(lib: ctypes.CDLL, iterations: int, seed: int, ops_per_world: int = 60, c
     worlds = ops = deaths = hits = 0
     fixed = list(REGRESSIONS) if cycles else []
     while ops < iterations or fixed:
-        world = World(cycles=cycles)
+        world = World(cycles=cycles, namespaces=True)
         cpp = lib.bw_new(1)
         worlds += 1
         script = fixed.pop(0) if fixed else None
