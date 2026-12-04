@@ -669,6 +669,10 @@ C6 (DECISIONS, 2026-12-03).
   `bench/baseline-phase1.json`. Nuitka's environment: `build/nuitka-env` (the runner's docstring says how to make it). The
   profile put D5 (link order; done 2026-12-04, DECISIONS) and D6 (`list.sort`'s direct compares for ints, floats and latin-1 strs) on the list for the author's decision.
 
+* **B2 with D1, module globals in cells** (detailed by the author 2026-12-04, DECISIONS; `docs/l2.md` decision 6): the model
+  first, then the header, the pass, reads, writes, module attribute sites and the hold (a function holds the namespace;
+  D-36's 36 rows looked at again). D7 (a comprehension's adds) placed in the batch.
+
 * **B1, `_decimal` over libmpdec 4.0.0** (2026-12-03, begun with the author's go-ahead): `runtime/prelude/_decimal.py` from
   `_decimal.c`, `runtime/src/decimal_core.hpp` (libmpdec's calls on packed numbers) and `decimal.cpp`; manifest `_decimal`
   mapped. Under the pinned CPython the prelude equals the C module on 417 probes, 130,442 decTest runs and C-7-105

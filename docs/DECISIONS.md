@@ -2228,3 +2228,25 @@ A first fix of RL-1143 (a missing submodule of a standard-library package stops 
 **2026-12-04 — D5 and D6 placed (the author: "d5: A, d6: A").** D5 (the runtime's inline functions run an `-O0` unit's copy, the runtime being an archive linked last) comes next, before B2, so that B2's and D1's effects are measured on the link as it stays; D6 (`list.sort`'s direct compares for ints, floats and latin-1 strs) goes into the batch.
 
 **2026-12-04 — D5 done: the runtime is linked first.** `pipeline/build.py` links `libbella.a` whole (`--whole-archive`) before the units (`RUNTIME_FIRST`, in the link key): the linker keeps the first copy of an inline function it meets, which had been a unit's, often one built at `-O0`, so the runtime's own out-of-line calls ran unoptimised copies (252 of the 816 inline functions the runtime defines, in the benchmark's binary; `Str::index()` among them). The three members a program may not reference (zlib's `compress` and `uncompr`, libmpdec's `mpsignal`) are plain C with no static initialisers, about 21 KB. `detail::dealloc_or_later` is `[[gnu::noinline]]`, as `possible_root` is: the runtime's own `-O2` copies of `decref` had inlined it, and the sort row ran 9 per cent slower. Measured (instructions, callgrind, against the old link): strings -25.7 per cent, json -21.7, dicts -17.8, method calls -7.4, `fib` and the loop -1 to -1.5, a start -17.5 (79.4M to 65.5M); sort +1.5. On a quiet host against phase 1's baseline, as ratios to CPython's time: strings 4.93 to 3.42, dicts 3.43 to 2.61, json 3.02 to 2.23, method calls 13.88 to 12.96, the six targets 5 to 12 per cent better; the program that does nothing 1.28 to 1.95, CPython's own start having gone from 23.0 to 16.3 ms after a reboot (the same program linked both ways and started in turn: 31.1 to 27.7 ms); sort 2.51 to 2.63, which cachegrind puts on the merge's conditional branches (mispredictions 5.8M to 9.4M with the merge's own code unchanged: where the other functions now lie), and which D6 replaces for ints. Checks: `test_link_order` (every inline function the archive defines is the first member's copy in a built binary), `make object-test`, the release-chain tests (a28, a29, tee), the six targets, the compiled corpus.
+
+**2026-12-04 — D7 placed and B2 detailed (the author's A; 1A, 2A, 3A, 4A, 5A).** D7, a comprehension's adds without
+`res.append`'s look-up (exact: `res` is its own new list or set; 6 per cent of the sort row), goes in the batch. B2, the glue
+pass for module globals (P-3, `docs/l2.md` decision 6), measured first: `rt::load_global` is 14.4 per cent of the fib row's work,
+8.0 of the strings row's, 8.1 of the dicts row's, 4.4 of the json row's and 3 to 8 per cent of each target's instructions,
+about 150 instructions a read of a module's own name and 300 a builtin's (two probes). Decided, each as recommended:
+1. **Cells in the real dict** (A, of A and a view object of its own over fields and an overflow dict). Each global the
+   module's code names lives in a cell; the namespace's entry for that name refers to the cell, and compiled code reads and
+   writes the cell. The namespace is otherwise the dict it is (its order, its counters, its size, `type(globals()) is dict`).
+   A dict's `version` is read by nothing, so a write to a cell that passes the dict by changes nothing seen.
+2. **A block of cells per namespace** (A, of A and one static application object): a module's body may run again into a
+   second namespace (Question 54: `del sys.modules[name]` and an import), whose functions read their own; and the compiled
+   units are shared between programs, which offsets into one object for the whole program would end. The block is laid out
+   by the module's compiled unit, and code reaches it through the function, as it reaches the module today.
+3. **A function holds the namespace, not the module** (A, of A and today's hold): as CPython's `func_globals`. D-36 is looked
+   at again with it, on the exit sweep's 36 differing rows; its words go to the author if they change.
+4. **Module attribute sites keep the cell** (A, of A and later): a read like `os.path` keeps the module and the cell it found,
+   and takes the slow way when either has changed or the cell is empty (a module's `__getattr__` there, as CPython's).
+5. **Decision 6's per-site cache for global reads is not built** (A, of A and both): the cells serve every read of a
+   module's own code; a text run by `exec` against a dict and a class body's own namespace read the dict as today.
+D1 goes with it: a module's names are made with its namespace, not at the start, and `sequence_slot_of` interns its name once.
+The order: the model (`refmodel/objects.py`), the header, the pass, reads, writes, module attribute sites, the hold.
