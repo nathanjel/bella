@@ -2292,5 +2292,13 @@ program gives the type's answer at every read, as CPython's first read, `getattr
 registered as D-38 until the pin moves to a release with both fixes; B, a stop by name when a read finds such an entry
 (imitating the specialiser was not offered: its counters after a miss cannot be followed exactly). The author: "Id say A - zero
 code and no need to reproduce a code already flagged wrong". D-38's words as drafted; lint yes (a write under `__class__` or
-`__dict__` to a module's namespace). Point 3 of B2 (the hold) is still the author's to answer.
+`__dict__` to a module's namespace).
+
+**2026-12-04 — B2's point 3 answered by the author: A (D-36 narrowed; spec v0.82).** Put again with the exit's trace (the
+progress entry above): a function already holds its module's namespace and not the module (Question 36), so the hold would
+change none of D-36's 36 rows and save one load a read. Offered: A, dropped, D-36 narrowed to the modules CPython writes in C
+with its cause, the rows of `collections` and `functools` left to D-04's order within a collection; B, functions pointing at the
+namespace directly, for that load; C, the program's view of a C module dying as CPython's does (a change to the runtime's own
+modules, more than a day). The author chose A, with D-36's words as drafted. RL-1123's verdict carries the correction; the exit
+sweep holds the 36 rows as before. B2 is done.
 

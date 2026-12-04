@@ -672,8 +672,8 @@ C6 (DECISIONS, 2026-12-03).
 * **B2 with D1, module globals in cells** (detailed by the author 2026-12-04, DECISIONS; `docs/l2.md` decision 6): the model
   first, then the header, the pass, reads, writes, module attribute sites and the hold (a function holds the namespace;
   D-36's 36 rows looked at again). D7 (a comprehension's adds) placed in the batch. Built 2026-12-04 (DECISIONS): points 1, 2,
-  4 and 5 and D1 (C-8-29, C-8-30). Back to the author with measurements: point 3, whose premise (the hold makes D-36) the
-  exit's trace refutes. Question 83 answered A (D-38, spec v0.81): CPython 3.15.2's specialised module reads
+  4 and 5 and D1 (C-8-29, C-8-30); point 3 dropped by the author's A (its premise, that the hold makes D-36, refuted by the
+  exit's trace; D-36 narrowed to the C modules, spec v0.82). B2 is done. Question 83 answered A (D-38, spec v0.81): CPython 3.15.2's specialised module reads
   (gh-162565, gh-156399) are registered; **when the pin moves**, D-38 is looked at again.
   Found with its profile, for the batch: `cpython_find` hashes two `string_view`s each time an instance is made
   (`refuse_getattribute_override`, `allocator_is_objects`), 41 million instructions of the methods row's 3,600 (1.1 per cent).

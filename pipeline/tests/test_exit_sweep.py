@@ -5,10 +5,12 @@ KeyboardInterrupt or SystemExit. One build, one process a row on each side: a ro
 the report lines of its error output (what the exit reports as ignored, sys.excepthook's failure; the addresses cut, the
 tracebacks' lines left to D-06 and D-28).
 
-The sweep found one class, RL-1123, registered as D-36 (the author's decision, 2026-12-03): a value the program stored on the namespace of a module it
-imported while it ran (a C module's, or a compiled module no other module imports) is let go of before the main module's
-values at the exit, where CPython lets it go after them. exit_differs.txt lists those rows; each must still differ, and only
-in that order (the same status, the same lines, the same reports): one that agrees now fails, to be taken out of the list.
+The sweep found one class, RL-1123, registered as D-36 (the author's decision, 2026-12-03, narrowed 2026-12-04): a value the
+program stored on the namespace of a module CPython writes in C is let go of before the main module's values at the exit, where
+CPython lets it go after them (34 rows: the runtime keeps those modules for its own code). Two more rows differ the same way,
+`collections` and `functools`: their namespace and the main module's go in one collection in another order (D-04).
+exit_differs.txt lists the 36; each must still differ, and only in that order (the same status, the same lines, the same
+reports): one that agrees now fails, to be taken out of the list.
 
 Run under pytest or directly: python3 -m pipeline.tests.test_exit_sweep
 """
