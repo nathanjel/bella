@@ -2130,7 +2130,8 @@ class _Comprehensions(ast.NodeTransformer):
         return self.comprehension(node, "genexp")
 
     def comprehension(self, node: ast.ListComp | ast.SetComp | ast.DictComp | ast.GeneratorExp, kind: str) -> ast.AST:
-        if not isinstance(node, ast.DictComp) and isinstance(node.elt, ast.Starred):
+        # `[*r for r in rows]` has a starred element; `{**d for d in ds}` a dict comprehension without a value
+        if node.value is None if isinstance(node, ast.DictComp) else isinstance(node.elt, ast.Starred):
             raise L.Unsupported("unpacking in a comprehension (PEP 798, new in 3.15) is [P2+]")
         if any(g.is_async for g in node.generators):
             raise L.Unsupported("async comprehension")
@@ -2145,16 +2146,24 @@ class _Comprehensions(ast.NodeTransformer):
         outer_iter = self.visit(node.generators[0].iter)      # evaluated in this scope
         res_load = ast.Name(id=res, ctx=ast.Load())
         action: ast.stmt
+        # The item is added by an intrinsic, as CPython's LIST_APPEND, SET_ADD and MAP_ADD call the C (D7 of
+        # docs/phase2-work-list.md): `res` is the comprehension's own new list, set or dict, so no lookup of `append` can be
+        # seen. The add is at the item's position (codegen_comprehension_generator): the element's, and in a dict from the
+        # key's start to the value's end, where an error it raises (an unhashable key, a __hash__ or __eq__ that raises) is
+        # reported (C-3-100)
         if isinstance(node, ast.DictComp):
-            assert node.key is not None      # a dict comprehension's key (None only marks ** in a display)
-            action = ast.Expr(ast.Call(func=_intrinsic("map_add"), args=[res_load, node.key, node.value],  # type: ignore[list-item]
-                                       keywords=[]))
+            assert node.key is not None and node.value is not None     # refused above when a ** leaves the value out
+            add = ast.Call(func=_intrinsic("map_add"), args=[res_load, node.key, node.value], keywords=[])
+            action = ast.Expr(add)
+            for made in (add, action):
+                made.lineno, made.col_offset = node.key.lineno, node.key.col_offset
+                made.end_lineno, made.end_col_offset = node.value.end_lineno, node.value.end_col_offset
         elif kind == "genexp":
             # at the element's own position, which is where the frame is while it is suspended (a throw into it; RL-880)
             action = _copy_loc(ast.Expr(_copy_loc(ast.Yield(value=node.elt), node.elt)), node.elt)
         else:
-            action = ast.Expr(ast.Call(func=ast.Attribute(value=res_load, attr="append" if kind == "list" else "add",
-                                                          ctx=ast.Load()), args=[node.elt], keywords=[]))
+            action = _copy_loc(ast.Expr(_copy_loc(ast.Call(func=_intrinsic("list_append" if kind == "list" else "set_add"),
+                                                           args=[res_load, node.elt], keywords=[]), node.elt)), node.elt)
         inner: list[ast.stmt] = [action]
         for i, gen in enumerate(reversed(node.generators)):
             for cond in reversed(gen.ifs):

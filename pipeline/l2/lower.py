@@ -26,6 +26,9 @@ STACK_USE_GUIDELINE = 30        # _PY_STACK_USE_GUIDELINE (Include/internal/pyco
 # intrinsics that eval1 serves with the running frame's context; the rest are plain values
 FRAME_INTRINSICS = ("type_params", "generic_class", "typealias", "setup_annotations", "import_name", "import_star", "class_module")
 
+# intrinsics lowered to their operation, with their operands' count: LIST_APPEND, SET_ADD, MAP_ADD (D7)
+_ADDS = {"list_append": 2, "set_add": 2, "map_add": 3}
+
 
 @dataclass
 class _Block:
@@ -464,6 +467,19 @@ class _Code:
             self.emit(G.Store(self.ref(name.value, "store"), stored))
             return v
         simple = not any(isinstance(a, L.Starred) for a in e.args) and all(k is not None for k, _ in e.kwargs)
+        if isinstance(e.func, L.Intrinsic) and simple and not e.kwargs and e.func.name in _ADDS and len(e.args) == _ADDS[e.func.name]:
+            # a comprehension's LIST_APPEND, SET_ADD and MAP_ADD (and a conditional annotation's SET_ADD): the operation
+            # itself, with no call of an intrinsic by its name (D7); the statement's value is None, dropped
+            operands = tuple(self.expr(a) for a in e.args)
+            self.at(self.expr_line)              # the add's own line, which its operands may have left (the value's, below the key)
+            match e.func.name, operands:
+                case "list_append", (target, value):
+                    self.emit(G.Do(G.ListAppend(target, value)))
+                case "set_add", (target, value):
+                    self.emit(G.Do(G.SetAdd(target, value)))
+                case "map_add", (target, key, value):
+                    self.emit(G.Do(G.MapAdd(target, key, value)))
+            return G.Const(None)
         if isinstance(e.func, L.Intrinsic) and simple and e.func.name not in ("classcell", "classdictcell"):
             args = tuple(self.expr(a) for a in e.args)
             kw = tuple((k, self.expr(v)) for k, v in e.kwargs if k is not None)

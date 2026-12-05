@@ -1,0 +1,12 @@
+{
+ "case": "C-3-100_comprehension_adds.py",
+ "clause": "C-3-100",
+ "spec": "section 3 (expressions: comprehensions of all four kinds)",
+ "status": "P1",
+ "source": "Python/codegen.c (codegen_comprehension_generator: LIST_APPEND, SET_ADD, MAP_ADD at the element's position), Python/bytecodes.c",
+ "recorded_with": "3.15.2",
+ "authoritative": true,
+ "stdout": "list: True ['0', '2'] ['made 0', 'made 2']\nset: True ['a', 'b'] ['hash a', 'hash a2', 'eq a', 'del a2', 'hash b']\nset released: ['del a', 'del b']\ndict: True [('k1', 'v3'), ('k2', 'v2')] ['hash k1', 'hash k1b', 'eq k1', 'del v1', 'del k1b', 'hash k2']\ndict released: ['del k1', 'del k2', 'del v2', 'del v3']\nkey before value: {'key x': 'value x', 'key y': 'value y'} ['made key x', 'made value x', 'made key y', 'made value y']\nset's add: LookupError ('p',) 91 ['hash p', 'hash q', 'eq p']\nreleased: ['del p', 'del q']\ndict's add: LookupError ('r',) 103 ['made r', 'hash r']\nreleased: ['del r']\nunhashable item: TypeError 117\nnested: [[], [(1, 0)], [(2, 0), (2, 1)]] True\nmodule: ('m',) 134 ['hash m']\nreleased: ['del m']\nclass body: ('y',) 145 ['W', 'X'] 1 ['hash c', 'hash y', 'hash z', 'eq y']\nreleased: ['del y', 'del z']\n",
+ "stderr": "",
+ "exit_code": 0
+}

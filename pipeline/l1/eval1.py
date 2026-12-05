@@ -1484,6 +1484,8 @@ class Interpreter:
                 return _genexpr
             if e.name == "set_add":
                 return set.add
+            if e.name == "list_append":
+                return list.append
             if e.name in _STAR:
                 return _STAR[e.name]
             if e.name == "set_type_params":

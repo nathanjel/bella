@@ -2302,3 +2302,27 @@ namespace directly, for that load; C, the program's view of a C module dying as 
 modules, more than a day). The author chose A, with D-36's words as drafted. RL-1123's verdict carries the correction; the exit
 sweep holds the 36 rows as before. B2 is done.
 
+
+**2026-12-05 — The night's check ran out of the runner's disk: a test's compiled programs are removed when it ends.** The full
+check on `cbf7b29` failed in the compiled corpus with 86 MB left on the runner (C-7-59, which copies files, failed for want of
+room). Each test builds its program in a temporary directory, and the binary, 40 to 80 MB, stayed under `build/compiled` when
+the directory went: over a thousand a night. D5's whole-archive link is not the cause (one case links to 39.7 MB either way).
+`pipeline/build.py` writes what it builds for a program outside the repository to the file `BELLA_BUILD_NOTES` names, and a root
+`conftest.py` gives each test such a file and removes what it lists when the test ends (`f0aa1ba`); the corpus's and the
+targets' programs keep theirs.
+
+**2026-12-05 — D7 done: a comprehension adds by the operation.** A list or set comprehension added each item by
+`res.append(item)` (`res.add`), an attribute lookup and a bound method's call per item, and a dict comprehension called its
+intrinsic `map_add` by name through `runtime_call`. The frontend now gives all three as intrinsics (`list_append`, `set_add`,
+`map_add`), which L2 lowers to its `ListAppend`, `SetAdd` and `MapAdd` operations, the displays' own: `rt::list_append`,
+`rt::set_add`, `rt::setitem` on the comprehension's own new list, set or dict, as CPython's `LIST_APPEND`, `SET_ADD` and
+`MAP_ADD` call the C. The add is at the item's position, as `codegen_comprehension_generator` puts it: the element's, and a
+dict's from the key's start to the value's end. Before, an error an add raised (an unhashable item, a `__hash__` or `__eq__`
+that raises) was reported at the line of the `for` clause, or at the value's line in a dict: a defect found by the new case,
+C-3-100 (the adds' hashes and comparisons, the first of two equal items kept and the second let go of at its add, a dict's
+value replaced and the old one let go of at the add, the line of each add's error in a function, a module and a class body).
+Measured (instructions, callgrind, against `f0aa1ba`): sort -21.9 per cent, `json.dumps` -4.3, method calls -1.9, the others
+within 0.3.
+Found on the way (an older defect, fixed): a dict comprehension that unpacks (`{**d for d in ds}`, PEP 798, which is
+\[P2+\]) was not refused, since only a starred element was looked for; it now stops by name as the other three kinds do
+(`test_new_3_15_syntax_is_refused_by_name` holds all four).

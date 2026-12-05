@@ -678,6 +678,9 @@ C6 (DECISIONS, 2026-12-03).
   Found with its profile, for the batch: `cpython_find` hashes two `string_view`s each time an instance is made
   (`refuse_getattribute_override`, `allocator_is_objects`), 41 million instructions of the methods row's 3,600 (1.1 per cent).
 
+* **The batch** (A2's fourth step): D6, D7, D2, D3, F7 and `cpython_find`'s hashing. D7 done 2026-12-05 (DECISIONS; C-3-100:
+  a comprehension adds by the operation at the item's position; sort -21.9 per cent). Next D6.
+
 * **B1, `_decimal` over libmpdec 4.0.0** (2026-12-03, begun with the author's go-ahead): `runtime/prelude/_decimal.py` from
   `_decimal.c`, `runtime/src/decimal_core.hpp` (libmpdec's calls on packed numbers) and `decimal.cpp`; manifest `_decimal`
   mapped. Under the pinned CPython the prelude equals the C module on 417 probes, 130,442 decTest runs and C-7-105
