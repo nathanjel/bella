@@ -29,6 +29,7 @@
 #pragma once
 #include <algorithm>
 #include <cstdint>
+#include <cstring>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -375,7 +376,7 @@ ClassObject* builtin_class(const char* name);
 // "surrogatepass"), which names, messages and output use. Interned strings are immortal. ----
 struct Str : Object {
     std::string text;                 // UTF-8
-    std::string units;                // `width` bytes per code point, little-endian
+    std::string units;                // `width` bytes per code point, little-endian; empty for an ASCII text, its own units (D3)
     std::size_t length = 0;           // code points
     std::uint8_t width = 1;           // PEP 393 kind: 1, 2 or 4
     bool ascii = true;
@@ -391,9 +392,10 @@ struct Str : Object {
         for (char32_t c : cps) append_utf8(text, c);
         index();
     }
+    std::string_view code_units() const { return ascii ? std::string_view(text) : std::string_view(units); }   // PyUnicode_DATA
     char32_t at(std::size_t i) const {
         switch (width) {
-            case 1: return static_cast<unsigned char>(units[i]);
+            case 1: return static_cast<unsigned char>(ascii ? text[i] : units[i]);
             case 2: return static_cast<char32_t>(static_cast<unsigned char>(units[2 * i]) |
                                                  static_cast<unsigned char>(units[2 * i + 1]) << 8);
             default: {
@@ -428,14 +430,34 @@ private:
         }
     }
     // The count and the width, then the units, read from the UTF-8 twice and kept nowhere else: an ASCII text, most of a
-    // program's and all of the start's names, is its own units, found by one look at its bytes (review F48, RL-1087: a
-    // u32string of every string made was 15% of a start's instructions)
+    // program's and all of the start's names, is its own units, found by one look at its bytes and not copied (review F48,
+    // RL-1087: a u32string of every string made was 15% of a start's instructions; D3 of docs/phase2-work-list.md: the copy
+    // doubled the bytes a str is made of, which a repr of deep nesting makes again at each level)
+    // every byte below 0x80, tested 32 at a time: a byte at a time it was most of a long text's making, and a loop whose speed
+    // depended on where the linker put it (D3)
+    static bool all_ascii(std::string_view t) {
+        constexpr std::uint64_t HIGH = 0x8080808080808080ull;
+        const char* p = t.data();
+        std::size_t n = t.size(), i = 0;
+        for (; i + 32 <= n; i += 32) {
+            std::uint64_t w[4];
+            std::memcpy(w, p + i, sizeof w);
+            if ((w[0] | w[1] | w[2] | w[3]) & HIGH) return false;
+        }
+        for (; i + 8 <= n; i += 8) {
+            std::uint64_t w;
+            std::memcpy(&w, p + i, sizeof w);
+            if (w & HIGH) return false;
+        }
+        for (; i < n; ++i)
+            if (static_cast<unsigned char>(p[i]) >= 0x80) return false;
+        return true;
+    }
     void index() {
-        if (std::ranges::all_of(text, [](char b) { return static_cast<unsigned char>(b) < 0x80; })) {
+        if (all_ascii(text)) {
             length = text.size();
             ascii = true;
             width = 1;
-            units = text;
             return;
         }
         std::size_t count = 0;
@@ -447,7 +469,7 @@ private:
         length = count;
         ascii = top < 0x80;
         width = top < 0x100 ? 1 : top < 0x10000 ? 2 : 4;
-        if (ascii) { units = text; return; }
+        if (ascii) return;
         units.reserve(length * width);
         decode([&](char32_t c) {
             for (int k = 0; k < width; ++k) units += static_cast<char>((c >> (8 * k)) & 0xFF);

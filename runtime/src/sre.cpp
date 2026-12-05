@@ -898,7 +898,7 @@ struct StringData {
 };
 bool get_string(Obj string, StringData& out) {   // getstring: a str's data, or a byte string's buffer
     if (const Str* s = as_str(string)) {
-        out.data = s->units.data();
+        out.data = s->code_units().data();
         out.length = static_cast<Py_ssize_t>(s->length);
         out.charsize = s->width;
         out.isbytes = 0;

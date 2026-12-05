@@ -2517,12 +2517,36 @@ void refuse_absent_store(const Module* m, const Str* name) {
 // type is asked as the static types are, as a read of the name is (refuse_in): none of the prelude's own code stores a name
 // its type's C has as a member or a getset the class lacks (`functools.partial`'s `__vectorcalloffset__` was stored and
 // kept, where CPython says "readonly attribute"; review F48 follow-up, RL-1108)
+namespace {
+// The member and getset descriptors CPython's table gives a C type, by the class: its run of the table, filtered once and kept
+// with the name it was found under, so a class whose __name__ the program sets (ast's nodes allow it) is looked up again under
+// the new one. Every store of an attribute the instance's type lacks asks, and a search of the table by the scope's text at
+// each was 6 per cent of the methods row (the batch of docs/phase2-work-list.md, 2026-12-05). The classes asked about are
+// static or immortal, so a class's address names it for the program's life.
+struct DataDescriptors {
+    std::string name;
+    std::vector<std::string_view> names;
+};
+const std::vector<std::string_view>& data_descriptor_names(const ClassObject* c) {
+    static std::unordered_map<const ClassObject*, DataDescriptors> found;
+    auto [it, made] = found.try_emplace(c);
+    DataDescriptors& d = it->second;
+    if (made || d.name != c->name) {
+        d.name = c->name;
+        d.names.clear();
+        std::string_view scope = table_name(c);
+        for (const CPythonName& e : scope_entries(scope))
+            if (e.kind == "member_descriptor" || e.kind == "getset_descriptor") d.names.push_back(e.key.substr(scope.size() + 1));
+    }
+    return d.names;
+}
+}  // namespace
 void refuse_absent_data_descriptor(Obj obj, const Str* name) {
     for (const ClassObject* c : type_of(obj)->mro) {
         if (c->heap_type && !(c->flags & IMMORTAL)) continue;
-        std::string_view kind = cpython_attribute_kind(c, name->text);
-        if (kind == "member_descriptor" || kind == "getset_descriptor")
-            throw NotImplemented(absent_name(c->name, name->text));
+        if (!c_type(c)) continue;                // cpython_attribute_kind's test: a program's class named after a built-in is not it
+        for (std::string_view n : data_descriptor_names(c))
+            if (n == name->text) throw NotImplemented(absent_name(c->name, name->text));
     }
 }
 std::string_view cpython_attribute_kind(const ClassObject* owner, std::string_view name) {

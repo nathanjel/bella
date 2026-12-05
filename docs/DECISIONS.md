@@ -2340,3 +2340,19 @@ items, which are the program's own, across ints beyond the machine word, floats 
 strs of one, two and four bytes a character with lone surrogates; it passed with the general comparison before the change
 and passes after it. Measured (instructions, callgrind, against `e1862d1`): sort -45.8 per cent; `json.dumps`, method calls, strings and dicts
 within 0.3.
+
+**2026-12-05 — D3 done, and the batch's `cpython_find` item: a str's making and an attribute's store cost less.** An ASCII
+str kept its text twice: `Str::index()` copied `text` into `units`, its code units. It now keeps no `units` and is read from
+`text` (`Str::code_units()`, `at()`), as a non-ASCII str is not. Measured, the copy alone took 9 per cent of a deep repr's
+instructions away and made it 30 per cent slower on this host's Xeon (Skylake), all else equal (cachegrind's caches and
+branches no worse, glibc's allocator and copy tunables no help): what dominated was the scan that tells an ASCII text, a byte
+at a time, 46 per cent of the instructions, whose loop ran at a speed that depended on where the link put it. The scan now
+tests 32 bytes at a time. A list nested 20 000 deep and its repr: 0.315 s to 0.130 (CPython 0.171); a dict: 0.66 s to 0.20
+(CPython 0.193); 17.0 billion instructions to 9.1. The bench rows (instructions, callgrind, against `03d8a46`): strings
+-2.6 per cent, dicts -1.5, `json.dumps` -2.3, the empty program -2.8 (the start's strs), the others within 0.7. A str's own
+size (`__sizeof__`, the program's own: Questions 35 and 41) is the smaller for it. The `cpython_find` item, measured again:
+the cost was not the instances' making (TODO's note) but each store of an attribute the instance's type lacks, which asks
+CPython's table whether a C type of its MRO has a member or getset of that name (`refuse_absent_data_descriptor`, 241 million
+instructions, 6.4 per cent of the methods row): the table searched by the scope's text each time. A memo per class now keeps
+each C type's member and getset names, kept with the class's name and found again if the program renames the class; the
+check is 86 million, and the methods row -3.3 per cent with D3's part.

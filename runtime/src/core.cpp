@@ -1152,7 +1152,7 @@ std::int64_t str_hash(const Str* s) {             // unicode_hash, whatever a su
         if (s->length == 0) s->hash = 0;
         else {
             auto h = static_cast<std::int64_t>(siphash13(secret().k0, secret().k1,
-                reinterpret_cast<const unsigned char*>(s->units.data()), s->units.size()));
+                reinterpret_cast<const unsigned char*>(s->code_units().data()), s->code_units().size()));
             s->hash = h == -1 ? -2 : h;
         }
     }

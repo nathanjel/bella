@@ -677,10 +677,14 @@ C6 (DECISIONS, 2026-12-03).
   (gh-162565, gh-156399) are registered; **when the pin moves**, D-38 is looked at again.
   Found with its profile, for the batch: `cpython_find` hashes two `string_view`s each time an instance is made
   (`refuse_getattribute_override`, `allocator_is_objects`), 41 million instructions of the methods row's 3,600 (1.1 per cent).
+  Done 2026-12-05 with the batch: measured again, the cost was the store of an attribute the type lacks
+  (`refuse_absent_data_descriptor`, 6.4 per cent of the row), now a memo per class (DECISIONS).
 
 * **The batch** (A2's fourth step): D6, D7, D2, D3, F7 and `cpython_find`'s hashing. D7 done 2026-12-05 (DECISIONS; C-3-100:
   a comprehension adds by the operation at the item's position; sort -21.9 per cent). D6 done 2026-12-05 (DECISIONS;
-  C-6-31: a sort of exact ints, floats or strs compares them directly; sort a further -45.8 per cent). Next D2.
+  C-6-31: a sort of exact ints, floats or strs compares them directly; sort a further -45.8 per cent). D3 and
+  `cpython_find`'s hashing done 2026-12-05 (DECISIONS: an ASCII str is its own units and is scanned 32 bytes at a time, the
+  deep reprs at CPython's time; the attribute-store refusal asks a memo per class). Next D2; F7 is with the author.
 
 * **B1, `_decimal` over libmpdec 4.0.0** (2026-12-03, begun with the author's go-ahead): `runtime/prelude/_decimal.py` from
   `_decimal.c`, `runtime/src/decimal_core.hpp` (libmpdec's calls on packed numbers) and `decimal.cpp`; manifest `_decimal`
@@ -986,7 +990,8 @@ author has seen the measurement. In this order:
 * **A str keeps an ASCII text twice** (found with A1, 2026-12-01): `Str::index()` copies `text` into `units` for every str
   made, so each str costs a scan and a copy of its text beyond CPython's; the deep `repr` rows of C-3-96 take 2.5 to 4 times
   CPython's time for it (a dict nested 20 000 deep, 0.96 s against 0.23). A width-1 str could read `text` itself. For phase
-  2's costs.
+  2's costs. Done 2026-12-05 (D3 of the work list; DECISIONS): an ASCII str is its own units, scanned 32 bytes
+  at a time; the nesting 20 000 deep at CPython's time.
 * **The records** (the rows whose status is "Open (the records)"): corrected with the step that touches each.
 * **Sweeps owed** (RL-1076): the classes of A43's to A45's findings have no generated sweep kept but RL-924's
   (`keywordsweep`) and RL-947's (`strkeysweep`), both the F48 reviewer's. Owed: ~~RL-931 and RL-943 (a str subclass's
