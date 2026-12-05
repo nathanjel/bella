@@ -3,12 +3,17 @@
 // is held in the state and rethrown once the list is whole again, where CPython's C returns -1 and
 // goes to `fail`, so a merge's clean-up runs as it does there.
 //
-// CPython's special-case compares (latin strings, compact ints, floats) give what the general one
-// gives, so here they are the general one. unsafe_object_compare is not: on NotImplemented it asks
-// again, which a __lt__ that counts its calls can see. So is unsafe_tuple_compare, whose first
-// elements go through it.
+// CPython's special-case compares (unsafe_latin_compare, unsafe_long_compare, unsafe_float_compare)
+// compare two keys of the one exact type directly. Here so do int_lt, float_lt and str_lt,
+// for every exact int and str (CPython's take only the compact ints and the latin strs,
+// and send the others to unsafe_object_compare, whose answer for two of them is the same: D6 of
+// docs/phase2-work-list.md, C-6-31). unsafe_object_compare is not the general compare: on
+// NotImplemented it asks again, which a __lt__ that counts its calls can see. So is
+// unsafe_tuple_compare, whose first elements go through it; their == is direct when their kind is
+// (CPython's is the general one, whose answer for two of them is the same).
 #include <algorithm>
 #include <exception>
+#include <string_view>
 #include <vector>
 
 #include "bella/runtime.hpp"
@@ -62,7 +67,7 @@ struct Run {
     std::int64_t len;
     int power;
 };
-enum class Compare { Safe, UnsafeObject, Tuple };
+enum class Compare { Safe, UnsafeObject, Tuple, Int, Float, Str };
 
 struct MergeState {
     std::int64_t min_gallop = MIN_GALLOP;
@@ -94,26 +99,53 @@ bool unsafe_object_compare(Obj v, Obj w) {       // the type's own slot; on NotI
     if (r.get() == Obj::of(NOTIMPLEMENTED)) return safe_compare(v, w);
     return truth(r.get());
 }
+// Two exact ints, floats or strs, as the pre-sort check found every key (or every tuple's first item)
+inline int int_order(Obj v, Obj w) {             // long_compare: two immediates by their values, as CPython's compact ints
+    if (v.is_small() && w.is_small()) return (v.small_value() > w.small_value()) - (v.small_value() < w.small_value());
+    return big_compare(v, w);
+}
+bool int_lt(Obj v, Obj w) { return int_order(v, w) < 0; }                     // unsafe_long_compare
+bool float_lt(Obj v, Obj w) { return float_value(v) < float_value(w); }         // unsafe_float_compare
+std::string_view str_text(Obj v) { return static_cast<const Str*>(v.object())->text; }
+bool str_lt(Obj v, Obj w) { return str_text(v) < str_text(w); }  // unsafe_latin_compare: UTF-8's byte order is code point order
+bool first_equal(Compare elements, Obj v, Obj w) {   // a tuple's first items: PyObject_RichCompareBool(v, w, Py_EQ)
+    if (v == w) return true;
+    switch (elements) {
+        case Compare::Int: return int_order(v, w) == 0;
+        case Compare::Float: return float_value(v) == float_value(w);
+        case Compare::Str: return str_text(v) == str_text(w);
+        default: return equal_compare(v, w);
+    }
+}
 bool by_kind(Compare how, Obj v, Obj w, Compare elements);
 bool unsafe_tuple_compare(Obj v, Obj w, Compare elements) {
     const auto& vt = static_cast<Tuple*>(v.object())->items;
     const auto& wt = static_cast<Tuple*>(w.object())->items;
     std::size_t i = 0;
     for (; i < vt.size() && i < wt.size(); ++i)
-        if (!equal_compare(vt[i], wt[i])) break;
+        if (!(i == 0 ? first_equal(elements, vt[0], wt[0]) : equal_compare(vt[i], wt[i]))) break;
     if (i >= vt.size() || i >= wt.size()) return vt.size() < wt.size();
     if (i == 0) return by_kind(elements, vt[i], wt[i], Compare::Safe);
     return safe_compare(vt[i], wt[i]);
 }
 bool by_kind(Compare how, Obj v, Obj w, Compare elements) {
     switch (how) {
+        case Compare::Int: return int_lt(v, w);
+        case Compare::Float: return float_lt(v, w);
+        case Compare::Str: return str_lt(v, w);
         case Compare::UnsafeObject: return unsafe_object_compare(v, w);
         case Compare::Tuple: return unsafe_tuple_compare(v, w, elements);
         default: return safe_compare(v, w);
     }
 }
-// ISLT: 1, 0, or -1 with the exception kept for the end
+// ISLT: 1, 0, or -1 with the exception kept for the end; the direct compares raise nothing
 int islt(MergeState* ms, Obj x, Obj y) {
+    switch (ms->key_compare) {
+        case Compare::Int: return int_lt(x, y) ? 1 : 0;
+        case Compare::Float: return float_lt(x, y) ? 1 : 0;
+        case Compare::Str: return str_lt(x, y) ? 1 : 0;
+        default: break;
+    }
     try {
         return by_kind(ms->key_compare, x, y, ms->tuple_elem_compare) ? 1 : 0;
     } catch (...) {
@@ -571,7 +603,11 @@ void choose_compare(MergeState& ms, const Obj* keys, std::int64_t size) {
         }
     }
     Types& t = types();
-    ms.key_compare = !same_type || key_type == t.str || key_type == t.int_ || key_type == t.float_ ? Compare::Safe : Compare::UnsafeObject;
+    ms.key_compare = !same_type ? Compare::Safe
+                   : key_type == t.int_ ? Compare::Int
+                   : key_type == t.float_ ? Compare::Float
+                   : key_type == t.str ? Compare::Str
+                   : Compare::UnsafeObject;
     if (in_tuples) {
         ms.tuple_elem_compare = key_type == t.tuple ? Compare::Safe : ms.key_compare;
         ms.key_compare = Compare::Tuple;

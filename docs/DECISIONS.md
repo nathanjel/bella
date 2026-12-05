@@ -2326,3 +2326,17 @@ within 0.3.
 Found on the way (an older defect, fixed): a dict comprehension that unpacks (`{**d for d in ds}`, PEP 798, which is
 \[P2+\]) was not refused, since only a starred element was looked for; it now stops by name as the other three kinds do
 (`test_new_3_15_syntax_is_refused_by_name` holds all four).
+
+**2026-12-05 — D6 done: a sort of exact ints, floats or strs compares them directly.** `list.sort`'s check of the keys'
+types (`list_sort_impl`'s pre-sort check) now chooses, as CPython's does, a direct compare when every key, or every tuple's
+first item, is of one exact type: two ints by their values (`unsafe_long_compare`; two immediates inline, any others by
+`big_compare`), two floats by their doubles (`unsafe_float_compare`), two strs by their UTF-8 bytes, whose order is the code
+points' (`unsafe_latin_compare`). Before, those keys went to the general comparison, which answers the same. CPython takes
+the direct path only for compact ints and latin-1 strs and sends the others to `unsafe_object_compare`, whose answer for two
+exact ints or strs is again the same, so here every exact int and str takes it. A tuple's first items are also tested for
+equality directly when their kind is one of the three (CPython's test is the general one, with the same answer and no code of
+the program's). Which pairs are compared and in what order is unchanged: C-6-31 counts the comparisons of the tuples' later
+items, which are the program's own, across ints beyond the machine word, floats with signed zeros, infinities and NaNs, and
+strs of one, two and four bytes a character with lone surrogates; it passed with the general comparison before the change
+and passes after it. Measured (instructions, callgrind, against `e1862d1`): sort -45.8 per cent; `json.dumps`, method calls, strings and dicts
+within 0.3.

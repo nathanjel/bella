@@ -1,0 +1,12 @@
+{
+ "case": "C-6-31_sort_direct_compares.py",
+ "clause": "C-6-31",
+ "spec": "section 6 (list.sort, sorted)",
+ "status": "P1",
+ "source": "Objects/listobject.c (list_sort_impl's pre-sort check; unsafe_latin_compare, unsafe_long_compare, unsafe_float_compare, unsafe_tuple_compare)",
+ "recorded_with": "3.15.2",
+ "authoritative": true,
+ "stdout": "ints: 437549986 [-1000000000000000000000000000000, -9223372036854775809, -4611686018427387904] [9223372036854775808, 18446744073709551616, 1000000000000000000000000000000] [1000000000000000000000000000000, 18446744073709551616]\nruns: 778360211 True\nwide: 925934161 True\nfloats: [-inf, -1e+308, 0.0, -0.0, -0.0, 0.0, 5e-324, 1.5, 2.5, inf] [inf, 2.5, 1.5, 5e-324, 0.0, -0.0, -0.0, 0.0, -1e+308, -inf]\nnans: [-1.0, 3.0, nan, 1.0, 2.0, nan, 0.5]\nmany floats: 838131515 [-7127.857142857143, -7110.142857142857]\nstrs: [-1, 0, 97, 97, 97, 97, 97, 98, 101, 122, 122, 122, 233, 255, 256, 257, 8364, 55296, 57343, 65535, 128512] [0, 1, 1, 2, 2, 2, 3, 1, 1, 2, 2, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1]\nlatin: 63511834 ['abcd', 'aben', 'abib']\ntwo-byte: 986851853 zwze\u0408\nint pairs: 590361177 511 244 267\nstr pairs: 662637608 384 172\nfloat pairs: 450141154 290 126\nnested tuples: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] 234 117\nkey: 632785278 [21, 37, 123, 209, 225]\nint and bool: [False, True, 1, 2, 3] ['bool', 'bool', 'int', 'int', 'int']\nint and float: [-0.0, 0, 0.5, 1.5, 2, 3] [-1180591620717411303424, -1e+21, 1180591620717411303424, 1.5e+21]\nint subclass: [1, 3, 3, 5, 9] 9 9\none and none: [1] [] ['x'] [(1.0,)]\n",
+ "stderr": "",
+ "exit_code": 0
+}
