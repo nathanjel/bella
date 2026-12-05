@@ -1,71 +1,359 @@
-// What CPython's Objects/unicodectype.c answers, from the tables generated from the pin (tools/unicode_tables.py, licence register L-03).
+// str's character properties and case mappings: a C++ port of CPython 3.15.2's Objects/unicodectype.c whole, over the records it reads
+// (Objects/unicodetype_db.h, copied as unicodetype_db.inc by tools/unicodedata_source.py; licence register L-03), with
+// Include/cpython/unicodeobject.h's Py_UNICODE_* macros over them. The str methods, `_sre`, the parsers of int(), float() and
+// complex(), a format's digits and unicodedata's decimal, digit, numeric and identifier properties all read these records, as CPython's
+// do: one copy of the data, the pin's own (RL-438).
+//
+// Unicode character type helpers.
+//
+// Written by Marc-Andre Lemburg (mal@lemburg.com).
+// Modified for Python 2.0 by Fredrik Lundh (fredrik@pythonware.com)
+//
+// Copyright (c) Corporation for National Research Initiatives.
 #include <cstdint>
 
 #include "bella/runtime.hpp"
-
-#include "unicode_tables.inc"
+#include "unicodectype.hpp"
 
 namespace bella {
-namespace {
-template <std::size_t N>
-bool in_ranges(const CodePointRange (&table)[N], std::uint32_t ch) {
-    std::size_t lo = 0, hi = N;
-    while (lo < hi) {
-        std::size_t mid = (lo + hi) / 2;
-        if (ch < table[mid].first) hi = mid;
-        else if (ch > table[mid].last) lo = mid + 1;
-        else return true;
+// The C's names, as the C has them: the header's index1, index2 and SHIFT are its own, beside unicodedata_db.inc's
+namespace unicodetype {
+#define ALPHA_MASK 0x01
+#define DECIMAL_MASK 0x02
+#define DIGIT_MASK 0x04
+#define LOWER_MASK 0x08
+#define TITLE_MASK 0x40
+#define UPPER_MASK 0x80
+#define XID_START_MASK 0x100
+#define XID_CONTINUE_MASK 0x200
+#define PRINTABLE_MASK 0x400
+#define NUMERIC_MASK 0x800
+#define CASE_IGNORABLE_MASK 0x1000
+#define CASED_MASK 0x2000
+#define EXTENDED_CASE_MASK 0x4000
+
+typedef struct {
+    /*
+       These are either deltas to the character or offsets in
+       _PyUnicode_ExtendedCase.
+    */
+    const int upper;
+    const int lower;
+    const int title;
+    /* Note if more flag space is needed, decimal and digit could be unified. */
+    const unsigned char decimal;
+    const unsigned char digit;
+    const unsigned short flags;
+} _PyUnicode_TypeRecord;
+
+#include "unicodetype_db.inc"
+
+static const _PyUnicode_TypeRecord *
+gettyperecord(Py_UCS4 code)
+{
+    int index;
+
+    if (code >= 0x110000)
+        index = 0;
+    else
+    {
+        index = index1[(code>>SHIFT)];
+        index = index2[(index<<SHIFT)+(code&((1<<SHIFT)-1))];
     }
-    return false;
+
+    return &_PyUnicode_TypeRecords[index];
 }
-template <std::size_t N>
-std::uint32_t mapped_case(const CaseMapping (&table)[N], std::uint32_t ch) {
-    std::size_t lo = 0, hi = N;
-    while (lo < hi) {
-        std::size_t mid = (lo + hi) / 2;
-        if (table[mid].from == ch) return table[mid].to;
-        if (ch < table[mid].from) hi = mid;
-        else lo = mid + 1;
-    }
-    return ch;
+
+/* Returns the titlecase Unicode characters corresponding to ch or just
+   ch if no titlecase mapping is known. */
+
+Py_UCS4 _PyUnicode_ToTitlecase(Py_UCS4 ch)
+{
+    const _PyUnicode_TypeRecord *ctype = gettyperecord(ch);
+
+    if (ctype->flags & EXTENDED_CASE_MASK)
+        return _PyUnicode_ExtendedCase[ctype->title & 0xFFFF];
+    return ch + ctype->title;
 }
-template <std::size_t N>
-int mapped_full(const FullMapping (&table)[N], std::uint32_t ch, std::uint32_t* out) {   // the mapping's code points, or ch itself
-    std::size_t lo = 0, hi = N;
-    while (lo < hi) {
-        std::size_t mid = (lo + hi) / 2;
-        if (table[mid].from == ch) {
-            for (int i = 0; i < table[mid].count; ++i) out[i] = table[mid].to[i];
-            return table[mid].count;
-        }
-        if (ch < table[mid].from) hi = mid;
-        else lo = mid + 1;
-    }
-    out[0] = ch;
+
+/* Returns 1 for Unicode characters having the category 'Lt', 0
+   otherwise. */
+
+int _PyUnicode_IsTitlecase(Py_UCS4 ch)
+{
+    const _PyUnicode_TypeRecord *ctype = gettyperecord(ch);
+
+    return (ctype->flags & TITLE_MASK) != 0;
+}
+
+/* Returns 1 for Unicode characters having the XID_Start property, 0
+   otherwise. */
+
+int _PyUnicode_IsXidStart(Py_UCS4 ch)
+{
+    const _PyUnicode_TypeRecord *ctype = gettyperecord(ch);
+
+    return (ctype->flags & XID_START_MASK) != 0;
+}
+
+/* Returns 1 for Unicode characters having the XID_Continue property,
+   0 otherwise. */
+
+int _PyUnicode_IsXidContinue(Py_UCS4 ch)
+{
+    const _PyUnicode_TypeRecord *ctype = gettyperecord(ch);
+
+    return (ctype->flags & XID_CONTINUE_MASK) != 0;
+}
+
+/* Returns the integer decimal (0-9) for Unicode characters having
+   this property, -1 otherwise. */
+
+int _PyUnicode_ToDecimalDigit(Py_UCS4 ch)
+{
+    const _PyUnicode_TypeRecord *ctype = gettyperecord(ch);
+
+    return (ctype->flags & DECIMAL_MASK) ? ctype->decimal : -1;
+}
+
+int _PyUnicode_IsDecimalDigit(Py_UCS4 ch)
+{
+    if (_PyUnicode_ToDecimalDigit(ch) < 0)
+        return 0;
     return 1;
 }
-}  // namespace
-bool unicode_is_alpha(std::uint32_t ch) { return in_ranges(UNICODE_ALPHA, ch); }
-bool unicode_is_digit(std::uint32_t ch) { return in_ranges(UNICODE_DIGIT, ch); }
-bool unicode_is_numeric(std::uint32_t ch) { return in_ranges(UNICODE_NUMERIC, ch); }
-bool unicode_is_lowercase(std::uint32_t ch) { return in_ranges(UNICODE_LOWERCASE, ch); }
-bool unicode_is_uppercase(std::uint32_t ch) { return in_ranges(UNICODE_UPPERCASE, ch); }
-bool unicode_is_titlecase(std::uint32_t ch) { return in_ranges(UNICODE_TITLECASE, ch); }
-bool unicode_is_cased(std::uint32_t ch) { return in_ranges(UNICODE_CASED, ch); }
-bool unicode_is_case_ignorable(std::uint32_t ch) { return in_ranges(UNICODE_CASE_IGNORABLE, ch); }
-int unicode_lower_full(std::uint32_t ch, std::uint32_t* out) { return mapped_full(UNICODE_LOWER_FULL, ch, out); }
-int unicode_upper_full(std::uint32_t ch, std::uint32_t* out) { return mapped_full(UNICODE_UPPER_FULL, ch, out); }
-int unicode_title_full(std::uint32_t ch, std::uint32_t* out) { return mapped_full(UNICODE_TITLE_FULL, ch, out); }
-int unicode_fold_full(std::uint32_t ch, std::uint32_t* out) { return mapped_full(UNICODE_FOLD_FULL, ch, out); }
-bool unicode_is_decimal(std::uint32_t ch) { return in_ranges(UNICODE_DECIMAL, ch); }
-bool unicode_is_space(std::uint32_t ch) { return in_ranges(UNICODE_SPACE, ch); }
-bool unicode_is_linebreak(std::uint32_t ch) { return in_ranges(UNICODE_LINEBREAK, ch); }
-bool unicode_is_alnum(std::uint32_t ch) { return in_ranges(UNICODE_ALNUM, ch); }
-bool unicode_is_printable(std::uint32_t ch) { return in_ranges(UNICODE_PRINTABLE, ch); }
-bool unicode_is_xid_start(std::uint32_t ch) { return in_ranges(UNICODE_XID_START, ch); }
-bool unicode_is_xid_continue(std::uint32_t ch) { return in_ranges(UNICODE_XID_CONTINUE, ch); }
-std::uint32_t unicode_to_lower(std::uint32_t ch) { return mapped_case(UNICODE_LOWER, ch); }
-std::uint32_t unicode_to_upper(std::uint32_t ch) { return mapped_case(UNICODE_UPPER, ch); }
+
+/* Returns the integer digit (0-9) for Unicode characters having
+   this property, -1 otherwise. */
+
+int _PyUnicode_ToDigit(Py_UCS4 ch)
+{
+    const _PyUnicode_TypeRecord *ctype = gettyperecord(ch);
+
+    return (ctype->flags & DIGIT_MASK) ? ctype->digit : -1;
+}
+
+int _PyUnicode_IsDigit(Py_UCS4 ch)
+{
+    if (_PyUnicode_ToDigit(ch) < 0)
+        return 0;
+    return 1;
+}
+
+/* Returns the numeric value as double for Unicode characters having
+   this property, -1.0 otherwise. */
+
+int _PyUnicode_IsNumeric(Py_UCS4 ch)
+{
+    const _PyUnicode_TypeRecord *ctype = gettyperecord(ch);
+
+    return (ctype->flags & NUMERIC_MASK) != 0;
+}
+
+/* Returns 1 for Unicode characters that repr() may use in its output,
+   and 0 for characters to be hex-escaped.
+
+   See documentation of `str.isprintable` for details.
+*/
+int _PyUnicode_IsPrintable(Py_UCS4 ch)
+{
+    const _PyUnicode_TypeRecord *ctype = gettyperecord(ch);
+
+    return (ctype->flags & PRINTABLE_MASK) != 0;
+}
+
+/* Returns 1 for Unicode characters having the category 'Ll', 0
+   otherwise. */
+
+int _PyUnicode_IsLowercase(Py_UCS4 ch)
+{
+    const _PyUnicode_TypeRecord *ctype = gettyperecord(ch);
+
+    return (ctype->flags & LOWER_MASK) != 0;
+}
+
+/* Returns 1 for Unicode characters having the category 'Lu', 0
+   otherwise. */
+
+int _PyUnicode_IsUppercase(Py_UCS4 ch)
+{
+    const _PyUnicode_TypeRecord *ctype = gettyperecord(ch);
+
+    return (ctype->flags & UPPER_MASK) != 0;
+}
+
+/* Returns the uppercase Unicode characters corresponding to ch or just
+   ch if no uppercase mapping is known. */
+
+Py_UCS4 _PyUnicode_ToUppercase(Py_UCS4 ch)
+{
+    const _PyUnicode_TypeRecord *ctype = gettyperecord(ch);
+
+    if (ctype->flags & EXTENDED_CASE_MASK)
+        return _PyUnicode_ExtendedCase[ctype->upper & 0xFFFF];
+    return ch + ctype->upper;
+}
+
+/* Returns the lowercase Unicode characters corresponding to ch or just
+   ch if no lowercase mapping is known. */
+
+Py_UCS4 _PyUnicode_ToLowercase(Py_UCS4 ch)
+{
+    const _PyUnicode_TypeRecord *ctype = gettyperecord(ch);
+
+    if (ctype->flags & EXTENDED_CASE_MASK)
+        return _PyUnicode_ExtendedCase[ctype->lower & 0xFFFF];
+    return ch + ctype->lower;
+}
+
+int _PyUnicode_ToLowerFull(Py_UCS4 ch, Py_UCS4 *res)
+{
+    const _PyUnicode_TypeRecord *ctype = gettyperecord(ch);
+
+    if (ctype->flags & EXTENDED_CASE_MASK) {
+        int index = ctype->lower & 0xFFFF;
+        int n = ctype->lower >> 24;
+        int i;
+        for (i = 0; i < n; i++)
+            res[i] = _PyUnicode_ExtendedCase[index + i];
+        return n;
+    }
+    res[0] = ch + ctype->lower;
+    return 1;
+}
+
+int _PyUnicode_ToTitleFull(Py_UCS4 ch, Py_UCS4 *res)
+{
+    const _PyUnicode_TypeRecord *ctype = gettyperecord(ch);
+
+    if (ctype->flags & EXTENDED_CASE_MASK) {
+        int index = ctype->title & 0xFFFF;
+        int n = ctype->title >> 24;
+        int i;
+        for (i = 0; i < n; i++)
+            res[i] = _PyUnicode_ExtendedCase[index + i];
+        return n;
+    }
+    res[0] = ch + ctype->title;
+    return 1;
+}
+
+int _PyUnicode_ToUpperFull(Py_UCS4 ch, Py_UCS4 *res)
+{
+    const _PyUnicode_TypeRecord *ctype = gettyperecord(ch);
+
+    if (ctype->flags & EXTENDED_CASE_MASK) {
+        int index = ctype->upper & 0xFFFF;
+        int n = ctype->upper >> 24;
+        int i;
+        for (i = 0; i < n; i++)
+            res[i] = _PyUnicode_ExtendedCase[index + i];
+        return n;
+    }
+    res[0] = ch + ctype->upper;
+    return 1;
+}
+
+int _PyUnicode_ToFoldedFull(Py_UCS4 ch, Py_UCS4 *res)
+{
+    const _PyUnicode_TypeRecord *ctype = gettyperecord(ch);
+
+    if (ctype->flags & EXTENDED_CASE_MASK && (ctype->lower >> 20) & 7) {
+        int index = (ctype->lower & 0xFFFF) + (ctype->lower >> 24);
+        int n = (ctype->lower >> 20) & 7;
+        int i;
+        for (i = 0; i < n; i++)
+            res[i] = _PyUnicode_ExtendedCase[index + i];
+        return n;
+    }
+    return _PyUnicode_ToLowerFull(ch, res);
+}
+
+int _PyUnicode_IsCased(Py_UCS4 ch)
+{
+    const _PyUnicode_TypeRecord *ctype = gettyperecord(ch);
+
+    return (ctype->flags & CASED_MASK) != 0;
+}
+
+int _PyUnicode_IsCaseIgnorable(Py_UCS4 ch)
+{
+    const _PyUnicode_TypeRecord *ctype = gettyperecord(ch);
+
+    return (ctype->flags & CASE_IGNORABLE_MASK) != 0;
+}
+
+/* Returns 1 for Unicode characters having the category 'Ll', 'Lu', 'Lt',
+   'Lo' or 'Lm',  0 otherwise. */
+
+int _PyUnicode_IsAlpha(Py_UCS4 ch)
+{
+    const _PyUnicode_TypeRecord *ctype = gettyperecord(ch);
+
+    return (ctype->flags & ALPHA_MASK) != 0;
+}
+
+
+// Objects/unicodeobject.c: the helper array of Py_UNICODE_ISSPACE
+static const unsigned char _Py_ascii_whitespace[] = {
+    0, 0, 0, 0, 0, 0, 0, 0,
+/*     case 0x0009: * CHARACTER TABULATION */
+/*     case 0x000A: * LINE FEED */
+/*     case 0x000B: * LINE TABULATION */
+/*     case 0x000C: * FORM FEED */
+/*     case 0x000D: * CARRIAGE RETURN */
+    0, 1, 1, 1, 1, 1, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0,
+/*     case 0x001C: * FILE SEPARATOR */
+/*     case 0x001D: * GROUP SEPARATOR */
+/*     case 0x001E: * RECORD SEPARATOR */
+/*     case 0x001F: * UNIT SEPARATOR */
+    0, 0, 0, 0, 1, 1, 1, 1,
+/*     case 0x0020: * SPACE */
+    1, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0,
+
+    0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0
+};
+}  // namespace unicodetype
+
+// Include/cpython/unicodeobject.h's macros, by the runtime's names
+using namespace unicodetype;
+bool unicode_is_space(std::uint32_t ch) { return ch < 128 ? _Py_ascii_whitespace[ch] != 0 : _PyUnicode_IsWhitespace(ch) != 0; }   // Py_UNICODE_ISSPACE
+bool unicode_is_lowercase(std::uint32_t ch) { return _PyUnicode_IsLowercase(ch) != 0; }
+bool unicode_is_uppercase(std::uint32_t ch) { return _PyUnicode_IsUppercase(ch) != 0; }
+bool unicode_is_titlecase(std::uint32_t ch) { return _PyUnicode_IsTitlecase(ch) != 0; }
+bool unicode_is_linebreak(std::uint32_t ch) { return _PyUnicode_IsLinebreak(ch) != 0; }
+std::uint32_t unicode_to_lower(std::uint32_t ch) { return _PyUnicode_ToLowercase(ch); }
+std::uint32_t unicode_to_upper(std::uint32_t ch) { return _PyUnicode_ToUppercase(ch); }
+bool unicode_is_decimal(std::uint32_t ch) { return _PyUnicode_IsDecimalDigit(ch) != 0; }
+bool unicode_is_digit(std::uint32_t ch) { return _PyUnicode_IsDigit(ch) != 0; }
+bool unicode_is_numeric(std::uint32_t ch) { return _PyUnicode_IsNumeric(ch) != 0; }
+bool unicode_is_printable(std::uint32_t ch) { return _PyUnicode_IsPrintable(ch) != 0; }
+int unicode_to_decimal(std::uint32_t ch) { return _PyUnicode_ToDecimalDigit(ch); }   // Py_UNICODE_TODECIMAL
+bool unicode_is_alpha(std::uint32_t ch) { return _PyUnicode_IsAlpha(ch) != 0; }
+bool unicode_is_alnum(std::uint32_t ch) {         // Py_UNICODE_ISALNUM
+    return _PyUnicode_IsAlpha(ch) || _PyUnicode_IsDecimalDigit(ch) || _PyUnicode_IsDigit(ch) || _PyUnicode_IsNumeric(ch);
+}
+// the functions the C calls by their own names
+bool unicode_is_cased(std::uint32_t ch) { return _PyUnicode_IsCased(ch) != 0; }
+bool unicode_is_case_ignorable(std::uint32_t ch) { return _PyUnicode_IsCaseIgnorable(ch) != 0; }
+bool unicode_is_xid_start(std::uint32_t ch) { return _PyUnicode_IsXidStart(ch) != 0; }
+bool unicode_is_xid_continue(std::uint32_t ch) { return _PyUnicode_IsXidContinue(ch) != 0; }
+int unicode_lower_full(std::uint32_t ch, std::uint32_t* out) { return _PyUnicode_ToLowerFull(ch, out); }
+int unicode_upper_full(std::uint32_t ch, std::uint32_t* out) { return _PyUnicode_ToUpperFull(ch, out); }
+int unicode_title_full(std::uint32_t ch, std::uint32_t* out) { return _PyUnicode_ToTitleFull(ch, out); }
+int unicode_fold_full(std::uint32_t ch, std::uint32_t* out) { return _PyUnicode_ToFoldedFull(ch, out); }
+
 // Objects/unicodeobject.c: what int(), float() and complex() parse a str as. ASCII is itself; past it a Unicode space is a space and a
 // decimal digit its ASCII digit, and the first character that is neither (DEL among them) is a '?' that ends the text
 const std::string& decimal_and_space_to_ascii(const Str* s, std::string& out) {

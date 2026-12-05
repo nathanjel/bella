@@ -85,7 +85,9 @@ REFUSED = 70
 BUILD = ROOT / "build" / "compiled"
 INCLUDE = ROOT / "runtime" / "include"
 SOURCES = sorted((ROOT / "runtime" / "src").glob("*.cpp"))
-INCLUDED = sorted((ROOT / "runtime" / "src").glob("*.inc"))       # generated tables the sources include
+# what the sources include beside runtime/include: generated tables and the private headers (decimal_core.hpp, unicodectype.hpp),
+# part of the runtime's key, so that an edit of one alone builds the library again
+INCLUDED = sorted((ROOT / "runtime" / "src").glob("*.inc")) + sorted((ROOT / "runtime" / "src").glob("*.hpp"))
 # vendored C libraries built into the runtime (docs/licences.md), each with the defines its own build gives it: zlib 1.3.2, the
 # pin's, for the zlib module (runtime/src/zlib.cpp); libmpdec 4.0.0, the pin's, for _decimal (runtime/src/decimal.cpp), as its
 # ./configure compiles it on x86-64 (MACHINE=x64: the 64-bit configuration and the gcc inline assembler)

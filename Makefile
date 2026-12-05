@@ -99,7 +99,6 @@ record:
 verify:
 	$(PY) conformance/harness.py verify
 	$(PY) tools/cpython_names.py --check
-	$(PY) tools/unicode_tables.py --check
 	$(PY) tools/opcode_tables.py --check
 	$(PY) tools/bootstrap_frames.py --check
 	$(PY) tools/shim_names.py --check

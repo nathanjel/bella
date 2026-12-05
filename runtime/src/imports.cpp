@@ -859,6 +859,44 @@ Ref i_as_double(Obj, Args a) {                   // PyFloat_AsDouble for a prelu
     positional_only(a, "_as_double", 1, 1);
     return float_ref(float_as_double(a.pos(0)));
 }
+namespace {
+// A C function's calling convention, checked before its body runs (Objects/methodobject.c): METH_O's cfunction_vectorcall_O refuses
+// keywords and then any count but one, and gives the argument; METH_FASTCALL's refuses keywords and the clinic's
+// _PyArg_CheckPositional the count. `qualname` is _PyObject_FunctionStr's (the module's name, or the type's, before the function's),
+// `name` the clinic's own. A prelude hands them its function's *args and **kwds (RL-439: once here, not typed again in each file)
+const std::vector<Obj>& convention_args(Obj v) {
+    if (!is_kind(v, Kind::Tuple)) throw NotImplemented("a primitive of the runtime handed a '" + type_of(v)->name + "' object where it takes a tuple");
+    return static_cast<Tuple*>(v.object())->items;
+}
+void no_keywords(const std::string& qualname, Obj kwds) {
+    if (!is_kind(kwds, Kind::Dict)) throw NotImplemented("a primitive of the runtime handed a '" + type_of(kwds)->name + "' object where it takes a dict");
+    if (static_cast<Dict*>(kwds.object())->used != 0) raise_new("TypeError", qualname + "() takes no keyword arguments");
+}
+Ref i_cfunction_o(Obj, Args a) {                 // (qualname, args, kwds) -> the one argument
+    positional_only(a, "_cfunction_o", 3, 3);
+    const std::string& qualname = name_arg(a.pos(0))->text;
+    const auto& args = convention_args(a.pos(1));
+    no_keywords(qualname, a.pos(2));
+    if (args.size() != 1) raise_new("TypeError", qualname + "() takes exactly one argument (" + std::to_string(args.size()) + " given)");
+    return Ref::share(args[0]);
+}
+Ref i_cfunction_fastcall(Obj, Args a) {          // (qualname, name, args, kwds, low, high) -> None
+    positional_only(a, "_cfunction_fastcall", 6, 6);
+    const std::string& qualname = name_arg(a.pos(0))->text;
+    const std::string& name = name_arg(a.pos(1))->text;
+    const std::size_t nargs = convention_args(a.pos(2)).size();
+    no_keywords(qualname, a.pos(3));
+    const auto low = static_cast<std::size_t>(index_value(a.pos(4))), high = static_cast<std::size_t>(index_value(a.pos(5)));
+    auto plural = [](std::size_t n) { return n == 1 ? "" : "s"; };
+    if (nargs < low)
+        raise_new("TypeError", name + " expected " + (low == high ? "" : "at least ") + std::to_string(low) + " argument" + plural(low) +
+                                   ", got " + std::to_string(nargs));
+    if (nargs > high)
+        raise_new("TypeError", name + " expected " + (low == high ? "" : "at most ") + std::to_string(high) + " argument" + plural(high) +
+                                   ", got " + std::to_string(nargs));
+    return none_ref();
+}
+}  // namespace
 Ref i_unpack_keywords(Obj, Args a) {
     positional_only(a, "_unpack_keywords", 9, 9);
     const std::string fname = name_arg(a.pos(0))->text;
@@ -929,7 +967,8 @@ Ref i_bella_module_set(Obj self, Args a) {        // (name, value): PyModule_Add
     return none_ref();
 }
 void fill_in_python(Module* m, const char* name, const char* types_module, Ref (*body)(Module*),
-                    std::initializer_list<std::pair<const char*, NativeFn>> primitives) {
+                    std::initializer_list<std::pair<const char*, NativeFn>> primitives,
+                    std::span<const std::pair<const char*, NativeFn>> more = {}) {
     Module* ns = new_module(name);
     forget_module(ns);
     {                                            // tp_alloc: what a type's __new__ makes its instance with, in every such file
@@ -943,6 +982,10 @@ void fill_in_python(Module* m, const char* name, const char* types_module, Ref (
         dict_set(ns->dict, Obj::of(BELLA_NAME("_bella_module_set")), setter.get());
         Ref unpack = own(new Builtin("_unpack_keywords", i_unpack_keywords));   // _PyArg_UnpackKeywords, in every such file
         dict_set(ns->dict, Obj::of(BELLA_NAME("_unpack_keywords")), unpack.get());
+        Ref meth_o = own(new Builtin("_cfunction_o", i_cfunction_o));   // the calling conventions' checks, in every such file (RL-439)
+        dict_set(ns->dict, Obj::of(BELLA_NAME("_cfunction_o")), meth_o.get());
+        Ref fastcall = own(new Builtin("_cfunction_fastcall", i_cfunction_fastcall));
+        dict_set(ns->dict, Obj::of(BELLA_NAME("_cfunction_fastcall")), fastcall.get());
         Ref index = own(new Builtin("_number_index", i_number_index));   // PyNumber_Index, with its messages, in every such file
         dict_set(ns->dict, Obj::of(BELLA_NAME("_number_index")), index.get());
         Ref as_double = own(new Builtin("_as_double", i_as_double));   // PyFloat_AsDouble, with its messages, in every such file
@@ -981,6 +1024,10 @@ void fill_in_python(Module* m, const char* name, const char* types_module, Ref (
         dict_set(ns->dict, Obj::of(BELLA_NAME("_dict_set_hashed")), set_hashed.get());
     }
     for (auto [primitive, fn] : primitives) {
+        Ref b = own(new Builtin(primitive, fn));
+        dict_set(ns->dict, Obj::of(N(primitive)), b.get());
+    }
+    for (auto [primitive, fn] : more) {
         Ref b = own(new Builtin(primitive, fn));
         dict_set(ns->dict, Obj::of(N(primitive)), b.get());
     }
@@ -1463,8 +1510,8 @@ void fill_cmath(Module* m) {
                    {{"_libm", i_libm}, {"_as_c_complex", i_as_c_complex}, {"_bella_refuse", i_bella_refuse}});
 }
 void fill_unicodedata(Module* m) {
-    fill_in_python(m, "unicodedata", "unicodedata", prelude_unicodedata::module_body,
-                   {{"_ucd_call", i_ucd_call}, {"_tp_name", i_tp_name}, {"_bella_refuse", i_bella_refuse}});
+    fill_in_python(m, "unicodedata", "unicodedata", prelude_unicodedata::module_body, {{"_tp_name", i_tp_name}, {"_bella_refuse", i_bella_refuse}},
+                   unicodedata_primitives());
 }
 namespace {
 void fill_digest(Module* m, const char* name, Ref (*body)(Module*)) {   // the digest modules share their primitives (hashes.cpp)

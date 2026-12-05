@@ -637,7 +637,7 @@ void fill_time(Module* m);                        // runtime/prelude/time.py: cl
 void fill_math_integer(Module* m);                // runtime/prelude/_math_integer.py: math.integer
 void fill_cmath(Module* m);                       // runtime/prelude/cmath.py
 void fill_unicodedata(Module* m);                 // runtime/prelude/unicodedata.py
-Ref i_ucd_call(Obj, Args a);                      // unicodedata's primitives (runtime/src/unicodedata.cpp)
+std::span<const std::pair<const char*, NativeFn>> unicodedata_primitives();   // one per operation (runtime/src/unicodedata.cpp)
 int unicode_to_decimal(std::uint32_t ch);         // Py_UNICODE_TODECIMAL: -1 for none (runtime/src/unicodedata.cpp, the type records)
 bool unicode_name(std::uint32_t ch, std::string& out);   // the name C API's getname, aliases and named sequences included
 // _PyUnicode_TransformDecimalAndSpaceToASCII (runtime/src/unicode.cpp): an ASCII str's own text, else the transformed text in `buffer`

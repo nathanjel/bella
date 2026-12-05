@@ -369,7 +369,7 @@ def pidfd_send_signal(*args: object, **kwds: object) -> None:   # signal_pidfd_s
 def pthread_kill(*args: object, **kwds: object) -> None:   # signal_pthread_kill_impl
     _positional("pthread_kill", args, kwds, 2)
     if not _has_slot(args[0], "__index__"):   # PyIndex_Check, _PyArg_BadArgument
-        raise TypeError("pthread_kill() argument 1 must be int, not " + ("None" if args[0] is None else _tp_name(args[0])[:50]))
+        raise TypeError("pthread_kill() argument 1 must be int, not " + ("None" if args[0] is None else bytes.decode(str.encode(_tp_name(args[0]), "utf-8")[:50], "utf-8", "ignore")))
     thread_id = _number_index(args[0])           # unsigned_long(bitwise=True): 64 bits, with a warning for an int that has more
     if not -(2**63) <= thread_id < 2**64:
         _warn("integer value out of range", "DeprecationWarning")

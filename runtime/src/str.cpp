@@ -49,14 +49,11 @@ Ref piece(Obj self, const Cps& cps, std::size_t from, std::size_t to) {
     return make(std::u32string_view(cps).substr(from, to - from));
 }
 
-// Py_UNICODE_ISSPACE: the ASCII whitespace table, else _PyUnicode_IsWhitespace (Unicode 17.0.0's
-// White_Space characters, as CPython's tables list them)
+// Py_UNICODE_ISSPACE: the ASCII whitespace table (_Py_ascii_whitespace), inline here for split() and strip(), else the records'
+// _PyUnicode_IsWhitespace (unicode.cpp)
 bool is_space(char32_t c) {
     if (c < 128) return c == ' ' || (c >= 0x09 && c <= 0x0D) || (c >= 0x1C && c <= 0x1F);
-    switch (c) {
-        case 0x85: case 0xA0: case 0x1680: case 0x2028: case 0x2029: case 0x202F: case 0x205F: case 0x3000: return true;
-        default: return c >= 0x2000 && c <= 0x200A;
-    }
+    return unicode_is_space(c);
 }
 
 void no_keywords(Args a, const char* method) {
@@ -604,8 +601,8 @@ Ref str_splitlines_m(Obj self, Args a) {         // unicode_splitlines_impl(keep
         if (a.kwnames[k]->text != "keepends") unexpected_keyword("splitlines()", a.kwnames[k], {"keepends"});
         keepends = truth(a.kw(k));
     }
-    auto is_break = [](char32_t c) {             // Py_UNICODE_ISLINEBREAK
-        return c == U'\n' || c == U'\v' || c == U'\f' || c == U'\r' || c == 0x1c || c == 0x1d || c == 0x1e || c == 0x85 || c == 0x2028 || c == 0x2029;
+    auto is_break = [](char32_t c) {             // stringlib's BLOOM_LINEBREAK: ascii_linebreak, else Py_UNICODE_ISLINEBREAK
+        return c < 128 ? (c >= U'\n' && c <= U'\r') || (c >= 0x1c && c <= 0x1e) : unicode_is_linebreak(c);
     };
     Ref out = list_new({});
     std::size_t n = s->length;

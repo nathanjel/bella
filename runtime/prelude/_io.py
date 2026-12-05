@@ -3433,7 +3433,7 @@ class TextIOWrapper(_TextIOBase):
         if errors is _ABSENT or errors is None:
             errors = "strict"
         elif not issubclass(type(errors), str):
-            raise TypeError("TextIOWrapper() argument 'errors' must be str or None, not " + _tp_name(errors)[:50])
+            raise TypeError("TextIOWrapper() argument 'errors' must be str or None, not " + bytes.decode(str.encode(_tp_name(errors), "utf-8")[:50], "utf-8", "ignore"))
         else:
             _c_string(errors, "TextIOWrapper() argument 'errors'")   # checked as a C string; the object is kept as it was given
         _tw_validate_newline(newline)

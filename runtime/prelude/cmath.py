@@ -15,6 +15,8 @@ try:
     _as_c_complex                                # noqa: B018  # PyComplex_AsCComplex: (real, imag)
     _as_double                                   # noqa: B018  # PyFloat_AsDouble
     _unpack_keywords                             # noqa: B018  # _PyArg_UnpackKeywords
+    _cfunction_o                                 # noqa: B018  # METH_O's check
+    _cfunction_fastcall                          # noqa: B018  # METH_FASTCALL's, with _PyArg_CheckPositional
     _bella_refuse                                # noqa: B018  # a stop by name
 except NameError:
     from collections.abc import Callable
@@ -25,6 +27,8 @@ except NameError:
 
     _libm: Callable[..., Any] = _missing
     _unpack_keywords: Callable[..., Any] = _missing
+    _cfunction_o: Callable[..., Any] = _missing
+    _cfunction_fastcall: Callable[..., Any] = _missing
     _bella_refuse: Callable[..., Any] = _missing
 
     def _as_c_complex(value: object) -> tuple[float, float]:   # for probing this file under CPython
@@ -543,24 +547,7 @@ def _tanh(x: float, y: float) -> tuple[float, float, int]:
     return rr, ri, 0
 
 
-# ---- the clinic's wrappers ------------------------------------------------------------------------------------------------------
-
-def _one(name: str, args: tuple[object, ...], kwds: dict[str, object]) -> object:   # METH_O
-    if kwds:
-        raise TypeError("cmath." + name + "() takes no keyword arguments")
-    if len(args) != 1:
-        raise TypeError("cmath." + name + "() takes exactly one argument (" + str(len(args)) + " given)")
-    return args[0]
-
-
-def _positional(name: str, args: tuple[object, ...], kwds: dict[str, object], low: int, high: int) -> None:   # METH_FASTCALL
-    if kwds:                                                                                                       # with _PyArg_CheckPositional
-        raise TypeError("cmath." + name + "() takes no keyword arguments")
-    if len(args) < low:
-        raise TypeError(name + " expected " + ("at least " if low < high else "") + str(low) + " argument" + ("" if low == 1 else "s") + ", got " + str(len(args)))
-    if len(args) > high:
-        raise TypeError(name + " expected " + ("at most " if low < high else "") + str(high) + " argument" + ("" if high == 1 else "s") + ", got " + str(len(args)))
-
+# ---- the clinic's wrappers (the calling conventions' checks are the runtime's: _cfunction_o, _cfunction_fastcall) -------------------
 
 def _double(value: object) -> float:            # the clinic's `double`: a float itself read directly, else PyFloat_AsDouble
     if type(value) is float:
@@ -568,8 +555,8 @@ def _double(value: object) -> float:            # the clinic's `double`: a float
     return _as_double(value)
 
 
-def _protected(name: str, args: tuple[object, ...], kwds: dict[str, object], impl: object) -> complex:   # Py_complex_protected
-    x, y = _as_c_complex(_one(name, args, kwds))
+def _protected(qualname: str, args: tuple[object, ...], kwds: dict[str, object], impl: object) -> complex:   # Py_complex_protected
+    x, y = _as_c_complex(_cfunction_o(qualname, args, kwds))
     rr, ri, err = impl(x, y)  # type: ignore[operator]
     if err == _EDOM:
         raise ValueError("math domain error")
@@ -588,77 +575,77 @@ def _math_error(err: int) -> None:
 
 def acos(*args: object, **kwds: object) -> complex:
     """Return the arc cosine of z."""
-    return _protected("acos", args, kwds, _acos)
+    return _protected("cmath.acos", args, kwds, _acos)
 
 
 def acosh(*args: object, **kwds: object) -> complex:
     """Return the inverse hyperbolic cosine of z."""
-    return _protected("acosh", args, kwds, _acosh)
+    return _protected("cmath.acosh", args, kwds, _acosh)
 
 
 def asin(*args: object, **kwds: object) -> complex:
     """Return the arc sine of z."""
-    return _protected("asin", args, kwds, _asin)
+    return _protected("cmath.asin", args, kwds, _asin)
 
 
 def asinh(*args: object, **kwds: object) -> complex:
     """Return the inverse hyperbolic sine of z."""
-    return _protected("asinh", args, kwds, _asinh)
+    return _protected("cmath.asinh", args, kwds, _asinh)
 
 
 def atan(*args: object, **kwds: object) -> complex:
     """Return the arc tangent of z."""
-    return _protected("atan", args, kwds, _atan)
+    return _protected("cmath.atan", args, kwds, _atan)
 
 
 def atanh(*args: object, **kwds: object) -> complex:
     """Return the inverse hyperbolic tangent of z."""
-    return _protected("atanh", args, kwds, _atanh)
+    return _protected("cmath.atanh", args, kwds, _atanh)
 
 
 def cos(*args: object, **kwds: object) -> complex:
     """Return the cosine of z."""
-    return _protected("cos", args, kwds, _cos)
+    return _protected("cmath.cos", args, kwds, _cos)
 
 
 def cosh(*args: object, **kwds: object) -> complex:
     """Return the hyperbolic cosine of z."""
-    return _protected("cosh", args, kwds, _cosh)
+    return _protected("cmath.cosh", args, kwds, _cosh)
 
 
 def exp(*args: object, **kwds: object) -> complex:
     """Return the exponential value e**z."""
-    return _protected("exp", args, kwds, _exp)
+    return _protected("cmath.exp", args, kwds, _exp)
 
 
 def log10(*args: object, **kwds: object) -> complex:
     """Return the base-10 logarithm of z."""
-    return _protected("log10", args, kwds, _log10)
+    return _protected("cmath.log10", args, kwds, _log10)
 
 
 def sin(*args: object, **kwds: object) -> complex:
     """Return the sine of z."""
-    return _protected("sin", args, kwds, _sin)
+    return _protected("cmath.sin", args, kwds, _sin)
 
 
 def sinh(*args: object, **kwds: object) -> complex:
     """Return the hyperbolic sine of z."""
-    return _protected("sinh", args, kwds, _sinh)
+    return _protected("cmath.sinh", args, kwds, _sinh)
 
 
 def sqrt(*args: object, **kwds: object) -> complex:
     """Return the square root of z."""
-    return _protected("sqrt", args, kwds, _sqrt)
+    return _protected("cmath.sqrt", args, kwds, _sqrt)
 
 
 def tan(*args: object, **kwds: object) -> complex:
     """Return the tangent of z."""
-    return _protected("tan", args, kwds, _tan)
+    return _protected("cmath.tan", args, kwds, _tan)
 
 
 def tanh(*args: object, **kwds: object) -> complex:
     """Return the hyperbolic tangent of z."""
-    return _protected("tanh", args, kwds, _tanh)
+    return _protected("cmath.tanh", args, kwds, _tanh)
 
 
 def log(*args: object, **kwds: object) -> complex:
@@ -666,7 +653,7 @@ def log(*args: object, **kwds: object) -> complex:
 
 If the base is not specified, returns the natural logarithm (base e)
 of z."""
-    _positional("log", args, kwds, 1, 2)
+    _cfunction_fastcall("cmath.log", "log", args, kwds, 1, 2)
     x, y = _as_c_complex(args[0])
     rr, ri, err = _log(x, y)                     # errno = 0; x = c_log(x)
     if len(args) == 2:
@@ -682,7 +669,7 @@ of z."""
 
 def phase(*args: object, **kwds: object) -> float:
     """Return argument, also known as the phase angle, of a complex."""
-    x, y = _as_c_complex(_one("phase", args, kwds))
+    x, y = _as_c_complex(_cfunction_o("cmath.phase", args, kwds))
     phi, err = _libm("atan2", y, x)              # should not cause any exception; the C library may say ERANGE where it underflows
     if err != 0:
         _math_error(err)
@@ -693,7 +680,7 @@ def polar(*args: object, **kwds: object) -> tuple[float, float]:
     """Convert a complex from rectangular coordinates to polar coordinates.
 
 r is the distance from 0 and phi the phase angle."""
-    x, y = _as_c_complex(_one("polar", args, kwds))
+    x, y = _as_c_complex(_cfunction_o("cmath.polar", args, kwds))
     phi = _c("atan2", y, x)
     r, err = _c_abs(x, y)
     if err != 0:
@@ -703,7 +690,7 @@ r is the distance from 0 and phi the phase angle."""
 
 def rect(*args: object, **kwds: object) -> complex:
     """Convert from polar coordinates to rectangular coordinates."""
-    _positional("rect", args, kwds, 2, 2)
+    _cfunction_fastcall("cmath.rect", "rect", args, kwds, 2, 2)
     r = _double(args[0])
     phi = _double(args[1])
     if not _isfinite(r) or not _isfinite(phi):
@@ -730,19 +717,19 @@ def rect(*args: object, **kwds: object) -> complex:
 
 def isfinite(*args: object, **kwds: object) -> bool:
     """Return True if both the real and imaginary parts of z are finite, else False."""
-    x, y = _as_c_complex(_one("isfinite", args, kwds))
+    x, y = _as_c_complex(_cfunction_o("cmath.isfinite", args, kwds))
     return _isfinite(x) and _isfinite(y)
 
 
 def isnan(*args: object, **kwds: object) -> bool:
     """Checks if the real or imaginary part of z not a number (NaN)."""
-    x, y = _as_c_complex(_one("isnan", args, kwds))
+    x, y = _as_c_complex(_cfunction_o("cmath.isnan", args, kwds))
     return _isnan(x) or _isnan(y)
 
 
 def isinf(*args: object, **kwds: object) -> bool:
     """Checks if the real or imaginary part of z is infinite."""
-    x, y = _as_c_complex(_one("isinf", args, kwds))
+    x, y = _as_c_complex(_cfunction_o("cmath.isinf", args, kwds))
     return _isinf(x) or _isinf(y)
 
 

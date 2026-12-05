@@ -1,8 +1,9 @@
-"""unicodedata, in Python (Modules/unicodedata.c), over the C's algorithms and the pin's databases in C++ (runtime/src/unicodedata.cpp,
-`_ucd_call`); see itertools.py beside it. What the C does with objects is here: the clinic's conversions and their messages (a
-character is a str of length one, read as stored; a name is a str's UTF-8 or a bytes object's bytes), the module's functions and the
-UCD type's methods, one C function each, given the module or the 3.2.0 database as self (UCD_Check is `old`), the UCD type and its one
-instance, the grapheme cluster iterator and its segments (no names of the module, as in C), and the capsule.
+"""unicodedata, in Python (Modules/unicodedata.c), over the C's algorithms and the pin's databases in C++ (runtime/src/unicodedata.cpp: a
+primitive `_ucd_<operation>` each, which converts its argument as the clinic does, a character or a str, before it reads the databases;
+RL-436); see itertools.py beside it. What else the C does with objects is here: the calling conventions, through the runtime's checks
+(`_cfunction_o`, `_cfunction_fastcall`), a name read as a str's UTF-8 or a bytes object's bytes, the module's functions and the UCD type's
+methods, one C function each, given the module or the 3.2.0 database as self (UCD_Check is `old`), the UCD type and its one instance, the
+grapheme cluster iterator and its segments (no names of the module, as in C), and the capsule.
 """
 __all__ = ["UCD", "_ucnhash_CAPI", "bidirectional", "block", "category", "combining", "decimal", "decomposition", "digit", "east_asian_width",
            "extended_pictographic", "grapheme_cluster_break", "indic_conjunct_break", "is_normalized", "isxidcontinue", "isxidstart",
@@ -11,7 +12,9 @@ __name__ = "unicodedata"
 __hidden_classes__ = ["Segment", "GraphemeBreakIterator"]   # types of the module that are no names of it
 
 try:
-    _ucd_call                                    # noqa: B018  # the C's algorithms over the databases, by name
+    _ucd_category                                # noqa: B018  # the C's algorithms over the databases, one primitive each
+    _cfunction_o                                 # noqa: B018  # METH_O's check
+    _cfunction_fastcall                          # noqa: B018  # METH_FASTCALL's, with _PyArg_CheckPositional
     _number_index                                # noqa: B018  # PyNumber_Index
     _tp_name                                     # noqa: B018  # Py_TYPE(obj)->tp_name
     _bella_new_instance                          # noqa: B018  # tp_alloc
@@ -24,50 +27,51 @@ except NameError:
     def _missing(*args: object) -> Any:
         raise ImportError("this file needs the runtime's primitives")
 
-    _ucd_call: Callable[..., Any] = _missing
+    _ucd_decimal: Callable[..., Any] = _missing
+    _ucd_digit: Callable[..., Any] = _missing
+    _ucd_numeric: Callable[..., Any] = _missing
+    _ucd_category: Callable[..., Any] = _missing
+    _ucd_bidirectional: Callable[..., Any] = _missing
+    _ucd_combining: Callable[..., Any] = _missing
+    _ucd_mirrored: Callable[..., Any] = _missing
+    _ucd_east_asian_width: Callable[..., Any] = _missing
+    _ucd_decomposition: Callable[..., Any] = _missing
+    _ucd_name: Callable[..., Any] = _missing
+    _ucd_lookup: Callable[..., Any] = _missing
+    _ucd_is_normalized: Callable[..., Any] = _missing
+    _ucd_normalize: Callable[..., Any] = _missing
+    _ucd_block: Callable[..., Any] = _missing
+    _ucd_grapheme_cluster_break: Callable[..., Any] = _missing
+    _ucd_indic_conjunct_break: Callable[..., Any] = _missing
+    _ucd_extended_pictographic: Callable[..., Any] = _missing
+    _ucd_isxidstart: Callable[..., Any] = _missing
+    _ucd_isxidcontinue: Callable[..., Any] = _missing
+    _ucd_length: Callable[..., Any] = _missing
+    _ucd_next_break: Callable[..., Any] = _missing
+    _ucd_substring: Callable[..., Any] = _missing
+    _ucd_unidata_version: Callable[..., Any] = _missing
+    _ucd_name_maxlen: Callable[..., Any] = _missing
+    _ucd_capsule: Callable[..., Any] = _missing
+    _cfunction_o: Callable[..., Any] = _missing
+    _cfunction_fastcall: Callable[..., Any] = _missing
     _number_index: Callable[..., int] = _missing
     _tp_name: Callable[..., str] = _missing
     _bella_new_instance: Callable[..., Any] = _missing
     _bella_refuse: Callable[..., Any] = _missing
     _has_slot: Callable[..., bool] = _missing
 
-unidata_version = _ucd_call("unidata_version")   # UNIDATA_VERSION, as the copied database says it
-_NAME_MAXLEN = _ucd_call("name_maxlen")          # NAME_MAXLEN, as the copied names say it
+unidata_version = _ucd_unidata_version()         # UNIDATA_VERSION, as the copied database says it
+_NAME_MAXLEN = _ucd_name_maxlen()                # NAME_MAXLEN, as the copied names say it
 _SSIZE_MAX = 2**63 - 1                           # PY_SSIZE_T_MAX
 
 
-# ---- the calling conventions and the clinic's converters ----
-def _type_name(value: object) -> str:            # _PyArg_BadArgument's "not %.50s"
-    return "None" if value is None else _tp_name(value)[:50]
+# ---- the clinic's converters (the calling conventions' checks are the runtime's, _cfunction_o and _cfunction_fastcall; the
+# character and str conversions of the functions below are their primitives') ----
+def _type_name(value: object) -> str:            # _PyArg_BadArgument's "not %.50s": 50 bytes of the UTF-8, no character cut
+    return "None" if value is None else bytes.decode(str.encode(_tp_name(value), "utf-8")[:50], "utf-8", "ignore")
 
 
-def _one(qualname: str, args: tuple[object, ...], kwds: dict[str, object]) -> object:   # METH_O
-    if kwds:
-        raise TypeError(qualname + "() takes no keyword arguments")
-    if len(args) != 1:
-        raise TypeError(qualname + "() takes exactly one argument (" + str(len(args)) + " given)")
-    return args[0]
-
-
-def _fastcall(qualname: str, name: str, args: tuple[object, ...], kwds: dict[str, object], low: int, high: int) -> None:   # METH_FASTCALL
-    if kwds:                                                                                                                 # with
-        raise TypeError(qualname + "() takes no keyword arguments")                                                       # _PyArg_CheckPositional
-    if len(args) < low:
-        raise TypeError(name + " expected " + ("at least " if low < high else "") + str(low) + " argument" + ("" if low == 1 else "s") + ", got " + str(len(args)))
-    if len(args) > high:
-        raise TypeError(name + " expected " + ("at most " if low < high else "") + str(high) + " argument" + ("" if high == 1 else "s") + ", got " + str(len(args)))
-
-
-def _character(name: str, which: str, value: object) -> int:   # int(accept={str}): PyUnicode_READ_CHAR of a str of length one
-    if not issubclass(type(value), str):
-        raise TypeError(name + "() " + which + " must be a unicode character, not " + _type_name(value))
-    length = _ucd_call("length", value)
-    if length != 1:
-        raise TypeError(name + "(): " + which + " must be a unicode character, not a string of length " + str(length))
-    return ord(value)  # type: ignore[arg-type]
-
-
-def _unicode(name: str, which: str, value: object) -> object:   # unicode: PyUnicode_Check
+def _unicode(name: str, which: str, value: object) -> object:   # unicode: PyUnicode_Check, for iter_graphemes
     if not issubclass(type(value), str):
         raise TypeError(name + "() " + which + " must be str, not " + _type_name(value))
     return value
@@ -94,8 +98,8 @@ def _name_bytes(value: object) -> object:        # PyArg_Parse's "s#": a str's U
 
 # ---- the C's functions: each one serves the module (old is False) and the UCD type (old is True) ----
 def _decimal(qualname: str, old: bool, args: tuple[object, ...], kwds: dict[str, object]) -> object:
-    _fastcall(qualname, "decimal", args, kwds, 1, 2)
-    rc = _ucd_call("decimal", _character("decimal", "argument 1", args[0]), old)
+    _cfunction_fastcall(qualname, "decimal", args, kwds, 1, 2)
+    rc = _ucd_decimal(args[0], old)
     if rc < 0:
         if len(args) < 2:
             raise ValueError("not a decimal")
@@ -104,8 +108,8 @@ def _decimal(qualname: str, old: bool, args: tuple[object, ...], kwds: dict[str,
 
 
 def _digit(qualname: str, old: bool, args: tuple[object, ...], kwds: dict[str, object]) -> object:
-    _fastcall(qualname, "digit", args, kwds, 1, 2)
-    rc = _ucd_call("digit", _character("digit", "argument 1", args[0]))
+    _cfunction_fastcall(qualname, "digit", args, kwds, 1, 2)
+    rc = _ucd_digit(args[0])
     if rc < 0:
         if len(args) < 2:
             raise ValueError("not a digit")
@@ -114,8 +118,8 @@ def _digit(qualname: str, old: bool, args: tuple[object, ...], kwds: dict[str, o
 
 
 def _numeric(qualname: str, old: bool, args: tuple[object, ...], kwds: dict[str, object]) -> object:
-    _fastcall(qualname, "numeric", args, kwds, 1, 2)
-    rc = _ucd_call("numeric", _character("numeric", "argument 1", args[0]), old)
+    _cfunction_fastcall(qualname, "numeric", args, kwds, 1, 2)
+    rc = _ucd_numeric(args[0], old)
     if rc == -1.0:
         if len(args) < 2:
             raise ValueError("not a numeric character")
@@ -123,25 +127,19 @@ def _numeric(qualname: str, old: bool, args: tuple[object, ...], kwds: dict[str,
     return rc
 
 
-def _property(prop: str, qualname: str, old: bool, args: tuple[object, ...], kwds: dict[str, object]) -> object:   # METH_O on a character
-    return _ucd_call(prop, _character(prop, "argument", _one(qualname, args, kwds)), old)
-
-
 def _is_normalized(qualname: str, old: bool, args: tuple[object, ...], kwds: dict[str, object]) -> object:
-    _fastcall(qualname, "is_normalized", args, kwds, 2, 2)
-    form = _unicode("is_normalized", "argument 1", args[0])
-    return _ucd_call("is_normalized", old, form, _unicode("is_normalized", "argument 2", args[1]))
+    _cfunction_fastcall(qualname, "is_normalized", args, kwds, 2, 2)
+    return _ucd_is_normalized(args[0], args[1], old)
 
 
 def _normalize(qualname: str, old: bool, args: tuple[object, ...], kwds: dict[str, object]) -> object:
-    _fastcall(qualname, "normalize", args, kwds, 2, 2)
-    form = _unicode("normalize", "argument 1", args[0])
-    return _ucd_call("normalize", old, form, _unicode("normalize", "argument 2", args[1]))
+    _cfunction_fastcall(qualname, "normalize", args, kwds, 2, 2)
+    return _ucd_normalize(args[0], args[1], old)
 
 
 def _name(qualname: str, old: bool, args: tuple[object, ...], kwds: dict[str, object]) -> object:
-    _fastcall(qualname, "name", args, kwds, 1, 2)
-    result = _ucd_call("name", _character("name", "argument 1", args[0]), old)
+    _cfunction_fastcall(qualname, "name", args, kwds, 1, 2)
+    result = _ucd_name(args[0], old)
     if result is None:
         if len(args) < 2:
             raise ValueError("no such name")
@@ -150,10 +148,10 @@ def _name(qualname: str, old: bool, args: tuple[object, ...], kwds: dict[str, ob
 
 
 def _lookup(qualname: str, old: bool, args: tuple[object, ...], kwds: dict[str, object]) -> object:
-    name = _name_bytes(_one(qualname, args, kwds))
+    name = _name_bytes(_cfunction_o(qualname, args, kwds))
     if bytes.__len__(name) > _NAME_MAXLEN:  # type: ignore[arg-type]
         raise KeyError("name too long")
-    result = _ucd_call("lookup", name, old)
+    result = _ucd_lookup(name, old)
     if result is None:                           # "%s": the name up to its first NUL, decoded as UTF-8 with replacements
         shown = bytes.decode(bytes.partition(name, b"\x00")[0], "utf-8", "replace")  # type: ignore[arg-type]
         raise KeyError("undefined character name '" + shown + "'")
@@ -190,21 +188,21 @@ ValueError is raised."""
 
 def category(*args: object, **kwds: object) -> object:
     """Returns the general category assigned to the character chr as string."""
-    return _property("category", "unicodedata.category", False, args, kwds)
+    return _ucd_category(_cfunction_o("unicodedata.category", args, kwds), False)
 
 
 def bidirectional(*args: object, **kwds: object) -> object:
     """Returns the bidirectional class assigned to the character chr as string.
 
 If no such value is defined, an empty string is returned."""
-    return _property("bidirectional", "unicodedata.bidirectional", False, args, kwds)
+    return _ucd_bidirectional(_cfunction_o("unicodedata.bidirectional", args, kwds), False)
 
 
 def combining(*args: object, **kwds: object) -> object:
     """Returns the canonical combining class assigned to the character chr as integer.
 
 Returns 0 if no combining class is defined."""
-    return _property("combining", "unicodedata.combining", False, args, kwds)
+    return _ucd_combining(_cfunction_o("unicodedata.combining", args, kwds), False)
 
 
 def mirrored(*args: object, **kwds: object) -> object:
@@ -212,19 +210,19 @@ def mirrored(*args: object, **kwds: object) -> object:
 
 Returns 1 if the character has been identified as a "mirrored"
 character in bidirectional text, 0 otherwise."""
-    return _property("mirrored", "unicodedata.mirrored", False, args, kwds)
+    return _ucd_mirrored(_cfunction_o("unicodedata.mirrored", args, kwds), False)
 
 
 def east_asian_width(*args: object, **kwds: object) -> object:
     """Returns the east asian width assigned to the character chr as string."""
-    return _property("east_asian_width", "unicodedata.east_asian_width", False, args, kwds)
+    return _ucd_east_asian_width(_cfunction_o("unicodedata.east_asian_width", args, kwds), False)
 
 
 def decomposition(*args: object, **kwds: object) -> object:
     """Returns the character decomposition mapping assigned to the character chr as string.
 
 An empty string is returned in case no such mapping is defined."""
-    return _property("decomposition", "unicodedata.decomposition", False, args, kwds)
+    return _ucd_decomposition(_cfunction_o("unicodedata.decomposition", args, kwds), False)
 
 
 def name(*args: object, **kwds: object) -> object:
@@ -260,43 +258,43 @@ Valid values for form are 'NFC', 'NFKC', 'NFD', and 'NFKD'."""
 # the module's own: no UCD method has them
 def block(*args: object, **kwds: object) -> object:
     """Return block assigned to the character chr."""
-    return _ucd_call("block", _character("block", "argument", _one("unicodedata.block", args, kwds)))
+    return _ucd_block(_cfunction_o("unicodedata.block", args, kwds))
 
 
 def grapheme_cluster_break(*args: object, **kwds: object) -> object:
     """Returns the Grapheme_Cluster_Break property assigned to the character."""
-    return _ucd_call("grapheme_cluster_break", _character("grapheme_cluster_break", "argument", _one("unicodedata.grapheme_cluster_break", args, kwds)))
+    return _ucd_grapheme_cluster_break(_cfunction_o("unicodedata.grapheme_cluster_break", args, kwds))
 
 
 def indic_conjunct_break(*args: object, **kwds: object) -> object:
     """Returns the Indic_Conjunct_Break property assigned to the character."""
-    return _ucd_call("indic_conjunct_break", _character("indic_conjunct_break", "argument", _one("unicodedata.indic_conjunct_break", args, kwds)))
+    return _ucd_indic_conjunct_break(_cfunction_o("unicodedata.indic_conjunct_break", args, kwds))
 
 
 def extended_pictographic(*args: object, **kwds: object) -> object:
     """Returns the Extended_Pictographic property assigned to the character, as boolean."""
-    return _ucd_call("extended_pictographic", _character("extended_pictographic", "argument", _one("unicodedata.extended_pictographic", args, kwds)))
+    return _ucd_extended_pictographic(_cfunction_o("unicodedata.extended_pictographic", args, kwds))
 
 
 def isxidstart(*args: object, **kwds: object) -> object:
     """Return True if the character has the XID_Start property, else False."""
-    return _ucd_call("isxidstart", _character("isxidstart", "argument", _one("unicodedata.isxidstart", args, kwds)))
+    return _ucd_isxidstart(_cfunction_o("unicodedata.isxidstart", args, kwds))
 
 
 def isxidcontinue(*args: object, **kwds: object) -> object:
     """Return True if the character has the XID_Continue property, else False."""
-    return _ucd_call("isxidcontinue", _character("isxidcontinue", "argument", _one("unicodedata.isxidcontinue", args, kwds)))
+    return _ucd_isxidcontinue(_cfunction_o("unicodedata.isxidcontinue", args, kwds))
 
 
 def iter_graphemes(*args: object, **kwds: object) -> object:
     """Returns an iterator to iterate over grapheme clusters.
 
 It uses extended grapheme cluster rules from TR29."""
-    _fastcall("unicodedata.iter_graphemes", "iter_graphemes", args, kwds, 1, 3)
+    _cfunction_fastcall("unicodedata.iter_graphemes", "iter_graphemes", args, kwds, 1, 3)
     unistr = _unicode("iter_graphemes", "argument 1", args[0])
     start = _ssize(args[1]) if len(args) > 1 else 0
     end = _ssize(args[2]) if len(args) > 2 else _SSIZE_MAX
-    length = _ucd_call("length", unistr)
+    length = _ucd_length(unistr)
     if end > length:                             # ADJUST_INDICES
         end = length
     elif end < 0:
@@ -345,36 +343,36 @@ ValueError is raised."""
 
     def category(*args: object, **kwds: object) -> object:  # noqa: N805
         """Returns the general category assigned to the character chr as string."""
-        return _property("category", "UCD.category", True, args[1:], kwds)
+        return _ucd_category(_cfunction_o("UCD.category", args[1:], kwds), True)
 
     def bidirectional(*args: object, **kwds: object) -> object:  # noqa: N805
         """Returns the bidirectional class assigned to the character chr as string.
 
 If no such value is defined, an empty string is returned."""
-        return _property("bidirectional", "UCD.bidirectional", True, args[1:], kwds)
+        return _ucd_bidirectional(_cfunction_o("UCD.bidirectional", args[1:], kwds), True)
 
     def combining(*args: object, **kwds: object) -> object:  # noqa: N805
         """Returns the canonical combining class assigned to the character chr as integer.
 
 Returns 0 if no combining class is defined."""
-        return _property("combining", "UCD.combining", True, args[1:], kwds)
+        return _ucd_combining(_cfunction_o("UCD.combining", args[1:], kwds), True)
 
     def mirrored(*args: object, **kwds: object) -> object:  # noqa: N805
         """Returns the mirrored property assigned to the character chr as integer.
 
 Returns 1 if the character has been identified as a "mirrored"
 character in bidirectional text, 0 otherwise."""
-        return _property("mirrored", "UCD.mirrored", True, args[1:], kwds)
+        return _ucd_mirrored(_cfunction_o("UCD.mirrored", args[1:], kwds), True)
 
     def east_asian_width(*args: object, **kwds: object) -> object:  # noqa: N805
         """Returns the east asian width assigned to the character chr as string."""
-        return _property("east_asian_width", "UCD.east_asian_width", True, args[1:], kwds)
+        return _ucd_east_asian_width(_cfunction_o("UCD.east_asian_width", args[1:], kwds), True)
 
     def decomposition(*args: object, **kwds: object) -> object:  # noqa: N805
         """Returns the character decomposition mapping assigned to the character chr as string.
 
 An empty string is returned in case no such mapping is defined."""
-        return _property("decomposition", "UCD.decomposition", True, args[1:], kwds)
+        return _ucd_decomposition(_cfunction_o("UCD.decomposition", args[1:], kwds), True)
 
     def name(*args: object, **kwds: object) -> object:  # noqa: N805
         """Returns the name assigned to the character chr as a string.
@@ -415,7 +413,7 @@ class Segment:
         return self._c_end
 
     def __str__(self) -> str:                    # Segment_str: PyUnicode_Substring
-        return _ucd_call("substring", self._a_string, self._b_start, self._c_end)  # type: ignore[no-any-return]
+        return _ucd_substring(self._a_string, self._b_start, self._c_end)  # type: ignore[no-any-return]
 
     def __repr__(self) -> str:
         return "<Segment " + str(self._b_start) + ":" + str(self._c_end) + ">"
@@ -429,7 +427,7 @@ class GraphemeBreakIterator:
 
     def __next__(self) -> Segment:               # GBI_iternext
         start = self._b_state[0]
-        pos, self._b_state = _ucd_call("next_break", self._a_string, self._b_state)
+        pos, self._b_state = _ucd_next_break(self._a_string, self._b_state)
         if pos < 0:
             raise StopIteration
         s = _bella_new_instance(Segment)
@@ -441,4 +439,4 @@ class GraphemeBreakIterator:
 
 ucd_3_2_0 = _bella_new_instance(UCD)             # new_previous_version: Unicode database version 3.2.0 used by the IDNA encoding
 ucd_3_2_0._a_name = "3.2.0"
-_ucnhash_CAPI = _ucd_call("capsule")
+_ucnhash_CAPI = _ucd_capsule()

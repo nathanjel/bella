@@ -1,10 +1,11 @@
 // unicodedata under runtime/prelude/unicodedata.py: a C++ port of CPython 3.15.2's Modules/unicodedata.c (spec section 7, review log D-8, licence
-// register L-03) over the pin's generated databases, copied whole by tools/unicodedata_source.py: unicodedata_db.inc, unicodename_db.inc and
-// unicodetype_db.inc (Objects/unicodetype_db.h, for decimal, digit, numeric and the identifier predicates, through Objects/unicodectype.c's
-// lookups). The C's algorithms are here in its shape and order, on code points instead of str objects: a character's record and its changes back to
-// 3.2.0, the decomposition's text, NFD and NFKD with the canonical ordering, NFC and NFKC, the quick check, the names both ways (Hangul syllables,
-// the derived names, the DAWG, the aliases and named sequences), the blocks, the grapheme cluster rules. What unicodedata.c does with objects (the
-// clinic's conversions and their messages, the UCD type and its 3.2.0 instance, the grapheme iterator and its segments) is in the prelude.
+// register L-03) over the pin's generated databases, copied whole by tools/unicodedata_source.py: unicodedata_db.inc and unicodename_db.inc
+// here, and str's records (unicodetype_db.inc) for decimal, digit, numeric and the identifier predicates, through unicode.cpp's port of
+// Objects/unicodectype.c. The C's algorithms are here in its shape and order, on code points instead of str objects: a character's record and
+// its changes back to 3.2.0, the decomposition's text, NFD and NFKD with the canonical ordering, NFC and NFKC, the quick check, the names both
+// ways (Hangul syllables, the derived names, the DAWG, the aliases and named sequences), the blocks, the grapheme cluster rules. What
+// unicodedata.c does with objects (the clinic's conversions and their messages, the UCD type and its 3.2.0 instance, the grapheme iterator and
+// its segments) is in the prelude.
 //
 // unicodedata -- Provides access to the Unicode database.
 //
@@ -20,9 +21,10 @@
 #include <vector>
 
 #include "bella/runtime.hpp"
+#include "unicodectype.hpp"
 
 namespace bella {
-// The C's names, as the C has them. A named namespace: the generated tables the port does not read (str's case mappings) draw no warning.
+// The C's names, as the C has them. A named namespace: the generated tables the port does not read draw no warning.
 namespace unicodedata_c {
 using Py_ssize_t = std::ptrdiff_t;
 using Py_UCS1 = std::uint8_t;
@@ -91,85 +93,6 @@ _getrecord_ex(Py_UCS4 code)
 
     return &_PyUnicode_Database_Records[index];
 }
-
-// Objects/unicodectype.c over Objects/unicodetype_db.h: str's records, for Py_UNICODE_TODECIMAL, TODIGIT, TONUMERIC and the identifier
-// predicates. Its own namespace: the header's index1, index2 and SHIFT are its own.
-namespace unicodetype {
-#undef SHIFT
-#define ALPHA_MASK 0x01
-#define DECIMAL_MASK 0x02
-#define DIGIT_MASK 0x04
-#define LOWER_MASK 0x08
-#define TITLE_MASK 0x40
-#define UPPER_MASK 0x80
-#define XID_START_MASK 0x100
-#define XID_CONTINUE_MASK 0x200
-#define PRINTABLE_MASK 0x400
-#define NUMERIC_MASK 0x800
-#define CASE_IGNORABLE_MASK 0x1000
-#define CASED_MASK 0x2000
-#define EXTENDED_CASE_MASK 0x4000
-
-typedef struct {
-    /*
-       These are either deltas to the character or offsets in
-       _PyUnicode_ExtendedCase.
-    */
-    const int upper;
-    const int lower;
-    const int title;
-    /* Note if more flag space is needed, decimal and digit could be unified. */
-    const unsigned char decimal;
-    const unsigned char digit;
-    const unsigned short flags;
-} _PyUnicode_TypeRecord;
-
-#include "unicodetype_db.inc"
-
-static const _PyUnicode_TypeRecord *
-gettyperecord(Py_UCS4 code)
-{
-    int index;
-
-    if (code >= 0x110000)
-        index = 0;
-    else
-    {
-        index = index1[(code>>SHIFT)];
-        index = index2[(index<<SHIFT)+(code&((1<<SHIFT)-1))];
-    }
-
-    return &_PyUnicode_TypeRecords[index];
-}
-
-int _PyUnicode_IsXidStart(Py_UCS4 ch)
-{
-    const _PyUnicode_TypeRecord *ctype = gettyperecord(ch);
-
-    return (ctype->flags & XID_START_MASK) != 0;
-}
-
-int _PyUnicode_IsXidContinue(Py_UCS4 ch)
-{
-    const _PyUnicode_TypeRecord *ctype = gettyperecord(ch);
-
-    return (ctype->flags & XID_CONTINUE_MASK) != 0;
-}
-
-int _PyUnicode_ToDecimalDigit(Py_UCS4 ch)
-{
-    const _PyUnicode_TypeRecord *ctype = gettyperecord(ch);
-
-    return (ctype->flags & DECIMAL_MASK) ? ctype->decimal : -1;
-}
-
-int _PyUnicode_ToDigit(Py_UCS4 ch)
-{
-    const _PyUnicode_TypeRecord *ctype = gettyperecord(ch);
-
-    return (ctype->flags & DIGIT_MASK) ? ctype->digit : -1;
-}
-}  // namespace unicodetype
 
 // UCD_Check(self) is `old` throughout: the 3.2.0 database, the one UCD instance there is; get_old_record(self, v) is get_change_3_2_0(v)
 #define get_old_record(old, v) get_change_3_2_0(v)
@@ -1554,98 +1477,202 @@ Ref capsule_repr(Obj self, Args a) {             // capsule_repr: the one capsul
 }  // namespace
 
 
+// The prelude's way in: one primitive per operation (RL-436), each given the argument the C function was given, which it converts as
+// the clinic does before it reads the databases. `old` is UCD_Check(self): the 3.2.0 database.
 namespace unicodedata_c {
-Py_UCS4 code_arg(Obj v) { return static_cast<Py_UCS4>(v.small_value()); }
+namespace {
 Ref text(const char* s) { return str_new(s); }  // PyUnicode_FromString: a new str, but for the empty one and one Latin-1 character
 std::int64_t i64_arg(Obj v) {
     std::int64_t out = 0;
     int_fits_i64(v, out);
     return out;
 }
-
-// _ucd_call(name, ...): the prelude's way in. `old` is UCD_Check(self): the 3.2.0 database.
-Ref dispatch(Args a) {
-    const std::string& op = name_arg(a.pos(0))->text;
-    auto arg = [&a](std::size_t i) { return a.pos(i + 1); };
-    auto flag = [&a](std::size_t i) { return truth(a.pos(i + 1)); };
-    if (op == "decimal") return int_from_i64(decimal(code_arg(arg(0)), flag(1)));   // (code, old): -1 for none
-    if (op == "digit") return int_from_i64(unicodetype::_PyUnicode_ToDigit(code_arg(arg(0))));   // (code): Py_UNICODE_TODIGIT
-    if (op == "numeric") return float_ref(numeric(code_arg(arg(0)), flag(1)));   // (code, old): -1.0 for none
-    if (op == "category") return text(category(code_arg(arg(0)), flag(1)));
-    if (op == "bidirectional") return text(bidirectional(code_arg(arg(0)), flag(1)));
-    if (op == "combining") return int_from_i64(combining(code_arg(arg(0)), flag(1)));
-    if (op == "mirrored") return int_from_i64(mirrored(code_arg(arg(0)), flag(1)));
-    if (op == "east_asian_width") return text(east_asian_width(code_arg(arg(0)), flag(1)));
-    if (op == "decomposition") return str_new(decomposition(code_arg(arg(0)), flag(1)));
-    if (op == "normalize") return normalize(flag(0), arg(1), arg(2));          // (old, form, str)
-    if (op == "is_normalized") return is_normalized(flag(0), arg(1), arg(2));  // (old, form, str)
-    if (op == "name") return name_impl(flag(1), code_arg(arg(0)));                  // (code, old): None for none
-    if (op == "lookup") return lookup_impl(flag(1), bytes_data(arg(0)));            // (name as bytes, old): None for none
-    if (op == "block") return text(block(code_arg(arg(0))));
-    if (op == "grapheme_cluster_break") return text(_PyUnicode_GraphemeBreakNames[_getrecord_ex(code_arg(arg(0)))->grapheme_cluster_break]);
-    if (op == "indic_conjunct_break") return text(_PyUnicode_IndicConjunctBreakNames[_getrecord_ex(code_arg(arg(0)))->incb]);
-    if (op == "extended_pictographic") return Ref::steal(boolean(_getrecord_ex(code_arg(arg(0)))->ext_pict != 0));
-    if (op == "isxidstart") return Ref::steal(boolean(unicodetype::_PyUnicode_IsXidStart(code_arg(arg(0))) != 0));
-    if (op == "isxidcontinue") return Ref::steal(boolean(unicodetype::_PyUnicode_IsXidContinue(code_arg(arg(0))) != 0));
-    // The iterator's and the segment's fields are C struct members in CPython, which no program can reach; here they are the prelude
-    // object's slots, which a program can write. Fields the C could not hold or could not walk (another kind of object, a negative
-    // position, an end past the string, a state outside its enum) are not read: that stops by name. Any other value is walked as the C
-    // would walk it
-    auto fields_changed = []() -> void { throw NotImplemented("a unicodedata iterator or segment whose fields the program changed (CPython has no such attributes)"); };
-    if (op == "next_break") {                    // (str, (start, pos, end, gcb, ep_state, incb_state, ri_flag)) -> (break or -1, state)
-        const Str* text_arg = as_str(arg(0));
-        if (text_arg == nullptr || !is_kind(arg(1), Kind::Tuple) || static_cast<Tuple*>(arg(1).object())->items.size() != 7) fields_changed();
-        auto& st = static_cast<Tuple*>(arg(1).object())->items;
-        for (Obj field : st)
-            if (!is_int(field)) fields_changed();
-        const std::int64_t length = static_cast<std::int64_t>(text_arg->length);
-        // the walk reads the string at pos while pos < end: a start past the end is the C's own (iter_graphemes(s, 5, 2)) and finds nothing
-        if (i64_arg(st[1]) < 0 || i64_arg(st[2]) > length ||
-            i64_arg(st[4]) < ExtPictState_Init || i64_arg(st[4]) > ExtPictState_Matched || i64_arg(st[5]) < InCBState_Init || i64_arg(st[5]) > InCBState_Matched)
-            fields_changed();
-        _PyGraphemeBreak iter{text_arg, i64_arg(st[0]), i64_arg(st[1]), i64_arg(st[2]), static_cast<int>(i64_arg(st[3])),
-                              static_cast<ExtPictState>(i64_arg(st[4])), static_cast<InCBState>(i64_arg(st[5])), i64_arg(st[6]) != 0};
-        Py_ssize_t at = _Py_NextGraphemeBreak(&iter);
-        Ref b = int_from_i64(at), s0 = int_from_i64(iter.start), s1 = int_from_i64(iter.pos), s2 = int_from_i64(iter.end), s3 = int_from_i64(iter.gcb),
-            s4 = int_from_i64(iter.ep_state), s5 = int_from_i64(iter.incb_state), s6 = int_from_i64(iter.ri_flag ? 1 : 0);
-        Ref state = tuple_new({s0.get(), s1.get(), s2.get(), s3.get(), s4.get(), s5.get(), s6.get()});
-        return tuple_new({b.get(), state.get()});
-    }
-    if (op == "unidata_version") return str_new(UNIDATA_VERSION);   // the databases' own words (unicodedata_db.inc, unicodename_db.inc)
-    if (op == "name_maxlen") return int_from_i64(NAME_MAXLEN);
-    if (op == "length") return int_from_i64(static_cast<std::int64_t>(name_arg(arg(0))->length));   // PyUnicode_GET_LENGTH
-    if (op == "substring") {                     // (str, start, end): PyUnicode_Substring
-        const Str* s = as_str(arg(0));
-        if (s == nullptr || !is_int(arg(1)) || !is_int(arg(2))) fields_changed();
-        std::int64_t start, end;
-        if (!int_fits_i64(arg(1), start) || !int_fits_i64(arg(2), end)) fields_changed();   // a Py_ssize_t in the C
-        const std::int64_t length = static_cast<std::int64_t>(s->length);
-        end = std::min(end, length);
-        if (start == 0 && end == length) return from_object(arg(0));   // unicode_result_unchanged
-        if (start < 0 || end < 0) raise_new("IndexError", "string index out of range");
-        if (start >= length || end < start) return str_new("");
-        std::u32string out;
-        for (std::int64_t i = start; i < end; ++i) out += s->at(static_cast<std::size_t>(i));
-        return str_from_codepoints(out);
-    }
-    if (op == "capsule") {                       // unicodedata_create_capi: the capsule, which no Python code can open
-        static bool presented = false;
-        ClassObject* c = bella::capsule_class();
-        if (!presented) {
-            auto* f = new Builtin("__repr__", bella::capsule_repr, Obj{}, Binding::Method);
-            f->owner = c;
-            f->flags |= IMMORTAL;
-            c->attrs.set(BELLA_NAME("__repr__"), Obj::of(f));
-            presented = true;
-        }
-        return own(new_instance(c));
-    }
-    throw NotImplemented("unicodedata primitive " + op);
+// PyUnicode_FromFormat's %.<n>s: at most n bytes of the UTF-8, without the character the cut would split
+std::string precision(const std::string& s, std::size_t n) {
+    if (s.size() <= n) return s;
+    while (n > 0 && (static_cast<unsigned char>(s[n]) & 0xC0) == 0x80) --n;
+    return s.substr(0, n);
 }
+[[noreturn]] void bad_argument(const char* fname, const char* displayname, const char* expected, Obj arg) {   // _PyArg_BadArgument
+    raise_new("TypeError", std::string(fname) + "() " + displayname + " must be " + expected + ", not " +
+                               (arg == None() ? std::string("None") : precision(type_of(arg)->name, 50)));
+}
+// the clinic's int(accept={str}): a str of length one, a subclass's read as stored (PyUnicode_READ_CHAR); `which` is "argument" for a
+// METH_O function and "argument 1" for a METH_FASTCALL one
+Py_UCS4 character(Obj arg, const char* name, const char* which) {
+    const Str* s = as_str(arg);
+    if (s == nullptr) bad_argument(name, which, "a unicode character", arg);
+    if (s->length != 1)
+        raise_new("TypeError", std::string(name) + "(): " + which + " must be a unicode character, not a string of length " + std::to_string(s->length));
+    return s->at(0);
+}
+Obj unicode(Obj arg, const char* name, const char* which) {   // the clinic's unicode: PyUnicode_Check
+    if (as_str(arg) == nullptr) bad_argument(name, which, "str", arg);
+    return arg;
+}
+// The iterator's and the segment's fields are C struct members in CPython, which no program can reach; here they are the prelude
+// object's slots, which a program can write. Fields the C could not hold or could not walk (another kind of object, a negative
+// position, an end past the string, a state outside its enum) are not read: that stops by name. Any other value is walked as the C
+// would walk it
+[[noreturn]] void fields_changed() {
+    throw NotImplemented("a unicodedata iterator or segment whose fields the program changed (CPython has no such attributes)");
+}
+
+Ref ucd_decimal(Obj, Args a) {                   // (chr, old): -1 for none
+    positional_only(a, "_ucd_decimal", 2, 2);
+    return int_from_i64(decimal(character(a.pos(0), "decimal", "argument 1"), truth(a.pos(1))));
+}
+Ref ucd_digit(Obj, Args a) {                     // (chr): Py_UNICODE_TODIGIT, -1 for none; the C reads no 3.2.0 change for it
+    positional_only(a, "_ucd_digit", 1, 1);
+    return int_from_i64(unicodetype::_PyUnicode_ToDigit(character(a.pos(0), "digit", "argument 1")));
+}
+Ref ucd_numeric(Obj, Args a) {                   // (chr, old): -1.0 for none
+    positional_only(a, "_ucd_numeric", 2, 2);
+    return float_ref(numeric(character(a.pos(0), "numeric", "argument 1"), truth(a.pos(1))));
+}
+Ref ucd_category(Obj, Args a) {                  // (chr, old), and the next five
+    positional_only(a, "_ucd_category", 2, 2);
+    return text(category(character(a.pos(0), "category", "argument"), truth(a.pos(1))));
+}
+Ref ucd_bidirectional(Obj, Args a) {
+    positional_only(a, "_ucd_bidirectional", 2, 2);
+    return text(bidirectional(character(a.pos(0), "bidirectional", "argument"), truth(a.pos(1))));
+}
+Ref ucd_combining(Obj, Args a) {
+    positional_only(a, "_ucd_combining", 2, 2);
+    return int_from_i64(combining(character(a.pos(0), "combining", "argument"), truth(a.pos(1))));
+}
+Ref ucd_mirrored(Obj, Args a) {
+    positional_only(a, "_ucd_mirrored", 2, 2);
+    return int_from_i64(mirrored(character(a.pos(0), "mirrored", "argument"), truth(a.pos(1))));
+}
+Ref ucd_east_asian_width(Obj, Args a) {
+    positional_only(a, "_ucd_east_asian_width", 2, 2);
+    return text(east_asian_width(character(a.pos(0), "east_asian_width", "argument"), truth(a.pos(1))));
+}
+Ref ucd_decomposition(Obj, Args a) {
+    positional_only(a, "_ucd_decomposition", 2, 2);
+    return str_new(decomposition(character(a.pos(0), "decomposition", "argument"), truth(a.pos(1))));
+}
+Ref ucd_name(Obj, Args a) {                      // (chr, old): None for none
+    positional_only(a, "_ucd_name", 2, 2);
+    Py_UCS4 c = character(a.pos(0), "name", "argument 1");
+    return name_impl(truth(a.pos(1)), c);
+}
+Ref ucd_lookup(Obj, Args a) {                    // (the name as bytes, old): None for an undefined name
+    positional_only(a, "_ucd_lookup", 2, 2);
+    return lookup_impl(truth(a.pos(1)), bytes_data(a.pos(0)));
+}
+Ref ucd_is_normalized(Obj, Args a) {             // (form, str, old)
+    positional_only(a, "_ucd_is_normalized", 3, 3);
+    Obj form = unicode(a.pos(0), "is_normalized", "argument 1");
+    Obj input = unicode(a.pos(1), "is_normalized", "argument 2");
+    return is_normalized(truth(a.pos(2)), form, input);
+}
+Ref ucd_normalize(Obj, Args a) {                 // (form, str, old)
+    positional_only(a, "_ucd_normalize", 3, 3);
+    Obj form = unicode(a.pos(0), "normalize", "argument 1");
+    Obj input = unicode(a.pos(1), "normalize", "argument 2");
+    return normalize(truth(a.pos(2)), form, input);
+}
+Ref ucd_block(Obj, Args a) {                     // (chr), and the next five: the module's alone
+    positional_only(a, "_ucd_block", 1, 1);
+    return text(block(character(a.pos(0), "block", "argument")));
+}
+Ref ucd_grapheme_cluster_break(Obj, Args a) {
+    positional_only(a, "_ucd_grapheme_cluster_break", 1, 1);
+    return text(_PyUnicode_GraphemeBreakNames[_getrecord_ex(character(a.pos(0), "grapheme_cluster_break", "argument"))->grapheme_cluster_break]);
+}
+Ref ucd_indic_conjunct_break(Obj, Args a) {
+    positional_only(a, "_ucd_indic_conjunct_break", 1, 1);
+    return text(_PyUnicode_IndicConjunctBreakNames[_getrecord_ex(character(a.pos(0), "indic_conjunct_break", "argument"))->incb]);
+}
+Ref ucd_extended_pictographic(Obj, Args a) {
+    positional_only(a, "_ucd_extended_pictographic", 1, 1);
+    return Ref::steal(boolean(_getrecord_ex(character(a.pos(0), "extended_pictographic", "argument"))->ext_pict != 0));
+}
+Ref ucd_isxidstart(Obj, Args a) {
+    positional_only(a, "_ucd_isxidstart", 1, 1);
+    return Ref::steal(boolean(unicodetype::_PyUnicode_IsXidStart(character(a.pos(0), "isxidstart", "argument")) != 0));
+}
+Ref ucd_isxidcontinue(Obj, Args a) {
+    positional_only(a, "_ucd_isxidcontinue", 1, 1);
+    return Ref::steal(boolean(unicodetype::_PyUnicode_IsXidContinue(character(a.pos(0), "isxidcontinue", "argument")) != 0));
+}
+Ref ucd_length(Obj, Args a) {                    // (str): PyUnicode_GET_LENGTH
+    positional_only(a, "_ucd_length", 1, 1);
+    return int_from_i64(static_cast<std::int64_t>(name_arg(a.pos(0))->length));
+}
+Ref ucd_next_break(Obj, Args a) {                // (str, (start, pos, end, gcb, ep_state, incb_state, ri_flag)) -> (break or -1, state)
+    positional_only(a, "_ucd_next_break", 2, 2);
+    const Str* text_arg = as_str(a.pos(0));
+    if (text_arg == nullptr || !is_kind(a.pos(1), Kind::Tuple) || static_cast<Tuple*>(a.pos(1).object())->items.size() != 7) fields_changed();
+    auto& st = static_cast<Tuple*>(a.pos(1).object())->items;
+    for (Obj field : st)
+        if (!is_int(field)) fields_changed();
+    const std::int64_t length = static_cast<std::int64_t>(text_arg->length);
+    // the walk reads the string at pos while pos < end: a start past the end is the C's own (iter_graphemes(s, 5, 2)) and finds nothing
+    if (i64_arg(st[1]) < 0 || i64_arg(st[2]) > length ||
+        i64_arg(st[4]) < ExtPictState_Init || i64_arg(st[4]) > ExtPictState_Matched || i64_arg(st[5]) < InCBState_Init || i64_arg(st[5]) > InCBState_Matched)
+        fields_changed();
+    _PyGraphemeBreak iter{text_arg, i64_arg(st[0]), i64_arg(st[1]), i64_arg(st[2]), static_cast<int>(i64_arg(st[3])),
+                          static_cast<ExtPictState>(i64_arg(st[4])), static_cast<InCBState>(i64_arg(st[5])), i64_arg(st[6]) != 0};
+    Py_ssize_t at = _Py_NextGraphemeBreak(&iter);
+    Ref b = int_from_i64(at), s0 = int_from_i64(iter.start), s1 = int_from_i64(iter.pos), s2 = int_from_i64(iter.end), s3 = int_from_i64(iter.gcb),
+        s4 = int_from_i64(iter.ep_state), s5 = int_from_i64(iter.incb_state), s6 = int_from_i64(iter.ri_flag ? 1 : 0);
+    Ref state = tuple_new({s0.get(), s1.get(), s2.get(), s3.get(), s4.get(), s5.get(), s6.get()});
+    return tuple_new({b.get(), state.get()});
+}
+Ref ucd_substring(Obj, Args a) {                 // (str, start, end): PyUnicode_Substring
+    positional_only(a, "_ucd_substring", 3, 3);
+    const Str* s = as_str(a.pos(0));
+    if (s == nullptr || !is_int(a.pos(1)) || !is_int(a.pos(2))) fields_changed();
+    std::int64_t start, end;
+    if (!int_fits_i64(a.pos(1), start) || !int_fits_i64(a.pos(2), end)) fields_changed();   // a Py_ssize_t in the C
+    const std::int64_t length = static_cast<std::int64_t>(s->length);
+    end = std::min(end, length);
+    if (start == 0 && end == length) return from_object(a.pos(0));   // unicode_result_unchanged
+    if (start < 0 || end < 0) raise_new("IndexError", "string index out of range");
+    if (start >= length || end < start) return str_new("");
+    std::u32string out;
+    for (std::int64_t i = start; i < end; ++i) out += s->at(static_cast<std::size_t>(i));
+    return str_from_codepoints(out);
+}
+Ref ucd_unidata_version(Obj, Args a) {           // the databases' own words (unicodedata_db.inc, unicodename_db.inc)
+    positional_only(a, "_ucd_unidata_version", 0, 0);
+    return str_new(UNIDATA_VERSION);
+}
+Ref ucd_name_maxlen(Obj, Args a) {
+    positional_only(a, "_ucd_name_maxlen", 0, 0);
+    return int_from_i64(NAME_MAXLEN);
+}
+Ref ucd_capsule(Obj, Args a) {                   // unicodedata_create_capi: the capsule, which no Python code can open
+    positional_only(a, "_ucd_capsule", 0, 0);
+    static bool presented = false;
+    ClassObject* c = bella::capsule_class();
+    if (!presented) {
+        auto* f = new Builtin("__repr__", bella::capsule_repr, Obj{}, Binding::Method);
+        f->owner = c;
+        f->flags |= IMMORTAL;
+        c->attrs.set(BELLA_NAME("__repr__"), Obj::of(f));
+        presented = true;
+    }
+    return own(new_instance(c));
+}
+
+const std::pair<const char*, NativeFn> primitives[] = {
+    {"_ucd_decimal", ucd_decimal}, {"_ucd_digit", ucd_digit}, {"_ucd_numeric", ucd_numeric}, {"_ucd_category", ucd_category},
+    {"_ucd_bidirectional", ucd_bidirectional}, {"_ucd_combining", ucd_combining}, {"_ucd_mirrored", ucd_mirrored},
+    {"_ucd_east_asian_width", ucd_east_asian_width}, {"_ucd_decomposition", ucd_decomposition}, {"_ucd_name", ucd_name},
+    {"_ucd_lookup", ucd_lookup}, {"_ucd_is_normalized", ucd_is_normalized}, {"_ucd_normalize", ucd_normalize}, {"_ucd_block", ucd_block},
+    {"_ucd_grapheme_cluster_break", ucd_grapheme_cluster_break}, {"_ucd_indic_conjunct_break", ucd_indic_conjunct_break},
+    {"_ucd_extended_pictographic", ucd_extended_pictographic}, {"_ucd_isxidstart", ucd_isxidstart}, {"_ucd_isxidcontinue", ucd_isxidcontinue},
+    {"_ucd_length", ucd_length}, {"_ucd_next_break", ucd_next_break}, {"_ucd_substring", ucd_substring},
+    {"_ucd_unidata_version", ucd_unidata_version}, {"_ucd_name_maxlen", ucd_name_maxlen}, {"_ucd_capsule", ucd_capsule}};
+}  // namespace
 }  // namespace unicodedata_c
 
-Ref i_ucd_call(Obj, Args a) { return unicodedata_c::dispatch(a); }
-int unicode_to_decimal(std::uint32_t ch) { return unicodedata_c::unicodetype::_PyUnicode_ToDecimalDigit(ch); }   // Py_UNICODE_TODECIMAL
+std::span<const std::pair<const char*, NativeFn>> unicodedata_primitives() { return unicodedata_c::primitives; }
 bool unicode_name(std::uint32_t ch, std::string& out) {   // the name C API's getname (capi_getucname): aliases and named sequences too
     char buffer[256];                                     /* NAME_MAXLEN in unicodename_db.h */
     if (!unicodedata_c::_getucname(false, ch, buffer, sizeof(buffer), 1)) return false;
