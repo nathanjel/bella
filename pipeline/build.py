@@ -974,6 +974,7 @@ def _build(program: Path, filename: str, cxx: str, std: str, keep: Path | None, 
     exe = out / program.stem
     if exe.exists():
         _forget_previous(program, out, fidelity, syntax_warnings)   # this build's binary too, though another made it (RL-609)
+        _note_scratch(program, out, fidelity, syntax_warnings)
         return exe
     out.mkdir(parents=True, exist_ok=True)
     tmp = str(exe) + f".{os.getpid()}.tmp"
@@ -984,7 +985,20 @@ def _build(program: Path, filename: str, cxx: str, std: str, keep: Path | None, 
         raise RuntimeError(f"{cxx} failed linking {program}:\n{proc.stderr[-4000:]}")
     os.replace(tmp, exe)
     _forget_previous(program, out, fidelity, syntax_warnings)
+    _note_scratch(program, out, fidelity, syntax_warnings)
     return exe
+
+
+def _note_scratch(program: Path, out: Path, fidelity: str, syntax_warnings: bool) -> None:
+    """A program outside the repository built under BELLA_BUILD_NOTES (a test's, in a temporary directory): its binary's
+    directory and its note under build/compiled/last are written to that file, one per line, and the test removes them when
+    it ends (conftest.py). A binary is tens of megabytes and the tests build over a thousand programs that are never built
+    again; the night of 2026-12-05 ran out of the runner's disk. The repository's programs keep theirs (_forget_previous)."""
+    notes = os.environ.get("BELLA_BUILD_NOTES")
+    if notes and not program.resolve().is_relative_to(ROOT):
+        pointer = _pointer(program, fidelity, syntax_warnings)
+        with open(notes, "a", encoding="utf-8") as f:
+            f.write(f"{out.name}\n{pointer.parent.name}/{pointer.name}\n")
 
 
 # The runtime's members are linked first, all of them (D5 of docs/phase2-work-list.md, 2026-12-04). C++ keeps one copy of
