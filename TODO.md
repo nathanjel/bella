@@ -692,10 +692,12 @@ C6 (DECISIONS, 2026-12-03).
   empty `**kwds` for preludes, audited and held by a test), D11 profiled, D12 measured then its body called directly, F7 C
   (both tables removed, section 8's sentence drafted for the author). D9, D8 and D10 done 2026-12-06 (DECISIONS: `x[1:]` 5,150
   instructions to 1,385, `int(s)` 3,650 to 2,185, a prelude function 3,200 to 2,620; `test_object_init_of_c_types`,
-  `test_prelude_keywords_read_only`); F7's tables removed, the spec's words with the author; D12's C measured (making a
+  `test_prelude_keywords_read_only`); F7's tables removed and the spec's words approved (v0.83); D12's C measured (making a
   comprehension's function is under 0.01 per cent of A3's rows). D11 profiled 2026-12-06 (the work list's D11, and D13 and D14
   that it found: builtins written as preludes, `min(a, b)` 10 times CPython's time; a loop over a prelude iterator ends by two
-  C++ throws, 25 to 38 µs against CPython's 0.5); the three with the author, with D12's B and the order of D14 before it.
+  C++ throws, 25 to 38 µs against CPython's 0.5); the author's answers of 2026-12-06: D11 A, D13 A, D14 B (C++ where it can, DECISIONS), D14's layout A (native
+  kinds). D11 and D13 done 2026-12-06 (DECISIONS). Next D14 (`test_iterator_types_in_cpp` written), then D12's B; `print`
+  measured on its own (D13's answer).
 
 * **B1, `_decimal` over libmpdec 4.0.0** (2026-12-03, begun with the author's go-ahead): `runtime/prelude/_decimal.py` from
   `_decimal.c`, `runtime/src/decimal_core.hpp` (libmpdec's calls on packed numbers) and `decimal.cpp`; manifest `_decimal`

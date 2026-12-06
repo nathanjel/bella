@@ -486,6 +486,7 @@ std::vector<ClassObject*>& builtin_types();      // every C++ type made at start
 void init_slots();                               // runtime/src/slots.cpp
 Ref list_sort_m(Obj self, Args a);               // runtime/src/sort.cpp
 Ref b_sorted(Obj, Args a);
+void put_iterating_builtins(Dict* d);           // min, max, sum, any, all (iterating.cpp)
 Ref i_lookup_special(Obj, Args a);               // builtins.py's primitives
 Ref i_has_slot(Obj, Args a);                     // a type's slot, by its own MRO and dicts (every prelude)
 Ref i_type_lookup(Obj, Args a);

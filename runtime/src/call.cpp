@@ -1937,6 +1937,7 @@ Module* make_builtins() {
     put_builtin(d, "dir", b_dir);
     put_builtin(d, "globals", b_globals);
     put_builtin(d, "locals", b_locals);
+    put_iterating_builtins(d);                   // the C's min_max, sum, any and all (D13)
     put(d, "slice", Obj::of(t.slice));
     put(d, "super", Obj::of(t.super_));
     put(d, "set", Obj::of(t.set));

@@ -2427,3 +2427,26 @@ waits for the author's words. D12's C: making a comprehension's function is unde
 (the 1 per cent that sort and json spend in `make_function` is the definitions at start); the comprehensions' bodies are 23 per
 cent of sort's instructions and 34 of json's. So B's gain is in the calls of the prelude types built on comprehensions (`zip`'s
 `__new__` makes two, 2,000 of its 23,980 instructions), not in A3's rows.
+
+**2026-12-06 — The author's answers on D11, D13 and D14, and the long game.** D11 A: `re`'s prelude is written as CPython's
+text has it: the clinic's positional fast path, no buffer held for a str, `Py_MIN` as a comparison. The C++ entry points (B)
+stay on the list. D13 A: `min`, `max`, `sum`, `any` and `all` in C++ as `bltinmodule.c` has them; `print` is measured on its
+own first. D14 B: `enumerate`, `zip`, `map` and `filter` as C++ types, as CPython's are, each ending by a NULL with no
+exception. The author's reason holds beyond these rows: the goal is not a faster prelude but the target solution, which moves
+to C++ where it can so that it need not be optimised. A builtin or C type that a prelude stands for goes to C++ when its turn
+comes, rather than its prelude being tuned. Order: D11, D13, D14, then D12's B.
+
+**2026-12-06 — D11 done (the author's A).** `_sre`'s prelude takes the clinic's positional fast path in `_pos_args` (no
+keyword and one to three arguments: no parser), holds no buffer of a str in `_matched` (`getstring` takes none from a str and
+`state_fini` releases only what it took; the runtime's `export` did nothing for one), and compares where the C has `Py_MIN`
+(`_getslice_by_index`) and `PyNumber_AsSsize_t`'s clamp (`_clamped_index`) where it called `min` and `max`.
+`test_sre_entry_paths` holds the paths to CPython: argument shapes, `__index__` order, overflow, each kind of subject, a
+bytearray shrunk after its match, indexes past a Py_ssize_t. A one-character match 36,300 instructions to 27,500 (7.9 µs to 6.0;
+CPython 0.27), `group()` 27,200 to 9,600. The estimate was half a match's cost: dropping `export` bought little, the test of a
+str costing about what the two intrinsic calls did; what is left is the prelude's own calls, which (b) in C++ removes.
+
+**2026-12-06 — F7's words approved.** The author approved the staging contract's words as drafted: section 8 now says the build runs the module bodies of the program and of its closure in the host CPython before the snapshot and records the inputs they read, and that no value an input decided at build time is frozen into the program; it no longer names entry points declared in `bella.toml` (spec v0.83). F7 is done.
+
+**2026-12-06 — D14's layout: the author's A.** `enumerate`, `zip`, `map` and `filter` become native object kinds, as CPython's structs are: a kind of the runtime's with its own fields, collector traversal, dealloc order and size, its class made by the runtime as `range`'s is, and a subclass's instance with its attribute storage beside the native fields, as `IntInstance` and the containers' subclasses have. Not chosen: B, the prelude's layout kept (its `__slots__` standing for the struct's fields) with every method in C++. Both share the new end of iteration: a type's next-item function gives an item, a clean end with no exception, or the exception to pass on (an inner iterator's own StopIteration among them), and `for` and `next()` call it directly. The kinds are the framework for the C types that follow (`reversed`, `callable_iterator`, `itertools`, `deque`).
+
+**2026-12-06 — D13 done (the author's A).** `min`, `max`, `sum`, `any` and `all` are C++ in `runtime/src/iterating.cpp`, transcribed from `bltinmodule.c` (`min_max`, `builtin_sum_impl`, `builtin_any`, `builtin_all`): the arguments' checks in their order (`min_max`'s keyword parser counts first, then names the first keyword it does not know, with its suggestion), `sum`'s int, float and complex stages as 3.15 has them, and the order in which each lets go of what it holds, on the way out and on every error. The prelude's versions left `iterating.py`, which keeps `reversed`, `enumerate`, `zip`, `map` and `filter` until D14. `test_iterating_builtins_in_cpp` holds them to CPython, and found two differences of the prelude's that the C++ does not have: an unexpected keyword of `min`, `max` or `sum` had no suggestion ("Did you mean 'default'?"), and `sum`'s float stage sent an int outside a C long to the plain addition, as 3.12 did, where 3.15 takes its `PyLong_AsDouble` (`sum([0.1, 2**64, 0.1, -2**64, 0.1, 0.1])` was 0.2; CPython gives 0.4). Measured (callgrind, 20,000 calls): the builtin's own cost a call is 350 instructions for `min(i, 7)`, 342 for `max(i, 7)`, 1,062 for `min` of a list of three, 825 for `sum` of three, 749 for `any` of three (true at the third), 553 for `all` (false at the first); the `min(i, 7)` row of the timing program 12,000 instructions a turn to 1,150. Wall time was not measured cleanly (the host's load was 24); the instruction counts stand for it. `print` is not done: the answer says it is measured on its own first.
