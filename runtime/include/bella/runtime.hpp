@@ -157,6 +157,33 @@ struct Iterator : Object {                       // the C++ types' iterators
     Obj result;                                  // owned: a dict's item iterator's own pair (di_result), given again while nothing else holds it (RL-584); Unset for the others
     Iterator(Of o, Obj s);
 };
+// The iterating builtins' types, as CPython's structs (Objects/enumobject.c, Python/bltinmodule.c; D14, the author's A of
+// 2026-12-06): a program's class may derive from each (Extensible), and their functions are runtime/src/iterating.cpp's
+struct EnumerateObject : Extensible {           // enumobject
+    std::int64_t index = 0;                      // en_index: the next count while it is below PY_SSIZE_T_MAX
+    Obj it;                                      // en_sit, owned
+    Obj result;                                  // en_result, owned: its pair, given again while nothing else holds it
+    Obj longindex;                               // en_longindex, owned; Unset for NULL: the count from PY_SSIZE_T_MAX on
+    explicit EnumerateObject(ClassObject* c);
+};
+struct ZipObject : Extensible {                 // zipobject
+    std::int64_t size = 0;                       // tuplesize
+    Obj iters;                                   // ittuple, owned: a tuple of the iterators
+    Obj result;                                  // owned: its tuple, given again while nothing else holds it
+    bool strict = false;
+    explicit ZipObject(ClassObject* c);
+};
+struct MapObject : Extensible {                 // mapobject
+    Obj iters;                                   // owned: a tuple of the iterators
+    Obj func;                                    // owned
+    bool strict = false;
+    explicit MapObject(ClassObject* c);
+};
+struct FilterObject : Extensible {              // filterobject
+    Obj func;                                    // owned
+    Obj it;                                      // owned
+    explicit FilterObject(ClassObject* c);
+};
 struct DictView : Object {                       // dict.keys(), values(), items(): live views of the dict
     enum Which : std::uint8_t { Keys, Values, Items } which;
     Obj dict;                                    // owned
@@ -373,7 +400,8 @@ struct Types {
         *list_iterator, *str_iterator, *dict_keyiterator, *module, *traceback, *float_, *complex_, *union_, *generator,
         *method_descriptor, *classmethod_descriptor, *wrapper_descriptor, *method_wrapper, *builtin_method, *getset_descriptor, *member_descriptor, *super_, *lazy_import, *mappingproxy, *slice, *iterator, *set,
         *frozenset, *set_iterator, *dict_keys, *dict_values, *dict_items, *dict_valueiterator, *dict_itemiterator,
-        *bytes, *bytearray, *bytes_iterator, *bytearray_iterator, *memoryview, *list_reverseiterator, *code, *str_ascii_iterator;
+        *bytes, *bytearray, *bytes_iterator, *bytearray_iterator, *memoryview, *list_reverseiterator, *code, *str_ascii_iterator,
+        *enumerate_, *zip_, *map_, *filter_;
 };
 Types& types();
 extern Singleton* const NONE;
@@ -487,6 +515,8 @@ void init_slots();                               // runtime/src/slots.cpp
 Ref list_sort_m(Obj self, Args a);               // runtime/src/sort.cpp
 Ref b_sorted(Obj, Args a);
 void put_iterating_builtins(Dict* d);           // min, max, sum, any, all (iterating.cpp)
+// enumerate, zip, map, filter: their types' methods, calls and deaths, and their names in the builtins (iterating.cpp)
+void put_iterator_types(Dict* d, std::unordered_map<ClassObject*, NativeFn>& constructors);
 Ref i_lookup_special(Obj, Args a);               // builtins.py's primitives
 Ref i_has_slot(Obj, Args a);                     // a type's slot, by its own MRO and dicts (every prelude)
 Ref i_type_lookup(Obj, Args a);
@@ -776,6 +806,11 @@ bool with_attribute_storage(Obj v, F&& f) {
         f(static_cast<ComplexInstance*>(v.object()));
         return true;
     }
+    if (v.is_object())
+        if (Extensible* x = extended(v.object())) {
+            f(x);
+            return true;
+        }
     return false;
 }
 // BaseException's C fields (args, __traceback__, __cause__, __context__, __suppress_context__;
@@ -1252,7 +1287,13 @@ Ref getitem(Obj obj, Obj key);
 void setitem(Obj obj, Obj key, Obj value);
 void delitem(Obj obj, Obj key);
 Ref iter(Obj obj);                                           // GET_ITER
-Ref for_next(Obj it);                                        // FOR_ITER: Unset at the end
+Ref for_next(Obj it);                                        // FOR_ITER: Unset at the end, a StopIteration taken as the end
+// tp_iternext: the item; Unset at a clean end; an error raised as the iterator raised it, a StopIteration of a __next__ of the
+// program's among them (PyIter_Next's NULL with or without an error set). zip, map and enumerate pass on their iterators' ends
+// so, and next() shows the StopIteration that ended them; a C++ iterator's end throws nothing
+Ref iternext(Obj it);
+Ref own_iternext(Obj it);                                    // enumerate's, zip's, map's and filter's tp_iternext (iterating.cpp)
+inline bool own_iternext_kind(Kind k) { return k == Kind::Enumerate || k == Kind::Zip || k == Kind::Map || k == Kind::Filter; }
 Ref sequence_tuple(Obj v);                                   // PySequence_Tuple, with its order of letting go when the iterator fails
 // PyIter_Next in a loop of the C's: the item before is let go of before the next is asked for, where a `v = for_next(it)` in
 // a loop's step would keep it across the call (review A35, RL-782's class)

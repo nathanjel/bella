@@ -35,6 +35,10 @@ template <class T> std::size_t attributes(const T* o) {
     if (o->dict != nullptr && !o->exposed()) n += sizeof(DictObject) + table(o->dict);
     return n;
 }
+// an extensible kind's object: its struct holds the storage, which a program's subclass fills
+std::size_t extension(const Object* o) {
+    return (o->flags & HAS_ATTRIBUTES) != 0 ? attributes(static_cast<const Extensible*>(o)) : 0;
+}
 template <class Plain, class WithAttributes, class Storage>
 std::size_t either(const Object* o, Storage storage) {   // a built-in kind's struct, or the one a program's subclass makes
     if (o->flags & HAS_ATTRIBUTES) {
@@ -109,6 +113,10 @@ std::size_t own_size(Obj v) {
             const auto* g = static_cast<const Generator*>(o);
             return sizeof(Generator) + heap(g->slots) + heap(g->ints) + heap(g->errors) + heap(g->handled);
         }
+        case Kind::Enumerate: return sizeof(EnumerateObject) + extension(o);
+        case Kind::Zip: return sizeof(ZipObject) + extension(o);
+        case Kind::Map: return sizeof(MapObject) + extension(o);
+        case Kind::Filter: return sizeof(FilterObject) + extension(o);
         case Kind::KindCount: break;
     }
     throw NotImplemented("the size of an object of the runtime's kind " + std::to_string(static_cast<int>(o->kind)));

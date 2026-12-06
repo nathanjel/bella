@@ -1210,6 +1210,10 @@ ClassObject* builtin_of(Obj v) {
         case Kind::Set: return static_cast<SetObject*>(v.object())->frozen ? types().frozenset : types().set;
         case Kind::Bytes: return types().bytes;
         case Kind::ByteArray: return types().bytearray;
+        case Kind::Enumerate: return types().enumerate_;
+        case Kind::Zip: return types().zip_;
+        case Kind::Map: return types().map_;
+        case Kind::Filter: return types().filter_;
         default: return types().object;
     }
 }
@@ -1980,6 +1984,7 @@ Ref iter(Obj obj) {
         return r;
     }
     if (is_kind(obj, Kind::Iterator)) return Ref::share(obj);
+    if (obj.is_object() && own_iternext_kind(obj.object()->kind) && !overridden(obj, "__iter__")) return Ref::share(obj);   // PyObject_SelfIter
     // slot_tp_iter: __iter__ = None makes it not iterable, __getitem__ or not (G9 2.8)
     if (type_lookup(type_of(obj), BELLA_NAME("__iter__")) == None())
         raise_new("TypeError", "'" + type_of(obj)->name + "' object is not iterable");
@@ -1995,27 +2000,10 @@ Ref iter(Obj obj) {
     raise_new("TypeError", "'" + type_of(obj)->name + "' object is not iterable");
 }
 
-Ref for_next(Obj itv) {
-    if (is_kind(itv, Kind::Generator)) {         // gen_iternext, without a StopIteration when it ended with None
-        try {
-            return gen_next(itv);
-        } catch (const PyError& e) {
-            if (isinstance(e.exc.get(), exception_class("StopIteration"))) return Ref{};
-            rethrow(e);
-        }
-    }
-    if (!is_kind(itv, Kind::Iterator)) {
-        // __next__; StopIteration ends the loop and is consumed here, as FOR_ITER consumes it
-        bool has = false;
-        try {
-            Ref v = call_special(itv, "__next__", {}, &has);
-            if (has) return v;
-        } catch (const PyError& e) {
-            if (isinstance(e.exc.get(), exception_class("StopIteration"))) return Ref{};
-            rethrow(e);
-        }
-        raise_new("TypeError", "'" + type_of(itv)->name + "' object is not an iterator");
-    }
+namespace {
+// The C++ iterators' tp_iternext: an item, or Unset at their end, where one lets go of what it iterates. An error is the
+// iterator's own (a dict or a set changed in size, the old protocol's __getitem__); none raises a StopIteration
+Ref iterator_next(Obj itv) {
     auto* it = static_cast<Iterator*>(itv.object());
     if (it->seq.is_unset()) return Ref{};
     auto finish = [&]() { decref(std::exchange(it->seq, Obj{})); return Ref{}; };
@@ -2150,6 +2138,28 @@ Ref for_next(Obj itv) {
         }
     }
     return Ref{};
+}
+}  // namespace
+
+Ref iternext(Obj itv) {
+    if (is_kind(itv, Kind::Iterator)) return iterator_next(itv);
+    // enumerate, zip, map and filter, unless the object's class has a __next__ of its own (slot_tp_iternext)
+    if (itv.is_object() && own_iternext_kind(itv.object()->kind) && !overridden(itv, "__next__")) return own_iternext(itv);
+    if (is_kind(itv, Kind::Generator)) return gen_next(itv);   // gen_iternext: Unset when it returned None
+    bool has = false;                            // slot_tp_iternext: __next__, whose StopIteration is the caller's to see
+    Ref v = call_special(itv, "__next__", {}, &has);
+    if (has) return v;
+    raise_new("TypeError", "'" + type_of(itv)->name + "' object is not an iterator");
+}
+
+Ref for_next(Obj itv) {                          // FOR_ITER: a StopIteration the iterator raised ends the loop as its end does
+    if (is_kind(itv, Kind::Iterator)) return iterator_next(itv);
+    try {
+        return iternext(itv);
+    } catch (const PyError& e) {
+        if (isinstance(e.exc.get(), exception_class("StopIteration"))) return Ref{};
+        rethrow(e);
+    }
 }
 
 // ---- what a built-in iterator answers about itself: __length_hint__, __reduce__ and __setstate__ ----

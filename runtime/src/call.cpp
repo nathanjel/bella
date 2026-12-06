@@ -1423,6 +1423,23 @@ Ref b_iter(Obj, Args a) {
 }
 Ref b_next(Obj, Args a) {
     clinic(a, "next", "next", 1, 2);
+    if (Obj it = a.pos(0); it.is_object() && own_iternext_kind(it.object()->kind) && !(is_subclass_instance(it) && overrides_builtin(it, "__next__"))) {
+        // builtin_next: tp_iternext; NULL with no error is the end, and with a StopIteration set it is the iterator's own
+        if (a.npos < 2) {
+            Ref v = own_iternext(it);
+            if (!is_end(v)) return v;
+            Ref exc = invoke(Obj::of(exception_class("StopIteration")), {});
+            raise(exc.get());
+        }
+        Ref v;
+        try {
+            v = own_iternext(it);
+        } catch (const PyError& e) {
+            if (!isinstance(e.exc.get(), exception_class("StopIteration"))) rethrow(e);
+            return Ref::share(a.pos(1));
+        }
+        return is_end(v) ? Ref::share(a.pos(1)) : v;
+    }
     if (!is_kind(a.pos(0), Kind::Iterator)) {    // builtin_next: the __next__ the type has, even None
         if (type_lookup(type_of(a.pos(0)), BELLA_NAME("__next__")).is_unset())
             raise_new("TypeError", "'" + type_of(a.pos(0))->name + "' object is not an iterator");
@@ -1938,6 +1955,7 @@ Module* make_builtins() {
     put_builtin(d, "globals", b_globals);
     put_builtin(d, "locals", b_locals);
     put_iterating_builtins(d);                   // the C's min_max, sum, any and all (D13)
+    put_iterator_types(d, constructors());       // enumerate, zip, map and filter (D14)
     put(d, "slice", Obj::of(t.slice));
     put(d, "super", Obj::of(t.super_));
     put(d, "set", Obj::of(t.set));

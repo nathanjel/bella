@@ -84,8 +84,22 @@ enum class Kind : std::uint8_t {
     Str, Dict, Class, Instance, Function, SlotDescriptor, Marker,
     // the runtime's own objects (bella/runtime.hpp): their deaths go through destroyer(kind)
     Singleton, Bool, BigInt, Float, Tuple, List, Cell, PyFunction, Builtin, Method, Module,
-    Range, Iterator, Traceback, Native, GetSet, Slice, Proxy, Set, DictView, Super, IntInstance, FloatInstance, Complex, ComplexInstance, Generator, LazyImport, AbcData, Bytes, ByteArray, CodeKind, Frame, KindCount
+    Range, Iterator, Traceback, Native, GetSet, Slice, Proxy, Set, DictView, Super, IntInstance, FloatInstance, Complex, ComplexInstance, Generator, LazyImport, AbcData, Bytes, ByteArray, CodeKind, Frame,
+    // the runtime's own objects whose types a program's class may derive from (extensible_kind): their structs derive from Extensible
+    Enumerate, Zip, Map, Filter,
+    KindCount
 };
+// A kind whose type a program's class may derive from, as a C type with Py_TPFLAGS_BASETYPE (D14, the author's A of 2026-12-06):
+// its struct derives from Extensible, and one path of the header's serves its subclasses' objects (their attribute storage
+// beside the kind's data: subtype_dealloc, subtype_traverse, subtype_clear, the finaliser), whatever the kind
+constexpr bool extensible_kind(Kind kind) {
+    switch (kind) {
+        case Kind::Enumerate: case Kind::Zip: case Kind::Map: case Kind::Filter:
+            return true;
+        default:
+            return false;
+    }
+}
 // HAS_ATTRIBUTES: an object of a built-in kind whose class is a subclass of the program's, with that
 // class's attribute storage beside the built-in's data (DictInstance)
 enum Flag : std::uint16_t { IMMORTAL = 1u << 0, DEAD = 1u << 1, DICT_EXPOSED = 1u << 2, HAS_ATTRIBUTES = 1u << 3, FINALIZED = 1u << 4, FROZEN_DICT = 1u << 5, HAS_WEAKREFS = 1u << 6, WEAK_REFERENCE = 1u << 7, DICT_DROPPED = 1u << 8,
@@ -1820,6 +1834,34 @@ struct ComplexInstance : Complex {
     bool has_field(const Str* n) const { return cls->field_index.contains(n); }
 };
 inline bool has_attributes(const Object* o) { return (o->flags & HAS_ATTRIBUTES) != 0; }
+// An object of an extensible kind (bella/runtime.hpp's EnumerateObject, ZipObject, ...): the kind's struct derives from this one.
+// Its type's own object leaves the storage empty; an object of a program's subclass of the type (HAS_ATTRIBUTES) keeps that
+// class's attribute storage here, as the instance kinds above keep it beside a built-in's data, and dies by the same path:
+// subtype_dealloc's part (release_attributes), then the kind's own dealloc, its destroyer, which frees the object
+struct Extensible : Object {
+    std::vector<Obj> fields;
+    DictObject* dict = nullptr;
+    std::vector<const Str*> order;
+    std::int64_t tag = -1;
+    // tp_alloc: an object of `c`, the kind's type `type` or a program's class that derives from it
+    Extensible(Kind k, ClassObject* type, ClassObject* c) : Object(k) {
+        cls = type;
+        if (c != type) {
+            cls = c;
+            instance_made(c);
+            flags |= HAS_ATTRIBUTES;
+            fields.assign(c->field_count(), Obj{});
+        }
+    }
+    bool exposed() const { return (flags & DICT_EXPOSED) != 0; }
+    Obj& field(const Str* n) { return fields[cls->field_index.at(n)]; }
+    Obj& state(const Str* n) { return fields[cls->state_index.at(n)]; }
+    bool has_field(const Str* n) const { return cls->field_index.contains(n); }
+};
+// the attribute storage of an object of an extensible kind whose class is a program's subclass; nullptr for any other object
+inline Extensible* extended(Object* o) {
+    return (o->flags & HAS_ATTRIBUTES) != 0 && extensible_kind(o->kind) ? static_cast<Extensible*>(o) : nullptr;
+}
 
 inline bool is_instance(Obj v) { return v.is_object() && v.object()->kind == Kind::Instance; }
 // Python's rule: an object whose type has __get__ is a descriptor (a function, a property, an
@@ -2913,6 +2955,12 @@ inline void dealloc(Object* o) {
             }
             [[fallthrough]];
         default:
+            if (Extensible* x = extended(o)) {       // subtype_dealloc's part, then the kind's dealloc (its destroyer frees it)
+                if (!detail::release_attributes(x)) return;
+                if (o->flags & WEAK_REFERENCE) weak_holder_dies(o);
+                destroyer(o->kind)(o);
+                return;
+            }
             if (o->flags & HAS_WEAKREFS) clear_weakrefs(o);
             if (o->flags & WEAK_REFERENCE) weak_holder_dies(o);
             if (Destroyer d = destroyer(o->kind)) {
@@ -3054,6 +3102,7 @@ inline void children_of(Object* o, std::vector<Object*>& out) {
             if (ClassObject* owner = static_cast<SlotDescriptor*>(o)->owner) visit(Obj::of(owner), out);
             break;
         default:
+            if (Extensible* x = extended(o)) visit_attributes(x, out);   // subtype_traverse, then the kind's own
             if (Traverser tr = traverser(o->kind)) tr(o, out);
             break;
     }
@@ -3125,6 +3174,7 @@ inline void clear_object(Object* o) {            // tp_clear
             break;
         case Kind::Class: class_clear(static_cast<ClassObject*>(o)); break;
         default:
+            if (Extensible* x = extended(o)) clear_attributes(x);   // subtype_clear, then the kind's own, if it has one
             if (Clearer cl = clearer(o->kind)) cl(o);
             break;
     }
@@ -3370,7 +3420,9 @@ inline void finalize_garbage(GcList& collectable) {
                         case Kind::List: finalize_once(static_cast<ListInstance*>(op)); break;
                         case Kind::Set: finalize_once(static_cast<SetInstance*>(op)); break;
                         case Kind::Bytes: case Kind::ByteArray: finalize_once(static_cast<BytesInstance*>(op)); break;
-                        default: break;
+                        default:
+                            if (Extensible* x = extended(op)) finalize_once(x);
+                            break;
                     }
                 }
                 break;

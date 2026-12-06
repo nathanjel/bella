@@ -78,6 +78,12 @@ DictKind dict_kind_of(ClassObject* c) {
 }  // namespace
 
 // tp_new_wrapper's checks of T.__new__(cls, ...) (Objects/typeobject.c): the class it is given
+namespace {
+bool own_iternext_kind_of(const ClassObject* c) {   // enumerate, zip, map or filter itself
+    const Types& t = types();
+    return c == t.enumerate_ || c == t.zip_ || c == t.map_ || c == t.filter_;
+}
+}  // namespace
 ClassObject* new_wrapper_class(Args a, const ClassObject* type) {
     if (a.npos < 1) raise_new("TypeError", type->name + ".__new__(): not enough arguments");
     ClassObject* sub = as_class(a.pos(0));
@@ -952,6 +958,7 @@ Ref type_new(ClassObject* meta, Obj name_obj, Obj bases_obj, Obj ns_obj, Args kw
         if (bc->final_type) raise_new("TypeError", "type '" + bc->name + "' is not an acceptable base type");
         if (!bc->heap_type && bc != types().object && bc != types().type && bc != types().dict && bc != types().frozendict && bc != types().str && bc != types().int_ && bc != types().complex_ && bc != types().tuple && bc != types().list && bc != types().float_ && bc != types().set && bc != types().frozenset && bc != types().bytes && bc != types().bytearray &&
             bc != types().module &&              // a class statement over ModuleType (importlib.util._LazyModule): instances and __class__ assignment stop by name
+            !own_iternext_kind_of(bc) &&          // enumerate, zip, map, filter: their objects keep a subclass's storage (Extensible, D14)
             !is_subclass(bc, exception_class("BaseException")))
             throw NotImplemented("subclassing the built-in type '" + bc->name + "'");
         bases.push_back(bc);

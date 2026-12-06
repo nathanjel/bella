@@ -1,37 +1,24 @@
-"""The iterating builtins' types, in Python (Python/bltinmodule.c, Objects/enumobject.c); its functions are C++.
+"""reversed and callable_iterator, in Python (Objects/enumobject.c, Objects/iterobject.c); the iterating builtins' functions
+and the types enumerate, zip, map and filter are C++ (runtime/src/iterating.cpp: D13, D14).
 
 A module of its own because a class with a __new__ needs staticmethod in the builtins, which
 builtins.py puts there only when it has finished. It runs as `builtins` too, and CPython runs it in
 runtime/tests/test_prelude.py against the builtins it stands for.
 """
 
-__all__ = ["reversed", "enumerate", "zip", "map", "filter"]   # min, max, sum, any, all: C++ (iterating.cpp, D13)
+__all__ = ["reversed"]                           # min, max, sum, any, all, enumerate, zip, map, filter: C++ (iterating.cpp)
 __intrinsics__ = ["_callable_iterator"]
 __hidden_classes__ = ["callable_iterator"]       # a type of the builtins that is no name of theirs
 
 
 try:
     _lookup_special                              # noqa: B018  # _PyObject_LookupSpecial, given by the compiled runtime
-    _number_index                                # noqa: B018  # PyNumber_Index
     _sequence_check                              # noqa: B018  # PySequence_Check
     _tp_name                                     # noqa: B018  # Py_TYPE(obj)->tp_name
     _bella_new_instance                          # noqa: B018  # tp_alloc: this type's __new__ makes its instance
-    _held_once                                   # noqa: B018  # _PyObject_IsUniquelyReferenced of a field's value
-    _tuple_set                                   # noqa: B018  # PyTuple_SET_ITEM, on a tuple nothing else holds
-    _is_c_type                                   # noqa: B018  # the object's type is CPython's, not a class of the program's
     _type_name                                   # noqa: B018  # _PyType_Name(Py_TYPE(x)): tp_name after its last dot, no attribute of the class (RL-767)
 except NameError:
-    import operator
-
     _bella_new_instance = object.__new__
-
-    def _held_once(obj: object, name: str) -> bool:
-        return False                             # under CPython a tuple is never used again
-
-    def _tuple_set(target: object, i: int, value: object) -> None:
-        raise ImportError("this file needs the runtime's primitives")
-
-    _number_index = operator.index
 
     def _sequence_check(obj: object) -> bool:
         return not isinstance(obj, dict) and hasattr(type(obj), "__getitem__")
@@ -49,9 +36,6 @@ except NameError:
                 return (found if get is None else get(found, obj, type(obj)),)
         return ()
 
-    def _is_c_type(value: object) -> bool:       # a stand-in for CPython's run of this file
-        return type(value).__module__ != "__main__"
-
     def _type_name(value: object) -> str:        # a stand-in for CPython's run of this file
         return type(value).__name__
 
@@ -65,26 +49,6 @@ except NameError:                                # CPython's run of this file
 
     def _tp_init_is(cls: type, base: type) -> bool:
         return cls.__init__ is base.__init__     # type: ignore[misc]
-
-_END = object()
-
-
-def _next_only(it: object) -> object:
-    """An iterator the C holds, for a `for` of this file: its __next__ alone is called from here on. A `for` asks its
-    operand for an iterator again, which is a second __iter__ call on an iterator of a class of the program's; the C took
-    the iterator once (PyObject_GetIter) and calls tp_iternext (RL-765). The item is handed on and not kept: the C has
-    let go of it before it asks for the next one, and a loop of this file does the same with `del` (RL-782)."""
-    held: list[object] = []
-    while True:
-        held.append(next(it, _END))  # type: ignore[call-overload]
-        if held[0] is _END:
-            return
-        yield held.pop()
-
-
-def _tp_iter(iterable: object) -> object:        # PyObject_GetIter, once
-    it = iter(iterable)  # type: ignore[call-overload]
-    return it if _is_c_type(it) else _next_only(it)
 
 
 class callable_iterator:                         # iter(callable, sentinel): Objects/iterobject.c, calliterobject
@@ -217,270 +181,3 @@ class reversed:
         if self._index != -1:                    # an exhausted one stays so
             size = len(self._seq)  # type: ignore[arg-type]
             self._index = -1 if state < -1 else size - 1 if state > size - 1 else state
-
-
-class enumerate:
-    """Return an enumerate object.
-
-  iterable
-    an object supporting iteration
-
-The enumerate object yields pairs containing a count (from start, which
-defaults to zero) and a value yielded by the iterable argument.
-
-enumerate is useful for obtaining an indexed list:
-    (0, seq[0]), (1, seq[1]), (2, seq[2]), ..."""
-
-    __slots__ = ("_it", "_result", "_count")     # as enum_dealloc lets go of them: en_sit, en_result, the index
-
-    def __new__(cls, *args: object, **kwds: object) -> object:   # enumerate_vectorcall
-        nargs, names = len(args), list(kwds)
-        total = nargs + len(names)
-
-        def invalid(name: str) -> TypeError:
-            return TypeError("'" + name + "' is an invalid keyword argument for enumerate()")
-
-        start: object = 0
-        if total == 2:
-            if len(names) == 1:
-                if names[0] != "start":
-                    raise invalid(names[0])
-            elif len(names) == 2:
-                if names[0] == "start":
-                    if names[1] != "iterable":
-                        raise invalid(names[1])
-                else:
-                    if names[0] != "iterable":
-                        raise invalid(names[0])
-                    if names[1] != "start":
-                        raise invalid(names[1])
-            start = args[1] if nargs == 2 else kwds["start"]
-        elif total == 1:
-            if names and names[0] != "iterable":
-                raise invalid(names[0])
-        elif nargs == 0:
-            raise TypeError("enumerate() missing required argument 'iterable'")
-        else:
-            raise TypeError("enumerate() takes at most 2 arguments (" + str(total) + " given)")
-        iterable = args[0] if nargs else kwds["iterable"]
-        self = _bella_new_instance(cls)
-        self._count = _number_index(start)
-        self._it = iter(iterable)  # type: ignore[call-overload]
-        self._result = tuple([None, None])       # en_result: its own, to be used again; a constant could not be
-        return self
-
-    def __iter__(self) -> object:
-        return self
-
-    def __next__(self) -> object:
-        item = next(self._it)
-        count = self._count
-        self._count = count + 1
-        if _held_once(self, "_result"):          # enum_next: the pair it gave last, when nothing else holds it. The item it
-            result = self._result                # gave stays alive in it until the next one, or the iterator, goes (RL-551)
-            _tuple_set(result, 0, count)
-            _tuple_set(result, 1, item)
-            return result
-        return (count, item)
-
-    def __reduce__(self, *args: object, **kwds: object) -> object:   # enum_reduce: the iterator it holds, and the count it stands at
-        _no_arguments("enumerate.__reduce__", args, kwds)
-        return (type(self), (self._it, self._count))
-
-
-def _strict_argument(kwds: dict[str, object], name: str) -> bool:
-    if len(kwds) > 1:
-        raise TypeError(name + "() takes at most 1 keyword argument (" + str(len(kwds)) + " given)")
-    for key in kwds:
-        if key != "strict":
-            raise TypeError(name + "() got an unexpected keyword argument '" + key + "'")
-    return bool(kwds["strict"]) if kwds else False
-
-
-def _shorter_or_longer(name: str, what: str, i: int) -> ValueError:
-    plural = " " if i == 1 else "s 1-"
-    return ValueError(name + "() argument " + str(i + 1) + " is " + what + " than argument" + plural + str(i))
-
-
-def _check_strict(name: str, its: tuple[object, ...], i: int) -> None:
-    """zip_next's and map_next's `check`, for the iterator at i having stopped."""
-    if i:
-        raise _shorter_or_longer(name, "shorter", i)
-    for k in range(1, len(its)):
-        try:
-            next(its[k])  # type: ignore[call-overload]
-        except StopIteration:
-            continue
-        raise _shorter_or_longer(name, "longer", k)
-
-
-class zip:
-    """The zip object yields n-length tuples, where n is the number of iterables
-passed as positional arguments to zip().  The i-th element in every tuple
-comes from the i-th iterable argument to zip().  This continues until the
-shortest argument is exhausted.
-
-If strict is true and one of the arguments is exhausted before the others,
-raise a ValueError.
-
-   >>> list(zip('abcdefg', range(3), range(4)))
-   [('a', 0, 'b'), ('b', 1, 'c'), ('c', 2, 'd')]"""
-
-    __slots__ = ("_its", "_result", "_strict")   # as zip_dealloc lets go of them: ittuple, result
-
-    def __new__(cls, *args: object, **kwds: object) -> object:   # zip_new
-        strict = _strict_argument(kwds, "zip")
-        its = [iter(a) for a in args]  # type: ignore[call-overload]
-        self = _bella_new_instance(cls)
-        self._its = tuple(its)
-        self._result = tuple([None for _ in its])    # its own tuple, to be used again
-        self._strict = strict
-        return self
-
-    def __iter__(self) -> object:
-        return self
-
-    def __next__(self) -> object:                # zip_next
-        its = self._its
-        if not its:
-            raise StopIteration
-        # zip_next: the tuple it gave last when nothing else holds it, each place given its new item as the item comes
-        # (the old one is let go of then, before the next iterator is asked); a tuple of its own otherwise
-        again = _held_once(self, "_result")
-        recycled: object = self._result if again else None
-        fresh: list[object] = []
-        i = 0
-        for it in its:
-            ended = False
-            try:
-                item = next(it)
-            except StopIteration:
-                if not self._strict:
-                    raise                        # the iterator's own StopIteration, as its tp_iternext left it
-                ended = True                     # check: it is cleared, and what follows is not raised while handling it (RL-473)
-            if ended:
-                _check_strict("zip", its, i)
-                raise StopIteration              # all are exhausted: next()'s own
-            if again:
-                _tuple_set(recycled, i, item)
-            else:
-                fresh.append(item)
-            del item
-            i += 1
-        return recycled if again else tuple(fresh)
-
-    def __reduce__(self, *args: object, **kwds: object) -> object:   # zip_reduce: the iterators it holds
-        _no_arguments("zip.__reduce__", args, kwds)
-        if self._strict:
-            return (type(self), self._its, True)
-        return (type(self), self._its)
-
-    def __setstate__(self, *args: object, **kwds: object) -> None:   # zip_setstate
-        self._strict = bool(_one_argument("zip.__setstate__", args, kwds))
-
-
-class map:
-    """Make an iterator that computes the function using arguments from
-each of the iterables.  Stops when the shortest iterable is exhausted.
-
-If strict is true and one of the arguments is exhausted before the others,
-raise a ValueError."""
-
-    __slots__ = ("_its", "_func", "_strict")       # map_dealloc's order: the iterators, then the function
-
-    def __new__(cls, *args: object, **kwds: object) -> object:   # map_new
-        strict = _strict_argument(kwds, "map")
-        if len(args) < 2:
-            raise TypeError("map() must have at least two arguments.")
-        its = [iter(a) for a in args[1:]]  # type: ignore[call-overload]
-        self = _bella_new_instance(cls)
-        self._func = args[0]
-        self._its = tuple(its)
-        self._strict = strict
-        return self
-
-    def __iter__(self) -> object:
-        return self
-
-    def __next__(self) -> object:                # map_next
-        # The arguments are on a stack of the C's, which it lets go of by rising index once the call is over or an iterator
-        # has ended, with whatever error there is pending: no handler is open then, so a finaliser sees what was handled
-        # around the call (review A36, RL-805)
-        its = self._its
-        items: list[object] = []
-        i = 0
-        failed: BaseException | None = None
-        ended = False
-        result: object = None
-        for it in its:
-            try:
-                items.append(next(it))
-            except BaseException as e:           # the iterator's own error, StopIteration too, as its tp_iternext left it
-                failed = e
-            if failed is not None:
-                break
-            i += 1
-        if failed is None:
-            try:
-                result = self._func(*items)
-            except BaseException as e:
-                failed = e
-        elif self._strict and issubclass(type(failed), StopIteration):   # check: cleared, as in zip (RL-473)
-            failed = None
-            try:
-                _check_strict("map", its, i)
-            except BaseException as e:
-                failed = e
-            ended = failed is None
-        k = 0
-        while k < list.__len__(items):
-            items[k] = None
-            k += 1
-        if failed is not None:
-            _raise_as_is(failed)
-        if ended:
-            raise StopIteration
-        return result
-
-    def __reduce__(self, *args: object, **kwds: object) -> object:   # map_reduce: the function and the iterators it holds
-        _no_arguments("map.__reduce__", args, kwds)
-        if self._strict:
-            return (type(self), (self._func, *self._its), True)
-        return (type(self), (self._func, *self._its))
-
-    def __setstate__(self, *args: object, **kwds: object) -> None:   # map_setstate
-        self._strict = bool(_one_argument("map.__setstate__", args, kwds))
-
-
-class filter:
-    """Return an iterator yielding those items of iterable for which function(item)
-is true. If function is None, return the items that are true."""
-
-    __slots__ = ("_func", "_it")
-
-    def __new__(cls, *args: object, **kwds: object) -> object:   # filter_new
-        if kwds and (cls is filter or _tp_init_is(cls, filter)):
-            raise TypeError("filter() takes no keyword arguments")
-        if len(args) != 2:
-            raise TypeError("filter expected 2 arguments, got " + str(len(args)))
-        it = iter(args[1])  # type: ignore[call-overload]
-        self = _bella_new_instance(cls)
-        self._func = args[0]
-        self._it = it
-        return self
-
-    def __iter__(self) -> object:
-        return self
-
-    def __next__(self) -> object:                # filter_next
-        func = self._func
-        check_true = func is None or func is bool
-        while True:
-            item = next(self._it)
-            if (item if check_true else func(item)):
-                return item
-            del item                             # Py_DECREF(item) before the next tp_iternext (RL-782)
-
-    def __reduce__(self, *args: object, **kwds: object) -> object:   # filter_reduce
-        _no_arguments("filter.__reduce__", args, kwds)
-        return (type(self), (self._func, self._it))
