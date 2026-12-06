@@ -696,8 +696,8 @@ C6 (DECISIONS, 2026-12-03).
   comprehension's function is under 0.01 per cent of A3's rows). D11 profiled 2026-12-06 (the work list's D11, and D13 and D14
   that it found: builtins written as preludes, `min(a, b)` 10 times CPython's time; a loop over a prelude iterator ends by two
   C++ throws, 25 to 38 µs against CPython's 0.5); the author's answers of 2026-12-06: D11 A, D13 A, D14 B (C++ where it can, DECISIONS), D14's layout A (native
-  kinds). D11, D13 and D14 done 2026-12-06 (DECISIONS). Next D12's B; `print`
-  measured on its own (D13's answer).
+  kinds). D11, D13, D14 and D12's B done 2026-12-06 (DECISIONS); `print` measured on its
+  own (D13's answer): D15, `print` and `_io`'s write paths, its order the author's.
 
 * **B1, `_decimal` over libmpdec 4.0.0** (2026-12-03, begun with the author's go-ahead): `runtime/prelude/_decimal.py` from
   `_decimal.c`, `runtime/src/decimal_core.hpp` (libmpdec's calls on packed numbers) and `decimal.cpp`; manifest `_decimal`

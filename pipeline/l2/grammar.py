@@ -319,6 +319,16 @@ class MakeFunction(Op):
 
 
 @dataclass(frozen=True)
+class CallInlined(Op):
+    """A list, set or dict comprehension's body run where it stands, as PEP 709 inlines it into the enclosing code: its code
+    called directly, given the cells of its closure (from `CellOf`, in the order of `code.freevars`) and the iterator, which
+    it takes over as its one argument. No function object is made and there is no call's binding (D12's B, 2026-12-06)."""
+    code: Code
+    closure: tuple[Atom, ...]
+    it: Atom
+
+
+@dataclass(frozen=True)
 class Yield(Op):
     """YIELD_VALUE: suspends; the result is what send() passes back."""
     value: Atom

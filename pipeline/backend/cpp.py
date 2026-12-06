@@ -307,7 +307,9 @@ class Emitter:
             out.append(self.code_record(fn))
         out.append("")
         for fn in self.functions:
-            if fn.code.kind != "module":
+            if _direct(fn.code):
+                out.append(f"static Ref {fn.entry}({_direct_parameters(fn.code)});")
+            elif fn.code.kind != "module":
                 out.append(f"static Ref {fn.entry}(rt::PyFunction* fn, rt::Args args);")
         out.append("")
         out.append("static void init_constants() {")
@@ -438,6 +440,12 @@ class Emitter:
                          "    [[maybe_unused]] rt::Module* M = fn->module;", "    Obj ns = args.pos(0);"]
         elif c.kind == "generator":
             return self.generator(fn, frame_locals, params)
+        elif _direct(c):
+            # PEP 709: an inlined comprehension runs where it stands, so its code is called directly (CallInlined): the module
+            # it runs in, the iterator handed over and the cells of its closure; no function object (D12's B)
+            self.out += [f"// {c.kind} {c.qualname}  ({self.filename}:{c.first_line}): an inlined comprehension, called directly",
+                         f"static Ref {fn.entry}({_direct_parameters(c)}) {{",
+                         *([f"    throw rt::NotImplemented({c_string(self.refuse[c.qualname])});"] if c.qualname in self.refuse else [])]
         else:
             self.out += [f"// {c.kind} {c.qualname}  ({self.filename}:{c.first_line})",
                          f"static Ref {fn.entry}(rt::PyFunction* fn, rt::Args args) {{",
@@ -446,7 +454,9 @@ class Emitter:
                          "    [[maybe_unused]] rt::Module* M = fn->module;"]
         for n in frame_locals:
             self.out.append(f"    Ref {self.vars[n]};")
-        if c.kind not in ("classbody", "module"):
+        if _direct(c):
+            self.out.append(f"    {self.vars[params[0]]} = std::move(handed);     // its one parameter, as a call's binding takes it")
+        elif c.kind not in ("classbody", "module"):
             # initialize_locals, before the frame runs: an argument list that does not fit is the caller's TypeError, with
             # no entry for this function in its traceback and nothing of the call kept by one (RL-482)
             self.out.append(f"    rt::bind(fn, args, {{{', '.join('&' + self.vars[n] for n in params)}}});")
@@ -469,7 +479,7 @@ class Emitter:
                 self.out.append(f"    {self.vars[n]} = fn->closure[{i}];")
         elif c.kind != "module":
             for i, n in enumerate(c.freevars):
-                self.out.append(f"    {self.vars[n]} = fn->closure[{i}];")
+                self.out.append(f"    {self.vars[n]} = Ref::share(closure{i});" if _direct(c) else f"    {self.vars[n]} = fn->closure[{i}];")
             for n in c.cellvars:
                 if n in params:
                     self.out.append(f"    {self.vars[n]} = rt::make_cell({self.vars[n]}.get());")
@@ -1264,6 +1274,10 @@ class Emitter:
                 return f"rt::dict_merge({a(t)}, {a(v)}, {a(f)})"
             case G.MapAdd(t, k, v):
                 return f"rt::setitem({a(t)}, {a(k)}, {a(v)})"
+            case G.CallInlined(code, closure, it):
+                fn = self.by_code[id(code)]
+                iterator = f"std::move({self.tn(it.n)})" if isinstance(it, G.Temp) else f"Ref::share({a(it)})"
+                return f"{fn.entry}(M, {', '.join([iterator, *map(a, closure)])})"
             case G.MakeFunction(code, defaults, kwdefaults, closure, annotate):
                 fn = self.by_code[id(code)]
                 cells = ", ".join(map(a, closure))
@@ -1300,10 +1314,20 @@ def _ident(qualname: str) -> str:
     return re.sub(r"_+", "_", text).strip("_") or "anonymous"
 
 
+def _direct(c: G.Code) -> bool:
+    """An inlined comprehension's code (PEP 709), which its CallInlined calls directly."""
+    return c.kind == "function" and bool(dict(c.meta).get("inlined", False))
+
+
+def _direct_parameters(c: G.Code) -> str:
+    """The parameters of an inlined comprehension's code: the module, the iterator handed over, the cells of its closure."""
+    return ", ".join(["[[maybe_unused]] rt::Module* M", "Ref&& handed", *(f"Obj closure{i}" for i in range(len(c.freevars)))])
+
+
 def _nested_codes(body: tuple[G.Stmt, ...]) -> Iterator[G.Code]:
     for s in body:
         op = getattr(s, "op", None)
-        if isinstance(op, G.MakeFunction):
+        if isinstance(op, (G.MakeFunction, G.CallInlined)):
             yield op.code
         for name in ("body", "orelse", "finalbody"):
             yield from _nested_codes(getattr(s, name, ()))

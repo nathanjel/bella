@@ -628,6 +628,14 @@ class _Translator:
                 add(indent, f"{RESERVED}box = [{a(v)}]", line)
                 add(indent, f"del {a(v)}", line)
                 add(indent, f"{a(t)} = (yield {RESERVED}box.pop())", line)
+            case G.Let(_, G.CallInlined() as o) | G.Do(G.CallInlined() as o):
+                # an inlined comprehension: the host has no call without a function, so it makes one and calls it at once,
+                # handing the iterator over (what is seen is the same: the function is the translation's alone)
+                fname = self.function(o.code, indent, line)
+                made = f"{RESERVED}R.make({fname}, {RESERVED}codes[{fname!r}], None, None, None)"
+                call = f"{made}(({a(o.it)}, {a(o.it)} := None)[0])"
+                add(indent, f"{a(s.t)} = {call}" if isinstance(s, G.Let) else call, line)
+                add(indent, f"del {fname}", line)
             case G.Let(t, o):
                 if isinstance(o, G.MakeFunction):
                     fname = self.function(o.code, indent, line)

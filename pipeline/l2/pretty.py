@@ -97,6 +97,9 @@ def op(o: G.Op) -> str:
             if annotate is not None:
                 parts.append(f"annotate={atom(annotate)}")
             return f"make_function({', '.join(parts)})"
+        case G.CallInlined(code, closure, it):
+            cells = f", closure=({', '.join(map(atom, closure))})" if closure else ""
+            return f"call_inlined(<code {code.qualname}>, {atom(it)}{cells})"
         case G.Yield(a):
             return f"yield({atom(a)})"
         case G.YieldFrom(a):
@@ -112,10 +115,12 @@ def stmts(body: tuple[G.Stmt, ...], indent: int, codes: list[G.Code]) -> Iterato
     for s in body:
         match s:
             case G.Let(t, o):
-                if isinstance(o, G.MakeFunction):
+                if isinstance(o, (G.MakeFunction, G.CallInlined)):
                     codes.append(o.code)
                 yield f"{pad}{atom(t)} = {op(o)}"
             case G.Do(o):
+                if isinstance(o, G.CallInlined):
+                    codes.append(o.code)
                 yield f"{pad}{op(o)}"
             case G.Unpack(targets, value, star):
                 names = [("*" if i == star else "") + atom(t) for i, t in enumerate(targets)]

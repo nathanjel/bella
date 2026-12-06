@@ -102,6 +102,10 @@ static Ref f_fib(rt::PyFunction* fn, rt::Args args) {
   Code CPython runs without a frame, the prelude and an inlined comprehension, has
   `Code::shown` false and is never recorded (RL-223, RL-224). The guard also counts the recursion
   depth (spec D-17: `RecursionError` past 1000).
+  An inlined comprehension's code is a C++ function of its own signature,
+  `f_...(rt::Module* M, Ref&& handed, Obj closure0, ...)`, which L2's `CallInlined` calls by
+  name: the iterator handed over becomes its parameter, the cells its free variables; no
+  `rt::make_function`, no `rt::bind` (D12's B, 2026-12-06).
 * Exceptions are C++ exceptions (decision 4): `rt::PyError` carries the Python exception. An
   `except` clause is a `catch (rt::PyError&)` that matches its clauses in order and rethrows when
   none matches; a `Handling` scope makes the exception the one being handled, for a bare `raise`

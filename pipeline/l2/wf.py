@@ -139,6 +139,16 @@ class _Checker:
             if len(o.closure) != len(o.code.freevars):
                 self.fail(code, f"make_function {o.code.qualname}: {len(o.closure)} cells for freevars {list(o.code.freevars)}")
             self.code(o.code)
+        if isinstance(o, G.CallInlined):
+            if len(o.closure) != len(o.code.freevars):
+                self.fail(code, f"call_inlined {o.code.qualname}: {len(o.closure)} cells for freevars {list(o.code.freevars)}")
+            if not dict(o.code.meta).get("inlined", False) or len(o.code.params) != 1 or o.code.kind != "function":
+                self.fail(code, f"call_inlined {o.code.qualname}: not an inlined comprehension's code of one parameter")
+            if not isinstance(o.it, G.Temp) or any(isinstance(c, G.Temp) and c.n == o.it.n for c in o.closure):
+                self.fail(code, "call_inlined: the iterator is no temporary of its own")
+            elif self.lifetimes:
+                live.discard(o.it.n)       # the comprehension takes it over, as its parameter
+            self.code(o.code)
 
     # ---- statements --------------------------------------------------------------------------
 

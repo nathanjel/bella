@@ -300,8 +300,10 @@ def moved_on_use(name: str, synthetic: frozenset[str]) -> bool:
     stack value does in CPython (review 2026-11-02, G7 2.3). And the iterator of a generator
     expression's outermost loop (`_loopit*`), which comes in as a parameter of the helper and is
     loaded once, by that loop: in CPython it is a value of the frame's stack, so it goes when the
-    loop ends, before the frame's variables, and first of all when the frame is given up (RL-488)."""
-    return name in synthetic and name.startswith(("_dec", "_loopit"))
+    loop ends, before the frame's variables, and first of all when the frame is given up (RL-488). A list, set or dict
+    comprehension's iterator too (`_compit*`), its one parameter: PEP 709 keeps it on the enclosing frame's stack, so it
+    goes at the loop's end, before the comprehension's variables (RL-695's comprehension instance, 2026-12-06)."""
+    return name in synthetic and name.startswith(("_dec", "_loopit", "_compit"))
 
 
 def _param_order(params: tuple[L.Param, ...]) -> list[str]:

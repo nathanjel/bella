@@ -42,11 +42,10 @@ def _uses(s: G.Stmt) -> tuple[set[int], set[int], set[int]]:
     match s:
         case G.Let(t, op):
             used = _temps(list(_operands(op)))
-            consumed = _temps([op.value]) if isinstance(op, G.Yield) else set()
-            return used, consumed, {t.n}
+            return used, _consumed(op), {t.n}
         case G.Do(op):
             used = _temps(list(_operands(op)))
-            return used, (_temps([op.value]) if isinstance(op, G.Yield) else set()), set()
+            return used, _consumed(op), set()
         case G.Unpack(targets, value, _):
             v = _temps([value])
             return v, v, {t.n for t in targets}
@@ -60,6 +59,15 @@ def _uses(s: G.Stmt) -> tuple[set[int], set[int], set[int]]:
             used = _temps([exc, cause])
             return used, used, set()
     return set(), set(), set()
+
+
+def _consumed(op: G.Op) -> set[int]:
+    """What an operation takes over: YIELD_VALUE's value, an inlined comprehension's iterator (its parameter)."""
+    if isinstance(op, G.Yield):
+        return _temps([op.value])
+    if isinstance(op, G.CallInlined):
+        return _temps([op.it])
+    return set()
 
 
 def _releases(temps: set[int]) -> list[G.Stmt]:
@@ -223,6 +231,8 @@ class _Pass:
                 if -1 in moved and isinstance(call.func, G.Temp):
                     dying.discard(call.func.n)
         if isinstance(s, G.Let) and isinstance(s.op, G.MakeFunction):
+            s = replace(s, op=replace(s.op, code=lifetimes_code(s.op.code)))
+        if isinstance(s, (G.Let, G.Do)) and isinstance(s.op, G.CallInlined):
             s = replace(s, op=replace(s.op, code=lifetimes_code(s.op.code)))
         return [s, *_ordered_releases(s, dying)], frozenset(live_before)
 

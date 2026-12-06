@@ -46,6 +46,9 @@ class _Code:
         self.line = 0
         self.expr_line = 0                       # the line of the expression being lowered: each operation says it (G15 #2)
         self.expression_temps: dict[str, G.Atom] = {}       # chained-comparison operands: temporaries
+        # an inlined comprehension's helper (PEP 709), by the name the frontend stores it under: its definition makes nothing,
+        # and its one call runs its code directly (D12's B), so the name is no variable of this code
+        self.inlined: dict[str, L.FunctionDef] = {}
 
     # ---- emission ------------------------------------------------------------------------------
 
@@ -143,12 +146,12 @@ class _Code:
             name = node.name
         return G.Code(
             name=name, qualname=s.qualname, kind=kind, params=params,
-            varnames=s.varnames, cellvars=s.cellvars, freevars=s.freevars,
+            varnames=tuple(n for n in s.varnames if n not in self.inlined), cellvars=s.cellvars, freevars=s.freevars,
             body=tuple(self.out), first_line=getattr(node, "first_line", 0) or getattr(node, "line", 0), docstring=doc,
             classcell=isinstance(node, L.ClassBody) and s.needs_class_cell,
             annotation=isinstance(node, L.FunctionDef) and node.annotation,
             classdict=isinstance(node, L.FunctionDef) and node.classdict,
-            meta=(("hidden", frozenset(n for n in s.varnames if n in s.synthetic)),
+            meta=(("hidden", frozenset(n for n in s.varnames if n in s.synthetic and n not in self.inlined)),
                   ("needs_classdict", s.needs_classdict),
                   ("inlined", isinstance(node, L.FunctionDef) and node.inlined),
                   ("frame_file", node.frame_file if isinstance(node, L.FunctionDef) else ""),
@@ -241,6 +244,8 @@ class _Code:
                 self.emit(G.Continue())
             case L.Pass() | L.Declare():
                 pass
+            case L.FunctionDef(inlined=True) if not st.decorators:
+                self.inlined[st.store or st.name] = st             # run where it is called (CallInlined)
             case L.FunctionDef():
                 decorators = [self.expr(d) for d in st.decorators]   # top first, applied bottom-up
                 fn: G.Atom = self.make_function(st)
@@ -466,6 +471,15 @@ class _Code:
             stored = self.let(G.Copy(v))                    # COPY; STORE: the value stays the result
             self.emit(G.Store(self.ref(name.value, "store"), stored))
             return v
+        if isinstance(e.func, L.Name) and e.func.id in self.inlined:
+            # an inlined comprehension (PEP 709): its first iterable's iterator, made in this scope, and the cells of its
+            # closure, given to its code with no function object made (CPython emits the code into the enclosing one)
+            node = self.inlined[e.func.id]
+            assert len(e.args) == 1 and not e.kwargs and not isinstance(e.args[0], L.Starred), "the helper's one argument"
+            it = self.expr(e.args[0])
+            code = self.child(node)
+            closure = tuple(self.let(G.CellOf(self.cell_ref(n))) for n in code.freevars)
+            return self.let(G.CallInlined(code, closure, it))
         simple = not any(isinstance(a, L.Starred) for a in e.args) and all(k is not None for k, _ in e.kwargs)
         if isinstance(e.func, L.Intrinsic) and simple and not e.kwargs and e.func.name in _ADDS and len(e.args) == _ADDS[e.func.name]:
             # a comprehension's LIST_APPEND, SET_ADD and MAP_ADD (and a conditional annotation's SET_ADD): the operation
@@ -615,7 +629,8 @@ class _Code:
         Obligation("terminates", "structural recursion over L1"),
     ),
     discharge=Discharge.TESTED, status="tested",
-    evidence=("pipeline/tests/test_l2.py", "pipeline/tests/test_l2_resolve.py", "make eval2-corpus", "make targets-eval2", "make compiled-corpus"),
+    evidence=("pipeline/tests/test_l2.py", "pipeline/tests/test_l2_resolve.py", "pipeline/tests/test_comprehension_direct_call.py",
+              "make eval2-corpus", "make targets-eval2", "make compiled-corpus"),
 ))
 def to_l2(m: L.Module) -> G.Module:
     scopes = resolve(m)

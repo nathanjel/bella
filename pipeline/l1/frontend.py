@@ -2136,12 +2136,13 @@ class _Comprehensions(ast.NodeTransformer):
         if any(g.is_async for g in node.generators):
             raise L.Unsupported("async comprehension")
         # The outermost loop's iterator comes in as a parameter. A generator expression has a parameter before it, the
-        # iterable (its `.0`), and its loop takes the iterator out of its variable when it starts (resolve.moved_on_use):
-        # in CPython the iterator is a value of the frame's stack, so it goes when the loop ends, before the variables.
-        # (The other comprehensions would need the same and more: the caller of the helper holds the iterator for the
-        # call, which is the question of a call's arguments, RL-695.)
+        # iterable (its `.0`). Each loop takes the iterator out of its variable when it starts (resolve.moved_on_use): in
+        # CPython the iterator is a value of the frame's stack, so it goes when the loop ends, before the variables (RL-488;
+        # a list, set or dict comprehension's since the call hands it over, RL-695)
         fname, res = _tmp("gen" if kind == "genexp" else "comp"), _tmp("res")
-        arg = getattr(node, "bella_first", None) or _tmp("it")   # a generator expression's was named for its super() calls
+        # a generator expression's was named for its super() calls; a list, set or dict comprehension's is the iterator, which
+        # its loop takes out of the variable when it starts (resolve.moved_on_use)
+        arg = getattr(node, "bella_first", None) or _tmp("it" if kind == "genexp" else "compit")
         held = _tmp("loopit") if kind == "genexp" else arg
         outer_iter = self.visit(node.generators[0].iter)      # evaluated in this scope
         res_load = ast.Name(id=res, ctx=ast.Load())
