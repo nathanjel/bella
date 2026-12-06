@@ -380,7 +380,12 @@ void bind(PyFunction* fn, Args args, std::initializer_list<Ref*> params) {
     try {
         Dict* kwdict = nullptr;
         if (c.varkw) {
-            *slot[varkw_slot] = dict_new();
+            // a prelude's function is C in CPython, which is given no dict when no keyword is: its **kwds is one shared empty
+            // dict then, which no prelude adds to or keeps (D10, 2026-12-06; test_prelude_keywords_read_only), and a new one
+            // only when the call gives keywords. A Python function's, and a quiet module's (CPython's Python), is its own.
+            static Dict* const no_keywords = static_cast<Dict*>(dict_new().release().object());
+            if (args.nkw == 0 && !takes && !c.quiet) *slot[varkw_slot] = Ref::share(Obj::of(no_keywords));
+            else *slot[varkw_slot] = dict_new();
             kwdict = static_cast<Dict*>(slot[varkw_slot]->get().object());
         }
         std::size_t placed = std::min(args.npos, n);
@@ -3238,6 +3243,23 @@ Ref builtin(const char* name) {
 }
 
 // ---- the intrinsics L2 calls by name (Runtime ops) ----
+Ref intrinsic_call(IntrinsicSite* site, const char* intrinsic, std::initializer_list<Obj> args,
+                   std::initializer_list<const Str*> kwnames, std::initializer_list<Obj> kwvalues) {
+    Obj f = site->value;
+    Ref found;
+    if (f.is_unset()) {
+        found = builtin(intrinsic);
+        f = found.get();
+        Obj key = Obj::of(intern(intrinsic));    // kept where the table or the copy holds it: both hold it to the end
+        if (dict_get(intrinsics(), key) == f || (builtins_copy() != nullptr && dict_get(builtins_copy(), key) == f)) site->value = f;
+    }
+    if (kwnames.size() == 0) return invoke(f, Args{std::data(args), args.size()});
+    std::vector<Obj> a(args);
+    a.insert(a.end(), kwvalues.begin(), kwvalues.end());
+    return invoke(f, Args{a.data(), args.size(), std::data(kwnames), kwnames.size()});
+}
+Ref build_slice(Obj start, Obj stop, Obj step) { return own(new SliceObject(start, stop, step)); }
+
 Ref runtime_call(const char* intrinsic, Obj ns, Module* m, std::initializer_list<Obj> args,
                  std::initializer_list<const Str*> kwnames, std::initializer_list<Obj> kwvalues) {
     std::string_view name(intrinsic);

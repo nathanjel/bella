@@ -69,6 +69,9 @@ _BINARY = {"+": "Add", "-": "Sub", "*": "Mul", "/": "TrueDiv", "//": "FloorDiv",
 _COMPARE = {"<": "Lt", "<=": "Le", "==": "Eq", "!=": "Ne", ">": "Gt", ">=": "Ge", "in": "In", "not in": "NotIn",
             "is": "Is", "is not": "IsNot", "not-in": "NotIn", "is-not": "IsNot"}
 _UNARY = {"-": "unary_neg", "+": "unary_pos", "~": "unary_invert"}
+# the intrinsics rt::runtime_call answers itself, with the namespace and the module (an import, a class body's __name__,
+# SETUP_ANNOTATIONS); every other one is a callable found by its name, once for its site (rt::intrinsic_call, D8)
+_RUNTIME_WITH_NAMESPACE = frozenset({"import_name", "import_from", "class_module", "import_star", "setup_annotations"})
 
 
 @cache
@@ -1227,11 +1230,15 @@ class Emitter:
                 handed = sum(1 << i for i in moved)
                 tail = f", {handed:#x}" if handed else ""
                 return f"rt::call_ex({a(f)}, {ex(0, args)}, {ex(1, kwargs)}{tail})"
+            case G.Runtime("slice", (start, stop, step), ()):
+                return f"rt::build_slice({a(start)}, {a(stop)}, {a(step)})"   # BUILD_SLICE: PySlice_New, the type not called (D8)
             case G.Runtime(name, args, kw):
-                ns = "ns" if self.code.kind in ("module", "classbody") else "Obj{}"
                 tail = ""
                 if kw:
                     tail = (f", {{{', '.join(self.name(k) for k, _ in kw)}}}, {{{', '.join(a(v) for _, v in kw)}}}")
+                if name not in _RUNTIME_WITH_NAMESPACE:  # found once for the site (D8)
+                    return f"rt::intrinsic_call(BELLA_INTRINSIC(), {c_string(name)}, {{{', '.join(map(a, args))}}}{tail})"
+                ns = "ns" if self.code.kind in ("module", "classbody") else "Obj{}"
                 return f"rt::runtime_call({c_string(name)}, {ns}, M, {{{', '.join(map(a, args))}}}{tail})"
             case G.BuildList(items):
                 return f"rt::build_list({{{', '.join(map(a, items))}}})"

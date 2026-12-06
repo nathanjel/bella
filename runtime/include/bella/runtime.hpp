@@ -1318,6 +1318,17 @@ const Tuple* star_tuple_of(const Args& a, const Obj* items, std::size_t n);
 Ref i_star_tuple(Obj, Args a);                   // _star_tuple(args, start): every prelude's (call.cpp)
 Ref runtime_call(const char* intrinsic, Obj ns, Module* m, std::initializer_list<Obj> args,
                  std::initializer_list<const Str*> kwnames = {}, std::initializer_list<Obj> kwvalues = {});
+// An intrinsic L2 calls by name that needs no namespace, found once for its site (D8, 2026-12-06): what the runtime's table of
+// intrinsics or the builtins' copy holds under the name never changes once found there (an intrinsic is registered once; the
+// copy is made before the program runs and not written again), so the site keeps it; one found in the live builtins, before
+// the copy is made, is looked up again at the next call.
+struct IntrinsicSite {
+    Obj value;                                   // Unset until found in one of the two
+};
+#define BELLA_INTRINSIC() ([]() -> ::bella::IntrinsicSite* { static ::bella::IntrinsicSite* const bella_intrinsic = new ::bella::IntrinsicSite; return bella_intrinsic; }())
+Ref intrinsic_call(IntrinsicSite* site, const char* intrinsic, std::initializer_list<Obj> args,
+                   std::initializer_list<const Str*> kwnames = {}, std::initializer_list<Obj> kwvalues = {});
+Ref build_slice(Obj start, Obj stop, Obj step);  // BUILD_SLICE, PySlice_New: what `x[a:b:c]` makes, with no call of the type
 Ref build_list(std::initializer_list<Obj> items);
 Ref build_tuple(std::initializer_list<Obj> items);
 Ref build_map(std::initializer_list<Obj> keys, std::initializer_list<Obj> values);

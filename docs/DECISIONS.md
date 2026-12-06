@@ -2396,3 +2396,34 @@ until a program's measurement asks for it. (d) Costs outside D2 that the sweep s
 `x[1:]`; `object_init` searches CPython's table at each call of a C type, 1,500 of those; a prelude function's call makes a
 tuple and a dict for its `*args` and `**kwds`; `re`'s match of a one-character string takes 30 times CPython's time, and
 `_sre.unicode_tolower` 8.
+
+**2026-12-06 — The author's answers on D8 to D12 and F7.** D8 A: an intrinsic L2 calls by name is found once per site, and a
+slice is made directly (`PySlice_New`), in the batch. D9 A: `object_init`'s question of CPython's table, whether a C type's
+allocator is object's, is kept per class, in the batch. D10 A: a prelude function's `**kwds` is one shared empty mapping when
+no keyword is given, after an audit that no prelude writes its own or keeps it, with a test that holds every prelude to that.
+D11: `re`'s single-character match profiled, then a row of its own. D12 C then B: the comprehensions' share of A3's rows
+measured, then a comprehension's body called directly with no function object made. F7 C: `bella.toml`'s `[runtime]` and
+`[staging]` tables are removed. `[runtime]` stated values fixed by decisions 2, 5, 7 and 10 and CPython's default, which no
+build read, so a project that wrote another value was ignored without a word; `[staging]` declared entry points and inputs
+that no build runs or hashes. The spec's section 8 names the staging table in its first sentence, so its words change, drafted
+for the author.
+
+**2026-12-06 — D9, D8 and D10 done, F7's tables removed, D12's share measured.** D9: `allocator_is_objects` asks CPython's
+table once per class (`table_has_own_allocator`, `runtime/src/types.cpp`), asked again if the class's name or kind changes; a
+`__new__` in a class's own dict is still read at each call. `test_object_init_of_c_types` holds `object.__init__` with an
+argument and with a keyword, on 43 C types and a class over each, and on a program's classes whose `__new__` is assigned or
+deleted or whose name is changed to `int`, to CPython. D8: an intrinsic L2 calls by name is found once per site
+(`rt::intrinsic_call`, `BELLA_INTRINSIC()`), and kept only when what was found is the intrinsics' own or the start builtins'
+own; the five that read the namespace stay with `rt::runtime_call`; a slice is made directly (`rt::build_slice`). D10: `bind`
+gives a prelude function's `**kwds` one shared empty dict when the call passes no keyword (never in shown, inlined or quiet
+code). The audit found two preludes that kept theirs: `functools.partial` and `operator.methodcaller` now keep a new `{}`, and
+`partial.__call__` no longer holds the mapping under a second name. `test_prelude_keywords_read_only` checks every prelude's
+`**kwds` by its syntax (1,299 functions; 14 forbidden and 7 allowed rows hold the checker itself). Instructions a call, before
+and after (200,000 calls each): `x[1:]` 5,150 and 1,385; `int(s)` 3,650 and 2,185; `float(s)` 3,740 and 2,425; a prelude
+function 3,200 and 2,620; `zip(a, b)` 27,440 and 23,980; `enumerate(a)` 20,060 and 18,270; `tuple(a)` unchanged. Time:
+`x[1:]` 0.19 s and 0.044 (CPython 0.016), `int(s)` 0.145 and 0.10 (CPython 0.019), `float(s)` 0.155 and 0.11, the prelude
+function 0.115 and 0.095. F7: the two tables are gone from `bella.toml` and design.md's sentence says so; the spec's section 8
+waits for the author's words. D12's C: making a comprehension's function is under 0.01 per cent of each of A3's eight rows
+(the 1 per cent that sort and json spend in `make_function` is the definitions at start); the comprehensions' bodies are 23 per
+cent of sort's instructions and 34 of json's. So B's gain is in the calls of the prelude types built on comprehensions (`zip`'s
+`__new__` makes two, 2,000 of its 23,980 instructions), not in A3's rows.

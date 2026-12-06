@@ -746,14 +746,34 @@ bool tp_new_is(ClassObject* cls, ClassObject* base) {   // the two allocators ar
     return mine == type_lookup(base, BELLA_NAME("__new__"));
 }
 namespace {
+// What CPython's table says of a class for that test: Py_TPFLAGS_DISALLOW_INSTANTIATION in its flags, or a __new__ of its own.
+// The table is fixed and reads the class by its name and by whether it is a C type, so the answer is kept with those two and
+// read again when either differs (a class the program renames, an address a later class takes): two searches of the table at
+// each call of a C type that keeps object's __init__ were 1,580 of int(s)'s 3,730 instructions (D9, 2026-12-06).
+bool table_has_own_allocator(const ClassObject* c) {
+    struct Answer {
+        std::string name;
+        bool c_type = false;
+        bool own = false;
+    };
+    static std::unordered_map<const ClassObject*, Answer> found;
+    bool kind = c_type(c);
+    auto [it, made] = found.try_emplace(c);
+    Answer& ans = it->second;
+    if (made || ans.c_type != kind || ans.name != c->name) {
+        auto flags = cpython_type_number("flags", c);
+        ans.name = c->name;
+        ans.c_type = kind;
+        ans.own = (flags && (*flags & (1 << 7))) || !cpython_attribute_kind(c, "__new__").empty();
+    }
+    return ans.own;
+}
 bool allocator_is_objects(const ClassObject* cls) {
     if (cls->slot_tp_new) return false;          // a class of the program's: slot_tp_new, or else its base's allocator (RL-810)
     for (const ClassObject* c : cls->mro) {
         if (c == types().object) return true;
         if (statement_class(c)) continue;
-        auto flags = cpython_type_number("flags", c);
-        if (flags && (*flags & (1 << 7))) return false;
-        if (!cpython_attribute_kind(c, "__new__").empty() || c->attrs.contains(BELLA_NAME("__new__"))) return false;
+        if (table_has_own_allocator(c) || c->attrs.contains(BELLA_NAME("__new__"))) return false;
     }
     return true;
 }

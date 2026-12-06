@@ -236,8 +236,8 @@ and keywords."""
             count = pto_phcount + phcount
         _set(self, "args", merged)
         _set(self, "_p_phcount", count)
-        if pto_kw is None or not pto_kw:
-            _set(self, "keywords", kwds)
+        if pto_kw is None or not pto_kw:          # partial_new: a new dict when none was given, else the call's own
+            _set(self, "keywords", kwds if kwds else {})
         else:
             keywords = dict(pto_kw)
             keywords.update(kwds)
@@ -265,11 +265,10 @@ and keywords."""
         if len(given) < count:
             raise TypeError("missing positional arguments in 'partial' call; expected at least " + str(count) + ", got " + str(len(given)))
         keywords = self.keywords  # type: ignore[attr-defined]
-        if keywords:
+        if keywords:                             # partial_vectorcall: the stored ones, then the call's over them
             total = dict(keywords)
             total.update(kwds)
-        else:
-            total = kwds
+            kwds = total
         pto_args = self.args  # type: ignore[attr-defined]
         if count:
             items = []
@@ -282,10 +281,10 @@ and keywords."""
             while j < len(given):
                 items.append(given[j])
                 j += 1
-            return self.func(*items, **total)  # type: ignore[attr-defined]
+            return self.func(*items, **kwds)  # type: ignore[attr-defined]
         if not pto_args:                         # partial_call: the call's own tuple when nothing is stored (Question 29)
-            return self.func(*given, **total)  # type: ignore[attr-defined]
-        return self.func(*pto_args, *given, **total)  # type: ignore[attr-defined]
+            return self.func(*given, **kwds)  # type: ignore[attr-defined]
+        return self.func(*pto_args, *given, **kwds)  # type: ignore[attr-defined]
 
     def __get__(*args: object, **kwds: object) -> object:       # partial_descr_get, by wrap_descr_get
         if not args:

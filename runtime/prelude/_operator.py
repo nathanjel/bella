@@ -509,7 +509,7 @@ class methodcaller:
         if not issubclass(type(name), str):
             raise TypeError("method name must be a string")
         self = _bella_new_instance(cls)
-        self._c_kwds = kwds
+        self._c_kwds = kwds if kwds else {}      # the call's own, or one of its own: a prelude keeps no shared one (D10)
         self._a_name = name
         self._b_args = args[1:]
         self._d_vectorcall_args = args[1:] + tuple(kwds.values())

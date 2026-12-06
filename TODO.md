@@ -687,8 +687,13 @@ C6 (DECISIONS, 2026-12-03).
   deep reprs at CPython's time; the attribute-store refusal asks a memo per class). D2 done 2026-12-05 (DECISIONS: str's
   predicates and case mappings read CPython's own records through a port of unicodectype.c, the range tables gone;
   unicodedata one primitive per operation, 8,870 instructions a property to 2,620; the conventions' checks primitives every
-  prelude has; `test_character_records` holds every code point to CPython). F7 is with the author, and so are D8 to D11,
-  found by D2's profile (the work list).
+  prelude has; `test_character_records` holds every code point to CPython). The author's answers of 2026-12-06 (DECISIONS):
+  D9 and D8 join the batch (a memo per class; an intrinsic found once per site, a slice made directly), D10 A (a shared
+  empty `**kwds` for preludes, audited and held by a test), D11 profiled, D12 measured then its body called directly, F7 C
+  (both tables removed, section 8's sentence drafted for the author). D9, D8 and D10 done 2026-12-06 (DECISIONS: `x[1:]` 5,150
+  instructions to 1,385, `int(s)` 3,650 to 2,185, a prelude function 3,200 to 2,620; `test_object_init_of_c_types`,
+  `test_prelude_keywords_read_only`); F7's tables removed, the spec's words with the author; D12's C measured (making a
+  comprehension's function is under 0.01 per cent of A3's rows). Next D11's profile, then D12's B.
 
 * **B1, `_decimal` over libmpdec 4.0.0** (2026-12-03, begun with the author's go-ahead): `runtime/prelude/_decimal.py` from
   `_decimal.c`, `runtime/src/decimal_core.hpp` (libmpdec's calls on packed numbers) and `decimal.cpp`; manifest `_decimal`
@@ -976,7 +981,7 @@ author has seen the measurement. In this order:
   the author.~~ (d) `docs/l2.md` decision 6, a per-site cache for global reads as CPython's `LOAD_GLOBAL_MODULE`, was never
   built: `rt::load_global` probes the module's dict and then the builtins at each read; with phase 2's glue pass (C3). (e)
   `bella.toml`'s `[runtime]` and `[staging]` tables are read by nothing (the build reads `main_stack_mib`, `[closure]
-  include`, `[dynamic]` and `[reference]`'s pins).
+  include`, `[dynamic]` and `[reference]`'s pins); F7, the author's C of 2026-12-06: both removed).
 * **From review R51, for phase 2** (the author's decisions of 2026-12-03; review log RL-1137, RL-1147):
   (a) `_decimal` ported over libmpdec (BSD-2-Clause, in the pinned tree; `_decimal.c`'s 8 000 lines of CPython API onto the
   runtime), early in phase 2; until then decimal is `_pydecimal`'s, with its 4300-digit limit and the differences RL-1137
