@@ -61,6 +61,7 @@ copyright = " SRE 2.2.2 Copyright (c) 1997-2002 by Secret Labs AB "  # noqa: A00
 
 _ABSENT = object()
 _SSIZE_MAX = 2**63 - 1
+_SSIZE_MIN = -(2**63)
 _compile_template_func: list[object] = []
 
 
@@ -255,6 +256,9 @@ def _span_of(string: object, marks: tuple[int, ...], index: int, empty: bool) ->
 
 
 def _pos_args(name: str, args: tuple[object, ...], kwds: dict[str, object]) -> tuple[object, int, int]:
+    nargs = len(args)
+    if not kwds and 1 <= nargs <= 3:             # _PyArg_UnpackKeywords's macro: no keyword and the count in range, no parser
+        return args[0], 0 if nargs < 2 else _ssize(args[1]), _SSIZE_MAX if nargs < 3 else _ssize(args[2])
     string, pos, endpos = _unpack(name, args, kwds, ("string", "pos", "endpos"), 1, 3)
     return string, 0 if pos is _ABSENT else _ssize(pos), _SSIZE_MAX if endpos is _ABSENT else _ssize(endpos)
 
@@ -262,6 +266,9 @@ def _pos_args(name: str, args: tuple[object, ...], kwds: dict[str, object]) -> t
 def _matched(self: object, name: str, mode: int, args: tuple[object, ...], kwds: dict[str, object]) -> object:
     string, pos, endpos = _pos_args(name, args, kwds)
     _length, pos, endpos = _state(self, string, pos, endpos)
+    if type(string) is str:                      # getstring takes no buffer of a str, and state_fini releases none
+        marks = _run(self, string, pos, endpos, pos, False, mode)
+        return None if marks is None else _new_match(self, string, pos, endpos, marks)  # type: ignore[arg-type]
     # state_init holds the string's buffer until state_fini, for every entry point: a signal handler that runs inside the
     # engine (C-7-85) cannot resize the bytearray being matched, its extend() is a BufferError (RL-496)
     _sre_call("export", string, 1)
@@ -568,7 +575,9 @@ def _getindex(self: object, index: object) -> int:   # match_getindex
 
 def _clamped_index(value: object) -> int:        # PyNumber_AsSsize_t(index, NULL)
     out = _number_index(value)
-    return min(max(out, -(2**63)), 2**63 - 1)
+    if out < _SSIZE_MIN:                         # PyNumber_AsSsize_t(index, NULL) clamps by the sign
+        return _SSIZE_MIN
+    return _SSIZE_MAX if out > _SSIZE_MAX else out
 
 
 def _getslice_by_index(self: object, index: int, default: object) -> object:   # match_getslice_by_index
@@ -577,7 +586,9 @@ def _getslice_by_index(self: object, index: int, default: object) -> object:   #
     if string is None or marks[index * 2] < 0:
         return default
     length = _sre_call("getstring", string)[0]
-    return _sre_call("slice", string, min(marks[index * 2], length), min(marks[index * 2 + 1], length))
+    i = marks[index * 2]
+    j = marks[index * 2 + 1]
+    return _sre_call("slice", string, length if i > length else i, length if j > length else j)   # Py_MIN
 
 
 class Match:
