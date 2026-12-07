@@ -1419,7 +1419,8 @@ Ref i_io_call(Obj, Args a) {                      // _io_call(name, ...)
         return invoke(codec_hooks().lookup_text.get(), {r.pos(0), None()});
     }
     if (name == "bases") return i_io_bases(r);   // (UnsupportedOperation): _IOBase, _RawIOBase, _BufferedIOBase, _TextIOBase (D15)
-    if (name == "no_finalizer_at_death") return i_io_no_finalizer_at_death(r);   // (*classes): bytesio_dealloc's and the others'
+    if (name == "no_finalizer_at_death") return i_io_no_finalizer_at_death(r);
+    if (name == "stringio") return i_io_stringio(r);   // (IncrementalNewlineDecoder, _nl_decode): _io.StringIO (D15)   // (*classes): bytesio_dealloc's and the others'
     if (name == "hooks") {                       // (open, std_stream)
         io_hooks().open = Ref::share(r.pos(0));
         io_hooks().std_stream = Ref::share(r.pos(1));

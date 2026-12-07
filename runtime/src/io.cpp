@@ -509,6 +509,342 @@ Ref text_write(Obj, Args a) {                    // s: str, a C string: a str, i
 }
 Ref text_none(Obj) { return none_ref(); }
 
+// ---- StringIO (stringio.c) ----
+
+Ref& nl_decoder_class() {                        // IncrementalNewlineDecoder: the prelude's class, for now
+    static Ref c;
+    return c;
+}
+Ref& nl_decode() {                               // _PyIncrementalNewlineDecoder_decode: the prelude's function
+    static Ref f;
+    return f;
+}
+
+// _PyIO_find_line_ending over the code points [start, end): the length of the first line with its ending, or -1 with `consumed`
+// how much holds no ending. The C reads the NUL its caller put at `end`, which decides a '\r' just before it in universal mode
+std::int64_t find_line_ending(bool translated, bool universal, std::u32string_view readnl, const char32_t* start, std::int64_t len,
+                              std::int64_t* consumed) {
+    auto find = [&](std::int64_t from, char32_t ch) -> std::int64_t {
+        for (std::int64_t i = from; i < len; ++i)
+            if (start[i] == ch) return i;
+        return -1;
+    };
+    if (translated) {                            // newlines are already translated: only \n
+        std::int64_t at = find(0, U'\n');
+        if (at >= 0) return at + 1;
+        *consumed = len;
+        return -1;
+    }
+    if (universal) {                             // any of \r, \r\n, \n
+        std::int64_t s = 0;
+        while (true) {
+            while (s < len && start[s] > U'\r') ++s;
+            if (s >= len) {
+                *consumed = len;
+                return -1;
+            }
+            char32_t ch = start[s++];
+            if (ch == U'\n') return s;
+            if (ch == U'\r') return (s < len ? start[s] : U'\0') == U'\n' ? s + 1 : s;
+        }
+    }
+    std::int64_t nl_len = static_cast<std::int64_t>(readnl.size());
+    if (nl_len == 1) {
+        std::int64_t at = find(0, readnl[0]);
+        if (at >= 0) return at + 1;
+        *consumed = len;
+        return -1;
+    }
+    std::int64_t s = 0, e = len - (nl_len - 1);
+    if (e < s) e = s;
+    while (s < e) {
+        std::int64_t at = find(s, readnl[0]);
+        if (at < 0 || at >= e) break;
+        std::int64_t i = 1;
+        for (; i < nl_len; ++i)
+            if (start[at + i] != readnl[static_cast<std::size_t>(i)]) break;
+        if (i == nl_len) return at + nl_len;
+        s = at + 1;
+    }
+    std::int64_t at = find(e, readnl[0]);
+    *consumed = at < 0 ? len : at;
+    return -1;
+}
+
+StringIOObject* sio(Obj self) { return static_cast<StringIOObject*>(self.object()); }
+void sio_initialized(const StringIOObject* s) {  // CHECK_INITIALIZED
+    if (!s->ok) raise_new("ValueError", "I/O operation on uninitialized object");
+}
+void sio_open(const StringIOObject* s) {         // CHECK_CLOSED
+    if (s->closed) raise_new("ValueError", "I/O operation on closed file");
+}
+void sio_checks(const StringIOObject* s) {
+    sio_initialized(s);
+    sio_open(s);
+}
+bool is_str(Obj v) { return v.is_object() && is_subclass(type_of(v), types().str); }   // PyUnicode_Check
+std::u32string code_points(Obj v) {              // a str's code points, a subclass's instance's as its data
+    const Str* s = static_cast<const Str*>(v.object());
+    std::u32string out;
+    out.reserve(s->length);
+    for (std::size_t i = 0; i < s->length; ++i) out.push_back(s->at(i));
+    return out;
+}
+
+// write_str: through the decoder when reading is universal, \n made the stream's newline when it begins with \r, then at the
+// position, past the end padded with NULs
+void sio_write_str(StringIOObject* s, Obj obj) {
+    Ref decoded = s->decoder.is_unset() ? Ref::share(obj) : invoke(nl_decode().get(), {s->decoder, obj, boolean(true)});
+    std::u32string text = code_points(decoded.get());
+    if (!s->writenl.is_unset()) {                // PyUnicode_Replace(decoded, "\n", writenl)
+        std::u32string nl = code_points(s->writenl), out;
+        for (char32_t c : text) {
+            if (c == U'\n') out += nl;
+            else out.push_back(c);
+        }
+        text = std::move(out);
+    }
+    auto len = static_cast<std::int64_t>(text.size());
+    if (s->pos > INT64_MAX - len) raise_new("OverflowError", "new position too large");
+    auto at = static_cast<std::size_t>(s->pos);
+    if (at > s->buf.size()) s->buf.resize(at, U'\0');
+    if (at + text.size() > s->buf.size()) s->buf.resize(at + text.size());
+    s->buf.replace(at, text.size(), text);
+    s->pos += len;
+    decoded = Ref{};
+}
+Ref sio_readline(StringIOObject* s, std::int64_t limit) {   // _stringio_readline
+    auto size = static_cast<std::int64_t>(s->buf.size());
+    if (s->pos >= size) return str_new("");
+    const char32_t* start = s->buf.data() + s->pos;
+    if (limit < 0 || limit > size - s->pos) limit = size - s->pos;
+    std::u32string nl = s->readnl.is_unset() ? std::u32string{} : code_points(s->readnl);
+    std::int64_t consumed = 0;
+    std::int64_t len = find_line_ending(s->readtranslate, s->readuniversal, nl, start, limit, &consumed);
+    if (len < 0) len = limit;
+    s->pos += len;
+    return str_from_codepoints(std::u32string_view(start, static_cast<std::size_t>(len)));
+}
+// PyLong_AsLong: an int, or __index__'s answer, within a C long
+std::int64_t c_long(Obj v) {
+    Ref i = is_int(v) ? Ref::share(v) : int_index_of(v);
+    std::int64_t out = 0;
+    if (!int_fits_i64(i.get(), out)) raise_new("OverflowError", "Python int too large to convert to C long");
+    return out;
+}
+bool sio_has_dict(Obj self) {                    // self->dict is not NULL
+    bool has = false;
+    with_attribute_storage(self, [&](auto* inst) { has = inst->dict != nullptr || inst->exposed() || !inst->order.empty(); });
+    return has;
+}
+
+// _io_StringIO___init___impl: the newline checked (a str or None, its UTF-8 up to a NUL one of the four), then the value
+void sio_init(StringIOObject* s, Obj value, Obj newline_obj) {
+    std::optional<std::string> newline = std::string("\n");
+    if (newline_obj == None()) {
+        newline.reset();
+    } else if (newline_obj != absent()) {
+        if (!is_str(newline_obj))
+            raise_new("TypeError", "newline must be str or None, not " + tp_name_200(newline_obj));
+        Ref encode = Ref::share(type_lookup(types().str, BELLA_NAME("encode")));   // PyUnicode_AsUTF8: its UnicodeEncodeError
+        Ref utf8 = str_new("utf-8");
+        Ref encoded = invoke(encode.get(), {newline_obj, utf8.get()});
+        const std::string& octets_of = octets(encoded.get());
+        newline = octets_of.substr(0, octets_of.find('\0'));   // a C string: up to its NUL
+    }
+    if (newline && !newline->empty() && *newline != "\n" && *newline != "\r" && *newline != "\r\n") {
+        Ref shown = repr_of(newline_obj);
+        raise_new("ValueError", "illegal newline value: " + name_arg(shown.get())->text);
+    }
+    bool given = value != absent() && value != None();
+    if (given && !is_str(value)) raise_new("TypeError", "initial_value must be str or None, not " + tp_name_200(value));
+    s->ok = false;
+    decref(std::exchange(s->readnl, Obj{}));
+    decref(std::exchange(s->writenl, Obj{}));
+    decref(std::exchange(s->decoder, Obj{}));
+    if (newline) s->readnl = str_new(*newline).release();
+    s->readuniversal = !newline || newline->empty();
+    s->readtranslate = !newline;
+    if (newline && !newline->empty() && (*newline)[0] == '\r') {
+        incref(s->readnl);
+        s->writenl = s->readnl;
+    }
+    if (s->readuniversal) s->decoder = invoke(nl_decoder_class().get(), {None(), boolean(s->readtranslate)}).release();
+    s->buf.clear();
+    s->pos = 0;
+    if (given && static_cast<const Str*>(value.object())->length > 0) sio_write_str(s, value);
+    s->pos = 0;
+    s->closed = false;
+    s->ok = true;
+}
+
+Ref sio_new(Obj self, Args a) {                  // stringio_new under tp_new_wrapper: the arguments are __init__'s
+    ClassObject* cls = new_wrapper_class(a, static_cast<ClassObject*>(self.object()));
+    return own(new StringIOObject(cls));
+}
+Ref sio_init_slot(Obj self, Args a) {
+    Obj value = absent(), newline = absent();
+    if (a.nkw == 0 && a.npos <= 2) {
+        if (a.npos > 0) value = a.pos(0);
+        if (a.npos > 1) newline = a.pos(1);
+        sio_init(sio(self), value, newline);
+        return none_ref();
+    }
+    Ref got = clinic_unpack("StringIO", {"initial_value", "newline"}, 0, 0, 2, a);
+    auto& items = static_cast<List*>(got.get().object())->items;
+    sio_init(sio(self), items[0], items[1]);
+    return none_ref();
+}
+Ref sio_getvalue(Obj self, Args a) {
+    noargs(a, "StringIO.getvalue");
+    sio_checks(sio(self));
+    return str_from_codepoints(sio(self)->buf);
+}
+Ref sio_tell(Obj self, Args a) {
+    noargs(a, "StringIO.tell");
+    sio_checks(sio(self));
+    return int_from_i64(sio(self)->pos);
+}
+Ref sio_read(Obj self, Args a) {
+    clinic(a, "read", "StringIO.read", 0, 1);
+    std::int64_t size = a.npos > 0 ? optional_ssize(a.pos(0), -1) : -1;
+    StringIOObject* s = sio(self);
+    sio_checks(s);
+    std::int64_t n = static_cast<std::int64_t>(s->buf.size()) - s->pos;
+    if (size < 0 || size > n) size = n < 0 ? 0 : n;
+    if (size == 0) return str_new("");
+    Ref out = str_from_codepoints(std::u32string_view(s->buf.data() + s->pos, static_cast<std::size_t>(size)));
+    s->pos += size;
+    return out;
+}
+Ref sio_readline_m(Obj self, Args a) {
+    clinic(a, "readline", "StringIO.readline", 0, 1);
+    std::int64_t size = a.npos > 0 ? optional_ssize(a.pos(0), -1) : -1;
+    sio_checks(sio(self));
+    return sio_readline(sio(self), size);
+}
+Ref sio_truncate(Obj self, Args a) {
+    clinic(a, "truncate", "StringIO.truncate", 0, 1);
+    StringIOObject* s = sio(self);
+    sio_checks(s);
+    std::int64_t size = s->pos;
+    if (a.npos > 0 && a.pos(0) != None()) {
+        size = c_long(a.pos(0));
+        if (size < 0) raise_new("ValueError", "negative pos value " + std::to_string(size));
+    }
+    if (size < static_cast<std::int64_t>(s->buf.size())) s->buf.resize(static_cast<std::size_t>(size));
+    return int_from_i64(size);
+}
+Ref sio_seek(Obj self, Args a) {
+    clinic(a, "seek", "StringIO.seek", 1, 2);
+    std::int64_t pos = ssize_arg(a.pos(0));
+    int whence = a.npos > 1 ? c_int_arg(a.pos(1)) : 0;
+    StringIOObject* s = sio(self);
+    sio_checks(s);
+    if (whence != 0 && whence != 1 && whence != 2)
+        raise_new("ValueError", "Invalid whence (" + std::to_string(whence) + ", should be 0, 1 or 2)");
+    if (pos < 0 && whence == 0) raise_new("ValueError", "Negative seek position " + std::to_string(pos));
+    if (whence != 0 && pos != 0) raise_new("OSError", "Can't do nonzero cur-relative seeks");
+    if (whence == 1) pos = s->pos;
+    else if (whence == 2) pos = static_cast<std::int64_t>(s->buf.size());
+    s->pos = pos;
+    return int_from_i64(pos);
+}
+Ref sio_write(Obj self, Args a) {
+    onearg(a, "StringIO.write");
+    StringIOObject* s = sio(self);
+    sio_initialized(s);
+    Obj obj = a.pos(0);
+    if (!is_str(obj)) raise_new("TypeError", "string argument expected, got '" + type_of(obj)->name + "'");
+    sio_open(s);
+    std::int64_t size = static_cast<std::int64_t>(static_cast<const Str*>(obj.object())->length);
+    if (size > 0) sio_write_str(s, obj);
+    return int_from_i64(size);
+}
+Ref sio_close(Obj self, Args a) {
+    noargs(a, "StringIO.close");
+    StringIOObject* s = sio(self);
+    s->closed = true;
+    std::u32string().swap(s->buf);               // "Free up some memory"
+    decref(std::exchange(s->readnl, Obj{}));
+    decref(std::exchange(s->writenl, Obj{}));
+    decref(std::exchange(s->decoder, Obj{}));
+    return none_ref();
+}
+Ref sio_true(Obj self, const char* qualname, Args a) {
+    noargs(a, qualname);
+    sio_checks(sio(self));
+    return Ref::steal(boolean(true));
+}
+Ref sio_readable(Obj self, Args a) { return sio_true(self, "StringIO.readable", a); }
+Ref sio_writable(Obj self, Args a) { return sio_true(self, "StringIO.writable", a); }
+Ref sio_seekable(Obj self, Args a) { return sio_true(self, "StringIO.seekable", a); }
+Ref sio_getstate(Obj self, Args a) {
+    noargs(a, "StringIO.__getstate__");
+    StringIOObject* s = sio(self);
+    sio_checks(s);
+    Ref initvalue = str_from_codepoints(s->buf);
+    Ref dict;
+    if (sio_has_dict(self)) {                    // PyDict_Copy
+        Ref own_dict = instance_dict_of(self);
+        dict = dict_new();
+        dict_update(dict.get(), own_dict.get());
+    } else {
+        dict = none_ref();
+    }
+    Ref position = int_from_i64(s->pos);
+    return tuple_new({initvalue.get(), s->readnl.is_unset() ? None() : s->readnl, position.get(), dict.get()});
+}
+Ref sio_setstate(Obj self, Args a) {
+    onearg(a, "StringIO.__setstate__");
+    StringIOObject* s = sio(self);
+    sio_open(s);                                 // CHECK_CLOSED alone, before the state is looked at (RL-595)
+    Obj state = a.pos(0);
+    if (!is_kind(state, Kind::Tuple) || static_cast<Tuple*>(state.object())->items.size() < 4)
+        raise_new("TypeError", tp_name_200(self) + ".__setstate__ argument should be 4-tuple, got " + tp_name_200(state));
+    auto& items = static_cast<Tuple*>(state.object())->items;
+    Ref value = Ref::share(items[0]), newline = Ref::share(items[1]);   // PyTuple_GetSlice(state, 0, 2)
+    sio_init(s, value.get(), newline.get());
+    s->buf = is_str(items[0]) ? code_points(items[0]) : std::u32string{};   // the text as given: what __init__ wrote is replaced
+    Obj position = items[2];
+    if (!is_int(position)) raise_new("TypeError", "third item of state must be an integer, got " + tp_name_200(position));
+    std::int64_t pos = ssize_arg(position);
+    if (pos < 0) raise_new("ValueError", "position value cannot be negative");
+    s->pos = pos;
+    Obj dict = items[3];
+    if (dict != None()) {
+        if (!is_subclass(type_of(dict), types().dict))
+            raise_new("TypeError", "fourth item of state should be a dict, got a " + tp_name_200(dict));
+        if (sio_has_dict(self)) {
+            Ref own_dict = instance_dict_of(self);
+            dict_update(own_dict.get(), dict);
+        } else {
+            instance_dict_set(self, dict);
+        }
+    }
+    return none_ref();
+}
+Ref sio_closed_get(Obj self) {
+    sio_initialized(sio(self));
+    return Ref::steal(boolean(sio(self)->closed));
+}
+Ref sio_line_buffering_get(Obj self) {
+    sio_checks(sio(self));
+    return Ref::steal(boolean(false));
+}
+Ref sio_newlines_get(Obj self) {
+    sio_checks(sio(self));
+    if (sio(self)->decoder.is_unset()) return none_ref();
+    return getattr(sio(self)->decoder, BELLA_NAME("newlines"));
+}
+Ref sio_next_slot(Obj self, Args a) {
+    if (a.nkw != 0) raise_new("TypeError", "wrapper __next__() takes no keyword arguments");
+    if (a.npos != 0) raise_new("TypeError", "expected 0 arguments, got " + std::to_string(a.npos));
+    Ref v = stringio_iternext(self);
+    if (!is_end(v)) return v;
+    Ref exc = invoke(Obj::of(exception_class("StopIteration")), {});
+    raise(exc.get());
+}
 // ---- the types ----
 
 void put_method(ClassObject* c, const char* name, NativeFn fn) {   // a method descriptor, or the slot wrapper CPython has there
@@ -527,10 +863,24 @@ void put_getset(ClassObject* c, const char* name, Ref (*get)(Obj)) {
 }  // namespace
 
 IOBaseObject::IOBaseObject(ClassObject* c) : Extensible(Kind::IOBase, types().io_base_, c, true) {}
+StringIOObject::StringIOObject(ClassObject* c) : Extensible(Kind::StringIO, types().string_io_, c, true) {}
 
+// the nearest of _io's types in the class's MRO: one of the four bases (whose tp_new is object_new), or StringIO
+const ClassObject* nearest_io_type(const ClassObject* c) {
+    const Types& t = types();
+    for (const ClassObject* k : c->mro)
+        if (k == t.string_io_ || k == t.io_base_ || k == t.raw_io_base_ || k == t.buffered_io_base_ || k == t.text_io_base_) return k;
+    return nullptr;
+}
+bool io_object_new(const ClassObject* c) {
+    const ClassObject* k = nearest_io_type(c);
+    return k != nullptr && k != types().string_io_;
+}
 Object* allocate_instance(ClassObject* c) {
-    if (is_subclass(c, types().io_base_)) return new IOBaseObject(c);
-    return new_instance(c);
+    const ClassObject* k = nearest_io_type(c);
+    if (k == nullptr) return new_instance(c);
+    if (k == types().string_io_) return new StringIOObject(c);
+    return new IOBaseObject(c);
 }
 
 Ref iobase_iter(Obj self) {
@@ -541,6 +891,29 @@ Ref iobase_iternext(Obj self) {
     Ref line = call_method(self, BELLA_NAME("readline"));
     if (object_size(line.get()) <= 0) return Ref{};   // an empty line: the end, with nothing raised
     return line;
+}
+
+Ref stringio_iternext(Obj self) {                // stringio_iternext
+    StringIOObject* s = sio(self);
+    sio_checks(s);
+    Ref line;
+    if (type_of(self) == types().string_io_) {   // "Skip method call overhead for speed"
+        line = sio_readline(s, -1);
+    } else {
+        line = call_method(self, BELLA_NAME("readline"));
+        if (!is_str(line.get())) {
+            std::string message = "readline() should have returned a str object, not '" + tp_name_200(line.get()) + "'";
+            line = Ref{};
+            raise_new("OSError", message);
+        }
+    }
+    if (static_cast<const Str*>(line.get().object())->length == 0) return Ref{};   // EOF
+    return line;
+}
+Ref i_io_stringio(Args a) {                      // (IncrementalNewlineDecoder, _nl_decode): the type
+    nl_decoder_class() = Ref::share(a.pos(0));
+    nl_decode() = Ref::share(a.pos(1));
+    return Ref::share(Obj::of(types().string_io_));
 }
 
 Ref i_io_bases(Args a) {                         // (UnsupportedOperation): the four types
@@ -580,6 +953,39 @@ void put_io_bases() {
              {"detach", text_detach}, {"read", text_read}, {"readline", text_readline}, {"write", text_write}})
         put_method(t.text_io_base_, name, fn);
     for (const char* name : {"encoding", "newlines", "errors"}) put_getset(t.text_io_base_, name, text_none);
+    ClassObject* sio_type = t.string_io_;
+    // stringio_dealloc: its fields and its dict (stringio_clear), then the weak references (iobase_dealloc, the default, clears
+    // the weak references first)
+    set_release(sio_type, {intern("__dict__"), intern("__weakref__")});
+    destroyer(Kind::StringIO) = [](Object* o) {  // stringio_dealloc: the buffer, then stringio_clear's order
+        auto* s = static_cast<StringIOObject*>(o);
+        std::u32string().swap(s->buf);
+        decref(std::exchange(s->readnl, Obj{}));
+        decref(std::exchange(s->writenl, Obj{}));
+        decref(std::exchange(s->decoder, Obj{}));
+        detail::free_object(s);
+    };
+    detail::traverser(Kind::StringIO) = [](Object* o, std::vector<Object*>& out) {   // stringio_traverse
+        auto* s = static_cast<StringIOObject*>(o);
+        detail::visit(s->readnl, out);
+        detail::visit(s->writenl, out);
+        detail::visit(s->decoder, out);
+    };
+    {
+        auto* f = new Builtin("__new__", sio_new, Obj::of(sio_type), Binding::Function);   // tp_new_wrapper
+        f->owner = sio_type;
+        f->flags |= IMMORTAL;
+        sio_type->attrs.set(intern("__new__"), Obj::of(f));
+    }
+    for (auto [name, fn] : std::initializer_list<std::pair<const char*, NativeFn>>{
+             {"__init__", sio_init_slot}, {"close", sio_close}, {"getvalue", sio_getvalue}, {"read", sio_read},
+             {"readline", sio_readline_m}, {"tell", sio_tell}, {"truncate", sio_truncate}, {"seek", sio_seek}, {"write", sio_write},
+             {"seekable", sio_seekable}, {"readable", sio_readable}, {"writable", sio_writable}, {"__getstate__", sio_getstate},
+             {"__setstate__", sio_setstate}, {"__next__", sio_next_slot}})
+        put_method(sio_type, name, fn);
+    put_getset(sio_type, "closed", sio_closed_get);
+    put_getset(sio_type, "newlines", sio_newlines_get);
+    put_getset(sio_type, "line_buffering", sio_line_buffering_get);
 }
 
 }  // namespace bella

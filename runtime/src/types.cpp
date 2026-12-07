@@ -82,7 +82,7 @@ namespace {
 bool own_iternext_kind_of(const ClassObject* c) {   // enumerate, zip, map or filter itself (D14), or one of _io's base classes (D15)
     const Types& t = types();
     return c == t.enumerate_ || c == t.zip_ || c == t.map_ || c == t.filter_ || c == t.io_base_ || c == t.raw_io_base_ ||
-           c == t.buffered_io_base_ || c == t.text_io_base_;
+           c == t.buffered_io_base_ || c == t.text_io_base_ || c == t.string_io_;
 }
 }  // namespace
 ClassObject* new_wrapper_class(Args a, const ClassObject* type) {
@@ -705,7 +705,7 @@ Ref object_new(Obj, Args a) {
     if (cls == nullptr) raise_new("TypeError", "object.__new__(X): X is not a type object (" + type_of(a.pos(0))->name + ")");
     if (cls->disallow_instantiation || base_has_no_tp_new(cls, false)) raise_new("TypeError", "cannot create '" + cls->name + "' instances");
     // the runtime has no __new__ of its own for it; _io's base classes take object_new as CPython's do (allocate_instance, D15)
-    if (!cls->heap_type && cls != types().object && new_slot(cls) == new_slot(types().object) && !is_subclass(cls, types().io_base_)) {
+    if (!cls->heap_type && cls != types().object && new_slot(cls) == new_slot(types().object) && !io_object_new(cls)) {
         if (cpython_attribute_kind(cls, "__new__").empty()) refuse_construction(cls);
         raise_new("TypeError", "object.__new__(" + cls->name + ") is not safe, use " + cls->name + ".__new__()");
     }
@@ -807,7 +807,7 @@ Ref type_call(ClassObject* cls, Args a) {
     Obj new_attr = cls->stored_new_wrapper ? allocator_attr(cls) : type_lookup(cls, BELLA_NAME("__new__"));
     if (new_attr.is_unset()) raise_new("TypeError", "cannot create '" + cls->name + "' instances");
     if (new_attr == object_new_fn() && (!cls->heap_type || cls->disallow_instantiation) && cls != types().object &&
-        !(is_subclass(cls, types().io_base_) && !cls->disallow_instantiation))   // _io's base classes: object_new is theirs (D15)
+        !(io_object_new(cls) && !cls->disallow_instantiation))   // _io's base classes: object_new is theirs (D15)
         refuse_construction(cls);
     Ref new_fn = descr_get(new_attr, None(), Obj::of(cls));
     Ref obj = call_with_first(new_fn.get(), Obj::of(cls), a);

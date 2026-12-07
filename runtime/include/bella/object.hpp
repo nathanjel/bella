@@ -88,6 +88,7 @@ enum class Kind : std::uint8_t {
     // the runtime's own objects whose types a program's class may derive from (extensible_kind): their structs derive from Extensible
     Enumerate, Zip, Map, Filter,
     IOBase,                                      // _io's base classes and every class that derives from them (D15)
+    StringIO,                                    // _io.StringIO and its subclasses (D15)
     KindCount
 };
 // A kind whose type a program's class may derive from, as a C type with Py_TPFLAGS_BASETYPE (D14, the author's A of 2026-12-06):
@@ -95,7 +96,7 @@ enum class Kind : std::uint8_t {
 // beside the kind's data: subtype_dealloc, subtype_traverse, subtype_clear, the finaliser), whatever the kind
 constexpr bool extensible_kind(Kind kind) {
     switch (kind) {
-        case Kind::Enumerate: case Kind::Zip: case Kind::Map: case Kind::Filter: case Kind::IOBase:
+        case Kind::Enumerate: case Kind::Zip: case Kind::Map: case Kind::Filter: case Kind::IOBase: case Kind::StringIO:
             return true;
         default:
             return false;

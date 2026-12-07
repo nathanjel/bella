@@ -190,6 +190,14 @@ struct FilterObject : Extensible {              // filterobject
 struct IOBaseObject : Extensible {
     explicit IOBaseObject(ClassObject* c);
 };
+// stringio (Modules/_io/stringio.c): the buffer as code points, string_size being its length; the position may be past it
+struct StringIOObject : Extensible {
+    std::u32string buf;
+    std::int64_t pos = 0;
+    bool ok = false, closed = false, readuniversal = false, readtranslate = false;
+    Obj decoder, readnl, writenl;                // owned
+    explicit StringIOObject(ClassObject* c);
+};
 struct DictView : Object {                       // dict.keys(), values(), items(): live views of the dict
     enum Which : std::uint8_t { Keys, Values, Items } which;
     Obj dict;                                    // owned
@@ -408,7 +416,8 @@ struct Types {
         *frozenset, *set_iterator, *dict_keys, *dict_values, *dict_items, *dict_valueiterator, *dict_itemiterator,
         *bytes, *bytearray, *bytes_iterator, *bytearray_iterator, *memoryview, *list_reverseiterator, *code, *str_ascii_iterator,
         *enumerate_, *zip_, *map_, *filter_,
-        *io_base_, *raw_io_base_, *buffered_io_base_, *text_io_base_;   // _io's base classes (D15)
+        *io_base_, *raw_io_base_, *buffered_io_base_, *text_io_base_,   // _io's base classes (D15)
+        *string_io_;
 };
 Types& types();
 extern Singleton* const NONE;
@@ -526,6 +535,9 @@ void put_iterating_builtins(Dict* d);           // min, max, sum, any, all (iter
 void put_iterator_types(Dict* d, std::unordered_map<ClassObject*, NativeFn>& constructors);
 void put_io_bases();                             // _io's base classes: their methods, getsets and deaths (io.cpp)
 Ref iobase_iternext(Obj self);                   // iobase_iternext: readline, the end at an empty line with nothing raised
+Ref stringio_iternext(Obj self);                 // stringio_iternext: its own readline, or a subclass's
+bool io_object_new(const ClassObject* c);       // the class's tp_new is object_new: its nearest _io type is one of the four bases
+Ref i_io_stringio(Args a);                       // _io_call("stringio", IncrementalNewlineDecoder, _nl_decode): the type
 Ref i_io_bases(Args a);                          // _io_call("bases", UnsupportedOperation): the four types, for the prelude
 Ref i_io_no_finalizer_at_death(Args a);          // _io_call("no_finalizer_at_death", *classes)
 Ref i_lookup_special(Obj, Args a);               // builtins.py's primitives
@@ -1310,7 +1322,7 @@ Ref for_next(Obj it);                                        // FOR_ITER: Unset 
 Ref iternext(Obj it);
 Ref own_iternext(Obj it);                                    // enumerate's, zip's, map's and filter's tp_iternext (iterating.cpp)
 inline bool own_iternext_kind(Kind k) {
-    return k == Kind::Enumerate || k == Kind::Zip || k == Kind::Map || k == Kind::Filter || k == Kind::IOBase;
+    return k == Kind::Enumerate || k == Kind::Zip || k == Kind::Map || k == Kind::Filter || k == Kind::IOBase || k == Kind::StringIO;
 }
 Ref iobase_iter(Obj self);                       // iobase_iter: the closed check, then the object itself (io.cpp)
 Object* allocate_instance(ClassObject* c);       // tp_alloc of a class of the program's or a prelude's: an object of its base's kind
