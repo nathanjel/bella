@@ -16,9 +16,6 @@
 #include "bella/runtime.hpp"
 
 namespace bella {
-namespace {
-
-bool exact_int(Obj v) { return v.is_small() || is_kind(v, Kind::BigInt); }   // PyLong_CheckExact
 
 Obj absent() {                                   // what clinic_unpack gives for an optional parameter not given
     static const Obj marker = list_new({}).release();
@@ -42,6 +39,10 @@ Ref clinic_unpack(const char* fname, std::initializer_list<const char*> names, i
                   args.get(), kwds.get(), absent()};
     return i_unpack_keywords(Obj{}, Args{argv, 9});
 }
+
+namespace {
+
+bool exact_int(Obj v) { return v.is_small() || is_kind(v, Kind::BigInt); }   // PyLong_CheckExact
 
 // min_max (3.13 on): the positional arguments walked in place, an iterator only for a single one
 Ref min_max(Args a, CmpOp op) {
@@ -677,6 +678,7 @@ Ref own_iternext(Obj it) {                       // the type's tp_iternext, what
         case Kind::Zip: return zip_next(static_cast<ZipObject*>(o));
         case Kind::Map: return map_next(static_cast<MapObject*>(o));
         case Kind::Filter: return filter_next(static_cast<FilterObject*>(o));
+        case Kind::IOBase: return iobase_iternext(it);
         default: throw std::logic_error("own_iternext: an object of none of the four types");
     }
 }

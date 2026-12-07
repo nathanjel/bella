@@ -79,9 +79,10 @@ DictKind dict_kind_of(ClassObject* c) {
 
 // tp_new_wrapper's checks of T.__new__(cls, ...) (Objects/typeobject.c): the class it is given
 namespace {
-bool own_iternext_kind_of(const ClassObject* c) {   // enumerate, zip, map or filter itself
+bool own_iternext_kind_of(const ClassObject* c) {   // enumerate, zip, map or filter itself (D14), or one of _io's base classes (D15)
     const Types& t = types();
-    return c == t.enumerate_ || c == t.zip_ || c == t.map_ || c == t.filter_;
+    return c == t.enumerate_ || c == t.zip_ || c == t.map_ || c == t.filter_ || c == t.io_base_ || c == t.raw_io_base_ ||
+           c == t.buffered_io_base_ || c == t.text_io_base_;
 }
 }  // namespace
 ClassObject* new_wrapper_class(Args a, const ClassObject* type) {
@@ -703,7 +704,8 @@ Ref object_new(Obj, Args a) {
     ClassObject* cls = as_class(a.pos(0));
     if (cls == nullptr) raise_new("TypeError", "object.__new__(X): X is not a type object (" + type_of(a.pos(0))->name + ")");
     if (cls->disallow_instantiation || base_has_no_tp_new(cls, false)) raise_new("TypeError", "cannot create '" + cls->name + "' instances");
-    if (!cls->heap_type && cls != types().object && new_slot(cls) == new_slot(types().object)) {  // the runtime has no __new__ of its own for it
+    // the runtime has no __new__ of its own for it; _io's base classes take object_new as CPython's do (allocate_instance, D15)
+    if (!cls->heap_type && cls != types().object && new_slot(cls) == new_slot(types().object) && !is_subclass(cls, types().io_base_)) {
         if (cpython_attribute_kind(cls, "__new__").empty()) refuse_construction(cls);
         raise_new("TypeError", "object.__new__(" + cls->name + ") is not safe, use " + cls->name + ".__new__()");
     }
@@ -733,7 +735,7 @@ Ref object_new(Obj, Args a) {
                                    (count > 1 ? "s" : "") + " '" + name_arg(joined.get())->text + "'");
     }
     refuse_getattribute_override(cls);
-    Ref made = own(new_instance(cls));
+    Ref made = own(allocate_instance(cls));
     if (!cls->state_index.empty()) allocated_state(cls, made.get());   // a C type's fields under the class: its zeroed struct
     return made;
 }
@@ -804,7 +806,9 @@ Ref type_call(ClassObject* cls, Args a) {
     // tp_new: the name's lookup, except where that finds a wrapper a class of the program's holds, which the slot ignores
     Obj new_attr = cls->stored_new_wrapper ? allocator_attr(cls) : type_lookup(cls, BELLA_NAME("__new__"));
     if (new_attr.is_unset()) raise_new("TypeError", "cannot create '" + cls->name + "' instances");
-    if (new_attr == object_new_fn() && (!cls->heap_type || cls->disallow_instantiation) && cls != types().object) refuse_construction(cls);
+    if (new_attr == object_new_fn() && (!cls->heap_type || cls->disallow_instantiation) && cls != types().object &&
+        !(is_subclass(cls, types().io_base_) && !cls->disallow_instantiation))   // _io's base classes: object_new is theirs (D15)
+        refuse_construction(cls);
     Ref new_fn = descr_get(new_attr, None(), Obj::of(cls));
     Ref obj = call_with_first(new_fn.get(), Obj::of(cls), a);
     if (!isinstance(obj.get(), cls)) return obj;
@@ -3602,7 +3606,7 @@ Ref i_bella_new_instance(Obj, Args a) {
     ClassObject* c = as_class(a.pos(0));
     if (c == nullptr) raise_new("TypeError", "_bella_new_instance(X): X is not a type object (" + type_of(a.pos(0))->name + ")");
     refuse_getattribute_override(c);
-    return own(new_instance(c));
+    return own(allocate_instance(c));
 }
 
 // What a class statement leaves that a type written in C does not have; the layout is held elsewhere
@@ -3756,7 +3760,7 @@ constexpr std::array<void (*)(Obj, Obj), sizeof...(I)> python_setter_table(std::
 constexpr auto PYTHON_SETTERS = python_setter_table(std::make_index_sequence<48>{});
 }  // namespace
 static Ref generic_new(Obj self, Args a) {        // PyType_GenericNew, under tp_new_wrapper: the arguments are __init__'s
-    return own(new_instance(new_wrapper_class(a, as_class(self))));
+    return own(allocate_instance(new_wrapper_class(a, as_class(self))));
 }
 void present_methods(ClassObject* c) {
     if (!c->attrs.contains(BELLA_NAME("__new__")) && cpython_attribute_kind(c, "__new__") == "builtin_function_or_method") new_method(c, generic_new);   // its type has a tp_new of its own

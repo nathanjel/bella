@@ -1214,6 +1214,7 @@ ClassObject* builtin_of(Obj v) {
         case Kind::Zip: return types().zip_;
         case Kind::Map: return types().map_;
         case Kind::Filter: return types().filter_;
+        case Kind::IOBase: return types().io_base_;
         default: return types().object;
     }
 }
@@ -1984,7 +1985,10 @@ Ref iter(Obj obj) {
         return r;
     }
     if (is_kind(obj, Kind::Iterator)) return Ref::share(obj);
-    if (obj.is_object() && own_iternext_kind(obj.object()->kind) && !overridden(obj, "__iter__")) return Ref::share(obj);   // PyObject_SelfIter
+    if (obj.is_object() && own_iternext_kind(obj.object()->kind) && !overridden(obj, "__iter__")) {
+        if (obj.object()->kind == Kind::IOBase) return iobase_iter(obj);   // iobase_iter: the closed check first
+        return Ref::share(obj);                  // PyObject_SelfIter
+    }
     // slot_tp_iter: __iter__ = None makes it not iterable, __getitem__ or not (G9 2.8)
     if (type_lookup(type_of(obj), BELLA_NAME("__iter__")) == None())
         raise_new("TypeError", "'" + type_of(obj)->name + "' object is not iterable");

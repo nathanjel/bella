@@ -87,6 +87,7 @@ enum class Kind : std::uint8_t {
     Range, Iterator, Traceback, Native, GetSet, Slice, Proxy, Set, DictView, Super, IntInstance, FloatInstance, Complex, ComplexInstance, Generator, LazyImport, AbcData, Bytes, ByteArray, CodeKind, Frame,
     // the runtime's own objects whose types a program's class may derive from (extensible_kind): their structs derive from Extensible
     Enumerate, Zip, Map, Filter,
+    IOBase,                                      // _io's base classes and every class that derives from them (D15)
     KindCount
 };
 // A kind whose type a program's class may derive from, as a C type with Py_TPFLAGS_BASETYPE (D14, the author's A of 2026-12-06):
@@ -94,7 +95,7 @@ enum class Kind : std::uint8_t {
 // beside the kind's data: subtype_dealloc, subtype_traverse, subtype_clear, the finaliser), whatever the kind
 constexpr bool extensible_kind(Kind kind) {
     switch (kind) {
-        case Kind::Enumerate: case Kind::Zip: case Kind::Map: case Kind::Filter:
+        case Kind::Enumerate: case Kind::Zip: case Kind::Map: case Kind::Filter: case Kind::IOBase:
             return true;
         default:
             return false;
@@ -1843,10 +1844,11 @@ struct Extensible : Object {
     DictObject* dict = nullptr;
     std::vector<const Str*> order;
     std::int64_t tag = -1;
-    // tp_alloc: an object of `c`, the kind's type `type` or a program's class that derives from it
-    Extensible(Kind k, ClassObject* type, ClassObject* c) : Object(k) {
+    // tp_alloc: an object of `c`, the kind's type `type` or a program's class that derives from it. `own_storage`: the type's own
+    // objects have the storage too (a C type with tp_dictoffset and tp_weaklistoffset of its own: _io's base classes)
+    Extensible(Kind k, ClassObject* type, ClassObject* c, bool own_storage = false) : Object(k) {
         cls = type;
-        if (c != type) {
+        if (c != type || own_storage) {
             cls = c;
             instance_made(c);
             flags |= HAS_ATTRIBUTES;

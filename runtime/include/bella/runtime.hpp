@@ -184,6 +184,12 @@ struct FilterObject : Extensible {              // filterobject
     Obj it;                                      // owned
     explicit FilterObject(ClassObject* c);
 };
+// iobase: an object of one of _io's base classes, or of a class that derives from them (the io classes the prelude still writes
+// in Python, the standard library's, the program's). Its dict and weak references are the attribute storage, its own as well
+// as a subclass's (D15)
+struct IOBaseObject : Extensible {
+    explicit IOBaseObject(ClassObject* c);
+};
 struct DictView : Object {                       // dict.keys(), values(), items(): live views of the dict
     enum Which : std::uint8_t { Keys, Values, Items } which;
     Obj dict;                                    // owned
@@ -401,7 +407,8 @@ struct Types {
         *method_descriptor, *classmethod_descriptor, *wrapper_descriptor, *method_wrapper, *builtin_method, *getset_descriptor, *member_descriptor, *super_, *lazy_import, *mappingproxy, *slice, *iterator, *set,
         *frozenset, *set_iterator, *dict_keys, *dict_values, *dict_items, *dict_valueiterator, *dict_itemiterator,
         *bytes, *bytearray, *bytes_iterator, *bytearray_iterator, *memoryview, *list_reverseiterator, *code, *str_ascii_iterator,
-        *enumerate_, *zip_, *map_, *filter_;
+        *enumerate_, *zip_, *map_, *filter_,
+        *io_base_, *raw_io_base_, *buffered_io_base_, *text_io_base_;   // _io's base classes (D15)
 };
 Types& types();
 extern Singleton* const NONE;
@@ -517,6 +524,10 @@ Ref b_sorted(Obj, Args a);
 void put_iterating_builtins(Dict* d);           // min, max, sum, any, all (iterating.cpp)
 // enumerate, zip, map, filter: their types' methods, calls and deaths, and their names in the builtins (iterating.cpp)
 void put_iterator_types(Dict* d, std::unordered_map<ClassObject*, NativeFn>& constructors);
+void put_io_bases();                             // _io's base classes: their methods, getsets and deaths (io.cpp)
+Ref iobase_iternext(Obj self);                   // iobase_iternext: readline, the end at an empty line with nothing raised
+Ref i_io_bases(Args a);                          // _io_call("bases", UnsupportedOperation): the four types, for the prelude
+Ref i_io_no_finalizer_at_death(Args a);          // _io_call("no_finalizer_at_death", *classes)
 Ref i_lookup_special(Obj, Args a);               // builtins.py's primitives
 Ref i_has_slot(Obj, Args a);                     // a type's slot, by its own MRO and dicts (every prelude)
 Ref i_type_lookup(Obj, Args a);
@@ -595,6 +606,11 @@ void present_methods(ClassObject* c);             // a prelude's class: its meth
 void present_type_method(ClassObject* c, const Str* name);   // one prelude function put on a C++ type, the same way
 Ref i_keyword_suggestion(Obj, Args a);            // _Py_CalculateSuggestions, for a prelude's messages
 Ref i_unpack_keywords(Obj, Args a);               // _PyArg_UnpackKeywords, for a prelude's function that takes keywords
+// _PyArg_UnpackKeywords for a C function: the values by place, absent() for one not given; its errors in its order. `names` are
+// the parameters' ("" for a positional-only one) (iterating.cpp)
+Obj absent();
+Ref clinic_unpack(const char* fname, std::initializer_list<const char*> names, int posonly, int minpos, int maxpos, Args a);
+std::int64_t object_size(Obj v);                 // PyObject_Size (call.cpp)
 void fill_weakref(Module* m);                     // and runtime/prelude/_weakref.py
 Ref i_sequence_concat(Obj, Args a);               // runtime/src/ops.cpp
 Ref i_sequence_check(Obj, Args a);
@@ -770,6 +786,11 @@ bool with_attribute_storage(Obj v, F&& f) {
         f(static_cast<Instance*>(v.object()));
         return true;
     }
+    if (v.is_object())                           // an extensible kind's: every io object's (D15), a subclass's of enumerate and the others
+        if (Extensible* x = extended(v.object())) {
+            f(x);
+            return true;
+        }
     if (is_kind(v, Kind::Dict) && has_attributes(v.object())) {
         f(static_cast<DictInstance*>(v.object()));
         return true;
@@ -806,11 +827,6 @@ bool with_attribute_storage(Obj v, F&& f) {
         f(static_cast<ComplexInstance*>(v.object()));
         return true;
     }
-    if (v.is_object())
-        if (Extensible* x = extended(v.object())) {
-            f(x);
-            return true;
-        }
     return false;
 }
 // BaseException's C fields (args, __traceback__, __cause__, __context__, __suppress_context__;
@@ -1293,7 +1309,11 @@ Ref for_next(Obj it);                                        // FOR_ITER: Unset 
 // so, and next() shows the StopIteration that ended them; a C++ iterator's end throws nothing
 Ref iternext(Obj it);
 Ref own_iternext(Obj it);                                    // enumerate's, zip's, map's and filter's tp_iternext (iterating.cpp)
-inline bool own_iternext_kind(Kind k) { return k == Kind::Enumerate || k == Kind::Zip || k == Kind::Map || k == Kind::Filter; }
+inline bool own_iternext_kind(Kind k) {
+    return k == Kind::Enumerate || k == Kind::Zip || k == Kind::Map || k == Kind::Filter || k == Kind::IOBase;
+}
+Ref iobase_iter(Obj self);                       // iobase_iter: the closed check, then the object itself (io.cpp)
+Object* allocate_instance(ClassObject* c);       // tp_alloc of a class of the program's or a prelude's: an object of its base's kind
 Ref sequence_tuple(Obj v);                                   // PySequence_Tuple, with its order of letting go when the iterator fails
 // PyIter_Next in a loop of the C's: the item before is let go of before the next is asked for, where a `v = for_next(it)` in
 // a loop's step would keep it across the call (review A35, RL-782's class)

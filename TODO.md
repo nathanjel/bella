@@ -697,7 +697,7 @@ C6 (DECISIONS, 2026-12-03).
   that it found: builtins written as preludes, `min(a, b)` 10 times CPython's time; a loop over a prelude iterator ends by two
   C++ throws, 25 to 38 µs against CPython's 0.5); the author's answers of 2026-12-06: D11 A, D13 A, D14 B (C++ where it can, DECISIONS), D14's layout A (native
   kinds). D11, D13, D14 and D12's B done 2026-12-06 (DECISIONS); `print` measured on its
-  own (D13's answer): D15, `print` and `_io`'s write paths: the author's A (2026-12-07); `print` in C++ done the same day; next `_io` in steps, `StringIO` first.
+  own (D13's answer): D15, `print` and `_io`'s write paths: the author's A (2026-12-07); `print` in C++ done the same day; next `_io` in steps, its order the author's B (2026-12-07): the four base classes first (done 2026-12-07, `runtime/src/io.cpp`), then `StringIO`, then the write path.
 
 * **B1, `_decimal` over libmpdec 4.0.0** (2026-12-03, begun with the author's go-ahead): `runtime/prelude/_decimal.py` from
   `_decimal.c`, `runtime/src/decimal_core.hpp` (libmpdec's calls on packed numbers) and `decimal.cpp`; manifest `_decimal`

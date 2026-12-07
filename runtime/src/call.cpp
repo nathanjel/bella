@@ -750,6 +750,14 @@ Ref b_len(Obj, Args a) {
     if (has) return int_from_i64(length_value(r.get()));     // as truth takes it (A9-14)
     raise_new("TypeError", "object of type '" + type_of(v)->name + "' has no len()");
 }
+}  // namespace
+std::int64_t object_size(Obj v) {                // PyObject_Size: len()'s answer, its errors
+    Ref n = b_len(Obj{}, Args{&v, 1, nullptr, 0});
+    std::int64_t out = 0;
+    int_fits_i64(n.get(), out);
+    return out;
+}
+namespace {
 Ref b_repr(Obj, Args a) {
     onearg(a, "repr");
     return repr_of(a.pos(0));
@@ -2011,6 +2019,7 @@ Module* make_builtins() {
     put_iterating_builtins(d);                   // the C's min_max, sum, any and all (D13)
     put_builtin(d, "print", b_print);            // builtin_print (D15)
     put_iterator_types(d, constructors());       // enumerate, zip, map and filter (D14)
+    put_io_bases();                              // _io's base classes (D15)
     put(d, "slice", Obj::of(t.slice));
     put(d, "super", Obj::of(t.super_));
     put(d, "set", Obj::of(t.set));

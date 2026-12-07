@@ -117,6 +117,7 @@ std::size_t own_size(Obj v) {
         case Kind::Zip: return sizeof(ZipObject) + extension(o);
         case Kind::Map: return sizeof(MapObject) + extension(o);
         case Kind::Filter: return sizeof(FilterObject) + extension(o);
+        case Kind::IOBase: return sizeof(IOBaseObject) + extension(o);
         case Kind::KindCount: break;
     }
     throw NotImplemented("the size of an object of the runtime's kind " + std::to_string(static_cast<int>(o->kind)));

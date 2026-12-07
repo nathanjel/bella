@@ -78,6 +78,22 @@ Types& types() {
         x.zip_ = builtin_type("zip", {x.object});
         x.map_ = builtin_type("map", {x.object});
         x.filter_ = builtin_type("filter", {x.object});
+        // _io's base classes (D15): C types named in _io (PyType_FromModuleAndSpec's, immutable, whose tp_new is object's), an object
+        // of each with a dict and weak references of its own (iobase's struct)
+        auto io_type = [&](const char* name, ClassObject* base) {
+            ClassObject* c = builtin_type(name, {base});
+            c->name_prefix = 4;                  // "_io."
+            c->qualname = c->name.substr(4);
+            c->attrs.set(intern("__module__"), Obj::of(intern("_io")));
+            c->has_dict = true;
+            c->has_weakref = true;
+            c->dict_kind = DictKind::Plain;
+            return c;
+        };
+        x.io_base_ = io_type("_io._IOBase", x.object);
+        x.raw_io_base_ = io_type("_io._RawIOBase", x.io_base_);
+        x.buffered_io_base_ = io_type("_io._BufferedIOBase", x.io_base_);
+        x.text_io_base_ = io_type("_io._TextIOBase", x.io_base_);
         x.method_descriptor = builtin_type("method_descriptor", {x.object});
         x.classmethod_descriptor = builtin_type("classmethod_descriptor", {x.object});
         x.wrapper_descriptor = builtin_type("wrapper_descriptor", {x.object});
