@@ -6,38 +6,9 @@ function is checked against CPython directly, before Bella compiles it.
 """
 import sys
 
-__all__ = ["print", "input", "breakpoint", "property", "staticmethod", "classmethod"]
+__all__ = ["input", "breakpoint", "property", "staticmethod", "classmethod"]   # print is C++ (D15)
 # _GetSet, which the runtime makes CPython's descriptors
 __intrinsics__ = ["_GetSet"]
-
-
-def print(*args: object, sep: object = " ", end: object = "\n", file: object = None, flush: object = False) -> None:
-    """print(*args, sep=' ', end='\\n', file=None, flush=False), in builtin_print_impl's order:
-    the file first (nothing at all when sys.stdout is None), then sep and end, each str(), then
-    flush."""
-    if file is None:                             # _PySys_GetOptionalAttr: lost when absent from sys's dict, nothing when None
-        if "stdout" not in sys.__dict__:
-            raise RuntimeError("lost sys.stdout")
-        file = sys.__dict__["stdout"]
-        if file is None:
-            return
-    if sep is None:
-        sep = " "
-    elif not issubclass(type(sep), str):
-        raise TypeError("sep must be None or a string, not " + _type_name(sep))
-    if end is None:
-        end = "\n"
-    elif not issubclass(type(end), str):
-        raise TypeError("end must be None or a string, not " + _type_name(end))
-    first = True
-    for arg in args:
-        if not first:
-            file.write(str(sep))  # type: ignore[attr-defined]  # any object with write()
-        first = False
-        file.write(str(arg))  # type: ignore[attr-defined]
-    file.write(str(end))  # type: ignore[attr-defined]
-    if flush:
-        file.flush()  # type: ignore[attr-defined]
 
 
 def _standard_stream(name: str) -> object:
@@ -164,7 +135,6 @@ try:
     _bella_readline                              # noqa: B018  # PyOS_Readline over PyOS_StdioReadline
     _bella_type_name                             # noqa: B018  # PyErr_Format's %T: the type's fully qualified name
     _bella_refuse                                # noqa: B018  # a stop by name
-    _type_name                                   # noqa: B018  # _PyType_Name(Py_TYPE(x)): tp_name after its last dot, no attribute of the class (RL-767)
     _class_name                                  # noqa: B018  # _PyType_Name of a class itself
     _own_dict                                    # noqa: B018  # PyObject_GenericGetDict: the object's dict, whatever a class has under __dict__
     _method_new                                  # noqa: B018  # PyMethod_New: anything bound to an object, with no check of either
@@ -209,9 +179,6 @@ except NameError:                                # CPython runs this file (runti
                 raise TypeError("argument for " + fname + "() given by name ('" + keyword + "') and position (" + str(names.index(keyword) + 1) + ")")
             out[names.index(keyword)] = value
         return out
-
-    def _type_name(value: object) -> str:        # a stand-in for CPython's run of this file
-        return type(value).__name__
 
     def _class_name(cls: type) -> str:           # a stand-in for CPython's run of this file
         return cls.__name__

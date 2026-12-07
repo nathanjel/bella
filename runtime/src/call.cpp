@@ -1610,10 +1610,14 @@ Ref sys_audit(Obj, Args a) {                      // sys_audit: no hook can be a
 // ---- the hooks, the facts of the build and the threads' exceptions (Question 76: A; case C-7-93 to C-7-95) ----
 namespace {
 // PyFile_WriteObject: the stream's write looked up first, then repr() or str() of the value, which is what write is given
+// PyFile_WriteObject: the file's write looked up, then str() or repr() of the value, then the call; the text and the writer let
+// go of before the result
 void write_object(Obj value, Obj file, bool raw) {
     Ref write = getattr(file, BELLA_NAME("write"));
     Ref text = raw ? str_of(value) : repr_of(value);
     Ref done = invoke(write.get(), {text.get()});
+    text = Ref{};
+    write = Ref{};
 }
 // sys_displayhook_unencodable: the repr made again, encoded in the stream's encoding with backslashreplace, and handed to the
 // stream's buffer, or, where it has none, decoded again and written to the stream
@@ -1634,6 +1638,56 @@ void display_unencodable(Obj out, Obj value) {
     Ref strict = str_new("strict");
     Ref escaped = invoke(decode.get(), {encoding.get(), strict.get()});
     write_object(escaped.get(), out, true);
+}
+// builtin_print and its clinic parser (D15): the objects by position; sep, end, file and flush by keyword only, an unknown one
+// named with its suggestion; flush's truth taken by the parser, before anything else. Then builtin_print_impl: the file
+// (sys.stdout from sys's dict: "lost sys.stdout" when it has none, nothing at all when it is None), sep and end checked
+// (PyUnicode_Check; the message has the type's tp_name, %.200s), each object written by PyFile_WriteObject (the write looked up
+// each time), " " and "\n" written for a separator and an end not given (PyFile_WriteString), then the file's flush
+Ref b_print(Obj, Args a) {
+    Obj given[4] = {};                           // sep, end, file, flush
+    if (a.nkw != 0) {
+        static const std::vector<std::string> names{"sep", "end", "file", "flush"};
+        std::size_t found = 0;
+        for (std::size_t i = 0; i < a.nkw; ++i)
+            for (std::size_t j = 0; j < names.size(); ++j)
+                if (a.kwnames[i]->text == names[j]) { given[j] = a.kw(i); ++found; break; }
+        if (found < a.nkw)                       // error_unexpected_keyword_arg: the first keyword it does not know
+            for (std::size_t i = 0; i < a.nkw; ++i) {
+                const std::string& keyword = a.kwnames[i]->text;
+                if (std::find(names.begin(), names.end(), keyword) != names.end()) continue;
+                std::string suggestion = keyword_suggestion(keyword, names);
+                raise_new("TypeError", "print() got an unexpected keyword argument '" + keyword + "'" +
+                                           (suggestion.empty() ? "" : ". Did you mean '" + suggestion + "'?"));
+            }
+    }
+    const bool flush = !given[3].is_unset() && truth(given[3]);
+    Obj sep = given[0].is_unset() || given[0] == None() ? Obj{} : given[0];
+    Obj end = given[1].is_unset() || given[1] == None() ? Obj{} : given[1];
+    Ref file;
+    if (given[2].is_unset() || given[2] == None()) {
+        Obj out = std_stream("stdout");
+        if (out.is_unset()) raise_new("RuntimeError", "lost sys.stdout");
+        if (out == None()) return none_ref();    // sys.stdout may be None when FILE* stdout isn't connected
+        file = Ref::share(out);
+    } else {
+        file = Ref::share(given[2]);
+    }
+    auto tp_name = [](Obj v) { const std::string& n = type_of(v)->name; return n.size() > 200 ? n.substr(0, 200) : n; };
+    if (!sep.is_unset() && !is_subclass(type_of(sep), types().str))
+        raise_new("TypeError", "sep must be None or a string, not " + tp_name(sep));
+    if (!end.is_unset() && !is_subclass(type_of(end), types().str))
+        raise_new("TypeError", "end must be None or a string, not " + tp_name(end));
+    for (std::size_t i = 0; i < a.npos; ++i) {
+        if (i > 0) write_object(sep.is_unset() ? Obj::of(BELLA_NAME(" ")) : sep, file.get(), true);
+        write_object(a.pos(i), file.get(), true);
+    }
+    write_object(end.is_unset() ? Obj::of(BELLA_NAME("\n")) : end, file.get(), true);
+    if (flush) {                                 // _PyFile_Flush
+        Ref method = getattr(file.get(), BELLA_NAME("flush"));
+        Ref done = invoke(method.get(), {});
+    }
+    return none_ref();
 }
 }  // namespace
 // sys_displayhook: the builtins module sys.modules holds, or "lost builtins module", None or not; nothing for None; for anything
@@ -1955,6 +2009,7 @@ Module* make_builtins() {
     put_builtin(d, "globals", b_globals);
     put_builtin(d, "locals", b_locals);
     put_iterating_builtins(d);                   // the C's min_max, sum, any and all (D13)
+    put_builtin(d, "print", b_print);            // builtin_print (D15)
     put_iterator_types(d, constructors());       // enumerate, zip, map and filter (D14)
     put(d, "slice", Obj::of(t.slice));
     put(d, "super", Obj::of(t.super_));
