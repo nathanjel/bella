@@ -96,6 +96,10 @@ Types& types() {
         x.text_io_base_ = io_type("_io._TextIOBase", x.io_base_);
         x.string_io_ = io_type("_io.StringIO", x.text_io_base_);
         x.file_io_ = io_type("_io.FileIO", x.raw_io_base_);
+        x.buffered_reader_ = io_type("_io.BufferedReader", x.buffered_io_base_);
+        x.buffered_writer_ = io_type("_io.BufferedWriter", x.buffered_io_base_);
+        x.buffered_random_ = io_type("_io.BufferedRandom", x.buffered_io_base_);
+        x.buffered_rwpair_ = io_type("_io.BufferedRWPair", x.buffered_io_base_);
         x.method_descriptor = builtin_type("method_descriptor", {x.object});
         x.classmethod_descriptor = builtin_type("classmethod_descriptor", {x.object});
         x.wrapper_descriptor = builtin_type("wrapper_descriptor", {x.object});

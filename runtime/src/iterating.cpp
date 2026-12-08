@@ -684,7 +684,8 @@ Ref own_iternext(Obj it) {                       // the type's tp_iternext, what
         case Kind::Filter: return filter_next(static_cast<FilterObject*>(o));
         case Kind::IOBase: return iobase_iternext(it);
         case Kind::StringIO: return stringio_iternext(it);
-        case Kind::FileIO: return iobase_iternext(it);
+        case Kind::FileIO: case Kind::BufferedRWPair: return iobase_iternext(it);
+        case Kind::Buffered: return buffered_kind_iternext(it);
         default: throw std::logic_error("own_iternext: an object of none of the four types");
     }
 }

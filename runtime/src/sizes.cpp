@@ -120,6 +120,11 @@ std::size_t own_size(Obj v) {
         case Kind::IOBase: return sizeof(IOBaseObject) + extension(o);
         case Kind::StringIO: return sizeof(StringIOObject) + extension(o);
         case Kind::FileIO: return sizeof(FileIOObject) + extension(o);
+        case Kind::Buffered: {                   // and its buffer, as _io__Buffered___sizeof___impl counts it
+            auto* b = static_cast<const BufferedObject*>(o);
+            return sizeof(BufferedObject) + extension(o) + (b->buffer.is_unset() ? 0 : static_cast<std::size_t>(b->buffer_size));
+        }
+        case Kind::BufferedRWPair: return sizeof(BufferedRWPairObject) + extension(o);
         case Kind::KindCount: break;
     }
     throw NotImplemented("the size of an object of the runtime's kind " + std::to_string(static_cast<int>(o->kind)));
