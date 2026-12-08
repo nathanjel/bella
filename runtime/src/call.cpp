@@ -1652,6 +1652,10 @@ void display_unencodable(Obj out, Obj value) {
 // (sys.stdout from sys's dict: "lost sys.stdout" when it has none, nothing at all when it is None), sep and end checked
 // (PyUnicode_Check; the message has the type's tp_name, %.200s), each object written by PyFile_WriteObject (the write looked up
 // each time), " " and "\n" written for a separator and an end not given (PyFile_WriteString), then the file's flush
+// builtin___build_class__, called directly: a class statement is compiled, and this is the name LOAD_BUILD_CLASS finds (E-01)
+Ref b_build_class(Obj, Args) {
+    throw NotImplemented("builtins.__build_class__ (builtins.__build_class__ called directly: a class statement is compiled, E-01)");
+}
 Ref b_print(Obj, Args a) {
     Obj given[4] = {};                           // sep, end, file, flush
     if (a.nkw != 0) {
@@ -2033,6 +2037,7 @@ Module* make_builtins() {
     put_builtin(d, "locals", b_locals);
     put_iterating_builtins(d);                   // the C's min_max, sum, any and all (D13)
     put_builtin(d, "print", b_print);            // builtin_print (D15)
+    put_builtin(d, "__build_class__", b_build_class);   // there, as CPython's, for LOAD_BUILD_CLASS to find (RL-1167); its call stops
     put_iterator_types(d, constructors());       // enumerate, zip, map and filter (D14)
     put_io_bases();                              // _io's base classes (D15)
     put(d, "slice", Obj::of(t.slice));
@@ -2346,7 +2351,6 @@ constexpr AbsentByEntry ABSENT_BY_ENTRY[] = {
     {"_frozen_importlib:_blocking_on", MODULE_LOCKS},       {"_frozen_importlib:_get_module_lock", MODULE_LOCKS},
     {"_frozen_importlib:_has_deadlocked", MODULE_LOCKS},    {"_frozen_importlib:_module_locks", MODULE_LOCKS},
     {"_frozen_importlib:_thread", MODULE_LOCKS},            {"_frozen_importlib:_weakref", MODULE_LOCKS},
-    {"builtins:__build_class__", BUILD_CLASS},
     {"builtins:aiter", ASYNC_ITERATION}, {"builtins:anext", ASYNC_ITERATION},
     {"code:__new__", BYTECODE},           {"code:__replace__", BYTECODE},      {"code:_co_code_adaptive", BYTECODE},
     {"code:_varname_from_oparg", BYTECODE}, {"code:co_branches", BYTECODE},    {"code:co_code", BYTECODE},
@@ -3275,6 +3279,32 @@ Ref i_reraise_star(Obj, Args a) {
     reraise_as_is(a.pos(0));
 }
 
+// LOAD_BUILD_CLASS (RL-1167): a class statement of the program's looks __build_class__ up in its frame's builtins, before its
+// body and bases are evaluated: CPython's NameError where they lack it, a stop by name where they hold another (E-01: the class
+// statement is compiled), else the class statement's own. The runtime's code stands for C, which makes its types without it
+Ref i_load_build_class(Obj, Args a) {
+    if (a.npos + a.nkw != 0) raise_new("TypeError", "load_build_class takes no arguments");
+    detail::FrameRecord* f = detail::current_frame();
+    if (f != nullptr && f->module != nullptr && !runtime_namespace(f->module)) {
+        Obj hook = dict_get(import_builtins_of(f->module), Obj::of(BELLA_NAME("__build_class__")));
+        if (hook.is_unset()) raise_new("NameError", "__build_class__ not found");
+        if (hook != dict_get(builtins_copy() != nullptr ? builtins_copy() : builtins_module()->dict, Obj::of(BELLA_NAME("__build_class__"))))
+            throw NotImplemented("a class statement where the builtins' __build_class__ was replaced: a class statement is compiled, E-01");
+    }
+    return builtin("build_class");
+}
+// a replaced module's class given the C type's tp_name (manifest.toml [replaced], `__bella_tp_name__`; RL-1168): "module.Name",
+// its __name__ what follows the module's dot, as a prelude's C type's is (name_prefix)
+Ref i_set_tp_name(Obj, Args a) {
+    if (a.npos != 2 || a.nkw != 0 || !is_kind(a.pos(0), Kind::Class) || as_str(a.pos(1)) == nullptr) raise_new("TypeError", "set_tp_name(cls, name)");
+    auto* c = static_cast<ClassObject*>(a.pos(0).object());
+    const std::string& dotted = name_arg(a.pos(1))->text;
+    std::size_t dot = dotted.rfind('.');
+    if (dot == std::string::npos || dotted.substr(dot + 1) != c->name) raise_new("ValueError", "set_tp_name: '" + dotted + "' does not end in the class's name");
+    c->name = dotted;
+    c->name_prefix = dot + 1;
+    return none_ref();
+}
 void register_intrinsics() {
     static bool done = false;
     if (done) return;
@@ -3284,7 +3314,8 @@ void register_intrinsics() {
              {"call_args_tuple", i_call_args_tuple}, {"super", i_super}, {"exception", i_exception}, {"eg_match", i_eg_match},
              {"raise_handled", i_raise_handled}, {"prep_reraise_star", i_prep_reraise_star}, {"reraise_star", i_reraise_star},
              {"call_sites", i_call_sites}, {"traceback_frame", i_traceback_frame}, {"frame_code", i_frame_code}, {"stack", i_stack},
-             {"traceback_globals", i_traceback_globals}, {"traceback_clear", i_traceback_clear}, {"traceback_names", i_traceback_names}}) {
+             {"traceback_globals", i_traceback_globals}, {"traceback_clear", i_traceback_clear}, {"traceback_names", i_traceback_names},
+             {"load_build_class", i_load_build_class}, {"set_tp_name", i_set_tp_name}, {"tp_name_of", i_tp_name}}) {
         Ref b = own(new Builtin(name, fn));
         dict_set(intrinsics(), Obj::of(intern(name)), b.get());
     }

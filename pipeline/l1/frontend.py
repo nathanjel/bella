@@ -2681,7 +2681,9 @@ class _ToL1:
             body = self.block(c.body)
         finally:
             self.units.pop()
-        made: L.Expr = L.Call(ln, L.Intrinsic(ln, "build_class"),
+        # LOAD_BUILD_CLASS first, before the body and the bases (RL-1167): the frame's builtins' __build_class__, which the
+        # intrinsic checks and answers with the class statement's own
+        made: L.Expr = L.Call(ln, L.Call(ln, L.Intrinsic(ln, "load_build_class"), ()),
                               (L.ClassBody(ln, qualname, body, frozenset(globals_), frozenset(nonlocals),
                                            bool(getattr(c, "bella_classcell", False)),
                                            bool(getattr(c, "bella_classdict", False))), L.Const(ln, c.name), *bases),
@@ -2999,7 +3001,8 @@ _STDLIB = Path(__import__("os").path.dirname(__import__("os").__file__)).resolve
 _REPLACED_INTRINSICS = {"__bella_call_sites__": "call_sites", "__bella_traceback_frame__": "traceback_frame",
                         "__bella_frame_code__": "frame_code", "__bella_stack__": "stack",
                         "__bella_traceback_globals__": "traceback_globals", "__bella_traceback_clear__": "traceback_clear",
-                        "__bella_traceback_names__": "traceback_names"}
+                        "__bella_traceback_names__": "traceback_names",
+                        "__bella_type_name__": "tp_name_of"}
 
 
 def replace_functions(tree: ast.Module, filename: str) -> None:
@@ -3019,12 +3022,17 @@ def replace_functions(tree: ast.Module, filename: str) -> None:
     if not parts or not source.exists():
         return
     wanted: dict[str, ast.FunctionDef] = {}
+    tp_names: dict[str, str] = {}                # a class of the module's top level given the C type's tp_name (RL-1168)
 
     def collect(body: list[ast.stmt], prefix: str) -> None:
         for n in body:
             if isinstance(n, ast.FunctionDef):
                 wanted[prefix + n.name] = n
             elif isinstance(n, ast.ClassDef):
+                for s in n.body:
+                    if (not prefix and isinstance(s, ast.Assign) and [getattr(t, "id", None) for t in s.targets] == ["__bella_tp_name__"]
+                            and isinstance(s.value, ast.Constant) and isinstance(s.value.value, str)):
+                        tp_names[n.name] = s.value.value
                 collect(n.body, prefix + n.name + ".")
     collect(ast.parse(source.read_text(encoding="utf-8"), str(source)).body, "")
     done: set[str] = set()
@@ -3052,6 +3060,15 @@ def replace_functions(tree: ast.Module, filename: str) -> None:
     walk(tree.body, "")
     if done != set(wanted):
         raise L.Unsupported(f"{source.name}: no function of CPython's for {sorted(set(wanted) - done)}")
+    # the C module's tp_name, right after the class statement: its messages name the class as the C type's do; __name__ stays
+    for i in reversed(range(len(tree.body))):
+        n = tree.body[i]
+        if isinstance(n, ast.ClassDef) and n.name in tp_names:
+            call = ast.Expr(ast.Call(func=ast.Name(id=_INTRINSIC + "set_tp_name", ctx=ast.Load()),
+                                     args=[ast.Name(id=n.name, ctx=ast.Load()), ast.Constant(tp_names.pop(n.name))], keywords=[]))
+            tree.body.insert(i + 1, ast.fix_missing_locations(ast.copy_location(call, n)))
+    if tp_names:
+        raise L.Unsupported(f"{source.name}: no class of CPython's for {sorted(tp_names)}")
 
 
 def lower(source: str, filename: str = "<module>", mode: str = "exec",

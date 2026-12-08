@@ -13,11 +13,23 @@ docstring (pipeline/l1/frontend.py, replace_functions).
 * date - datetime and datetime - date are no subtraction of the date's (date_subtract: NotImplemented when either operand
   is a datetime), so the operator raises TypeError.
 * An order between a naive and an aware time or datetime raises TypeError in the C module's words (time_richcompare,
-  datetime_richcompare: "can't compare offset-naive and offset-aware ..."; review S52, RL-1168)."""
+  datetime_richcompare: "can't compare offset-naive and offset-aware ..."; review S52, RL-1168).
+* The six classes have the C types' tp_names, "datetime.date" and the others (`__bella_tp_name__`: the frontend sets it after the
+  class statement), so the messages that name a type name them as the C module's do; `__name__` stays the bare name (RL-1168).
+* The tzinfo checks, strftime's, combine's, timezone's and fromordinal's argument checks, and datetime - datetime of a naive and
+  an aware one, raise in the C module's words (`__bella_type_name__`: the type's tp_name; RL-1168)."""
 # ruff: noqa: N801, F821
 
 
+def _check_tzinfo_arg(tz):  # type: ignore[no-untyped-def]
+    if tz is not None and not isinstance(tz, tzinfo):
+        raise TypeError("tzinfo argument must be None or of a tzinfo subclass, not type "  # check_tzinfo_subclass
+                        + repr(__bella_type_name__(tz)))
+
+
 class timedelta:
+    __bella_tp_name__ = "datetime.timedelta"
+
     def __repr__(self):  # type: ignore[no-untyped-def]
         args = []
         if self._days:
@@ -34,6 +46,8 @@ class timedelta:
 
 
 class date:
+    __bella_tp_name__ = "datetime.date"
+
     def __repr__(self):  # type: ignore[no-untyped-def]
         return "%s%s(%d, %d, %d)" % (_get_class_module(self),  # type: ignore[name-defined]  # noqa: UP031
                                      self.__class__.__name__,
@@ -57,8 +71,24 @@ class date:
             return timedelta(days1 - days2)  # type: ignore[name-defined]
         return NotImplemented
 
+    def fromordinal(cls, n):  # type: ignore[no-untyped-def]
+        n = _index(n)                            # PyArg_ParseTuple's "i:fromordinal", then date_fromordinal's check
+        if not -(1 << 31) <= n < (1 << 31):
+            raise OverflowError("Python int too large to convert to C int")
+        if n < 1:
+            raise ValueError("ordinal must be >= 1")
+        y, m, d = _ord2ymd(n)
+        return cls(y, m, d)
+
+    def strftime(self, format):  # type: ignore[no-untyped-def]
+        if not isinstance(format, str):         # the clinic's "U" converter
+            raise TypeError("strftime() argument 'format' must be str, not " + __bella_type_name__(format))
+        return _wrap_strftime(self, format, self.timetuple())
+
 
 class time:
+    __bella_tp_name__ = "datetime.time"
+
     def __hash__(self):  # type: ignore[no-untyped-def]
         if self._hashcode == -1:
             if self.fold:
@@ -119,8 +149,18 @@ class time:
         return _cmp((myhhmm, self._second, self._microsecond),
                     (othhmm, other._second, other._microsecond))
 
+    def strftime(self, format):  # type: ignore[no-untyped-def]
+        if not isinstance(format, str):         # the clinic's "U" converter
+            raise TypeError("strftime() argument 'format' must be str, not " + __bella_type_name__(format))
+        timetuple = (1900, 1, 1,
+                     self._hour, self._minute, self._second,
+                     0, 1, -1)
+        return _wrap_strftime(self, format, timetuple)
+
 
 class datetime:
+    __bella_tp_name__ = "datetime.datetime"
+
     def __repr__(self):  # type: ignore[no-untyped-def]
         L = [self._year, self._month, self._day,  # noqa: N806  # These are never zero
              self._hour, self._minute, self._second, self._microsecond]
@@ -174,3 +214,88 @@ class datetime:
         diff = self - other     # this will take offsets into account
         if diff.days < 0:
             return -1
+
+    def combine(cls, date, time, tzinfo=True):  # type: ignore[no-untyped-def]
+        if not isinstance(date, _date_class):    # the clinic's subclass_of converters
+            raise TypeError("combine() argument 'date' must be datetime.date, not " + __bella_type_name__(date))
+        if not isinstance(time, _time_class):
+            raise TypeError("combine() argument 'time' must be datetime.time, not " + __bella_type_name__(time))
+        if tzinfo is True:
+            tzinfo = time.tzinfo
+        return cls(date.year, date.month, date.day,
+                   time.hour, time.minute, time.second, time.microsecond,
+                   tzinfo, fold=time.fold)
+
+    def astimezone(self, tz=None):  # type: ignore[no-untyped-def]
+        if tz is None:
+            tz = self._local_timezone()
+        elif not isinstance(tz, tzinfo):
+            raise TypeError("tzinfo argument must be None or of a tzinfo subclass, not type "  # check_tzinfo_subclass
+                            + repr(__bella_type_name__(tz)))
+
+        mytz = self.tzinfo
+        if mytz is None:
+            mytz = self._local_timezone()
+            myoffset = mytz.utcoffset(self)
+        else:
+            myoffset = mytz.utcoffset(self)
+            if myoffset is None:
+                mytz = self.replace(tzinfo=None)._local_timezone()
+                myoffset = mytz.utcoffset(self)
+
+        if tz is mytz:
+            return self
+
+        # Convert self to UTC, and attach the new time zone object.
+        utc = (self - myoffset).replace(tzinfo=tz)
+
+        # Convert from UTC to tz's local time.
+        return tz.fromutc(utc)
+
+    def __sub__(self, other):  # type: ignore[no-untyped-def]
+        "Subtract two datetimes, or a datetime and a timedelta."
+        if not isinstance(other, datetime):
+            if isinstance(other, timedelta):
+                return self + -other
+            return NotImplemented
+
+        days1 = self.toordinal()
+        days2 = other.toordinal()
+        secs1 = self._second + self._minute * 60 + self._hour * 3600
+        secs2 = other._second + other._minute * 60 + other._hour * 3600
+        base = timedelta(days1 - days2,
+                         secs1 - secs2,
+                         self._microsecond - other._microsecond)
+        if self._tzinfo is other._tzinfo:
+            return base
+        myoff = self.utcoffset()
+        otoff = other.utcoffset()
+        if myoff == otoff:
+            return base
+        if myoff is None or otoff is None:
+            raise TypeError("can't subtract offset-naive and offset-aware datetimes")  # datetime_subtract's words
+        return base + otoff - myoff
+
+
+class tzinfo:
+    __bella_tp_name__ = "datetime.tzinfo"
+
+
+class timezone:
+    __bella_tp_name__ = "datetime.timezone"
+    _Omitted = object()                          # the name the default below reads; the default itself stays CPython's
+
+    def __new__(cls, offset, name=_Omitted):  # type: ignore[no-untyped-def]
+        if not isinstance(offset, timedelta):    # the clinic's converters
+            raise TypeError("timezone() argument 'offset' must be datetime.timedelta, not " + __bella_type_name__(offset))
+        if name is cls._Omitted:
+            if not offset:
+                return cls.utc
+            name = None
+        elif not isinstance(name, str):
+            raise TypeError("timezone() argument 'name' must be str, not " + __bella_type_name__(name))
+        if not cls._minoffset <= offset <= cls._maxoffset:
+            raise ValueError("offset must be a timedelta "
+                             "strictly between -timedelta(hours=24) and "
+                             f"timedelta(hours=24), not {offset!r}")
+        return cls._create(offset, name)

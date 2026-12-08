@@ -1,4 +1,5 @@
 # names the runtime does not have (conformance/names-baseline.txt): reading one stops, with the words of the exclusion that names it
-__build_class__ => builtins.__build_class__ (builtins.__build_class__ called directly: a class statement is compiled, E-01)
+# __build_class__ the runtime has (RL-1167): the first class statement after the row replaces it stops
+__build_class__ => a class statement where the builtins' __build_class__ was replaced: a class statement is compiled, E-01
 aiter => builtins.aiter (async iteration: the async milestone, [P2+])
 anext => builtins.anext (async iteration: the async milestone, [P2+])

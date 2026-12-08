@@ -1,0 +1,65 @@
+import datetime as dt
+
+d, t, x, td = dt.date(2020, 1, 1), dt.time(1), dt.datetime(2020, 1, 1), dt.timedelta(1)
+tz = dt.timezone.utc
+aware = dt.datetime(2020, 1, 1, tzinfo=tz)
+things = [("date", d), ("time", t), ("datetime", x), ("timedelta", td), ("timezone", tz), ("int", 5), ("str", "s"), ("None", None)]
+ops = [("<", lambda a, b: a < b), ("<=", lambda a, b: a <= b), ("+", lambda a, b: a + b), ("-", lambda a, b: a - b),
+       ("*", lambda a, b: a * b), ("/", lambda a, b: a / b), ("//", lambda a, b: a // b), ("%", lambda a, b: a % b),
+       ("divmod", lambda a, b: divmod(a, b))]
+for ln, a in things[:5]:
+    for rn, b in things:
+        for on, op in ops:
+            try:
+                op(a, b)
+            except TypeError as e:
+                print(ln, on, rn, "TypeError", e)
+            except Exception as e:
+                print(ln, on, rn, type(e).__name__)
+for label, f in [("unary -date", lambda: -d), ("abs time", lambda: abs(t)), ("attr date", lambda: d.nope), ("attr td", lambda: td.nope),
+                 ("set attr", lambda: setattr(d, "year", 1)), ("set new", lambda: setattr(d, "zz", 1)), ("hash list", lambda: {[1]: d}),
+                 ("format", lambda: format(d, 5)), ("strftime", lambda: d.strftime(5)), ("replace", lambda: d.replace(year="x")),
+                 ("fromordinal", lambda: dt.date.fromordinal("x")), ("date(str)", lambda: dt.date("x", 1, 1)),
+                 ("timedelta(str)", lambda: dt.timedelta("x")), ("combine", lambda: dt.datetime.combine(1, t)),
+                 ("tz utcoffset", lambda: dt.datetime(2020, 1, 1, tzinfo=5)), ("astimezone", lambda: x.astimezone(5)),
+                 ("naive < aware", lambda: x < aware), ("aware - naive", lambda: aware - x), ("time < int", lambda: t < 3),
+                 ("isoformat sep", lambda: x.isoformat(sep=5)), ("timezone(int)", lambda: dt.timezone(5)),
+                 ("iter date", lambda: iter(d)), ("len td", lambda: len(td)), ("call date", lambda: d()), ("index", lambda: [1][d]),
+                 ("bool+", lambda: td + True), ("round", lambda: round(td)), ("float(td)", lambda: float(td))]:
+    try:
+        f()
+        print(label, "ok")
+    except Exception as e:
+        print(label, type(e).__name__, e)
+print(dt.date.__name__, dt.datetime.__qualname__, repr(dt.date), type(d).__name__)
+more = [
+    ("date str month", lambda: dt.date(2020, "1", 1)), ("date float", lambda: dt.date(2020.0, 1, 1)), ("date 13", lambda: dt.date(2020, 13, 1)),
+    ("date day 0", lambda: dt.date(2020, 1, 0)), ("date year 0", lambda: dt.date(0, 1, 1)), ("date big", lambda: dt.date(2**70, 1, 1)),
+    ("date kw", lambda: dt.date(year=2020, month=1)), ("date extra", lambda: dt.date(1, 1, 1, 1)), ("date zz", lambda: dt.date(zz=1)),
+    ("time 25", lambda: dt.time(25)), ("time str", lambda: dt.time("1")), ("time fold 2", lambda: dt.time(fold=2)), ("time micro", lambda: dt.time(0, 0, 0, 10**6)),
+    ("datetime 13", lambda: dt.datetime(2020, 13, 1)), ("datetime tz str", lambda: dt.datetime(2020, 1, 1, tzinfo="x")),
+    ("timedelta str", lambda: dt.timedelta(days="x")), ("timedelta big", lambda: dt.timedelta(days=10**10)), ("timedelta kw", lambda: dt.timedelta(zz=1)),
+    ("timedelta float big", lambda: dt.timedelta(seconds=1e300)), ("fromtimestamp str", lambda: dt.date.fromtimestamp("x")),
+    ("fromtimestamp big", lambda: dt.datetime.fromtimestamp(1e20)), ("fromisoformat int", lambda: dt.date.fromisoformat(5)),
+    ("fromisoformat bad", lambda: dt.date.fromisoformat("2020-13-01")), ("dt fromisoformat bad", lambda: dt.datetime.fromisoformat("x")),
+    ("replace month 13", lambda: d.replace(month=13)), ("replace zz", lambda: d.replace(zz=1)), ("fromordinal 0", lambda: dt.date.fromordinal(0)),
+    ("fromordinal big", lambda: dt.date.fromordinal(2**40)), ("fromordinal float", lambda: dt.date.fromordinal(1.5)),
+    ("fromisocalendar bad", lambda: dt.date.fromisocalendar(2020, 60, 1)), ("fromisocalendar str", lambda: dt.date.fromisocalendar("x", 1, 1)),
+    ("strptime int", lambda: dt.datetime.strptime(5, "%Y")), ("strptime bad", lambda: dt.datetime.strptime("x", "%Y")),
+    ("time strftime int", lambda: t.strftime(5)), ("dt strftime int", lambda: x.strftime(5)), ("td * str", lambda: td * "x"),
+    ("td / 0", lambda: td / 0), ("td // 0", lambda: td // 0), ("td % 0", lambda: td % 0), ("td / td0", lambda: td / dt.timedelta(0)),
+    ("timezone name int", lambda: dt.timezone(td, 5)), ("timezone big", lambda: dt.timezone(dt.timedelta(days=2))),
+    ("utcoffset bad", lambda: dt.datetime(2020, 1, 1, tzinfo=type("Z", (dt.tzinfo,), {"utcoffset": lambda s, d: 5})()).utcoffset()),
+    ("tzinfo abstract", lambda: dt.tzinfo().utcoffset(None)), ("ctime", lambda: d.ctime(1)), ("weekday arg", lambda: d.weekday(1)),
+    ("isocalendar arg", lambda: d.isocalendar(1)), ("timetuple arg", lambda: d.timetuple(1)), ("toordinal arg", lambda: d.toordinal(1)),
+    ("date + td huge", lambda: dt.date.max + td), ("date - td huge", lambda: dt.date.min - td), ("td range", lambda: dt.timedelta.max + td),
+    ("now(5)", lambda: dt.datetime.now(5)), ("utcfromtimestamp str", lambda: dt.datetime.fromtimestamp("x", tz)),
+    ("time isoformat bad", lambda: t.isoformat(timespec="zz")), ("dt isoformat bad", lambda: x.isoformat(timespec="zz")),
+    ("time isoformat int", lambda: t.isoformat(timespec=5)),
+]
+for label, f in more:
+    try:
+        f()
+        print(label, "ok")
+    except Exception as e:
+        print(label, type(e).__name__, e)

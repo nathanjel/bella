@@ -27,7 +27,7 @@ from pipeline.exclusions import CALLS, MODULES, NAMES, NOT_INSTALLED, TITLES, ex
 
 ROOT = Path(__file__).resolve().parents[2]
 # what the runtime has under the name, and refuses where it is called (its every call reaches a stop with the id)
-CALLED = {("sys", "_getframe")}
+CALLED = {("sys", "_getframe"), ("builtins", "__build_class__")}   # the runtime has the name, and its call stops (RL-1167)
 
 
 def _constants(text: str) -> dict[str, str]:

@@ -570,6 +570,39 @@ def h(k): return {k: V(0), H(1): V(1)}
 k = H(5)
 r = h(k); print("a variable's key"); r = None
 '''),
+    ('RL-1167', "a class statement looks __build_class__ up in its frame's builtins before its bases: missing, CPython's NameError", r'''
+import builtins
+seen = []
+def base():
+    seen.append("base")
+    return object
+for label, g in (("empty", {"__builtins__": {}}), ("only print", {"__builtins__": {"print": print}})):
+    g["base"] = base
+    try:
+        exec("class A(base()): pass", g)
+        print(label, "made")
+    except NameError as e:
+        print(label, type(e).__name__, e, seen)
+g = {"__builtins__": dict(vars(builtins))}
+exec("class B:\n    x = 1\nr = B.x", g)
+print("a copy of the builtins", g["r"])
+g = {"__builtins__": builtins}
+exec("class C: pass\nr = C.__name__", g)
+print("the module", g["r"])
+print(repr(builtins.__build_class__), builtins.__build_class__.__name__, type(builtins.__build_class__).__name__)
+saved = builtins.__build_class__
+del builtins.__build_class__
+try:
+    class D:
+        pass
+except NameError as e:
+    print("deleted", e)
+finally:
+    builtins.__build_class__ = saved
+class E:
+    pass
+print("restored", E.__name__)
+'''),
 ]
 
 
@@ -587,6 +620,15 @@ for kind in ("enumerate", "zip", "map", "filter"):
         print(kind, "RecursionError")
     del it
 """, 0, "enumerate RecursionError\nzip RecursionError\nmap RecursionError\nfilter RecursionError\n"),
+    ('RL-1167b', "a class statement where the builtins' __build_class__ was replaced stops by name", r"""
+def hook(func, name, *bases, **kw):
+    return None
+exec("class A: pass", {"__builtins__": {"__build_class__": hook}})
+""", 70, "bella: not implemented: a class statement where the builtins' __build_class__ was replaced"),
+    ('RL-1167c', "builtins.__build_class__ called directly stops by name (E-01)", r"""
+import builtins
+builtins.__build_class__(lambda: None, "C")
+""", 70, "bella: not implemented: builtins.__build_class__ (builtins.__build_class__ called directly"),
     ('RL-1164', 'exec into a dict subclass whose __getitem__ CPython would call stops by name', r"""
 class DD(dict):
     def __getitem__(self, k):
@@ -631,7 +673,17 @@ def test_finding(finding: tuple[str, str, str]) -> None:
     same(finding[2])
 
 
+def test_the_dry_runs_key_holds_the_phase_1_configuration() -> None:
+    """The dry run imports through conformance/simulate, whose _pydatetime runs runtime/replaced/_pydatetime.py: a program's
+    record keyed without them kept a failed import (a NameError of the simulation, 2026-12-08) after its fix."""
+    from pipeline.staging import run
+    root = Path(__file__).resolve().parents[2]
+    wanted = {*(root / "conformance" / "simulate").glob("*.py"), *(root / "runtime" / "replaced").glob("*.py")}
+    assert wanted and wanted <= set(run.INPUTS), sorted(map(str, wanted - set(run.INPUTS)))
+
+
 if __name__ == "__main__":
+    test_the_dry_runs_key_holds_the_phase_1_configuration()
     for item in FINDINGS:
         test_finding(item)
     for case in COMPILED:

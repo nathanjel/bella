@@ -50,7 +50,6 @@ FRAME = ("clear", "f_back", "f_builtins", "f_code", "f_generator", "f_globals", 
 TRACING = ("settrace", "setprofile", "monitoring", "_settraceallthreads", "_setprofileallthreads", "gettrace", "getprofile",
            "call_tracing")
 EXCLUDED = {
-    "builtins:__build_class__": "E-01",          # called directly
     "builtins:aiter": "[P2+]", "builtins:anext": "[P2+]",   # async iteration (spec section 3, Statements, async)
     **{f"code:{name}": "E-02" for name in BYTECODE},   # a code object's bytecode side, types.CodeType(...), code.replace
     **{f"frame:{name}": "E-02" for name in FRAME},     # frame objects and their attributes

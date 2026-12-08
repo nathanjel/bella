@@ -30,7 +30,10 @@ BUILD = REPO / "build" / "staging"
 LOCK = REPO / "closure.lock.json"
 SHIMS = REPO / "runtime" / "shims"
 INPUTS = [LOCK, REPO / "manifest.toml", HERE / "__init__.py", HERE / "dryrun.py", HERE / "annotations.py", HERE / "annotate_rt.py", HERE / "scan.py",
-          HERE / "intrinsics.py", *sorted(SHIMS.glob("*.py"))]
+          HERE / "intrinsics.py", *sorted(SHIMS.glob("*.py")),
+          # the phase-1 configuration the dry run imports through, and the bodies its _pydatetime gives the classes: a stand-in
+          # that failed there left a failed import in the record, which outlived the fix (2026-12-08)
+          *sorted((REPO / "conformance" / "simulate").glob("*.py")), *sorted((REPO / "runtime" / "replaced").glob("*.py"))]
 
 
 def phase1_blocked() -> list[str]:

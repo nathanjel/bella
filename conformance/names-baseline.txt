@@ -55,7 +55,6 @@ async_generator:ag_suspended
 async_generator:asend
 async_generator:athrow
 builtin_function_or_method:__text_signature__
-builtins:__build_class__
 builtins:aiter
 builtins:anext
 bytearray:__alloc__

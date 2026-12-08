@@ -31,7 +31,7 @@ def test_every_program_that_lowers_renders() -> None:
 
 def test_a_sample_reads_as_documented() -> None:
     text = render(lower("class C:\n    def m(self):\n        with open('x') as f:\n            return super().m()\n", "<t>"))
-    for needle in ("C = %build_class(<classbody C>, 'C')", "classbody C:  # classcell, classdict",
+    for needle in ("C = %load_build_class()(<classbody C>, 'C')", "classbody C:  # classcell, classdict",
                    "%special(", "%super(super, %classcell, self).m()", "__classcell__ = %classcell"):
         assert needle in text, (needle, text)
 

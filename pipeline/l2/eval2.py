@@ -1040,6 +1040,8 @@ class Interpreter:
         """What eval1's Intrinsic evaluates to, for the names that are values."""
         if name == "build_class":
             return self.runtime("build_class")
+        if name == "load_build_class":           # LOAD_BUILD_CLASS: the host's builtins are the standard ones
+            return lambda: self.runtime("build_class")
         if name == "super":
             return E1.zero_arg_super
         if name == "missing":

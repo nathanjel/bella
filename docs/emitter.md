@@ -140,7 +140,8 @@ static Ref f_fib(rt::PyFunction* fn, rt::Args args) {
 
 ## 3. Classes (step 3a.2)
 
-A class statement is L1's `build_class(body, name, *bases, **kw)`: the prelude's
+A class statement is L1's `load_build_class()(body, name, *bases, **kw)`, LOAD_BUILD_CLASS first: the frame's builtins'
+`__build_class__` checked (a missing one CPython's NameError, a replaced one a stop by name, E-01; RL-1167), then the prelude's
 `__build_class__` (CPython's `builtin___build_class__`, in Python) calls the class body, a C++
 function of the namespace, and then the metaclass, `type`. `type.__new__` is CPython's
 `type_new_impl` in its order: `__qualname__`, `__classcell__` and `__classdictcell__` taken out of

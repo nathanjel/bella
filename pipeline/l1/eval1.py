@@ -1465,6 +1465,8 @@ class Interpreter:
         if isinstance(e, L.Intrinsic):
             if e.name == "build_class":
                 return self.runtime("build_class")
+            if e.name == "load_build_class":        # LOAD_BUILD_CLASS: the host's builtins are the standard ones
+                return lambda: self.runtime("build_class")
             if e.name == "classcell":
                 return self.class_cell(scope)
             if e.name == "classdictcell":
@@ -1746,7 +1748,8 @@ _STAR: dict[str, Callable[..., Any]] = {"exception": _star_exception, "eg_match"
                                         "prep_reraise_star": prep_reraise_star, "reraise_star": _raise_keeping,
                                         "call_sites": _call_sites, "traceback_frame": _traceback_frame, "frame_code": _frame_code,
                                         "stack": _stack, "traceback_globals": _traceback_globals, "traceback_clear": _traceback_clear,
-                                        "traceback_names": _traceback_names}
+                                        "traceback_names": _traceback_names, "set_tp_name": lambda cls, name: None,
+                                        "tp_name_of": lambda obj: type(obj).__name__}
 
 
 def _matches(exc: BaseException, spec: Any) -> bool:
