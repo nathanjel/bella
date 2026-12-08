@@ -82,7 +82,7 @@ namespace {
 bool own_iternext_kind_of(const ClassObject* c) {   // enumerate, zip, map or filter itself (D14), or one of _io's base classes (D15)
     const Types& t = types();
     return c == t.enumerate_ || c == t.zip_ || c == t.map_ || c == t.filter_ || c == t.io_base_ || c == t.raw_io_base_ ||
-           c == t.buffered_io_base_ || c == t.text_io_base_ || c == t.string_io_;
+           c == t.buffered_io_base_ || c == t.text_io_base_ || c == t.string_io_ || c == t.file_io_;
 }
 }  // namespace
 ClassObject* new_wrapper_class(Args a, const ClassObject* type) {

@@ -2107,4 +2107,10 @@ Ref i_codecs_call(Obj, Args a) {
     throw NotImplemented("_codecs primitive " + name);
 }
 
+// PyUnicode_EncodeFSDefault: the file system's encoding is UTF-8, its error handler surrogateescape (D-15)
+Ref fs_encode(Obj text) {
+    static const std::string utf8 = "utf-8", errors = "surrogateescape";
+    return encode_with(text, &utf8, &errors);
+}
+
 }  // namespace bella

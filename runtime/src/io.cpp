@@ -4,9 +4,16 @@
 // header's extensible path keeps its dict and weak references, its own as a subclass's (iobase's struct: dict, weakreflist).
 // The methods ask the object for what they need by name, as the C does: `closed`, `readline`, `read`, `write`, `flush`.
 #include <cerrno>
+#include <cstring>
+#include <memory>
 #include <optional>
 #include <string>
 #include <unordered_set>
+
+#include <fcntl.h>
+#include <sys/ioctl.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 #include "bella/runtime.hpp"
 
@@ -396,7 +403,7 @@ struct Writable {
     Ref target;                                  // the bytearray the octets are in
     std::int64_t first = 0, length = 0;
 };
-Writable rw_buffer(Obj value, const char* method) {
+Writable rw_buffer(Obj value, const char* method, const char* argument = "argument") {
     Writable w;
     if (is_kind(value, Kind::ByteArray)) {
         Obj args[] = {value, Obj::small(1)};
@@ -421,7 +428,7 @@ Writable rw_buffer(Obj value, const char* method) {
     } else if (!is_bytes(value) && !type_lookup(type_of(value), BELLA_NAME("__buffer__")).is_unset()) {
         throw NotImplemented("[P2+] the buffer protocol (__buffer__)");
     }
-    raise_new("TypeError", std::string(method) + "() argument must be read-write bytes-like object, not " + tp_name_200(value));
+    raise_new("TypeError", std::string(method) + "() " + argument + " must be read-write bytes-like object, not " + tp_name_200(value));
 }
 void release_buffer(const Writable& w) {         // PyBuffer_Release
     Obj args[] = {w.exporter.get(), Obj::small(-1)};
@@ -843,6 +850,615 @@ Ref sio_next_slot(Obj self, Args a) {
     Ref exc = invoke(Obj::of(exception_class("StopIteration")), {});
     raise(exc.get());
 }
+// ---- FileIO (fileio.c) ----
+
+Ref str_utf8(Obj v) {                            // PyUnicode_AsUTF8AndSize: str.encode's own, with its UnicodeEncodeError
+    Ref encode = Ref::share(type_lookup(types().str, BELLA_NAME("encode")));
+    Ref utf8 = str_new("utf-8");
+    return invoke(encode.get(), {v, utf8.get()});
+}
+
+FileIOObject* fio(Obj self) { return static_cast<FileIOObject*>(self.object()); }
+constexpr std::int64_t SMALLCHUNK = 8192;        // fileio.c
+constexpr std::int64_t LARGE_BUFFER_CUTOFF_SIZE = 65536;
+constexpr std::int64_t READ_MAX = INT64_MAX;     // _PY_READ_MAX and _PY_WRITE_MAX: PY_SSIZE_T_MAX off Windows
+
+[[noreturn]] void err_closed() { raise_new("ValueError", "I/O operation on closed file"); }
+
+// PyErr_SetFromErrnoWithFilenameObject: a handler that raises at EINTR goes first (Python/errors.c), then errno's own class
+[[noreturn]] void raise_errno(int code, Obj filename = Obj{}) {
+    if (code == EINTR) check_signals();
+    Ref number = int_from_i64(code), text = str_new(std::strerror(code));
+    Ref exc = filename.is_unset() ? invoke(Obj::of(exception_class("OSError")), {number.get(), text.get()})
+                                  : invoke(Obj::of(exception_class("OSError")), {number.get(), text.get(), filename});
+    raise(exc.get());
+}
+// _Py_read and _Py_write: again after a signal whose handlers raise nothing (PEP 475); an error raised, but EAGAIN, which the
+// callers turn into None (they clear the error _Py_read set): -1 with errno EAGAIN
+std::int64_t py_read(int fd, char* buf, std::int64_t count) {
+    if (count > READ_MAX) count = READ_MAX;
+    for (;;) {
+        errno = 0;
+        ssize_t n = ::read(fd, buf, static_cast<std::size_t>(count));
+        int err = errno;
+        if (n >= 0) return n;
+        if (err == EINTR) {
+            check_signals();
+            continue;
+        }
+        if (err == EAGAIN) return -1;
+        raise_errno(err);
+    }
+}
+std::int64_t py_write(int fd, const char* buf, std::int64_t count) {
+    if (count > READ_MAX) count = READ_MAX;
+    for (;;) {
+        errno = 0;
+        ssize_t n = ::write(fd, buf, static_cast<std::size_t>(count));
+        int err = errno;
+        if (n >= 0) return n;
+        if (err == EINTR) {
+            check_signals();
+            continue;
+        }
+        if (err == EAGAIN) return -1;
+        raise_errno(err);
+    }
+}
+// PyLong_AsInt: an int, or __index__'s answer, within a C int
+int c_int(Obj v) {
+    Ref i = is_int(v) ? Ref::share(v) : int_index_of(v);
+    std::int64_t out = 0;
+    if (!int_fits_i64(i.get(), out) || out < INT32_MIN || out > INT32_MAX) raise_new("OverflowError", "Python int too large to convert to C int");
+    return static_cast<int>(out);
+}
+// _PyType_Name: tp_name after its last dot
+std::string short_type_name(Obj v) {
+    const std::string& n = type_of(v)->name;
+    std::size_t dot = n.rfind('.');
+    return dot == std::string::npos ? n : n.substr(dot + 1);
+}
+// "%.{limit}s" of a C string in PyUnicode_FromFormat: its first `limit` bytes, and of those the characters that are whole
+std::string cut_utf8(const std::string& s, std::size_t limit) {
+    if (s.size() <= limit) return s;
+    std::size_t end = limit;
+    std::size_t start = end;
+    while (start > 0 && (static_cast<unsigned char>(s[start - 1]) & 0xC0) == 0x80) --start;   // back over continuation bytes
+    if (start > 0) {
+        unsigned char lead = static_cast<unsigned char>(s[start - 1]);
+        std::size_t need = lead >= 0xF0 ? 4 : lead >= 0xE0 ? 3 : lead >= 0xC0 ? 2 : 1;
+        if (start - 1 + need > end) end = start - 1;   // the last character is cut: left out
+    }
+    return s.substr(0, end);
+}
+// PyOS_FSPath: a str or bytes as it is, else what the type's __fspath__ gives, which must be one of the two. A lookup that raised
+// is no __fspath__: the C sets its TypeError over that error (no context)
+Ref fs_path(Obj path) {
+    if (is_str(path) || is_bytes(path)) return Ref::share(path);
+    Ref func;
+    bool found = false;
+    try {
+        Obj attr = type_lookup(type_of(path), BELLA_NAME("__fspath__"));
+        if (!attr.is_unset()) {
+            func = descr_get(attr, path, Obj::of(type_of(path)));
+            found = func.get() != None();
+        }
+    } catch (const PyError&) {
+        found = false;
+    }
+    if (!found) raise_new("TypeError", "expected str, bytes or os.PathLike object, not " + cut_utf8(short_type_name(path), 200));
+    Ref result = invoke(func.get(), {});
+    func = Ref{};
+    if (!is_str(result.get()) && !is_bytes(result.get()))
+        raise_new("TypeError", "expected " + cut_utf8(short_type_name(path), 200) + ".__fspath__() to return str or bytes, not " +
+                                   cut_utf8(short_type_name(result.get()), 200));
+    return result;
+}
+// PyUnicode_FSConverter: the path's octets, a bytes's own or a str's in the file system's encoding, with no NUL
+Ref fs_converter(Obj arg) {
+    Ref path = fs_path(arg);
+    Ref output = is_bytes(path.get()) ? path : fs_encode(path.get());
+    path = Ref{};
+    if (octets(output.get()).find('\0') != std::string::npos) raise_new("ValueError", "embedded null byte");
+    return output;
+}
+// a read-only Py_buffer (PyBUF_SIMPLE), held until it is let go: a bytes's octets, a bytearray's or a memoryview's where they are
+struct ReadBuffer {
+    Ref exporter;                                // a bytearray or a view: its export is held
+    std::string_view data;
+    ReadBuffer(const ReadBuffer&) = delete;
+    ReadBuffer& operator=(const ReadBuffer&) = delete;
+    explicit ReadBuffer(Obj value) {
+        if (is_bytes(value)) {
+            data = octets(value);
+            return;
+        }
+        if (is_kind(value, Kind::ByteArray) || is_memoryview(value)) {
+            std::string_view view = is_memoryview(value) ? simple_view(value) : std::string_view(bytes_data(value));
+            Obj args[] = {value, Obj::small(1)};
+            i_buffer_export(Obj{}, Args{args, 2});
+            exporter = Ref::share(value);
+            data = view;
+            return;
+        }
+        if (!type_lookup(type_of(value), BELLA_NAME("__buffer__")).is_unset()) throw NotImplemented("[P2+] the buffer protocol (__buffer__)");
+        raise_new("TypeError", "a bytes-like object is required, not '" + cut_utf8(type_of(value)->name, 100) + "'");
+    }
+    ~ReadBuffer() {                              // PyBuffer_Release
+        if (exporter.get().is_unset()) return;
+        Obj args[] = {exporter.get(), Obj::small(-1)};
+        try {
+            i_buffer_export(Obj{}, Args{args, 2});
+        } catch (...) {
+        }
+    }
+};
+struct WritableHold {                            // the clinic's PyBuffer_Release of a Py_buffer(accept={rwbuffer})
+    Writable w;
+    ~WritableHold() {
+        try {
+            release_buffer(w);
+        } catch (...) {
+        }
+    }
+};
+
+// fileio_dealloc_warn: the ResourceWarning about `source` of a file finalized open; a warning the filters made an error is
+// reported as unraisable about this file, any other error dropped (the C puts back the error it saved)
+void fileio_dealloc_warn(Obj self, Obj source) {
+    FileIOObject* f = fio(self);
+    if (f->fd < 0 || !f->closefd) return;
+    std::optional<PyError> warned;
+    try {
+        Ref shown = repr_of(source);
+        Ref message = str_new("unclosed file " + name_arg(shown.get())->text);
+        Obj args[] = {message.get(), source};
+        i_resource_warning(Obj{}, Args{args, 2});
+    } catch (const PyError& e) {
+        if (is_subclass(type_of(e.exc.get()), exception_class("Warning"))) warned.emplace(e);
+    }
+    if (warned) report_unraisable("Exception ignored while finalizing file ", self, *warned);
+}
+// internal_close: the descriptor let go first, the stat with it, then close()'s error
+void internal_close(FileIOObject* f) {
+    int err = 0, save_errno = 0;
+    if (f->fd >= 0) {
+        int fd = std::exchange(f->fd, -1);
+        err = ::close(fd);
+        if (err < 0) save_errno = errno;
+    }
+    f->has_stat = false;
+    if (err < 0) raise_errno(save_errno);
+}
+// portable_lseek: the position given as a C long long; `seekable` learnt on the first call
+Ref portable_lseek(FileIOObject* f, Obj posobj, int whence, bool suppress_pipe_error) {
+    std::int64_t pos = posobj.is_unset() ? 0 : c_long(posobj);
+    off_t res = ::lseek(f->fd, static_cast<off_t>(pos), whence);
+    int err = errno;
+    if (f->seekable < 0) f->seekable = res >= 0 ? 1 : 0;
+    if (res < 0) {
+        if (suppress_pipe_error && err == ESPIPE) res = 0;
+        else raise_errno(err);
+    }
+    return int_from_i64(res);
+}
+const char* mode_string(const FileIOObject* f) {
+    if (f->created) return f->readable ? "xb+" : "xb";
+    if (f->appending) return f->readable ? "ab+" : "ab";
+    if (f->readable) return f->writable ? (f->truncate ? "wb+" : "rb+") : "rb";
+    return "wb";
+}
+
+Ref fio_new(Obj self, Args a) {                  // fileio_new under tp_new_wrapper: the arguments are __init__'s
+    ClassObject* cls = new_wrapper_class(a, static_cast<ClassObject*>(self.object()));
+    return own(new FileIOObject(cls));
+}
+// _io_FileIO___init___impl
+void fio_init(Obj self, Obj nameobj, const std::string& mode, bool closefd, Obj opener) {
+    FileIOObject* f = fio(self);
+    if (f->fd >= 0) {
+        if (f->closefd) internal_close(f);       // "Have to close the existing file first."
+        else f->fd = -1;
+    }
+    if (type_of(nameobj) == types().bool_) warn_ex("RuntimeWarning", "bool is used as a file descriptor");   // PyBool_Check
+    int fd = -1;
+    bool converted = false;
+    try {                                        // PyLong_AsInt, whose error is cleared: the name is a path then
+        fd = c_int(nameobj);
+        converted = true;
+    } catch (const PyError&) {
+        fd = -1;
+    }
+    if (converted && fd < 0) raise_new("ValueError", "negative file descriptor");
+    Ref stringobj;
+    if (fd < 0) stringobj = fs_converter(nameobj);
+    bool rwa = false, plus = false;
+    int flags = 0;
+    // the access flags are zeroed where the object is made (fileio_new) and only set here: a second __init__ adds to what the
+    // first left, and one whose mode is refused leaves what it set (RL-858)
+    auto bad_mode = [] { raise_new("ValueError", "Must have exactly one of create/read/write/append mode and at most one plus"); };
+    for (char c : mode) {
+        switch (c) {
+            case 'x':
+                if (rwa) bad_mode();
+                rwa = true;
+                f->created = f->writable = true;
+                flags |= O_EXCL | O_CREAT;
+                break;
+            case 'r':
+                if (rwa) bad_mode();
+                rwa = true;
+                f->readable = true;
+                break;
+            case 'w':
+                if (rwa) bad_mode();
+                rwa = true;
+                f->writable = f->truncate = true;
+                flags |= O_CREAT | O_TRUNC;
+                break;
+            case 'a':
+                if (rwa) bad_mode();
+                rwa = true;
+                f->writable = f->appending = true;
+                flags |= O_APPEND | O_CREAT;
+                break;
+            case 'b':
+                break;
+            case '+':
+                if (plus) bad_mode();
+                f->readable = f->writable = true;
+                plus = true;
+                break;
+            default:
+                raise_new("ValueError", "invalid mode: " + cut_utf8(mode, 200));
+        }
+    }
+    if (!rwa) bad_mode();
+    flags |= f->readable && f->writable ? O_RDWR : f->readable ? O_RDONLY : O_WRONLY;
+    flags |= O_CLOEXEC;                          // what an opener is given has it too (RL-862)
+    bool fd_is_own = false;
+    try {
+        if (fd >= 0) {
+            f->fd = fd;
+            f->closefd = closefd;
+        } else {
+            f->closefd = true;
+            if (!closefd) raise_new("ValueError", "Cannot use closefd=False with file name");
+            if (opener == None()) {
+                const std::string& name = octets(stringobj.get());
+                int opened;
+                for (;;) {
+                    errno = 0;
+                    opened = ::open(name.c_str(), flags, 0666);
+                    if (opened >= 0 || errno != EINTR) break;
+                    check_signals();
+                }
+                if (opened < 0) raise_errno(errno, nameobj);
+                f->fd = opened;
+            } else {
+                Ref fdobj = invoke(opener, {nameobj, Obj::small(flags)});
+                if (!is_int(fdobj.get())) {
+                    fdobj = Ref{};               // "Py_DECREF(fdobj)" before the error is set
+                    raise_new("TypeError", "expected integer from opener");
+                }
+                try {                            // "self->fd = PyLong_AsInt(fdobj); Py_DECREF(fdobj);": stored, then let go
+                    f->fd = c_int(fdobj.get());
+                } catch (const PyError& e) {
+                    f->fd = -1;
+                    fdobj = Ref{};
+                    rethrow(e);
+                }
+                fdobj = Ref{};                   // right after the number is stored: before the stat, the name's store and a failure's close (RL-869)
+                int got = f->fd;
+                if (got < 0) raise_new("ValueError", "opener returned " + std::to_string(got));
+            }
+            fd_is_own = true;
+            if (opener != None()) {              // _Py_set_inheritable(fd, 0, NULL): whatever the opener did, a child does not get it
+                if (::ioctl(f->fd, FIOCLEX, nullptr) < 0) {
+                    int err = errno;
+                    if (err != ENOTTY && err != EACCES) raise_errno(err);
+                    int fl = ::fcntl(f->fd, F_GETFD);
+                    if (fl < 0) raise_errno(errno);
+                    if (!(fl & FD_CLOEXEC) && ::fcntl(f->fd, F_SETFD, fl | FD_CLOEXEC) < 0) raise_errno(errno);
+                }
+            }
+        }
+        f->has_stat = false;
+        struct stat st{};
+        if (::fstat(f->fd, &st) < 0) {
+            int err = errno;
+            if (err == EBADF) raise_errno(err);   // other errors are tolerated (Issue #25717)
+        } else {
+            f->has_stat = true;
+            f->st_mode = st.st_mode;
+            f->st_size = st.st_size;
+            f->st_blksize = st.st_blksize;
+            if (S_ISDIR(st.st_mode)) raise_errno(EISDIR, nameobj);
+        }
+        setattr(self, BELLA_NAME("name"), nameobj);
+        if (f->appending) Ref pos = portable_lseek(f, Obj{}, SEEK_END, true);   // "explicitly seek to the end of file"
+    } catch (const PyError& first) {
+        if (!fd_is_own) f->fd = -1;
+        if (f->fd >= 0) {
+            try {
+                internal_close(f);
+            } catch (const PyError& second) {    // _PyErr_ChainExceptions1: close()'s error, with the first as its context
+                f->has_stat = false;
+                set_exception_field(second.exc.get(), "__context__", first.exc.get());
+                reraise_as_is(second.exc.get());
+            }
+        }
+        f->has_stat = false;
+        rethrow(first);
+    }
+}
+Ref fio_init_slot(Obj self, Args a) {            // the clinic's parser: file, mode (a str, UTF-8, no NUL), closefd (a truth), opener
+    Obj name, mode_obj = absent(), closefd_obj = absent(), opener = absent();
+    if (a.nkw == 0 && a.npos >= 1 && a.npos <= 4) {
+        name = a.pos(0);
+        if (a.npos > 1) mode_obj = a.pos(1);
+        if (a.npos > 2) closefd_obj = a.pos(2);
+        if (a.npos > 3) opener = a.pos(3);
+    }
+    Ref got;
+    if (name.is_unset()) {
+        got = clinic_unpack("FileIO", {"file", "mode", "closefd", "opener"}, 0, 1, 4, a);
+        auto& items = static_cast<List*>(got.get().object())->items;
+        name = items[0];
+        mode_obj = items[1];
+        closefd_obj = items[2];
+        opener = items[3];
+    }
+    std::string mode = "r";
+    if (mode_obj != absent()) {
+        if (!is_str(mode_obj))
+            raise_new("TypeError", "FileIO() argument 'mode' must be str, not " + (mode_obj == None() ? std::string("None") : cut_utf8(type_of(mode_obj)->name, 50)));
+        Ref encoded = str_utf8(mode_obj);        // PyUnicode_AsUTF8AndSize: a surrogate's error
+        mode = octets(encoded.get());
+        if (mode.find('\0') != std::string::npos) raise_new("ValueError", "embedded null character");
+    }
+    bool closefd = closefd_obj == absent() ? true : truth(closefd_obj);
+    fio_init(self, name, mode, closefd, opener == absent() ? None() : opener);
+    return none_ref();
+}
+Ref fio_close(Obj self, Args a) {
+    no_arguments(a, "close");
+    FileIOObject* f = fio(self);
+    std::optional<PyError> failed;
+    try {
+        Ref res = io_close(self, Args{});        // _RawIOBase.close, which is _IOBase's
+    } catch (const PyError& e) {
+        failed.emplace(e);
+    }
+    if (!f->closefd) {
+        f->fd = -1;
+        if (failed) reraise_as_is(failed->exc.get());
+        return none_ref();
+    }
+    if (f->finalizing) fileio_dealloc_warn(self, self);
+    std::optional<PyError> second;
+    try {
+        internal_close(f);
+    } catch (const PyError& e) {
+        second.emplace(e);
+    }
+    if (second) {
+        if (failed) set_exception_field(second->exc.get(), "__context__", failed->exc.get());
+        reraise_as_is(second->exc.get());
+    }
+    if (failed) reraise_as_is(failed->exc.get());
+    return none_ref();
+}
+Ref fio_fileno(Obj self, Args a) {
+    noargs(a, "FileIO.fileno");
+    if (fio(self)->fd < 0) err_closed();
+    return int_from_i64(fio(self)->fd);
+}
+Ref fio_readable(Obj self, Args a) {
+    noargs(a, "FileIO.readable");
+    if (fio(self)->fd < 0) err_closed();
+    return Ref::steal(boolean(fio(self)->readable));
+}
+Ref fio_writable(Obj self, Args a) {
+    noargs(a, "FileIO.writable");
+    if (fio(self)->fd < 0) err_closed();
+    return Ref::steal(boolean(fio(self)->writable));
+}
+Ref fio_seekable(Obj self, Args a) {
+    noargs(a, "FileIO.seekable");
+    FileIOObject* f = fio(self);
+    if (f->fd < 0) err_closed();
+    if (f->seekable < 0) {
+        try {                                    // portable_lseek sets `seekable`; its error is cleared
+            Ref pos = portable_lseek(f, Obj{}, SEEK_CUR, false);
+        } catch (const PyError&) {
+        }
+    }
+    return Ref::steal(boolean(f->seekable == 1));
+}
+Ref fio_readinto(Obj self, Args a) {
+    defining_class_args(a, "readinto", {""}, 1, 1);
+    WritableHold hold{rw_buffer(a.pos(0), "readinto", "argument 1")};
+    FileIOObject* f = fio(self);
+    if (f->fd < 0) err_closed();
+    if (!f->readable) unsupported("File not open for reading");
+    std::string& target = bytes_data(hold.w.target.get());
+    std::int64_t n = py_read(f->fd, target.data() + hold.w.first, hold.w.length);
+    if (n < 0) {
+        errno = EAGAIN;
+        return none_ref();
+    }
+    return int_from_i64(n);
+}
+std::int64_t new_buffersize(std::int64_t currentsize) {
+    std::int64_t addend = currentsize > LARGE_BUFFER_CUTOFF_SIZE ? currentsize >> 3 : 256 + currentsize;
+    if (addend < SMALLCHUNK) addend = SMALLCHUNK;   // "Avoid tiny read() calls."
+    return addend + currentsize;
+}
+Ref fio_readall_impl(FileIOObject* f) {
+    if (f->fd < 0) err_closed();
+    if (!f->readable) unsupported("File not open for reading");
+    std::int64_t end = f->has_stat && f->st_size < READ_MAX ? f->st_size : -1;
+    std::int64_t bufsize;
+    if (end <= 0) {
+        bufsize = SMALLCHUNK;
+    } else {
+        bufsize = end > READ_MAX - 1 ? READ_MAX : end + 1;
+        if (bufsize > LARGE_BUFFER_CUTOFF_SIZE) {   // a file read from part way: no more than what is left
+            off_t pos = ::lseek(f->fd, 0, SEEK_CUR);
+            if (end >= pos && pos >= 0 && end - pos < READ_MAX - 1) bufsize = end - pos + 1;
+        }
+    }
+    std::string buf;
+    try {
+        buf.resize(static_cast<std::size_t>(bufsize));
+    } catch (const std::bad_alloc&) {
+        raise_new("MemoryError", "");
+    } catch (const std::length_error&) {
+        raise_new("MemoryError", "");
+    }
+    std::int64_t bytes_read = 0;
+    for (;;) {
+        if (bytes_read >= bufsize) {
+            bufsize = new_buffersize(bytes_read);
+            if (bufsize <= 0) raise_new("OverflowError", "unbounded read returned more bytes than a Python bytes object can hold");
+            if (static_cast<std::int64_t>(buf.size()) < bufsize) {
+                try {
+                    buf.resize(static_cast<std::size_t>(bufsize));
+                } catch (const std::bad_alloc&) {
+                    raise_new("MemoryError", "");
+                }
+            }
+        }
+        std::int64_t n = py_read(f->fd, buf.data() + bytes_read, bufsize - bytes_read);
+        if (n == 0) break;
+        if (n < 0) {                             // EAGAIN: what was read, or None
+            if (bytes_read > 0) break;
+            errno = EAGAIN;
+            return none_ref();
+        }
+        bytes_read += n;
+    }
+    buf.resize(static_cast<std::size_t>(bytes_read));
+    return bytes_new(buf);
+}
+Ref fio_readall(Obj self, Args a) {
+    no_arguments(a, "readall");
+    return fio_readall_impl(fio(self));
+}
+Ref fio_read(Obj self, Args a) {
+    defining_class_args(a, "read", {""}, 0, 1);
+    std::int64_t size = a.npos > 0 ? optional_ssize(a.pos(0), -1) : -1;
+    FileIOObject* f = fio(self);
+    if (f->fd < 0) err_closed();
+    if (!f->readable) unsupported("File not open for reading");
+    if (size < 0) return fio_readall_impl(f);
+    if (size > READ_MAX) size = READ_MAX;
+    std::unique_ptr<char[]> buf;
+    try {
+        buf = std::make_unique_for_overwrite<char[]>(static_cast<std::size_t>(size));
+    } catch (const std::bad_alloc&) {
+        raise_new("MemoryError", "");
+    }
+    std::int64_t n = py_read(f->fd, buf.get(), size);
+    if (n < 0) {
+        errno = EAGAIN;
+        return none_ref();
+    }
+    return bytes_new(std::string_view(buf.get(), static_cast<std::size_t>(n)));
+}
+Ref fio_write(Obj self, Args a) {
+    defining_class_args(a, "write", {""}, 1, 1);
+    ReadBuffer b(a.pos(0));
+    FileIOObject* f = fio(self);
+    if (f->fd < 0) err_closed();
+    if (!f->writable) unsupported("File not open for writing");
+    std::int64_t n = py_write(f->fd, b.data.data(), static_cast<std::int64_t>(b.data.size()));
+    if (n < 0) {
+        errno = EAGAIN;                          // what a buffered writer reads after the call (RL-751)
+        return none_ref();
+    }
+    return int_from_i64(n);
+}
+Ref fio_seek(Obj self, Args a) {
+    clinic(a, "seek", "FileIO.seek", 1, 2);
+    int whence = a.npos > 1 ? c_int(a.pos(1)) : 0;
+    FileIOObject* f = fio(self);
+    if (f->fd < 0) err_closed();
+    return portable_lseek(f, a.pos(0), whence, false);
+}
+Ref fio_tell(Obj self, Args a) {
+    noargs(a, "FileIO.tell");
+    FileIOObject* f = fio(self);
+    if (f->fd < 0) err_closed();
+    return portable_lseek(f, Obj{}, SEEK_CUR, false);
+}
+Ref fio_truncate(Obj self, Args a) {
+    defining_class_args(a, "truncate", {""}, 0, 1);
+    FileIOObject* f = fio(self);
+    if (f->fd < 0) err_closed();
+    if (!f->writable) unsupported("File not open for writing");
+    Ref posobj = a.npos > 0 && a.pos(0) != None() ? Ref::share(a.pos(0)) : portable_lseek(f, Obj{}, SEEK_CUR, false);
+    std::int64_t pos = c_long(posobj.get());
+    if (::ftruncate(f->fd, static_cast<off_t>(pos)) != 0) raise_errno(errno);
+    f->has_stat = false;                         // the size at open no longer holds
+    return posobj;
+}
+Ref fio_isatty_impl(FileIOObject* f) {
+    if (f->fd < 0) err_closed();
+    return Ref::steal(boolean(::isatty(f->fd) != 0));
+}
+Ref fio_isatty(Obj self, Args a) {
+    noargs(a, "FileIO.isatty");
+    return fio_isatty_impl(fio(self));
+}
+Ref fio_isatty_open_only(Obj self, Args a) {     // a TTY is a character device: the open's stat may answer first
+    noargs(a, "FileIO._isatty_open_only");
+    FileIOObject* f = fio(self);
+    if (f->has_stat && !S_ISCHR(f->st_mode)) return Ref::steal(boolean(false));
+    return fio_isatty_impl(f);
+}
+Ref fio_dealloc_warn_m(Obj self, Args a) {
+    onearg(a, "FileIO._dealloc_warn");
+    fileio_dealloc_warn(self, a.pos(0));
+    return none_ref();
+}
+Ref fio_getstate(Obj self, Args a) {             // _PyIOBase_cannot_pickle
+    noargs(a, "FileIO.__getstate__");
+    raise_new("TypeError", "cannot pickle '" + cut_utf8(short_type_name(self), 100) + "' instances");
+}
+struct ReprGuard {                               // Py_ReprEnter ... Py_ReprLeave
+    Obj self;
+    ~ReprGuard() { repr_leave(self); }
+};
+Ref fio_repr(Obj self, Args a) {                 // fileio_repr, as the slot wrapper __repr__
+    if (a.nkw != 0) raise_new("TypeError", "wrapper __repr__() takes no keyword arguments");
+    if (a.npos != 0) raise_new("TypeError", "expected 0 arguments, got " + std::to_string(a.npos));
+    FileIOObject* f = fio(self);
+    std::string type_name = cut_utf8(type_of(self)->name, 100);
+    if (f->fd < 0) return str_new("<" + type_name + " [closed]>");
+    Ref nameobj = optional_getattr(self, BELLA_NAME("name"));
+    std::string tail = std::string(" mode='") + mode_string(f) + "' closefd=" + (f->closefd ? "True" : "False") + ">";
+    if (nameobj.get().is_unset()) return str_new("<" + type_name + " fd=" + std::to_string(f->fd) + tail);
+    if (repr_enter(self) > 0) raise_new("RuntimeError", "reentrant call inside " + type_name + ".__repr__");
+    ReprGuard guard{self};
+    Ref shown = repr_of(nameobj.get());
+    return str_new("<" + type_name + " name=" + name_arg(shown.get())->text + tail);
+}
+Ref fio_closed_get(Obj self) { return Ref::steal(boolean(fio(self)->fd < 0)); }
+Ref fio_closefd_get(Obj self) { return Ref::steal(boolean(fio(self)->closefd)); }
+Ref fio_mode_get(Obj self) { return str_new(mode_string(fio(self))); }
+Ref fio_blksize_get(Obj self) {
+    const FileIOObject* f = fio(self);
+    return int_from_i64(f->has_stat && f->st_blksize > 1 ? f->st_blksize : DEFAULT_BUFFER_SIZE);
+}
+Ref fio_finalizing_get(Obj self) { return Ref::steal(boolean(fio(self)->finalizing)); }
+void fio_finalizing_set(Obj self, Obj value) {   // a Py_T_BOOL member: True and False alone, never deleted
+    if (value.is_unset()) raise_new("TypeError", "can't delete numeric/char attribute");
+    if (value != Obj::of(TRUE) && value != Obj::of(FALSE)) raise_new("TypeError", "attribute value type must be bool");
+    fio(self)->finalizing = value == Obj::of(TRUE);
+}
+
 // ---- the types ----
 
 void put_method(ClassObject* c, const char* name, NativeFn fn) {   // a method descriptor, or the slot wrapper CPython has there
@@ -862,22 +1478,24 @@ void put_getset(ClassObject* c, const char* name, Ref (*get)(Obj)) {
 
 IOBaseObject::IOBaseObject(ClassObject* c) : Extensible(Kind::IOBase, types().io_base_, c, true) {}
 StringIOObject::StringIOObject(ClassObject* c) : Extensible(Kind::StringIO, types().string_io_, c, true) {}
+FileIOObject::FileIOObject(ClassObject* c) : Extensible(Kind::FileIO, types().file_io_, c, true) {}
 
-// the nearest of _io's types in the class's MRO: one of the four bases (whose tp_new is object_new), or StringIO
+// the nearest of _io's types in the class's MRO: one of the four bases (whose tp_new is object_new), StringIO or FileIO
 const ClassObject* nearest_io_type(const ClassObject* c) {
     const Types& t = types();
     for (const ClassObject* k : c->mro)
-        if (k == t.string_io_ || k == t.io_base_ || k == t.raw_io_base_ || k == t.buffered_io_base_ || k == t.text_io_base_) return k;
+        if (k == t.string_io_ || k == t.file_io_ || k == t.io_base_ || k == t.raw_io_base_ || k == t.buffered_io_base_ || k == t.text_io_base_) return k;
     return nullptr;
 }
 bool io_object_new(const ClassObject* c) {
     const ClassObject* k = nearest_io_type(c);
-    return k != nullptr && k != types().string_io_;
+    return k != nullptr && k != types().string_io_ && k != types().file_io_;
 }
 Object* allocate_instance(ClassObject* c) {
     const ClassObject* k = nearest_io_type(c);
     if (k == nullptr) return new_instance(c);
     if (k == types().string_io_) return new StringIOObject(c);
+    if (k == types().file_io_) return new FileIOObject(c);
     return new IOBaseObject(c);
 }
 
@@ -914,6 +1532,10 @@ Ref i_io_stringio(Args a) {                      // (IncrementalNewlineDecoder, 
     return Ref::share(Obj::of(types().string_io_));
 }
 
+Ref i_io_fileio(Args) { return Ref::share(Obj::of(types().file_io_)); }   // _io.FileIO (D15)
+Ref i_io_fileio_closed(Args a) {                 // _PyFileIO_closed(raw): the descriptor of a FileIO the caller knows it is
+    return Ref::steal(boolean(static_cast<FileIOObject*>(a.pos(0).object())->fd < 0));
+}
 Ref i_io_bases(Args a) {                         // (UnsupportedOperation): the four types
     unsupported_class() = Ref::share(a.pos(0));
     const Types& t = types();
@@ -989,6 +1611,33 @@ void put_io_bases() {
     put_getset(sio_type, "closed", sio_closed_get);
     put_getset(sio_type, "newlines", sio_newlines_get);
     put_getset(sio_type, "line_buffering", sio_line_buffering_get);
+    // fileio_dealloc: the finaliser, then the weak references and the dict, as iobase's (the base's order, RL-1154)
+    ClassObject* fio_type = t.file_io_;
+    destroyer(Kind::FileIO) = [](Object* o) { detail::free_object(static_cast<FileIOObject*>(o)); };
+    detail::traverser(Kind::FileIO) = [](Object*, std::vector<Object*>&) {};   // fileio_traverse: the type and the dict, the header's
+    {
+        auto* f = new Builtin("__new__", fio_new, Obj::of(fio_type), Binding::Function);   // tp_new_wrapper
+        f->owner = fio_type;
+        f->flags |= IMMORTAL;
+        fio_type->attrs.set(intern("__new__"), Obj::of(f));
+    }
+    for (auto [name, fn] : std::initializer_list<std::pair<const char*, NativeFn>>{
+             {"__init__", fio_init_slot}, {"__repr__", fio_repr}, {"read", fio_read}, {"readall", fio_readall}, {"readinto", fio_readinto},
+             {"write", fio_write}, {"seek", fio_seek}, {"tell", fio_tell}, {"truncate", fio_truncate}, {"close", fio_close},
+             {"seekable", fio_seekable}, {"readable", fio_readable}, {"writable", fio_writable}, {"fileno", fio_fileno},
+             {"isatty", fio_isatty}, {"_isatty_open_only", fio_isatty_open_only}, {"_dealloc_warn", fio_dealloc_warn_m},
+             {"__getstate__", fio_getstate}})
+        put_method(fio_type, name, fn);
+    put_getset(fio_type, "closed", fio_closed_get);
+    put_getset(fio_type, "closefd", fio_closefd_get);
+    put_getset(fio_type, "mode", fio_mode_get);
+    put_getset(fio_type, "_blksize", fio_blksize_get);
+    {
+        auto* d = new GetSet("_finalizing", fio_type, fio_finalizing_get, fio_finalizing_set);   // a member, Py_T_BOOL
+        d->deletable = true;
+        d->flags |= IMMORTAL;
+        fio_type->attrs.set(intern("_finalizing"), Obj::of(d));
+    }
 }
 
 }  // namespace bella

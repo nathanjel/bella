@@ -95,9 +95,9 @@ def test_no_handler_cleans_up_before_it_raises_again() -> None:
     """The rule in the source (the class of RL-812, RL-847, RL-851): what the C does with an error pending, a prelude does
     after its handler has ended, since a finaliser or a method of the program's that runs inside `except` sees that error
     as the handled one. So an unnamed `except BaseException:` that does anything before its bare `raise` is the pattern
-    to look at. Three are left, and none of them lets go of an object or calls the program: a link put back in the lru
-    cache's ring, a descriptor closed by the system, a counter set to nought."""
-    allowed = {"_functools.py": 1, "_io.py": 1, "itertools.py": 1}
+    to look at. Two are left, and neither lets go of an object or calls the program: a link put back in the lru cache's
+    ring, a counter set to nought. (The third, a descriptor closed by the system, was FileIO's __init__, C++ since D15.)"""
+    allowed = {"_functools.py": 1, "itertools.py": 1}
     found: dict[str, int] = {}
     for path in sorted(PRELUDE.glob("*.py")):
         if path.name == "bootstrap_external.py":

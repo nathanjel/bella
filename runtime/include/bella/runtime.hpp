@@ -198,6 +198,18 @@ struct StringIOObject : Extensible {
     Obj decoder, readnl, writenl;                // owned
     explicit StringIOObject(ClassObject* c);
 };
+// fileio (Modules/_io/fileio.c): the descriptor and the mode's bits, and what the open's fstat said while it holds (stat_atopen:
+// until a truncate or a close)
+struct FileIOObject : Extensible {
+    int fd = -1;
+    bool created = false, readable = false, writable = false, appending = false, truncate = false, closefd = true;
+    signed char seekable = -1;                   // -1: not known yet
+    bool finalizing = false;                     // the member _finalizing (Py_T_BOOL)
+    bool has_stat = false;                       // stat_atopen is not NULL
+    std::uint32_t st_mode = 0;
+    std::int64_t st_size = 0, st_blksize = 0;
+    explicit FileIOObject(ClassObject* c);
+};
 struct DictView : Object {                       // dict.keys(), values(), items(): live views of the dict
     enum Which : std::uint8_t { Keys, Values, Items } which;
     Obj dict;                                    // owned
@@ -418,7 +430,7 @@ struct Types {
         *bytes, *bytearray, *bytes_iterator, *bytearray_iterator, *memoryview, *list_reverseiterator, *code, *str_ascii_iterator,
         *enumerate_, *zip_, *map_, *filter_,
         *io_base_, *raw_io_base_, *buffered_io_base_, *text_io_base_,   // _io's base classes (D15)
-        *string_io_;
+        *string_io_, *file_io_;
 };
 Types& types();
 extern Singleton* const NONE;
@@ -540,6 +552,8 @@ Ref stringio_iternext(Obj self);                 // stringio_iternext: its own r
 bool io_object_new(const ClassObject* c);       // the class's tp_new is object_new: its nearest _io type is one of the four bases
 Ref i_io_stringio(Args a);                       // _io_call("stringio", IncrementalNewlineDecoder, _nl_decode): the type
 Ref i_io_bases(Args a);                          // _io_call("bases", UnsupportedOperation): the four types, for the prelude
+Ref i_io_fileio(Args a);                         // _io_call("fileio"): _io.FileIO (D15)
+Ref i_io_fileio_closed(Args a);                  // _io_call("fileio_closed", raw): _PyFileIO_closed
 Ref i_io_no_finalizer_at_death(Args a);          // _io_call("no_finalizer_at_death", *classes): their dealloc calls no finaliser
 Ref i_lookup_special(Obj, Args a);               // builtins.py's primitives
 Ref i_has_slot(Obj, Args a);                     // a type's slot, by its own MRO and dicts (every prelude)
@@ -645,6 +659,7 @@ void fill_abc(Module* m);                        // runtime/src/abc.cpp: the mod
 void init_bytes();
 bool is_bytes_like(Obj v);
 std::string& bytes_data(Obj v);
+Ref fs_encode(Obj text);                         // PyUnicode_EncodeFSDefault: UTF-8 with surrogateescape (D-15)
 // A memoryview (runtime/prelude/memoryview.py's class): its octets where they are, as PyObject_GetBuffer(PyBUF_SIMPLE) gives them
 // (ValueError when it is released, BufferError when its items are not next to each other), or copied as PyBuffer_ToContiguous
 // copies them (any step); view_simple_ok says whether the first would succeed, for the callers that word the failure themselves
@@ -1328,7 +1343,8 @@ Ref for_next(Obj it);                                        // FOR_ITER: Unset 
 Ref iternext(Obj it);
 Ref own_iternext(Obj it);                                    // enumerate's, zip's, map's and filter's tp_iternext (iterating.cpp)
 inline bool own_iternext_kind(Kind k) {
-    return k == Kind::Enumerate || k == Kind::Zip || k == Kind::Map || k == Kind::Filter || k == Kind::IOBase || k == Kind::StringIO;
+    return k == Kind::Enumerate || k == Kind::Zip || k == Kind::Map || k == Kind::Filter || k == Kind::IOBase || k == Kind::StringIO ||
+           k == Kind::FileIO;
 }
 Ref iobase_iter(Obj self);                       // iobase_iter: the closed check, then the object itself (io.cpp)
 Object* allocate_instance(ClassObject* c);       // tp_alloc of a class of the program's or a prelude's: an object of its base's kind

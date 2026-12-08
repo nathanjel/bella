@@ -95,6 +95,7 @@ Types& types() {
         x.buffered_io_base_ = io_type("_io._BufferedIOBase", x.io_base_);
         x.text_io_base_ = io_type("_io._TextIOBase", x.io_base_);
         x.string_io_ = io_type("_io.StringIO", x.text_io_base_);
+        x.file_io_ = io_type("_io.FileIO", x.raw_io_base_);
         x.method_descriptor = builtin_type("method_descriptor", {x.object});
         x.classmethod_descriptor = builtin_type("classmethod_descriptor", {x.object});
         x.wrapper_descriptor = builtin_type("wrapper_descriptor", {x.object});
