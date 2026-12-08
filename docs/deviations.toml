@@ -259,3 +259,38 @@ status = "decided"
 lint = "yes"
 observable = "measured on 3.15.2 (2026-12-04): `vars(m)['__class__'] = 'entry'` and then two reads of `m.__class__` at one place give `<class 'module'>` and then `'entry'` (`__dict__` the same); a subclass of the module type with a property `value`, a module whose namespace has `value` and whose class is changed to the subclass: the property at a place's first read, the entry from its second; `getattr` gives the type's answer every time; compiled, the type's answer at every read (the subclass's case stops by name today: step 3b, [P2+] `__class__` assignment)"
 note = "the author's decision of 2026-12-04 (Question 83, A: 'zero code and no need to reproduce a code already flagged wrong'), with these words. CPython's LOAD_ATTR_MODULE guards on the namespace's keys and the type's `tp_getattro`, which a subclass inherits, and never asks the type for a data descriptor; gh-156399 is fixed by python/cpython#156474 (main, 2026-10-22, no backport to 3.15 as of 2026-12-04), gh-162565 is open (#162568). Use counted: none in 3.15.2's standard library, the development environment, the six targets or the corpus (`importlib.util._LazyModule` defines `__getattribute__`, so CPython's guard fails there). To be looked at again when the pin moves. Lint: a write under `__class__` or `__dict__` to a module's namespace (`globals()`, `vars(module)`, a module's `__dict__`)"
+
+[deviations.D-39]
+summary = "a `**` mapping with a key that is not a str, given to a callable CPython writes in C and the runtime in Python (`collections.OrderedDict` and its `update`, `str.format`, `functools.partial`, `operator.methodcaller`): the call raises TypeError \"keywords must be strings\", where CPython's C takes the mapping as it is. A row goes when its callable moves to C++"
+status = "decided"
+lint = "partial"
+observable = "measured on 3.15.2 (2026-12-07, review S52 builtins F1): `collections.OrderedDict(**{1: 2})` gives `OrderedDict({1: 2})`, `'{}'.format(0, **{1: 2})` gives `'0'`, `functools.partial(len, **{1: 2}).keywords` gives `{1: 2}`, `operator.methodcaller('x', **{1: 2})` is made; compiled, each raises TypeError 'keywords must be strings'"
+note = "the author's decision of 2026-12-08 (B of two: a marker that skips the check on such functions, with a sweep; or this entry), with these words approved the same day. Use counted: none found; the reviewer's 4,700-call sweep found these five. Lint: a dict display after `**` whose keys include one that is not a str"
+
+[deviations.D-40]
+summary = "the order in which a list, set or dict comprehension lets go of the last values of its loop variables: CPython (PEP 709) restores the variables the comprehension shadowed after its loop, in the order of the code's variables, and in an expression statement after the discarded result; a compiled comprehension's variables are its code's own, let go of when its code returns, the last bound first and before the result"
+status = "decided"
+lint = "no"
+observable = "measured on 3.15.2 (2026-12-07, review S52 comprehensions F1 and F4): `[x for x in (T(1), T(2), T(3))]` as a statement lets go of 2, 1, then 3 under CPython and 3, 2, 1 compiled; `[1 for a, b in [(V('a1'), V('b1'))]]` lets go of a1 then b1 under CPython, b1 then a1 compiled; the same order at c8c6db1, before the comprehension's code was called directly"
+note = "the author's decision of 2026-12-08 (B of two: the comprehension's code handing its variables back to be let go of in CPython's order, a few hours of L2 and emitter work; or this entry), with these words approved the same day. CPython's static swap elimination moves the restore after the POP_TOP of an expression statement only. No lint: every comprehension has it; a program sees it only through the death of the last values"
+
+[deviations.D-41]
+summary = "`string.templatelib.Template(**m)` with an empty mapping: CPython's `template_new` refuses any keyword dict it is given (TypeError \"Template.__new__ only accepts *args arguments\"); a compiled call does not tell an empty `**` from none, and makes the template"
+status = "decided"
+lint = "yes"
+observable = "measured on 3.15.2 (2026-12-07, review S52 calls F6): `Template(**{})` raises TypeError under CPython and gives `Template(strings=('',), interpolations=())` compiled; every other C type of the reviewer's sweep agreed on `**{}`"
+note = "the author's decision of 2026-12-08 (A of two: this entry; or a bit on a starred call saying a dict was given), with these words approved the same day. Lint: a call of `Template` with a `**` argument"
+
+[deviations.D-42]
+summary = "an error message that CPython 3.15.2's adaptive interpreter changes once a place is specialised: a `str`, `bytes` or `tuple` repeated by an int past `sys.maxsize` (`*` in either order, `*=`) raises OverflowError \"cannot fit 'int' into an index-sized integer\" at a place's first run and \"Python int too large to convert to C ssize_t\" from its second; a compiled program gives the first at every run, as D-38 gives a first read's answer (`list` and `bytearray` keep the first in CPython too)"
+status = "decided"
+lint = "no"
+observable = "measured on 3.15.2 (2026-12-08): a function repeating `'0'`, `b'0'` or `(0,)` by `10**21` three times gives the first message once and the second twice under CPython, `[0]` and `bytearray(b'0')` the first three times; compiled, the first every time"
+note = "the author's decision of 2026-12-08 (A of two: this entry, beside D-38; or a count per place on the raising path), with these words approved the same day. The specialised multiply converts the int with PyLong_AsSsize_t, the generic one with PyNumber_AsSsize_t's OverflowError. No lint: the size is a value"
+
+[deviations.D-43]
+summary = "a set display with an item equal to an earlier one: CPython 3.15.2's `BUILD_SET` gives each item to the set as it adds it (`_PySet_AddTakeRef`), so a duplicate dies at its add, before the next item is hashed; a compiled display holds its items until the set is built and lets go of the duplicates then, the last first. A display long enough for CPython to build item by item (more than 30 items: `BUILD_SET 0` and `SET_ADD`; a dict display's `MAP_ADD`) differs the same way, the replaced value and the repeated key dying at their add"
+status = "decided"
+lint = "no"
+observable = "measured on 3.15.2 (2026-12-07, review S52 comprehensions F5): `{H(0), H(1), H(2)}` with equal items: hash 0, hash 1, eq, del H 1, hash 2, eq, del H 2 under CPython; compiled, H 1 dies after H 2, when the set is built"
+note = "the author's decision of 2026-12-08 (B of two: the display taking its items over, as a call does since Question 30, about three hours; or this entry), with these words approved the same day. The dict half of RL-1163 was fixed (a display's pairs are let go of as BUILD_MAP's stack is, the last pushed first). No lint"
