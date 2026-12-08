@@ -559,6 +559,7 @@ class RefClass:
         members: tuple[str, ...] = (),
         readonly: tuple[str, ...] = (),
         release: tuple[str, ...] | None = None,
+        dealloc_finalizes: bool = True,
         slots_ordered: bool = False,
         static: bool = False,
         mro_hook: bool = False,
@@ -709,6 +710,13 @@ class RefClass:
         if self.release is not None and self.native_fields:
             raise ValueError("a dealloc of its own over a built-in base with fields is not written")
         self.dealloc_base: RefClass | None = next((c for c in self.mro if c.release is not None), None)
+        # A built-in type whose dealloc calls no finaliser though the type has one (bytesio_dealloc, stringio_dealloc,
+        # bufferedrwpair_dealloc under iobase_finalize; RL-585, RL-1150): its own objects die without it. The class's own
+        # word, not inherited: a class that derives from it dies by subtype_dealloc, which calls the finaliser, and the
+        # collector's pass and an explicit __del__ call it for both (review G52, RL-1150 and RL-1151)
+        if not dealloc_finalizes and release is None:
+            raise ValueError("a dealloc that calls no finaliser is a built-in type's own dealloc")
+        self.dealloc_finalizes = dealloc_finalizes
         # A slot under the name of a field of the built-in base (class E(Exception): __slots__ = ("args",)) is the name's
         # cell. The base's field is a declaration behind it, as a base class's slot of the name is, with no class to name:
         # the built-in's own reads and stores reach it, and so does the base's descriptor (RL-564).
@@ -1048,7 +1056,7 @@ class RefObject:
         the first generation again, at its end), freed last."""
         gc = self.heap.gc
         gc.untrack(self)
-        if self.has_finalizer():
+        if self.has_finalizer() and self.cls.dealloc_finalizes:
             gc.track(self)
             if not self.finalized:              # PyObject_CallFinalizerFromDealloc: the call holds a count
                 self.refs = 1

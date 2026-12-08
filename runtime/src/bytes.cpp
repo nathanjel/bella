@@ -200,9 +200,11 @@ std::int64_t slice_arg(Obj v, std::int64_t dflt) {   // _PyEval_SliceIndex
 
 // ---- the range a find, count or tailmatch works on (ADJUST_INDICES) ----
 struct Range2 { std::int64_t start, end; };
-Range2 adjusted(std::int64_t len, Args a, std::size_t first) {
+// the clinic converts start and end before the function reads the length (RL-1169: an __index__ may change a bytearray)
+Range2 adjusted(Obj self, Args a, std::size_t first) {
     std::int64_t start = a.npos > first ? slice_arg(a.pos(first), 0) : 0;
-    std::int64_t end = a.npos > first + 1 ? slice_arg(a.pos(first + 1), len) : len;
+    std::int64_t end = a.npos > first + 1 ? slice_arg(a.pos(first + 1), INT64_MAX) : INT64_MAX;
+    auto len = static_cast<std::int64_t>(bytes_data(self).size());
     if (end > len) end = len;
     else if (end < 0) { end += len; if (end < 0) end = 0; }
     if (start < 0) { start += len; if (start < 0) start = 0; }
@@ -219,6 +221,7 @@ std::string sub_argument(Obj arg) {
 }
 std::string who(Obj self, const char* method) { return std::string(is_bytearray(self) ? "bytearray." : "bytes.") + method; }
 std::int64_t find_in(std::string_view s, const std::string& sub, Range2 r, bool reverse) {
+    r.end = std::min(r.end, static_cast<std::int64_t>(s.size()));   // the argument's __index__ ran after the length was read
     if (r.end - r.start < static_cast<std::int64_t>(sub.size())) return -1;
     std::string_view window = s.substr(static_cast<std::size_t>(r.start), static_cast<std::size_t>(r.end - r.start));
     std::size_t at = reverse ? window.rfind(sub) : window.find(sub);
@@ -227,24 +230,25 @@ std::int64_t find_in(std::string_view s, const std::string& sub, Range2 r, bool 
 template <bool reverse>
 Ref find_m(Obj self, Args a) {
     clinic(a, reverse ? "rfind" : "find", who(self, reverse ? "rfind" : "find"), 1, 3);
-    std::string sub = sub_argument(a.pos(0));
-    Range2 r = adjusted(static_cast<std::int64_t>(bytes_data(self).size()), a, 1);
+    Range2 r = adjusted(self, a, 1);
+    std::string sub = sub_argument(a.pos(0));    // find_internal: parse_args_finds_byte after the clinic's conversions
     return small(find_in(bytes_data(self), sub, r, reverse));
 }
 template <bool reverse>
 Ref index_m(Obj self, Args a) {
     clinic(a, reverse ? "rindex" : "index", who(self, reverse ? "rindex" : "index"), 1, 3);
+    Range2 r = adjusted(self, a, 1);
     std::string sub = sub_argument(a.pos(0));
-    Range2 r = adjusted(static_cast<std::int64_t>(bytes_data(self).size()), a, 1);
     std::int64_t at = find_in(bytes_data(self), sub, r, reverse);
     if (at < 0) raise_new("ValueError", "subsection not found");
     return small(at);
 }
 Ref count_m(Obj self, Args a) {
     clinic(a, "count", who(self, "count"), 1, 3);
+    Range2 r = adjusted(self, a, 1);
     std::string sub = sub_argument(a.pos(0));
     std::string_view s = bytes_data(self);
-    Range2 r = adjusted(static_cast<std::int64_t>(s.size()), a, 1);
+    r.end = std::min(r.end, static_cast<std::int64_t>(s.size()));
     if (r.end - r.start < 0) return small(0);
     std::string_view window = s.substr(static_cast<std::size_t>(r.start), static_cast<std::size_t>(r.end - r.start));
     if (sub.empty()) return small(static_cast<std::int64_t>(window.size()) + 1);
@@ -263,8 +267,8 @@ template <bool at_end>
 Ref tailmatch_m(Obj self, Args a) {               // _Py_bytes_tailmatch
     const char* name = at_end ? "endswith" : "startswith";
     clinic(a, name, who(self, name), 1, 3);
+    Range2 r = adjusted(self, a, 1);             // the clinic's conversions, then the octets _Py_bytes_tailmatch is given
     std::string s = bytes_data(self);
-    Range2 r = adjusted(static_cast<std::int64_t>(s.size()), a, 1);
     if (is_kind(a.pos(0), Kind::Tuple)) {
         for (Obj sub : static_cast<Tuple*>(a.pos(0).object())->items)
             if (tail_one(s, sub, r, at_end)) return yes_no(true);
@@ -1396,76 +1400,96 @@ Ref bytearray_init_m(Obj self, Args a) {          // bytearray___init___impl
 }
 
 // ---- a bytearray changes ----
-std::string assigned_values(Obj values) {         // bytearray_ass_subscript's values
-    if (is_bytes_like(values)) return bytes_data(values);
-    if (is_memoryview(values)) return view_copy(values);
-    ClassObject* vt = type_of(values);
-    if (has_index(values) || as_str(values) != nullptr || !type_lookup(vt, BELLA_NAME("__int__")).is_unset() || !type_lookup(vt, BELLA_NAME("__float__")).is_unset())   // PyNumber_Check
-        raise_new("TypeError", "can assign only bytes, buffers, or iterables of ints in range(0, 256)");
-    if (!type_lookup(type_of(values), BELLA_NAME("__buffer__")).is_unset()) throw NotImplemented("[P2+] the buffer protocol (__buffer__)");
-    Ref it;
-    try {
-        it = iter(values);
-    } catch (const PyError& e) {
-        if (!isinstance(e.exc.get(), exception_class("TypeError"))) rethrow(e);
-        raise_new("TypeError", "cannot convert '" + type_of(values)->name + "' object to bytearray");
-    }
-    return from_iterator(it.get(), "byte must be in range(0, 256)");
-}
 bool is_slice(Obj v) { return is_kind(v, Kind::Slice); }
-std::size_t byte_index(Obj key, std::size_t size, const char* range_message, const char* type_message) {
+// the index's __index__ first, then the length as that left it (RL-1169)
+std::size_t byte_index(Obj key, const std::string& s, const char* range_message, const char* type_message) {
     if (!has_index(key)) raise_new("TypeError", std::string(type_message) + " indices must be integers or slices, not " + type_of(key)->name);
     std::int64_t i = index_value(key, "IndexError");
-    if (i < 0) i += static_cast<std::int64_t>(size);
-    if (i < 0 || i >= static_cast<std::int64_t>(size)) raise_new("IndexError", range_message);
+    if (i < 0) i += static_cast<std::int64_t>(s.size());
+    if (i < 0 || i >= static_cast<std::int64_t>(s.size())) raise_new("IndexError", range_message);
     return static_cast<std::size_t>(i);
+}
+// bytearray_setslice_linear: [lo, hi) becomes `values`; a change of size asks _canresize
+void setslice_linear(Obj self, std::int64_t lo, std::int64_t hi, std::string_view values) {
+    std::string& s = bytes_data(self);
+    can_resize(self, s.size() - static_cast<std::size_t>(hi - lo) + values.size());
+    s.replace(static_cast<std::size_t>(lo), static_cast<std::size_t>(hi - lo), values);
+}
+// bytearray_ass_subscript_lock_held: `values` Unset deletes. An index (its __index__, then the value's, then the length:
+// GH-91153); a slice unpacked and fitted to the length; a value that is not a bytearray, or is this one, made one by
+// PyByteArray_FromObject and the whole done again with it, so a slice's bounds are read twice (RL-1169, RL-1170)
+void bytearray_assign(Obj self, Obj index, Obj values) {
+    std::int64_t start, stop, step, slicelen;
+    if (!is_slice(index)) {
+        if (!has_index(index)) raise_new("TypeError", "bytearray indices must be integers or slices, not " + type_of(index)->name);
+        std::int64_t i = index_value(index, "IndexError");
+        int ival = values.is_unset() ? -1 : byte_value(values);
+        std::string& s = bytes_data(self);
+        if (i < 0) i += static_cast<std::int64_t>(s.size());
+        if (i < 0 || i >= static_cast<std::int64_t>(s.size())) raise_new("IndexError", "bytearray index out of range");
+        if (!values.is_unset()) {
+            s[static_cast<std::size_t>(i)] = static_cast<char>(ival);
+            return;
+        }
+        start = i;
+        stop = i + 1;
+        step = 1;
+        slicelen = 1;
+    } else {
+        SliceBounds unpacked = slice_unpack(index);
+        auto adjusted = slice_adjust(unpacked, static_cast<std::int64_t>(bytes_data(self).size()));
+        start = adjusted[0];
+        stop = adjusted[1];
+        step = adjusted[2];
+        slicelen = adjusted[3];
+    }
+    std::string given;
+    if (!values.is_unset()) {
+        if (values == self || !is_bytearray(values)) {
+            ClassObject* vt = type_of(values);
+            if (has_index(values) || as_str(values) != nullptr || is_complex(values) || !type_lookup(vt, BELLA_NAME("__int__")).is_unset() ||
+                !type_lookup(vt, BELLA_NAME("__float__")).is_unset())   // PyNumber_Check, PyUnicode_Check
+                raise_new("TypeError", "can assign only bytes, buffers, or iterables of ints in range(0, 256)");
+            Ref copy = invoke(Obj::of(types().bytearray), {values});   // PyByteArray_FromObject
+            bytearray_assign(self, index, copy.get());
+            return;
+        }
+        given = bytes_data(values);
+    }
+    if ((step < 0 && start < stop) || (step > 0 && start > stop)) stop = start;   // b[5:2] = ... inserts before 5
+    if (step == 1) {
+        setslice_linear(self, start, stop, given);
+        return;
+    }
+    std::string& s = bytes_data(self);
+    if (given.empty()) {                         // an extended slice deleted (an empty value too, as the C has it)
+        not_exported(self);                      // _canresize, before the count is looked at
+        if (slicelen == 0) return;
+        if (step < 0) {
+            start = start + step * (slicelen - 1);
+            step = -step;
+        }
+        std::string out;
+        std::int64_t next = start, left = slicelen;
+        for (std::int64_t i = 0; i < static_cast<std::int64_t>(s.size()); ++i) {
+            if (left > 0 && i == next) { next += step; --left; continue; }
+            out += s[static_cast<std::size_t>(i)];
+        }
+        s = std::move(out);
+        return;
+    }
+    if (static_cast<std::int64_t>(given.size()) != slicelen)
+        raise_new("ValueError", "attempt to assign bytes of size " + std::to_string(given.size()) + " to extended slice of size " + std::to_string(slicelen));
+    for (std::int64_t k = 0, at = start; k < slicelen; ++k, at += step) s[static_cast<std::size_t>(at)] = given[static_cast<std::size_t>(k)];
 }
 Ref setitem_m(Obj self, Args a) {
     dunder_args(self, a, "__setitem__", 2);
-    std::string& s = bytes_data(self);
-    if (!is_slice(a.pos(0))) {
-        std::size_t i = byte_index(a.pos(0), s.size(), "bytearray index out of range", "bytearray");
-        int v = byte_value(a.pos(1));
-        if (i >= s.size()) raise_new("IndexError", "bytearray index out of range");
-        s[i] = static_cast<char>(v);
-        return none_ref();
-    }
-    std::string values = assigned_values(a.pos(1));
-    auto [start, stop, step, n] = slice_indices(a.pos(0), static_cast<std::int64_t>(s.size()));
-    if (step == 1) {
-        if (stop < start) stop = start;
-        can_resize(self, s.size() - static_cast<std::size_t>(stop - start) + values.size());
-        s.replace(static_cast<std::size_t>(start), static_cast<std::size_t>(stop - start), values);
-        return none_ref();
-    }
-    if (static_cast<std::int64_t>(values.size()) != n)
-        raise_new("ValueError", "attempt to assign bytes of size " + std::to_string(values.size()) + " to extended slice of size " + std::to_string(n));
-    for (std::int64_t k = 0, at = start; k < n; ++k, at += step) s[static_cast<std::size_t>(at)] = values[static_cast<std::size_t>(k)];
+    bytearray_assign(self, a.pos(0), a.pos(1));
     return none_ref();
 }
 Ref delitem_m(Obj self, Args a) {
     dunder_args(self, a, "__delitem__", 1);
-    std::string& s = bytes_data(self);
-    if (!is_slice(a.pos(0))) {
-        std::size_t at = byte_index(a.pos(0), s.size(), "bytearray index out of range", "bytearray");
-        can_resize(self, s.size() - 1);
-        s.erase(at, 1);
-        return none_ref();
-    }
-    auto [start, stop, step, n] = slice_indices(a.pos(0), static_cast<std::int64_t>(s.size()));
-    if (n == 0) return none_ref();
-    can_resize(self, s.size() - static_cast<std::size_t>(n));
-    if (step < 0) {
-        start = start + step * (n - 1);
-        step = -step;
-    }
-    std::string out;
-    std::int64_t next = start, left = n;
-    for (std::int64_t i = 0; i < static_cast<std::int64_t>(s.size()); ++i) {
-        if (left > 0 && i == next) { next += step; --left; continue; }
-        out += s[static_cast<std::size_t>(i)];
-    }
-    s = std::move(out);
+    bytearray_assign(self, a.pos(0), Obj{});
     return none_ref();
 }
 Ref append_m(Obj self, Args a) {
@@ -1669,7 +1693,7 @@ std::int64_t size_argument(Obj v) {
     return index_value(v);
 }
 Ref unicode_error_init(Obj self, Args a, const char* name, bool decode) {
-    if (a.nkw != 0) raise_new("TypeError", std::string(name) + "() takes no keyword arguments");
+    if (a.nkw != 0) raise_new("TypeError", type_of(self)->name + "() takes no keyword arguments");   // BaseException_init's: tp_name (RL-1172)
     set_unicode_args(self, a);
     if (a.npos != 5) raise_new("TypeError", "function takes exactly 5 arguments (" + std::to_string(a.npos) + " given)");
     if (as_str(a.pos(0)) == nullptr) raise_new("TypeError", "argument 1 must be str, not " + type_of(a.pos(0))->name);
@@ -1695,7 +1719,7 @@ Ref unicode_error_init(Obj self, Args a, const char* name, bool decode) {
 Ref encode_error_init(Obj self, Args a) { return unicode_error_init(self, a, "UnicodeEncodeError", false); }
 Ref decode_error_init(Obj self, Args a) { return unicode_error_init(self, a, "UnicodeDecodeError", true); }
 Ref translate_error_init(Obj self, Args a) {
-    if (a.nkw != 0) raise_new("TypeError", "UnicodeTranslateError() takes no keyword arguments");
+    if (a.nkw != 0) raise_new("TypeError", type_of(self)->name + "() takes no keyword arguments");
     set_unicode_args(self, a);
     if (a.npos != 4) raise_new("TypeError", "function takes exactly 4 arguments (" + std::to_string(a.npos) + " given)");
     if (as_str(a.pos(0)) == nullptr) raise_new("TypeError", "argument 1 must be str, not " + type_of(a.pos(0))->name);
@@ -1822,13 +1846,14 @@ Ref bytes_getitem(Obj self, Obj key) {
     const std::string& s = bytes_data(self);
     const char* kind = is_bytearray(self) ? "bytearray" : "byte";
     if (is_kind(key, Kind::Slice)) {
-        auto [start, stop, step, n] = slice_indices(key, static_cast<std::int64_t>(s.size()));
+        SliceBounds unpacked = slice_unpack(key);   // a bytearray's length as the bounds' __index__ left it (RL-1169)
+        auto [start, stop, step, n] = slice_adjust(unpacked, static_cast<std::int64_t>(s.size()));
         if (exact_bytes(self) && start == 0 && step == 1 && n == static_cast<std::int64_t>(s.size())) return Ref::share(self);
         std::string out;
         for (std::int64_t k = 0, at = start; k < n; ++k, at += step) out += s[static_cast<std::size_t>(at)];
         return make_like(self, out);
     }
-    std::size_t i = byte_index(key, s.size(), is_bytearray(self) ? "bytearray index out of range" : "index out of range", kind);
+    std::size_t i = byte_index(key, s, is_bytearray(self) ? "bytearray index out of range" : "index out of range", kind);
     return small(u(bytes_data(self)[i]));
 }
 bool bytes_contains(Obj self, Obj item) {         // _Py_bytes_contains

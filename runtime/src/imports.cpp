@@ -1893,7 +1893,9 @@ Ref b_import(Obj, Args a) {
 // ---- IMPORT_NAME: _PyEval_LazyImportName, then _PyEval_ImportName ----
 Ref import_name(Obj name, Obj fromlist, Obj level, Obj mode, Module* m, Obj ns) {
     Obj globals = Obj::of(m->dict);
-    Obj builtins = Obj::of(builtins_module()->dict);       // the frame's: a compiled module's are the builtins module's dict
+    // the frame's builtins: a compiled module's are the builtins module's dict, a staged text's its own when given one (RL-1167)
+    Dict* frame_builtins = import_builtins_of(m);
+    Obj builtins = Obj::of(frame_builtins);
     std::string_view how = name_arg(mode)->text;
     bool lazy = how == "lazy";
     if (how == "default" && ns == globals) {
@@ -1908,12 +1910,12 @@ Ref import_name(Obj name, Obj fromlist, Obj level, Obj mode, Module* m, Obj ns) 
     }
     Obj locals = ns.is_unset() ? None() : ns;
     if (lazy) {
-        Ref f = Ref::share(dict_get(builtins_module()->dict, Obj::of(BELLA_NAME("__lazy_import__"))));
+        Ref f = Ref::share(dict_get(frame_builtins, Obj::of(BELLA_NAME("__lazy_import__"))));
         if (f.get().is_unset()) raise_new("ImportError", "__lazy_import__ not found");
         if (f.get() == lazy_import_func()) return lazy_import_module_level(name, builtins, globals, fromlist, level_value(level));
         return invoke(f.get(), {name, globals, locals, fromlist, level});
     }
-    Ref f = Ref::share(dict_get(builtins_module()->dict, Obj::of(BELLA_NAME("__import__"))));
+    Ref f = Ref::share(dict_get(frame_builtins, Obj::of(BELLA_NAME("__import__"))));
     if (f.get().is_unset()) raise_new("ImportError", "__import__ not found");
     if (f.get() == import_func()) return import_module_level(name, globals, locals, fromlist, level_value(level));
     return invoke(f.get(), {name, globals, locals, fromlist, level});

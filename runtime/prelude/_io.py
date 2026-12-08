@@ -334,15 +334,19 @@ def _mode_text(mode: str) -> str:
 
 
 def _trap_eintr(exc: OSError) -> bool:
-    """_PyIO_trap_eintr, for an OSError the caller caught: whether its errno, as PyLong_AsLongAndOverflow reads it, is EINTR.
-    The errno is the field of the C struct, whatever a subclass shows under the name."""
+    """_PyIO_trap_eintr, for an OSError the caller caught: whether its errno, as PyLong_AsLongAndOverflow reads it (past a C
+    long, its -1) and kept in a C int (its low 32 bits, RL-1152), is EINTR. The errno is the field of the C struct, whatever a
+    subclass shows under the name."""
     code = _OSERROR_ERRNO(exc)
     if code is None:
         return False
     try:
-        return _number_index(code) == _EINTR
+        value = _number_index(code)
     except BaseException:
         return False
+    if not -(1 << 63) <= value < (1 << 63):
+        return False
+    return (value + (1 << 31)) % (1 << 32) - (1 << 31) == _EINTR
 
 
 def _fspath(path: object) -> object:             # PyOS_FSPath
@@ -3678,4 +3682,4 @@ def _std_stream(fd: int, name: str, mode: str, encoding: str, errors: str, buffe
 _io_call("hooks", open, _std_stream)
 # bytesio_dealloc, stringio_dealloc and bufferedrwpair_dealloc call no finaliser: an exact one of the three has none at its
 # death, a subclass's and the collector's pass have the inherited one (RL-585, RL-598, RL-907)
-_io_call("no_finalizer_at_death", BytesIO, StringIO, BufferedRWPair)
+_io_call("no_finalizer_at_death", BytesIO, BufferedRWPair)

@@ -148,13 +148,14 @@ bool callable_check(Obj v) {
 void no_keywords(Args a, const char* who) {
     if (a.nkw != 0) raise_new("TypeError", std::string(who) + " takes no keyword arguments");
 }
-void arity(Args a, const char* who, std::size_t lo, std::size_t hi) {
+void arity(Args a, const char* who, std::size_t lo, std::size_t hi) {   // _PyArg_CheckPositional's words (RL-1171)
     no_keywords(a, who);
-    if (a.npos < lo || a.npos > hi) {
-        std::string n = lo == hi ? std::to_string(lo) : "from " + std::to_string(lo) + " to " + std::to_string(hi);
-        raise_new("TypeError", std::string(who) + " expected " + n + " argument" + (hi == 1 ? "" : "s") + ", got " +
-                                   std::to_string(a.npos));
-    }
+    if (a.npos < lo)
+        raise_new("TypeError", std::string(who) + " expected " + (lo == hi ? "" : "at least ") + std::to_string(lo) + " argument" +
+                                   (lo == 1 ? "" : "s") + ", got " + std::to_string(a.npos));
+    if (a.npos > hi)
+        raise_new("TypeError", std::string(who) + " expected " + (lo == hi ? "" : "at most ") + std::to_string(hi) + " argument" +
+                                   (hi == 1 ? "" : "s") + ", got " + std::to_string(a.npos));
 }
 }  // namespace
 
@@ -1693,6 +1694,12 @@ Ref object_delattr(Obj self, Args a) {
     const Str* n = as_str(a.pos(0));
     if (n == nullptr) raise_new("TypeError", "attribute name must be string, not '" + type_of(a.pos(0))->name + "'");
     refuse_own_hash_name(a.pos(0));              // as the builtin delattr's (the str subclass sweep)
+    if (n->text == "__class__") {                // object's data descriptor first, for every object: its setter refuses (RL-1155)
+        if (Obj found = type_lookup(type_of(self), BELLA_NAME("__class__")); is_kind(found, Kind::GetSet) && static_cast<GetSet*>(found.object())->deletable) {
+            static_cast<GetSet*>(found.object())->set(self, Obj{});
+            return none_ref();
+        }
+    }
     if (!is_kind(self, Kind::Instance) && !is_subclass_instance(self)) throw NotImplemented("object.__delattr__ on a C++ type's object");
     refuse_readonly_member(self, intern(n->text), Obj{});
     if (type_lookup(type_of(self), intern(n->text)).is_unset()) refuse_absent_data_descriptor(self, intern(n->text));
@@ -1716,7 +1723,10 @@ Ref object_format(Obj self, Args a) {
 }
 
 Ref class_of(Obj self) { return Ref::share(Obj::of(observed_type(self))); }
-void set_class_of(Obj, Obj) { throw NotImplemented("[P2+] __class__ assignment (spec section 3)"); }
+void set_class_of(Obj, Obj value) {            // object_set_class
+    if (value.is_unset()) raise_new("TypeError", "can't delete __class__ attribute");   // RL-1155
+    throw NotImplemented("[P2+] __class__ assignment (spec section 3)");
+}
 Ref instance_dict(Obj self) {
     Ref out;
     if (!with_attribute_storage(self, [&](auto* inst) { out = expose_dict(inst); }))
@@ -2616,6 +2626,7 @@ Ref proxy_reversed(Obj self, Args a) { noargs(a, "mappingproxy.__reversed__"); r
 Ref slice_new(Obj, Args a) {                   // __new__(cls, ...): the class comes first
     new_wrapper_class(a, types().slice);
     Args r = rest(a);
+    if (r.nkw != 0) raise_new("TypeError", "slice() takes no keyword arguments");   // _PyArg_NoKeywords's words (RL-1171)
     arity(r, "slice", 1, 3);
     Obj start = r.npos > 1 ? r.pos(0) : None(), stop = r.npos > 1 ? r.pos(1) : r.pos(0), step = r.npos > 2 ? r.pos(2) : None();
     return own(new SliceObject(start, stop, step));
@@ -3762,6 +3773,11 @@ constexpr auto PYTHON_SETTERS = python_setter_table(std::make_index_sequence<48>
 static Ref generic_new(Obj self, Args a) {        // PyType_GenericNew, under tp_new_wrapper: the arguments are __init__'s
     return own(allocate_instance(new_wrapper_class(a, as_class(self))));
 }
+// METH_METHOD in the C (defining_class): bound, a builtin_method (PyCMethod_Type), as the names table's cmethod rows say (RL-1178)
+void mark_cmethods(ClassObject* c) {
+    for (auto& [name, v] : c->attrs.items())
+        if (is_kind(v, Kind::Builtin) && cpython_has("cmethod", c->name + "." + name->text)) static_cast<Builtin*>(v.object())->bound_cmethod = true;
+}
 void present_methods(ClassObject* c) {
     if (!c->attrs.contains(BELLA_NAME("__new__")) && cpython_attribute_kind(c, "__new__") == "builtin_function_or_method") new_method(c, generic_new);   // its type has a tp_new of its own
     Obj staticmethod = dict_get(builtins_module()->dict, Obj::of(BELLA_NAME("staticmethod")));
@@ -3815,6 +3831,7 @@ void present_methods(ClassObject* c) {
         if (kind == "wrapper_descriptor") b->cls = types().wrapper_descriptor;
         decref(c->attrs.set(name, Obj::of(b)));
     }
+    mark_cmethods(c);
     // A C type that names tp_getattro or tp_setattro itself, as the generic functions object has (PyObject_GenericGetAttr,
     // PyObject_GenericSetAttr; the names table's generic_getattro and generic_setattro): its own wrappers over object's
     auto own_wrapper = [c](const char* name, NativeFn fn) {
@@ -4044,7 +4061,8 @@ void init_types() {
     method(t.object, "__delattr__", object_delattr);
     method(t.object, "__init_subclass__", object_init_subclass, Binding::ClassMethod);
     getset(t.object, "__class__", class_of, set_class_of);
-    value(t.object, "__doc__", str_new("The base class of the class hierarchy.").get());
+    static_cast<GetSet*>(t.object->attrs.find(BELLA_NAME("__class__"))->object())->deletable = true;   // its setter refuses it (RL-1155)
+    // object's __doc__ is the names table's whole text, put by the start's own_doc (RL-1179)
     // type
     method(t.type, "__new__", type_new_builtin, Binding::Function);
     method(t.type, "__init__", type_init);

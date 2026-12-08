@@ -19,12 +19,6 @@ Ref& unsupported_class() {                       // the module state's unsupport
     static Ref c;
     return c;
 }
-// bytesio_dealloc, stringio_dealloc and bufferedrwpair_dealloc call no finaliser: an exact one of the three has none at its
-// death, while the collector's pass calls the inherited one (RL-585, RL-598, RL-907). The prelude names its classes
-std::unordered_set<const ClassObject*>& quiet_at_death() {
-    static std::unordered_set<const ClassObject*> s;
-    return s;
-}
 
 [[noreturn]] void unsupported(const char* message) {   // iobase_unsupported: PyErr_SetString(state->unsupported_operation, ...)
     if (unsupported_class().get().is_unset()) throw NotImplemented("_io's UnsupportedOperation before the _io prelude has run");
@@ -47,14 +41,18 @@ std::string tp_name_200(Obj v) {                 // %.200s of Py_TYPE(v)->tp_nam
 bool is_bytes(Obj v) { return is_kind(v, Kind::Bytes); }   // PyBytes_Check: bytes or a subclass's instance
 const std::string& octets(Obj v) { return static_cast<BytesObject*>(v.object())->data; }
 
-// _PyIO_trap_eintr, for an error the caller caught: an OSError whose errno field, read as PyLong_AsLongAndOverflow reads it, is
-// EINTR (the caller goes round again); anything else goes on as it was
+// _PyIO_trap_eintr, for an error the caller caught: an OSError whose errno field, read as PyLong_AsLongAndOverflow reads it
+// (an int, or __index__'s; past a C long its -1) and kept in a C int (its low 32 bits, RL-1152), is EINTR (the caller goes
+// round again); anything else goes on as it was
 bool trap_eintr(const PyError& e) {
     if (!isinstance(e.exc.get(), exception_class("OSError"))) return false;
     Obj code = exception_field(e.exc.get(), "errno");
     if (code.is_unset() || code == None()) return false;
     try {
-        return index_value(code) == EINTR;
+        Ref i = is_int(code) ? Ref::share(code) : int_index_of(code);
+        std::int64_t value = 0;
+        if (!int_fits_i64(i.get(), value)) return false;
+        return static_cast<std::int32_t>(value) == EINTR;   // `int myerrno = PyLong_AsLongAndOverflow(...)`
     } catch (const PyError&) {
         return false;
     }
@@ -167,7 +165,6 @@ Ref io_close(Obj self, Args a) {
 Ref io_del(Obj self, Args a) {
     if (a.nkw != 0) raise_new("TypeError", "wrapper __del__() takes no keyword arguments");
     if (a.npos != 0) raise_new("TypeError", "expected 0 arguments, got " + std::to_string(a.npos));
-    if (quiet_at_death().contains(type_of(self)) && detail::collector().finalizing == 0) return none_ref();
     int closed = -1;
     try {
         Ref res = optional_getattr(self, BELLA_NAME("closed"));
@@ -349,9 +346,10 @@ Ref raw_read(Obj self, Args a) {
     res = Ref{};
     if (bytes_filled < 0 || bytes_filled > n)
         raise_new("ValueError", "readinto returned " + std::to_string(bytes_filled) + " outside buffer size " + std::to_string(n));
-    Ref tail = build_slice(Obj::small(bytes_filled), None(), None());   // PyByteArray_Resize
-    delitem(b.get(), tail.get());
-    tail = Ref{};
+    auto* buffer = static_cast<BytesObject*>(b.get().object());   // PyByteArray_Resize: back up to the count too (RL-1153)
+    if (buffer->data.size() != static_cast<std::size_t>(bytes_filled) && buffer->exports > 0)
+        raise_new("BufferError", "Existing exports of data: object cannot be re-sized");
+    buffer->data.resize(static_cast<std::size_t>(bytes_filled));   // what CPython adds is uninitialised; zero here
     res = call_method(b.get(), BELLA_NAME("take_bytes"));
     b = Ref{};
     return res;
@@ -921,9 +919,10 @@ Ref i_io_bases(Args a) {                         // (UnsupportedOperation): the 
     const Types& t = types();
     return tuple_new({Obj::of(t.io_base_), Obj::of(t.raw_io_base_), Obj::of(t.buffered_io_base_), Obj::of(t.text_io_base_)});
 }
+// bytesio_dealloc and bufferedrwpair_dealloc call no finaliser (RL-585, RL-598, RL-907, RL-1150): the prelude names its classes
 Ref i_io_no_finalizer_at_death(Args a) {
     for (std::size_t i = 0; i < a.npos; ++i)
-        if (is_kind(a.pos(i), Kind::Class)) quiet_at_death().insert(static_cast<ClassObject*>(a.pos(i).object()));
+        if (is_kind(a.pos(i), Kind::Class)) static_cast<ClassObject*>(a.pos(i).object())->dealloc_finalizes = false;
     return none_ref();
 }
 
@@ -932,6 +931,9 @@ void put_io_bases() {
     destroyer(Kind::IOBase) = [](Object* o) { detail::free_object(static_cast<IOBaseObject*>(o)); };
     detail::traverser(Kind::IOBase) = [](Object*, std::vector<Object*>&) {};   // iobase_traverse: the type and the dict, the header's
     ClassObject* io = t.io_base_;
+    // iobase_dealloc: the weak references, then the dict, after a deriving class's slots (subtype_dealloc); the other three
+    // bases have it as theirs (RL-1154)
+    set_release(io, {intern("__weakref__"), intern("__dict__")});
     for (auto [name, fn] : std::initializer_list<std::pair<const char*, NativeFn>>{
              {"seek", io_seek}, {"tell", io_tell}, {"truncate", io_truncate}, {"flush", io_flush}, {"close", io_close},
              {"seekable", io_seekable}, {"readable", io_readable}, {"writable", io_writable}, {"_checkClosed", io_check_closed},
@@ -957,6 +959,7 @@ void put_io_bases() {
     // stringio_dealloc: its fields and its dict (stringio_clear), then the weak references (iobase_dealloc, the default, clears
     // the weak references first)
     set_release(sio_type, {intern("__dict__"), intern("__weakref__")});
+    sio_type->dealloc_finalizes = false;         // stringio_dealloc calls no finaliser (RL-1150)
     destroyer(Kind::StringIO) = [](Object* o) {  // stringio_dealloc: the buffer, then stringio_clear's order
         auto* s = static_cast<StringIOObject*>(o);
         std::u32string().swap(s->buf);

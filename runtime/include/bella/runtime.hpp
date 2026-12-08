@@ -295,6 +295,7 @@ struct Module : Object {
     Ref name;
     Dict* dict;                                  // its namespace: held while holds_namespace, and by each holder (null: neither)
     Dict* builtins = nullptr;                    // a staged text's, when not the builtins module's own (held as dict is)
+    Ref start_name;                              // its __name__ when its body began (module_started): a rebound one differs (RL-1165)
     // a staged text's namespace when exec gives one of its own (PyEval_EvalCode's locals), held by the text's record alone and
     // let go of with its namespace: its top-level frame's f_locals, which no function holds (RL-945); else null
     Dict* locals = nullptr;
@@ -539,7 +540,7 @@ Ref stringio_iternext(Obj self);                 // stringio_iternext: its own r
 bool io_object_new(const ClassObject* c);       // the class's tp_new is object_new: its nearest _io type is one of the four bases
 Ref i_io_stringio(Args a);                       // _io_call("stringio", IncrementalNewlineDecoder, _nl_decode): the type
 Ref i_io_bases(Args a);                          // _io_call("bases", UnsupportedOperation): the four types, for the prelude
-Ref i_io_no_finalizer_at_death(Args a);          // _io_call("no_finalizer_at_death", *classes)
+Ref i_io_no_finalizer_at_death(Args a);          // _io_call("no_finalizer_at_death", *classes): their dealloc calls no finaliser
 Ref i_lookup_special(Obj, Args a);               // builtins.py's primitives
 Ref i_has_slot(Obj, Args a);                     // a type's slot, by its own MRO and dicts (every prelude)
 Ref i_type_lookup(Obj, Args a);
@@ -751,6 +752,11 @@ std::string utf8_with_errors(Obj text, const char* errors);   // what a text str
 Ref unicode_decode(std::string_view s, const std::string* encoding, const std::string* errors);   // PyUnicode_Decode: null is UTF-8, strict
 std::array<std::int64_t, 4> slice_indices(Obj sl, std::int64_t length,    // PySlice_Unpack and AdjustIndices: start, stop, step, count
                                           const char* message = "slice indices must be integers or have an __index__ method");
+// The two halves, for a sequence whose length a bound's __index__ may change (list, bytearray: RL-1169): the bounds read first,
+// then fitted to the length as that left it
+struct SliceBounds { std::int64_t start, stop, step; };
+SliceBounds slice_unpack(Obj sl, const char* message = "slice indices must be integers or have an __index__ method");   // PySlice_Unpack
+std::array<std::int64_t, 4> slice_adjust(SliceBounds b, std::int64_t length);   // PySlice_AdjustIndices: start, stop, step, count
 std::vector<std::string_view> cpython_names_of(std::string_view scope);   // the names table's rows under a scope
 std::vector<std::string_view> cpython_order_of(std::string_view module);  // a built-in module's names in CPython's order
 void order_as_cpython(Module* m, std::string_view module);   // a native module's namespace laid out in that order (RL-951)
@@ -1475,6 +1481,9 @@ void dunder_args(Obj self, Args a, const char* name, std::size_t n);
 // The prelude's builtins look like CPython's (docs/emitter.md section 1): an exported function is
 // a builtin_function_or_method, never bound as a method; an exported class is immutable.
 bool presents_as_builtin(Obj f);
+void module_started(Module* m);
+Dict* import_builtins_of(const Module* m);       // where an import looks __import__ up (core.cpp, RL-1167)                 // a module body's first act: its __name__ kept (call.cpp, RL-1165)
+void mark_cmethods(ClassObject* c);             // the class's METH_METHOD methods bind as builtin_method (types.cpp, RL-1178)
 bool is_callable(Obj v);                         // PyCallable_Check
 bool immutable_type(const ClassObject* c);
 std::string module_text(const ClassObject* c);               // a class's module as text: its dict's entry, or a static type's tp_name's

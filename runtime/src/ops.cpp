@@ -890,7 +890,9 @@ bool truth(Obj v) {
             [[fallthrough]];
         case Kind::Instance:
         case Kind::Proxy: return truth_by_methods(v);
-        default: return true;
+        default:                                     // a program's subclass of an extensible kind asks its class (slot_nb_bool, RL-1156)
+            if (extended(o) != nullptr) return truth_by_methods(v);
+            return true;
     }
 }
 
@@ -1497,9 +1499,14 @@ static void refuse_without_dict(Obj obj, const Str* name, const std::string& wha
     }
     static const Str* const set = intern("__setattr__");
     static const Str* const del = intern("__delattr__");
-    for (const ClassObject* c : cls->mro)
-        if (!c_type(c) && (c->attrs.contains(set) || c->attrs.contains(del)))
-            raise_attribute_error(obj, name, "'" + cls->name + "' object has no attribute '" + name->text + "'");
+    for (const ClassObject* c : cls->mro) {      // the nearest class that gives tp_setattro decides
+        if (!c->attrs.contains(set) && !c->attrs.contains(del)) continue;
+        if (c_type(c)) {                         // a C type's own slot where CPython's type has one: generic, or its own (context_setattr, RL-1175)
+            if (cpython_attribute_kind(c, "__setattr__").empty() && cpython_attribute_kind(c, "__delattr__").empty()) continue;
+            if (cpython_has("generic_setattro", c->name)) return;
+        }
+        raise_attribute_error(obj, name, "'" + cls->name + "' object has no attribute '" + name->text + "'");
+    }
 }
 // a store the header refused, from setattr and from object.__setattr__ alike
 void raise_set_failed(Obj obj, const Str* name, const std::string& what) {
@@ -1606,6 +1613,12 @@ void delattr(Obj obj, const Str* name) {
         }
         refuse_readonly_member(obj, name, Obj{});
         if (type_lookup(type_of(obj), name).is_unset()) refuse_absent_data_descriptor(obj, name);
+        if (name == BELLA_NAME("__class__")) {   // the data descriptor of object's: its setter (object_set_class) refuses (RL-1155)
+            if (Obj found = type_lookup(type_of(obj), name); is_kind(found, Kind::GetSet) && static_cast<GetSet*>(found.object())->deletable) {
+                static_cast<GetSet*>(found.object())->set(obj, Obj{});
+                return;
+            }
+        }
         with_attribute_storage(obj, [&](auto* inst) {
             try {
                 bella::delattr(inst, name);
@@ -1659,7 +1672,7 @@ void delattr(Obj obj, const Str* name) {
 namespace {
 // `what`: the type's name in the messages; `range_what`: where the out-of-range message differs
 // ("list assignment"). A key with __index__ is an index (_PyIndex_Check); str words it differently.
-std::size_t index_of(Obj key, std::size_t size, const char* what, const char* range_what = nullptr) {
+std::int64_t index_number(Obj key, const char* what) {   // PyNumber_AsSsize_t(item, PyExc_IndexError), its type checked
     std::int64_t i;
     if (!as_int(key, i)) {
         if (!is_int(key) && !has_index_method(key)) {
@@ -1669,51 +1682,64 @@ std::size_t index_of(Obj key, std::size_t size, const char* what, const char* ra
         }
         i = index_value(key, "IndexError");
     }
+    return i;
+}
+std::size_t index_in(std::int64_t i, std::size_t size, const char* what, const char* range_what = nullptr) {
     if (i < 0) i += static_cast<std::int64_t>(size);
     if (i < 0 || i >= static_cast<std::int64_t>(size))
         raise_new("IndexError", std::string(range_what != nullptr ? range_what : what) + " index out of range");
     return static_cast<std::size_t>(i);
+}
+std::size_t index_of(Obj key, std::size_t size, const char* what, const char* range_what = nullptr) {   // an immutable sequence's
+    return index_in(index_number(key, what), size, what, range_what);
 }
 }  // namespace
 
 namespace {
 // PySlice_GetIndicesEx over small ints: (start, stop, step, length)
 }  // namespace
-std::array<std::int64_t, 4> slice_indices(Obj sl, std::int64_t length, const char* message) {
+SliceBounds slice_unpack(Obj sl, const char* message) {   // PySlice_Unpack: the step, then the start, then the stop
     auto* s = static_cast<SliceObject*>(sl.object());
-    auto value = [message](Obj v, std::int64_t dflt) {   // _PyEval_SliceIndex
-        if (v == None()) return dflt;
+    auto value = [message](Obj v) {               // _PyEval_SliceIndex
         std::int64_t x;
         if (as_int(v, x)) return x;
         if (!is_int(v) && !has_index_method(v))
             raise_new("TypeError", message);
         return clipped_index(v);
     };
-    std::int64_t step = value(s->step, 1);
-    if (step == 0) raise_new("ValueError", "slice step cannot be zero");
-    // PySlice_Unpack guards `step = -step`; a walk over a sequence cannot tell a step beyond its
-    // length from another, so this one also leaves room for `k += step` past the end
-    step = std::clamp(step, -SMALL_MAX, SMALL_MAX);
-    std::int64_t lower = step < 0 ? -1 : 0, upper = step < 0 ? length - 1 : length;
-    auto clamp = [&](Obj v, std::int64_t dflt) {
-        if (v == None()) return dflt;
-        std::int64_t x = value(v, 0);
-        if (x < 0) { x += length; if (x < lower) x = lower; }
-        else if (x > upper) x = upper;
-        return x;
-    };
-    std::int64_t start = clamp(s->start, step < 0 ? upper : lower), stop = clamp(s->stop, step < 0 ? lower : upper);
+    std::int64_t step = 1;
+    if (s->step != None()) {
+        step = value(s->step);
+        if (step == 0) raise_new("ValueError", "slice step cannot be zero");
+        // PySlice_Unpack guards `step = -step`; a walk over a sequence cannot tell a step beyond its
+        // length from another, so this one also leaves room for `k += step` past the end
+        step = std::clamp(step, -SMALL_MAX, SMALL_MAX);
+    }
+    std::int64_t start = s->start == None() ? (step < 0 ? INT64_MAX : 0) : value(s->start);
+    std::int64_t stop = s->stop == None() ? (step < 0 ? INT64_MIN : INT64_MAX) : value(s->stop);
+    return {start, stop, step};
+}
+std::array<std::int64_t, 4> slice_adjust(SliceBounds b, std::int64_t length) {   // PySlice_AdjustIndices
+    auto [start, stop, step] = b;
+    if (start < 0) {
+        start += length;
+        if (start < 0) start = step < 0 ? -1 : 0;
+    } else if (start >= length) {
+        start = step < 0 ? length - 1 : length;
+    }
+    if (stop < 0) {
+        stop += length;
+        if (stop < 0) stop = step < 0 ? -1 : 0;
+    } else if (stop >= length) {
+        stop = step < 0 ? length - 1 : length;
+    }
     std::int64_t n = 0;
     if (step < 0 ? stop < start : start < stop) n = step < 0 ? (start - stop - 1) / -step + 1 : (stop - start - 1) / step + 1;
     return {start, stop, step, n};
 }
-namespace {
-template <class F>
-void each_index(Obj sl, std::int64_t length, F f) {
-    auto [start, stop, step, n] = slice_indices(sl, length);
-    for (std::int64_t i = 0, k = start; i < n; ++i, k += step) f(static_cast<std::size_t>(k));
+std::array<std::int64_t, 4> slice_indices(Obj sl, std::int64_t length, const char* message) {
+    return slice_adjust(slice_unpack(sl, message), length);
 }
-}  // namespace
 
 // dict_subscript: the value under key; a missing key is a subclass's __missing__, else KeyError
 Ref dict_subscript(Obj self, Obj key) {
@@ -1748,10 +1774,18 @@ bool list_contains(Obj container, Obj item) {    // list_contains: the items, ea
 }
 Ref list_subscript(Obj obj, Obj key) {           // list_subscript: the items, whatever a subclass says; a slice an exact list
     auto& items = static_cast<List*>(obj.object())->items;
-    if (!is_kind(key, Kind::Slice)) return Ref::share(items[index_of(key, items.size(), "list")]);
+    if (!is_kind(key, Kind::Slice)) {
+        std::int64_t i = index_number(key, "list");   // its __index__ first, then the length (RL-1169)
+        return Ref::share(items[index_in(i, items.size(), "list")]);
+    }
+    SliceBounds bounds = slice_unpack(key);
+    auto [start, stop, step, n] = slice_adjust(bounds, static_cast<std::int64_t>(items.size()));
     auto* l = new List;
     Ref r = own(l);
-    each_index(key, static_cast<std::int64_t>(items.size()), [&](std::size_t i) { incref(items[i]); l->items.push_back(items[i]); });
+    for (std::int64_t i = 0, k = start; i < n; ++i, k += step) {
+        incref(items[static_cast<std::size_t>(k)]);
+        l->items.push_back(items[static_cast<std::size_t>(k)]);
+    }
     return r;
 }
 Ref tuple_subscript(Obj obj, Obj key) {          // tuple_subscript: the items, whatever a subclass says
@@ -1823,8 +1857,7 @@ Ref sequence_fast(Obj v, const char* message) {
 // iterated and fitted to the list as that left it.
 static void list_assign_slice(Obj obj, Obj key, Obj value) {
     auto& items = static_cast<List*>(obj.object())->items;
-    auto size = static_cast<std::int64_t>(items.size());
-    auto bounds = slice_indices(key, size);
+    SliceBounds unpacked = slice_unpack(key);    // PySlice_Unpack once; fitted to the list after the value is made (RL-1169)
     Ref seq;
     if (value == obj) {                          // a[::-1] = a
         seq = list_new({});
@@ -1832,8 +1865,7 @@ static void list_assign_slice(Obj obj, Obj key, Obj value) {
     } else {
         seq = sequence_fast(value, "must assign iterable to extended slice");
     }
-    if (static_cast<std::int64_t>(items.size()) != size) bounds = slice_indices(key, static_cast<std::int64_t>(items.size()));
-    auto [start, stop, step, n] = bounds;
+    auto [start, stop, step, n] = slice_adjust(unpacked, static_cast<std::int64_t>(items.size()));
     const std::vector<Obj>& in = is_kind(seq.get(), Kind::List) ? static_cast<List*>(seq.get().object())->items : static_cast<Tuple*>(seq.get().object())->items;
     std::vector<Obj> garbage;
     if (step == 1) {
@@ -1862,7 +1894,8 @@ void list_ass_subscript(Obj obj, Obj key, Obj value) {   // list_ass_subscript: 
     auto& items = static_cast<List*>(obj.object())->items;
     if (value.is_unset()) {
         if (is_kind(key, Kind::Slice)) {             // list_ass_subscript with no value
-            auto [start, stop, step, n] = slice_indices(key, static_cast<std::int64_t>(items.size()));
+            SliceBounds unpacked = slice_unpack(key);
+            auto [start, stop, step, n] = slice_adjust(unpacked, static_cast<std::int64_t>(items.size()));
             if (n == 0) return;
             if (step < 0) {                          // the same items, ascending
                 start = start + step * (n - 1);
@@ -1886,7 +1919,8 @@ void list_ass_subscript(Obj obj, Obj key, Obj value) {   // list_ass_subscript: 
             else for (Obj v : garbage) decref(v);
             return;
         }
-        std::size_t i = index_of(key, items.size(), "list", "list assignment");
+        std::int64_t at = index_number(key, "list");
+        std::size_t i = index_in(at, items.size(), "list", "list assignment");
         Obj old = items[i];
         items.erase(items.begin() + static_cast<std::ptrdiff_t>(i));
         decref(old);
@@ -1896,7 +1930,8 @@ void list_ass_subscript(Obj obj, Obj key, Obj value) {   // list_ass_subscript: 
         list_assign_slice(obj, key, value);
         return;
     }
-    std::size_t i = index_of(key, items.size(), "list", "list assignment");
+    std::int64_t at = index_number(key, "list");
+    std::size_t i = index_in(at, items.size(), "list", "list assignment");
     incref(value);
     Obj old = std::exchange(items[i], value);
     decref(old);

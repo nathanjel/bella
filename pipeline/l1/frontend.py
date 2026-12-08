@@ -2226,9 +2226,11 @@ class _Comprehensions(ast.NodeTransformer):
         if kind == "genexp":                     # genexpr(helper, iterable): helper(iterable, iter(iterable))
             return ast.fix_missing_locations(_copy_loc(ast.Call(
                 func=_intrinsic("genexpr"), args=[ast.Name(id=fname, ctx=ast.Load()), outer_iter], keywords=[]), node))
+        # GET_ITER at the outermost iterable's position, where its error is reported (RL-1160)
+        get_iter = _copy_loc(ast.Call(func=_intrinsic("iter"), args=[outer_iter], keywords=[]), node.generators[0].iter)
         return ast.fix_missing_locations(_copy_loc(ast.Call(
             func=ast.Name(id=fname, ctx=ast.Load()),
-            args=[ast.Call(func=_intrinsic("iter"), args=[outer_iter], keywords=[])],
+            args=[get_iter],
             keywords=[]), node))
 
 
@@ -2579,7 +2581,8 @@ class _ToL1:
             if isinstance(s.iter, ast.Set) and _set_display_is_a_constant(s.iter):
                 assert isinstance(iterable, L.SetLit)
                 iterable = L.Call(ln, L.Intrinsic(ln, "frozenset"), (L.TupleLit(ln, iterable.items),))
-            return L.For(ln, self.target(s.target), iterable, self.block(s.body), self.block(s.orelse),
+            # GET_ITER and FOR_ITER at the iterable's position (codegen_for: LOC(s->v.For.iter); RL-1160)
+            return L.For(s.iter.lineno, self.target(s.target), iterable, self.block(s.body), self.block(s.orelse),
                          iterator=bool(getattr(s, "bella_iterator", False)))
         if isinstance(s, ast.Break):
             return L.Break(ln, looks=bool(getattr(s, "bella_looks", False)))
@@ -2705,7 +2708,7 @@ class _ToL1:
         if isinstance(t, ast.Name):
             return L.NameTarget(ln, t.id)
         if isinstance(t, ast.Attribute):
-            return L.AttrTarget(ln, self.expr(t.value), t.attr)
+            return L.AttrTarget(_attribute_line(t), self.expr(t.value), t.attr)
         if isinstance(t, ast.Subscript):
             return L.ItemTarget(ln, self.expr(t.value), self.expr(t.slice))
         if isinstance(t, (ast.Tuple, ast.List)):
@@ -2761,7 +2764,7 @@ class _ToL1:
         if isinstance(e, ast.YieldFrom):
             return L.YieldFrom(ln, self.expr(e.value))
         if isinstance(e, ast.Attribute):
-            return L.GetAttr(ln, self.expr(e.value), e.attr)
+            return L.GetAttr(_attribute_line(e), self.expr(e.value), e.attr)
         if isinstance(e, ast.Subscript):
             return L.GetItem(ln, self.expr(e.value), self.expr(e.slice))
         if isinstance(e, ast.Slice):
@@ -2779,6 +2782,13 @@ class _ToL1:
         if isinstance(e, ast.NamedExpr):
             raise L.Unsupported("walrus outside a desugared comparison")
         raise L.Unsupported(f"expression {type(e).__name__} (line {ln})")
+
+
+def _attribute_line(e: ast.Attribute) -> int:
+    """update_start_location_to_match_attr (codegen.c): an attribute's load, store, delete and method look-up are at the line
+    of the name after the dot when the expression ends on another line than it starts (RL-1161)."""
+    end = e.end_lineno
+    return end if end is not None and end != e.lineno else e.lineno
 
 
 class _ToL1WithWalrus(_ToL1):

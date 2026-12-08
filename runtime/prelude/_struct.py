@@ -818,7 +818,7 @@ def pack(*args: object, **kwds: object) -> bytes:
 Return a bytes object containing the values v1, v2, ... packed according
 to the format string.  See help(struct) for more on format strings."""
     if kwds:
-        raise TypeError("pack() takes no keyword arguments")
+        raise TypeError("_struct.pack() takes no keyword arguments")   # the qualified name, as the other METH_FASTCALL functions (RL-1173)
     if len(args) < 1:
         raise TypeError("pack expected at least 1 argument, got 0")
     return _pack_values(_cached(args[0]), "pack", args[1:])
@@ -832,7 +832,7 @@ the packed bytes into the writable buffer buf starting at offset.  Note
 that the offset is a required argument.  See help(struct) for more
 on format strings."""
     if kwds:
-        raise TypeError("pack_into() takes no keyword arguments")
+        raise TypeError("_struct.pack_into() takes no keyword arguments")   # its qualified name (RL-1173)
     if len(args) < 3:
         raise TypeError("pack_into expected at least 3 arguments, got " + str(len(args)))
     _pack_into_buffer(_cached(args[0]), "pack_into", 2, args[1], args[2], args[3:])

@@ -1,0 +1,114 @@
+import sys
+
+# Review S52 (RL-1169): an index or a slice bound whose __index__ changes the sequence it indexes. CPython converts the index (or
+# unpacks the slice) first and reads the length after (PySlice_Unpack, then PySlice_AdjustIndices; list_subscript; bytearray's
+# GH-91153 order), and a bytearray given a value that is not a bytearray copies it and does the whole again. One row a process.
+
+
+class Ix:
+    def __init__(self, seq: list[int] | bytearray, act: str, value: int) -> None:
+        self.seq, self.act, self.value = seq, act, value
+
+    def __index__(self) -> int:
+        seq, act = self.seq, self.act
+        if act == "clear":
+            del seq[:]
+        elif act == "grow":
+            seq.extend(range(100))
+        elif act == "shrink":
+            del seq[3:]
+        elif act == "replace":
+            seq[:] = [7] * 3 if isinstance(seq, list) else b"\7\7\7"
+        return self.value
+
+
+class LS(list):
+    pass
+
+
+class BS(bytearray):
+    pass
+
+
+def make(kind: str) -> list[int] | bytearray:
+    if kind == "list":
+        return list(range(10))
+    if kind == "lsub":
+        return LS(range(10))
+    if kind == "bytearray":
+        return bytearray(range(10))
+    return BS(range(10))
+
+
+def two(seq: list[int] | bytearray) -> list[int] | bytes:
+    return [1, 2] if isinstance(seq, list) else b"\1\2"
+
+
+def three(seq: list[int] | bytearray) -> list[int] | bytes:
+    return [1, 2, 3] if isinstance(seq, list) else b"\1\2\3"
+
+
+def as_list(seq: list[int] | bytearray) -> list[int]:
+    return [1, 2] if isinstance(seq, list) else [1, 2]
+
+
+OPS = [
+    ("get i", lambda s, i: s[i]),
+    ("get -i", lambda s, i: s[i]),
+    ("set i", lambda s, i: s.__setitem__(i, 5)),
+    ("del i", lambda s, i: s.__delitem__(i)),
+    ("get [i:8]", lambda s, i: s[i:8]),
+    ("get [i:8:1]", lambda s, i: s[i:8:1]),
+    ("get [1:i:1]", lambda s, i: s[1:i:1]),
+    ("get [1:8:i]", lambda s, i: s[1:8:i]),
+    ("get [i:1:-1]", lambda s, i: s[i:1:-1]),
+    ("get [i:]", lambda s, i: s[i:]),
+    ("set [i:8]", lambda s, i: s.__setitem__(slice(i, 8), two(s))),
+    ("set [1:i]", lambda s, i: s.__setitem__(slice(1, i), two(s))),
+    ("set [i:8] list", lambda s, i: s.__setitem__(slice(i, 8), as_list(s))),
+    ("set [i:8:2]", lambda s, i: s.__setitem__(slice(i, 8, 2), three(s))),
+    ("set [8:i:-2]", lambda s, i: s.__setitem__(slice(8, i, -2), three(s))),
+    ("set [i:8:2] list", lambda s, i: s.__setitem__(slice(i, 8, 2), [1, 2, 3])),
+    ("del [i:8]", lambda s, i: s.__delitem__(slice(i, 8))),
+    ("del [1:i]", lambda s, i: s.__delitem__(slice(1, i))),
+    ("del [i:8:1]", lambda s, i: s.__delitem__(slice(i, 8, 1))),
+    ("del [i:8:2]", lambda s, i: s.__delitem__(slice(i, 8, 2))),
+    ("del [1:8:i]", lambda s, i: s.__delitem__(slice(1, 8, i))),
+    ("del [8:i:-1]", lambda s, i: s.__delitem__(slice(8, i, -1))),
+    ("pop i", lambda s, i: s.pop(i)),
+    ("insert i", lambda s, i: s.insert(i, 5)),
+    ("index start", lambda s, i: s.index(2, i)),
+    ("index stop", lambda s, i: s.index(2, 0, i)),
+    ("find start", lambda s, i: s.find(2, i) if isinstance(s, bytearray) else s.count(2)),
+    ("count stop", lambda s, i: s.count(2, 0, i) if isinstance(s, bytearray) else s.count(2)),
+    ("startswith start", lambda s, i: s.startswith(b"\2", i) if isinstance(s, bytearray) else s.count(2)),
+]
+ACTS = ["none", "clear", "grow", "shrink", "replace"]
+KINDS = ["list", "lsub", "bytearray", "bsub"]
+ROWS = [(k, a, o) for k in KINDS for a in ACTS for o in range(len(OPS))]
+
+
+def value_of(name: str) -> int:
+    if name.endswith("-i"):
+        return -2
+    if name.startswith("index stop"):
+        return -1
+    return 2
+
+
+def run(row: int) -> None:
+    kind, act, op = ROWS[row]
+    name, fn = OPS[op]
+    seq = make(kind)
+    try:
+        r = fn(seq, Ix(seq, act, value_of(name)))
+        shown = r if not isinstance(r, (list, bytearray)) or len(r) < 20 else len(r)
+        print(kind, act, name, "->", shown, seq if len(seq) < 20 else len(seq))
+    except Exception as e:
+        print(kind, act, name, "!!", type(e).__name__, e, seq if len(seq) < 20 else len(seq))
+
+
+if len(sys.argv) > 1:
+    run(int(sys.argv[1]))
+else:
+    print(len(ROWS))

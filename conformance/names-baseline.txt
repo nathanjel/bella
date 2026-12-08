@@ -1,7 +1,4 @@
 ?:_hmac.UnknownHashError
-?:binascii.Error
-?:binascii.Incomplete
-?:locale.Error
 FrameLocalsProxy:__contains__
 FrameLocalsProxy:__delitem__
 FrameLocalsProxy:__doc__

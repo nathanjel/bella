@@ -96,6 +96,20 @@ Ref run(const char* kind, const std::string& site, Obj source, Obj globals, Obj 
         body = find_text(site, kind, source).body;
     }
     if (locals.is_unset()) throw NotImplemented(std::string(kind) + "() in a function or class body, with the frame's locals (PEP 667; locals(): step 3b)");
+    // LOAD_GLOBAL asks globals that are not an exact dict, and the builtins, by the mapping protocol, and LOAD_NAME, STORE_NAME and
+    // DELETE_NAME the locals: a dict subclass's own __getitem__, __missing__, __setitem__ or __delitem__ would be called, where the
+    // compiled text reads and writes the dict as dict's: an exact stop (RL-1164, RL-1166)
+    auto overrides = [](Obj ns, std::initializer_list<const char*> names) {
+        if (!is_kind(ns, Kind::Dict) || is_exact_dict(ns)) return false;
+        for (const char* n : names)
+            if (type_lookup(type_of(ns), intern(n)) != type_lookup(types().dict, intern(n))) return true;
+        return false;
+    };
+    const char* why = " of a dict subclass that overrides its item access (LOAD_GLOBAL and LOAD_NAME ask the mapping)";
+    if (overrides(globals, {"__getitem__", "__missing__"})) throw NotImplemented(std::string(kind) + "() with globals" + why);
+    if (overrides(locals, {"__getitem__", "__missing__", "__setitem__", "__delitem__"})) throw NotImplemented(std::string(kind) + "() with locals" + why);
+    if (Dict* b = builtins_of_globals(d); overrides(Obj::of(b), {"__getitem__", "__missing__"}))
+        throw NotImplemented(std::string(kind) + "() with __builtins__" + why);
     Ref module = own(new Module(d, builtins_of_globals(d)));
     if (locals != globals) {                     // the text's top level reads and writes the locals (LOAD_NAME, STORE_NAME); its functions see globals
         if (!is_kind(locals, Kind::Dict) || is_frozendict(locals))

@@ -78,13 +78,15 @@ def _push_order(s: G.Stmt) -> list[G.Atom]:
     """A statement's operands in the order CPython pushes them. It is the field order, except for
     the stores, whose value is pushed first: `o[k] = v` and `o[k] += v` both reach STORE_SUBSCR
     with (value, container, key) and drop key, container, value; STORE_ATTR drops owner, value
-    (review 2026-11-02, G7 2.8 and 2.9)."""
+    (review 2026-11-02, G7 2.8 and 2.9); and a dict display, whose pairs are pushed key and value in turn."""
     match s:
         case G.Let(_, op) | G.Do(op):
             if isinstance(op, G.SetItem):
                 return [op.value, op.obj, op.key]
             if isinstance(op, G.SetAttr):
                 return [op.value, op.obj]
+            if isinstance(op, G.BuildMap):           # BUILD_MAP's stack: each key, then its value (RL-1163)
+                return [a for pair in zip(op.keys, op.values, strict=True) for a in pair]
             return list(_operands(op))
         case G.Unpack(_, value, _):
             return [value]

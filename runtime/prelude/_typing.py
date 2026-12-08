@@ -104,13 +104,14 @@ def _unpack(name: str, args: tuple[object, ...], kwds: dict[str, object], names:
     values: list[object] = list(args)
     for key in names[nargs:]:
         values.append(kwds.pop(key, _ABSENT))
+    for i in range(minpos):                      # _PyArg_UnpackKeywords: a missing argument, then the leftover keywords (RL-1173)
+        if values[i] is _ABSENT:
+            raise TypeError(name + "() missing required argument '" + names[i] + "' (pos " + str(i + 1) + ")")
     for key in kwds:
         if key in names:
             raise TypeError("argument for " + name + "() given by name ('" + key + "') and position (" + str(names.index(key) + 1) + ")")
+    for key in kwds:
         raise TypeError(name + "() got an unexpected keyword argument '" + key + "'")
-    for i in range(minpos):
-        if values[i] is _ABSENT:
-            raise TypeError(name + "() missing required argument '" + names[i] + "' (pos " + str(i + 1) + ")")
     return values
 
 

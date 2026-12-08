@@ -266,6 +266,13 @@ void take_start_builtins(const Module* m) {
     incref(b);
 }
 }  // namespace
+// The builtins an import of the module's code looks __import__ up in (_PyEval_ImportName: the frame's): a staged text's own when
+// it was given them (RL-1167); the builtins module's for a compiled module and for the runtime's own code, whose C
+// (PyImport_Import) asks the frame of the program that called it (D-35)
+Dict* import_builtins_of(const Module* m) {
+    if (m->builtins == nullptr || m->builtins == start_builtins_slot()) return builtins_module()->dict;
+    return m->builtins;
+}
 void note_runtime_namespace(const Module* m) {
     runtime_namespaces().insert(m);
     take_start_builtins(m);                      // one a first import makes after the start

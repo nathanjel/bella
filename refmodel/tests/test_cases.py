@@ -1976,6 +1976,105 @@ def test_a_built_in_types_dealloc_has_its_own_order() -> None:
     assert _deaths() == ["args", "__traceback__"]
 
 
+def test_a_built_in_types_dealloc_that_calls_no_finaliser() -> None:
+    """RL-1150, RL-1151 (review G52): bytesio_dealloc and stringio_dealloc call no finaliser, though iobase_finalize is their
+    type's. An exact one dies without it, at its last count and inside a finaliser the collection runs; a class that derives
+    from it dies by subtype_dealloc, which calls it; the collection's own pass calls it for both. The model, its class told
+    so, against CPython's BytesIO and StringIO, the finaliser seen through an instance's `close` (iobase_finalize calls it)."""
+    import io
+
+    from refmodel import collector
+    from refmodel import objects as O
+
+    def cpython_one(cls: type) -> list[list[str]]:
+        log: list[str] = []
+        o = cls()
+        o.close = lambda: log.append("close")
+        del o
+        log2: list[str] = []
+        o = cls()
+        o.close = lambda: log2.append("close")
+        o.me = o
+        del o
+        gc.collect()
+        log3: list[str] = []
+
+        class Holder:
+            def __del__(self) -> None:
+                s = cls()
+                s.close = lambda: log3.append("close")
+                del s
+                log3.append("after")
+
+        h = Holder()
+        h.me = h  # type: ignore[attr-defined]
+        del h
+        gc.collect()
+        return [log, log2, log3]
+
+    def cpython(base: type) -> list[list[str]]:
+        was = gc.isenabled()
+        gc.disable()
+        try:
+            return [*cpython_one(base), *cpython_one(type("Derived", (base,), {}))]
+        finally:
+            if was:
+                gc.enable()
+
+    def model() -> list[list[str]]:
+        saved = O.HEAP
+        heap = O.HEAP = O.Heap()
+        try:
+            rt = Runtime()
+            log: list[str] = []
+            base = RefClass("Stream", slots=("__dict__", "__weakref__"), release=("__dict__", "__weakref__"), dealloc_finalizes=False,
+                            attrs={"__del__": lambda self: log.append("close")}, heap=heap)
+            derived = RefClass("Derived", (base,), heap=heap)
+            out: list[list[str]] = []
+            for cls in (base, derived):
+                log.clear()
+                o = RefObject(cls)
+                incref(o)
+                decref(o)
+                out.append(list(log))
+                log.clear()
+                o = RefObject(cls)
+                incref(o)
+                rt.setattr(o, "me", o)
+                decref(o)
+                collector.collect(heap)
+                out.append(list(log))
+                log.clear()
+
+                def holder_del(self: RefObject, cls: RefClass = cls) -> None:
+                    s = RefObject(cls)
+                    incref(s)
+                    decref(s)
+                    log.append("after")
+
+                holder_class = RefClass("Holder", attrs={"__del__": holder_del}, heap=heap)
+                h = RefObject(holder_class)
+                incref(h)
+                rt.setattr(h, "me", h)
+                decref(h)
+                collector.collect(heap)
+                out.append(list(log))
+            return out
+        finally:
+            O.HEAP = saved
+
+    want = model()
+    assert want == [[], ["close"], ["after"], ["close"], ["close"], ["close", "after"]], want
+    for base in (io.BytesIO, io.StringIO):
+        assert cpython(base) == want, base
+    try:
+        RefClass("NoDealloc", dealloc_finalizes=False)
+        raise AssertionError("a dealloc that calls no finaliser, on a class with no dealloc of its own")
+    except ValueError:
+        pass
+
+
+
 def test_a_chain_longer_than_the_native_stack() -> None:
     """RL-624: an object dies inside the dealloc of what held it, so a chain of objects is a chain of deallocs on the
     native stack. CPython's _Py_Dealloc looks at the stack (3.14 and later): where its margin is nearly used the object is

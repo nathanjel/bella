@@ -471,7 +471,10 @@ Obj big_int_constant(const char* literal) {       // a module's constant; the mo
 // ---- the builtins ----
 namespace {
 // _PyArg_UnpackKeywords for these names, the first npos positional; what is absent stays unset
-void unpack(Args a, const std::string& name, std::initializer_list<const char*> params, std::size_t npos, std::vector<Obj>& given) {
+// _PyArg_UnpackKeywords's order (RL-1173): the counts, then a required argument missing, then a name given by position too, then
+// a keyword no parameter has
+void unpack(Args a, const std::string& name, std::initializer_list<const char*> params, std::size_t npos, std::vector<Obj>& given,
+            std::size_t minpos) {
     if (a.npos > npos) {
         if (npos == params.size())
             raise_new("TypeError", name + "() takes at most " + std::to_string(npos) + " argument" + (npos == 1 ? "" : "s") + " (" + std::to_string(a.npos + a.nkw) + " given)");
@@ -481,17 +484,27 @@ void unpack(Args a, const std::string& name, std::initializer_list<const char*> 
         raise_new("TypeError", name + "() takes at most " + std::to_string(params.size()) + " arguments (" + std::to_string(a.npos + a.nkw) + " given)");
     given.assign(params.size(), Obj{});
     for (std::size_t i = 0; i < a.npos; ++i) given[i] = a.pos(i);
+    std::vector<std::size_t> place(a.nkw);
     for (std::size_t k = 0; k < a.nkw; ++k) {
         std::size_t j = 0;
         for (const char* p : params) {
             if (a.kwnames[k]->text == p) break;
             ++j;
         }
-        if (j == params.size()) unexpected_keyword(name + "()", a.kwnames[k], params);
-        if (!given[j].is_unset())
-            raise_new("TypeError", "argument for " + name + "() given by name ('" + a.kwnames[k]->text + "') and position (" + std::to_string(j + 1) + ")");
-        given[j] = a.kw(k);
+        place[k] = j;
+        if (j < params.size() && j >= a.npos) given[j] = a.kw(k);
     }
+    std::size_t at = 0;
+    for (const char* p : params) {
+        if (at >= a.npos && at < minpos && given[at].is_unset())
+            raise_new("TypeError", name + "() missing required argument '" + p + "' (pos " + std::to_string(at + 1) + ")");
+        ++at;
+    }
+    for (std::size_t k = 0; k < a.nkw; ++k)
+        if (place[k] < a.npos)
+            raise_new("TypeError", "argument for " + name + "() given by name ('" + a.kwnames[k]->text + "') and position (" + std::to_string(place[k] + 1) + ")");
+    for (std::size_t k = 0; k < a.nkw; ++k)
+        if (place[k] == params.size()) unexpected_keyword(name + "()", a.kwnames[k], params);
 }
 template <int base>
 Ref to_base(Obj, Args a) {                       // bin, oct, hex
@@ -631,7 +644,7 @@ Ref ternary_power(Obj v, Obj w, Obj z) {
 }  // namespace
 Ref b_pow(Obj, Args a) {                         // builtin_pow_impl: pow(base, exp, mod=None)
     std::vector<Obj> given;
-    unpack(a, "pow", {"base", "exp", "mod"}, 3, given);
+    unpack(a, "pow", {"base", "exp", "mod"}, 3, given, 2);
     if (given[0].is_unset()) raise_new("TypeError", "pow() missing required argument 'base' (pos 1)");
     if (given[1].is_unset()) raise_new("TypeError", "pow() missing required argument 'exp' (pos 2)");
     if (given[2].is_unset() || given[2] == None()) return binary(BinOp::Pow, given[0], given[1]);
@@ -639,7 +652,7 @@ Ref b_pow(Obj, Args a) {                         // builtin_pow_impl: pow(base, 
 }
 Ref b_round(Obj, Args a) {                       // builtin_round_impl
     std::vector<Obj> given;
-    unpack(a, "round", {"number", "ndigits"}, 2, given);
+    unpack(a, "round", {"number", "ndigits"}, 2, given, 1);
     if (given[0].is_unset()) raise_new("TypeError", "round() missing required argument 'number' (pos 1)");
     if (type_lookup(type_of(given[0]), BELLA_NAME("__round__")).is_unset()) {
         refuse_absent_attribute(given[0], BELLA_NAME("__round__"));
@@ -693,7 +706,7 @@ bool little_order(Obj order, const char* name) {
 }
 Ref to_bytes_m(Obj self, Args a) {               // int_to_bytes_impl: (length=1, byteorder='big', *, signed=False)
     std::vector<Obj> given;
-    unpack(a, "to_bytes", {"length", "byteorder", "signed"}, 2, given);
+    unpack(a, "to_bytes", {"length", "byteorder", "signed"}, 2, given, 0);
     std::int64_t size = given[0].is_unset() ? 1 : ssize_arg(given[0]);
     if (size < 0) raise_new("ValueError", "length cannot be negative");
     bool little = little_order(given[1], "to_bytes");
@@ -733,7 +746,7 @@ Ref object_bytes(Obj v) {                         // PyObject_Bytes: what bytes(
 }
 Ref from_bytes_m(Obj cls, Args a) {              // int_from_bytes_impl: (bytes, byteorder='big', *, signed=False)
     std::vector<Obj> given;
-    unpack(a, "from_bytes", {"bytes", "byteorder", "signed"}, 2, given);
+    unpack(a, "from_bytes", {"bytes", "byteorder", "signed"}, 2, given, 1);
     if (given[0].is_unset()) raise_new("TypeError", "from_bytes() missing required argument 'bytes' (pos 1)");
     bool little = little_order(given[1], "from_bytes");
     bool is_signed = !given[2].is_unset() && truth(given[2]);
@@ -758,7 +771,7 @@ Ref from_bytes_m(Obj cls, Args a) {              // int_from_bytes_impl: (bytes,
 // ---- sys ----
 Ref set_digits(Obj, Args a) {                    // sys.set_int_max_str_digits(maxdigits)
     std::vector<Obj> given;
-    unpack(a, "set_int_max_str_digits", {"maxdigits"}, 1, given);
+    unpack(a, "set_int_max_str_digits", {"maxdigits"}, 1, given, 1);
     if (given[0].is_unset()) raise_new("TypeError", "set_int_max_str_digits() missing required argument 'maxdigits' (pos 1)");
     Ref i = int_index_of(given[0]);
     std::int64_t n;

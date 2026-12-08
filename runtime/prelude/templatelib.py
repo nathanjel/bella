@@ -63,13 +63,14 @@ class Interpolation:
                 values.append(kwds.pop(name))
             else:
                 values.append(_ABSENT)
+        if values[0] is _ABSENT:                 # _PyArg_UnpackKeywords: a missing argument, then the leftover keywords (RL-1173)
+            raise TypeError("Interpolation() missing required argument 'value' (pos 1)")
         for key in kwds:
             if key in names:
                 raise TypeError("argument for Interpolation() given by name ('" + key + "') and position (" + str(names.index(key) + 1) + ")")
+        for key in kwds:
             raise TypeError("Interpolation() got an unexpected keyword argument '" + key + "'")
         value, expression, conversion, format_spec = values
-        if value is _ABSENT:
-            raise TypeError("Interpolation() missing required argument 'value' (pos 1)")
         if expression is _ABSENT:
             expression = ""
         elif not issubclass(type(expression), str):

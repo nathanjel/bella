@@ -1172,6 +1172,10 @@ struct ClassObject : Object {
     std::optional<std::vector<const Str*>> release;
     bool release_has_weak = false, release_has_dict = false;
     ClassObject* dealloc_base = nullptr;
+    // RefClass.dealloc_finalizes: a built-in type whose dealloc calls no finaliser though it has one (bytesio_dealloc,
+    // stringio_dealloc, bufferedrwpair_dealloc). The class's own word: its subclasses die by subtype_dealloc, which calls it,
+    // and the collection's pass and an explicit __del__ call it for both (RL-1150, RL-1151)
+    bool dealloc_finalizes = true;
     std::size_t field_count() const { return field_index.size() + state_index.size() + shadowed.size(); }
     bool has_dict = false;
     DictKind dict_kind = DictKind::Inline;       // which dict an instance has; a class that says nothing has its solid base's
@@ -2738,7 +2742,7 @@ inline bool release_attributes(T* obj, bool base_weak = false) {
     static const Str* const del = intern("__del__");   // at every object's death: interned once (RL-1086)
     static const Str* const dict = intern("__dict__");
     auto fin = (obj->flags & FINALIZED) ? std::nullopt : obj->cls->lookup(del);
-    if (fin) {
+    if (fin && obj->cls->dealloc_finalizes) {
         obj->refs = 1;                          // held by the finaliser's call, so it cannot die again
         Ref fn = Ref::share(fin->first);
         if (finalizer_hook() != nullptr) finalizer_hook()(fn.get(), Obj::of(obj));

@@ -11,7 +11,9 @@ docstring (pipeline/l1/frontend.py, replace_functions).
   generic_hash, delta_subtract), where the Python version hashes a tuple, and a time with a zero offset or an offset of
   seconds as a naive one: a set of dates iterates in CPython's order.
 * date - datetime and datetime - date are no subtraction of the date's (date_subtract: NotImplemented when either operand
-  is a datetime), so the operator raises TypeError."""
+  is a datetime), so the operator raises TypeError.
+* An order between a naive and an aware time or datetime raises TypeError in the C module's words (time_richcompare,
+  datetime_richcompare: "can't compare offset-naive and offset-aware ..."; review S52, RL-1168)."""
 # ruff: noqa: N801, F821
 
 
@@ -89,6 +91,34 @@ class time:
             s = s[:-1] + ", fold=1)"
         return s
 
+    def _cmp(self, other, allow_mixed=False):  # type: ignore[no-untyped-def]
+        assert isinstance(other, time)
+        mytz = self._tzinfo
+        ottz = other._tzinfo
+        myoff = otoff = None
+
+        if mytz is ottz:
+            base_compare = True
+        else:
+            myoff = self.utcoffset()
+            otoff = other.utcoffset()
+            base_compare = myoff == otoff
+
+        if base_compare:
+            return _cmp((self._hour, self._minute, self._second,
+                         self._microsecond),
+                        (other._hour, other._minute, other._second,
+                         other._microsecond))
+        if myoff is None or otoff is None:
+            if allow_mixed:
+                return 2 # arbitrary non-zero value
+            else:
+                raise TypeError("can't compare offset-naive and offset-aware times")  # time_richcompare's words
+        myhhmm = self._hour * 60 + self._minute - myoff//timedelta(minutes=1)
+        othhmm = other._hour * 60 + other._minute - otoff//timedelta(minutes=1)
+        return _cmp((myhhmm, self._second, self._microsecond),
+                    (othhmm, other._second, other._microsecond))
+
 
 class datetime:
     def __repr__(self):  # type: ignore[no-untyped-def]
@@ -108,3 +138,39 @@ class datetime:
             assert s[-1:] == ")"
             s = s[:-1] + ", tzinfo=%r" % self._tzinfo + ")"  # noqa: UP031
         return s
+
+    def _cmp(self, other, allow_mixed=False):  # type: ignore[no-untyped-def]
+        assert isinstance(other, datetime)
+        mytz = self._tzinfo
+        ottz = other._tzinfo
+        myoff = otoff = None
+
+        if mytz is ottz:
+            base_compare = True
+        else:
+            myoff = self.utcoffset()
+            otoff = other.utcoffset()
+            # Assume that allow_mixed means that we are called from __eq__
+            if allow_mixed:
+                if myoff != self.replace(fold=not self.fold).utcoffset():
+                    return 2
+                if otoff != other.replace(fold=not other.fold).utcoffset():
+                    return 2
+            base_compare = myoff == otoff
+
+        if base_compare:
+            return _cmp((self._year, self._month, self._day,
+                         self._hour, self._minute, self._second,
+                         self._microsecond),
+                        (other._year, other._month, other._day,
+                         other._hour, other._minute, other._second,
+                         other._microsecond))
+        if myoff is None or otoff is None:
+            if allow_mixed:
+                return 2 # arbitrary non-zero value
+            else:
+                raise TypeError("can't compare offset-naive and offset-aware datetimes")  # datetime_richcompare's words
+        # XXX What follows could be done more efficiently...
+        diff = self - other     # this will take offsets into account
+        if diff.days < 0:
+            return -1

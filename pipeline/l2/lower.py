@@ -323,10 +323,14 @@ class _Code:
             case L.NameTarget(id=name):
                 self.emit(G.Store(self.ref(name, "store"), v))
             case L.AttrTarget(obj=obj, name=name):
-                self.emit(G.Do(G.SetAttr(self.expr(obj), name, v)))
+                o = self.expr(obj)
+                self.at(t.line)                  # STORE_ATTR at the target's position, its name's line (RL-1161)
+                self.emit(G.Do(G.SetAttr(o, name, v)))
             case L.ItemTarget(obj=obj, key=key):
                 o = self.expr(obj)
-                self.emit(G.Do(G.SetItem(o, self.expr(key), v)))
+                k = self.expr(key)
+                self.at(t.line)                  # STORE_SUBSCR at the target's position
+                self.emit(G.Do(G.SetItem(o, k, v)))
             case L.TupleTarget(elts=elts):
                 star = next((i for i, x in enumerate(elts) if isinstance(x, L.StarTarget)), -1)
                 temps = tuple(self.temp() for _ in elts)
@@ -347,14 +351,20 @@ class _Code:
                 self.emit(G.Store(self.ref(name, "store"), result))
             case L.AttrTarget(obj=obj, name=name):
                 o = self.expr(obj)
+                saved, self.expr_line = self.expr_line, t.line   # LOAD_ATTR at the target's position (RL-1161)
                 cur = self.let(G.GetAttr(o, name))
+                self.expr_line = saved
                 result = self.let(G.InPlace(op, cur, self.expr(value)))
+                self.at(t.line)
                 self.emit(G.Do(G.SetAttr(o, name, result)))
             case L.ItemTarget(obj=obj, key=key):
                 o = self.expr(obj)
                 k = self.expr(key)
+                saved, self.expr_line = self.expr_line, t.line
                 cur = self.let(G.GetItem(o, k))
+                self.expr_line = saved
                 result = self.let(G.InPlace(op, cur, self.expr(value)))
+                self.at(t.line)
                 self.emit(G.Do(G.SetItem(o, k, result)))
             case _:
                 raise TypeError("to-anf: illegal augmented assignment target")
@@ -364,10 +374,14 @@ class _Code:
             case L.NameTarget(id=name):
                 self.emit(G.Delete(self.ref(name, "del")))
             case L.AttrTarget(obj=obj, name=name):
-                self.emit(G.Do(G.DelAttr(self.expr(obj), name)))
+                o = self.expr(obj)
+                self.at(t.line)                  # DELETE_ATTR at the target's position (RL-1161)
+                self.emit(G.Do(G.DelAttr(o, name)))
             case L.ItemTarget(obj=obj, key=key):
                 o = self.expr(obj)
-                self.emit(G.Do(G.DelItem(o, self.expr(key))))
+                k = self.expr(key)
+                self.at(t.line)
+                self.emit(G.Do(G.DelItem(o, k)))
             case L.TupleTarget(elts=elts):
                 for e in elts:
                     self.delete(e)

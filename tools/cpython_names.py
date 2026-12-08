@@ -29,6 +29,8 @@ exit 70). This tool records, from the pinned CPython, which names exist:
   `__itemsize__`, and the struct object_getstate_default compares with what the slot names account for (Question 67, RL-592);
 * `builtin_module:<name>`: `sys.builtin_module_names`, which the runtime gives as the pin's;
 * `final:<tp_name>`: the built-in types a class cannot derive from (no Py_TPFLAGS_BASETYPE);
+* `cmethod:<tp_name>.<name>`: a type's methods whose PyMethodDef says METH_METHOD (defining_class): bound, a `builtin_method`
+  whose `__doc__` is None, where another method's is a `builtin_function_or_method` (RL-1178);
 * `<type>:<name>`: each built-in type's own attributes (its `__dict__`), keyed by `__name__`, with
   the kind of object CPython keeps there (`wrapper_descriptor`, `method_descriptor`, ...), which
   says how the attribute presents itself; the runtime walks a class's MRO, so a name is recorded
@@ -69,6 +71,7 @@ SOLID = set()                                    # a type with a C struct of its
 SHORTNAME = set()
 GENERIC_GETATTRO = set()                         # a type that names tp_getattro itself, as PyObject_GenericGetAttr: its own __getattribute__ is object's
 GENERIC_SETATTRO = set()                         # the same for tp_setattro and PyObject_GenericSetAttr: its own __setattr__ and __delattr__
+CMETHOD = set()                                  # a type's method whose PyMethodDef says METH_METHOD: bound, a builtin_method (RL-1178)
 MEMBER_DOCS = {}                                 # a member's or a getset's own __doc__, as "<tp_name>.<name>", "" for none
 WRAPPER_DOCS = {}                                # a slot wrapper's __doc__ (the slot's own text) by name, then by the type that has it
 METHOD_DOCS = {}                                 # a type's own method's __doc__ (its ml_doc as CPython shows it), as "<tp_name>.<name>", "" for none
@@ -112,6 +115,10 @@ def type_names():
                     WRAPPER_DOCS.setdefault(n, {})[key] = v.__doc__ if isinstance(v.__doc__, str) else ""
                 if type(v).__name__ in ("method_descriptor", "classmethod_descriptor"):
                     METHOD_DOCS[key + "." + n] = v.__doc__ if isinstance(v.__doc__, str) else ""
+                    import ctypes                # PyMethodDescrObject's d_method (after PyDescr_COMMON), then PyMethodDef's ml_flags
+                    method_def = ctypes.c_void_p.from_address(id(v) + 5 * ctypes.sizeof(ctypes.c_void_p)).value
+                    if method_def and ctypes.c_int.from_address(method_def + 2 * ctypes.sizeof(ctypes.c_void_p)).value & 0x0200:
+                        CMETHOD.add(key + "." + n)
                 if type(v).__name__ == "staticmethod" and type(v.__func__).__name__ == "builtin_function_or_method":   # str.maketrans
                     METHOD_DOCS[key + "." + n] = v.__func__.__doc__ if isinstance(v.__func__.__doc__, str) else ""
             import ctypes                        # tp_getattro and tp_setattro: the nineteenth and twentieth words of the type object
@@ -171,8 +178,8 @@ def type_names():
                __import__("collections").OrderedDict().keys(), __import__("collections").OrderedDict().values(),
                __import__("collections").OrderedDict().items(), iter(__import__("collections").OrderedDict()),
                __import__("_string").formatter_parser(""), __import__("_string").formatter_field_name_split("a")[1]]
-    import grp, itertools, posix, pwd, re, struct, time, typing, unicodedata, zlib, _ast, _blake2, _contextvars, _csv, _hmac, _random, _tokenize, _md5, _sha1, _sha2, _sha3, _struct, _codecs, _collections, _functools, _io, _json, _locale, _operator, _sre, _stat, _string, _thread, _typing, _weakref, _signal, _decimal
-    for v in [unraisable_args(), unicodedata.UCD, type(unicodedata.iter_graphemes("")), type(next(unicodedata.iter_graphemes("a"))), type(unicodedata._ucnhash_CAPI), type(posix.scandir(".")), type(typing.NoDefault), type(typing.TypeVar("T", bound=int).evaluate_bound), *vars(_typing).values(), _json.make_scanner, _json.make_encoder, type(sys.version_info), type(sys.flags), type(sys.float_info), type(sys.int_info), type(sys.hash_info), type(sys.thread_info), re.Pattern, re.Match, type(re.compile('').scanner('')), type(_sre.template('', [''])), *vars(_sre).values(), *vars(_io).values(), *vars(_ast).values(), pwd.struct_passwd, grp.struct_group, *vars(posix).values(), *vars(builtins).values(), *vars(types).values(), *vars(itertools).values(), *vars(_operator).values(), *vars(_collections).values(), *vars(_functools).values(), type(_functools.cmp_to_key(None)), _struct.Struct, _struct.error, type(struct.iter_unpack('b', b'a')), time.struct_time, _md5.MD5Type, _sha1.SHA1Type, *vars(_sha2).values(), *vars(_sha3).values(), *vars(_blake2).values(), _hmac.HMAC, _csv.Dialect, _csv.Reader, _csv.Writer, _csv.Error, type(zlib.compressobj()), type(zlib.decompressobj()), zlib._ZlibDecompressor, zlib.error, _contextvars.Context, _contextvars.ContextVar, _contextvars.Token, type(_contextvars.Token.MISSING), type(_contextvars.copy_context().keys()), type(_contextvars.copy_context().values()), type(_contextvars.copy_context().items()), _random.Random, _tokenize.TokenizerIter, *vars(_thread).values(), *vars(_weakref).values(), _signal.struct_siginfo, _signal.ItimerError, *vars(_decimal).values(), type(_decimal.Context().flags).__mro__[1], type(_decimal.localcontext())]:
+    import binascii, grp, itertools, posix, pwd, re, struct, time, typing, unicodedata, zlib, _ast, _blake2, _contextvars, _csv, _hmac, _random, _tokenize, _md5, _sha1, _sha2, _sha3, _struct, _codecs, _collections, _functools, _io, _json, _locale, _operator, _sre, _stat, _string, _thread, _typing, _weakref, _signal, _decimal
+    for v in [unraisable_args(), unicodedata.UCD, type(unicodedata.iter_graphemes("")), type(next(unicodedata.iter_graphemes("a"))), type(unicodedata._ucnhash_CAPI), type(posix.scandir(".")), type(typing.NoDefault), type(typing.TypeVar("T", bound=int).evaluate_bound), *vars(_typing).values(), _json.make_scanner, _json.make_encoder, type(sys.version_info), type(sys.flags), type(sys.float_info), type(sys.int_info), type(sys.hash_info), type(sys.thread_info), re.Pattern, re.Match, type(re.compile('').scanner('')), type(_sre.template('', [''])), *vars(_sre).values(), *vars(_io).values(), *vars(_ast).values(), pwd.struct_passwd, grp.struct_group, *vars(posix).values(), *vars(builtins).values(), *vars(types).values(), *vars(itertools).values(), *vars(_operator).values(), *vars(_collections).values(), *vars(_functools).values(), type(_functools.cmp_to_key(None)), _struct.Struct, _struct.error, type(struct.iter_unpack('b', b'a')), time.struct_time, _md5.MD5Type, _sha1.SHA1Type, *vars(_sha2).values(), *vars(_sha3).values(), *vars(_blake2).values(), _hmac.HMAC, _csv.Dialect, _csv.Reader, _csv.Writer, _csv.Error, type(zlib.compressobj()), type(zlib.decompressobj()), zlib._ZlibDecompressor, zlib.error, _contextvars.Context, _contextvars.ContextVar, _contextvars.Token, type(_contextvars.Token.MISSING), type(_contextvars.copy_context().keys()), type(_contextvars.copy_context().values()), type(_contextvars.copy_context().items()), _random.Random, _tokenize.TokenizerIter, *vars(_thread).values(), *vars(_weakref).values(), _signal.struct_siginfo, _signal.ItimerError, binascii.Error, binascii.Incomplete, _locale.Error, *vars(_decimal).values(), type(_decimal.Context().flags).__mro__[1], type(_decimal.localcontext())]:
         add(v)
     for s in samples:
         add(type(s))
@@ -299,7 +306,7 @@ def docs():
 SITE = sorted(n for n in dir(builtins) if type(getattr(builtins, n)).__module__ == "_sitebuiltins")
 assert SITE == ["copyright", "credits", "exit", "help", "license", "quit"], SITE
 print(json.dumps({"docs": docs(), "builtins": sorted(set(dir(builtins)) - set(SITE)), "globals": GLOBALS, "sys": sorted(dir(sys)),
-                  "types": type_names(), "member_docs": MEMBER_DOCS, "wrapper_docs": WRAPPER_DOCS, "method_docs": METHOD_DOCS, "final": sorted(FINAL), "solid": sorted(SOLID), "weakref": sorted(WEAKREF), "flags": FLAGS, "heapflags": HEAPFLAGS, "sizes": SIZES, "offsets": OFFSETS, "itemsize": sorted(ITEMSIZE), "state": sorted(STATE), "shortname": sorted(SHORTNAME), "generic_getattro": sorted(GENERIC_GETATTRO), "generic_setattro": sorted(GENERIC_SETATTRO), "operators": operators(), "builtin_module": sorted(sys.builtin_module_names), "stdlib": sorted(sys.stdlib_module_names),
+                  "types": type_names(), "member_docs": MEMBER_DOCS, "wrapper_docs": WRAPPER_DOCS, "method_docs": METHOD_DOCS, "final": sorted(FINAL), "solid": sorted(SOLID), "weakref": sorted(WEAKREF), "flags": FLAGS, "heapflags": HEAPFLAGS, "sizes": SIZES, "offsets": OFFSETS, "itemsize": sorted(ITEMSIZE), "state": sorted(STATE), "shortname": sorted(SHORTNAME), "cmethod": sorted(CMETHOD), "generic_getattro": sorted(GENERIC_GETATTRO), "generic_setattro": sorted(GENERIC_SETATTRO), "operators": operators(), "builtin_module": sorted(sys.builtin_module_names), "stdlib": sorted(sys.stdlib_module_names),
                   "modules": native_modules(sys.argv[1:]), "bootstrap_classes": bootstrap_classes()}))
 '''
 
@@ -319,7 +326,7 @@ def record() -> tuple[str, list[tuple[str, str]], list[tuple[str, str]], list[tu
         native += ["_frozen_importlib", "_frozen_importlib_external"]
         out = subprocess.run([sys.executable, str(script), *native], capture_output=True, text=True, check=True, cwd=tmp)
     data = json.loads(out.stdout)
-    names = {(f"{scope}:{n}", "") for scope in ("builtins", "globals", "sys", "stdlib", "final", "solid", "weakref", "itemsize", "state", "shortname", "generic_getattro", "generic_setattro", "builtin_module") for n in data[scope]}
+    names = {(f"{scope}:{n}", "") for scope in ("builtins", "globals", "sys", "stdlib", "final", "solid", "weakref", "itemsize", "state", "shortname", "cmethod", "generic_getattro", "generic_setattro", "builtin_module") for n in data[scope]}
     names |= {(f"{t}:{n}", kind) for t, ns in data["types"].items() for n, kind in ns.items()}
     names |= {(key, "") for key in data["operators"]}
     names |= {(f"{scope}:{t}", value) for scope in ("flags", "heapflags", "offsets", "sizes") for t, value in data[scope].items()}

@@ -1042,17 +1042,17 @@ std::int64_t list_find(Obj self, Obj v) {
 Ref list_index_m(Obj self, Args a) {              // list_index_impl: start and stop as slice indices
     clinic(a, "index", "list.index", 1, 3);
     auto& items = list_self(self)->items;
-    auto bound = [&](std::size_t k, std::int64_t dflt) {
+    auto bound = [&](std::size_t k, std::int64_t dflt) {   // _PyEval_SliceIndexNotNone, the clinic's, before the body runs
         if (a.npos <= k) return dflt;
         Obj v = a.pos(k);
         if (!is_int(v) && (!is_kind(v, Kind::Instance) || type_lookup(type_of(v), BELLA_NAME("__index__")).is_unset()))
             raise_new("TypeError", "slice indices must be integers or have an __index__ method");
-        std::int64_t x = clipped_index(v);
-        auto n = static_cast<std::int64_t>(items.size());
-        if (x < 0) x = std::max<std::int64_t>(x + n, 0);
-        return x;
+        return clipped_index(v);
     };
-    std::int64_t start = bound(1, 0), stop = bound(2, static_cast<std::int64_t>(items.size()));
+    std::int64_t start = bound(1, 0), stop = bound(2, INT64_MAX);
+    auto size = static_cast<std::int64_t>(items.size());   // list_index_impl: the length after both (RL-1169)
+    if (start < 0) start = std::max<std::int64_t>(start + size, 0);
+    if (stop < 0) stop = std::max<std::int64_t>(stop + size, 0);
     for (std::int64_t i = start; i < stop && i < static_cast<std::int64_t>(items.size()); ++i) {
         Ref v = Ref::share(items[static_cast<std::size_t>(i)]);
         if (v.get() == a.pos(0) || truth(compare(CmpOp::Eq, v.get(), a.pos(0)).get())) return Ref::steal(Obj::small(i));
@@ -1807,12 +1807,26 @@ Ref sys_intern(Obj, Args a) {                     // sys_intern_impl: the str ev
 }
 }  // namespace
 // the module of the function that called: sentinelobject.c's caller(); the prelude has no frames of CPython's
+void module_started(Module* m) {
+    if (runtime_namespace(m)) return;            // a prelude names itself as its C module on its first line: no program's frame
+    Obj name = dict_get(m->dict, Obj::of(BELLA_NAME("__name__")));
+    m->start_name = name.is_unset() ? Ref{} : Ref::share(name);
+}
+// The frame has its module, not its function: a function's __module__ is its module's __name__ as it was when the function was
+// made, which the module's __name__ now is unless the module rebound it since its body began; then it stops (RL-1165)
+void refuse_rebound_module_name(const Module* m, Obj name, const char* who) {
+    Obj own = m->start_name.get();
+    if (own.is_unset() || as_str(own) == nullptr) return;
+    if (name.is_unset() || as_str(name) == nullptr || name_arg(name)->text != name_arg(own)->text)
+        throw NotImplemented(std::string(who) + " in a module whose __name__ was rebound (a function's __module__ is the name it was made under)");
+}
 Ref i_bella_caller_module(Obj, Args) {
     detail::FrameRecord* f = detail::current_frame();
     while (f != nullptr && !f->code->shown) f = f->caller;
     if (f == nullptr) return none_ref();
     if (f->code->module_rebound) throw NotImplemented("sentinel() in a function whose __module__ was rebound");
     Obj name = dict_get(f->module->dict, Obj::of(BELLA_NAME("__name__")));
+    refuse_rebound_module_name(f->module, name, "sentinel()");
     return name.is_unset() ? none_ref() : Ref::share(name);
 }
 namespace {
@@ -1831,6 +1845,7 @@ Ref sys_getframemodulename(Obj, Args a) {         // sys__getframemodulename_imp
     if (f == nullptr) return none_ref();
     if (f->code->module_rebound) throw NotImplemented("sys._getframemodulename of a frame whose function's __module__ was rebound");
     Obj name = dict_get(f->module->dict, Obj::of(BELLA_NAME("__name__")));
+    refuse_rebound_module_name(f->module, name, "sys._getframemodulename");
     return name.is_unset() ? none_ref() : Ref::share(name);
 }
 }  // namespace
@@ -4915,6 +4930,7 @@ int run_program(int argc, char** argv, ModuleBody main_body, const char* main_fi
                 else if (cpython_attribute_kind(c, "__doc__") == "NoneType") c->set_attr(BELLA_NAME("__doc__"), None());
             };
             for (ClassObject* c : builtin_types()) own_doc(c);
+            for (ClassObject* c : builtin_types()) mark_cmethods(c);   // the C++ types' own METH_METHOD methods (_io's bases, RL-1178)
             for (ClassObject* c : exception_classes()) own_doc(c);
             if (bootstrap != nullptr) present_as_c_types(bootstrap);
             // importlib._bootstrap._setup: the built-in modules' specs and loaders

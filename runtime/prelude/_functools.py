@@ -438,10 +438,7 @@ def cmp_to_key(*args: object, **kwds: object) -> KeyWrapper:
         mycmp = args[0]
     elif "mycmp" in kwds:
         mycmp = kwds["mycmp"]
-    elif kwds:
-        for key in kwds:
-            raise TypeError("cmp_to_key() got an unexpected keyword argument '" + key + "'")
-    else:
+    else:                                        # missing before an unknown keyword, as _PyArg_UnpackKeywords (RL-1173)
         raise TypeError("cmp_to_key() missing required argument 'mycmp' (pos 1)")
     made = _bella_new_instance(KeyWrapper)
     _set(made, "_k_cmp", mycmp)

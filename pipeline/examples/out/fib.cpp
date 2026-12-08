@@ -40,6 +40,7 @@ static void init_constants() {
 rt::Ref module_body(rt::Module* m) {
     rt::Module* M = m;
     init_constants();
+    rt::module_started(m);                     // the __name__ its functions are made under (RL-1165)
     rt::module_cells(m, GLOBALS);
     Obj ns = Obj::of(m->locals != nullptr ? m->locals : m->dict);
     rt::FrameGuard frame(code_module, M);

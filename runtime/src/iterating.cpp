@@ -366,6 +366,7 @@ Ref enum_pair(EnumerateObject* en, Ref next_index, Ref next_item) {
 }
 
 Ref enum_next(EnumerateObject* en) {
+    check_native_stack(" while getting the next item of an enumerate object");   // a chain nested deep: D-17's RecursionError (RL-1157)
     Ref next_item = iternext(en->it);
     if (is_end(next_item)) return Ref{};
     if (en->index == ssize_max) {                // enum_next_long: the count as an int, stepped up by one
@@ -457,6 +458,7 @@ Ref zip_new(Obj self, Args a) {
 }
 
 Ref zip_next(ZipObject* lz) {
+    check_native_stack(" while getting the next item of a zip object");   // a chain nested deep: D-17's RecursionError (RL-1157)
     std::size_t tuplesize = static_cast<std::size_t>(lz->size);
     if (tuplesize == 0) return Ref{};
     const auto& its = as_tuple(lz->iters)->items;
@@ -536,6 +538,7 @@ Ref map_new(Obj self, Args a) {
 // The arguments on a stack of the C's, let go of by rising index once the call is over or an iterator has ended, with what was
 // raised then still on its way (review A36, RL-805)
 Ref map_next(MapObject* lz) {
+    check_native_stack(" while getting the next item of a map object");   // a chain nested deep: D-17's RecursionError (RL-1157)
     const auto& its = as_tuple(lz->iters)->items;
     std::size_t niters = its.size();
     std::vector<Obj> stack;
@@ -612,6 +615,7 @@ Ref filter_new(Obj self, Args a) {
 }
 
 Ref filter_next(FilterObject* lz) {
+    check_native_stack(" while getting the next item of a filter object");   // a chain nested deep: D-17's RecursionError (RL-1157)
     bool checktrue = lz->func == None() || lz->func == Obj::of(types().bool_);
     while (true) {
         Ref item = iternext(lz->it);

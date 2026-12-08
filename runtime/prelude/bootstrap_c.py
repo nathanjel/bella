@@ -348,11 +348,14 @@ Create a unique sentinel object with the given name."""
             raise TypeError(f'sentinel.__new__(X): X is not a type object ({_ga_type_name(cls)})')
         if not issubclass(cls, sentinel):
             raise TypeError(f'sentinel.__new__({_class_name(cls)}): {_class_name(cls)} is not a subtype of sentinel')
+        given = len(args) - 1                          # _PyArg_UnpackKeywords's order (RL-1173): the counts, then the keywords
+        if given + len(kwds) > 2:
+            raise TypeError(f"sentinel() takes at most 2 {'keyword ' if given == 0 else ''}arguments ({given + len(kwds)} given)")
+        if given != 1:
+            raise TypeError(f'sentinel() takes exactly 1 positional argument ({given} given)')
         for key in kwds:
             if key != 'repr':
                 raise TypeError(f"sentinel() got an unexpected keyword argument '{key}'")
-        if len(args) != 2:
-            raise TypeError(f'sentinel() takes exactly 1 positional argument ({len(args) - 1} given)')
         name = args[1]
         if not _ga_check(name, str):
             raise TypeError(f'sentinel() argument 1 must be str, not {_ga_type_name(name)}')
@@ -767,16 +770,16 @@ def _bella_structseq(name, module, fields, visible, settle=None, has_new=True, s
         given = len(rest) + len(kwds)
         if given > 2:
             raise TypeError("structseq() takes at most 2 " + ("keyword " if not rest else "") + "arguments (" + str(given) + " given)")
-        for key in kwds:
-            if key not in ("sequence", "dict"):
-                suggestion = _bella_keyword_suggestion(("sequence", "dict"), key)
-                raise TypeError("structseq() got an unexpected keyword argument '" + key + "'" + ("" if suggestion is None else ". Did you mean '" + suggestion + "'?"))
+        if not rest and "sequence" not in kwds:  # _PyArg_UnpackKeywords: a missing argument, then the leftover keywords (RL-1173)
+            raise TypeError("structseq() missing required argument 'sequence' (pos 1)")
         if rest and "sequence" in kwds:
             raise TypeError("argument for structseq() given by name ('sequence') and position (1)")
         if len(rest) > 1 and "dict" in kwds:
             raise TypeError("argument for structseq() given by name ('dict') and position (2)")
-        if not rest and "sequence" not in kwds:
-            raise TypeError("structseq() missing required argument 'sequence' (pos 1)")
+        for key in kwds:
+            if key not in ("sequence", "dict"):
+                suggestion = _bella_keyword_suggestion(("sequence", "dict"), key)
+                raise TypeError("structseq() got an unexpected keyword argument '" + key + "'" + ("" if suggestion is None else ". Did you mean '" + suggestion + "'?"))
         arg = rest[0] if rest else kwds["sequence"]
         if len(rest) > 1:
             extra, has_extra = rest[1], True

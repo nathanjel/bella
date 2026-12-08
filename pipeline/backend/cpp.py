@@ -430,6 +430,7 @@ class Emitter:
             # a module whose body failed runs again in a new module object (spec section 8): the
             # module pointer is the body's argument, and each function's is the one it was made in
             self.out += [f"// the module body of {self.filename}", head, "    rt::Module* M = m;", "    init_constants();",
+                         "    rt::module_started(m);                     // the __name__ its functions are made under (RL-1165)",
                          *(["    rt::module_cells(m, GLOBALS);"] if self.cells else []),
                          "    Obj ns = Obj::of(m->locals != nullptr ? m->locals : m->dict);"]
         elif c.kind == "classbody":
