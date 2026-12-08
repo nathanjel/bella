@@ -184,6 +184,13 @@ inline Destroyer& destroyer(Kind k) {
     static Destroyer table[static_cast<std::size_t>(Kind::KindCount)] = {};
     return table[static_cast<std::size_t>(k)];
 }
+// What a kind's dealloc does before the finaliser runs at the death, where CPython's does something there (fileio_dealloc,
+// buffered_dealloc and textiowrapper_dealloc set `finalizing` before _PyIOBase_finalize, RL-1180); none for most kinds
+using DeallocStart = void (*)(Object*);
+inline DeallocStart& dealloc_start(Kind k) {
+    static DeallocStart table[static_cast<std::size_t>(Kind::KindCount)] = {};
+    return table[static_cast<std::size_t>(k)];
+}
 
 inline void incref(Object* o) {
     if (o->flags & IMMORTAL) return;
@@ -2969,6 +2976,7 @@ inline void dealloc(Object* o) {
             [[fallthrough]];
         default:
             if (Extensible* x = extended(o)) {       // subtype_dealloc's part, then the kind's dealloc (its destroyer frees it)
+                if (DeallocStart start = dealloc_start(o->kind)) start(o);
                 if (!detail::release_attributes(x)) return;
                 if (o->flags & WEAK_REFERENCE) weak_holder_dies(o);
                 destroyer(o->kind)(o);

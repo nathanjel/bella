@@ -49,6 +49,7 @@ std::string tp_name_200(Obj v) {                 // %.200s of Py_TYPE(v)->tp_nam
 }
 bool is_bytes(Obj v) { return is_kind(v, Kind::Bytes); }   // PyBytes_Check: bytes or a subclass's instance
 const std::string& octets(Obj v) { return static_cast<BytesObject*>(v.object())->data; }
+std::string cut_utf8(const std::string& s, std::size_t limit);   // "%.{limit}s" of a C string (below)
 
 // _PyIO_trap_eintr, for an error the caller caught: an OSError whose errno field, read as PyLong_AsLongAndOverflow reads it
 // (an int, or __index__'s; past a C long its -1) and kept in a C int (its low 32 bits, RL-1152), is EINTR (the caller goes
@@ -430,7 +431,8 @@ Writable rw_buffer(Obj value, const char* method, const char* argument = "argume
     } else if (!is_bytes(value) && !type_lookup(type_of(value), BELLA_NAME("__buffer__")).is_unset()) {
         throw NotImplemented("[P2+] the buffer protocol (__buffer__)");
     }
-    raise_new("TypeError", std::string(method) + "() " + argument + " must be read-write bytes-like object, not " + tp_name_200(value));
+    raise_new("TypeError", std::string(method) + "() " + argument + " must be read-write bytes-like object, not " +
+                               (value == None() ? std::string("None") : cut_utf8(type_of(value)->name, 50)));   // _PyArg_BadArgument (RL-1182)
 }
 void release_buffer(const Writable& w) {         // PyBuffer_Release
     Obj args[] = {w.exporter.get(), Obj::small(-1)};
@@ -1317,7 +1319,11 @@ void fio_init(Obj self, Obj nameobj, const std::string& mode, bool closefd, Obj 
     int flags = 0;
     // the access flags are zeroed where the object is made (fileio_new) and only set here: a second __init__ adds to what the
     // first left, and one whose mode is refused leaves what it set (RL-858)
-    auto bad_mode = [] { raise_new("ValueError", "Must have exactly one of create/read/write/append mode and at most one plus"); };
+    // a mode refused goes to the C's error path, which frees the open's stat (RL-1185)
+    auto bad_mode = [f] {
+        f->has_stat = false;
+        raise_new("ValueError", "Must have exactly one of create/read/write/append mode and at most one plus");
+    };
     for (char c : mode) {
         switch (c) {
             case 'x':
@@ -1351,6 +1357,7 @@ void fio_init(Obj self, Obj nameobj, const std::string& mode, bool closefd, Obj 
                 plus = true;
                 break;
             default:
+                f->has_stat = false;
                 raise_new("ValueError", "invalid mode: " + cut_utf8(mode, 200));
         }
     }
@@ -1912,14 +1919,16 @@ std::int64_t raw_write(BufferedObject* b, Obj data, std::int64_t start, std::int
             errno = 0;
             res = call_method(raw_of(b), BELLA_NAME("write"), {memobj.get()});
             errnum = errno;
+            blocked_errno = errnum;              // "errnum = errno" whatever the write gave (RL-1184)
             break;
         } catch (const PyError& e) {
+            blocked_errno = errno;               // the errno the failed write left, before anything reads the error
             if (!trap_eintr(e)) rethrow(e);
         }
     }
     memobj = Ref{};
     if (res.get() == None()) {
-        blocked_errno = errnum;
+        blocked_errno = errnum;                  // "Being paranoid we reset errno in case it is changed by code triggered by a decref"
         return -2;
     }
     std::int64_t n = -1;
@@ -2735,6 +2744,25 @@ TextIOObject* tio(Obj self) { return static_cast<TextIOObject*>(self.object()); 
 Obj& fld(TextIOObject* t, TwField f) { return t->fields[f]; }
 void tw_store(TextIOObject* t, TwField f, Ref v) { decref(std::exchange(t->fields[f], v.release())); }   // Py_XSETREF
 void tw_clear(TextIOObject* t, TwField f) { decref(std::exchange(t->fields[f], Obj{})); }                // Py_CLEAR
+// A field the C reads after a call back into the program, which may have emptied it (a reentrant __init__ that fails, detach,
+// a reconfigure): where the C reads NULL through PyObject_CallMethodNoArgs or OneArg, or Py_IS_TYPE, CPython crashes, so the
+// program stops by name; where through _PyObject_CallMethod or PyObject_CallMethodObjArgs, it is null_error's SystemError
+// (RL-1186's class)
+Obj live(TextIOObject* t, TwField f, const char* where) {
+    Obj v = t->fields[f];
+    if (v.is_unset()) {
+        static const char* const names[TW_COUNT] = {"buffer", "encoding", "encoder", "decoder", "readnl", "decoded characters",
+                                                    "pending bytes", "snapshot", "errors", "raw stream"};
+        throw NotImplemented(std::string("TextIOWrapper.") + where + " after a call back into the program left it no " + names[f] +
+                             " (CPython reads NULL there)");
+    }
+    return v;
+}
+Obj or_null_error(TextIOObject* t, TwField f) {
+    Obj v = t->fields[f];
+    if (v.is_unset()) raise_new("SystemError", "null argument to internal routine");
+    return v;
+}
 std::int64_t str_length(Obj v) { return static_cast<std::int64_t>(static_cast<const Str*>(v.object())->length); }
 Ref empty_str() { return Ref::share(Obj::of(intern(""))); }
 bool rich_bool(Obj a, Obj b, CmpOp op) {         // PyObject_RichCompareBool: identity is equality
@@ -2998,7 +3026,7 @@ bool tw_read_chunk(TextIOObject* t, std::int64_t size_hint) {
     bool eof = nbytes == 0;
     Ref decoded;
     try {
-        decoded = tw_decode(fld(t, TW_DECODER), input_chunk.get(), eof);
+        decoded = tw_decode(live(t, TW_DECODER, "read"), input_chunk.get(), eof);
     } catch (const PyError& e) {
         view.reset();                            // PyBuffer_Release before the error goes on
         rethrow(e);
@@ -3133,19 +3161,20 @@ Ref build_cookie(const Cookie& c) {              // textiowrapper_build_cookie
 void decoder_setstate(TextIOObject* t, const Cookie& c) {
     Ref res;
     if (c.start_pos == 0 && c.dec_flags == 0) {
-        res = call_method(fld(t, TW_DECODER), BELLA_NAME("reset"));
+        res = call_method(live(t, TW_DECODER, "tell"), BELLA_NAME("reset"));
     } else {
+        Obj decoder = or_null_error(t, TW_DECODER);   // _PyObject_CallMethod
         Ref empty = bytes_new("");
         Ref flags = int_from_i64(c.dec_flags);
         Ref state = tuple_new({empty.get(), flags.get()});
-        res = call_method(fld(t, TW_DECODER), BELLA_NAME("setstate"), {state.get()});
+        res = call_method(decoder, BELLA_NAME("setstate"), {state.get()});
     }
 }
 void encoder_reset(TextIOObject* t, bool start_of_stream) {   // _textiowrapper_encoder_reset
     Ref res;
     if (start_of_stream) {
         try {
-            res = call_method(fld(t, TW_ENCODER), BELLA_NAME("reset"));
+            res = call_method(live(t, TW_ENCODER, "seek"), BELLA_NAME("reset"));
         } catch (const PyError& e) {
             t->encoding_start_of_stream = true;
             rethrow(e);
@@ -3153,7 +3182,7 @@ void encoder_reset(TextIOObject* t, bool start_of_stream) {   // _textiowrapper_
         t->encoding_start_of_stream = true;
     } else {
         try {
-            res = call_method(fld(t, TW_ENCODER), BELLA_NAME("setstate"), {Obj::small(0)});
+            res = call_method(live(t, TW_ENCODER, "seek"), BELLA_NAME("setstate"), {Obj::small(0)});
         } catch (const PyError& e) {
             t->encoding_start_of_stream = false;
             rethrow(e);
@@ -3220,7 +3249,7 @@ void fix_encoder_state(TextIOObject* t) {        // _textiowrapper_fix_encoder_s
     cookie = Ref{};
     if (!zero) {
         t->encoding_start_of_stream = false;
-        Ref res = call_method(fld(t, TW_ENCODER), BELLA_NAME("setstate"), {Obj::small(0)});
+        Ref res = call_method(live(t, TW_ENCODER, "__init__"), BELLA_NAME("setstate"), {Obj::small(0)});
     }
 }
 Ref lookup_text_encoding(const std::string& encoding) {   // _PyCodec_LookupTextEncoding(encoding, NULL)
@@ -3349,7 +3378,8 @@ Ref tw_write(Obj self, Args a) {
     if (t->encodefunc != ENCODE_NONE) {
         if (!is_str(text.get())) throw NotImplemented("TextIOWrapper.write: a str whose replace() returns no str (the C reads it as one)");
         const Str* s = static_cast<const Str*>(text.get().object());
-        if (s->ascii && textlen <= t->chunk_size && ascii_compatible(t->encodefunc)) {   // kept as it is until the flush (bpo-43260)
+        // kept as it is until the flush (bpo-43260); its length is the translated text's (RL-1181)
+        if (s->ascii && static_cast<std::int64_t>(s->length) <= t->chunk_size && ascii_compatible(t->encodefunc)) {
             b = Ref::share(text.get());
         } else {
             try {
@@ -3361,7 +3391,7 @@ Ref tw_write(Obj self, Args a) {
         }
         t->encoding_start_of_stream = false;
     } else {
-        b = call_method(fld(t, TW_ENCODER), BELLA_NAME("encode"), {text.get()});
+        b = call_method(live(t, TW_ENCODER, "write"), BELLA_NAME("encode"), {text.get()});
     }
     bool same = b.get() == text.get();
     text = Ref{};
@@ -3417,7 +3447,7 @@ Ref tw_read(Obj self, Args a) {
             bytes = Ref{};
             raise_new("BlockingIOError", "Read returned None.");
         }
-        Obj decoder = fld(t, TW_DECODER);        // whatever read() gave: the decoder says what it takes (RL-717)
+        Obj decoder = live(t, TW_DECODER, "read");   // whatever read() gave: the decoder says what it takes (RL-717)
         Ref decoded = type_of(decoder) == types().nl_decoder_ ? nl_decode_impl(decoder, bytes.get(), true)
                                                                : call_method(decoder, BELLA_NAME("decode"), {bytes.get(), boolean(true)});
         bytes = Ref{};
@@ -3612,7 +3642,7 @@ Ref tw_seek(Obj self, Args a) {
 // tell's DECODER_GETSTATE: the decoder's pending bytes' length and its flag ("Oi;illegal decoder state": the flag converted
 // before the first item is looked at, RL-737)
 std::pair<std::int64_t, int> tell_state(TextIOObject* t) {
-    Ref state = call_method(fld(t, TW_DECODER), BELLA_NAME("getstate"));
+    Ref state = call_method(live(t, TW_DECODER, "tell"), BELLA_NAME("getstate"));
     if (!is_kind(state.get(), Kind::Tuple)) raise_new("TypeError", "illegal decoder state");
     const auto& items = static_cast<Tuple*>(state.get().object())->items;
     if (items.size() != 2) raise_new("TypeError", "illegal decoder state");
@@ -3622,8 +3652,9 @@ std::pair<std::int64_t, int> tell_state(TextIOObject* t) {
     return {static_cast<std::int64_t>(octets(items[0]).size()), flags};
 }
 std::int64_t tell_decode(TextIOObject* t, std::string_view data) {   // DECODER_DECODE: decode(bytes), the characters' count
+    Obj decoder = or_null_error(t, TW_DECODER);   // _PyObject_CallMethod
     Ref bytes = bytes_new(data);
-    Ref decoded = call_method(fld(t, TW_DECODER), BELLA_NAME("decode"), {bytes.get()});
+    Ref decoded = call_method(decoder, BELLA_NAME("decode"), {bytes.get()});
     check_decoded(decoded.get());
     return str_length(decoded.get());
 }
@@ -3642,10 +3673,10 @@ Ref tw_tell(Obj self, Args a) {
     {
         Ref i = is_int(posobj.get()) ? Ref::share(posobj.get()) : int_index_of(posobj.get());   // PyLong_AsLongLong
         posobj = Ref{};
-        if (!int_fits_i64(i.get(), cookie.start_pos)) raise_new("OverflowError", "int too big to convert");
+        if (!int_fits_i64(i.get(), cookie.start_pos)) raise_new("OverflowError", "Python int too large to convert to C long");   // RL-1183
     }
     // the snapshot's flag as a C int ("iO"), and its bytes, held: a reentrant seek can drop the snapshot
-    Ref snapshot = Ref::share(fld(t, TW_SNAPSHOT));
+    Ref snapshot = Ref::share(live(t, TW_SNAPSHOT, "tell"));
     const auto& snap = static_cast<Tuple*>(snapshot.get().object())->items;
     cookie.dec_flags = format_i(snap[0]);
     Ref next_input = Ref::share(snap[1]);
@@ -3654,7 +3685,7 @@ Ref tw_tell(Obj self, Args a) {
     cookie.start_pos -= static_cast<std::int64_t>(input.size());
     if (t->decoded_chars_used == 0) return build_cookie(cookie);   // not moved from the snapshot point
     std::int64_t chars_to_skip = t->decoded_chars_used;
-    Ref saved_state = call_method(fld(t, TW_DECODER), BELLA_NAME("getstate"));   // given back at the end
+    Ref saved_state = call_method(live(t, TW_DECODER, "tell"), BELLA_NAME("getstate"));   // given back at the end
     std::optional<PyError> failed;
     try {
         // a fast search for a start point close to the position
@@ -3705,8 +3736,9 @@ Ref tw_tell(Obj self, Args a) {
                 ++at;
             }
             if (at == end) {                     // not enough decoded data: the end signalled to get more
+                Obj decoder = or_null_error(t, TW_DECODER);   // _PyObject_CallMethod
                 Ref empty = bytes_new("");
-                Ref decoded = call_method(fld(t, TW_DECODER), BELLA_NAME("decode"), {empty.get(), boolean(true)});
+                Ref decoded = call_method(decoder, BELLA_NAME("decode"), {empty.get(), boolean(true)});
                 check_decoded(decoded.get());
                 chars_decoded += str_length(decoded.get());
                 cookie.need_eof = 1;
@@ -3722,7 +3754,7 @@ Ref tw_tell(Obj self, Args a) {
         // (_PyErr_ChainExceptions1, RL-742)
         std::optional<PyError> second;
         try {
-            Ref r = call_method(fld(t, TW_DECODER), BELLA_NAME("setstate"), {saved_state.get()});
+            Ref r = call_method(live(t, TW_DECODER, "tell"), BELLA_NAME("setstate"), {saved_state.get()});
         } catch (const PyError& e) {
             second.emplace(e);
         }
@@ -3733,7 +3765,7 @@ Ref tw_tell(Obj self, Args a) {
         }
         reraise_as_is(failed->exc.get());
     }
-    Ref r = call_method(fld(t, TW_DECODER), BELLA_NAME("setstate"), {saved_state.get()});
+    Ref r = call_method(live(t, TW_DECODER, "tell"), BELLA_NAME("setstate"), {saved_state.get()});
     saved_state = Ref{};
     r = Ref{};
     cookie.chars_to_skip = static_cast<std::int32_t>(chars_to_skip);   // the last safe start point's
@@ -3752,7 +3784,7 @@ void change_encoding(TextIOObject* t, Obj encoding, Obj errors, bool newline_cha
     if (encoding == None()) {
         if (fld(t, TW_ENCODING).is_unset()) throw NotImplemented("TextIOWrapper.reconfigure() of a stream with no encoding (the C reads NULL)");
         enc = Ref::share(fld(t, TW_ENCODING));
-        err = Ref::share(errors == None() ? fld(t, TW_ERRORS) : errors);
+        err = Ref::share(errors == None() ? live(t, TW_ERRORS, "reconfigure") : errors);
     } else {
         enc = static_cast<const Str*>(encoding.object())->text == "locale" ? str_new("UTF-8") : Ref::share(encoding);   // (D-15)
         err = Ref::share(errors == None() ? Obj::of(BELLA_NAME("strict")) : errors);
@@ -3862,6 +3894,7 @@ Ref tw_repr(Obj self, Args a) {                  // textiowrapper_repr, as the s
         modeobj = Ref{};
         res += " mode=" + name_arg(shown.get())->text;
     }
+    if (fld(t, TW_ENCODING).is_unset()) return str_new(res + " encoding=<NULL>>");   // %R of NULL: a reentrant __init__ cleared it (RL-1186)
     Ref shown = repr_of(fld(t, TW_ENCODING));
     return str_new(res + " encoding=" + name_arg(shown.get())->text + ">");
 }
@@ -4111,6 +4144,9 @@ void put_io_bases() {
     // fileio_dealloc: the finaliser, then the weak references and the dict, as iobase's (the base's order, RL-1154)
     ClassObject* fio_type = t.file_io_;
     destroyer(Kind::FileIO) = [](Object* o) { detail::free_object(static_cast<FileIOObject*>(o)); };
+    dealloc_start(Kind::FileIO) = [](Object* o) {   // fileio_dealloc: `self->finalizing = 1` before _PyIOBase_finalize (RL-1180);
+        if (o->cls == types().file_io_) static_cast<FileIOObject*>(o)->finalizing = true;   // a subclass's is finalised first
+    };
     detail::traverser(Kind::FileIO) = [](Object*, std::vector<Object*>&) {};   // fileio_traverse: the type and the dict, the header's
     {
         auto* f = new Builtin("__new__", fio_new, Obj::of(fio_type), Binding::Function);   // tp_new_wrapper
@@ -4161,6 +4197,11 @@ void put_io_bases() {
     };
     detail::traverser(Kind::Buffered) = [](Object*, std::vector<Object*>&) {};   // buffered_traverse: raw and the dict, the header's
     detail::clearer(Kind::Buffered) = [](Object* o) { static_cast<BufferedObject*>(o)->ok = 0; };   // buffered_clear: not initialised
+    dealloc_start(Kind::Buffered) = [](Object* o) {   // buffered_dealloc's `self->finalizing = 1` (RL-1180)
+        const Types& k = types();
+        if (o->cls == k.buffered_reader_ || o->cls == k.buffered_writer_ || o->cls == k.buffered_random_)
+            static_cast<BufferedObject*>(o)->finalizing = true;
+    };
     destroyer(Kind::BufferedRWPair) = [](Object* o) { detail::free_object(static_cast<BufferedRWPairObject*>(o)); };
     detail::traverser(Kind::BufferedRWPair) = [](Object*, std::vector<Object*>&) {};
     // the methods each type's table has (bufferedreader_methods and the others), with the mixin's shared among them
@@ -4235,6 +4276,9 @@ void put_io_bases() {
     destroyer(Kind::TextIO) = [](Object* o) { detail::free_object(static_cast<TextIOObject*>(o)); };
     detail::traverser(Kind::TextIO) = [](Object*, std::vector<Object*>&) {};   // textiowrapper_traverse: its fields, the header's
     detail::clearer(Kind::TextIO) = [](Object* o) { static_cast<TextIOObject*>(o)->ok = 0; };
+    dealloc_start(Kind::TextIO) = [](Object* o) {   // textiowrapper_dealloc's `self->finalizing = 1` (RL-1180)
+        if (o->cls == types().text_io_wrapper_) static_cast<TextIOObject*>(o)->finalizing = true;
+    };
     for (auto [name, fn] : std::initializer_list<std::pair<const char*, NativeFn>>{
              {"__init__", tw_init_slot}, {"__repr__", tw_repr}, {"__next__", tw_next_slot}, {"detach", tw_detach},
              {"reconfigure", tw_reconfigure}, {"write", tw_write}, {"read", tw_read}, {"readline", tw_readline_m}, {"flush", tw_flush},
