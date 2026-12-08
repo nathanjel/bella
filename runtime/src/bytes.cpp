@@ -2112,5 +2112,22 @@ Ref fs_encode(Obj text) {
     static const std::string utf8 = "utf-8", errors = "surrogateescape";
     return encode_with(text, &utf8, &errors);
 }
+// textio.c's encodefuncs, by EncodeFunc's place: _PyUnicode_AsASCIIString, _PyUnicode_AsLatin1String, _PyUnicode_AsUTF8String,
+// _PyUnicode_EncodeUTF16 and _PyUnicode_EncodeUTF32 with their byte orders (1 big, -1 little, 0 the BOM and the machine's)
+Ref textio_encode(Obj text, int encodefunc, const std::string& errors) {
+    const Str* s = as_str(text);
+    switch (encodefunc) {
+        case ENCODE_ASCII: return bytes_new(encode_ucs1(s, text, 128, errors));
+        case ENCODE_LATIN1: return bytes_new(encode_ucs1(s, text, 256, errors));
+        case ENCODE_UTF8: return bytes_new(encode_utf8(s, text, errors));
+        case ENCODE_UTF16BE: return bytes_new(encode_utf_wide(s, text, errors, 1, 2));
+        case ENCODE_UTF16LE: return bytes_new(encode_utf_wide(s, text, errors, -1, 2));
+        case ENCODE_UTF16: return bytes_new(encode_utf_wide(s, text, errors, 0, 2));
+        case ENCODE_UTF32BE: return bytes_new(encode_utf_wide(s, text, errors, 1, 4));
+        case ENCODE_UTF32LE: return bytes_new(encode_utf_wide(s, text, errors, -1, 4));
+        case ENCODE_UTF32: return bytes_new(encode_utf_wide(s, text, errors, 0, 4));
+        default: throw std::logic_error("textio_encode: no such encodefunc");
+    }
+}
 
 }  // namespace bella

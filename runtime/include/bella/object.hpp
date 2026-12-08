@@ -92,6 +92,8 @@ enum class Kind : std::uint8_t {
     FileIO,                                      // _io.FileIO and its subclasses (D15)
     Buffered,                                    // _io.BufferedReader, BufferedWriter, BufferedRandom and their subclasses (D15)
     BufferedRWPair,                              // _io.BufferedRWPair and its subclasses (D15)
+    TextIO,                                      // _io.TextIOWrapper and its subclasses (D15)
+    NLDecoder,                                   // _io.IncrementalNewlineDecoder and its subclasses (D15)
     KindCount
 };
 // A kind whose type a program's class may derive from, as a C type with Py_TPFLAGS_BASETYPE (D14, the author's A of 2026-12-06):
@@ -100,7 +102,7 @@ enum class Kind : std::uint8_t {
 constexpr bool extensible_kind(Kind kind) {
     switch (kind) {
         case Kind::Enumerate: case Kind::Zip: case Kind::Map: case Kind::Filter: case Kind::IOBase: case Kind::StringIO:
-        case Kind::FileIO: case Kind::Buffered: case Kind::BufferedRWPair:
+        case Kind::FileIO: case Kind::Buffered: case Kind::BufferedRWPair: case Kind::TextIO: case Kind::NLDecoder:
             return true;
         default:
             return false;

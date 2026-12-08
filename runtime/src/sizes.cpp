@@ -125,6 +125,8 @@ std::size_t own_size(Obj v) {
             return sizeof(BufferedObject) + extension(o) + (b->buffer.is_unset() ? 0 : static_cast<std::size_t>(b->buffer_size));
         }
         case Kind::BufferedRWPair: return sizeof(BufferedRWPairObject) + extension(o);
+        case Kind::TextIO: return sizeof(TextIOObject) + extension(o);
+        case Kind::NLDecoder: return sizeof(NLDecoderObject) + extension(o);
         case Kind::KindCount: break;
     }
     throw NotImplemented("the size of an object of the runtime's kind " + std::to_string(static_cast<int>(o->kind)));

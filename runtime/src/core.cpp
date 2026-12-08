@@ -100,6 +100,11 @@ Types& types() {
         x.buffered_writer_ = io_type("_io.BufferedWriter", x.buffered_io_base_);
         x.buffered_random_ = io_type("_io.BufferedRandom", x.buffered_io_base_);
         x.buffered_rwpair_ = io_type("_io.BufferedRWPair", x.buffered_io_base_);
+        x.text_io_wrapper_ = io_type("_io.TextIOWrapper", x.text_io_base_);
+        x.nl_decoder_ = builtin_type("_io.IncrementalNewlineDecoder", {x.object});   // no dict, no weak references of its own
+        x.nl_decoder_->name_prefix = 4;
+        x.nl_decoder_->qualname = x.nl_decoder_->name.substr(4);
+        x.nl_decoder_->attrs.set(intern("__module__"), Obj::of(intern("_io")));
         x.method_descriptor = builtin_type("method_descriptor", {x.object});
         x.classmethod_descriptor = builtin_type("classmethod_descriptor", {x.object});
         x.wrapper_descriptor = builtin_type("wrapper_descriptor", {x.object});

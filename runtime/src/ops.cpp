@@ -1221,6 +1221,8 @@ ClassObject* builtin_of(Obj v) {
         case Kind::FileIO: return types().file_io_;
         case Kind::Buffered: return buffered_type_of(v.object()->cls);
         case Kind::BufferedRWPair: return types().buffered_rwpair_;
+        case Kind::TextIO: return types().text_io_wrapper_;
+        case Kind::NLDecoder: return types().nl_decoder_;
         default: return types().object;
     }
 }
@@ -2025,7 +2027,8 @@ Ref iter(Obj obj) {
     }
     if (is_kind(obj, Kind::Iterator)) return Ref::share(obj);
     if (obj.is_object() && own_iternext_kind(obj.object()->kind) && !overridden(obj, "__iter__")) {
-        if (Kind k = obj.object()->kind; k == Kind::IOBase || k == Kind::StringIO || k == Kind::FileIO || k == Kind::Buffered || k == Kind::BufferedRWPair)
+        if (Kind k = obj.object()->kind; k == Kind::IOBase || k == Kind::StringIO || k == Kind::FileIO || k == Kind::Buffered || k == Kind::BufferedRWPair ||
+            k == Kind::TextIO)
             return iobase_iter(obj);   // iobase_iter: the closed check first
         return Ref::share(obj);                  // PyObject_SelfIter
     }

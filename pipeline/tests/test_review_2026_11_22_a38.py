@@ -153,10 +153,12 @@ def test_what_a_class_stores_as_init() -> None:
 
 def test_the_errno_of_an_interrupted_call_is_read_after_the_handler() -> None:
     """RL-871 in the source: `_trap_eintr`, which may call an `__index__` of the program's, is called from `_interrupted`
-    alone, and `_interrupted` from no `except` clause."""
+    alone, and `_interrupted` from no `except` clause. Since D15 (b)'s write path every loop of _io's that goes round on EINTR
+    is C++ (runtime/src/io.cpp's trap_eintr, which runs where no handler of the program's is open), so the prelude has none
+    left; one put back keeps the rule."""
     lines = (PRELUDE / "_io.py").read_text(encoding="utf-8").split("\n")
     calls = [at for at, line in enumerate(lines) if re.search(r"(?<![A-Za-z0-9_])_trap_eintr\(", line) and not line.startswith("def ")]
-    assert len(calls) == 1 and lines[calls[0]].strip() == "if not _trap_eintr(failed):", calls
+    assert len(calls) <= 1 and all(lines[at].strip() == "if not _trap_eintr(failed):" for at in calls), calls
     for at, line in enumerate(lines):
         if "_interrupted(" not in line or line.startswith("def "):
             continue

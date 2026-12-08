@@ -1422,8 +1422,8 @@ Ref i_io_call(Obj, Args a) {                      // _io_call(name, ...)
     if (name == "no_finalizer_at_death") return i_io_no_finalizer_at_death(r);
     if (name == "fileio") return i_io_fileio(r);   // _io.FileIO (D15)
     if (name == "buffered") return i_io_buffered(r);   // the four buffered types (D15)
-    if (name == "fileio_closed") return i_io_fileio_closed(r);   // (raw): _PyFileIO_closed
-    if (name == "stringio") return i_io_stringio(r);   // (IncrementalNewlineDecoder, _nl_decode): _io.StringIO (D15)   // (*classes): bytesio_dealloc's and the others'
+    if (name == "stringio") return i_io_stringio(r);   // _io.StringIO (D15)
+    if (name == "textio") return i_io_textio(r);   // _io.TextIOWrapper, _io.IncrementalNewlineDecoder (D15)
     if (name == "hooks") {                       // (open, std_stream)
         io_hooks().open = Ref::share(r.pos(0));
         io_hooks().std_stream = Ref::share(r.pos(1));

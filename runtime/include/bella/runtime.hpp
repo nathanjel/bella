@@ -224,6 +224,33 @@ struct BufferedObject : Extensible {
 struct BufferedRWPairObject : Extensible {       // rwpair: its reader and writer are the type's hidden fields
     explicit BufferedRWPairObject(ClassObject* c);
 };
+// textio (Modules/_io/textio.c): TextIOWrapper's state. The C's object fields are hidden fields of the type, in
+// textiowrapper_clear's order, at the same places in every class that derives from it (TwField); let go of between the weak
+// references and the dict, as textiowrapper_dealloc does
+enum TwField : std::uint32_t {
+    TW_BUFFER, TW_ENCODING, TW_ENCODER, TW_DECODER, TW_READNL, TW_DECODED, TW_PENDING, TW_SNAPSHOT, TW_ERRORS, TW_RAW, TW_COUNT
+};
+enum EncodeFunc : int {                          // textio.c's encodefuncs, by place; ENCODE_NONE for NULL
+    ENCODE_NONE = -1, ENCODE_ASCII, ENCODE_LATIN1, ENCODE_UTF8, ENCODE_UTF16BE, ENCODE_UTF16LE, ENCODE_UTF16, ENCODE_UTF32BE,
+    ENCODE_UTF32LE, ENCODE_UTF32
+};
+struct TextIOObject : Extensible {
+    int ok = 0;                                  // initialised
+    bool detached = false, line_buffering = false, write_through = false, readuniversal = false, readtranslate = false,
+         writetranslate = false, seekable = false, has_read1 = false, telling = false, finalizing = false, encoding_start_of_stream = false;
+    int encodefunc = ENCODE_NONE;
+    std::string writenl;                         // empty: NULL (\n)
+    std::string errors_c;                        // the C string of errors the codec functions are given (its UTF-8 to a NUL)
+    std::int64_t chunk_size = 0, decoded_chars_used = 0, pending_bytes_count = 0;
+    double b2cratio = 0.0;
+    explicit TextIOObject(ClassObject* c);
+};
+struct NLDecoderObject : Extensible {            // nldecoder_object: IncrementalNewlineDecoder's
+    Obj decoder, errors;                         // owned; errors is Unset until __init__ (CHECK_INITIALIZED_DECODER)
+    bool pendingcr = false, translate = false;
+    int seennl = 0;
+    explicit NLDecoderObject(ClassObject* c);
+};
 struct DictView : Object {                       // dict.keys(), values(), items(): live views of the dict
     enum Which : std::uint8_t { Keys, Values, Items } which;
     Obj dict;                                    // owned
@@ -444,7 +471,7 @@ struct Types {
         *bytes, *bytearray, *bytes_iterator, *bytearray_iterator, *memoryview, *list_reverseiterator, *code, *str_ascii_iterator,
         *enumerate_, *zip_, *map_, *filter_,
         *io_base_, *raw_io_base_, *buffered_io_base_, *text_io_base_,   // _io's base classes (D15)
-        *string_io_, *file_io_, *buffered_reader_, *buffered_writer_, *buffered_random_, *buffered_rwpair_;
+        *string_io_, *file_io_, *buffered_reader_, *buffered_writer_, *buffered_random_, *buffered_rwpair_, *text_io_wrapper_, *nl_decoder_;
 };
 Types& types();
 extern Singleton* const NONE;
@@ -564,11 +591,11 @@ void put_io_bases();                             // _io's base classes: their me
 Ref iobase_iternext(Obj self);                   // iobase_iternext: readline, the end at an empty line with nothing raised
 Ref stringio_iternext(Obj self);                 // stringio_iternext: its own readline, or a subclass's
 bool io_object_new(const ClassObject* c);       // the class's tp_new is object_new: its nearest _io type is one of the four bases
-Ref i_io_stringio(Args a);                       // _io_call("stringio", IncrementalNewlineDecoder, _nl_decode): the type
+Ref i_io_stringio(Args a);                       // _io_call("stringio"): the type
 Ref i_io_bases(Args a);                          // _io_call("bases", UnsupportedOperation): the four types, for the prelude
 Ref i_io_fileio(Args a);                         // _io_call("fileio"): _io.FileIO (D15)
-Ref i_io_fileio_closed(Args a);                  // _io_call("fileio_closed", raw): _PyFileIO_closed
 Ref i_io_buffered(Args a);                       // _io_call("buffered"): the four buffered types (D15)
+Ref i_io_textio(Args a);                         // _io_call("textio"): _io.TextIOWrapper, _io.IncrementalNewlineDecoder (D15)
 Ref i_io_no_finalizer_at_death(Args a);          // _io_call("no_finalizer_at_death", *classes): their dealloc calls no finaliser
 Ref i_lookup_special(Obj, Args a);               // builtins.py's primitives
 Ref i_has_slot(Obj, Args a);                     // a type's slot, by its own MRO and dicts (every prelude)
@@ -675,6 +702,7 @@ void init_bytes();
 bool is_bytes_like(Obj v);
 std::string& bytes_data(Obj v);
 Ref fs_encode(Obj text);                         // PyUnicode_EncodeFSDefault: UTF-8 with surrogateescape (D-15)
+Ref textio_encode(Obj text, int encodefunc, const std::string& errors);   // textio.c's encodefuncs (EncodeFunc): the codec's C function
 // A memoryview (runtime/prelude/memoryview.py's class): its octets where they are, as PyObject_GetBuffer(PyBUF_SIMPLE) gives them
 // (ValueError when it is released, BufferError when its items are not next to each other), or copied as PyBuffer_ToContiguous
 // copies them (any step); view_simple_ok says whether the first would succeed, for the callers that word the failure themselves
@@ -1359,10 +1387,11 @@ Ref iternext(Obj it);
 Ref own_iternext(Obj it);                                    // enumerate's, zip's, map's and filter's tp_iternext (iterating.cpp)
 inline bool own_iternext_kind(Kind k) {
     return k == Kind::Enumerate || k == Kind::Zip || k == Kind::Map || k == Kind::Filter || k == Kind::IOBase || k == Kind::StringIO ||
-           k == Kind::FileIO || k == Kind::Buffered || k == Kind::BufferedRWPair;
+           k == Kind::FileIO || k == Kind::Buffered || k == Kind::BufferedRWPair || k == Kind::TextIO;
 }
 Ref iobase_iter(Obj self);                       // iobase_iter: the closed check, then the object itself (io.cpp)
 Ref buffered_kind_iternext(Obj it);              // a buffered object's tp_iternext: the reader's and the random's own, the writer's iobase's
+Ref textio_iternext(Obj self);                   // textiowrapper_iternext: its own readline, or a subclass's
 ClassObject* buffered_type_of(const ClassObject* c);   // the nearest of BufferedReader, BufferedWriter, BufferedRandom in the MRO
 Object* allocate_instance(ClassObject* c);       // tp_alloc of a class of the program's or a prelude's: an object of its base's kind
 Ref sequence_tuple(Obj v);                                   // PySequence_Tuple, with its order of letting go when the iterator fails

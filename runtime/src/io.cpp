@@ -518,19 +518,11 @@ Ref text_none(Obj) { return none_ref(); }
 
 // ---- StringIO (stringio.c) ----
 
-Ref& nl_decoder_class() {                        // IncrementalNewlineDecoder: the prelude's class, for now
-    static Ref c;
-    return c;
-}
-Ref& nl_decode() {                               // _PyIncrementalNewlineDecoder_decode: the prelude's function
-    static Ref f;
-    return f;
-}
-
 // _PyIO_find_line_ending over the code points [start, end): the length of the first line with its ending, or -1 with `consumed`
 // how much holds no ending. The C reads the NUL its caller put at `end`, which decides a '\r' just before it in universal mode
-std::int64_t find_line_ending(bool translated, bool universal, std::u32string_view readnl, const char32_t* start, std::int64_t len,
-                              std::int64_t* consumed) {
+template <class At>
+std::int64_t find_line_ending_at(bool translated, bool universal, std::u32string_view readnl, At start, std::int64_t len,
+                                 std::int64_t* consumed) {
     auto find = [&](std::int64_t from, char32_t ch) -> std::int64_t {
         for (std::int64_t i = from; i < len; ++i)
             if (start[i] == ch) return i;
@@ -577,6 +569,19 @@ std::int64_t find_line_ending(bool translated, bool universal, std::u32string_vi
     *consumed = at < 0 ? len : at;
     return -1;
 }
+std::int64_t find_line_ending(bool translated, bool universal, std::u32string_view readnl, const char32_t* start, std::int64_t len,
+                              std::int64_t* consumed) {
+    return find_line_ending_at(translated, universal, readnl, start, len, consumed);
+}
+struct StrAt {                                   // a str's code points from `from` on, read in place (PyUnicode_READ)
+    const Str* s;
+    std::int64_t from;
+    char32_t operator[](std::int64_t i) const { return s->at(static_cast<std::size_t>(from + i)); }
+};
+std::int64_t find_line_ending_in(bool translated, bool universal, std::u32string_view readnl, const Str* s, std::int64_t from,
+                                 std::int64_t end, std::int64_t* consumed) {
+    return find_line_ending_at(translated, universal, readnl, StrAt{s, from}, end - from, consumed);
+}
 
 StringIOObject* sio(Obj self) { return static_cast<StringIOObject*>(self.object()); }
 void sio_initialized(const StringIOObject* s) {  // CHECK_INITIALIZED
@@ -598,10 +603,244 @@ std::u32string code_points(Obj v) {              // a str's code points, a subcl
     return out;
 }
 
+// ---- IncrementalNewlineDecoder (textio.c) ----
+
+NLDecoderObject* nld(Obj self) { return static_cast<NLDecoderObject*>(self.object()); }
+constexpr int SEEN_CR = 1, SEEN_LF = 2, SEEN_CRLF = 4, SEEN_ALL = 7;
+void nld_check(const NLDecoderObject* d) {       // CHECK_INITIALIZED_DECODER: errors is set from the first __init__ on
+    if (d->errors.is_unset()) raise_new("ValueError", "IncrementalNewlineDecoder.__init__() not called");
+}
+void check_decoded(Obj decoded) {                // check_decoded: a str, or a subclass's instance
+    if (!is_str(decoded)) raise_new("TypeError", "decoder should return a string result, not '" + tp_name_200(decoded) + "'");
+}
+// PyUnicode_Substring with 0 <= from <= to <= the length: the string itself when it is all of an exact str, else the characters
+// in a new one of the narrowest kind (a single Latin-1 character, or none, the shared one)
+Ref substring(Obj v, std::int64_t from, std::int64_t to) {
+    const Str* s = static_cast<const Str*>(v.object());
+    if (from == 0 && to == static_cast<std::int64_t>(s->length) && is_exact_str(v)) return Ref::share(v);
+    if (s->ascii) return str_new(std::string_view(s->text).substr(static_cast<std::size_t>(from), static_cast<std::size_t>(to - from)));
+    std::u32string cps;
+    cps.reserve(static_cast<std::size_t>(to - from));
+    for (std::int64_t i = from; i < to; ++i) cps.push_back(s->at(static_cast<std::size_t>(i)));
+    return str_from_codepoints(cps);
+}
+// _PyIncrementalNewlineDecoder_decode: the decoder's own result wherever nothing is changed (RL-714). The quick tests are the
+// C's memchr over the string's code units (PyUnicode_DATA: a wide string may hold the byte inside another character)
+Ref nl_decode_impl(Obj self, Obj input, bool final) {
+    NLDecoderObject* d = nld(self);
+    nld_check(d);
+    Ref output = d->decoder != None() ? call_method(d->decoder, BELLA_NAME("decode"), {input, boolean(final)}) : Ref::share(input);
+    check_decoded(output.get());
+    auto len = static_cast<std::int64_t>(static_cast<const Str*>(output.get().object())->length);
+    if (d->pendingcr && (final || len > 0)) {    // the CR held back from the last pass, put in front
+        const Str* s = static_cast<const Str*>(output.get().object());
+        std::u32string cps;
+        cps.reserve(static_cast<std::size_t>(len) + 1);
+        cps.push_back(U'\r');
+        for (std::int64_t i = 0; i < len; ++i) cps.push_back(s->at(static_cast<std::size_t>(i)));
+        output = str_from_codepoints(cps);
+        d->pendingcr = false;
+        ++len;
+    }
+    if (!final && len > 0 && static_cast<const Str*>(output.get().object())->at(static_cast<std::size_t>(len - 1)) == U'\r') {
+        output = substring(output.get(), 0, len - 1);   // the last CR held back: readline() then has \r\n in one pass
+        d->pendingcr = true;
+        --len;
+    }
+    if (len == 0) return output;
+    const Str* s = static_cast<const Str*>(output.get().object());
+    auto rd = [s, len](std::int64_t i) -> char32_t { return i < len ? s->at(static_cast<std::size_t>(i)) : U'\0'; };   // the NUL past the end
+    const std::string_view units = s->code_units();
+    int seennl = d->seennl;
+    bool only_lf = false;
+    if (seennl == SEEN_LF || seennl == 0) only_lf = units.find('\r') == std::string_view::npos;
+    if (only_lf) {                               // no translating to do: a scan for a "\n" if none was seen yet
+        if (seennl == 0 && units.find('\n') != std::string_view::npos) {
+            if (s->width == 1) {
+                seennl |= SEEN_LF;
+            } else {
+                for (std::int64_t i = 0; i < len; ++i)
+                    if (rd(i) == U'\n') {
+                        seennl |= SEEN_LF;
+                        break;
+                    }
+            }
+        }
+    } else if (!d->translate) {
+        if (seennl != SEEN_ALL) {
+            std::int64_t i = 0;
+            for (;;) {
+                while (rd(i) > U'\r') ++i;
+                char32_t c = rd(i++);
+                if (c == U'\n') {
+                    seennl |= SEEN_LF;
+                } else if (c == U'\r') {
+                    if (rd(i) == U'\n') {
+                        seennl |= SEEN_CRLF;
+                        ++i;
+                    } else {
+                        seennl |= SEEN_CR;
+                    }
+                }
+                if (i >= len) break;
+                if (seennl == SEEN_ALL) break;
+            }
+        }
+    } else {                                     // translated, into a new string
+        std::u32string translated;
+        translated.reserve(static_cast<std::size_t>(len));
+        std::int64_t in = 0;
+        for (;;) {
+            char32_t c;
+            while ((c = rd(in++)) > U'\r') translated.push_back(c);
+            if (c == U'\n') {
+                translated.push_back(U'\n');
+                seennl |= SEEN_LF;
+                continue;
+            }
+            if (c == U'\r') {
+                if (rd(in) == U'\n') {
+                    ++in;
+                    seennl |= SEEN_CRLF;
+                } else {
+                    seennl |= SEEN_CR;
+                }
+                translated.push_back(U'\n');
+                continue;
+            }
+            if (in > len) break;
+            translated.push_back(c);
+        }
+        output = str_from_codepoints(translated);
+    }
+    d->seennl |= seennl;
+    return output;
+}
+// PyArg_ParseTuple's "K" of a state's flag: the low 64 bits of an int or of what __index__ gives, a warning past them (RL-741);
+// any refusal is the format's own message
+std::uint64_t format_k(Obj v, const char* message) {
+    if (!is_int(v) && type_lookup(type_of(v), BELLA_NAME("__index__")).is_unset()) raise_new("TypeError", message);
+    Ref i = int_index_of(v);
+    bool negative = false;
+    std::vector<std::uint64_t> words;
+    int_words(i.get(), negative, words);
+    std::uint64_t low = words.empty() ? 0 : words[0];
+    bool in_range = words.size() <= 1 && (!negative || low <= (std::uint64_t{1} << 63));   // -2**63 <= v < 2**64
+    if (negative) low = ~low + 1;                // the low 64 bits of a negative number
+    if (!in_range) warn_ex("DeprecationWarning", "integer value out of range");
+    return low;
+}
+Ref u64_int(std::uint64_t v) { return int_from_words(false, {v}); }
+Ref nld_init(Obj self, Args a) {                 // decoder, translate (a truth, converted first, RL-792), errors="strict"
+    Obj decoder, translate, errors = absent();
+    Ref held;
+    if (a.nkw == 0 && a.npos >= 2 && a.npos <= 3) {
+        decoder = a.pos(0);
+        translate = a.pos(1);
+        if (a.npos > 2) errors = a.pos(2);
+    } else {
+        held = clinic_unpack("IncrementalNewlineDecoder", {"decoder", "translate", "errors"}, 0, 2, 3, a);
+        auto& items = static_cast<List*>(held.get().object())->items;
+        decoder = items[0];
+        translate = items[1];
+        errors = items[2];
+    }
+    bool tr = truth(translate);
+    NLDecoderObject* d = nld(self);
+    // errors stored first, then the decoder: an object initialised again is never seen uninitialised (RL-874)
+    Ref e = errors == absent() ? Ref::share(Obj::of(BELLA_NAME("strict"))) : Ref::share(errors);
+    decref(std::exchange(d->errors, e.release()));
+    incref(decoder);
+    decref(std::exchange(d->decoder, decoder));
+    d->translate = tr;
+    d->seennl = 0;
+    d->pendingcr = false;
+    return none_ref();
+}
+Ref nld_decode(Obj self, Args a) {
+    Obj input, final_obj = absent();
+    Ref held;
+    if (a.nkw == 0 && a.npos >= 1 && a.npos <= 2) {
+        input = a.pos(0);
+        if (a.npos > 1) final_obj = a.pos(1);
+    } else {
+        held = clinic_unpack("decode", {"input", "final"}, 0, 1, 2, a);
+        auto& items = static_cast<List*>(held.get().object())->items;
+        input = items[0];
+        final_obj = items[1];
+    }
+    bool final = final_obj != absent() && truth(final_obj);
+    return nl_decode_impl(self, input, final);
+}
+Ref nld_getstate(Obj self, Args a) {
+    noargs(a, "IncrementalNewlineDecoder.getstate");
+    NLDecoderObject* d = nld(self);
+    nld_check(d);
+    Ref buffer;
+    std::uint64_t flag = 0;
+    if (d->decoder != None()) {
+        Ref state = call_method(d->decoder, BELLA_NAME("getstate"));
+        if (!is_kind(state.get(), Kind::Tuple)) raise_new("TypeError", "illegal decoder state");
+        auto& items = static_cast<Tuple*>(state.get().object())->items;
+        if (items.size() != 2) raise_new("TypeError", "illegal decoder state");
+        buffer = Ref::share(items[0]);
+        flag = format_k(items[1], "illegal decoder state");
+    } else {
+        buffer = bytes_new("");
+    }
+    flag <<= 1;                                  // an unsigned long long's shift: the top bit goes (RL-723)
+    if (d->pendingcr) flag |= 1;
+    Ref f = u64_int(flag);
+    return tuple_new({buffer.get(), f.get()});
+}
+Ref nld_setstate(Obj self, Args a) {
+    onearg(a, "IncrementalNewlineDecoder.setstate");
+    NLDecoderObject* d = nld(self);
+    nld_check(d);
+    Obj state = a.pos(0);
+    if (!is_kind(state, Kind::Tuple)) raise_new("TypeError", "state argument must be a tuple");
+    auto& items = static_cast<Tuple*>(state.object())->items;
+    if (items.size() != 2) raise_new("TypeError", "setstate(): illegal state argument");
+    Obj buffer = items[0];
+    std::uint64_t flag = format_k(items[1], "setstate(): illegal state argument");
+    d->pendingcr = (flag & 1) != 0;
+    flag >>= 1;
+    if (d->decoder != None()) {                  // what the decoder's method returns is the result (RL-724)
+        Ref f = u64_int(flag);
+        Ref t = tuple_new({buffer, f.get()});
+        return call_method(d->decoder, BELLA_NAME("setstate"), {t.get()});
+    }
+    return none_ref();
+}
+Ref nld_reset(Obj self, Args a) {
+    noargs(a, "IncrementalNewlineDecoder.reset");
+    NLDecoderObject* d = nld(self);
+    nld_check(d);
+    d->seennl = 0;
+    d->pendingcr = false;
+    if (d->decoder != None()) return call_method(d->decoder, BELLA_NAME("reset"));
+    return none_ref();
+}
+Ref nld_newlines_get(Obj self) {
+    NLDecoderObject* d = nld(self);
+    nld_check(d);
+    auto s = [](const char* t) { return str_new(t); };
+    switch (d->seennl) {
+        case SEEN_CR: return s("\r");
+        case SEEN_LF: return s("\n");
+        case SEEN_CRLF: return s("\r\n");
+        case SEEN_CR | SEEN_LF: { Ref x = s("\r"), y = s("\n"); return tuple_new({x.get(), y.get()}); }
+        case SEEN_CR | SEEN_CRLF: { Ref x = s("\r"), y = s("\r\n"); return tuple_new({x.get(), y.get()}); }
+        case SEEN_LF | SEEN_CRLF: { Ref x = s("\n"), y = s("\r\n"); return tuple_new({x.get(), y.get()}); }
+        case SEEN_ALL: { Ref x = s("\r"), y = s("\n"), z = s("\r\n"); return tuple_new({x.get(), y.get(), z.get()}); }
+        default: return none_ref();
+    }
+}
+
 // write_str: through the decoder when reading is universal, \n made the stream's newline when it begins with \r, then at the
 // position, past the end padded with NULs
 void sio_write_str(StringIOObject* s, Obj obj) {
-    Ref decoded = s->decoder.is_unset() ? Ref::share(obj) : invoke(nl_decode().get(), {s->decoder, obj, boolean(true)});
+    Ref decoded = s->decoder.is_unset() ? Ref::share(obj) : nl_decode_impl(s->decoder, obj, true);
     std::u32string text = code_points(decoded.get());
     if (!s->writenl.is_unset()) {                // PyUnicode_Replace(decoded, "\n", writenl)
         std::u32string nl = code_points(s->writenl), out;
@@ -676,7 +915,7 @@ void sio_init(StringIOObject* s, Obj value, Obj newline_obj) {
         incref(s->readnl);
         s->writenl = s->readnl;
     }
-    if (s->readuniversal) s->decoder = invoke(nl_decoder_class().get(), {None(), boolean(s->readtranslate)}).release();
+    if (s->readuniversal) s->decoder = invoke(Obj::of(types().nl_decoder_), {None(), boolean(s->readtranslate)}).release();
     s->buf.clear();
     s->pos = 0;
     if (given && static_cast<const Str*>(value.object())->length > 0) sio_write_str(s, value);
@@ -2490,6 +2729,1190 @@ Ref pair_init(Obj self, Args a) {
 }
 
 
+// ---- TextIOWrapper (textio.c) ----
+
+TextIOObject* tio(Obj self) { return static_cast<TextIOObject*>(self.object()); }
+Obj& fld(TextIOObject* t, TwField f) { return t->fields[f]; }
+void tw_store(TextIOObject* t, TwField f, Ref v) { decref(std::exchange(t->fields[f], v.release())); }   // Py_XSETREF
+void tw_clear(TextIOObject* t, TwField f) { decref(std::exchange(t->fields[f], Obj{})); }                // Py_CLEAR
+std::int64_t str_length(Obj v) { return static_cast<std::int64_t>(static_cast<const Str*>(v.object())->length); }
+Ref empty_str() { return Ref::share(Obj::of(intern(""))); }
+bool rich_bool(Obj a, Obj b, CmpOp op) {         // PyObject_RichCompareBool: identity is equality
+    if (a == b) {
+        if (op == CmpOp::Eq) return true;
+        if (op == CmpOp::Ne) return false;
+    }
+    Ref r = compare(op, a, b);
+    return truth(r.get());
+}
+// PyUnicode_AsUTF8AndSize (str_utf8: a lone surrogate's UnicodeEncodeError); c_utf8 is PyUnicode_AsUTF8's C string, which ends
+// at a NUL inside the text, and utf8_no_nul _PyUnicode_AsUTF8NoNUL's, which refuses one
+std::string utf8_of(Obj s) {
+    const Str* p = static_cast<const Str*>(s.object());
+    if (p->ascii) return p->text;
+    Ref encoded = str_utf8(s);
+    return octets(encoded.get());
+}
+std::string c_utf8(Obj s) {
+    std::string u = utf8_of(s);
+    u.resize(std::min(u.size(), u.find('\0')));
+    return u;
+}
+std::string utf8_no_nul(Obj s) {
+    std::string u = utf8_of(s);
+    if (u.find('\0') != std::string::npos) raise_new("ValueError", "embedded null character");
+    return u;
+}
+// getargs' "i": PyLong_AsLong, then a C int's range
+int format_i(Obj v) {
+    std::int64_t x = c_long(v);
+    if (x > INT32_MAX) raise_new("OverflowError", "signed integer is greater than maximum");
+    if (x < INT32_MIN) raise_new("OverflowError", "signed integer is less than minimum");
+    return static_cast<int>(x);
+}
+// PyUnicode_Join("", pieces): the one piece itself when it is an exact str, else the characters of all in a new one
+Ref join_pieces(Obj list) {
+    const auto& items = static_cast<List*>(list.object())->items;
+    if (items.size() == 1 && is_exact_str(items[0])) return Ref::share(items[0]);
+    if (items.empty()) return empty_str();
+    std::u32string cps;
+    for (Obj item : items) {
+        const Str* s = static_cast<const Str*>(item.object());
+        for (std::size_t i = 0; i < s->length; ++i) cps.push_back(s->at(i));
+    }
+    return str_from_codepoints(cps);
+}
+// PyUnicode_Append(&left, right): the shared empty string on either side gives the other, else a new string of both
+Ref append_str(Ref left, Obj right) {
+    Obj empty = Obj::of(intern(""));
+    if (left.get() == empty) return Ref::share(right);
+    if (right == empty) return left;
+    const Str* a = static_cast<const Str*>(left.get().object());
+    const Str* b = static_cast<const Str*>(right.object());
+    std::u32string cps;
+    cps.reserve(a->length + b->length);
+    for (std::size_t i = 0; i < a->length; ++i) cps.push_back(a->at(i));
+    for (std::size_t i = 0; i < b->length; ++i) cps.push_back(b->at(i));
+    return str_from_codepoints(cps);
+}
+
+Ref concat_chars(Obj left, Obj right) {        // the characters of two strings in a new one
+    const Str* a = static_cast<const Str*>(left.object());
+    const Str* b = static_cast<const Str*>(right.object());
+    std::u32string cps;
+    cps.reserve(a->length + b->length);
+    for (std::size_t i = 0; i < a->length; ++i) cps.push_back(a->at(i));
+    for (std::size_t i = 0; i < b->length; ++i) cps.push_back(b->at(i));
+    return str_from_codepoints(cps);
+}
+bool has_attr(Obj obj, const Str* name) {        // PyObject_HasAttrWithError
+    Ref r = optional_getattr(obj, name);
+    return !r.get().is_unset();
+}
+// PyBytes_Concat of the decoder's pending bytes and the chunk read (_PyBytes_Concat): either side when the other is empty and it
+// is an exact bytes, else the octets of both in a new one; a side with no buffer "can't concat"
+Ref concat_bytes(Obj a, Obj b) {
+    std::optional<ReadBuffer> va, vb;
+    bool ok = true;
+    try {
+        va.emplace(a);
+        vb.emplace(b);
+    } catch (const PyError&) {
+        ok = false;
+    }
+    if (!ok) {
+        va.reset();
+        vb.reset();
+        raise_new("TypeError", "can't concat " + cut_utf8(type_of(b)->name, 100) + " to " + cut_utf8(type_of(a)->name, 100));
+    }
+    if (va->data.empty() && type_of(b) == types().bytes) return Ref::share(b);
+    if (vb->data.empty() && type_of(a) == types().bytes) return Ref::share(a);
+    std::string data(va->data);
+    data += vb->data;
+    return bytes_new(data);
+}
+
+// buffer_access_safe: the buffer wherever there is one, whatever `ok` says, as the C hands it out during construction and
+// finalisation (RL-806); its errors those of CHECK_ATTACHED
+Ref tw_buffer(TextIOObject* t) {
+    Obj b = fld(t, TW_BUFFER);
+    if (b.is_unset()) {
+        if (t->ok <= 0) raise_new("ValueError", "I/O operation on uninitialized object");
+        raise_new("ValueError", "underlying buffer has been detached");
+    }
+    return Ref::share(b);
+}
+Ref buffer_getattr(TextIOObject* t, const Str* name) {
+    Ref b = tw_buffer(t);
+    return getattr(b.get(), name);
+}
+Ref buffer_call0(TextIOObject* t, const Str* name) {
+    Ref b = tw_buffer(t);
+    return call_method(b.get(), name);
+}
+Ref buffer_call1(TextIOObject* t, const Str* name, Obj arg) {
+    Ref b = tw_buffer(t);
+    return call_method(b.get(), name, {arg});
+}
+void tw_check_initialized(const TextIOObject* t) {   // CHECK_INITIALIZED
+    if (t->ok <= 0) raise_new("ValueError", "I/O operation on uninitialized object");
+}
+void tw_check_attached(const TextIOObject* t) {  // CHECK_ATTACHED
+    tw_check_initialized(t);
+    if (t->detached) raise_new("ValueError", "underlying buffer has been detached");
+}
+Ref tw_closed_impl(TextIOObject* t) {            // _io_TextIOWrapper_closed_get_impl: one not (or no longer) initialised is closed
+    if (t->ok <= 0) return Ref::steal(boolean(true));
+    return buffer_getattr(t, BELLA_NAME("closed"));
+}
+// CHECK_CLOSED: the exact type asks the cached FileIO's descriptor (RL-832), or its own `closed`; a subclass iobase's check
+void tw_check_closed(Obj self, TextIOObject* t) {
+    if (type_of(self) == types().text_io_wrapper_) {
+        bool closed;
+        Obj raw = fld(t, TW_RAW);
+        if (!raw.is_unset()) {
+            closed = static_cast<FileIOObject*>(raw.object())->fd < 0;   // _PyFileIO_closed
+        } else {
+            Ref res = tw_closed_impl(t);
+            closed = truth(res.get());
+        }
+        if (closed) raise_new("ValueError", "I/O operation on closed file.");
+    } else {
+        check_closed(self);                      // _PyIOBase_check_closed
+    }
+}
+void file_flush(Obj obj) { Ref r = call_method(obj, BELLA_NAME("flush")); }   // _PyFile_Flush
+
+// textio.c's encodefuncs: the codecs whose names the stream knows are encoded by its own functions, never by the encoder
+constexpr const char* encodefunc_names[] = {"ascii", "iso8859-1", "utf-8", "utf-16-be", "utf-16-le", "utf-16", "utf-32-be", "utf-32-le", "utf-32"};
+bool ascii_compatible(int f) { return f == ENCODE_ASCII || f == ENCODE_LATIN1 || f == ENCODE_UTF8; }   // is_asciicompat_encoding
+Ref tw_encode(TextIOObject* t, Obj text) {       // (*self->encodefunc)(self, text)
+    int f = t->encodefunc;
+    if (!t->encoding_start_of_stream) {          // utf16_encode, utf32_encode: away from the start, no BOM and the machine's order
+        if (f == ENCODE_UTF16) f = ENCODE_UTF16LE;
+        else if (f == ENCODE_UTF32) f = ENCODE_UTF32LE;
+    }
+    return textio_encode(text, f, t->errors_c);
+}
+
+void tw_set_decoded(TextIOObject* t, Ref chars) {   // textiowrapper_set_decoded_chars
+    tw_store(t, TW_DECODED, std::move(chars));
+    t->decoded_chars_used = 0;
+}
+Ref tw_get_decoded(TextIOObject* t, std::int64_t n) {   // textiowrapper_get_decoded_chars
+    Obj dc = fld(t, TW_DECODED);
+    if (dc.is_unset()) return empty_str();
+    std::int64_t avail = str_length(dc) - t->decoded_chars_used;
+    if (n < 0 || n > avail) n = avail;
+    Ref chars;
+    if (t->decoded_chars_used > 0 || n < avail)  // the characters, whatever a subclass's __getitem__ gives (RL-721)
+        chars = substring(dc, t->decoded_chars_used, t->decoded_chars_used + n);
+    else
+        chars = Ref::share(dc);                  // all of them: the decoder's result itself
+    t->decoded_chars_used += n;
+    return chars;
+}
+Ref tw_decode(Obj decoder, Obj data, bool eof) {   // _textiowrapper_decode: the exact newline decoder's C, else its method
+    Ref chars;
+    if (type_of(decoder) == types().nl_decoder_) chars = nl_decode_impl(decoder, data, eof);
+    else chars = call_method(decoder, BELLA_NAME("decode"), {data, boolean(eof)});
+    check_decoded(chars.get());
+    return chars;
+}
+
+// _textiowrapper_writeflush: the pending octets in one bytes object to the buffer's write. A text kept pending (a short ASCII
+// one, or what an encoder gave back as itself) is copied from its code units as the C copies PyUnicode_DATA, its length in
+// characters: past Latin-1 the first of the wide string's bytes, as CPython's release build has them
+void tw_writeflush(TextIOObject* t) {
+    Obj pending = fld(t, TW_PENDING);
+    if (pending.is_unset()) return;
+    auto units_of = [](Obj s) {
+        const Str* p = static_cast<const Str*>(s.object());
+        return p->code_units().substr(0, p->length);
+    };
+    Ref b;
+    if (is_bytes(pending)) {
+        b = Ref::share(pending);
+    } else if (is_str(pending)) {
+        b = bytes_new(units_of(pending));
+    } else {
+        std::string data;
+        data.reserve(static_cast<std::size_t>(t->pending_bytes_count));
+        for (Obj item : static_cast<List*>(pending.object())->items) data += is_str(item) ? units_of(item) : std::string_view(octets(item));
+        b = bytes_new(data);
+    }
+    t->pending_bytes_count = 0;
+    decref(std::exchange(fld(t, TW_PENDING), Obj{}));
+    Ref ret;
+    std::optional<PyError> failed;
+    while (true) {                               // "do { ret = write(b); } while (ret == NULL && _PyIO_trap_eintr());" (RL-656)
+        try {
+            ret = buffer_call1(t, BELLA_NAME("write"), b.get());
+            break;
+        } catch (const PyError& e) {
+            if (trap_eintr(e)) continue;
+            failed.emplace(e);
+            break;
+        }
+    }
+    b = Ref{};
+    if (failed) reraise_as_is(failed->exc.get());
+}
+
+// textiowrapper_read_chunk: true unless at the end of the file. The decoded characters replace the old; when telling, the
+// snapshot is the decoder's flag and the input that follows the point at which the decoder held nothing
+bool tw_read_chunk(TextIOObject* t, std::int64_t size_hint) {
+    if (fld(t, TW_DECODER).is_unset()) unsupported("not readable");
+    Ref input_chunk, dec_flags, dec_buffer;      // released in the C's order on a failure: buffer, flags, chunk
+    if (t->telling) {                            // the point at which the decoder's input buffer is empty, for tell()
+        Ref state = call_method(fld(t, TW_DECODER), BELLA_NAME("getstate"));
+        if (!is_kind(state.get(), Kind::Tuple)) raise_new("TypeError", "illegal decoder state");
+        const auto& items = static_cast<Tuple*>(state.get().object())->items;
+        if (items.size() != 2) raise_new("TypeError", "illegal decoder state");   // "OO;illegal decoder state"
+        if (!is_bytes(items[0]))
+            raise_new("TypeError", "illegal decoder state: the first item should be a bytes object, not '" + tp_name_200(items[0]) + "'");
+        dec_buffer = Ref::share(items[0]);
+        dec_flags = Ref::share(items[1]);
+    }
+    if (size_hint > 0) {
+        double scaled = std::max(t->b2cratio, 1.0) * static_cast<double>(size_hint);
+        // (Py_ssize_t) of a double past the range is what x86-64's conversion gives, INT64_MIN, so a read(sys.maxsize) reads by
+        // chunks (RL-1136; the C's cast is undefined there)
+        size_hint = scaled < 9223372036854775808.0 ? static_cast<std::int64_t>(scaled) : INT64_MIN;
+    }
+    {
+        Ref chunk_size = int_from_i64(std::max(t->chunk_size, size_hint));
+        input_chunk = buffer_call1(t, t->has_read1 ? BELLA_NAME("read1") : BELLA_NAME("read"), chunk_size.get());
+    }
+    std::optional<ReadBuffer> view;              // PyObject_GetBuffer: held while the decoder decodes the object itself (RL-716)
+    bool viewed = true;
+    try {
+        view.emplace(input_chunk.get());
+    } catch (const PyError&) {
+        viewed = false;
+    }
+    if (!viewed)
+        raise_new("TypeError", std::string("underlying ") + (t->has_read1 ? "read1" : "read") + "() should have returned a bytes-like object, not '" +
+                                   tp_name_200(input_chunk.get()) + "'");
+    auto nbytes = static_cast<std::int64_t>(view->data.size());
+    bool eof = nbytes == 0;
+    Ref decoded;
+    try {
+        decoded = tw_decode(fld(t, TW_DECODER), input_chunk.get(), eof);
+    } catch (const PyError& e) {
+        view.reset();                            // PyBuffer_Release before the error goes on
+        rethrow(e);
+    }
+    view.reset();
+    std::int64_t nchars = str_length(decoded.get());
+    tw_set_decoded(t, std::move(decoded));
+    t->b2cratio = nchars > 0 ? static_cast<double>(nbytes) / static_cast<double>(nchars) : 0.0;
+    if (nchars > 0) eof = false;
+    if (t->telling) {                            // the next input at the snapshot point: dec_buffer + input_chunk (PyBytes_Concat)
+        Ref next_input = concat_bytes(dec_buffer.get(), input_chunk.get());
+        dec_buffer = Ref{};
+        Ref snapshot = tuple_new({dec_flags.get(), next_input.get()});
+        dec_flags = Ref{};
+        tw_store(t, TW_SNAPSHOT, std::move(snapshot));
+    }
+    return !eof;
+}
+
+// _textiowrapper_readline
+Ref tw_readline(Obj self, TextIOObject* t, std::int64_t limit) {
+    tw_check_closed(self, t);
+    tw_writeflush(t);
+    std::int64_t start = 0, endpos = 0, chunked = 0, offset_to_buffer = 0;
+    Ref line, chunks, remaining;
+    while (true) {
+        bool res = true;
+        while (fld(t, TW_DECODED).is_unset() || str_length(fld(t, TW_DECODED)) == 0) {   // some data, if there is none
+            try {
+                res = tw_read_chunk(t, 0);
+            } catch (const PyError& e) {
+                if (trap_eintr(e)) continue;     // "if (_PyIO_trap_eintr()) continue;" (RL-656)
+                rethrow(e);
+            }
+            if (!res) break;
+        }
+        if (!res) {                              // the end of the file
+            tw_set_decoded(t, Ref{});
+            tw_clear(t, TW_SNAPSHOT);
+            start = endpos = offset_to_buffer = 0;
+            break;
+        }
+        if (remaining.get().is_unset()) {
+            line = Ref::share(fld(t, TW_DECODED));
+            start = t->decoded_chars_used;
+            offset_to_buffer = 0;
+        } else {                                 // PyUnicode_Concat: neither is empty here, so a new string of both
+            line = concat_chars(remaining.get(), fld(t, TW_DECODED));
+            start = 0;
+            offset_to_buffer = str_length(remaining.get());
+            remaining = Ref{};
+        }
+        const Str* s = static_cast<const Str*>(line.get().object());
+        std::int64_t line_len = static_cast<std::int64_t>(s->length);
+        std::int64_t consumed = 0;
+        std::u32string nl = fld(t, TW_READNL).is_unset() ? std::u32string{} : code_points(fld(t, TW_READNL));
+        endpos = find_line_ending_in(t->readtranslate, t->readuniversal, nl, s, start, line_len, &consumed);
+        if (endpos >= 0) {
+            endpos += start;
+            if (limit >= 0 && (endpos - start) + chunked >= limit) endpos = start + limit - chunked;
+            break;
+        }
+        endpos = consumed + start;               // what can be put aside
+        if (limit >= 0 && (endpos - start) + chunked >= limit) {   // no line ending, but the limit reached
+            endpos = start + limit - chunked;
+            break;
+        }
+        if (endpos > start) {                    // no line ending yet: the data put aside
+            if (chunks.get().is_unset()) chunks = list_new({});
+            Ref piece = substring(line.get(), start, endpos);
+            list_append(chunks.get(), piece.get());
+            chunked += str_length(piece.get());
+        }
+        if (endpos < line_len) remaining = substring(line.get(), endpos, line_len);   // to be put in front of the next chunk
+        line = Ref{};
+        tw_set_decoded(t, Ref{});                // the buffer consumed
+    }
+    if (!line.get().is_unset()) {                // the line ends in the current buffer
+        t->decoded_chars_used = endpos - offset_to_buffer;
+        if (start > 0 || endpos < str_length(line.get())) {
+            Ref piece = substring(line.get(), start, endpos);
+            line = std::move(piece);
+        }
+    }
+    if (!remaining.get().is_unset()) {
+        if (chunks.get().is_unset()) chunks = list_new({});
+        list_append(chunks.get(), remaining.get());
+        remaining = Ref{};
+    }
+    if (!chunks.get().is_unset()) {
+        if (!line.get().is_unset()) list_append(chunks.get(), line.get());
+        line = join_pieces(chunks.get());
+        chunks = Ref{};
+    }
+    if (line.get().is_unset()) line = empty_str();
+    return line;
+}
+
+// ---- cookies: the struct's 21 bytes read as one unsigned number, little-endian: start_pos (8 bytes), dec_flags,
+// bytes_to_feed and chars_to_skip (4 each), need_eof (1); each field is its bits in its width (RL-736) ----
+struct Cookie {
+    std::int64_t start_pos = 0;
+    std::int32_t dec_flags = 0, bytes_to_feed = 0, chars_to_skip = 0;
+    std::int8_t need_eof = 0;
+};
+Cookie parse_cookie(Obj cookie_obj) {            // textiowrapper_parse_cookie: PyNumber_Long, then _PyLong_AsByteArray unsigned
+    Ref number = int_from_number(cookie_obj);    // an int's subclass's __int__ is called (RL-669)
+    bool negative = false;
+    std::vector<std::uint64_t> words;
+    int_words(number.get(), negative, words);
+    number = Ref{};
+    if (negative && !words.empty()) raise_new("OverflowError", "can't convert negative int to unsigned");
+    words.resize(std::max<std::size_t>(words.size(), 3), 0);
+    if (words.size() > 3 || (words[2] >> 40) != 0) raise_new("OverflowError", "int too big to convert");
+    Cookie c;
+    c.start_pos = static_cast<std::int64_t>(words[0]);
+    c.dec_flags = static_cast<std::int32_t>(static_cast<std::uint32_t>(words[1]));
+    c.bytes_to_feed = static_cast<std::int32_t>(static_cast<std::uint32_t>(words[1] >> 32));
+    c.chars_to_skip = static_cast<std::int32_t>(static_cast<std::uint32_t>(words[2]));
+    c.need_eof = static_cast<std::int8_t>(static_cast<std::uint8_t>(words[2] >> 32));
+    return c;
+}
+Ref build_cookie(const Cookie& c) {              // textiowrapper_build_cookie
+    std::vector<std::uint64_t> words{static_cast<std::uint64_t>(c.start_pos),
+                                     static_cast<std::uint32_t>(c.dec_flags) | (std::uint64_t{static_cast<std::uint32_t>(c.bytes_to_feed)} << 32),
+                                     static_cast<std::uint32_t>(c.chars_to_skip) | (std::uint64_t{static_cast<std::uint8_t>(c.need_eof)} << 32)};
+    while (!words.empty() && words.back() == 0) words.pop_back();
+    return int_from_words(false, std::move(words));
+}
+// _textiowrapper_decoder_setstate: at the start of the stream the decoder is reset, not given (b"", 0), for the codecs whose
+// state there is not that (UTF-16's BOM)
+void decoder_setstate(TextIOObject* t, const Cookie& c) {
+    Ref res;
+    if (c.start_pos == 0 && c.dec_flags == 0) {
+        res = call_method(fld(t, TW_DECODER), BELLA_NAME("reset"));
+    } else {
+        Ref empty = bytes_new("");
+        Ref flags = int_from_i64(c.dec_flags);
+        Ref state = tuple_new({empty.get(), flags.get()});
+        res = call_method(fld(t, TW_DECODER), BELLA_NAME("setstate"), {state.get()});
+    }
+}
+void encoder_reset(TextIOObject* t, bool start_of_stream) {   // _textiowrapper_encoder_reset
+    Ref res;
+    if (start_of_stream) {
+        try {
+            res = call_method(fld(t, TW_ENCODER), BELLA_NAME("reset"));
+        } catch (const PyError& e) {
+            t->encoding_start_of_stream = true;
+            rethrow(e);
+        }
+        t->encoding_start_of_stream = true;
+    } else {
+        try {
+            res = call_method(fld(t, TW_ENCODER), BELLA_NAME("setstate"), {Obj::small(0)});
+        } catch (const PyError& e) {
+            t->encoding_start_of_stream = false;
+            rethrow(e);
+        }
+        t->encoding_start_of_stream = false;
+    }
+}
+
+// ---- construction ----
+
+void validate_newline(const std::optional<std::string>& newline) {
+    if (newline && !newline->empty() && *newline != "\n" && *newline != "\r" && *newline != "\r\n")
+        raise_new("ValueError", "illegal newline value: " + *newline);
+}
+void set_newline(TextIOObject* t, const std::optional<std::string>& newline) {   // set_newline: the new readnl, then the old let go
+    Obj old = std::exchange(fld(t, TW_READNL), newline ? str_new(*newline).release() : Obj{});
+    t->readuniversal = !newline || newline->empty();
+    t->readtranslate = !newline;
+    t->writetranslate = !newline || !newline->empty();
+    t->writenl.clear();                          // NULL: \n
+    if (!t->readuniversal && newline && *newline != "\n") t->writenl = *newline;
+    decref(old);
+}
+Ref incremental_codec(Obj codec_info, const Str* attr, const std::string& errors) {   // codec_makeincrementalcodec
+    Ref factory = getattr(codec_info, attr);
+    Ref e = str_new(errors);
+    return invoke(factory.get(), {e.get()});
+}
+void set_decoder(TextIOObject* t, Obj codec_info, const std::string& errors) {   // _textiowrapper_set_decoder
+    Ref res = buffer_call0(t, BELLA_NAME("readable"));
+    bool r = truth(res.get());
+    res = Ref{};
+    if (!r) return;
+    tw_clear(t, TW_DECODER);
+    fld(t, TW_DECODER) = incremental_codec(codec_info, BELLA_NAME("incrementaldecoder"), errors).release();
+    if (t->readuniversal) {
+        Ref nl = invoke(Obj::of(types().nl_decoder_), {fld(t, TW_DECODER), boolean(t->readtranslate)});
+        tw_store(t, TW_DECODER, std::move(nl));
+    }
+}
+void set_encoder(TextIOObject* t, Obj codec_info, const std::string& errors) {   // _textiowrapper_set_encoder
+    Ref res = buffer_call0(t, BELLA_NAME("writable"));
+    bool r = truth(res.get());
+    res = Ref{};
+    if (!r) return;
+    tw_clear(t, TW_ENCODER);
+    t->encodefunc = ENCODE_NONE;
+    fld(t, TW_ENCODER) = incremental_codec(codec_info, BELLA_NAME("incrementalencoder"), errors).release();
+    Ref name = optional_getattr(codec_info, BELLA_NAME("name"));   // the codec's normalised name
+    if (!name.get().is_unset() && is_str(name.get())) {
+        const std::string& text = static_cast<const Str*>(name.get().object())->text;
+        for (int i = 0; i < static_cast<int>(std::size(encodefunc_names)); ++i)
+            if (text == encodefunc_names[i]) {
+                t->encodefunc = i;
+                break;
+            }
+    }
+}
+void fix_encoder_state(TextIOObject* t) {        // _textiowrapper_fix_encoder_state
+    if (!t->seekable || fld(t, TW_ENCODER).is_unset()) return;
+    t->encoding_start_of_stream = true;
+    Ref cookie = buffer_call0(t, BELLA_NAME("tell"));
+    bool zero = rich_bool(cookie.get(), Obj::small(0), CmpOp::Eq);
+    cookie = Ref{};
+    if (!zero) {
+        t->encoding_start_of_stream = false;
+        Ref res = call_method(fld(t, TW_ENCODER), BELLA_NAME("setstate"), {Obj::small(0)});
+    }
+}
+Ref lookup_text_encoding(const std::string& encoding) {   // _PyCodec_LookupTextEncoding(encoding, NULL)
+    ensure_codecs();
+    Ref name = str_new(encoding);
+    return invoke(codec_hooks().lookup_text.get(), {name.get(), None()});
+}
+// "TextIOWrapper() argument 'encoding' must be str or None, not int": _PyArg_BadArgument's %.50s of the type's name
+[[noreturn]] void bad_argument(const std::string& fname, const std::string& display, const char* expected, Obj arg) {
+    raise_new("TypeError", fname + "() " + display + " must be " + expected + ", not " + (arg == None() ? std::string("None") : cut_utf8(type_of(arg)->name, 50)));
+}
+std::optional<std::string> optional_c_string(Obj v, const char* which) {   // str(accept={str, NoneType}): None, or a C string
+    if (v == None() || v == absent()) return std::nullopt;
+    if (!is_str(v)) bad_argument("TextIOWrapper", std::string("argument '") + which + "'", "str or None", v);
+    return utf8_no_nul(v);
+}
+
+// _io_TextIOWrapper___init___impl, after the clinic's conversions (encoding, newline, the two truths)
+void tw_init(TextIOObject* t, Obj buffer, std::optional<std::string> encoding, Obj errors, const std::optional<std::string>& newline,
+             bool line_buffering, bool write_through) {
+    t->ok = 0;
+    t->detached = false;
+    if (errors == None() || errors == absent()) {
+        errors = Obj::of(BELLA_NAME("strict"));
+    } else if (!is_str(errors)) {                // checked here, after the object is said not initialised (RL-824)
+        raise_new("TypeError", "TextIOWrapper() argument 'errors' must be str or None, not " + cut_utf8(type_of(errors)->name, 50));
+    }
+    std::string errors_str = utf8_no_nul(errors);
+    validate_newline(newline);
+    // what an earlier __init__ left, cleared in this order (RL-819)
+    for (TwField f : {TW_BUFFER, TW_ENCODING, TW_ENCODER, TW_DECODER, TW_READNL, TW_DECODED, TW_PENDING, TW_SNAPSHOT, TW_ERRORS, TW_RAW})
+        tw_clear(t, f);
+    t->decoded_chars_used = 0;
+    t->pending_bytes_count = 0;
+    t->encodefunc = ENCODE_NONE;
+    t->b2cratio = 0.0;
+    if (!encoding) encoding = "utf-8";           // the UTF-8 mode's default (D-15)
+    else if (*encoding == "locale") encoding = "UTF-8";   // _Py_GetLocaleEncodingObject (D-15)
+    fld(t, TW_ENCODING) = str_new(*encoding).release();
+    Ref codec_info;
+    try {
+        codec_info = lookup_text_encoding(*encoding);
+    } catch (const PyError& e) {
+        tw_clear(t, TW_ENCODING);
+        rethrow(e);
+    }
+    incref(errors);
+    fld(t, TW_ERRORS) = errors;
+    t->errors_c = errors_str;
+    t->chunk_size = 8192;
+    t->line_buffering = line_buffering;
+    t->write_through = write_through;
+    set_newline(t, newline);
+    incref(buffer);
+    fld(t, TW_BUFFER) = buffer;
+    set_decoder(t, codec_info.get(), errors_str);
+    set_encoder(t, codec_info.get(), errors_str);
+    codec_info = Ref{};
+    // "Cache the raw FileIO object to speed up 'closed' checks": an exact buffered stream over an exact FileIO, held from here
+    // on, past detach(), and asked, not the buffer, whether the file is closed (RL-832)
+    const ClassObject* kind = type_of(buffer);
+    if (kind == types().buffered_reader_ || kind == types().buffered_writer_ || kind == types().buffered_random_) {
+        Ref raw = optional_getattr(buffer, BELLA_NAME("raw"));
+        if (!raw.get().is_unset() && type_of(raw.get()) == types().file_io_) fld(t, TW_RAW) = raw.release();
+    }
+    Ref res = call_method(buffer, BELLA_NAME("seekable"));
+    bool r = truth(res.get());
+    res = Ref{};
+    t->seekable = t->telling = r;
+    t->has_read1 = has_attr(buffer, BELLA_NAME("read1"));   // PyObject_HasAttrWithError
+    t->encoding_start_of_stream = false;
+    fix_encoder_state(t);
+    t->ok = 1;
+}
+Ref tw_init_slot(Obj self, Args a) {             // the clinic: buffer, encoding=None, errors=None, newline=None, line_buffering, write_through
+    Obj given[6] = {absent(), absent(), absent(), absent(), absent(), absent()};
+    Ref held;
+    if (a.nkw == 0 && a.npos >= 1 && a.npos <= 6) {
+        for (std::size_t i = 0; i < a.npos; ++i) given[i] = a.pos(i);
+    } else {
+        held = clinic_unpack("TextIOWrapper", {"buffer", "encoding", "errors", "newline", "line_buffering", "write_through"}, 0, 1, 6, a);
+        auto& items = static_cast<List*>(held.get().object())->items;
+        for (std::size_t i = 0; i < 6; ++i) given[i] = items[i];
+    }
+    std::optional<std::string> encoding = optional_c_string(given[1], "encoding");
+    std::optional<std::string> newline = optional_c_string(given[3], "newline");
+    bool line_buffering = given[4] != absent() && truth(given[4]);
+    bool write_through = given[5] != absent() && truth(given[5]);
+    tw_init(tio(self), given[0], std::move(encoding), given[2], newline, line_buffering, write_through);
+    return none_ref();
+}
+
+// ---- the methods ----
+
+Ref tw_detach(Obj self, Args a) {
+    noargs(a, "TextIOWrapper.detach");
+    TextIOObject* t = tio(self);
+    file_flush(self);
+    Ref buffer = tw_buffer(t);                   // "_PyFile_Flush could detach before returning"
+    tw_clear(t, TW_BUFFER);
+    t->detached = true;
+    return buffer;
+}
+Ref tw_write(Obj self, Args a) {
+    onearg(a, "TextIOWrapper.write");
+    Obj given = a.pos(0);
+    if (!is_str(given)) bad_argument("write", "argument", "str", given);
+    TextIOObject* t = tio(self);
+    tw_check_attached(t);
+    tw_check_closed(self, t);
+    if (fld(t, TW_ENCODER).is_unset()) unsupported("not writable");
+    Ref text = Ref::share(given);
+    std::int64_t textlen = str_length(given);
+    auto has = [](Obj s, char c) { return static_cast<const Str*>(s.object())->text.find(c) != std::string::npos; };   // UTF-8: no byte of a newline inside another character
+    bool haslf = false;
+    if ((t->writetranslate && !t->writenl.empty()) || t->line_buffering)
+        if (has(text.get(), '\n')) haslf = true;
+    if (haslf && t->writetranslate && !t->writenl.empty()) {   // the text's own replace
+        Ref lf = str_new("\n");
+        Ref nl = str_new(t->writenl);
+        text = call_method(text.get(), BELLA_NAME("replace"), {lf.get(), nl.get()});
+    }
+    bool text_needflush = t->write_through;
+    bool needflush = t->line_buffering && (haslf || has(text.get(), '\r'));
+    Ref b;
+    if (t->encodefunc != ENCODE_NONE) {
+        if (!is_str(text.get())) throw NotImplemented("TextIOWrapper.write: a str whose replace() returns no str (the C reads it as one)");
+        const Str* s = static_cast<const Str*>(text.get().object());
+        if (s->ascii && textlen <= t->chunk_size && ascii_compatible(t->encodefunc)) {   // kept as it is until the flush (bpo-43260)
+            b = Ref::share(text.get());
+        } else {
+            try {
+                b = tw_encode(t, text.get());
+            } catch (const PyError& e) {
+                t->encoding_start_of_stream = false;   // set before the C looks at the result
+                rethrow(e);
+            }
+        }
+        t->encoding_start_of_stream = false;
+    } else {
+        b = call_method(fld(t, TW_ENCODER), BELLA_NAME("encode"), {text.get()});
+    }
+    bool same = b.get() == text.get();
+    text = Ref{};
+    if (!same && !is_bytes(b.get())) {
+        std::string message = "encoder should return a bytes object, not '" + tp_name_200(b.get()) + "'";
+        b = Ref{};
+        raise_new("TypeError", message);
+    }
+    if (same && !is_str(b.get())) throw NotImplemented("TextIOWrapper.write: an encoder that returns its argument, which is no str (the C reads it as one)");
+    std::int64_t bytes_len = same ? str_length(b.get()) : static_cast<std::int64_t>(octets(b.get()).size());
+    if (bytes_len >= t->chunk_size) {            // no concatenating of large data: the pending octets go first (gh-87426)
+        while (!fld(t, TW_PENDING).is_unset()) tw_writeflush(t);
+    }
+    if (bytes_len > 0) {
+        Obj& pending = fld(t, TW_PENDING);
+        if (pending.is_unset()) {
+            pending = b.release();
+        } else if (!is_kind(pending, Kind::List)) {
+            Ref list = list_new({pending, b.get()});
+            decref(std::exchange(pending, list.release()));
+            b = Ref{};
+        } else {
+            list_append(pending, b.get());
+            b = Ref{};
+        }
+        t->pending_bytes_count += bytes_len;
+    } else {
+        b = Ref{};
+    }
+    if (t->pending_bytes_count >= t->chunk_size || needflush || text_needflush) tw_writeflush(t);
+    if (needflush) {
+        Ref buffer = tw_buffer(t);
+        file_flush(buffer.get());
+    }
+    if (!fld(t, TW_SNAPSHOT).is_unset()) {
+        tw_set_decoded(t, Ref{});
+        tw_clear(t, TW_SNAPSHOT);
+    }
+    if (!fld(t, TW_DECODER).is_unset()) Ref r = call_method(fld(t, TW_DECODER), BELLA_NAME("reset"));
+    return int_from_i64(textlen);
+}
+Ref tw_read(Obj self, Args a) {
+    clinic(a, "read", "TextIOWrapper.read", 0, 1);
+    std::int64_t n = a.npos > 0 ? optional_ssize(a.pos(0), -1) : -1;
+    TextIOObject* t = tio(self);
+    tw_check_attached(t);
+    tw_check_closed(self, t);
+    if (fld(t, TW_DECODER).is_unset()) unsupported("not readable");
+    tw_writeflush(t);
+    if (n < 0) {                                 // all of it
+        Ref bytes = buffer_call0(t, BELLA_NAME("read"));
+        if (bytes.get() == None()) {
+            bytes = Ref{};
+            raise_new("BlockingIOError", "Read returned None.");
+        }
+        Obj decoder = fld(t, TW_DECODER);        // whatever read() gave: the decoder says what it takes (RL-717)
+        Ref decoded = type_of(decoder) == types().nl_decoder_ ? nl_decode_impl(decoder, bytes.get(), true)
+                                                               : call_method(decoder, BELLA_NAME("decode"), {bytes.get(), boolean(true)});
+        bytes = Ref{};
+        check_decoded(decoded.get());
+        Ref result = tw_get_decoded(t, -1);
+        result = append_str(std::move(result), decoded.get());   // PyUnicode_AppendAndDel (RL-718)
+        decoded = Ref{};
+        if (!fld(t, TW_SNAPSHOT).is_unset()) {
+            tw_set_decoded(t, Ref{});
+            tw_clear(t, TW_SNAPSHOT);
+        }
+        return result;
+    }
+    std::int64_t remaining = n;
+    Ref result = tw_get_decoded(t, n);
+    remaining -= str_length(result.get());
+    Ref chunks;
+    while (remaining > 0) {                      // chunks until there are n characters
+        bool res;
+        try {
+            res = tw_read_chunk(t, remaining);
+        } catch (const PyError& e) {
+            if (trap_eintr(e)) continue;
+            rethrow(e);
+        }
+        if (!res) break;                         // the end of the file
+        if (chunks.get().is_unset()) chunks = list_new({});
+        if (str_length(result.get()) > 0) list_append(chunks.get(), result.get());
+        result = Ref{};
+        result = tw_get_decoded(t, remaining);
+        remaining -= str_length(result.get());
+    }
+    if (!chunks.get().is_unset()) {              // a join of the pieces, even where one is all of it (RL-718)
+        list_append(chunks.get(), result.get());
+        result = join_pieces(chunks.get());
+        chunks = Ref{};
+    }
+    return result;
+}
+Ref tw_readline_m(Obj self, Args a) {
+    clinic(a, "readline", "TextIOWrapper.readline", 0, 1);
+    std::int64_t size = a.npos > 0 ? ssize_index(a.pos(0)) : -1;
+    TextIOObject* t = tio(self);
+    tw_check_attached(t);
+    return tw_readline(self, t, size);
+}
+Ref tw_flush(Obj self, Args a) {
+    noargs(a, "TextIOWrapper.flush");
+    TextIOObject* t = tio(self);
+    tw_check_attached(t);
+    tw_check_closed(self, t);
+    t->telling = t->seekable;
+    tw_writeflush(t);
+    return buffer_call0(t, BELLA_NAME("flush"));
+}
+Ref tw_close(Obj self, Args a) {
+    noargs(a, "TextIOWrapper.close");
+    TextIOObject* t = tio(self);
+    tw_check_attached(t);
+    Ref res = tw_closed_impl(t);
+    bool closed = truth(res.get());
+    res = Ref{};
+    if (closed) return none_ref();               // already closed
+    if (t->detached) return none_ref();          // gh-142594
+    if (t->finalizing) {
+        try {
+            Ref r = buffer_call1(t, BELLA_NAME("_dealloc_warn"), self);
+        } catch (const PyError&) {               // PyErr_Clear
+        }
+    }
+    std::optional<PyError> failed, second;
+    try {
+        file_flush(self);
+    } catch (const PyError& e) {
+        failed.emplace(e);
+    }
+    Ref ret;
+    try {
+        ret = buffer_call0(t, BELLA_NAME("close"));
+    } catch (const PyError& e) {
+        second.emplace(e);
+    }
+    if (failed) {                                // _PyErr_ChainExceptions1, then Py_CLEAR(res) (RL-472, RL-759)
+        if (second) set_exception_field(second->exc.get(), "__context__", failed->exc.get());
+        ret = Ref{};
+    }
+    if (second) reraise_as_is(second->exc.get());
+    if (failed) reraise_as_is(failed->exc.get());
+    return ret;
+}
+Ref tw_fileno(Obj self, Args a) {
+    noargs(a, "TextIOWrapper.fileno");
+    return buffer_call0(tio(self), BELLA_NAME("fileno"));
+}
+Ref tw_seekable(Obj self, Args a) {
+    noargs(a, "TextIOWrapper.seekable");
+    return buffer_call0(tio(self), BELLA_NAME("seekable"));
+}
+Ref tw_readable(Obj self, Args a) {
+    noargs(a, "TextIOWrapper.readable");
+    return buffer_call0(tio(self), BELLA_NAME("readable"));
+}
+Ref tw_writable(Obj self, Args a) {
+    noargs(a, "TextIOWrapper.writable");
+    return buffer_call0(tio(self), BELLA_NAME("writable"));
+}
+Ref tw_isatty(Obj self, Args a) {
+    noargs(a, "TextIOWrapper.isatty");
+    return buffer_call0(tio(self), BELLA_NAME("isatty"));
+}
+Ref tw_truncate(Obj self, Args a) {
+    clinic(a, "truncate", "TextIOWrapper.truncate", 0, 1);
+    Obj pos = a.npos > 0 ? a.pos(0) : None();
+    TextIOObject* t = tio(self);
+    tw_check_attached(t);
+    file_flush(self);
+    return buffer_call1(t, BELLA_NAME("truncate"), pos);
+}
+Ref tw_seek(Obj self, Args a) {
+    clinic(a, "seek", "TextIOWrapper.seek", 1, 2);
+    Ref cookie_obj = Ref::share(a.pos(0));
+    int whence = a.npos > 1 ? c_int(a.pos(1)) : 0;
+    TextIOObject* t = tio(self);
+    tw_check_attached(t);
+    tw_check_closed(self, t);
+    if (!t->seekable) unsupported("underlying stream is not seekable");
+    Obj zero = Obj::small(0);
+    switch (whence) {
+        case 1:                                  // SEEK_CUR: to the current position, which syncs the buffer
+            if (!rich_bool(cookie_obj.get(), zero, CmpOp::Eq)) unsupported("can't do nonzero cur-relative seeks");
+            cookie_obj = Ref{};
+            cookie_obj = call_method(self, BELLA_NAME("tell"));
+            break;
+        case 2: {                                // SEEK_END
+            if (!rich_bool(cookie_obj.get(), zero, CmpOp::Eq)) unsupported("can't do nonzero end-relative seeks");
+            file_flush(self);
+            tw_set_decoded(t, Ref{});
+            tw_clear(t, TW_SNAPSHOT);
+            if (!fld(t, TW_DECODER).is_unset()) Ref r = call_method(fld(t, TW_DECODER), BELLA_NAME("reset"));
+            Ref buf = tw_buffer(t);
+            Ref two = int_from_i64(2);
+            Ref res = call_method(buf.get(), BELLA_NAME("seek"), {zero, two.get()});
+            buf = Ref{};
+            cookie_obj = Ref{};
+            if (!fld(t, TW_ENCODER).is_unset()) encoder_reset(t, rich_bool(res.get(), zero, CmpOp::Eq));   // at 0: the start
+            return res;
+        }
+        case 0:
+            break;
+        default:
+            raise_new("ValueError", "invalid whence (" + std::to_string(whence) + ", should be 0, 1 or 2)");
+    }
+    if (rich_bool(cookie_obj.get(), zero, CmpOp::Lt)) {
+        Ref shown = repr_of(cookie_obj.get());
+        raise_new("ValueError", "negative seek position " + name_arg(shown.get())->text);
+    }
+    file_flush(self);
+    // back to the safe start point, and read(chars_to_skip) replayed from there
+    Cookie cookie = parse_cookie(cookie_obj.get());
+    {
+        Ref posobj = int_from_i64(cookie.start_pos);
+        Ref res = buffer_call1(t, BELLA_NAME("seek"), posobj.get());
+    }
+    tw_set_decoded(t, Ref{});
+    tw_clear(t, TW_SNAPSHOT);
+    if (!fld(t, TW_DECODER).is_unset()) decoder_setstate(t, cookie);
+    if (cookie.chars_to_skip) {                  // as _read_chunk: the decoder fed, a snapshot kept
+        Ref to_feed = int_from_i64(cookie.bytes_to_feed);
+        Ref input_chunk = buffer_call1(t, BELLA_NAME("read"), to_feed.get());
+        to_feed = Ref{};
+        if (!is_bytes(input_chunk.get())) {
+            std::string message = "underlying read() should have returned a bytes object, not '" + tp_name_200(input_chunk.get()) + "'";
+            input_chunk = Ref{};
+            raise_new("TypeError", message);
+        }
+        Ref flags = int_from_i64(cookie.dec_flags);
+        tw_store(t, TW_SNAPSHOT, tuple_new({flags.get(), input_chunk.get()}));
+        if (fld(t, TW_DECODER).is_unset()) raise_new("SystemError", "null argument to internal routine");   // PyObject_CallMethodObjArgs(NULL, ...)
+        Ref decoded = call_method(fld(t, TW_DECODER), BELLA_NAME("decode"), {input_chunk.get(), boolean(cookie.need_eof != 0)});
+        check_decoded(decoded.get());
+        tw_set_decoded(t, std::move(decoded));
+        if (str_length(fld(t, TW_DECODED)) < cookie.chars_to_skip) raise_new("OSError", "can't restore logical file position");
+        t->decoded_chars_used = cookie.chars_to_skip;
+    } else {
+        Ref flags = int_from_i64(cookie.dec_flags);
+        Ref empty = bytes_new("");
+        tw_store(t, TW_SNAPSHOT, tuple_new({flags.get(), empty.get()}));
+    }
+    if (!fld(t, TW_ENCODER).is_unset()) encoder_reset(t, cookie.start_pos == 0 && cookie.dec_flags == 0);   // the BOM
+    return cookie_obj;
+}
+// tell's DECODER_GETSTATE: the decoder's pending bytes' length and its flag ("Oi;illegal decoder state": the flag converted
+// before the first item is looked at, RL-737)
+std::pair<std::int64_t, int> tell_state(TextIOObject* t) {
+    Ref state = call_method(fld(t, TW_DECODER), BELLA_NAME("getstate"));
+    if (!is_kind(state.get(), Kind::Tuple)) raise_new("TypeError", "illegal decoder state");
+    const auto& items = static_cast<Tuple*>(state.get().object())->items;
+    if (items.size() != 2) raise_new("TypeError", "illegal decoder state");
+    int flags = format_i(items[1]);
+    if (!is_bytes(items[0]))
+        raise_new("TypeError", "illegal decoder state: the first item should be a bytes object, not '" + tp_name_200(items[0]) + "'");
+    return {static_cast<std::int64_t>(octets(items[0]).size()), flags};
+}
+std::int64_t tell_decode(TextIOObject* t, std::string_view data) {   // DECODER_DECODE: decode(bytes), the characters' count
+    Ref bytes = bytes_new(data);
+    Ref decoded = call_method(fld(t, TW_DECODER), BELLA_NAME("decode"), {bytes.get()});
+    check_decoded(decoded.get());
+    return str_length(decoded.get());
+}
+Ref tw_tell(Obj self, Args a) {
+    noargs(a, "TextIOWrapper.tell");
+    TextIOObject* t = tio(self);
+    tw_check_attached(t);
+    tw_check_closed(self, t);
+    if (!t->seekable) unsupported("underlying stream is not seekable");
+    if (!t->telling) raise_new("OSError", "telling position disabled by next() call");
+    tw_writeflush(t);
+    file_flush(self);
+    Ref posobj = buffer_call0(t, BELLA_NAME("tell"));
+    if (fld(t, TW_DECODER).is_unset() || fld(t, TW_SNAPSHOT).is_unset()) return posobj;
+    Cookie cookie;
+    {
+        Ref i = is_int(posobj.get()) ? Ref::share(posobj.get()) : int_index_of(posobj.get());   // PyLong_AsLongLong
+        posobj = Ref{};
+        if (!int_fits_i64(i.get(), cookie.start_pos)) raise_new("OverflowError", "int too big to convert");
+    }
+    // the snapshot's flag as a C int ("iO"), and its bytes, held: a reentrant seek can drop the snapshot
+    Ref snapshot = Ref::share(fld(t, TW_SNAPSHOT));
+    const auto& snap = static_cast<Tuple*>(snapshot.get().object())->items;
+    cookie.dec_flags = format_i(snap[0]);
+    Ref next_input = Ref::share(snap[1]);
+    snapshot = Ref{};
+    const std::string& input = octets(next_input.get());
+    cookie.start_pos -= static_cast<std::int64_t>(input.size());
+    if (t->decoded_chars_used == 0) return build_cookie(cookie);   // not moved from the snapshot point
+    std::int64_t chars_to_skip = t->decoded_chars_used;
+    Ref saved_state = call_method(fld(t, TW_DECODER), BELLA_NAME("getstate"));   // given back at the end
+    std::optional<PyError> failed;
+    try {
+        // a fast search for a start point close to the position
+        auto skip_bytes = static_cast<std::int64_t>(t->b2cratio * static_cast<double>(chars_to_skip));
+        std::int64_t skip_back = 1;
+        // the C asserts skip_bytes <= len(next_input) and, built without the assert, reads past the snapshot's bytes when the
+        // ratio is stale after a seek; the cap keeps the asserted invariant
+        skip_bytes = std::min(skip_bytes, static_cast<std::int64_t>(input.size()));
+        while (skip_bytes > 0) {
+            decoder_setstate(t, cookie);
+            std::int64_t chars_decoded = tell_decode(t, std::string_view(input).substr(0, static_cast<std::size_t>(skip_bytes)));
+            if (chars_decoded <= chars_to_skip) {
+                auto [pending, flags] = tell_state(t);
+                if (pending == 0) {              // before the position, and no bytes held in the decoder
+                    cookie.dec_flags = flags;
+                    chars_to_skip -= chars_decoded;
+                    break;
+                }
+                skip_bytes -= pending;
+                skip_back = 1;
+            } else {
+                skip_bytes -= skip_back;
+                skip_back *= 2;
+            }
+        }
+        if (skip_bytes <= 0) {
+            skip_bytes = 0;
+            decoder_setstate(t, cookie);
+        }
+        cookie.start_pos += skip_bytes;
+        cookie.chars_to_skip = static_cast<std::int32_t>(chars_to_skip);
+        if (chars_to_skip != 0) {                // a byte at a time from there, noting the last safe start point on the way
+            std::int64_t chars_decoded = 0;
+            auto at = static_cast<std::size_t>(skip_bytes);
+            const std::size_t end = input.size();
+            while (at < end) {
+                chars_decoded += tell_decode(t, std::string_view(input).substr(at, 1));
+                cookie.bytes_to_feed += 1;
+                auto [pending, flags] = tell_state(t);
+                if (pending == 0 && chars_decoded <= chars_to_skip) {   // a safe start point
+                    cookie.start_pos += cookie.bytes_to_feed;
+                    chars_to_skip -= chars_decoded;
+                    cookie.dec_flags = flags;
+                    cookie.bytes_to_feed = 0;
+                    chars_decoded = 0;
+                }
+                if (chars_decoded >= chars_to_skip) break;
+                ++at;
+            }
+            if (at == end) {                     // not enough decoded data: the end signalled to get more
+                Ref empty = bytes_new("");
+                Ref decoded = call_method(fld(t, TW_DECODER), BELLA_NAME("decode"), {empty.get(), boolean(true)});
+                check_decoded(decoded.get());
+                chars_decoded += str_length(decoded.get());
+                cookie.need_eof = 1;
+                if (chars_decoded < chars_to_skip) raise_new("OSError", "can't reconstruct logical file position");
+            }
+        }
+    } catch (const PyError& e) {
+        failed.emplace(e);
+    }
+    next_input = Ref{};
+    if (failed) {
+        // "fail:": the decoder given its state back with the error pending, and what that raises has the error as its context
+        // (_PyErr_ChainExceptions1, RL-742)
+        std::optional<PyError> second;
+        try {
+            Ref r = call_method(fld(t, TW_DECODER), BELLA_NAME("setstate"), {saved_state.get()});
+        } catch (const PyError& e) {
+            second.emplace(e);
+        }
+        saved_state = Ref{};
+        if (second) {
+            set_exception_field(second->exc.get(), "__context__", failed->exc.get());
+            reraise_as_is(second->exc.get());
+        }
+        reraise_as_is(failed->exc.get());
+    }
+    Ref r = call_method(fld(t, TW_DECODER), BELLA_NAME("setstate"), {saved_state.get()});
+    saved_state = Ref{};
+    r = Ref{};
+    cookie.chars_to_skip = static_cast<std::int32_t>(chars_to_skip);   // the last safe start point's
+    return build_cookie(cookie);
+}
+
+// reconfigure (the author's decision of 2026-12-03 on RL-1147): the arguments' types, the refusal once something is read,
+// the newline, the two flags, a flush, then the newline and the encoding set
+std::int64_t optional_bool(Obj v, bool default_value) {   // convert_optional_bool: None keeps it, else PyLong_AsLong != 0
+    if (v == None()) return default_value;
+    return c_long(v) != 0;
+}
+void change_encoding(TextIOObject* t, Obj encoding, Obj errors, bool newline_changed) {   // textiowrapper_change_encoding
+    if (encoding == None() && errors == None() && !newline_changed) return;
+    Ref enc, err;
+    if (encoding == None()) {
+        if (fld(t, TW_ENCODING).is_unset()) throw NotImplemented("TextIOWrapper.reconfigure() of a stream with no encoding (the C reads NULL)");
+        enc = Ref::share(fld(t, TW_ENCODING));
+        err = Ref::share(errors == None() ? fld(t, TW_ERRORS) : errors);
+    } else {
+        enc = static_cast<const Str*>(encoding.object())->text == "locale" ? str_new("UTF-8") : Ref::share(encoding);   // (D-15)
+        err = Ref::share(errors == None() ? Obj::of(BELLA_NAME("strict")) : errors);
+    }
+    std::string c_encoding = c_utf8(enc.get());
+    std::string c_errors = c_utf8(err.get());
+    Ref codec_info = lookup_text_encoding(c_encoding);
+    set_decoder(t, codec_info.get(), c_errors);
+    set_encoder(t, codec_info.get(), c_errors);
+    codec_info = Ref{};
+    tw_store(t, TW_ENCODING, std::move(enc));
+    tw_store(t, TW_ERRORS, std::move(err));
+    t->errors_c = c_errors;
+    fix_encoder_state(t);
+}
+Ref tw_reconfigure(Obj self, Args a) {
+    Obj given[5] = {None(), None(), absent(), None(), None()};
+    Ref held;
+    if (a.npos != 0 || a.nkw != 0) {
+        held = clinic_unpack("reconfigure", {"encoding", "errors", "newline", "line_buffering", "write_through"}, 0, 0, 0, a);
+        auto& items = static_cast<List*>(held.get().object())->items;
+        for (std::size_t i = 0; i < 5; ++i)
+            if (items[i] != absent()) given[i] = items[i];
+    }
+    Obj encoding = given[0], errors = given[1], newline_obj = given[2];
+    auto must_be = [](Obj v, const char* name) {
+        if (v != None() && !is_str(v)) raise_new("TypeError", std::string("reconfigure() argument '") + name + "' must be str or None, not " + type_of(v)->name);
+    };
+    must_be(encoding, "encoding");
+    must_be(errors, "errors");
+    if (newline_obj != absent()) must_be(newline_obj, "newline");
+    TextIOObject* t = tio(self);
+    if (!fld(t, TW_DECODED).is_unset() && (encoding != None() || errors != None() || newline_obj != absent()))   // something read
+        unsupported("It is not possible to set the encoding or newline of stream after the first read");
+    std::optional<std::string> newline;
+    if (newline_obj != absent() && newline_obj != None()) {
+        newline = c_utf8(newline_obj);
+        validate_newline(newline);
+    }
+    bool line_buffering = optional_bool(given[3], t->line_buffering) != 0;
+    bool write_through = optional_bool(given[4], t->write_through) != 0;
+    file_flush(self);
+    t->b2cratio = 0;
+    if (newline_obj != absent()) set_newline(t, newline);
+    change_encoding(t, encoding, errors, newline_obj != absent());
+    t->line_buffering = line_buffering;
+    t->write_through = write_through;
+    return none_ref();
+}
+
+Ref tw_iternext(Obj self) {                       // textiowrapper_iternext
+    TextIOObject* t = tio(self);
+    tw_check_attached(t);
+    t->telling = false;
+    Ref line;
+    if (type_of(self) == types().text_io_wrapper_) {   // "Skip method call overhead for speed"
+        line = tw_readline(self, t, -1);
+    } else {
+        line = call_method(self, BELLA_NAME("readline"));
+        if (!is_str(line.get())) {
+            std::string message = "readline() should have returned a str object, not '" + tp_name_200(line.get()) + "'";
+            line = Ref{};
+            raise_new("OSError", message);
+        }
+    }
+    if (str_length(line.get()) == 0) {           // the end, or it would have blocked
+        line = Ref{};
+        tw_clear(t, TW_SNAPSHOT);
+        t->telling = t->seekable;
+        return Ref{};
+    }
+    return line;
+}
+Ref tw_next_slot(Obj self, Args a) {
+    if (a.nkw != 0) raise_new("TypeError", "wrapper __next__() takes no keyword arguments");
+    if (a.npos != 0) raise_new("TypeError", "expected 0 arguments, got " + std::to_string(a.npos));
+    Ref v = tw_iternext(self);
+    if (!is_end(v)) return v;
+    Ref exc = invoke(Obj::of(exception_class("StopIteration")), {});
+    raise(exc.get());
+}
+Ref tw_repr(Obj self, Args a) {                  // textiowrapper_repr, as the slot wrapper __repr__
+    if (a.nkw != 0) raise_new("TypeError", "wrapper __repr__() takes no keyword arguments");
+    if (a.npos != 0) raise_new("TypeError", "expected 0 arguments, got " + std::to_string(a.npos));
+    TextIOObject* t = tio(self);
+    std::string type_name = cut_utf8(type_of(self)->name, 100);
+    tw_check_initialized(t);
+    std::string res = "<" + type_name;
+    if (repr_enter(self) > 0) raise_new("RuntimeError", "reentrant call inside " + type_name + ".__repr__");
+    ReprGuard guard{self};
+    Ref nameobj;
+    bool ignored = false;
+    try {
+        nameobj = optional_getattr(self, BELLA_NAME("name"));
+    } catch (const PyError& e) {                 // a ValueError (a detached stream's) is ignored
+        if (!isinstance(e.exc.get(), exception_class("ValueError"))) rethrow(e);
+        ignored = true;
+    }
+    if (!ignored && !nameobj.get().is_unset()) {
+        Ref shown = repr_of(nameobj.get());
+        nameobj = Ref{};
+        res += " name=" + name_arg(shown.get())->text;
+    }
+    Ref modeobj = optional_getattr(self, BELLA_NAME("mode"));
+    if (!modeobj.get().is_unset()) {
+        Ref shown = repr_of(modeobj.get());
+        modeobj = Ref{};
+        res += " mode=" + name_arg(shown.get())->text;
+    }
+    Ref shown = repr_of(fld(t, TW_ENCODING));
+    return str_new(res + " encoding=" + name_arg(shown.get())->text + ">");
+}
+Ref tw_getstate(Obj self, Args a) {              // _PyIOBase_cannot_pickle
+    noargs(a, "TextIOWrapper.__getstate__");
+    raise_new("TypeError", "cannot pickle '" + cut_utf8(short_type_name(self), 100) + "' instances");
+}
+Ref tw_name_get(Obj self) { return buffer_getattr(tio(self), BELLA_NAME("name")); }
+Ref tw_closed_get(Obj self) { return tw_closed_impl(tio(self)); }
+Ref tw_newlines_get(Obj self) {                  // the decoder's newlines, whatever decoder it is; None where it has none
+    TextIOObject* t = tio(self);
+    tw_check_attached(t);
+    if (fld(t, TW_DECODER).is_unset()) return none_ref();
+    Ref res = optional_getattr(fld(t, TW_DECODER), BELLA_NAME("newlines"));
+    if (res.get().is_unset()) return none_ref();
+    return res;
+}
+Ref tw_errors_get(Obj self) {                    // CHECK_INITIALIZED alone: a detached stream still says
+    TextIOObject* t = tio(self);
+    tw_check_initialized(t);
+    return Ref::share(fld(t, TW_ERRORS));
+}
+Ref tw_chunk_size_get(Obj self) {
+    TextIOObject* t = tio(self);
+    tw_check_attached(t);
+    return int_from_i64(t->chunk_size);
+}
+void tw_chunk_size_set(Obj self, Obj value) {
+    if (value.is_unset())
+        raise_new("AttributeError", "attribute '_CHUNK_SIZE' of '" + cut_utf8(type_of(self)->name, 100) + "' objects cannot be deleted");
+    TextIOObject* t = tio(self);
+    tw_check_attached(t);
+    std::int64_t n = index_value(value, "ValueError");   // PyNumber_AsSsize_t(value, PyExc_ValueError)
+    if (n <= 0) raise_new("ValueError", "a strictly positive integer is required");
+    t->chunk_size = n;
+}
+Ref tw_buffer_get(Obj self) { return tw_buffer(tio(self)); }
+Ref tw_encoding_get(Obj self) {                  // the member encoding: None where it is NULL
+    Obj e = fld(tio(self), TW_ENCODING);
+    return e.is_unset() ? none_ref() : Ref::share(e);
+}
+Ref tw_line_buffering_get(Obj self) { return Ref::steal(boolean(tio(self)->line_buffering)); }
+Ref tw_write_through_get(Obj self) { return Ref::steal(boolean(tio(self)->write_through)); }
+void readonly_member_set(Obj, Obj) { raise_new("AttributeError", "readonly attribute"); }
+Ref tw_finalizing_get(Obj self) { return Ref::steal(boolean(tio(self)->finalizing)); }
+void tw_finalizing_set(Obj self, Obj value) {    // a Py_T_BOOL member: True and False alone, never deleted
+    if (value.is_unset()) raise_new("TypeError", "can't delete numeric/char attribute");
+    if (value != Obj::of(TRUE) && value != Obj::of(FALSE)) raise_new("TypeError", "attribute value type must be bool");
+    tio(self)->finalizing = value == Obj::of(TRUE);
+}
+
 // ---- the types ----
 
 void put_method(ClassObject* c, const char* name, NativeFn fn) {   // a method descriptor, or the slot wrapper CPython has there
@@ -2512,6 +3935,8 @@ StringIOObject::StringIOObject(ClassObject* c) : Extensible(Kind::StringIO, type
 FileIOObject::FileIOObject(ClassObject* c) : Extensible(Kind::FileIO, types().file_io_, c, true) {}
 BufferedObject::BufferedObject(ClassObject* c) : Extensible(Kind::Buffered, buffered_type(c), c, true) {}
 BufferedRWPairObject::BufferedRWPairObject(ClassObject* c) : Extensible(Kind::BufferedRWPair, types().buffered_rwpair_, c, true) {}
+TextIOObject::TextIOObject(ClassObject* c) : Extensible(Kind::TextIO, types().text_io_wrapper_, c, true) {}
+NLDecoderObject::NLDecoderObject(ClassObject* c) : Extensible(Kind::NLDecoder, types().nl_decoder_, c) {}
 ClassObject* buffered_type_of(const ClassObject* c) { return buffered_type(c); }
 
 // the nearest of _io's types in the class's MRO: one of the four bases (whose tp_new is object_new), StringIO or FileIO
@@ -2519,7 +3944,8 @@ const ClassObject* nearest_io_type(const ClassObject* c) {
     const Types& t = types();
     for (const ClassObject* k : c->mro)
         if (k == t.string_io_ || k == t.file_io_ || k == t.buffered_reader_ || k == t.buffered_writer_ || k == t.buffered_random_ ||
-            k == t.buffered_rwpair_ || k == t.io_base_ || k == t.raw_io_base_ || k == t.buffered_io_base_ || k == t.text_io_base_) return k;
+            k == t.buffered_rwpair_ || k == t.text_io_wrapper_ || k == t.nl_decoder_ || k == t.io_base_ || k == t.raw_io_base_ ||
+            k == t.buffered_io_base_ || k == t.text_io_base_) return k;
     return nullptr;
 }
 bool io_object_new(const ClassObject* c) {
@@ -2533,6 +3959,17 @@ Object* allocate_instance(ClassObject* c) {
     if (k == types().file_io_) return new FileIOObject(c);
     if (k == types().buffered_rwpair_) return new BufferedRWPairObject(c);
     if (k == types().buffered_reader_ || k == types().buffered_writer_ || k == types().buffered_random_) return new BufferedObject(c);
+    if (k == types().nl_decoder_) return new NLDecoderObject(c);
+    if (k == types().text_io_wrapper_) {
+        // TextIOWrapper's C fields at their places (TwField): a class that derives from it and from another type with C fields of
+        // its own has another layout, which CPython refuses as a lay-out conflict
+        static const char* const names[TW_COUNT] = {"buffer", "encoding", "encoder", "decoder", "readnl", "decoded_chars", "pending_bytes",
+                                                    "snapshot", "errors", "raw"};
+        for (std::uint32_t i = 0; i < TW_COUNT; ++i)
+            if (c->hidden_fields.size() <= i || c->hidden_fields[i] != intern(names[i]))
+                throw NotImplemented("a class that derives from TextIOWrapper and another type with C fields of its own");
+        return new TextIOObject(c);
+    }
     return new IOBaseObject(c);
 }
 
@@ -2585,16 +4022,13 @@ Ref stringio_iternext(Obj self) {                // stringio_iternext
     if (static_cast<const Str*>(line.get().object())->length == 0) return Ref{};   // EOF
     return line;
 }
-Ref i_io_stringio(Args a) {                      // (IncrementalNewlineDecoder, _nl_decode): the type
-    nl_decoder_class() = Ref::share(a.pos(0));
-    nl_decode() = Ref::share(a.pos(1));
-    return Ref::share(Obj::of(types().string_io_));
+Ref textio_iternext(Obj self) { return tw_iternext(self); }
+Ref i_io_stringio(Args) { return Ref::share(Obj::of(types().string_io_)); }   // _io.StringIO (D15)
+Ref i_io_textio(Args) {                          // _io.TextIOWrapper, _io.IncrementalNewlineDecoder (D15)
+    return tuple_new({Obj::of(types().text_io_wrapper_), Obj::of(types().nl_decoder_)});
 }
 
 Ref i_io_fileio(Args) { return Ref::share(Obj::of(types().file_io_)); }   // _io.FileIO (D15)
-Ref i_io_fileio_closed(Args a) {                 // _PyFileIO_closed(raw): the descriptor of a FileIO the caller knows it is
-    return Ref::steal(boolean(static_cast<FileIOObject*>(a.pos(0).object())->fd < 0));
-}
 Ref i_io_buffered(Args) {                         // _io.BufferedReader, BufferedWriter, BufferedRandom, BufferedRWPair (D15)
     const Types& t = types();
     return tuple_new({Obj::of(t.buffered_reader_), Obj::of(t.buffered_writer_), Obj::of(t.buffered_random_), Obj::of(t.buffered_rwpair_)});
@@ -2770,6 +4204,59 @@ void put_io_bases() {
              {"writable", pair_writable}, {"close", pair_close}, {"isatty", pair_isatty}})
         put_method(t.buffered_rwpair_, name, fn);
     put_getset(t.buffered_rwpair_, "closed", pair_closed_get);
+    // IncrementalNewlineDecoder: incrementalnewlinedecoder_clear's order, the decoder then errors; no dict or weak references
+    // of its own (a deriving class's are let go of first, as subtype_dealloc does)
+    destroyer(Kind::NLDecoder) = [](Object* o) {
+        auto* d = static_cast<NLDecoderObject*>(o);
+        decref(std::exchange(d->decoder, Obj{}));
+        decref(std::exchange(d->errors, Obj{}));
+        detail::free_object(d);
+    };
+    detail::traverser(Kind::NLDecoder) = [](Object* o, std::vector<Object*>& out) {   // incrementalnewlinedecoder_traverse
+        auto* d = static_cast<NLDecoderObject*>(o);
+        detail::visit(d->decoder, out);
+        detail::visit(d->errors, out);
+    };
+    detail::clearer(Kind::NLDecoder) = [](Object* o) {   // incrementalnewlinedecoder_clear: not initialised from here on
+        auto* d = static_cast<NLDecoderObject*>(o);
+        decref(std::exchange(d->decoder, Obj{}));
+        decref(std::exchange(d->errors, Obj{}));
+    };
+    for (auto [name, fn] : std::initializer_list<std::pair<const char*, NativeFn>>{
+             {"__init__", nld_init}, {"decode", nld_decode}, {"getstate", nld_getstate}, {"setstate", nld_setstate}, {"reset", nld_reset}})
+        put_method(t.nl_decoder_, name, fn);
+    put_getset(t.nl_decoder_, "newlines", nld_newlines_get);
+    // TextIOWrapper: its C fields hidden ones in textiowrapper_clear's order (TwField), between the weak references and the dict
+    // (textiowrapper_dealloc); the collector's clear says the object is not initialised (textiowrapper_clear)
+    ClassObject* tw_type = t.text_io_wrapper_;
+    hidden(tw_type, {"buffer", "encoding", "encoder", "decoder", "readnl", "decoded_chars", "pending_bytes", "snapshot", "errors", "raw"});
+    for (std::uint32_t i = 0; i < TW_COUNT; ++i)
+        if (tw_type->state_index.at(tw_type->hidden_fields[i]) != i) throw std::logic_error("TextIOWrapper's fields out of place");
+    destroyer(Kind::TextIO) = [](Object* o) { detail::free_object(static_cast<TextIOObject*>(o)); };
+    detail::traverser(Kind::TextIO) = [](Object*, std::vector<Object*>&) {};   // textiowrapper_traverse: its fields, the header's
+    detail::clearer(Kind::TextIO) = [](Object* o) { static_cast<TextIOObject*>(o)->ok = 0; };
+    for (auto [name, fn] : std::initializer_list<std::pair<const char*, NativeFn>>{
+             {"__init__", tw_init_slot}, {"__repr__", tw_repr}, {"__next__", tw_next_slot}, {"detach", tw_detach},
+             {"reconfigure", tw_reconfigure}, {"write", tw_write}, {"read", tw_read}, {"readline", tw_readline_m}, {"flush", tw_flush},
+             {"close", tw_close}, {"fileno", tw_fileno}, {"seekable", tw_seekable}, {"readable", tw_readable}, {"writable", tw_writable},
+             {"isatty", tw_isatty}, {"seek", tw_seek}, {"tell", tw_tell}, {"truncate", tw_truncate}, {"__getstate__", tw_getstate}})
+        put_method(tw_type, name, fn);
+    put_getset(tw_type, "name", tw_name_get);
+    put_getset(tw_type, "closed", tw_closed_get);
+    put_getset(tw_type, "newlines", tw_newlines_get);
+    put_getset(tw_type, "errors", tw_errors_get);
+    put_getset(tw_type, "buffer", tw_buffer_get);
+    auto settable = [tw_type](const char* name, Ref (*get)(Obj), void (*set)(Obj, Obj)) {
+        auto* d = new GetSet(name, tw_type, get, set);
+        d->deletable = true;                     // the setter is asked, and says why not
+        d->flags |= IMMORTAL;
+        tw_type->attrs.set(intern(name), Obj::of(d));
+    };
+    settable("_CHUNK_SIZE", tw_chunk_size_get, tw_chunk_size_set);
+    settable("encoding", tw_encoding_get, readonly_member_set);   // members (Py_READONLY): "readonly attribute"
+    settable("line_buffering", tw_line_buffering_get, readonly_member_set);
+    settable("write_through", tw_write_through_get, readonly_member_set);
+    settable("_finalizing", tw_finalizing_get, tw_finalizing_set);   // a Py_T_BOOL member
 }
 
 }  // namespace bella
