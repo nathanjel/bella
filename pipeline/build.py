@@ -74,6 +74,7 @@ from pipeline.exclusions import excluded_uses  # noqa: E402
 from pipeline.l1 import grammar as L  # noqa: E402
 from pipeline.l1.frontend import lower  # noqa: E402
 from pipeline.l1.grammar import Unsupported  # noqa: E402
+from pipeline.typevocab import Typed  # noqa: E402
 from pipeline.l1.staged import features, source_text  # noqa: E402
 from pipeline.l2 import grammar as G  # noqa: E402
 from pipeline.l2 import wf as wf2  # noqa: E402
@@ -219,14 +220,16 @@ def prelude_state() -> frozenset[str]:
 def to_cpp(source: str, filename: str, namespace: str, prelude: bool = False, mode: str = "exec",
            future: frozenset[str] = frozenset(), looks: bool = True, tree: ast.Module | None = None,
            frames: dict[str, dict[str, typing.Any]] | None = None, unseen: bool = False,
-           class_lines: dict[str, int] | None = None, refuse: tuple[tuple[str, str], ...] = ()) -> str:
+           class_lines: dict[str, int] | None = None, refuse: tuple[tuple[str, str], ...] = (),
+           typed: list[Typed] | None = None) -> str:
+    """`typed`: the oracle's expressions of this text (pipeline/oracle.py), for a module of the program's own."""
     # the passes walk the tree by recursion, and a chain of operators, calls or elif branches is as deep as it is long: the
     # limit eval1's run has (pipeline/l1/run.py), and past it a refusal by name, not a traceback (review F17 #14)
     limit = sys.getrecursionlimit()
     sys.setrecursionlimit(max(limit, 20000))
     try:
         module: G.Module = lifetimes(to_l2(lower(source, filename, mode=mode, inherit_future=future, tree=tree, frames=frames,
-                                                 class_lines=class_lines)))
+                                                 class_lines=class_lines, typed=typed)))
         wf2.check(module, lifetimes=True)
         return emit_module(module, namespace, filename, prelude, looks, prelude_state() if prelude else frozenset(), unseen, refuse)
     except RecursionError:
@@ -238,7 +241,7 @@ def to_cpp(source: str, filename: str, namespace: str, prelude: bool = False, mo
 _LINE_AT_END = re.compile(r"\(line (\d+|\?)\)$")
 
 
-def refused_in(shown: str, lowering: typing.Callable[..., str], *args: Any, **kwargs: Any) -> str:
+def refused_in[T](shown: str, lowering: typing.Callable[..., T], *args: Any, **kwargs: Any) -> T:
     """A text's lowering, its refusal naming the file as a SyntaxError's names it: by its base name, before the line (section
     4: an exclusion is reported at the file and line that uses it; in a module the program imports the line is that file's,
     review F48, RL-1023). The exception goes on as it was raised, its message so worded."""
@@ -264,17 +267,19 @@ def unsupported_functions(module: str) -> tuple[tuple[str, str], ...]:
 
 
 def lowered_unit(source: str, filename: str, namespace: str, mode: str = "exec", future: frozenset[str] = frozenset(),
-                 looks: bool = True, unseen: bool = False, refuse: tuple[tuple[str, str], ...] = ()) -> str:
+                 looks: bool = True, unseen: bool = False, refuse: tuple[tuple[str, str], ...] = (),
+                 typed: list[Typed] | None = None) -> str:
     """to_cpp, kept under build/compiled/lowered by what decides its text: a closure's modules are
     the same for every program that imports them, and lowering them takes seconds each time. The
-    compiler's macros are part of it: they decide which names the emitter escapes."""
+    compiler's macros are part of it: they decide which names the emitter escapes; and the oracle's types of a module of the
+    program's own (C1), which the passes check (wf2) and the emitter will read."""
     key = _key(source.encode(), filename.encode(), namespace.encode(), mode.encode(), " ".join(sorted(future)).encode(), *_pipeline_bytes(),
                " ".join(sorted(header_macros())).encode(), b"looks" if looks else b"no looks", b"unseen" if unseen else b"seen",
-               repr(refuse).encode())
+               repr(refuse).encode(), repr(typed or ()).encode())
     kept = BUILD / "lowered" / f"{namespace.replace('::', '_')}-{key}.cpp"
     if kept.exists():
         return kept.read_text(encoding="utf-8")
-    text = to_cpp(source, filename, namespace, mode=mode, future=future, looks=looks, unseen=unseen, refuse=refuse)
+    text = to_cpp(source, filename, namespace, mode=mode, future=future, looks=looks, unseen=unseen, refuse=refuse, typed=typed)
     kept.parent.mkdir(parents=True, exist_ok=True)
     tmp = kept.with_name(kept.name + f".{os.getpid()}.tmp")
     tmp.write_text(text, encoding="utf-8")
@@ -931,8 +936,12 @@ def _build(program: Path, filename: str, cxx: str, std: str, keep: Path | None, 
     modules = find_program_modules(program, ("warnings",) if warns else ())
     if notes:                                    # the excluded constructs it uses, said before anything can refuse a text too
         _say_exclusions(program, main_file, modules)
+    # the input contract (design section 2; C1, the author's 5A): the checker over the program's own modules, which refuses the
+    # build when it rejects them, and their types for the passes
+    from pipeline import oracle
+    typed = refused_in(filename, oracle.program_types, program, modules)
     main_source = read_source(program)
-    main_cpp = refused_in(filename, to_cpp, main_source, filename, "bella::m_main")
+    main_cpp = refused_in(filename, to_cpp, main_source, filename, "bella::m_main", typed=typed.get(program.resolve()))
     if keep is not None:
         keep.parent.mkdir(parents=True, exist_ok=True)
         keep.write_text(main_cpp, encoding="utf-8")
@@ -952,7 +961,7 @@ def _build(program: Path, filename: str, cxx: str, std: str, keep: Path | None, 
             library = m.frozen or m.origin is not None or m.path.is_relative_to(STDLIB)
             source = read_source(m.path)
             cpp = refused_in(shown, lowered_unit, source, shown, namespace_of(m.name), looks=m.name not in STAND_FOR_C,
-                             unseen=m.name in STAND_FOR_C, refuse=unsupported_functions(m.name))
+                             unseen=m.name in STAND_FOR_C, refuse=unsupported_functions(m.name), typed=typed.get(m.path))
             units.append((cpp, m.name, LIBRARY_FLAGS if library else PROGRAM_FLAGS))
             entry_points(source, shown, namespace_of(m.name), m.name, LIBRARY_FLAGS if library else PROGRAM_FLAGS)
     said: list[str] = []

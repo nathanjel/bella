@@ -72,8 +72,10 @@ targets-eval1:
 	  --runner "$(EVAL1_RUNNER)"
 
 EVAL2_RUNNER = $(subst /l1/run.py,/l2/run.py,$(EVAL1_RUNNER))
+# the easy three's drivers are typed and held to their types: eval2's checking mode stops at a value outside the oracle's type
+# (phase 2's C1; the corpus's places are eval2-corpus's census)
 targets-eval2:
-	$(PY) targets/run_targets.py check --target cli_easy_slugs --target service_easy_tokens --target data_easy_sales \
+	BELLA_CHECK_TYPES=1 $(PY) targets/run_targets.py check --target cli_easy_slugs --target service_easy_tokens --target data_easy_sales \
 	  --runner "$(EVAL2_RUNNER)"
 
 # the compiled binaries (the gates' third leg): pipeline/build.py builds each driver once (cached) and runs it; all six targets

@@ -25,6 +25,7 @@ from pipeline.l1.constants import constant_key
 from pipeline.l1.captures import capture_plan
 from pipeline.passes import manager
 from pipeline.passes.spec import Discharge, Fact, Level, Obligation, PassSpec, register
+from pipeline.typevocab import OBJECT, Typed, attach, type_of
 
 _counter = itertools.count()
 # Hygiene (review 2026-11-01, astra-low-01 #5): generated names never collide with an identifier
@@ -388,6 +389,31 @@ class _FoldConstants(ast.NodeTransformer):
                 node.value = self.one(node.value)  # type: ignore[assignment]
                 return node
         return self.generic_visit(node)
+
+
+@register(PassSpec(
+    name="attach-types", source=Level.L0, target=Level.L0,
+    produces=frozenset({Fact.TYPES}),
+    obligations=(
+        Obligation("wf", "every type attached is one of pipeline/typevocab.py's vocabulary (well_formed), on an ast expression"),
+        Obligation("fact_sound", "for each typed L2 temporary, the attached type is the vocabulary translation of mypy's claim for "
+                                 "the source expression whose value that temporary holds; where Bella cannot establish that "
+                                 "correspondence it attaches object (the author, 2026-12-09). A claim, not a fact about every "
+                                 "value: a pass that uses a type guards it with the exact class first; eval2's checking mode keeps "
+                                 "the census of where claims fail (conformance/types-baseline.txt)"),
+        Obligation("terminates", "one walk of the ast"),
+    ),
+    discharge=Discharge.TESTED, status="tested",
+    evidence=("pipeline/tests/test_oracle_types.py", "make eval2-corpus", "make targets-eval2", "make compiled-corpus"),
+))
+def attach_types(tree: ast.Module) -> ast.Module:
+    """The oracle's types (pipeline/oracle.py; phase 2's C1), given to `lower` by the build for a module of the program's own, put on
+    the ast's expressions before any other pass; a module with none (the standard library, a dependency, an untyped build) is
+    left as it is, every expression `object`."""
+    typed: list[Typed] | None = getattr(tree, "bella_typed", None)
+    if typed:
+        attach(tree, typed)
+    return tree
 
 
 @register(PassSpec(
@@ -2794,13 +2820,22 @@ def _attribute_line(e: ast.Attribute) -> int:
 
 
 class _ToL1WithWalrus(_ToL1):
-    """The chained-comparison desugaring introduces NamedExpr; lower it as a binding expression."""
+    """The chained-comparison desugaring introduces NamedExpr; lower it as a binding expression. Every expression's L1 node has
+    the value of the ast node it is made from, so it takes that node's type (attach-types; phase 2's C1)."""
 
     def expr(self, e: ast.expr) -> L.Expr:
         if isinstance(e, ast.NamedExpr):
             assert isinstance(e.target, ast.Name)
-            return L.Call(e.lineno, L.Name(e.lineno, "__bind__"), (L.Const(e.lineno, e.target.id), self.expr(e.value)))
-        return super().expr(e)
+            out: L.Expr = L.Call(e.lineno, L.Name(e.lineno, "__bind__"), (L.Const(e.lineno, e.target.id), self.expr(e.value)))
+        else:
+            out = super().expr(e)
+        t = type_of(e)
+        return out if t == OBJECT else dataclasses.replace(out, type=t)
+
+    def target(self, t: ast.expr) -> L.Target:
+        out = super().target(t)
+        kind = type_of(t)
+        return dataclasses.replace(out, type=kind) if kind != OBJECT and isinstance(out, L.NameTarget) else out
 
 
 @register(PassSpec(
@@ -2821,7 +2856,7 @@ def to_l1(tree: ast.Module) -> L.Module:
     return _ToL1WithWalrus().module(tree, getattr(tree, "bella_source", "<module>"))
 
 
-FRONTEND_PASSES = ["fold-constants", "desugar-annotations", "desugar-type-params", "desugar-function-annotations", "desugar-class-body", "desugar-private-names", "desugar-imports", "desugar-several-targets", "desugar-match",
+FRONTEND_PASSES = ["attach-types", "fold-constants", "desugar-annotations", "desugar-type-params", "desugar-function-annotations", "desugar-class-body", "desugar-private-names", "desugar-imports", "desugar-several-targets", "desugar-match",
                    "desugar-chained-compare", "desugar-try-star", "desugar-with",
                    "desugar-listcomp", "desugar-fstring", "desugar-decorators", "to-l1"]
 
@@ -3073,7 +3108,8 @@ def replace_functions(tree: ast.Module, filename: str) -> None:
 
 def lower(source: str, filename: str = "<module>", mode: str = "exec",
           inherit_future: frozenset[str] = frozenset(), tree: ast.Module | None = None,
-          frames: dict[str, dict[str, Any]] | None = None, class_lines: dict[str, int] | None = None) -> L.Module:
+          frames: dict[str, dict[str, Any]] | None = None, class_lines: dict[str, int] | None = None,
+          typed: list[Typed] | None = None) -> L.Module:
     """Parse and lower a program to L1 through the registered passes in fact order. Mode "eval"
     lowers an expression (a staged eval text): the module's last statement is its value.
     `inherit_future` are the caller's __future__ features (a staged exec text compiled in the
@@ -3081,7 +3117,8 @@ def lower(source: str, filename: str = "<module>", mode: str = "exec",
     positions are another text's (the S-1 entry points of a module's annotations, pipeline/build.py);
     `source` is then unused and no function of it is replaced. `frames`: a bootstrap prelude's table of the import system's
     functions, which have CPython's frames (mark_frames); `class_lines`, its classes of CPython's import system and the first
-    line CPython's text gives each (mark_class_lines)."""
+    line CPython's text gives each (mark_class_lines). `typed`: the oracle's expressions of this text (pipeline/oracle.py), for a
+    module of the program's own; attach-types puts them on the parsed ast."""
     check_host_grammar()
     if mode == "eval":
         expression = _parse(source, filename, "eval", inherit_future)
@@ -3104,6 +3141,7 @@ def lower(source: str, filename: str = "<module>", mode: str = "exec",
     if class_lines:
         mark_class_lines(tree, class_lines)
     tree.bella_source = filename  # type: ignore[attr-defined]
+    tree.bella_typed = typed if mode == "exec" else None  # type: ignore[attr-defined]
     tree.bella_future = future_features(tree) | inherit_future  # type: ignore[attr-defined]
     global _counter
     _counter = itertools.count()                 # a unit's generated names are its own: not numbered on from whatever this process

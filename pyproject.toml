@@ -8,7 +8,9 @@ license = "MIT"
 # only: its L0 is the host `ast`, so the grammar it parses is the interpreter's. Anything that
 # records conformance expectations or computes the dependency closure refuses other patch releases.
 requires-python = "==3.15.*"
-dependencies = []
+# mypy is the compiler's type oracle (pipeline/oracle.py; phase 2's C1): the build runs it in-process, so it is the compiler's
+# own dependency, pinned exactly in uv.lock (bella.toml's checker)
+dependencies = ["mypy>=2.4"]
 
 [project.optional-dependencies]
 dev = [
@@ -16,7 +18,6 @@ dev = [
   "pytest-xdist>=3.6",
   "hypothesis>=6.120",
   "ruff>=0.9",
-  "mypy>=1.14",
   "z3-solver>=4.13",
 ]
 

@@ -43,7 +43,8 @@ class Node:
 
 @dataclass(frozen=True)
 class Expr(Node):
-    pass
+    # the oracle's type of the value (pipeline/typevocab.py; C1), carried from the ast; no part of what the node is
+    type: str = field(default="object", kw_only=True, compare=False, repr=False)
 
 
 @dataclass(frozen=True)
@@ -213,6 +214,8 @@ class Target(Node):
 @dataclass(frozen=True)
 class NameTarget(Target):
     id: str
+    # the oracle's type of the variable at this store (pipeline/typevocab.py; C1), carried from the ast; no part of what it is
+    type: str = field(default="object", kw_only=True, compare=False, repr=False)
 
 
 @dataclass(frozen=True)

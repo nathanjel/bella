@@ -67,8 +67,14 @@ def main(argv: list[str], level: int = 1, startup: list[str] | None = None) -> i
         return 2
     path = Path(argv[0])
     unsupported = "bella-eval1: unsupported" if level == 1 else "bella-eval2: unsupported"
+    typed: dict[Path, Any] = {}
     try:
-        program = lower(path.read_text(encoding="utf-8"), str(path.resolve()))
+        if level == 2 and os.environ.get("BELLA_CHECK_TYPES") in ("1", "report"):
+            # eval2's checking mode (phase 2's C1): the oracle's types of the program's own modules, as the build has them, made
+            # in a process of their own (the program runs in this one)
+            from pipeline.oracle_apart import program_types_apart
+            typed = program_types_apart(path)
+        program = lower(path.read_text(encoding="utf-8"), str(path.resolve()), typed=typed.get(path.resolve()))
         check(program, frozenset({"__file__"}))
     except (Unsupported, DialectError, SyntaxError, WellFormednessError) as exc:
         return _refuse(str(exc), unsupported)
@@ -85,6 +91,7 @@ def main(argv: list[str], level: int = 1, startup: list[str] | None = None) -> i
             return _refuse(str(exc), unsupported)
         interp = Interpreter2()
     system = ModuleSystem(interp, modules, lock)
+    system.typed = typed
     blocked: list[str] = []
     if modules != "closure":
         # the program's own staged texts (spec section 8: a text its modules' bodies hand to exec, eval or compile), made at its
@@ -139,8 +146,27 @@ def main(argv: list[str], level: int = 1, startup: list[str] | None = None) -> i
         sys.modules[name] = None  # type: ignore[assignment]  # D-20: absent in phase 1, as the replay blocks it
     system.activate(STARTUP if startup is None else startup)   # start-up's imports already see D-20's omissions (G6 2.7.4)
     sys.setrecursionlimit(max(sys.getrecursionlimit(), 20000))
+    status = _run_program(interp, program if level == 1 else lowered, main_module, system, unsupported)
+    if level == 2:
+        from pipeline.l2.eval2 import CHECK_TYPES, TYPE_PLACES, TYPE_VIOLATIONS, TYPES_REPORT as census
+        if TYPE_PLACES and CHECK_TYPES == "report" and census:
+            # the census (tools/eval1_corpus.py --level 2): each place once, named by the program's file, appended in one write
+            with open(census, "a", encoding="utf-8") as out:
+                out.write("".join(f"{path.name}: {place}\n" for place in dict.fromkeys(TYPE_PLACES)))
+        elif TYPE_VIOLATIONS and CHECK_TYPES == "report":
+            for where in dict.fromkeys(TYPE_VIOLATIONS):
+                print(f"bella-eval2: the oracle's type does not hold: {where}", file=sys.stderr)
+        elif TYPE_VIOLATIONS:                           # even where the program caught the refusal: the verdict wins over its end
+            print(f"bella-eval2: the oracle's type does not hold: {TYPE_VIOLATIONS[0]}", file=sys.stderr)
+            return 70
+    return status
+
+
+def _run_program(interp: Any, module: Any, main_module: types.ModuleType, system: Any, unsupported: str) -> int:
+    """The program's body under the evaluator, and the status it ends with, as `python program.py` ends."""
+    from pipeline.l1.grammar import Refused, Unsupported   # main imported it, with the repository on the path
     try:
-        interp.run_in(program if level == 1 else lowered, main_module.__dict__)
+        interp.run_in(module, main_module.__dict__)
     except SystemExit as exc:
         code = exc.code
         if code is None or isinstance(code, int):
@@ -163,7 +189,6 @@ def main(argv: list[str], level: int = 1, startup: list[str] | None = None) -> i
     finally:
         sys.stdout.flush()
     return 0
-
 
 if __name__ == "__main__":
     os.environ.setdefault("PYTHONHASHSEED", "0")

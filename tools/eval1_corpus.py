@@ -15,17 +15,25 @@ would otherwise become the baseline (review 2026-11-02, A7). The compiled level'
 exact build's: with BELLA_FIDELITY=lean in the environment the cases are built lean (pipeline/build.py
 reads it), the summary says so, and --update is refused. The same holds for BELLA_SYNTAX_WARNINGS=off,
 under which no case gives the compiler's warnings of its own text (C-8-19 fails there, by design).
+
+At level 2 the run is also the census of the oracle's types (phase 2's C1; the author's answer A to point 4, 2026-12-09): eval2's
+checking mode in its report form (BELLA_CHECK_TYPES=report) lists each place where a value falls outside the type mypy claims for
+its expression (pipeline/typevocab.py `admits`), into the file BELLA_TYPES_REPORT names, not the program's stderr. The
+places are held to conformance/types-baseline.txt: a new one fails the check, until it is fixed (a type carried to the wrong
+value) or recorded with --update as a claim that does not hold (an ignore, a stub, a descriptor); one gone is reported.
 """
 from __future__ import annotations
 
 import os
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 BASELINE = ROOT / "conformance" / "eval1-baseline.txt"
 CASES = ROOT / "conformance" / "cases"
+TYPES_BASELINE = ROOT / "conformance" / "types-baseline.txt"
 
 
 def baseline_path(level: int | str) -> Path:
@@ -53,13 +61,17 @@ def prebuild() -> None:
             subprocess.run([sys.executable, str(ROOT / "pipeline" / "build.py"), case.name], capture_output=True, check=False, cwd=CASES)
 
 
-def run(level: int | str = 1) -> dict[str, bool]:
+def run(level: int | str = 1, census: Path | None = None) -> dict[str, bool]:
+    """`census`: at level 2, the file eval2's checking mode writes its places into (BELLA_TYPES_REPORT)."""
     if level == "c":
         prebuild()
     script = ROOT / "pipeline" / "build.py" if level == "c" else ROOT / "pipeline" / f"l{level}" / "run.py"
     runner = f"{sys.executable} {script} {'--run ' if level == 'c' else ''}{{case}}"
+    env = dict(os.environ)
+    if census is not None:
+        env.update(BELLA_CHECK_TYPES="report", BELLA_TYPES_REPORT=str(census))
     proc = subprocess.run([sys.executable, str(ROOT / "conformance" / "harness.py"), "check", "--runner", runner],
-                          capture_output=True, text=True, check=False, cwd=ROOT)
+                          capture_output=True, text=True, check=False, cwd=ROOT, env=env)
     results: dict[str, bool] = {}
     for line in proc.stdout.splitlines():
         parts = line.split()
@@ -90,7 +102,12 @@ def main(argv: list[str]) -> int:
         print(f"eval{level}-corpus: BELLA_SYNTAX_WARNINGS is {warns}, and {BASELINE.name} is that of builds that warn; the baseline "
               f"is unchanged (unset the variable to write it)")
         return 2
-    results = run(level)
+    with tempfile.TemporaryDirectory() as tmp:
+        census = Path(tmp, "census") if level == 2 else None
+        if census is not None:
+            census.touch()
+        results = run(level, census)
+        places = sorted(set(census.read_text(encoding="utf-8").splitlines())) if census is not None else []
     passing = sorted(name for name, ok in results.items() if ok)
     if "--update" in argv:
         missing = sorted(p.name for p in CASES.glob("*.py") if p.name[0] in "CX" and p.name not in results)  # the harness's cases
@@ -100,6 +117,9 @@ def main(argv: list[str]) -> int:
             return 1
         BASELINE.write_text("".join(f"{name}\n" for name in passing), encoding="utf-8")
         print(f"eval1-corpus: baseline written, {len(passing)} of {len(results)} cases")
+        if level == 2:
+            TYPES_BASELINE.write_text("".join(f"{p}\n" for p in places), encoding="utf-8")
+            print(f"eval2-corpus: the types' census written, {len(places)} places")
         return 0
     baseline = [line.strip() for line in BASELINE.read_text(encoding="utf-8").splitlines() if line.strip()]
     regressed = [name for name in baseline if not results.get(name, False)]
@@ -111,7 +131,18 @@ def main(argv: list[str]) -> int:
     said = "" if which == "exact" else f" [{which} build, against the exact build's baseline]"
     said += "" if warns == "on" else " [built with --syntax-warnings=off, against the baseline of builds that warn]"
     print(f"eval{level}-corpus{said}: {len(passing)} of {len(results)} cases pass under eval{level}; baseline {len(baseline)}")
-    return 1 if regressed else 0
+    if level != 2:
+        return 1 if regressed else 0
+    recorded = {line for line in TYPES_BASELINE.read_text(encoding="utf-8").splitlines() if line}
+    arrived = [p for p in places if p not in recorded]
+    for place in arrived:
+        print(f"NEW TYPE PLACE  {place}")
+    gone = sorted(recorded - set(places))
+    for place in gone:
+        print(f"TYPE PLACE GONE {place}  (python tools/eval1_corpus.py --level 2 --update)")
+    print(f"eval2-corpus: the oracle's types fail to hold at {len(places)} places; census {len(recorded)}"
+          + (f", {len(arrived)} new" if arrived else ""))
+    return 1 if regressed or arrived else 0
 
 
 if __name__ == "__main__":

@@ -15,6 +15,9 @@ from pathlib import Path
 import pytest
 
 BUILD = Path(__file__).resolve().parent / "build" / "compiled"
+# the test suite's ad-hoc programs are no dialect programs: their builds have no types and the checker refuses none of them (the
+# author's answer of 2026-12-09 for C1, "Test-only switch"; pipeline/oracle.py); a test of the oracle clears it
+os.environ.setdefault("BELLA_ORACLE", "off")
 
 
 @pytest.fixture(autouse=True)

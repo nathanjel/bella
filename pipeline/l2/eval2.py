@@ -28,6 +28,7 @@ import builtins
 import contextlib
 import gc
 import operator
+import os
 import string.templatelib as templatelib
 import sys
 import types
@@ -41,6 +42,17 @@ from pipeline.l1.grammar import Refused, Unsupported
 from pipeline.l1.staged import flags_of
 from pipeline.l2 import grammar as G
 from pipeline.l2.resolve import moved_on_use
+from pipeline.typevocab import admits
+
+# the oracle's types checked (phase 2's C1, the author's 4 A+C): with BELLA_CHECK_TYPES=1 every value a temporary with a type is
+# given is held to it, which discharges attach-types' fact_sound obligation at rung 1 over what the runs reach; what fails is
+# kept here, as a program may catch the refusal, and the runner (pipeline/l1/run.py) reports it
+TYPE_VIOLATIONS: list[str] = []
+TYPE_PLACES: list[str] = []          # the same, as the census keeps them: code, line, class and type (no temporary's number)
+# read once, at the start: a program may change its environment (C-7-26 clears what it puts); "report" keeps every place and
+# leaves the program to run
+CHECK_TYPES = os.environ.get("BELLA_CHECK_TYPES", "")
+TYPES_REPORT = os.environ.get("BELLA_TYPES_REPORT", "")   # the census's file, when a corpus run keeps one (tools/eval1_corpus.py)
 
 RESERVED = "_l2_"
 END = E1._ABSENT                    # the end marker ForNext returns: any private sentinel
@@ -71,6 +83,15 @@ class AuditError(AssertionError):
 
 class _Runtime:
     """One per module: its namespace (the globals of every function it defines) and the helpers."""
+
+    @staticmethod
+    def check_type(value: object, t: str, where: str, place: str) -> None:
+        """The checking mode's test of a temporary's value against its type (TYPE_VIOLATIONS, TYPE_PLACES)."""
+        if not admits(t, value):
+            TYPE_VIOLATIONS.append(f"{where}: a {type(value).__qualname__} where the oracle's type is {t}")
+            TYPE_PLACES.append(f"{place}: a {type(value).__qualname__} where the oracle's type is {t}")
+            if CHECK_TYPES != "report":          # "report": every one kept, the program left to run
+                raise Refused(f"eval2's checking mode: {TYPE_VIOLATIONS[-1]}")
 
     @staticmethod
     def folded_set(items: tuple[object, ...]) -> set[object]:
@@ -332,6 +353,7 @@ class _Out:
 class _Translator:
     def __init__(self, refused: dict[str, str] | None = None, audit: bool = False) -> None:
         self.audit = audit                     # the checking mode: every release audited
+        self.check_types = CHECK_TYPES in ("1", "report")   # and every typed temporary's value (C1)
         self.refused = refused or {}           # qualname -> why calling it stops the program (S-4)
         self.unchecked: set[str] = set()       # codes whose body the translation replaced
         self.out = _Out()
@@ -607,6 +629,12 @@ class _Translator:
 
     # statements --------------------------------------------------------------------------------
 
+    def typed(self, t: G.Temp, code: G.Code, indent: int, line: int) -> None:
+        """The checking mode's test of a temporary with a type, after its Let (TYPE_VIOLATIONS)."""
+        if self.check_types and t.type != G.OBJECT:
+            where = f"{code.qualname}, line {line}"
+            self.out.add(indent, f"{RESERVED}R.check_type({self.atom(t)}, {t.type!r}, {f'{where}, t{t.n}'!r}, {where!r})", line)
+
     def block(self, body: tuple[G.Stmt, ...], code: G.Code, indent: int, line: int,
               sources: dict[int, G.Op], loop_flag: str | None = None) -> int:
         start = len(self.out.lines)
@@ -628,6 +656,7 @@ class _Translator:
                 add(indent, f"{RESERVED}box = [{a(v)}]", line)
                 add(indent, f"del {a(v)}", line)
                 add(indent, f"{a(t)} = (yield {RESERVED}box.pop())", line)
+                self.typed(t, code, indent, line)
             case G.Let(_, G.CallInlined() as o) | G.Do(G.CallInlined() as o):
                 # an inlined comprehension: the host has no call without a function, so it makes one and calls it at once,
                 # handing the iterator over (what is seen is the same: the function is the translation's alone)
@@ -636,6 +665,8 @@ class _Translator:
                 call = f"{made}(({a(o.it)}, {a(o.it)} := None)[0])"
                 add(indent, f"{a(s.t)} = {call}" if isinstance(s, G.Let) else call, line)
                 add(indent, f"del {fname}", line)
+                if isinstance(s, G.Let):
+                    self.typed(s.t, code, indent, line)
             case G.Let(t, o):
                 if isinstance(o, G.MakeFunction):
                     fname = self.function(o.code, indent, line)
@@ -645,6 +676,7 @@ class _Translator:
                 else:
                     sources[t.n] = o
                     add(indent, f"{a(t)} = {self.op(o, code, indent, line, sources)}", line)
+                    self.typed(t, code, indent, line)
             case G.Do(G.Yield(G.Temp() as v)):
                 add(indent, f"{RESERVED}box = [{a(v)}]", line)
                 add(indent, f"del {a(v)}", line)

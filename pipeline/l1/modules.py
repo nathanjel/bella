@@ -37,6 +37,7 @@ from pipeline.l1 import grammar as L
 from pipeline.l1.frontend import lower
 from pipeline.l1.grammar import DialectError, Refused, Unsupported
 from pipeline.l1.wf import WellFormednessError, check
+from pipeline.typevocab import Typed
 
 ROOT = Path(__file__).resolve().parents[2]
 STDLIB = Path(os.path.dirname(os.__file__)).resolve()
@@ -52,10 +53,11 @@ def module_names(path: Path) -> frozenset[str]:
     return frozenset({"__file__", "__path__"} if path.name == "__init__.py" else {"__file__"})
 
 
-def lower_file(path: Path, library: bool) -> L.Module:
+def lower_file(path: Path, library: bool, typed: list[Typed] | None = None) -> L.Module:
     """A module lowered and checked; a library module's names are held to CPython's runtime
-    resolution, not the program's compile-time rule (decision P-3, wf.check)."""
-    module = lower(path.read_text(encoding="utf-8"), str(path))
+    resolution, not the program's compile-time rule (decision P-3, wf.check). `typed`: the oracle's expressions of a module of
+    the program's own (eval2's checking mode, phase 2's C1)."""
+    module = lower(path.read_text(encoding="utf-8"), str(path), typed=typed)
     check(module, module_names(path), strict=not library)
     return module
 
@@ -83,6 +85,7 @@ class ModuleSystem(importlib.abc.MetaPathFinder):
         self.interp, self.mode = interp, mode
         self.cache: dict[Path, L.Module] = {}
         self.failures: dict[Path, str] = {}
+        self.typed: dict[Path, list[Typed]] = {}            # the oracle's, by file (run.py, eval2's checking mode)
         self.closure: dict[str, Path] = {}
         self.library: set[Path] = set()     # held to CPython's runtime name resolution (P-3)
         if mode == "closure":
@@ -116,7 +119,7 @@ class ModuleSystem(importlib.abc.MetaPathFinder):
                 # module the lock does not list (program mode has none) by where it lives
                 library = path in self.library or path.is_relative_to(STDLIB) or \
                     (path not in self.closure.values() and "vendor" in path.parts)
-                self.cache[path] = lower_file(path, library=library)
+                self.cache[path] = lower_file(path, library=library, typed=self.typed.get(path))
             except (Unsupported, DialectError, SyntaxError, WellFormednessError) as exc:
                 self.failures[path] = f"{type(exc).__name__}: {exc}"
                 raise Refused(f"{path.name}: {self.failures[path]}") from None

@@ -1,0 +1,154 @@
+C-3-09_getattr_after_attributeerror.py: <module>, line 38: a str where the oracle's type is int
+C-3-13_annotations_at_runtime.py: Item, line 45: a Field where the oracle's type is list[str]
+C-3-24_signatures_at_runtime.py: Item, line 22: a Field where the oracle's type is list[str]
+C-3-33_metaclasses.py: <module>, line 83: a int where the oracle's type is str
+C-3-34_dict_subclasses.py: <module>, line 87: a dict where the oracle's type is dict[str, object]
+C-3-37_bytes.py: <module>, line 175: a NotImplementedType where the oracle's type is bool
+C-3-38_iteration_builtins.py: <lambda>, line 294: a list where the oracle's type is list[bool]
+C-3-38_iteration_builtins.py: <module>, line 245: a list where the oracle's type is list[tuple[int, object]]
+C-3-38_iteration_builtins.py: <module>, line 304: a list where the oracle's type is list[bool]
+C-3-38_iteration_builtins.py: <module>, line 304: a str where the oracle's type is int
+C-3-39_union_types.py: <module>, line 52: a NotImplementedType where the oracle's type is bool
+C-3-40_tuple_subclasses.py: <module>, line 237: a dict where the oracle's type is dict[str, int]
+C-3-40_tuple_subclasses.py: <module>, line 237: a list where the oracle's type is list[tuple[str, int]]
+C-3-40_tuple_subclasses.py: <module>, line 71: a NotImplementedType where the oracle's type is bool
+C-3-41_generator_state_machine.py: delegates_list, line 373: a str where the oracle's type is NoneType
+C-3-41_generator_state_machine.py: delegates_list, line 374: a str where the oracle's type is NoneType
+C-3-45_str_subclasses.py: <lambda>, line 211: a list where the oracle's type is list[str]
+C-3-52_ordered_dict.py: <module>, line 35: a NoneType where the oracle's type is int
+C-3-52_ordered_dict.py: <module>, line 35: a list where the oracle's type is list[tuple[str, int]]
+C-3-55_property_staticmethod_classmethod_members.py: main, line 141: a NoneType where the oracle's type is str
+C-3-55_property_staticmethod_classmethod_members.py: main, line 143: a list where the oracle's type is list[str]
+C-3-55_property_staticmethod_classmethod_members.py: main, line 146: a int where the oracle's type is str
+C-3-55_property_staticmethod_classmethod_members.py: main, line 146: a list where the oracle's type is list[str]
+C-3-55_property_staticmethod_classmethod_members.py: main, line 163: a NoneType where the oracle's type is str
+C-3-69_the_callables_own_slots.py: <module>, line 51: a NotImplementedType where the oracle's type is bool
+C-3-69_the_callables_own_slots.py: <module>, line 57: a NotImplementedType where the oracle's type is bool
+C-3-73_a_mappingproxys_operators.py: <module>, line 113: a frozendict where the oracle's type is dict[str, int]
+C-3-73_a_mappingproxys_operators.py: <module>, line 114: a tuple where the oracle's type is dict[object, object]
+C-3-77_the_members_a_built_in_type_shows.py: <module>, line 78: a str where the oracle's type is tuple[int]
+C-3-97_plain_missing_names.py: set_params, line 72: a int where the oracle's type is tuple[object, ...]
+C-3-98_operator_turns.py: <lambda>.<locals>.<lambda>, line 76: a str where the oracle's type is int
+C-3-98_operator_turns.py: <lambda>.<locals>.<lambda>, line 77: a int where the oracle's type is str
+C-3-98_operator_turns.py: <lambda>.<locals>.<lambda>, line 80: a list where the oracle's type is str
+C-6-10_big_ints.py: <module>, line 162: a NotImplementedType where the oracle's type is int
+C-6-11_frozendict_itself.py: <module>, line 184: a str where the oracle's type is int
+C-6-11_frozendict_itself.py: <module>, line 41: a NotImplementedType where the oracle's type is bool
+C-6-12_float_itself.py: <lambda>, line 224: a list where the oracle's type is list[bool]
+C-6-12_float_itself.py: <module>, line 130: a NotImplementedType where the oracle's type is bool
+C-6-12_float_itself.py: <module>, line 130: a NotImplementedType where the oracle's type is float
+C-6-12_float_itself.py: <module>, line 131: a NotImplementedType where the oracle's type is bool
+C-6-12_float_itself.py: <module>, line 131: a NotImplementedType where the oracle's type is int
+C-6-12_float_itself.py: <module>, line 131: a NotImplementedType where the oracle's type is tuple[int, int]
+C-6-12_float_itself.py: <module>, line 217: a Sub where the oracle's type is str
+C-6-13_set_methods.py: <module>, line 41: a NotImplementedType where the oracle's type is set[int]
+C-6-17_complex.py: <lambda>, line 211: a Slotted where the oracle's type is str
+C-6-17_complex.py: <lambda>, line 269: a list where the oracle's type is list[bool]
+C-6-17_complex.py: <module>, line 135: a NotImplementedType where the oracle's type is bool
+C-6-17_complex.py: <module>, line 136: a NotImplementedType where the oracle's type is bool
+C-6-17_complex.py: <module>, line 136: a NotImplementedType where the oracle's type is float
+C-6-17_complex.py: <module>, line 136: a NotImplementedType where the oracle's type is int
+C-6-17_complex.py: <module>, line 210: a Slotted where the oracle's type is str
+C-6-17_complex.py: <module>, line 211: a Slotted where the oracle's type is str
+C-6-17_complex.py: <module>, line 270: a list where the oracle's type is list[bool]
+C-6-17_complex.py: <module>, line 270: a str where the oracle's type is int
+C-6-18_exceptions_os_and_syntax.py: <module>, line 117: a NoneType where the oracle's type is str
+C-6-18_exceptions_os_and_syntax.py: <module>, line 117: a int where the oracle's type is str
+C-6-18_exceptions_os_and_syntax.py: <module>, line 134: a NoneType where the oracle's type is str
+C-6-18_exceptions_os_and_syntax.py: <module>, line 137: a int where the oracle's type is NoneType
+C-6-18_exceptions_os_and_syntax.py: <module>, line 83: a NoneType where the oracle's type is int
+C-6-18_exceptions_os_and_syntax.py: <module>, line 83: a NoneType where the oracle's type is str
+C-6-19_dict_view_sets.py: <lambda>, line 57: a list where the oracle's type is list[str]
+C-6-19_dict_view_sets.py: <lambda>, line 60: a list where the oracle's type is list[str]
+C-6-19_dict_view_sets.py: <lambda>, line 60: a set where the oracle's type is set[tuple[str, list[int]]]
+C-6-19_dict_view_sets.py: <module>, line 57: a list where the oracle's type is list[tuple[str, int]]
+C-6-20_bytes_percent_format.py: <module>, line 43: a bytearray where the oracle's type is bytes
+C-6-21_unicode_database_in_the_builtins.py: <module>, line 38: a str where the oracle's type is int
+C-6-22_input_and_breakpoint.py: <module>, line 114: a bytes where the oracle's type is str
+C-6-22_input_and_breakpoint.py: ask.<locals>.<lambda>, line 76: a bytes where the oracle's type is str
+C-6-27_a_views_own_methods.py: <module>, line 121: a list where the oracle's type is list[int]
+C-6-27_a_views_own_methods.py: facts, line 116: a list where the oracle's type is list[int]
+C-7-105_decimal_as_the_c_module.py: <lambda>, line 249: a SignalDict where the oracle's type is dict[object, bool]
+C-7-105_decimal_as_the_c_module.py: <lambda>, line 250: a SignalDict where the oracle's type is dict[object, bool]
+C-7-105_decimal_as_the_c_module.py: <lambda>, line 93: a SignalDict where the oracle's type is dict[object, bool]
+C-7-105_decimal_as_the_c_module.py: <lambda>, line 94: a SignalDict where the oracle's type is dict[object, bool]
+C-7-105_decimal_as_the_c_module.py: context_fields, line 117: a SignalDict where the oracle's type is dict[object, bool]
+C-7-105_decimal_as_the_c_module.py: context_fields, line 119: a SignalDict where the oracle's type is dict[object, bool]
+C-7-105_decimal_as_the_c_module.py: context_fields, line 120: a SignalDict where the oracle's type is dict[object, bool]
+C-7-105_decimal_as_the_c_module.py: float_operation_compare, line 72: a SignalDict where the oracle's type is dict[object, bool]
+C-7-105_decimal_as_the_c_module.py: float_operation_compare, line 78: a SignalDict where the oracle's type is dict[object, bool]
+C-7-15_unicodedata.py: _comp0, line 26: a Segment where the oracle's type is str
+C-7-23_deque_and_defaultdict.py: <lambda>, line 100: a list where the oracle's type is list[str]
+C-7-23_deque_and_defaultdict.py: <lambda>, line 71: a _deque_iterator where the oracle's type is int
+C-7-23_deque_and_defaultdict.py: <module>, line 100: a NotImplementedType where the oracle's type is bool
+C-7-23_deque_and_defaultdict.py: <module>, line 259: a str where the oracle's type is int
+C-7-23_deque_and_defaultdict.py: <module>, line 39: a str where the oracle's type is int
+C-7-23_deque_and_defaultdict.py: <module>, line 63: a str where the oracle's type is int
+C-7-23_deque_and_defaultdict.py: <module>, line 69: a _deque_iterator where the oracle's type is int
+C-7-23_deque_and_defaultdict.py: <module>, line 98: a list where the oracle's type is list[int]
+C-7-26_posix_and_os.py: <module>, line 155: a list where the oracle's type is list[str]
+C-7-26_posix_and_os.py: <module>, line 184: a uname_result where the oracle's type is str
+C-7-26_posix_and_os.py: <module>, line 190: a bytes where the oracle's type is str
+C-7-26_posix_and_os.py: <module>, line 93: a str where the oracle's type is int
+C-7-26_posix_and_os.py: <module>, line 97: a NoneType where the oracle's type is int
+C-7-27_re.py: <lambda>, line 58: a Pattern where the oracle's type is str
+C-7-27_re.py: <lambda>, line 59: a Pattern where the oracle's type is str
+C-7-27_re.py: <module>, line 117: a NoneType where the oracle's type is int
+C-7-27_re.py: <module>, line 49: a bytes where the oracle's type is str
+C-7-27_re.py: <module>, line 50: a bytes where the oracle's type is str
+C-7-27_re.py: <module>, line 52: a bytes where the oracle's type is str
+C-7-27_re.py: <module>, line 58: a Pattern where the oracle's type is str
+C-7-27_re.py: <module>, line 59: a Pattern where the oracle's type is str
+C-7-27_re.py: <module>, line 59: a dict where the oracle's type is dict[str, int]
+C-7-30_io.py: <module>, line 122: a Lines where the oracle's type is list[str]
+C-7-30_io.py: <module>, line 126: a NoneType where the oracle's type is str
+C-7-30_io.py: <module>, line 150: a bytes where the oracle's type is str
+C-7-30_io.py: <module>, line 87: a NoneType where the oracle's type is str
+C-7-30_io.py: _comp99, line 76: a bytes where the oracle's type is str
+C-7-34_json.py: <module>, line 56: a I where the oracle's type is str
+C-7-35_binascii.py: <lambda>, line 55: a bytearray where the oracle's type is bytes
+C-7-35_binascii.py: <lambda>, line 55: a str where the oracle's type is bytes
+C-7-35_binascii.py: <module>, line 55: a bytearray where the oracle's type is bytes
+C-7-35_binascii.py: <module>, line 55: a str where the oracle's type is bytes
+C-7-37_time.py: <module>, line 53: a NoneType where the oracle's type is str
+C-7-38_math.py: <lambda>, line 58: a list where the oracle's type is list[float]
+C-7-40_csv.py: <lambda>, line 68: a getset_descriptor where the oracle's type is str
+C-7-40_csv.py: <lambda>, line 68: a member_descriptor where the oracle's type is bool
+C-7-40_csv.py: <module>, line 43: a getset_descriptor where the oracle's type is str
+C-7-40_csv.py: <module>, line 43: a member_descriptor where the oracle's type is bool
+C-7-40_csv.py: <module>, line 43: a member_descriptor where the oracle's type is int
+C-7-40_csv.py: rd.<locals>.<lambda>, line 25: a list where the oracle's type is list[list[str]]
+C-7-41_contextvars.py: <module>, line 111: a NotImplementedType where the oracle's type is bool
+C-7-49_configparser.py: <module>, line 87: a dict where the oracle's type is dict[str, str]
+C-7-70_timers_and_the_scheduler.py: main.<locals>.<lambda>, line 113: a list where the oracle's type is list[int]
+C-7-70_timers_and_the_scheduler.py: main.<locals>.<lambda>, line 114: a list where the oracle's type is list[int]
+C-7-70_timers_and_the_scheduler.py: main.<locals>.<lambda>, line 115: a list where the oracle's type is list[int]
+C-7-71_setting_ids_groups_session_and_priority.py: main.<locals>.<lambda>, line 65: a list where the oracle's type is list[int]
+C-7-71_setting_ids_groups_session_and_priority.py: main.<locals>.<lambda>, line 66: a list where the oracle's type is list[int]
+C-7-71_setting_ids_groups_session_and_priority.py: main.<locals>.<lambda>, line 67: a list where the oracle's type is list[int]
+C-7-72_pseudo_terminals_and_moving_the_process.py: Fileno.__init__, line 36: a str where the oracle's type is int
+C-7-72_pseudo_terminals_and_moving_the_process.py: Fileno.fileno, line 39: a str where the oracle's type is int
+C-7-81_unicodedata_database.py: <module>, line 118: a Segment where the oracle's type is str
+C-7-81_unicodedata_database.py: <module>, line 119: a Segment where the oracle's type is str
+C-7-81_unicodedata_database.py: <module>, line 121: a Segment where the oracle's type is str
+C-7-81_unicodedata_database.py: <module>, line 138: a Segment where the oracle's type is str
+C-7-81_unicodedata_database.py: <module>, line 143: a Segment where the oracle's type is str
+C-7-81_unicodedata_database.py: <module>, line 144: a Segment where the oracle's type is str
+C-7-81_unicodedata_database.py: _comp64, line 106: a Segment where the oracle's type is str
+C-7-84_traceback_of_the_running_stack.py: <module>, line 110: a StackSummary where the oracle's type is int
+C-7-93_the_display_and_breakpoint_hooks.py: <module>, line 119: a tuple where the oracle's type is NoneType
+C-7-94_the_facts_of_the_build.py: <module>, line 27: a NoneType where the oracle's type is str
+C-8-08_staged_dataclass.py: <module>, line 90: a Field where the oracle's type is int
+C-8-08_staged_dataclass.py: <module>, line 90: a tuple where the oracle's type is tuple[str, object, int]
+C-8-08_staged_dataclass.py: Account, line 71: a Field where the oracle's type is list[str]
+C-8-08_staged_dataclass.py: Item, line 46: a Field where the oracle's type is list[int]
+C-8-10_import_system.py: <module>, line 14: a NoneType where the oracle's type is str
+C-8-10_import_system.py: <module>, line 2: a list where the oracle's type is list[str]
+C-8-12_the_report_of_an_exception_group.py: <module>, line 67: a list where the oracle's type is list[str]
+C-8-15_locals_vars_and_dir_of_a_frame.py: <module>, line 168: a list where the oracle's type is list[str]
+C-8-23_sys_path_written.py: <module>, line 28: a list where the oracle's type is list[str]
+C-8-23_sys_path_written.py: <module>, line 36: a list where the oracle's type is list[str]
+C-8-29_a_modules_globals.py: <module>, line 122: a dict where the oracle's type is dict[str, object]
+C-8-29_a_modules_globals.py: <module>, line 125: a dict where the oracle's type is dict[str, object]
+C-8-29_a_modules_globals.py: <module>, line 135: a dict where the oracle's type is dict[str, object]
+C-8-29_a_modules_globals.py: _comp27, line 125: a int where the oracle's type is str

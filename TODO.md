@@ -585,10 +585,10 @@ means. Order matters: 1 constrains everything after it; 4 is where the next revi
          (`ClassObject::reference_hash`), which a program's reference with no callback reads and fills (RL-1047), and which
          goes when the class's bases are assigned and the program holds no such reference, as CPython's reference dies then
          (RL-1074, 2026-11-29).
-  * **Gap, marked (2026-11-02):** L2 v1 has a type slot on every place, always `object`; the
-    design's level table says every L2 expression carries the oracle's type. Closes in phase 2,
-    when a pass produces `Fact.TYPES` (none does today, so none can require it). Until then no
-    pass may let a declared type change what a program does.
+  * ~~**Gap, marked (2026-11-02):** L2 v1 has a type slot on every place, always `object`; the
+    design's level table says every L2 expression carries the oracle's type.~~ Closed by phase 2's C1 (2026-12-09):
+    `attach-types` produces `Fact.TYPES` for the program's own modules (`docs/l2.md` section 8, decision 3). No pass uses
+    a type yet; one that does guards it with the exact class first.
   * Module globals in phase 1: a dict per module and a per-site cache (key version and index, as
     `LOAD_GLOBAL_MODULE`); the author's glue pass is phase 2, with the module dict as a view over
     the fields, modelled first (see "After Gate 0").
@@ -698,6 +698,15 @@ C6 (DECISIONS, 2026-12-03).
   C++ throws, 25 to 38 µs against CPython's 0.5); the author's answers of 2026-12-06: D11 A, D13 A, D14 B (C++ where it can, DECISIONS), D14's layout A (native
   kinds). D11, D13, D14 and D12's B done 2026-12-06 (DECISIONS); `print` measured on its
   own (D13's answer): D15, `print` and `_io`'s write paths: the author's A (2026-12-07); `print` in C++ done the same day; next `_io` in steps, its order the author's B (2026-12-07): the four base classes first and `StringIO` (both done 2026-12-07, `runtime/src/io.cpp`), then the write path: `FileIO`, the buffered classes and `TextIOWrapper` with `IncrementalNewlineDecoder` done 2026-12-08 (the prelude's text, buffered and file classes all C++ now); review G53 (agy, narrow) of the three steps done 2026-12-08 (RL-1180 to RL-1186, all fixed). Seen in passing: `print`'s `write_object` looks the file's `write` up through the generic plan each time, 36 per cent of `print(i, file=f)`'s 6,689 instructions; a cache site there is the next saving. B3, `_datetime` in C++ (the author's C on RL-1168), done 2026-12-09 (`runtime/src/datetime.cpp`; `datetime` is CPython's C module); D-20's and section 7's words for it with the author (spec v0.86, drafted). Left from B3: `__text_signature__` of the runtime's C++ functions and descriptors stops by name (a missing name; the names table could record each method's, as it records its docstring), so `inspect.signature(datetime.now)` stops where `_pydatetime`'s function answered; RL-1168's intrinsics `__bella_tp_name__` and `__bella_type_name__` (frontend.py, call.cpp's `set_tp_name`, eval1's `tp_name_of`) have no user left, to go with the next frontend change. Review A54 (codex, 2026-12-09) of B3: RL-1187 to RL-1194, all fixed but RL-1193 (D-35); left, older and runtime-wide: a stored bound method of a C++ type (`m = obj.weekday; m(1)`, `I(5).bit_length` too) names the defining type in its argument errors where CPython names `type(obj)` (RL-1192's second half), to the author by class with a count of use.
+
+* **C1, the oracle's types in L2** (2026-12-09; the author's decisions that day, DECISIONS): `pipeline/oracle.py` (mypy
+  in-process on the program's own modules; the build refuses what it rejects; `BELLA_ORACLE=off` for the tests' ad-hoc
+  programs), `pipeline/typevocab.py` (the vocabulary, the matching to the `ast`, `admits`), `attach-types`, the carrying in
+  `to-l1` and `to-anf`, `wf2`'s checks, eval2's checking mode (`BELLA_CHECK_TYPES`); the census of the corpus's places
+  (`conformance/types-baseline.txt`, kept by `make eval2-corpus`), the easy three held to none (`make targets-eval2`);
+  `pipeline/tests/test_oracle_types.py`. Left for later: a program's classes in the vocabulary (the author: later); types on
+  the C++ (the author's point 6: not yet); the augmented assignment's in-place temporary and the unpacked temporaries are
+  `object` (no source expression of their own).
 
 * **B1, `_decimal` over libmpdec 4.0.0** (2026-12-03, begun with the author's go-ahead): `runtime/prelude/_decimal.py` from
   `_decimal.c`, `runtime/src/decimal_core.hpp` (libmpdec's calls on packed numbers) and `decimal.cpp`; manifest `_decimal`

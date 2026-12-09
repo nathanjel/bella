@@ -13,6 +13,7 @@ The output has no `Release`s yet (that is the `lifetimes` pass): it satisfies `w
 """
 from __future__ import annotations
 
+import dataclasses
 from dataclasses import dataclass, field
 
 from pipeline.l1 import grammar as L
@@ -49,6 +50,9 @@ class _Code:
         # an inlined comprehension's helper (PEP 709), by the name the frontend stores it under: its definition makes nothing,
         # and its one call runs its code directly (D12's B), so the name is no variable of this code
         self.inlined: dict[str, L.FunctionDef] = {}
+        # the oracle's types (phase 2's C1): a temporary's, by its number, from the expression whose value it holds; written
+        # on every occurrence of it when the code is built (_retyped)
+        self.types: dict[int, str] = {}
 
     # ---- emission ------------------------------------------------------------------------------
 
@@ -147,7 +151,7 @@ class _Code:
         return G.Code(
             name=name, qualname=s.qualname, kind=kind, params=params,
             varnames=tuple(n for n in s.varnames if n not in self.inlined), cellvars=s.cellvars, freevars=s.freevars,
-            body=tuple(self.out), first_line=getattr(node, "first_line", 0) or getattr(node, "line", 0), docstring=doc,
+            body=_retyped(tuple(self.out), self.types) if self.types else tuple(self.out), first_line=getattr(node, "first_line", 0) or getattr(node, "line", 0), docstring=doc,
             classcell=isinstance(node, L.ClassBody) and s.needs_class_cell,
             annotation=isinstance(node, L.FunctionDef) and node.annotation,
             classdict=isinstance(node, L.FunctionDef) and node.classdict,
@@ -321,7 +325,8 @@ class _Code:
     def assign(self, t: L.Target, v: G.Atom, last_first: bool = False) -> None:
         match t:
             case L.NameTarget(id=name):
-                self.emit(G.Store(self.ref(name, "store"), v))
+                ref = self.ref(name, "store")
+                self.emit(G.Store(ref if t.type == G.OBJECT else dataclasses.replace(ref, type=t.type), v))
             case L.AttrTarget(obj=obj, name=name):
                 o = self.expr(obj)
                 self.at(t.line)                  # STORE_ATTR at the target's position, its name's line (RL-1161)
@@ -394,9 +399,12 @@ class _Code:
         saved = self.expr_line
         self.expr_line = e.line or saved
         try:
-            return self._expr(e)
+            a = self._expr(e)
         finally:
             self.expr_line = saved
+        if isinstance(a, G.Temp) and e.type != G.OBJECT:
+            self.types.setdefault(a.n, e.type)   # the innermost expression's when two hold one temporary: each bounds its value
+        return a
 
     def _expr(self, e: L.Expr) -> G.Atom:
         match e:
@@ -405,7 +413,8 @@ class _Code:
             case L.Name(id=name):
                 if name in self.expression_temps:
                     return self.expression_temps[name]
-                t = self.let(G.Load(self.ref(name)))
+                ref = self.ref(name)
+                t = self.let(G.Load(ref if e.type == G.OBJECT else dataclasses.replace(ref, type=e.type)))
                 if moved_on_use(name, self.scope.synthetic):
                     self.emit(G.Delete(self.ref(name, "del")))      # the temporary owns it now
                 return t
@@ -629,6 +638,23 @@ class _Code:
         return result if result is not None else self.let(G.BuildMap((), ()))
 
 
+def _retyped[X](x: X, types: dict[int, str]) -> X:
+    """`x` with every temporary of this code given its type (`_Code.types`); a nested code object has its own temporaries and is
+    left as it is. What does not change is the same object."""
+    if isinstance(x, G.Temp):
+        t = types.get(x.n)
+        return x if t is None or t == x.type else G.Temp(x.n, t)  # type: ignore[return-value]
+    if isinstance(x, G.Code) or isinstance(x, (str, int, float, complex, bytes, bool, type(None), frozenset)):
+        return x
+    if isinstance(x, tuple):
+        new = tuple(_retyped(i, types) for i in x)
+        return x if all(a is b for a, b in zip(new, x, strict=True)) else new  # type: ignore[return-value]
+    if dataclasses.is_dataclass(x) and not isinstance(x, type):
+        changes = {f.name: v for f in dataclasses.fields(x) if (v := _retyped(getattr(x, f.name), types)) is not getattr(x, f.name)}
+        return dataclasses.replace(x, **changes) if changes else x
+    return x
+
+
 @register(PassSpec(
     name="to-anf", source=Level.L1, target=Level.L2,
     requires=frozenset({Fact.EXPLICIT_TRUTH}),
@@ -640,6 +666,8 @@ class _Code:
         Obligation("fact_sound", "resolve-names (an analysis of this pass) gives every code object CPython's slot "
                                  "tables: CPython's own code objects (test_l2_resolve) and the host's for the "
                                  "translated code (eval2's SlotMismatch)"),
+        Obligation("fact_sound", "TYPES carried: the temporary that holds an L1 expression's value takes its type, a name "
+                                 "reference loaded or stored its name's (wf2 checks the form; pipeline/tests/test_oracle_types.py)"),
         Obligation("terminates", "structural recursion over L1"),
     ),
     discharge=Discharge.TESTED, status="tested",

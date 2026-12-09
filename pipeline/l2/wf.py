@@ -20,6 +20,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from pipeline.l2 import grammar as G
+from pipeline.typevocab import parse, subtype, well_formed
+from pipeline.typevocab import admits as type_admits
 
 
 class WellFormednessError(Exception):
@@ -62,6 +64,7 @@ class _Checker:
         self.lifetimes = lifetimes
         self.errors: list[str] = []
         self.finals: list[_Final] = []
+        self.types: list[dict[int, str]] = []   # each code object's temporaries' types, as their Lets give them (C1)
 
     def leave(self, live: set[int], loop_depth: int | None) -> None:
         """A path leaves the enclosing `try` statements whose `finally` it runs: every one for a
@@ -89,15 +92,15 @@ class _Checker:
             self.fail(code, f"name {r.id!r} (LOAD_NAME) outside a module or class body")
         elif r.kind == "classdict" and (r.then not in ("global", "free") or r.mapping not in ("locals", "__classdict__")):
             self.fail(code, f"classdict {r.id!r} needs then= global|free and mapping= locals|__classdict__")
-        if r.type != G.OBJECT:
-            self.fail(code, f"{r.id!r} has type {r.type!r}: phase 1 has only object")
+        if not well_formed(r.type):
+            self.fail(code, f"{r.id!r} has type {r.type!r}, which is no type of the vocabulary (pipeline/typevocab.py)")
 
     # ---- temporaries -------------------------------------------------------------------------
 
     def use(self, code: G.Code, live: set[int], a: G.Atom | None) -> None:
         if isinstance(a, G.Temp):
-            if a.type != G.OBJECT:
-                self.fail(code, f"t{a.n} has type {a.type!r}: phase 1 has only object")
+            if a.type != G.OBJECT and self.types and self.types[-1].get(a.n, a.type) != a.type:
+                self.fail(code, f"t{a.n} has type {a.type!r} here and {self.types[-1][a.n]!r} where it is assigned")
             if a.n not in live:
                 self.fail(code, f"t{a.n} used where it is not live")
 
@@ -110,6 +113,45 @@ class _Checker:
         if self.lifetimes and t.n in live:
             self.fail(code, f"t{t.n} assigned while it is still live")
         live.add(t.n)
+        if not well_formed(t.type):
+            self.fail(code, f"t{t.n} has type {t.type!r}, which is no type of the vocabulary (pipeline/typevocab.py)")
+        elif self.types:
+            known = self.types[-1].setdefault(t.n, t.type)
+            if known != t.type:
+                self.fail(code, f"t{t.n} is assigned as {t.type!r} and as {known!r}")
+
+    # ---- types (phase 2's C1) ----------------------------------------------------------------
+
+    def result_type(self, code: G.Code, t: G.Temp, o: G.Op) -> None:
+        """A temporary's type agrees with what its operation is known to give: a class some operations always make, a name's
+        type at the load the temporary holds."""
+        if t.type == G.OBJECT:
+            return
+        made = {G.Not: "bool", G.Truth: "bool", G.BuildList: "list", G.BuildTuple: "tuple", G.ListToTuple: "tuple",
+                G.BuildMap: "dict", G.MakeFunction: "function", G.CallInlined: None}.get(type(o))
+        if isinstance(o, G.Compare) and o.op in ("is", "is-not", "in", "not-in"):
+            made = "bool"
+        elif isinstance(o, G.BuildSet):
+            made = "set"                         # folded too: an empty set updated from the frozenset constant
+        head = parse(t.type)[0]
+        if made is not None and not (head == made or (made == "bool" and head in ("int", "float"))):
+            self.fail(code, f"t{t.n} has type {t.type!r}, but {type(o).__name__} makes a {made}")
+        elif isinstance(o, G.BuildTuple) and head == "tuple":
+            args = parse(t.type)[1]
+            fixed = () if args == ("()",) else None if len(args) == 2 and args[1] == "..." else args
+            if fixed is not None and len(fixed) != len(o.items):
+                self.fail(code, f"t{t.n} has type {t.type!r}, but the tuple made has {len(o.items)} items")
+        elif isinstance(o, G.Load) and o.ref.type not in (G.OBJECT, t.type):
+            self.fail(code, f"t{t.n} has type {t.type!r}, but it loads {o.ref.id!r} of type {o.ref.type!r}")
+
+    def stored_type(self, code: G.Code, r: G.NameRef, v: G.Atom) -> None:
+        """A value stored to a name with a type is within it."""
+        if r.type == G.OBJECT:
+            return
+        if isinstance(v, G.Const) and not type_admits(r.type, v.value):
+            self.fail(code, f"{r.id!r} has type {r.type!r}, but is given the constant {v.value!r}")
+        elif isinstance(v, G.Temp) and v.type != G.OBJECT and not subtype(v.type, r.type):
+            self.fail(code, f"{r.id!r} has type {r.type!r}, but is given t{v.n} of type {v.type!r}")
 
     def op(self, code: G.Code, live: set[int], o: G.Op) -> None:
         if isinstance(o, (G.Load, G.CellOf)):
@@ -192,6 +234,7 @@ class _Checker:
             case G.Let(t, o):
                 self.op(code, live, o)
                 self.define(code, live, t)
+                self.result_type(code, t, o)
                 return live
             case G.Do(o):
                 self.op(code, live, o)
@@ -205,6 +248,7 @@ class _Checker:
                 return live
             case G.Store(r, v):
                 self.ref(code, r)
+                self.stored_type(code, r, v)
                 self.consume(code, live, v)
                 return live
             case G.Delete(r):
@@ -330,7 +374,11 @@ class _Checker:
             missing = [p for p in params if p not in code.varnames]
             if missing:
                 self.fail(code, f"parameters {missing} are not in varnames")
-        end = self.block(code, code.body, set(), [])
+        self.types.append({})
+        try:
+            end = self.block(code, code.body, set(), [])
+        finally:
+            self.types.pop()
         if end is not None and self.lifetimes and end:
             self.fail(code, f"the code ends with t{', t'.join(map(str, sorted(end)))} unreleased")
 

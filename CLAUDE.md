@@ -71,7 +71,8 @@ make targets-closure    each target's closure and the phase-1 increments (target
 make staging-check      the staging prototype (docs/staging.md): the P1 corpus and targets with no exec
 make eval1-corpus       the conformance corpus under eval1 (pipeline/l1/run.py); no case of
                         conformance/eval1-baseline.txt may regress; --update in tools/eval1_corpus.py
-make eval2-corpus       the corpus through L2 (to-anf, lifetimes, wf2) under eval2; conformance/eval2-baseline.txt
+make eval2-corpus       the corpus through L2 (to-anf, lifetimes, wf2) under eval2; conformance/eval2-baseline.txt, and the
+                        census of where the oracle's types do not hold (conformance/types-baseline.txt; C1)
 make compiled-corpus    the corpus compiled through L2 into C++ (pipeline/build.py); conformance/evalc-baseline.txt
 make targets-eval1      the easy three under eval1 with their whole closures lowered (the gates' second leg)
 make targets-eval2      the easy three through L2 under eval2, each with its whole closure

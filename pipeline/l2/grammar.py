@@ -13,8 +13,8 @@ L2 is L1 made explicit in three ways:
   by a `Release` everywhere else. On an exception the live temporaries die newest first, before
   any handler runs: a rule of the semantics, not statements (docs/l2.md section 8, decision 1).
 
-Every temporary and every name has a `type`; in phase 1 it is always "object" (a marked gap until
-phase 2, docs/l2.md section 1).
+Every temporary and every name has a `type`, the oracle's (pipeline/oracle.py, pipeline/typevocab.py; phase 2's C1): a temporary
+has it at the Let that defines it, "object" where the oracle gave none. It is no part of which temporary or name it is.
 
 Operations (`Op`) take their operands in evaluation order. `Let` binds an operation's result to a
 fresh temporary; `Do` evaluates an operation for its effect and drops the result at once (CPython's
@@ -34,7 +34,7 @@ NAME_KINDS = ("local", "cell", "free", "global", "name", "classdict")
 @dataclass(frozen=True)
 class Temp:
     n: int
-    type: str = OBJECT
+    type: str = field(default=OBJECT, compare=False)   # the oracle's type at its Let (pipeline/typevocab.py); not part of which temporary
 
 
 @dataclass(frozen=True)
@@ -66,7 +66,7 @@ class NameRef:
     id: str
     then: str = ""
     mapping: str = ""
-    type: str = OBJECT
+    type: str = field(default=OBJECT, compare=False)
 
 
 # ---- operations ----------------------------------------------------------------------------
