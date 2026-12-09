@@ -916,6 +916,9 @@ std::int64_t full_hash(Obj v) {
         case Kind::Tuple:
             if (has_attributes(o) && type_lookup(o->cls, BELLA_NAME("__hash__")) != type_lookup(types().tuple, BELLA_NAME("__hash__"))) break;
             return tuple_hash(static_cast<Tuple*>(o));
+        case Kind::Delta: case Kind::Date: case Kind::DateTime: case Kind::Time: case Kind::TimeZone:   // _datetime's tp_hash (B3)
+            if (has_attributes(o)) break;        // a subclass asks its class, which may have its own
+            return datetime_hash_of(v);
         case Kind::CodeKind: {                   // code_hash mixes the bytecode, which only CPython's code object has
             if (static_cast<CodeObject*>(o)->staged != nullptr)
                 throw NotImplemented("hash() of a code object a staged compile() made (code_hash: its bytecode, E-02)");
@@ -950,6 +953,11 @@ std::int64_t bytes_hash(Obj v) {                 // bytes_hash: the same SipHash
         }
     }
     return b->hash;
+}
+std::int64_t buffer_hash(const unsigned char* data, std::size_t len) {   // Py_HashBuffer: bytes_hash's answer for these bytes
+    if (len == 0) return 0;
+    auto h = static_cast<std::int64_t>(siphash13(secret().k0, secret().k1, data, len));
+    return h == -1 ? -2 : h;
 }
 std::int64_t frozenset_hash(Obj v) {             // frozenset_hash_impl, whatever a subclass says
     auto* so = static_cast<SetObject*>(v.object());

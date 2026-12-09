@@ -96,6 +96,7 @@ mapped = [
   "_opcode", "_operator", "_random", "_sha1", "_sha2", "_sha3", "_sre", "_stat",
   "_statistics", "_string", "_struct", "_typing", "math", "math.integer", "_math_integer", "_hmac",
   "_decimal",   # the C module over libmpdec 4.0.0 (runtime/prelude/_decimal.py; RL-1137, the author's C, 2026-12-03)
+  "_datetime",  # the C module, transcribed (runtime/src/datetime.cpp; phase 2's B3, the author's C on RL-1168, 2026-12-08)
 ]
 
 core = [
@@ -122,8 +123,6 @@ traceback = "formatting from source maps; file and line in release builds (D-06)
 contextvars = "single-threaded implementation over _contextvars mapping"
 threading = "CPython's own module over the single-threaded _thread (see [phase1.shim]): Thread.start, and every wait only another thread could end, stop with the milestone name ([P2+]); the rest behaves as with one thread (2026-11-08, in place of a shim to write)"
 locale = "C and UTF-8 locales only; the rest of locale is [P2+]"
-datetime = "C accelerator omitted so the pure-Python _pydatetime is used (see [omissions])"
-_pydatetime = "the reprs name a subclass by __name__, a datetime gives fold before tzinfo, a date and an aware time hash as the C module hashes them, date - datetime is no subtraction of the date's, and an order between naive and aware raises in the C module's words, as _datetime does (see [replaced]; RL-1129, RL-1168)"
 hashlib = "the OpenSSL module _hashlib is omitted (see [omissions]): the built-in digests are mapped, and pbkdf2_hmac and scrypt, which only _hashlib provides, are absent, as in a CPython built without OpenSSL"
 hmac = "_hashlib omitted; _hmac the runtime's own, as the digests are (spec section 7; runtime/src/hashes.cpp), so hmac behaves as in a CPython built without OpenSSL and hmac.digest still accepts any buffer as key (review log RL-61)"
 encodings = "codec lookup finds the phase-1 codecs listed in [dynamic]; any other encoding raises LookupError (the full registry is [P2+])"
@@ -151,7 +150,6 @@ traceback = ["_find_incompatible_extension_module",  # imports importlib.resourc
                                                                                                 # CPython's body otherwise, so its imports are the same (unicodedata
                                                                                                 # and _suggestions, which the runtime has; the module an ImportError
                                                                                                 # names, already imported)
-_pydatetime = ["timedelta.__repr__", "date.__repr__", "date.__hash__", "date.__sub__", "time.__hash__", "time.__repr__", "time._cmp", "datetime.__repr__", "datetime._cmp", "_check_tzinfo_arg", "date.fromordinal", "date.strftime", "time.strftime", "datetime.combine", "datetime.astimezone", "datetime.__sub__", "timezone.__new__"]   # the C module's rules (RL-1129, RL-1168)
 logging = ["Logger.findCaller", "Handler.handleError"]  # walk frame objects (E-02): the compiler's call sites, the runtime's stack
 "unittest.result" = ["TestResult._is_relevant_tb_level"]   # a traceback entry's frame's globals (E-02): the entry's module's
 "re._compiler" = ["_bytes_to_codes"]                    # casts a memoryview ([P2+])
@@ -212,7 +210,7 @@ logging = ["Logger.findCaller", "Handler.handleError"]  # walk frame objects (E-
 # _datetime, _hashlib and _uuid left `mapped`; random's _sha2, pathlib's pwd and grp and locale's
 # _locale left this table, since hashlib, posixpath and the locale subset need them mapped.
 # 2026-12-03 (phase 2, B1): _decimal mapped again, the C module over libmpdec (RL-1137, the author's C).
-datetime = ["_datetime"]
+# 2026-12-09 (phase 2, B3): _datetime mapped again, the C module in C++ (the author's C on RL-1168).
 shutil = ["bz2", "lzma", "compression", "compression.zstd"]   # compression.zstd is [P2+], spec section 7
 hashlib = ["_hashlib"]           # OpenSSL (Apache-2.0); see [adaptations]
 hmac = ["_hashlib"]

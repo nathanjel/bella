@@ -17,7 +17,7 @@
    "nt"
   ]
  },
- "module_count": 153,
+ "module_count": 152,
  "errors": [],
  "notes": [],
  "unsupported_functions": {
@@ -290,6 +290,15 @@
    "path": null,
    "edges": []
   },
+  "_datetime": {
+   "name": "_datetime",
+   "kind": "builtin",
+   "status": "mapped",
+   "reached_by": "datetime:optional:8",
+   "dynamic_unknown_lines": [],
+   "path": null,
+   "edges": []
+  },
   "_frozen_importlib": {
    "name": "_frozen_importlib",
    "kind": "frozen",
@@ -367,15 +376,6 @@
    "kind": "builtin",
    "status": "mapped",
    "reached_by": "locale:optional:46",
-   "dynamic_unknown_lines": [],
-   "path": null,
-   "edges": []
-  },
-  "_math_integer": {
-   "name": "_math_integer",
-   "kind": "builtin",
-   "status": "mapped",
-   "reached_by": "service_easy_tokens:runtime:0",
    "dynamic_unknown_lines": [],
    "path": null,
    "edges": []
@@ -4914,15 +4914,6 @@
    "kind": "builtin",
    "status": "mapped",
    "reached_by": "urllib.parse:eager:36",
-   "dynamic_unknown_lines": [],
-   "path": null,
-   "edges": []
-  },
-  "math.integer": {
-   "name": "math.integer",
-   "kind": "builtin",
-   "status": "mapped",
-   "reached_by": "service_easy_tokens:runtime:0",
    "dynamic_unknown_lines": [],
    "path": null,
    "edges": []

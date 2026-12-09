@@ -1,9 +1,6 @@
-"""Review S52, RL-1168: datetime's error messages, compiled from the Python version (D-20), against CPython's C module.
-
-The six classes carry the C types' tp_names (`__bella_tp_name__` in runtime/replaced/_pydatetime.py), which the runtime's
-messages name; the functions whose C words are a few lines are replaced (D-20's rule B). The rows D-20 lists are LISTED; the
-rows still in the Python version's words are OPEN, each with its kind, until the author decides them. A row of either that
-agrees fails, so the lists only shrink.
+"""Review S52, RL-1168: datetime's error messages against CPython's C module. Since B3 (2026-12-09) datetime is that module,
+written in C++ (runtime/src/datetime.cpp): every row agrees, and OPEN, which held the rows of the Python version's words until
+then, is empty. A row of it that agrees fails, so it stays empty.
 
 Run under pytest or directly: python3 -m pipeline.tests.test_datetime_messages
 """
@@ -19,21 +16,7 @@ from pathlib import Path
 from pipeline.build import build
 
 HERE = Path(__file__).resolve().parent
-# D-20 lists them: `datetime(...).isoformat(5)` and `time(1).isoformat(5)` (timespec)
-LISTED = {"isoformat sep": "D-20", "time isoformat int": "D-20"}
-# the rows in the Python version's words, by kind (RL-1168, with the author since 2026-12-08)
-OPEN = {
-    **LISTED,
-    "set attr": "a property's setter message where C has a getset",
-    **{row: "an argument error in a Python function's binding words" for row in
-       ("date kw", "date extra", "date zz", "timedelta kw", "replace zz", "ctime", "weekday arg", "isocalendar arg", "timetuple arg",
-        "toordinal arg")},
-    **{row: "a range or overflow text" for row in ("date big", "timedelta big", "timedelta float big", "date + td huge", "date - td huge",
-                                                  "td range")},
-    **{row: "an argument's conversion" for row in ("fromisocalendar str", "strptime int", "fromisoformat int")},
-    "fromisoformat bad": "fromisoformat's parse message",
-    "tzinfo abstract": "the abstract tzinfo's text",
-}
+OPEN: dict[str, str] = {}                         # the rows still in other words than CPython's: none since B3
 
 
 def label_of(line: str) -> str:

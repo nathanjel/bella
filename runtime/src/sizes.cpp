@@ -127,6 +127,12 @@ std::size_t own_size(Obj v) {
         case Kind::BufferedRWPair: return sizeof(BufferedRWPairObject) + extension(o);
         case Kind::TextIO: return sizeof(TextIOObject) + extension(o);
         case Kind::NLDecoder: return sizeof(NLDecoderObject) + extension(o);
+        case Kind::Delta: return sizeof(DeltaObject) + extension(o);
+        case Kind::Date: return sizeof(DateObject) + extension(o);
+        case Kind::DateTime: return sizeof(DateTimeObject) + extension(o);
+        case Kind::Time: return sizeof(TimeObject) + extension(o);
+        case Kind::TZInfo: return sizeof(TZInfoObject) + extension(o);
+        case Kind::TimeZone: return sizeof(TimeZoneObject) + extension(o);
         case Kind::KindCount: break;
     }
     throw NotImplemented("the size of an object of the runtime's kind " + std::to_string(static_cast<int>(o->kind)));

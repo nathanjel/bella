@@ -28,11 +28,10 @@ from pipeline.build import build
 ROOT = Path(__file__).resolve().parents[2]
 # a module's names whose line differs from CPython's, and the decision that lets it: D-20, a module the manifest omits behaves as
 # not installed (no OpenSSL: hashlib's constructors are the built-in modules', pbkdf2_hmac and scrypt absent, compare_digest
-# _operator's; no C accelerator for datetime, which is CPython's Python text; decimal is the C module since phase 2's B1)
+# _operator's; decimal and datetime are the C modules since phase 2's B1 and B3)
 _HASHES = {"md5", "new", "pbkdf2_hmac", "scrypt", "sha1", "sha224", "sha256", "sha384", "sha512", "sha3_224", "sha3_256",
            "sha3_384", "sha3_512", "shake_128", "shake_256"}
 KNOWN_NAMES: dict[str, tuple[set[str], str]] = {
-    "datetime": ({"datetime_CAPI"}, "D-20"),
     "hashlib": (_HASHES, "D-20"), "hmac": ({"compare_digest"}, "D-20"), "secrets": ({"compare_digest"}, "D-20"),
     # what site adds to the builtins: no site runs (spec section 6's Builtins row, D-18), so they are absent, a NameError
     "builtins": ({"copyright", "credits", "exit", "help", "license", "quit"}, "the Builtins row (site's names, D-18)"),

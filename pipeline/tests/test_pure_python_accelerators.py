@@ -1,14 +1,11 @@
-"""Question 81 (A, 2026-11-30; D-20): `datetime` is CPython's Python version (`_pydatetime`), and to what looks at what it is it
-is that version: `type()` and inspect's predicates see Python functions, properties, members and class methods where CPython's
-C module has built-in methods and descriptors, and inspect's source functions read `_pydatetime.py`. D-20 lists that as what
-CPython gives with `_datetime` not installed, and lists nothing else of the kind. `decimal` is CPython's C module (phase 2's
-first step, B1; RL-1137, the author's C, 2026-12-03), and to introspection it is that module.
+"""`datetime` and `decimal` are CPython's C modules to introspection: `decimal` since phase 2's first step (B1; RL-1137, the
+author's C, 2026-12-03), `datetime` since B3 (2026-12-09: `_datetime` in C++, runtime/src/datetime.cpp; the author's C on
+RL-1168), which ended what D-20 listed of `datetime` as the Python version (Question 81, A, 2026-11-30).
 
 So one program describes every public name of the two modules and every attribute of their classes (its type, inspect's
-three predicates, what inspect.getsource does) and the modules' file and spec, and is run three ways: compiled, under CPython
-with `_datetime` made impossible to import, and under CPython as it is. The compiled program must give the second's output
-line for line (a difference not of this kind is a defect until D-20 lists it), and the third must differ from it in
-datetime's lines alone, or D-20 lists what is no longer so.
+three predicates, what inspect.getsource does) and the modules' file and spec, and is run compiled and under CPython as it is:
+the two outputs agree line for line. Under CPython with `_datetime` made impossible to import, datetime's lines differ (the
+Python version's functions, properties and source), which shows the program looks at what it should.
 
 Run under pytest or directly: python3 -m pipeline.tests.test_pure_python_accelerators
 """
@@ -53,7 +50,7 @@ for mod in (datetime, decimal):
 '''
 
 
-def test_datetime_is_the_python_version_and_decimal_the_c_module_to_introspection() -> None:
+def test_datetime_and_decimal_are_the_c_modules_to_introspection() -> None:
     if shutil.which("g++") is None:
         return
     folder = Path(tempfile.mkdtemp(prefix="bella-accelerators-"))
@@ -70,12 +67,11 @@ def test_datetime_is_the_python_version_and_decimal_the_c_module_to_introspectio
         blocked = run([sys.executable, str(prog), "blocked"])
         with_c = run([sys.executable, str(prog), "as-is"])
         compiled = run([str(build(prog, "prog.py", notes=False)), "as-is"])
-        assert len(blocked.splitlines()) > 250, len(blocked.splitlines())   # the two modules were described
-        wrong = [f"compiled {got!r}, CPython without the C modules {want!r}"
-                 for got, want in zip(compiled.splitlines(), blocked.splitlines(), strict=False) if got != want]
-        assert len(compiled.splitlines()) == len(blocked.splitlines()) and not wrong, "\n".join(wrong[:20])
-        # with `_datetime` or without, decimal's rows are the C module's; datetime's differ (and in number: the Python
-        # version has more names), so the two runs are compared as sets of rows, not line by line
+        assert len(with_c.splitlines()) > 250, len(with_c.splitlines())   # the two modules were described
+        wrong = [f"compiled {got!r}, CPython {want!r}" for got, want in zip(compiled.splitlines(), with_c.splitlines(), strict=False)
+                 if got != want]
+        assert len(compiled.splitlines()) == len(with_c.splitlines()) and not wrong, "\n".join(wrong[:20])
+        # without `_datetime`, datetime's rows are the Python version's (and more in number), decimal's the same
         differ = sorted(set(with_c.splitlines()) ^ set(blocked.splitlines()))
         assert len(differ) > 50 and all(line.startswith("datetime ") for line in differ), [d for d in differ if not d.startswith("datetime ")][:5]
         assert "module decimal decimal.py decimal" in compiled, compiled[:300]
@@ -84,5 +80,5 @@ def test_datetime_is_the_python_version_and_decimal_the_c_module_to_introspectio
 
 
 if __name__ == "__main__":
-    test_datetime_is_the_python_version_and_decimal_the_c_module_to_introspection()
+    test_datetime_and_decimal_are_the_c_modules_to_introspection()
     print("ok")

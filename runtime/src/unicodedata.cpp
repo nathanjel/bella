@@ -18,6 +18,7 @@
 #include <cstdio>
 #include <cstring>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 #include "bella/runtime.hpp"
@@ -1468,13 +1469,33 @@ const char* block(Py_UCS4 c)                    // unicodedata_block_impl
 
 namespace {
 ClassObject* capsule_class() { return no_instances_yet("PyCapsule"); }   // PyCapsule_Type, which types.CapsuleType names
-Ref capsule_repr(Obj self, Args a) {             // capsule_repr: the one capsule the runtime makes is unicodedata's
+std::unordered_map<const Object*, std::string>& capsule_names() {   // each capsule's name (the runtime's are immortal)
+    static std::unordered_map<const Object*, std::string> names;
+    return names;
+}
+Ref capsule_repr(Obj self, Args a) {             // capsule_repr
     dunder_args(self, a, "__repr__", 0);         // a slot wrapper's check (review F48, RL-1055)
-    char buf[96];
-    std::snprintf(buf, sizeof buf, "<capsule object \"unicodedata._ucnhash_CAPI\" at %p>", static_cast<void*>(self.object()));
+    char buf[160];
+    std::snprintf(buf, sizeof buf, "<capsule object \"%s\" at %p>", capsule_names().at(self.object()).c_str(), static_cast<void*>(self.object()));
     return str_new(buf);
 }
 }  // namespace
+// PyCapsule_New(pointer, name, NULL): a capsule no Python code can open, kept for the program's life as the C module's is
+Ref capsule_new(const char* name) {
+    static bool presented = false;
+    ClassObject* c = capsule_class();
+    if (!presented) {
+        auto* f = new Builtin("__repr__", capsule_repr, Obj{}, Binding::Method);
+        f->owner = c;
+        f->flags |= IMMORTAL;
+        c->attrs.set(BELLA_NAME("__repr__"), Obj::of(f));
+        presented = true;
+    }
+    Ref made = own(new_instance(c));
+    capsule_names()[made.get().object()] = name;
+    made.get().object()->flags |= IMMORTAL;      // the C's capsule lives in its module's state; nothing lets it go
+    return made;
+}
 
 
 // The prelude's way in: one primitive per operation (RL-436), each given the argument the C function was given, which it converts as
@@ -1648,16 +1669,7 @@ Ref ucd_name_maxlen(Obj, Args a) {
 }
 Ref ucd_capsule(Obj, Args a) {                   // unicodedata_create_capi: the capsule, which no Python code can open
     positional_only(a, "_ucd_capsule", 0, 0);
-    static bool presented = false;
-    ClassObject* c = bella::capsule_class();
-    if (!presented) {
-        auto* f = new Builtin("__repr__", bella::capsule_repr, Obj{}, Binding::Method);
-        f->owner = c;
-        f->flags |= IMMORTAL;
-        c->attrs.set(BELLA_NAME("__repr__"), Obj::of(f));
-        presented = true;
-    }
-    return own(new_instance(c));
+    return bella::capsule_new("unicodedata._ucnhash_CAPI");
 }
 
 const std::pair<const char*, NativeFn> primitives[] = {

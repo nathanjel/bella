@@ -830,6 +830,10 @@ void fill_int_sys(Dict* sys) {
     put_function(sys, "get_int_max_str_digits", get_digits);
 }
 std::string int_in_base(Obj v, int base) { return in_base(v, base); }
+Ref number_divmod(Obj a, Obj b) {                // PyNumber_Divmod, for the C++ the C calls it from (_datetime's checked_divmod)
+    Obj args[] = {a, b};
+    return b_divmod(Obj{}, Args{args, 2});
+}
 void init_bigint() {
     ClassObject* i = types().int_;
     method(i, "__format__", int_format_dunder);

@@ -126,6 +126,8 @@ Ref native_binary(BinOp op, Obj a, Obj b) {
     // answers or raises and never declines (the other operand's own slot has declined a proxy before this one is asked)
     if (op == BinOp::Or && (is_kind(a, Kind::Proxy) || is_kind(b, Kind::Proxy))) return binary(BinOp::Or, proxy_stands_for(a), proxy_stands_for(b));
     if (op == BinOp::Or && (is_kind(a, Kind::Class) || is_kind(b, Kind::Class))) return type_or(a, b);   // type_or, on either side
+    if ((a.is_object() && datetime_kind(a.object()->kind)) || (b.is_object() && datetime_kind(b.object()->kind)))
+        return datetime_binary(op, a, b);        // _datetime's slots, the left's then the right's (B3)
     if (is_complex(a) || is_complex(b)) return complex_binary(op, a, b);
     if (is_float(a) || is_float(b)) return float_binary(op, a, b);
     if (is_kind(a, Kind::Set) && is_kind(b, Kind::Set)) return set_binary(op, a, b);
@@ -521,7 +523,7 @@ Ref inplace_impl(BinOp op, Obj a, Obj b) {
 namespace {
 Ref unary_special(Obj a, const char* dunder, const char* sym) {
     bool has = false;
-    if (is_heap_obj(a) || is_subclass_instance(a)) {
+    if (is_heap_obj(a) || is_subclass_instance(a) || (a.is_object() && datetime_kind(a.object()->kind))) {   // _datetime's nb_* (B3)
         Ref r = call_special(a, dunder, {}, &has);
         if (has) return r;
     }
@@ -684,6 +686,7 @@ Ref sequence_compare(CmpOp op, Obj v, Obj w, bool lists) {
 Ref native_compare(CmpOp op, Obj a, Obj b) {
     std::int64_t x, y;
     if (as_int(a, x) && as_int(b, y)) return Ref::steal(boolean(ordered(op, x, y)));
+    if (a.is_object() && datetime_kind(a.object()->kind)) return datetime_compare(op, a, b);   // _datetime's tp_richcompare (B3)
     if (is_int(a) && is_int(b)) return Ref::steal(boolean(ordered(op, big_compare(a, b), 0)));
     if (is_float(a)) return float_compare(op, a, b);
     if (is_complex(a)) return complex_compare(op, a, b);
@@ -892,6 +895,7 @@ bool truth(Obj v) {
         case Kind::Proxy: return truth_by_methods(v);
         default:                                     // a program's subclass of an extensible kind asks its class (slot_nb_bool, RL-1156)
             if (extended(o) != nullptr) return truth_by_methods(v);
+            if (o->kind == Kind::Delta) return datetime_truth(v);   // delta_bool (B3)
             return true;
     }
 }
@@ -1183,7 +1187,7 @@ Ref str_of(Obj v) {                              // PyObject_Str
     if (is_exact_str(v)) return Ref::share(v);
     check_native_stack(" while getting the str of an object");
     bool own_str = is_kind(v, Kind::Instance) || is_kind(v, Kind::Proxy) ||
-                   ((has_python_type(v) || is_subclass_instance(v)) &&
+                   ((has_python_type(v) || is_subclass_instance(v) || (v.is_object() && datetime_kind(v.object()->kind))) &&
                     type_lookup(type_of(v), BELLA_NAME("__str__")) != type_lookup(types().object, BELLA_NAME("__str__")));
     Ref r = own_str ? call_special(v, "__str__", {}) : repr_unchecked(v);
     if (as_str(r.get()) == nullptr)
@@ -1223,6 +1227,8 @@ ClassObject* builtin_of(Obj v) {
         case Kind::BufferedRWPair: return types().buffered_rwpair_;
         case Kind::TextIO: return types().text_io_wrapper_;
         case Kind::NLDecoder: return types().nl_decoder_;
+        case Kind::Delta: case Kind::Date: case Kind::DateTime: case Kind::Time: case Kind::TZInfo: case Kind::TimeZone:
+            return datetime_builtin_of(v.object()->kind);
         default: return types().object;
     }
 }

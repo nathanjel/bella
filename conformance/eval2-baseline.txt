@@ -115,6 +115,7 @@ C-7-05_core_data_collections_itertools_functools.py
 C-7-06_core_data_enum_contextlib_weakref.py
 C-7-07_text_modules.py
 C-7-08_number_modules.py
+C-7-09_date_modules.py
 C-7-100_a_buffered_streams_views.py
 C-7-101_inspect_source.py
 C-7-102_library_rows_of_r51.py

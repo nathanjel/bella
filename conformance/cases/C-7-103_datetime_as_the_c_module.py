@@ -3,8 +3,8 @@
 # status: P1
 # source: Modules/_datetimemodule.c (date_hash, time_hash: generic_hash, delta_subtract; date_repr, time_repr, datetime_repr,
 #         delta_repr: tp_name, append_keyword_fold before append_keyword_tzinfo; date_subtract)
-"""Review R51 (RL-1129; the author's decision of 2026-12-03, B): datetime is compiled from CPython's Python version, and where it
-differs from the C module in what a program meets in ordinary use, it does what the C module does. A date hashes its four
+"""Review R51 (RL-1129; the author's decision of 2026-12-03, B), then B3 (2026-12-09): datetime is the C module, written in C++
+(runtime/src/datetime.cpp), where phase 1 compiled the Python version with these rules of the C's. A date hashes its four
 bytes of data, so a set of dates iterates in CPython's order; an aware time hashes the timedelta of its time less its offset
 (a zero offset and an offset of seconds included); a repr names a subclass by its __name__; a datetime's repr gives fold
 before tzinfo; a date minus a datetime, or a datetime minus a date, is a TypeError."""

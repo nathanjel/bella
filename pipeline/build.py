@@ -150,8 +150,10 @@ RUNTIME_PYTHON = [ROOT / "pipeline" / "staging" / "annotate_rt.py", ROOT / "runt
 # datetime): CPython's C looks for signals nowhere in them, so their units have no looks, and its C functions have no
 # frames, so theirs are none a program sees: not in a traceback, not counted by the recursion limit (the author's decision
 # of 2026-11-26, Question 50; pipeline/backend/cpp.py). _pydecimal left the set with phase 2's B1: decimal is the C module,
-# which calls _pydecimal's text for the format specifications libmpdec does not take, and CPython shows those frames
-STAND_FOR_C = frozenset({"_pydatetime"})
+# which calls _pydecimal's text for the format specifications libmpdec does not take, and CPython shows those frames;
+# _pydatetime left it with B3 (2026-12-09): datetime is the C module (runtime/src/datetime.cpp), and a program that imports
+# _pydatetime itself has CPython's Python module, whose frames CPython shows. The set is empty until another such module
+STAND_FOR_C: frozenset[str] = frozenset()
 CXX = os.environ.get("CXX", "g++")
 STD = os.environ.get("CXXSTD", "c++26")
 # -ffp-contract=off: a*b + c is two operations with two roundings, as the reference computes it. A compiler that

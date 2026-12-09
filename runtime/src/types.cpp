@@ -966,6 +966,7 @@ Ref type_new(ClassObject* meta, Obj name_obj, Obj bases_obj, Obj ns_obj, Args kw
             bc != types().module &&              // a class statement over ModuleType (importlib.util._LazyModule): instances and __class__ assignment stop by name
             !own_iternext_kind_of(bc) &&          // enumerate, zip, map, filter: their objects keep a subclass's storage (Extensible, D14)
             bc != types().nl_decoder_ &&          // IncrementalNewlineDecoder: Extensible too, with no iteration of its own (D15)
+            !datetime_subclassable(bc) &&         // date, datetime, time, timedelta, tzinfo: Extensible (B3)
             !is_subclass(bc, exception_class("BaseException")))
             throw NotImplemented("subclassing the built-in type '" + bc->name + "'");
         bases.push_back(bc);

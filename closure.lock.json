@@ -88,7 +88,7 @@
    "nt"
   ]
  },
- "module_count": 184,
+ "module_count": 185,
  "errors": [],
  "notes": [],
  "unsupported_functions": {
@@ -378,6 +378,15 @@
    "kind": "builtin",
    "status": "mapped",
    "reached_by": "csv:eager:67",
+   "dynamic_unknown_lines": [],
+   "path": null,
+   "edges": []
+  },
+  "_datetime": {
+   "name": "_datetime",
+   "kind": "builtin",
+   "status": "mapped",
+   "reached_by": "datetime:optional:8",
    "dynamic_unknown_lines": [],
    "path": null,
    "edges": []

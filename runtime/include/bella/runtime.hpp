@@ -251,6 +251,37 @@ struct NLDecoderObject : Extensible {            // nldecoder_object: Incrementa
     int seennl = 0;
     explicit NLDecoderObject(ClassObject* c);
 };
+// _datetime's objects (Modules/_datetimemodule.c's structs; runtime/src/datetime.cpp): the fields the C packs in data[]
+struct DeltaObject : Extensible {                // PyDateTime_Delta
+    std::int64_t hashcode = -1;
+    int days = 0, seconds = 0, microseconds = 0;
+    explicit DeltaObject(ClassObject* c);
+};
+struct DateObject : Extensible {                 // PyDateTime_Date; a datetime's struct extends it, as the C's does
+    std::int64_t hashcode = -1;
+    int year = 0, month = 0, day = 0;
+    explicit DateObject(ClassObject* c);
+  protected:
+    DateObject(Kind k, ClassObject* type, ClassObject* c);
+};
+struct DateTimeObject : DateObject {             // PyDateTime_DateTime
+    int hour = 0, minute = 0, second = 0, microsecond = 0, fold = 0;
+    Obj tzinfo;                                  // owned; Unset: hastzinfo is false
+    explicit DateTimeObject(ClassObject* c);
+};
+struct TimeObject : Extensible {                 // PyDateTime_Time
+    std::int64_t hashcode = -1;
+    int hour = 0, minute = 0, second = 0, microsecond = 0, fold = 0;
+    Obj tzinfo;                                  // owned; Unset: hastzinfo is false
+    explicit TimeObject(ClassObject* c);
+};
+struct TZInfoObject : Extensible {               // PyDateTime_TZInfo: nothing of its own
+    explicit TZInfoObject(ClassObject* c);
+};
+struct TimeZoneObject : Extensible {             // PyDateTime_TimeZone
+    Obj offset, name;                            // owned; name Unset: NULL
+    explicit TimeZoneObject(ClassObject* c);
+};
 struct DictView : Object {                       // dict.keys(), values(), items(): live views of the dict
     enum Which : std::uint8_t { Keys, Values, Items } which;
     Obj dict;                                    // owned
@@ -472,6 +503,9 @@ struct Types {
         *enumerate_, *zip_, *map_, *filter_,
         *io_base_, *raw_io_base_, *buffered_io_base_, *text_io_base_,   // _io's base classes (D15)
         *string_io_, *file_io_, *buffered_reader_, *buffered_writer_, *buffered_random_, *buffered_rwpair_, *text_io_wrapper_, *nl_decoder_;
+    // _datetime's, made when it is first imported (runtime/src/datetime.cpp)
+    ClassObject *date_ = nullptr, *datetime_ = nullptr, *time_ = nullptr, *timedelta_ = nullptr, *tzinfo_ = nullptr, *timezone_ = nullptr,
+                *isocalendar_date_ = nullptr;
 };
 Types& types();
 extern Singleton* const NONE;
@@ -1107,6 +1141,7 @@ Ref big_absolute(Obj v);
 Ref big_invert(Obj v);
 Ref big_plain(Obj v);                            // the value as an exact int
 Ref big_divmod(Obj a, Obj b);
+Ref number_divmod(Obj a, Obj b);                 // PyNumber_Divmod: divmod(a, b), its slots asked (bigint.cpp)
 Ref big_pow_mod(Obj a, Obj b, Obj mod);          // pow(a, b, mod) on three ints
 int big_compare(Obj a, Obj b);                   // -1, 0, 1
 double int_as_double(Obj v);                     // PyLong_AsDouble, correctly rounded (bigint.cpp)
@@ -1159,6 +1194,8 @@ inline Ref on_new_segment(Ref (*resume)(Generator*), Generator* g) {
     return run_on_segment([](void* c) -> Ref { auto* k = static_cast<Call*>(c); return k->resume(k->g); }, &call);
 }
 std::int64_t bytes_hash(Obj v);                  // bytes_hash: the bytes, whatever a subclass says
+std::int64_t buffer_hash(const unsigned char* data, std::size_t len);   // Py_HashBuffer (core.cpp)
+Ref capsule_new(const char* name);                // PyCapsule_New: a capsule of that name (unicodedata.cpp)
 std::int64_t frozenset_hash(Obj v);              // frozenset_hash_impl: the elements, whatever a subclass says
 std::int64_t double_hash(double v, const void* instance);   // _Py_HashDouble(inst, v)
 double string_to_double(const char* s, const char* last, const char*& end);   // PyOS_string_to_double on [s, last), no error: `end` says where it stopped
@@ -1331,6 +1368,15 @@ Ref builtin(const char* name);                               // the interpreter'
 // ---- operations ----
 enum class BinOp : std::uint8_t { Add, Sub, Mul, TrueDiv, FloorDiv, Mod, Pow, LShift, RShift, And, Or, Xor, MatMul };
 enum class CmpOp : std::uint8_t { Lt, Le, Eq, Ne, Gt, Ge, In, NotIn, Is, IsNot };
+// _datetime (runtime/src/datetime.cpp): the module, and the slots of an exact object of its kinds for ops.cpp and core.cpp
+void fill_datetime(Module* m);
+bool datetime_kind(Kind k);
+bool datetime_subclassable(const ClassObject* c);
+ClassObject* datetime_builtin_of(Kind k);
+Ref datetime_binary(BinOp op, Obj a, Obj b);
+Ref datetime_compare(CmpOp op, Obj a, Obj b);
+std::int64_t datetime_hash_of(Obj v);
+bool datetime_truth(Obj v);
 Ref native_compare(CmpOp op, Obj a, Obj b);      // the C++ types' own comparison and number slots
 Ref bytes_compare(CmpOp op, Obj a, Obj b);
 Ref compare_one_side(Obj self, Obj other, CmpOp op);   // one operand's method alone: NotImplemented if it declines

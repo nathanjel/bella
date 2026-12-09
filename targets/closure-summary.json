@@ -32,7 +32,7 @@
    "by_status": {
     "compiled": 92,
     "core": 17,
-    "mapped": 33,
+    "mapped": 34,
     "program": 8,
     "shim": 5
    },
@@ -44,7 +44,7 @@
    "by_status": {
     "compiled": 84,
     "core": 17,
-    "mapped": 24,
+    "mapped": 25,
     "program": 12,
     "shim": 5
    },
@@ -56,7 +56,7 @@
    "by_status": {
     "compiled": 90,
     "core": 17,
-    "mapped": 32,
+    "mapped": 31,
     "program": 9,
     "shim": 5
    },
@@ -213,17 +213,17 @@
    ]
   },
   "1a.2": {
-   "modules": 23,
+   "modules": 22,
    "by_status": {
     "compiled": 12,
-    "mapped": 11
+    "mapped": 10
    },
    "compiled_source_lines": 7356,
    "list": {
     "_blake2": "mapped",
+    "_datetime": "mapped",
     "_hmac": "mapped",
     "_json": "mapped",
-    "_math_integer": "mapped",
     "_md5": "mapped",
     "_pydatetime": "compiled",
     "_sha1": "mapped",
@@ -241,7 +241,6 @@
     "json.decoder": "compiled",
     "json.encoder": "compiled",
     "json.scanner": "compiled",
-    "math.integer": "mapped",
     "string": "compiled"
    },
    "targets": [
@@ -249,16 +248,17 @@
    ]
   },
   "1a.3": {
-   "modules": 14,
+   "modules": 16,
    "by_status": {
     "compiled": 9,
-    "mapped": 5
+    "mapped": 7
    },
    "compiled_source_lines": 11757,
    "list": {
     "_bisect": "mapped",
     "_csv": "mapped",
     "_decimal": "mapped",
+    "_math_integer": "mapped",
     "_pydecimal": "compiled",
     "_random": "mapped",
     "_statistics": "mapped",
@@ -267,6 +267,7 @@
     "csv": "compiled",
     "decimal": "compiled",
     "fractions": "compiled",
+    "math.integer": "mapped",
     "numbers": "compiled",
     "random": "compiled",
     "statistics": "compiled"
@@ -276,11 +277,11 @@
    ]
   },
   "1a": {
-   "modules": 158,
+   "modules": 159,
    "by_status": {
     "compiled": 99,
     "core": 17,
-    "mapped": 37,
+    "mapped": 38,
     "shim": 5
    },
    "compiled_source_lines": 73588,
@@ -297,6 +298,7 @@
     "_colorize": "compiled",
     "_contextvars": "mapped",
     "_csv": "mapped",
+    "_datetime": "mapped",
     "_decimal": "mapped",
     "_frozen_importlib": "core",
     "_frozen_importlib_external": "core",

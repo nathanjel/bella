@@ -17,7 +17,7 @@
    "nt"
   ]
  },
- "module_count": 142,
+ "module_count": 143,
  "errors": [],
  "notes": [],
  "unsupported_functions": {
@@ -274,6 +274,15 @@
    "kind": "builtin",
    "status": "mapped",
    "reached_by": "_py_warnings:eager:4",
+   "dynamic_unknown_lines": [],
+   "path": null,
+   "edges": []
+  },
+  "_datetime": {
+   "name": "_datetime",
+   "kind": "builtin",
+   "status": "mapped",
+   "reached_by": "datetime:optional:8",
    "dynamic_unknown_lines": [],
    "path": null,
    "edges": []

@@ -674,8 +674,8 @@ def test_finding(finding: tuple[str, str, str]) -> None:
 
 
 def test_the_dry_runs_key_holds_the_phase_1_configuration() -> None:
-    """The dry run imports through conformance/simulate, whose _pydatetime runs runtime/replaced/_pydatetime.py: a program's
-    record keyed without them kept a failed import (a NameError of the simulation, 2026-12-08) after its fix."""
+    """The dry run imports through conformance/simulate and the replaced functions (runtime/replaced): a program's record keyed
+    without them kept a failed import (a NameError of phase 1's _pydatetime stand-in, 2026-12-08) after its fix."""
     from pipeline.staging import run
     root = Path(__file__).resolve().parents[2]
     wanted = {*(root / "conformance" / "simulate").glob("*.py"), *(root / "runtime" / "replaced").glob("*.py")}
