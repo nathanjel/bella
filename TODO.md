@@ -663,7 +663,10 @@ means. Order matters: 1 constrains everything after it; 4 is where the next revi
 
 The work list, `docs/phase2-work-list.md` (2026-12-03): everything decided for phase 2. The gate (A1) is in design section
 11; the order (A2, the author's A): B1 (done), A3 the benchmark set and baseline, B2 with D1, the batch, C1, C2, C3, C4, C5,
-C6 (DECISIONS, 2026-12-03).
+C6 (DECISIONS, 2026-12-03). Amended 2026-12-09 (DECISIONS, the author's approach refined): after C1 (done), **the integer loop
+slice**: `total += i % 7` through the whole typed pipeline (minimal L3/L4 by need; type facts identical cold and warm, by a test;
+the C++, the range certificate, the boxed fallback for subclasses and overflow, the timing; exactness tests from the start; E1
+with it), then C4 (`fib`'s direct calls, then the method benchmark), then C3 widened, then the emitter's port onto L4, C5, C6.
 
 * **A3, the benchmark set** (done 2026-12-03): `bench/`, `tools/bench.py`, `make bench`; the baseline at phase 1's close is
   `bench/baseline-phase1.json`. Nuitka's environment: `build/nuitka-env` (the runner's docstring says how to make it). The
