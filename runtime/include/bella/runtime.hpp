@@ -1421,6 +1421,48 @@ inline bool test(Ref& b) {                       // an If consumes its test
     b = Ref{};
     return v;
 }
+// ---- typed bodies, continued (C4's fib; docs/typed-slice.md): comparisons and arithmetic with the immediates' path first ----
+// two exact ints compared (COMPARE_OP then TO_BOOL: int's comparison gives a bool and runs nothing of the program's)
+inline bool int_compare(CmpOp op, Obj a, Obj b) {
+    if (a.is_small() && b.is_small()) {
+        const std::int64_t x = a.small_value(), y = b.small_value();
+        switch (op) {
+            case CmpOp::Lt: return x < y;
+            case CmpOp::Le: return x <= y;
+            case CmpOp::Eq: return x == y;
+            case CmpOp::Ne: return x != y;
+            case CmpOp::Gt: return x > y;
+            case CmpOp::Ge: return x >= y;
+            default: break;
+        }
+    }
+    return is_true_obj(compare(op, a, b).get());
+}
+// a + b, a - b: the immediates' when both are immediates and the result is one, else the protocol's (BINARY_OP, or its in-place
+// form for an augmented assignment), whatever the operands are: so exact for any two objects
+inline Ref add_fast(Obj a, Obj b, bool inplace_ = false) {
+    std::int64_t s;
+    if (a.is_small() && b.is_small() && !__builtin_add_overflow(a.small_value(), b.small_value(), &s) && s >= kSmallMin && s <= kSmallMax)
+        return Ref::steal(Obj::small(s));
+    return inplace_ ? inplace(BinOp::Add, a, b) : binary(BinOp::Add, a, b);
+}
+inline Ref sub_fast(Obj a, Obj b, bool inplace_ = false) {
+    std::int64_t s;
+    if (a.is_small() && b.is_small() && !__builtin_sub_overflow(a.small_value(), b.small_value(), &s) && s >= kSmallMin && s <= kSmallMax)
+        return Ref::steal(Obj::small(s));
+    return inplace_ ? inplace(BinOp::Sub, a, b) : binary(BinOp::Sub, a, b);
+}
+// a function object whose code is `code` (a direct call's guard: the name still holds a function of that code; a function
+// cannot be subclassed, so its kind says it, and its code is never replaced: __code__ assignment stops, E-07)
+inline bool is_function_of(Obj v, const Code* code) {
+    return v.is_object() && v.object()->kind == Kind::PyFunction && static_cast<const PyFunction*>(v.object())->code == code;
+}
+inline PyFunction* as_function(Obj v) { return static_cast<PyFunction*>(v.object()); }
+// a body run on a new segment when the stack it runs on is short (on_new_segment's, for a typed body's direct entry)
+template <class F>
+inline Ref on_new_segment_with(F& f) {
+    return run_on_segment([](void* c) -> Ref { return (*static_cast<F*>(c))(); }, &f);
+}
 Ref getattr(Obj obj, const Str* name);
 // LOAD_ATTR at a place of the program's: the lookup an instance's attribute takes is kept in the place's inline cache (refmodel
 // Site, CacheEntry; design section 3), valid while the class's version is the same; anything else as getattr (Question 82)

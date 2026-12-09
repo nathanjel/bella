@@ -705,7 +705,9 @@ with it), then C4 (`fib`'s direct calls, then the method benchmark), then C3 wid
 * **The integer-loop slice** (2026-12-09, `docs/typed-slice.md`): built. `pipeline/l3/` (typed bodies: exact ints, machine
   ints under certificates), `pipeline/l4/` (the typed body's C++, wf4), the emitter's typed block and labels, the runtime's
   `is_exact_int`/`is_range_type`/`py_mod`/`int_add_i64`; the loop row 16.6 ms against CPython's 161. E1 done the same day
-  (RL-494). Next: C4 (`fib`'s direct calls, then the method benchmark), then C3 widened.
+  (RL-494). C4's `fib` done the same day (direct calls under a guard at each call; 155 -> 44 ms, CPython 33;
+  `docs/typed-slice.md` section 5). Next: the per-call costs every call pays (the frame record, `~Ref` out of line in -O1
+  units, `load_global`), then the method benchmark, then C3 widened.
 
 * **C1, the oracle's types in L2** (2026-12-09; the author's decisions that day, DECISIONS): `pipeline/oracle.py` (mypy
   in-process on the program's own modules; the build refuses what it rejects; `BELLA_ORACLE=off` for the tests' ad-hoc

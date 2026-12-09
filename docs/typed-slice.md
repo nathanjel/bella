@@ -124,9 +124,61 @@ boxed_3:;
   build, a warm one and one after the cached units are removed.
 * `validation/tests/test_certificates.py`: floor modulo in both checkers.
 
-## 5. Not yet
+## 5. Direct calls: `fib` (C4, 2026-12-09)
 
-What C3 widened brings: other operations (`-`, `*`, `//`, comparisons, `if`), floats and bools, while loops, loops nested in
-other statements, a typed body without a loop. E1, which moved with the slice, is done (RL-494: a traceback entry's line inside
-a statement of several lines is CPython's instruction's, `pipeline/tests/test_traceback_lines.py`). Then C4: `fib`'s direct
-calls, then the method benchmark.
+```python
+def fib(n: int) -> int:
+    return n if n < 2 else fib(n - 1) + fib(n - 2)
+```
+
+**Which calls.** The emitter's plan (`plan_direct` in `pipeline/backend/cpp.py`) takes a module-level `def` whose name the
+module's own code stores once, by that `def`, with positional parameters only and no cells, that has a typed body of its own
+(a typed body needs a range loop or a direct call, so the set is settled by dropping, until none drops, the functions whose
+body is typed only through a call of one dropped). A typed body's call of such a global with as many positional arguments as
+parameters is direct.
+
+**What L3 gained for it.** Two representations, `bool` (a comparison of exact ints, what an `if` tests) and `obj` (any object
+in a `Ref`: a global's value, a call's result); `LoadGlobal`; `Arith` (`+` and `-`: the immediates' path, then int's or the
+protocol's own operation, the in-place form for `+=`, so exact for any operands); `Compare` of exact ints; `Call`, with its
+direct target and L2's hand-over; `If` with the value both branches give declared before it; L2's releases of owned values,
+where L2 has them.
+
+**The C++.** The function is split: its entry binds the arguments as every call does (`rt::bind`) and hands the parameters'
+references to its body, `f_fib_body(fn, Obj...)`, which owns them as the frame's locals and lets them go as the frame does. A
+direct call is, at each call,
+
+```c++
+if (rt::is_function_of(tv6.get(), &code_fib)) {
+    tv9 = f_fib_body(rt::as_function(tv6.get()), tv8.release());
+    tv6 = Ref{};
+} else {
+    tv9 = rt::invoke_moving(tv6.release(), {tv8.release()}, 1, true);
+}
+```
+
+The guard asks whether the global still holds a function of that code (a function cannot be subclassed and its `__code__` is
+not replaced, E-07); the body reads its globals from that function (`fn->module`). Otherwise the call is the boxed body's own.
+
+**What it trusts.** Nothing of the annotations: they choose which parameters the entry's guard asks about, and the guard at each
+call decides the rest. So nothing a program sees of a call changes: the frame and its record (the body's `FrameGuard`), the
+recursion count and RecursionError where CPython's is, the traceback's entries, the signal check at entry, a rebinding of the
+name at any time (the next call sees it). The author's direction of 2026-11-30 foresaw spec words for what the annotations must
+guarantee; this form needs none.
+
+**Held by** `pipeline/tests/test_typed_slice.py` (C4's rows): `fib` with ints, `True`/`False`, an `int` subclass whose
+`__lt__` and `__sub__` run, big ints through `-` and `<`; the name rebound from inside the recursion and restored; two
+functions calling each other; the recursion limit (the depth where RecursionError comes, through direct calls and through a
+call of the boxed kind) and a traceback's entries through five direct calls; plus the compiled corpus and the six targets.
+
+**Timing** (`bench/rows.py fib`, `fib(27)`, the best of 5, the shared host): boxed 155 ms, direct 44 ms; CPython 33 ms, Nuitka
+44 ms (A3's baseline). What a call costs now (callgrind, about 350 instructions a call): the frame's record (the frame chain,
+the recursion count, `std::uncaught_exceptions` at entry and exit) about 100; `Ref`'s destructor, not inlined into a program's
+unit at -O1, about 80 (13 a call, most of an empty or immediate `Ref`); `load_global`, out of line, about 40. These are every
+call's, the boxed body's too: the next step.
+
+## 6. Not yet
+
+What C3 widened brings: other operations (`*`, `//`, `%` of objects), floats, while loops, loops nested in other statements,
+calls of methods and with keywords. E1, which moved with the slice, is done (RL-494: a traceback entry's line inside a statement
+of several lines is CPython's instruction's, `pipeline/tests/test_traceback_lines.py`). After `fib`: the per-call costs above,
+then the method benchmark.

@@ -67,7 +67,9 @@ BELLA_LEAN BELLA_LOOK BELLA_IS_LEAN
 """.split())
 # Every name the emitter makes matches this (review 2026-11-03, A9-20); a Python name that matches
 # it, or that C++ reserves, is escaped.
-_COMPILER_NAME = re.compile(r"^(t\d+|e\d+|h\d+|u\d+|gen1|cur1|fin\d+|ended\d+|raised\d+|after\d+|broke\d+|K_\d+|S_\w*|code_\w*|f_\w*|py\w*)$")
+# The typed bodies' (pipeline/l4/lower.py): tvN, tvbN, tvaN and ctr_*.
+_COMPILER_NAME = re.compile(r"^(t\d+|e\d+|h\d+|u\d+|gen1|cur1|fin\d+|ended\d+|raised\d+|after\d+|broke\d+|K_\d+|S_\w*|code_\w*|f_\w*|py\w*"
+                            r"|tv\d+|tvb\d+|tva\d+|ctr_\w*)$")
 
 _BINARY = {"+": "Add", "-": "Sub", "*": "Mul", "/": "TrueDiv", "//": "FloorDiv", "%": "Mod", "**": "Pow",
            "<<": "LShift", ">>": "RShift", "&": "And", "|": "Or", "^": "Xor", "@": "MatMul"}
@@ -292,6 +294,7 @@ class Emitter:
 
     def emit(self) -> str:
         self.collect(self.module.code)
+        self.plan_direct()
         walk = _LiveAtDefs()
         walk.code(self.module.code)
         self.live_at = {} if walk.errors else walk.at  # a code wf2 refuses keeps a slot per temporary
@@ -316,6 +319,9 @@ class Emitter:
                 out.append(f"static Ref {fn.entry}({_direct_parameters(fn.code)});")
             elif fn.code.kind != "module":
                 out.append(f"static Ref {fn.entry}(rt::PyFunction* fn, rt::Args args);")
+            if id(fn.code) in self.direct_bodies:
+                params = "".join(f", Obj tva{k}" for k in range(len(fn.code.params)))
+                out.append(f"static Ref {self.direct_bodies[id(fn.code)]}(rt::PyFunction* fn{params});")
         out.append("")
         out.append("static void init_constants() {")
         out.append("    if (constants_made) return;")
@@ -452,16 +458,38 @@ class Emitter:
             self.out += [f"// {c.kind} {c.qualname}  ({self.filename}:{c.first_line}): an inlined comprehension, called directly",
                          f"static Ref {fn.entry}({_direct_parameters(c)}) {{",
                          *([f"    throw rt::NotImplemented({c_string(self.refuse[c.qualname])});"] if c.qualname in self.refuse else [])]
+        elif id(c) in self.direct_bodies:
+            # a function a typed body's call may enter directly (phase 2, docs/typed-slice.md): its entry binds the arguments
+            # as every call's does, then its body runs, which the direct call enters with the arguments as its parameters
+            body = self.direct_bodies[id(c)]
+            handed = "".join(f", {self.vars[n]}.release()" for n in params)
+            self.out += [f"// {c.kind} {c.qualname}  ({self.filename}:{c.first_line})",
+                         f"static Ref {fn.entry}(rt::PyFunction* fn, rt::Args args) {{",
+                         *([self._segment(f"{fn.entry}, fn, args")] if self._shown(c) else []),
+                         *(f"    Ref {self.vars[n]};" for n in params),
+                         f"    rt::bind(fn, args, {{{', '.join('&' + self.vars[n] for n in params)}}});",
+                         f"    return {body}(fn{handed});", "}",
+                         f"// the body of {c.qualname}: from its entry, or entered directly by a typed body's call; its parameters'",
+                         "// references are handed to it, and it lets them go as the function's frame does",
+                         f"static Ref {body}(rt::PyFunction* fn{''.join(f', Obj tva{k}' for k in range(len(params)))}) {{",
+                         *(f"    Ref {self.vars[n]} = Ref::steal(tva{k});" for k, n in enumerate(params)),
+                         *([f"    if (rt::stack_short()) [[unlikely]] {{ auto again = [&] {{ return {body}(fn{handed}); }}; "
+                            f"return rt::on_new_segment_with(again); }}"] if self._shown(c) else []),
+                         "    [[maybe_unused]] rt::Module* M = fn->module;"]
         else:
             self.out += [f"// {c.kind} {c.qualname}  ({self.filename}:{c.first_line})",
                          f"static Ref {fn.entry}(rt::PyFunction* fn, rt::Args args) {{",
                          *([self._segment(f"{fn.entry}, fn, args")] if self._shown(c) else []),
                          *([f"    throw rt::NotImplemented({c_string(self.refuse[c.qualname])});"] if c.qualname in self.refuse else []),
                          "    [[maybe_unused]] rt::Module* M = fn->module;"]
+        split = id(c) in self.direct_bodies
         for n in frame_locals:
-            self.out.append(f"    Ref {self.vars[n]};")
+            if not (split and n in params):      # the body's parameters
+                self.out.append(f"    Ref {self.vars[n]};")
         if _direct(c):
             self.out.append(f"    {self.vars[params[0]]} = std::move(handed);     // its one parameter, as a call's binding takes it")
+        elif split:
+            pass                                 # bound by the entry, or given by a direct call
         elif c.kind not in ("classbody", "module"):
             # initialize_locals, before the frame runs: an argument list that does not fit is the caller's TypeError, with
             # no entry for this function in its traceback and nothing of the call kept by one (RL-482)
@@ -818,7 +846,7 @@ class Emitter:
         guards resume at; None where it has none (most code: the slice types integer loops)."""
         if self.prelude or self.unseen or self.inlined or c.kind != "function" or _direct(c) or c.qualname in self.refuse:
             return None
-        tb = typed_body(c)
+        tb = typed_body(c, self.direct_arity)
         if tb is None:
             return None
 
@@ -827,11 +855,50 @@ class Emitter:
                 return (_C.CName(self.name(name)),)
             layout, index, interned = self.cell(name).split(", ")
             return _C.CName(layout), _C.CInt(int(index)), _C.CName(interned)
-        unit = Unit(local=lambda n: self.vars[n], global_args=global_args, label=lambda k: f"boxed_{k}", looks=self.looks)
+        unit = Unit(local=lambda n: self.vars[n], global_args=global_args, label=lambda k: f"boxed_{k}", looks=self.looks,
+                    direct=self.direct_names.get)
         tree = typed_cpp(tb, unit)
-        known = {*self.vars.values(), "frame", "M", "GLOBALS", *self.names.values()}
-        _wf4.check(tree, known, {f"boxed_{k}" for k in tb.resumes})
+        known = {*self.vars.values(), "frame", "M", "GLOBALS", *self.names.values(), *(f.cname for f in self.functions)}
+        bodies = {body: 1 + len(self.by_code[code].code.params) for code, body in self.direct_bodies.items()}   # fn, then each argument
+        _wf4.check(tree, known, {f"boxed_{k}" for k in tb.resumes}, bodies)
         return _printer.stmts(tree, 1), tb.resumes
+
+    def plan_direct(self) -> None:
+        """The unit's functions a typed body's call may enter directly: a module-level `def` whose name the module's own code
+        stores once, by it, with positional parameters only and no cells, that has a typed body of its own (which may itself
+        call such functions: settled by dropping, until none drops, those whose typed body the plan does not give). The guard
+        at each call keeps it exact whatever the program does to the name."""
+        self.direct_bodies: dict[int, str] = {}                  # id(code) -> its body's C++ name
+        self.direct_names: dict[str, tuple[str, str]] = {}      # global name -> (its code's record, its body's C++ name)
+        self.direct_arity: dict[str, int] = {}
+        if self.prelude or self.unseen:
+            return
+        made: dict[int, G.Code] = {}
+        stores: dict[str, list[G.Code | None]] = {}
+        for st in self.module.code.body:
+            if isinstance(st, G.Let) and isinstance(st.op, G.MakeFunction):
+                made[st.t.n] = st.op.code
+            elif isinstance(st, G.Store) and st.ref.kind in ("name", "global"):
+                stores.setdefault(st.ref.id, []).append(made.get(st.value.n) if isinstance(st.value, G.Temp) else None)
+        candidates: dict[str, G.Code] = {}
+        for name, codes in stores.items():
+            code = codes[0] if len(codes) == 1 else None
+            if (code is not None and code.kind == "function" and not code.cellvars and not code.freevars and id(code) in self.by_code
+                    and all(p.kind in ("positional-only", "positional-or-keyword") for p in code.params)
+                    and not dict(code.meta).get("inlined", False) and code.qualname not in self.refuse):
+                candidates[name] = code
+        arity = {name: len(code.params) for name, code in candidates.items()}
+        while True:
+            keep = {name: n for name, n in arity.items() if typed_body(candidates[name], arity) is not None}
+            if keep == arity:
+                break
+            arity = keep
+        self.direct_arity = arity
+        for name in arity:
+            code = candidates[name]
+            body = self.unique("f_" + _ident(code.qualname) + "_body")
+            self.direct_bodies[id(code)] = body
+            self.direct_names[name] = (self.by_code[id(code)].cname, body)
 
     def typed_region(self, body: tuple[G.Stmt, ...], typed: list[str], resumes: frozenset[int]) -> None:
         """The function's body with a typed body: the boxed body's temporaries declared, the typed body (which returns), then

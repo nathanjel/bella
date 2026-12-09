@@ -17,6 +17,7 @@ an UNKNOWN or REFUTED verdict leaves the function boxed.
 """
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 
 from pipeline.l2 import grammar as G
@@ -49,12 +50,18 @@ class _Scope:
     counters: dict[str, tuple[int, int]] = field(default_factory=dict)   # a loop variable's bounds, in its loop's body
     temps: dict[int, T.Atom] = field(default_factory=dict)    # an L2 temporary's value in L3
     exprs: dict[int, Expr] = field(default_factory=dict)      # an i64 temporary's value as a certificate's expression
+    origins: dict[int, str] = field(default_factory=dict)     # a temporary that holds a global's value: the global's name
+
+    def branch(self) -> _Scope:
+        return _Scope(self.assigned, dict(self.counters), dict(self.temps), dict(self.exprs), dict(self.origins))
 
 
 class _Lower:
-    def __init__(self, code: G.Code, int_params: tuple[str, ...]) -> None:
+    def __init__(self, code: G.Code, int_params: tuple[str, ...], direct: Mapping[str, int]) -> None:
         self.code = code
         self.int_params = int_params
+        self.direct = direct                     # the unit's functions a call may enter directly, by global name: their arity
+        self.direct_calls = 0
         self.resumes: set[int] = set()
         self.certificates: list[RangeCertificate] = []
 
@@ -76,7 +83,9 @@ class _Lower:
         return scope.temps[a.n]
 
     def rep(self, a: T.Atom) -> str:
-        return "i64" if isinstance(a, T.Counter) or (isinstance(a, T.T) and a.rep == "i64") else "int"
+        if isinstance(a, T.Counter):
+            return "i64"
+        return a.rep if isinstance(a, T.T) else "int"
 
     def expr_of(self, a: T.Atom, scope: _Scope) -> tuple[Expr, dict[str, tuple[int, int]]]:
         """A machine int's value as a certificate's expression over the loop counters, and their bounds."""
@@ -108,8 +117,41 @@ class _Lower:
         match s:
             case G.Line(n):
                 return [T.Line(n)]
-            case G.Release():
-                return []                          # a typed temporary is a C++ value: it dies with its scope
+            case G.Release(t):
+                v = scope.temps.get(t.n)          # an owned value goes where L2 lets it go (a finaliser could see an object's)
+                return [T.Release(v)] if isinstance(v, T.T) and v.rep in ("int", "obj") else []
+            case G.Let(t, G.Load(ref)) if ref.kind == "global":
+                typed = T.T(t.n, "obj")
+                scope.temps[t.n] = typed
+                scope.origins[t.n] = ref.id
+                return [T.Let(typed, T.LoadGlobal(ref.id))]
+            case G.Let(t, G.Compare(op, a, b)) if op in ("<", "<=", "==", "!=", ">", ">="):
+                out: list[T.Stmt] = []
+                x, y = self.atom(a, scope), self.atom(b, scope)
+                if self.rep(x) not in ("int", "i64") or self.rep(y) not in ("int", "i64"):
+                    raise _NotTyped("a comparison of no exact ints")
+                x = self.boxed(x, scope, out) if self.rep(x) == "i64" else x
+                y = self.boxed(y, scope, out) if self.rep(y) == "i64" else y
+                typed = T.T(t.n, "bool")
+                scope.temps[t.n] = typed
+                return [*out, T.Let(typed, T.Compare(op, x, y))]
+            case G.Let(t, G.Truth(a)):
+                v = self.atom(a, scope)
+                if self.rep(v) != "bool":
+                    raise _NotTyped("a truth test of no bool")
+                scope.temps[t.n] = v               # TO_BOOL of a bool is the bool
+                return []
+            case G.Let(t, G.Copy(a)):
+                v = self.atom(a, scope)
+                if self.rep(v) not in ("int", "obj"):
+                    raise _NotTyped("a copy of a machine value")
+                typed = T.T(t.n, self.rep(v))
+                scope.temps[t.n] = typed
+                return [T.Let(typed, T.Copy(v))]
+            case G.Let(t, G.Call(func, args, kw, moved)) if not kw:
+                return self.call(t, func, args, moved, scope)
+            case G.If(test, body, orelse):
+                return self.if_(test, body, orelse, scope)
             case G.Let(t, G.Load(ref)) if ref.kind == "local":
                 if ref.id in scope.counters:       # the loop's variable in its body: the counter's machine value
                     scope.temps[t.n] = T.Counter(ref.id)
@@ -119,24 +161,75 @@ class _Lower:
                 typed = T.T(t.n, "int")
                 scope.temps[t.n] = typed
                 return [T.Let(typed, T.LoadLocal(ref.id, checked=ref.id not in scope.assigned))]
-            case G.Let(t, G.Binary(op, a, b) | G.InPlace(op, a, b)):   # an exact int has no __iadd__: += is +
+            case G.Let(t, G.Binary(op, a, b)):
                 return self.arith(t, op, self.atom(a, scope), self.atom(b, scope), scope)
+            case G.Let(t, G.InPlace(op, a, b)):    # an exact int has no __iadd__: += is +; another object's is its own
+                return self.arith(t, op, self.atom(a, scope), self.atom(b, scope), scope, inplace=True)
             case G.Store(ref, value) if ref.kind == "local":
                 if ref.id in scope.counters:
                     raise _NotTyped("the loop's variable is stored in its body")
                 v = self.atom(value, scope)
-                out: list[T.Stmt] = []
+                pre: list[T.Stmt] = []
                 if self.rep(v) == "i64":
-                    v = self.boxed(v, scope, out)
+                    v = self.boxed(v, scope, pre)
+                elif self.rep(v) != "int":
+                    raise _NotTyped(f"{ref.id} given no exact int")      # the locals a typed body keeps are exact ints
                 scope.assigned = scope.assigned | {ref.id}
-                return [*out, T.SetLocal(ref.id, v)]
+                return [*pre, T.SetLocal(ref.id, v)]
             case G.Return(value):
                 v = self.atom(value, scope)
                 out = []
                 if self.rep(v) == "i64":
                     v = self.boxed(v, scope, out)
+                elif self.rep(v) == "bool":
+                    raise _NotTyped("a bool returned")
                 return [*out, T.Return(v)]
         raise _NotTyped(type(s).__name__)
+
+    def call(self, t: G.Temp, func: G.Atom, args: tuple[G.Atom, ...], moved: tuple[int, ...], scope: _Scope) -> list[T.Stmt]:
+        """A call of a global's value with positional arguments: direct when the global is one of the unit's functions with a
+        typed body and as many parameters as arguments (the guard asks, at each call, that it still is)."""
+        f = self.atom(func, scope)
+        if not (isinstance(func, G.Temp) and isinstance(f, T.T) and f.rep == "obj" and func.n in scope.origins):
+            raise _NotTyped("a call of no global")
+        out: list[T.Stmt] = []
+        values = []
+        for a in args:                               # a starred call is L2's CallEx, never here
+            v = self.atom(a, scope)
+            if self.rep(v) == "i64":
+                v = self.boxed(v, scope, out)
+            elif self.rep(v) == "bool":
+                raise _NotTyped("a bool argument")
+            values.append(v)
+        name = scope.origins[func.n]
+        direct = name if self.direct.get(name) == len(values) else None
+        self.direct_calls += direct is not None
+        typed = T.T(t.n, "obj")
+        scope.temps[t.n] = typed
+        return [*out, T.Let(typed, T.Call(f, tuple(values), direct, moved))]
+
+    def if_(self, test: G.Temp, body: tuple[G.Stmt, ...], orelse: tuple[G.Stmt, ...], scope: _Scope) -> list[T.Stmt]:
+        cond = self.atom(test, scope)
+        if self.rep(cond) != "bool":
+            raise _NotTyped("an if on no bool")
+        then_scope, else_scope = scope.branch(), scope.branch()
+        then = self.block(body, then_scope, top=False)
+        other = self.block(orelse, else_scope, top=False)
+
+        def defined(stmts: tuple[G.Stmt, ...]) -> set[int]:
+            return {s.t.n for s in stmts if isinstance(s, G.Let)}
+        both = (defined(body) & defined(orelse)) - set(scope.temps)
+        declared: list[T.Stmt] = []
+        for n in sorted(both):                     # a value both branches give (into): made before the if, owned
+            a, b = then_scope.temps.get(n), else_scope.temps.get(n)
+            reps = {self.rep(a), self.rep(b)} if a is not None and b is not None else set()
+            if not reps or not reps <= {"int", "obj"}:
+                raise _NotTyped("a value the branches give as machine values")
+            joined = T.T(n, "int" if reps == {"int"} else "obj")
+            declared.append(T.Declare(joined))
+            scope.temps[n] = joined
+        scope.assigned = then_scope.assigned & else_scope.assigned
+        return [*declared, T.If(cond, tuple(then), tuple(other))]
 
     def boxed(self, v: T.Atom, scope: _Scope, out: list[T.Stmt]) -> T.Atom:
         e, bounds = self.expr_of(v, scope)
@@ -148,7 +241,7 @@ class _Lower:
 
     box_n = 0                                     # the boxes' own temporaries: negative numbers, none of L2's
 
-    def arith(self, t: G.Temp, op: str, a: T.Atom, b: T.Atom, scope: _Scope) -> list[T.Stmt]:
+    def arith(self, t: G.Temp, op: str, a: T.Atom, b: T.Atom, scope: _Scope, inplace: bool = False) -> list[T.Stmt]:
         if op == "%" and self.rep(a) == "i64" and isinstance(b, T.IntConst) and b.value != 0:
             e, bounds = self.expr_of(a, scope)
             value = Mod(e, Lit(b.value))
@@ -167,6 +260,14 @@ class _Lower:
                 typed = T.T(t.n, "int")
                 scope.temps[t.n] = typed
                 return [T.Let(typed, T.AddInt(b, a))]
+        if op in ("+", "-") and {self.rep(a), self.rep(b)} <= {"int", "obj", "i64"} and not (isinstance(a, T.IntConst) and isinstance(b, T.IntConst)):
+            out: list[T.Stmt] = []
+            a = self.boxed(a, scope, out) if self.rep(a) == "i64" else a
+            b = self.boxed(b, scope, out) if self.rep(b) == "i64" else b
+            # exact ints give an exact int; anything else the protocol's own result, whatever it is
+            typed = T.T(t.n, "int" if self.rep(a) == "int" and self.rep(b) == "int" else "obj")
+            scope.temps[t.n] = typed
+            return [*out, T.Let(typed, T.Arith(op, a, b, inplace))]
         raise _NotTyped(f"{op} on {self.rep(a)}, {self.rep(b)}")
 
     def range_loop(self, body: tuple[G.Stmt, ...], i: int, scope: _Scope) -> tuple[T.RangeLoop, int]:
@@ -281,31 +382,40 @@ def _int_params(code: G.Code) -> tuple[str, ...] | None:
                          "guard resumes at a statement of the boxed body"),
         Obligation("semantics", "the compiled program with typed bodies == CPython: pipeline/tests/test_typed_slice.py (the "
                                 "exactness rows: overflow into big ints, bool and int subclasses, range shadowed, a negative "
-                                "step, a traceback and a signal inside the loop), the compiled corpus, the six targets"),
+                                "step, a traceback and a signal inside the loop; C4's direct calls: bool, an int subclass, big "
+                                "ints, the name rebound inside the recursion, mutual recursion, the recursion limit, a "
+                                "traceback through direct calls), the compiled corpus, the six targets"),
         Obligation("fact_sound", "exactness from literals, range and int's own operations under the guards; machine ints only "
-                                 "under certificates validation/certificates.py proves at each build (rung 2's checker, used)"),
+                                 "under certificates validation/certificates.py proves at each build (rung 2's checker, used); "
+                                 "a call direct only while its guard finds a function of the callee's code in the global"),
         Obligation("terminates", "one walk of the body"),
     ),
     discharge=Discharge.TESTED, status="tested",
     evidence=("conformance/cases/C-6-32", "pipeline/tests/test_typed_slice.py", "validation/tests/test_certificates.py",
               "make compiled-corpus", "make targets-compiled"),
 ))
-def typed_body(code: G.Code) -> T.TypedBody | None:
-    """The code object's typed body, or None (it stays boxed)."""
+def typed_bodies_pass(code: G.Code) -> T.TypedBody | None:
+    """The pass as the registry runs it: one code object, no direct functions."""
+    return typed_body(code)
+
+
+def typed_body(code: G.Code, direct: Mapping[str, int] | None = None) -> T.TypedBody | None:
+    """The code object's typed body, or None (it stays boxed). `direct`: the unit's functions a call may enter directly (the
+    emitter's: each with a typed body of its own, by its global name, with its number of parameters)."""
     if code.kind != "function" or code.cellvars or code.freevars or dict(code.meta).get("inlined", False):
         return None
     int_params = _int_params(code)
     if int_params is None:
         return None
-    low = _Lower(code, int_params)
+    low = _Lower(code, int_params, direct or {})
     # a local is an exact int if every store to it is one: assumed for every local, refuted by the first store that is not
     low.int_locals = frozenset(code.varnames)
     try:
         body = low.block(code.body, _Scope(frozenset(p.name for p in code.params)), top=True)
     except _NotTyped:
         return None
-    if not any(isinstance(s, T.RangeLoop) for s in body):
-        return None                                # the slice types loops; a straight-line body gains nothing yet
+    if not any(isinstance(s, T.RangeLoop) for s in body) and not low.direct_calls:
+        return None                                # a loop or a direct call: what the typed path has to gain so far
     head: list[T.Stmt] = [T.EnterGuard(int_params)] if int_params else []
     if int_params:
         low.resumes.add(0)

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-CTYPES = ("std::int64_t", "Obj", "Ref")
+CTYPES = ("std::int64_t", "Obj", "Ref", "bool")
 
 
 @dataclass(frozen=True)
@@ -52,7 +52,19 @@ class CNot:
     a: CExpr
 
 
-CExpr = CName | CInt | CStr | CCall | CMethod | CBin | CNot
+@dataclass(frozen=True)
+class CAddr:
+    """`&name`: a name of the unit (a code object's record)."""
+    id: str
+
+
+@dataclass(frozen=True)
+class CBraced:
+    """`{a, b}`: an initializer list (invoke's arguments)."""
+    items: tuple[CExpr, ...]
+
+
+CExpr = CName | CInt | CStr | CCall | CMethod | CBin | CNot | CAddr | CBraced
 
 
 @dataclass(frozen=True)

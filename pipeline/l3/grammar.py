@@ -7,6 +7,9 @@ temporary, how its value is held:
 * `int`: an exact int (its class is int itself) as the runtime holds any int, a tagged immediate or a big int: an `Obj` the
   frame's local or a `Ref` holds. Its operations are int's own, called without dispatch.
 * `i64`: a machine int, which a range certificate (validation/certificates.py) has proved fits; its operations are the machine's.
+* `bool`: a C++ bool, what a comparison of exact ints gives (COMPARE_OP then TO_BOOL) and an `if` tests.
+* `obj`: any object, held by a `Ref` (a call's result, a global): its operations are the protocol's, with the immediates' path
+  first (rt::add_fast), and it is released where L2 releases it, as a finaliser could see.
 
 The frame's locals stay what they are in the boxed body, `Ref` slots, and a typed body keeps them current at every store, so a
 traceback, a signal handler or the boxed body after a guard sees what CPython's frame would. What L3 holds grows with what the
@@ -18,7 +21,7 @@ from dataclasses import dataclass, field
 
 from validation.certificates import RangeCertificate
 
-REPS = ("int", "i64")
+REPS = ("int", "i64", "bool", "obj")
 
 
 @dataclass(frozen=True)
@@ -72,7 +75,47 @@ class Box:
     a: Atom
 
 
-Op = LoadLocal | Mod | AddInt | Box
+@dataclass(frozen=True)
+class LoadGlobal:
+    """LOAD_GLOBAL, as L2 loads it; rep obj."""
+    name: str
+
+
+@dataclass(frozen=True)
+class Arith:
+    """a + b or a - b (`op`), the immediates' path first and else the protocol's (BINARY_OP, the in-place form for `inplace`):
+    rep int when both operands are exact ints (int's operations give exact ints), else obj."""
+    op: str
+    a: Atom
+    b: Atom
+    inplace: bool = False
+
+
+@dataclass(frozen=True)
+class Compare:
+    """Two exact ints compared (< <= == != > >=): rep bool."""
+    op: str
+    a: Atom
+    b: Atom
+
+
+@dataclass(frozen=True)
+class Call:
+    """A call of `func` (a global's value) with positional arguments, as L2's: when `direct` names a function of this unit
+    with a typed body and its guard holds (the value is a function of that code), the function's body is entered directly;
+    otherwise the call is the generic one (invoke). Rep obj."""
+    func: Atom
+    args: tuple[Atom, ...]
+    direct: str | None
+    moved: tuple[int, ...] = ()                  # L2's: the places the call takes over (-1 the callable), the generic path's
+
+
+@dataclass(frozen=True)
+class Copy:
+    a: Atom
+
+
+Op = LoadLocal | Mod | AddInt | Box | LoadGlobal | Arith | Compare | Call | Copy
 
 
 # ---- statements ----
@@ -124,7 +167,26 @@ class EnterGuard:
     params: tuple[str, ...]
 
 
-Stmt = Line | Let | SetLocal | Return | RangeLoop | EnterGuard
+@dataclass(frozen=True)
+class If:
+    cond: Atom                                   # a bool
+    then: tuple[Stmt, ...]
+    orelse: tuple[Stmt, ...] = ()
+
+
+@dataclass(frozen=True)
+class Declare:
+    """A temporary both branches of the next If assign (`into`): made before it, owned (a Ref)."""
+    t: T
+
+
+@dataclass(frozen=True)
+class Release:
+    """L2's release of an owned temporary, where L2 has it."""
+    t: T
+
+
+Stmt = Line | Let | SetLocal | Return | RangeLoop | EnterGuard | If | Declare | Release
 
 
 @dataclass(frozen=True)

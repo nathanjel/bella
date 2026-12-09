@@ -21,6 +21,7 @@ static const rt::Code code_fib{"fib", "fib", "fib.py", 4, 1, 0, 0, false, false,
 
 static Ref f_fib_annotate(rt::PyFunction* fn, rt::Args args);
 static Ref f_fib(rt::PyFunction* fn, rt::Args args);
+static Ref f_fib_body(rt::PyFunction* fn, Obj tva0);
 
 static void init_constants() {
     if (constants_made) return;
@@ -126,12 +127,59 @@ static Ref f_fib_annotate(rt::PyFunction* fn, rt::Args args) {
 // function fib  (fib.py:4)
 static Ref f_fib(rt::PyFunction* fn, rt::Args args) {
     if (rt::stack_short()) [[unlikely]] return rt::on_new_segment(f_fib, fn, args);
-    [[maybe_unused]] rt::Module* M = fn->module;
     Ref n;
     rt::bind(fn, args, {&n});
+    return f_fib_body(fn, n.release());
+}
+// the body of fib: from its entry, or entered directly by a typed body's call; its parameters'
+// references are handed to it, and it lets them go as the function's frame does
+static Ref f_fib_body(rt::PyFunction* fn, Obj tva0) {
+    Ref n = Ref::steal(tva0);
+    if (rt::stack_short()) [[unlikely]] { auto again = [&] { return f_fib_body(fn, n.release()); }; return rt::on_new_segment_with(again); }
+    [[maybe_unused]] rt::Module* M = fn->module;
     rt::FrameGuard frame(code_fib, M, n);
     BELLA_LOOK();
     Ref t1, t2, t3, t4;
+    // typed body of fib (phase 2): exact ints, no dispatch; the boxed body below runs otherwise
+    {
+        // int admits bool and subclasses: they take the boxed body (the author, 2026-11-03)
+        if (!rt::is_exact_int(n.get())) goto boxed_0;
+        frame.line = 5;
+        const Obj tv1 = n.get();
+        const bool tv2 = rt::int_compare(rt::CmpOp::Lt, tv1, Obj::small(2));
+        if (tv2) {
+            frame.line = 6;
+            const Obj tv4 = n.get();
+            return Ref::share(tv4);
+        }
+        frame.line = 7;
+        Ref tv5 = rt::load_global(M, GLOBALS, 0, S_fib);
+        const Obj tv6 = n.get();
+        Ref tv7 = rt::sub_fast(tv6, Obj::small(1));
+        Ref tv8;
+        if (rt::is_function_of(tv5.get(), &code_fib)) {
+            tv8 = f_fib_body(rt::as_function(tv5.get()), tv7.release());
+            tv5 = Ref{};
+        } else {
+            tv8 = rt::invoke_moving(tv5.release(), {tv7.release()}, 1, true);
+        }
+        Ref tv9 = rt::load_global(M, GLOBALS, 0, S_fib);
+        const Obj tv10 = n.get();
+        Ref tv11 = rt::sub_fast(tv10, Obj::small(2));
+        Ref tv12;
+        if (rt::is_function_of(tv9.get(), &code_fib)) {
+            tv12 = f_fib_body(rt::as_function(tv9.get()), tv11.release());
+            tv9 = Ref{};
+        } else {
+            tv12 = rt::invoke_moving(tv9.release(), {tv11.release()}, 1, true);
+        }
+        Ref tv13 = rt::add_fast(tv8.get(), tv12.get());
+        tv12 = Ref{};
+        tv8 = Ref{};
+        return std::move(tv13);
+    }
+    // the boxed body: what runs when a guard of the typed body does not hold
+boxed_0:;
     frame.line = 5;
     t1 = rt::load_fast(n, "n");
     t2 = rt::compare(rt::CmpOp::Lt, t1.get(), Obj::small(2));

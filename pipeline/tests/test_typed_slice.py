@@ -5,7 +5,9 @@ and the kept C++ shows which functions got a typed body, so a row that passes be
 the benchmark's loop; an int that leaves the tagged immediate's 63 bits inside the loop; `True` and an int subclass given to a
 typed parameter (the boxed body, the author's decision of 2026-11-03); `range` rebound in the module's globals while the
 program runs (the loop's guard, the boxed loop from there); a negative step (Python's floor modulo); a traceback out of the
-typed loop, from a signal's handler at a loop's turn, with the frame's values as CPython's frame has them.
+typed loop, from a signal's handler at a loop's turn, with the frame's values as CPython's frame has them. C4's: `fib` by
+direct calls, with bool, an int subclass and a big int; its name rebound halfway down the recursion; mutual recursion; the
+recursion limit and a traceback through direct calls.
 """
 from __future__ import annotations
 
@@ -204,6 +206,139 @@ def test_a_signal_handler_interrupts_the_typed_loop() -> None:
         signal.setitimer(signal.ITIMER_REAL, 0)
         print(spin(100))
     ''', {"spin"})
+
+
+def test_fib_by_direct_calls() -> None:
+    """C4: `fib` calls itself directly while the module's `fib` is the function of that code; with bool, an int subclass or a big
+    int the entry's guard or int's own operations decide, as under CPython."""
+    if not _HAVE_CXX:
+        return
+    same_typed('''
+        class Loud(int):
+            def __sub__(self, other: int) -> int:
+                print("Loud.__sub__", int(self), other)
+                return int(self) - other
+
+            def __lt__(self, other: int) -> bool:
+                print("Loud.__lt__", int(self), other)
+                return int(self) < other
+
+
+        def fib(n: int) -> int:
+            return n if n < 2 else fib(n - 1) + fib(n - 2)
+
+
+        print(fib(0), fib(1), fib(2), fib(20), type(fib(20)).__name__)
+        print(fib(True), fib(False), type(fib(True)).__name__)
+        print(fib(Loud(3)))
+
+
+        def drop(n: int) -> int:
+            return n if n < 2 else drop(n - (n - 1)) + n
+
+
+        print(drop(2 ** 70) - 2 ** 70, drop(2 ** 62) - 2 ** 62, drop(-(2 ** 64)), type(drop(2 ** 70)).__name__)
+    ''', {"fib", "drop"})
+
+
+def test_the_name_rebound_during_the_recursion() -> None:
+    """The guard asks at each call whether the global still holds a function of that code: rebound halfway down, the rest of the
+    recursion calls what the program put there (CPython's LOAD_GLOBAL then CALL), and restored, the direct calls again. Two
+    functions that call each other are entered directly both ways."""
+    if not _HAVE_CXX:
+        return
+    same_typed('''
+        def fib(n: int) -> int:
+            return n if n < 2 else fib(n - 1) + fib(n - 2)
+
+
+        real = fib
+
+
+        def counting(n: int) -> int:
+            global fib
+            print("counting", n)
+            fib = real
+            return 100
+
+
+        def swap() -> None:
+            global fib
+            fib = counting
+
+
+        def even(n: int) -> int:
+            return 1 if n == 0 else odd(n - 1)
+
+
+        def odd(n: int) -> int:
+            return 0 if n == 0 else even(n - 1)
+
+
+        swap()
+        print(real(6))
+        print(fib(6), real(6))
+        swap()
+        print(fib(6), real(6))
+        print(even(10), even(7), odd(7))
+    ''', {"fib", "even", "odd"})
+
+
+def test_recursion_limit_and_traceback_through_direct_calls() -> None:
+    """Each direct call is a frame of CPython's: counted against the recursion limit, an entry in a traceback (its function and
+    line), and a RecursionError where CPython's is."""
+    if not _HAVE_CXX:
+        return
+    same_typed('''
+        import sys
+        import traceback
+
+
+        def boom(n: int) -> int:
+            return 1 // n
+
+
+        def down(n: int) -> int:
+            return boom(n - 2) if n < 3 else down(n - 1) + 0
+
+
+        def deep(n: int) -> int:
+            return n if n < 1 else deep(n - 1) + 1
+
+
+        try:
+            down(6)
+        except ZeroDivisionError as exc:
+            print([(entry.name, entry.lineno) for entry in traceback.extract_tb(exc.__traceback__)])
+        sys.setrecursionlimit(200)
+        try:
+            print(deep(150))
+            deep(400)
+        except RecursionError:
+            print("RecursionError")
+        depth = 0
+
+        def probe() -> int:
+            global depth
+            depth += 1
+            return probe()
+
+        try:
+            probe()
+        except RecursionError:
+            print("probe limit", depth)
+        depth = 0
+
+        def via_deep(n: int) -> int:
+            return deep(n)
+
+        try:
+            via_deep(190)
+            print("190 fits")
+            via_deep(199)
+        except RecursionError:
+            print("RecursionError at 199")
+    ''', {"down", "deep", "via_deep"})
 
 
 if __name__ == "__main__":

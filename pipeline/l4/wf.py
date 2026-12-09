@@ -12,30 +12,38 @@ from pipeline.l4 import grammar as C
 CALLS: dict[str, tuple[int, ...]] = {
     "rt::is_exact_int": (1,), "rt::is_range_type": (1,), "rt::py_mod": (2,), "rt::int_add_i64": (2,), "rt::load_fast": (2,),
     "rt::load_global": (2, 4), "Ref::share": (1,), "Obj::small": (1,), "std::move": (1,), "BELLA_LOOK": (0,), "rt::none_ref": (0,),
+    "rt::int_compare": (3,), "rt::add_fast": (2, 3), "rt::sub_fast": (2, 3), "rt::is_function_of": (2,), "rt::as_function": (1,),
+    "rt::invoke_moving": (3, 4),
 }
-METHODS: dict[str, int] = {"get": 0, "is_small": 0, "small_value": 0}
+METHODS: dict[str, int] = {"get": 0, "is_small": 0, "small_value": 0, "release": 0}
 
 
 class WellFormednessError(Exception):
     pass
 
 
-def check(body: tuple[C.CStmt, ...], names: Iterable[str], labels: Iterable[str]) -> None:
-    """`names`: what the body may use without declaring it (the frame's locals, `frame`, `M`, the unit's S_ names and GLOBALS);
-    `labels`: the boxed body's labels a goto may name."""
+def check(body: tuple[C.CStmt, ...], names: Iterable[str], labels: Iterable[str],
+          functions: dict[str, int] | None = None) -> None:
+    """`names`: what the body may use without declaring it (the frame's locals, `frame`, `M`, the unit's S_ names, GLOBALS and
+    its code objects' records); `labels`: the boxed body's labels a goto may name; `functions`: the unit's own functions a
+    typed body may call (a direct entry: its number of arguments). A qualified name (`rt::CmpOp::Lt`) is the runtime's."""
     errors: list[str] = []
     known = set(names)
     targets = set(labels)
+    own = dict(functions or {})
 
     def use(e: C.CExpr, scope: set[str], moved: set[str]) -> None:
         match e:
             case C.CName(id):
-                if id not in scope:
+                if id not in scope and "::" not in id and id not in ("true", "false", "nullptr"):
                     errors.append(f"{id} is used where it is not declared")
                 if id in moved:
                     errors.append(f"{id} is read after it was moved")
             case C.CCall(fn, args):
-                if fn not in CALLS:
+                if fn in own:
+                    if len(args) != own[fn]:
+                        errors.append(f"{fn} takes {own[fn]} arguments, given {len(args)}")
+                elif fn not in CALLS:
                     errors.append(f"{fn} is no function a typed body calls")
                 elif len(args) not in CALLS[fn]:
                     errors.append(f"{fn} takes {CALLS[fn]} arguments, given {len(args)}")
@@ -49,11 +57,19 @@ def check(body: tuple[C.CStmt, ...], names: Iterable[str], labels: Iterable[str]
                 use(obj, scope, moved)
                 for a in args:
                     use(a, scope, moved)
+                if name == "release" and isinstance(obj, C.CName):
+                    moved.add(obj.id)                # Ref::release empties it as a move does
             case C.CBin(_, a, b):
                 use(a, scope, moved)
                 use(b, scope, moved)
             case C.CNot(a):
                 use(a, scope, moved)
+            case C.CAddr(id):
+                if id not in scope:
+                    errors.append(f"&{id}: {id} is no name of the unit")
+            case C.CBraced(items):
+                for i in items:
+                    use(i, scope, moved)
 
     def block(body: tuple[C.CStmt, ...], outer: set[str], moved: set[str]) -> None:
         scope = set(outer)

@@ -22,6 +22,10 @@ def expr(e: C.CExpr) -> str:
             return f"{_operand(a)} {op} {_operand(b)}"
         case C.CNot(a):
             return f"!{_operand(a)}"
+        case C.CAddr(id):
+            return f"&{id}"
+        case C.CBraced(items):
+            return "{" + ", ".join(expr(i) for i in items) + "}"
     raise TypeError(f"no C++ for {e!r}")
 
 
