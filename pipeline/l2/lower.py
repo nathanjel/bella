@@ -351,9 +351,17 @@ class _Code:
     def aug_assign(self, t: L.Target, op: str, value: L.Expr) -> None:
         match t:
             case L.NameTarget(id=name):
-                cur = self.let(G.Load(self.ref(name)))                 # loaded before the value
+                # the oracle's type of the variable (the target, C1): the value loaded is the target expression's, and the result
+                # is the value then stored into it, whose type mypy claims for the variable
+                load, store = self.ref(name), self.ref(name, "store")
+                if t.type != G.OBJECT:
+                    load, store = dataclasses.replace(load, type=t.type), dataclasses.replace(store, type=t.type)
+                cur = self.let(G.Load(load))                         # loaded before the value
                 result = self.let(G.InPlace(op, cur, self.expr(value)))
-                self.emit(G.Store(self.ref(name, "store"), result))
+                if t.type != G.OBJECT:
+                    self.types.setdefault(cur.n, t.type)
+                    self.types.setdefault(result.n, t.type)
+                self.emit(G.Store(store, result))
             case L.AttrTarget(obj=obj, name=name):
                 o = self.expr(obj)
                 saved, self.expr_line = self.expr_line, t.line   # LOAD_ATTR at the target's position (RL-1161)

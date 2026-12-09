@@ -263,6 +263,47 @@ def test_the_build_refuses_what_the_checker_rejects() -> None:
         assert (built.returncode, built.stdout) == (0, "3\n"), built.stderr
 
 
+def test_type_facts_are_the_same_cold_and_warm() -> None:
+    """The type facts a build used (the author's slice, refinement B, 2026-12-09) are written beside the binary: each module of
+    the program's own and the typed places of its L2. A build whose units were all made anew (cold), the same build again
+    (warm: the helper's unit from the cache, with the facts kept beside it), and one after the cached units are gone write the
+    same facts."""
+    if not _HAVE_CXX:
+        return
+    import uuid
+    from pipeline.closed_world import namespace_of
+    helper = f"facts_helper_{uuid.uuid4().hex[:12]}"           # a module no other build has made a unit of
+    lowered = ROOT / "build" / "compiled" / "lowered"
+    with tempfile.TemporaryDirectory() as tmp:
+        Path(tmp, f"{helper}.py").write_text(textwrap.dedent('''
+            def total(n: int) -> int:
+                out = 0
+                for i in range(n):
+                    out += i % 7
+                return out
+        '''), encoding="utf-8")
+        prog = Path(tmp, "prog.py")
+        prog.write_text(f"from {helper} import total\n\nnames: list[str] = ['a']\nprint(total(10), names)\n", encoding="utf-8")
+        env = {k: v for k, v in os.environ.items() if k != "BELLA_ORACLE"}
+
+        def facts() -> str:
+            built = subprocess.run([sys.executable, str(ROOT / "pipeline" / "build.py"), str(prog)], capture_output=True, text=True,
+                                   check=False, env=env, cwd=tmp)
+            assert built.returncode == 0, built.stderr
+            exe = Path(built.stdout.strip().splitlines()[-1])
+            return (exe.parent / "prog.facts").read_text(encoding="utf-8")
+
+        cold = facts()
+        warm = facts()
+        units = sorted(lowered.glob(namespace_of(helper).replace("::", "_") + "-*"))
+        assert any(u.suffix == ".facts" for u in units), units
+        for unit in units:
+            unit.unlink()
+        again = facts()
+    assert cold == warm == again
+    assert f"module {helper}\n" in cold and "  total, line 3: local out: int\n" in cold and "module __main__\n" in cold, cold
+
+
 def test_the_compilers_sources_compile_without_a_warning() -> None:
     """A script the runners start (pipeline/l1/run.py, python program.py's stand-in) is compiled at each run, and a warning the
     compiler gives of its text goes to the program's stderr: C1's `return` in a `finally` block (PEP 765's SyntaxWarning in 3.15)

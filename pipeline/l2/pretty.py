@@ -206,3 +206,34 @@ def main(argv: list[str]) -> int:
 
 if __name__ == "__main__":
     sys.exit(main(sys.argv))
+
+
+def type_facts(m: G.Module) -> list[str]:
+    """The oracle's types a module's L2 carries (phase 2's C1), one line each, in the order of the code: each code object's
+    typed temporaries and name references, at the line they are made on. The build writes them beside the binary, and a build
+    from an empty cache must write the same as a warm one (pipeline/tests/test_oracle_types.py)."""
+    out: list[str] = []
+
+    def walk(x: object, code: G.Code, line: list[int]) -> None:
+        if isinstance(x, G.Line):
+            line[0] = x.n
+        elif isinstance(x, G.Let) and x.t.type != G.OBJECT:
+            out.append(f"{code.qualname}, line {line[0]}: t{x.t.n}: {x.t.type}")
+        elif isinstance(x, G.NameRef) and x.type != G.OBJECT:
+            out.append(f"{code.qualname}, line {line[0]}: {x.kind} {x.id}: {x.type}")
+        if isinstance(x, G.Code):
+            if x is not code:
+                walk(x, x, [x.first_line])
+                return
+            for s in x.body:
+                walk(s, code, line)
+            return
+        if isinstance(x, tuple):
+            for item in x:
+                walk(item, code, line)
+        elif hasattr(x, "__dataclass_fields__"):
+            for name in x.__dataclass_fields__:
+                walk(getattr(x, name), code, line)
+
+    walk(m.code, m.code, [m.code.first_line])
+    return out

@@ -80,6 +80,7 @@ from pipeline.l2 import grammar as G  # noqa: E402
 from pipeline.l2 import wf as wf2  # noqa: E402
 from pipeline.l2.lifetimes import lifetimes  # noqa: E402
 from pipeline.l2.lower import to_l2  # noqa: E402
+from pipeline.l2.pretty import type_facts  # noqa: E402
 from pipeline.staging import annotations as annotation_entries  # noqa: E402
 
 REFUSED = 70
@@ -221,8 +222,9 @@ def to_cpp(source: str, filename: str, namespace: str, prelude: bool = False, mo
            future: frozenset[str] = frozenset(), looks: bool = True, tree: ast.Module | None = None,
            frames: dict[str, dict[str, typing.Any]] | None = None, unseen: bool = False,
            class_lines: dict[str, int] | None = None, refuse: tuple[tuple[str, str], ...] = (),
-           typed: list[Typed] | None = None) -> str:
-    """`typed`: the oracle's expressions of this text (pipeline/oracle.py), for a module of the program's own."""
+           typed: list[Typed] | None = None, facts: list[str] | None = None) -> str:
+    """`typed`: the oracle's expressions of this text (pipeline/oracle.py), for a module of the program's own; `facts`: given,
+    the types its L2 carries are added to it (pipeline/l2/pretty.py type_facts)."""
     # the passes walk the tree by recursion, and a chain of operators, calls or elif branches is as deep as it is long: the
     # limit eval1's run has (pipeline/l1/run.py), and past it a refusal by name, not a traceback (review F17 #14)
     limit = sys.getrecursionlimit()
@@ -231,6 +233,8 @@ def to_cpp(source: str, filename: str, namespace: str, prelude: bool = False, mo
         module: G.Module = lifetimes(to_l2(lower(source, filename, mode=mode, inherit_future=future, tree=tree, frames=frames,
                                                  class_lines=class_lines, typed=typed)))
         wf2.check(module, lifetimes=True)
+        if facts is not None:
+            facts.extend(type_facts(module))
         return emit_module(module, namespace, filename, prelude, looks, prelude_state() if prelude else frozenset(), unseen, refuse)
     except RecursionError:
         raise Unsupported(f"{filename}: a chain of operators, calls or branches too long for the compiler's passes") from None
@@ -268,8 +272,9 @@ def unsupported_functions(module: str) -> tuple[tuple[str, str], ...]:
 
 def lowered_unit(source: str, filename: str, namespace: str, mode: str = "exec", future: frozenset[str] = frozenset(),
                  looks: bool = True, unseen: bool = False, refuse: tuple[tuple[str, str], ...] = (),
-                 typed: list[Typed] | None = None) -> str:
-    """to_cpp, kept under build/compiled/lowered by what decides its text: a closure's modules are
+                 typed: list[Typed] | None = None, facts: list[str] | None = None) -> str:
+    """to_cpp, kept under build/compiled/lowered by what decides its text, with the types its L2 carried beside it (`facts`, for
+    a typed module: a warm build says what the unit was made from): a closure's modules are
     the same for every program that imports them, and lowering them takes seconds each time. The
     compiler's macros are part of it: they decide which names the emitter escapes; and the oracle's types of a module of the
     program's own (C1), which the passes check (wf2) and the emitter will read."""
@@ -277,13 +282,24 @@ def lowered_unit(source: str, filename: str, namespace: str, mode: str = "exec",
                " ".join(sorted(header_macros())).encode(), b"looks" if looks else b"no looks", b"unseen" if unseen else b"seen",
                repr(refuse).encode(), repr(typed or ()).encode())
     kept = BUILD / "lowered" / f"{namespace.replace('::', '_')}-{key}.cpp"
-    if kept.exists():
+    said = kept.with_suffix(".facts")
+    if kept.exists() and (not typed or said.exists()):
+        if facts is not None and typed:
+            facts.extend(said.read_text(encoding="utf-8").splitlines())
         return kept.read_text(encoding="utf-8")
-    text = to_cpp(source, filename, namespace, mode=mode, future=future, looks=looks, unseen=unseen, refuse=refuse, typed=typed)
+    made: list[str] = []
+    text = to_cpp(source, filename, namespace, mode=mode, future=future, looks=looks, unseen=unseen, refuse=refuse, typed=typed,
+                  facts=made)
     kept.parent.mkdir(parents=True, exist_ok=True)
+    if typed:                                    # the facts first: a unit kept is one whose facts are kept
+        tmp_facts = said.with_name(said.name + f".{os.getpid()}.tmp")
+        tmp_facts.write_text("".join(f"{line}\n" for line in made), encoding="utf-8")
+        os.replace(tmp_facts, said)
     tmp = kept.with_name(kept.name + f".{os.getpid()}.tmp")
     tmp.write_text(text, encoding="utf-8")
     os.replace(tmp, kept)
+    if facts is not None:
+        facts.extend(made)
     return text
 
 
@@ -941,7 +957,9 @@ def _build(program: Path, filename: str, cxx: str, std: str, keep: Path | None, 
     from pipeline import oracle
     typed = refused_in(filename, oracle.program_types, program, modules)
     main_source = read_source(program)
-    main_cpp = refused_in(filename, to_cpp, main_source, filename, "bella::m_main", typed=typed.get(program.resolve()))
+    facts: dict[str, list[str]] = {"__main__": []}    # the types each module of the program's own carried, written with the binary
+    main_cpp = refused_in(filename, to_cpp, main_source, filename, "bella::m_main", typed=typed.get(program.resolve()),
+                          facts=facts["__main__"])
     if keep is not None:
         keep.parent.mkdir(parents=True, exist_ok=True)
         keep.write_text(main_cpp, encoding="utf-8")
@@ -960,8 +978,11 @@ def _build(program: Path, filename: str, cxx: str, std: str, keep: Path | None, 
             shown = f"<frozen {m.name}>" if m.frozen else str(m.origin or m.path)
             library = m.frozen or m.origin is not None or m.path.is_relative_to(STDLIB)
             source = read_source(m.path)
+            if m.path in typed:
+                facts[m.name] = []
             cpp = refused_in(shown, lowered_unit, source, shown, namespace_of(m.name), looks=m.name not in STAND_FOR_C,
-                             unseen=m.name in STAND_FOR_C, refuse=unsupported_functions(m.name), typed=typed.get(m.path))
+                             unseen=m.name in STAND_FOR_C, refuse=unsupported_functions(m.name), typed=typed.get(m.path),
+                             facts=facts.get(m.name))
             units.append((cpp, m.name, LIBRARY_FLAGS if library else PROGRAM_FLAGS))
             entry_points(source, shown, namespace_of(m.name), m.name, LIBRARY_FLAGS if library else PROGRAM_FLAGS)
     said: list[str] = []
@@ -985,6 +1006,7 @@ def _build(program: Path, filename: str, cxx: str, std: str, keep: Path | None, 
     strip = [] if os.environ.get("BELLA_KEEP_DEBUG") else ["-Wl,--strip-debug"]
     out = BUILD / f"{program.stem}-{_link_key(objs, lib, strip, fidelity)}"
     exe = out / program.stem
+    _write_facts(out / f"{program.stem}.facts", facts)
     if exe.exists():
         _forget_previous(program, out, fidelity, syntax_warnings)   # this build's binary too, though another made it (RL-609)
         _note_scratch(program, out, fidelity, syntax_warnings)
@@ -1000,6 +1022,16 @@ def _build(program: Path, filename: str, cxx: str, std: str, keep: Path | None, 
     _forget_previous(program, out, fidelity, syntax_warnings)
     _note_scratch(program, out, fidelity, syntax_warnings)
     return exe
+
+
+def _write_facts(path: Path, facts: dict[str, list[str]]) -> None:
+    """The type facts a build used (phase 2's C1): each module of the program's own, then its L2's typed places
+    (pipeline/l2/pretty.py type_facts), beside the binary."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + f".{os.getpid()}.tmp")
+    tmp.write_text("".join(f"module {name}\n" + "".join(f"  {line}\n" for line in lines) for name, lines in sorted(facts.items())),
+                   encoding="utf-8")
+    os.replace(tmp, path)
 
 
 def _note_scratch(program: Path, out: Path, fidelity: str, syntax_warnings: bool) -> None:
