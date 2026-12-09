@@ -126,8 +126,7 @@ Ref native_binary(BinOp op, Obj a, Obj b) {
     // answers or raises and never declines (the other operand's own slot has declined a proxy before this one is asked)
     if (op == BinOp::Or && (is_kind(a, Kind::Proxy) || is_kind(b, Kind::Proxy))) return binary(BinOp::Or, proxy_stands_for(a), proxy_stands_for(b));
     if (op == BinOp::Or && (is_kind(a, Kind::Class) || is_kind(b, Kind::Class))) return type_or(a, b);   // type_or, on either side
-    if ((a.is_object() && datetime_kind(a.object()->kind)) || (b.is_object() && datetime_kind(b.object()->kind)))
-        return datetime_binary(op, a, b);        // _datetime's slots, the left's then the right's (B3)
+    if (exact_datetime(a) || exact_datetime(b)) return datetime_binary(op, a, b);   // _datetime's slots of exact objects (B3, RL-1189)
     if (is_complex(a) || is_complex(b)) return complex_binary(op, a, b);
     if (is_float(a) || is_float(b)) return float_binary(op, a, b);
     if (is_kind(a, Kind::Set) && is_kind(b, Kind::Set)) return set_binary(op, a, b);
@@ -212,6 +211,7 @@ Ref operand_method(Obj self, Obj other, BinOp op, bool reflected, bool& has) {
         return r;
     }
     has = true;
+    if (is_subclass_instance(self) && datetime_kind(self.object()->kind)) return datetime_operand_slot(op, self, other, reflected);   // RL-1189
     if (is_int(self) && is_float(other)) return Ref::steal(Obj::of(NOTIMPLEMENTED));   // an int's slots know ints; the float answers from its side
     if ((is_int(self) || is_float(self)) && is_complex(other)) return Ref::steal(Obj::of(NOTIMPLEMENTED));   // and a complex from its own
     if (op == BinOp::Or && is_kind(other, Kind::Class) && !is_kind(self, Kind::Class)) return Ref::steal(Obj::of(NOTIMPLEMENTED));   // type_or is a class's slot

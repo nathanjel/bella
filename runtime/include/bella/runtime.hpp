@@ -1374,6 +1374,8 @@ bool datetime_kind(Kind k);
 bool datetime_subclassable(const ClassObject* c);
 ClassObject* datetime_builtin_of(Kind k);
 Ref datetime_binary(BinOp op, Obj a, Obj b);
+bool exact_datetime(Obj v);
+Ref datetime_operand_slot(BinOp op, Obj self, Obj other, bool reflected);
 Ref datetime_compare(CmpOp op, Obj a, Obj b);
 std::int64_t datetime_hash_of(Obj v);
 bool datetime_truth(Obj v);

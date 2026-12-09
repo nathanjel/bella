@@ -672,6 +672,25 @@ void append_utf8(std::u32string& out, const std::string& utf8) {
     Ref s = str_new(utf8);
     out += code_points_of(s.get());
 }
+// PySequence_GetItem(s, 0): the type's sq_item (RL-1188). A class statement's class has the slot wherever its MRO has a
+// __getitem__ (update_one_slot); the built-in sequences have their own; of CPython's types a dict, a frozendict and a mappingproxy
+// have a mapping's subscript alone ("... is not a sequence"), and a type with no __getitem__ neither ("... does not support
+// indexing"). Another C type with a __getitem__ is one the runtime cannot yet tell, and stops by name
+Ref sequence_item0(Obj s) {
+    ClassObject* t = type_of(s);
+    if (is_kind(s, Kind::Tuple) || is_kind(s, Kind::List) || as_str(s) != nullptr || is_kind(s, Kind::Bytes) || is_kind(s, Kind::ByteArray) ||
+        is_kind(s, Kind::Range))
+        return getitem(s, Obj::small(0));
+    const bool statement = t->heap_type && !c_type(t);
+    const Types& types_ = T();
+    for (ClassObject* c : t->mro) {
+        if (!c->attrs.contains(BELLA_NAME("__getitem__"))) continue;
+        if (statement) return getitem(s, Obj::small(0));   // slot_sq_item
+        if (c == types_.dict || c == types_.frozendict || c == types_.mappingproxy) raise_new("TypeError", tp_name_200(s) + " is not a sequence");
+        throw NotImplemented("PySequence_GetItem of a '" + t->name + "' object (whether CPython's type has sq_item; the runtime cannot tell yet)");
+    }
+    raise_new("TypeError", "'" + tp_name_200(s) + "' object does not support indexing");
+}
 // wrap_strftime: %z, %:z, %Z and %f made here, the year padded where the library would not (%Y, %G, %F, %C under 1000), the rest
 // time.strftime's
 Ref wrap_strftime(Obj object, Obj format, Obj timetuple, Obj tzinfoarg) {
@@ -705,7 +724,7 @@ Ref wrap_strftime(Obj object, Obj format, Obj timetuple, Obj tzinfoarg) {
             if (freplacement.get().is_unset()) freplacement = make_freplacement(object);
             replacement = freplacement.get();
         } else if (normalize_century() && (ch == U'Y' || ch == U'G' || ch == U'F' || ch == U'C')) {
-            Ref item = getitem(timetuple, Obj::small(0));   // PySequence_GetItem
+            Ref item = sequence_item0(timetuple);    // PySequence_GetItem
             std::int64_t year_long = as_c_long(item.get());
             item = Ref{};
             if (year_long >= 1000) continue;     // the fast path
@@ -789,6 +808,18 @@ void put_new(ClassObject* c, NativeFn fn) {      // tp_new_wrapper: a builtin bo
 void put_getset(ClassObject* c, const char* name, Ref (*get)(Obj)) { c->attrs.set(intern(name), Obj::of(new GetSet(name, c, get, nullptr))); }
 void put_value(ClassObject* c, const char* name, Ref v) { c->attrs.set(intern(name), v.release()); }
 Args past_first(Args a) { return Args{a.data + 1, a.npos - 1, a.kwnames, a.nkw}; }
+// _PyObject_FunctionStr of a builtin bound to a class (meth_get__qualname__): the class's __qualname__, a dot, the name. A class
+// method's argument errors name the class it was called on, a subclass included (RL-1192); made on the error path alone
+std::string bound_qualname(Obj cls, const char* name) {
+    Ref qualname = getattr(cls, BELLA_NAME("__qualname__"));
+    return str_text(qualname.get()) + "." + name;
+}
+void class_noargs(Obj cls, Args a, const char* name) {   // METH_NOARGS|METH_CLASS
+    if (a.npos != 0 || a.nkw != 0) noargs(a, bound_qualname(cls, name));
+}
+void class_onearg(Obj cls, Args a, const char* name) {   // METH_O|METH_CLASS
+    if (a.npos != 1 || a.nkw != 0) onearg(a, bound_qualname(cls, name));
+}
 // the clinic's parser: the arguments by place, Unset where one was not given; the positional fast path is the parser's own
 // answer for a call it accepts without a keyword
 std::vector<Obj> clinic_args(const char* fname, std::initializer_list<const char*> names, int posonly, int minpos, int maxpos, Args a,
@@ -840,10 +871,17 @@ double pytime_round(double x, Round round) {
 }
 [[noreturn]] void time_t_overflow() { raise_new("OverflowError", "timestamp out of range for platform time_t"); }
 bool index_check(Obj v) { return is_int(v) || !type_lookup(type_of(v), BELLA_NAME("__index__")).is_unset(); }   // PyIndex_Check: nb_index
-time_t long_as_time_t(Obj obj) {                 // _PyLong_AsTime_t: PyLong_AsLongLong, its overflow reworded
-    Ref i = is_int(obj) ? Ref::share(obj) : int_index_of(obj);
+time_t long_as_time_t(Obj obj) {                 // _PyLong_AsTime_t: PyLong_AsLongLong, any OverflowError reworded (RL-1187)
     std::int64_t out = 0;
-    if (!int_fits_i64(i.get(), out)) time_t_overflow();
+    bool overflow = false;
+    try {
+        Ref i = is_int(obj) ? Ref::share(obj) : int_index_of(obj);
+        overflow = !int_fits_i64(i.get(), out);
+    } catch (PyError& e) {                       // __index__'s own OverflowError too; the new error is set outside the handler
+        if (!exception_matches(e.exc.get(), Obj::of(exception_class("OverflowError")))) throw;
+        overflow = true;
+    }
+    if (overflow) time_t_overflow();
     return static_cast<time_t>(out);
 }
 time_t object_to_time_t(Obj obj, Round round) {  // _PyTime_ObjectToTime_t
@@ -920,10 +958,12 @@ Ref checked_divmod(Obj a, Obj b) {
 }
 Obj item(const Ref& tuple, std::size_t i) { return static_cast<Tuple*>(tuple.get().object())->items[i]; }
 Ref microseconds_to_delta_ex(Obj pyus, ClassObject* type) {
+    Ref num;                                     // declared first: the C's Done: lets go of the tuple, then num
     Ref tuple = checked_divmod(pyus, us_per_second().get());
     int us = as_c_int(item(tuple, 1));
     if (!(0 <= us && us < 1000000)) raise_new("TypeError", "divmod() returned a value out of range");
-    Ref num = Ref::share(item(tuple, 0));        // leftover seconds
+    num = Ref::share(item(tuple, 0));            // leftover seconds
+    tuple = Ref{};                               // Py_DECREF(tuple) before the next divmod (RL-1191)
     tuple = checked_divmod(num.get(), sec_per_day().get());
     num = Ref{};
     int s = as_c_int(item(tuple, 1));
@@ -1125,7 +1165,9 @@ Ref delta_new(Obj, Args a) {                     // delta_new: the clinic's pars
             whole_us = 2.0 * std::round((leftover_us + x_is_odd) * 0.5) - x_is_odd;
         }
         Ref temp = int_from_i64(static_cast<long>(whole_us));
-        x = binary(BinOp::Add, x.get(), temp.get());
+        Ref y = binary(BinOp::Add, x.get(), temp.get());
+        temp = Ref{};                            // the C lets go of temp, then of the old sum
+        x = std::move(y);
     }
     return microseconds_to_delta_ex(x.get(), type);
 }
@@ -1248,7 +1290,7 @@ Ref date_fromtimestamp(ClassObject* cls, Obj obj) {
     return new_date_subclass_ex(tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, cls);
 }
 Ref date_today(Obj cls, Args a) {
-    noargs(a, "date.today");
+    class_noargs(cls, a, "today");
     ClassObject* type = as_type(cls);
     if (type == T().date_) {
         time_t t;
@@ -1261,11 +1303,11 @@ Ref date_today(Obj cls, Args a) {
     return call_method(cls, BELLA_NAME("fromtimestamp"), {time.get()});
 }
 Ref date_fromtimestamp_m(Obj cls, Args a) {
-    onearg(a, "date.fromtimestamp");
+    class_onearg(cls, a, "fromtimestamp");
     return date_fromtimestamp(as_type(cls), a.pos(0));
 }
 Ref date_fromordinal(Obj cls, Args a) {
-    onearg(a, "date.fromordinal");
+    class_onearg(cls, a, "fromordinal");
     int ordinal = as_c_int(a.pos(0));
     if (ordinal < 1) raise_new("ValueError", "ordinal must be >= 1");
     int year, month, day;
@@ -1281,7 +1323,7 @@ std::optional<std::string> utf8_of(Obj s) {
 }
 [[noreturn]] void invalid_isoformat(Obj string) { raise_new("ValueError", "Invalid isoformat string: " + repr_text(string)); }
 Ref date_fromisoformat(Obj cls, Args a) {
-    onearg(a, "date.fromisoformat");
+    class_onearg(cls, a, "fromisoformat");
     Obj string = a.pos(0);
     unicode_arg(string, "fromisoformat", "argument");
     auto text = utf8_of(string);
@@ -1304,8 +1346,8 @@ Ref date_fromisocalendar(Obj cls, Args a) {
     return new_date_subclass_ex(year, month, day, as_type(cls));
 }
 // the strptime of a type: _strptime's function for it, given the type, the string and the format (METH_FASTCALL, two str)
-Ref strptime_for(Obj cls, Args a, const char* qualname, const char* function) {
-    if (a.nkw != 0) raise_new("TypeError", std::string(qualname) + "() takes no keyword arguments");   // the call's own check
+Ref strptime_for(Obj cls, Args a, const char* function) {
+    if (a.nkw != 0) raise_new("TypeError", bound_qualname(cls, "strptime") + "() takes no keyword arguments");   // the call's own check
     if (a.npos != 2) raise_new("TypeError", "strptime expected 2 arguments, got " + std::to_string(a.npos));
     unicode_arg(a.pos(0), "strptime", "argument 1");
     unicode_arg(a.pos(1), "strptime", "argument 2");
@@ -1314,7 +1356,7 @@ Ref strptime_for(Obj cls, Args a, const char* qualname, const char* function) {
     Ref fn = getattr(module.get(), intern(function));   // PyObject_CallMethodObjArgs
     return invoke(fn.get(), {cls, a.pos(0), a.pos(1)});
 }
-Ref date_strptime(Obj cls, Args a) { return strptime_for(cls, a, "date.strptime", "_strptime_datetime_date"); }
+Ref date_strptime(Obj cls, Args a) { return strptime_for(cls, a, "_strptime_datetime_date"); }
 Ref add_date_timedelta(Obj date, Obj d, bool negate) {
     const DateObject* dd = date_of(date);
     int year = dd->year, month = dd->month;
@@ -1400,7 +1442,10 @@ Ref iso_calendar_date_repr(Obj self, Args a) {
     Obj year = tuple_item(self, 0), week = tuple_item(self, 1), wday = tuple_item(self, 2);
     std::string name = tp_name(self);
     if (name.size() > 200) name = name.substr(0, 200);
-    return str_new(name + "(year=" + str_text(year) + ", week=" + str_text(week) + ", weekday=" + str_text(wday) + ")");
+    std::string y = str_text(year);              // the C's %S arguments in order (RL-1190)
+    std::string w = str_text(week);
+    std::string d = str_text(wday);
+    return str_new(name + "(year=" + y + ", week=" + w + ", weekday=" + d + ")");
 }
 Ref iso_calendar_date_reduce(Obj self, Args a) {
     noargs(a, "IsoCalendarDate.__reduce__");
@@ -1553,8 +1598,10 @@ Ref timezone_repr_of(Obj self) {
     const TimeZoneObject* z = tz_of(self);
     std::string type_name = tp_name(self);
     if (self == utc_timezone()) return str_new(type_name + ".utc");
-    if (z->name.is_unset()) return str_new(type_name + "(" + repr_text(z->offset) + ")");
-    return str_new(type_name + "(" + repr_text(z->offset) + ", " + repr_text(z->name) + ")");
+    std::string offset = repr_text(z->offset);   // the C's %R arguments, the offset's first (RL-1190)
+    if (z->name.is_unset()) return str_new(type_name + "(" + offset + ")");
+    std::string name = repr_text(z->name);
+    return str_new(type_name + "(" + offset + ", " + name + ")");
 }
 Ref timezone_str_of(Obj self) {
     const TimeZoneObject* z = tz_of(self);
@@ -1657,7 +1704,7 @@ Ref time_new(Obj, Args a) {
     int fold = field_or(v[5], 0);
     return new_time_ex2(hour, minute, second, microsecond, tzinfo, fold, type);
 }
-Ref time_strptime(Obj cls, Args a) { return strptime_for(cls, a, "time.strptime", "_strptime_datetime_time"); }
+Ref time_strptime(Obj cls, Args a) { return strptime_for(cls, a, "_strptime_datetime_time"); }
 Obj time_tzinfo_or_none(Obj self) { return tzinfo_or_none(time_of(self)->tzinfo); }   // GET_TIME_TZINFO
 Ref time_utcoffset_of(Obj self) { return call_utcoffset(time_tzinfo_or_none(self), None()); }
 Ref time_utcoffset(Obj self, Args a) {
@@ -1787,7 +1834,7 @@ Ref time_replace(Obj self, Args a) {
     return new_time_subclass_fold_ex(hour, minute, second, microsecond, tzinfo, fold, type_of(self));
 }
 Ref time_fromisoformat(Obj cls, Args a) {
-    onearg(a, "time.fromisoformat");
+    class_onearg(cls, a, "fromisoformat");
     Obj string = a.pos(0);
     unicode_arg(string, "fromisoformat", "argument");
     auto text = utf8_of(string);
@@ -1958,7 +2005,7 @@ void warn_deprecated(const char* message) {      // PyErr_WarnEx(PyExc_Deprecati
     invoke(warning_function(false), {text.get(), Obj::of(exception_class("DeprecationWarning")), Obj::small(1)});
 }
 Ref datetime_utcnow(Obj cls, Args a) {
-    noargs(a, "datetime.utcnow");
+    class_noargs(cls, a, "utcnow");
     warn_deprecated("datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware "
                     "objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).");
     return datetime_best_possible(as_type(cls), pytime_gmtime, None());
@@ -1973,12 +2020,12 @@ Ref datetime_fromtimestamp(Obj cls, Args a) {
     return self;
 }
 Ref datetime_utcfromtimestamp(Obj cls, Args a) {
-    onearg(a, "datetime.utcfromtimestamp");
+    class_onearg(cls, a, "utcfromtimestamp");
     warn_deprecated("datetime.datetime.utcfromtimestamp() is deprecated and scheduled for removal in a future version. Use "
                     "timezone-aware objects to represent datetimes in UTC: datetime.datetime.fromtimestamp(timestamp, datetime.UTC).");
     return datetime_from_timestamp(as_type(cls), pytime_gmtime, a.pos(0), None());
 }
-Ref datetime_strptime(Obj cls, Args a) { return strptime_for(cls, a, "datetime.strptime", "_strptime_datetime_datetime"); }
+Ref datetime_strptime(Obj cls, Args a) { return strptime_for(cls, a, "_strptime_datetime_datetime"); }
 Ref datetime_combine(Obj cls, Args a) {
     Ref keep;
     auto v = clinic_args("combine", {"date", "time", "tzinfo"}, 0, 2, 3, a, keep);
@@ -2031,7 +2078,7 @@ std::int64_t find_isoformat_datetime_separator(const char* dtstr, std::int64_t l
     return 8;                                    // YYYYMMDD (8)
 }
 Ref datetime_fromisoformat(Obj cls, Args a) {
-    onearg(a, "datetime.fromisoformat");
+    class_onearg(cls, a, "fromisoformat");
     Obj string = a.pos(0);
     unicode_arg(string, "fromisoformat", "argument");
     auto clean = sanitize_isoformat_str(string);
@@ -2496,6 +2543,19 @@ void put_replace(ClassObject* c, NativeFn fn) {
     put_method(c, "__replace__", fn);
 }
 
+void order_like_cpython(ClassObject* c, std::initializer_list<const char*> names) {   // the dict's entries in CPython's order
+    auto items = c->attrs.take_all();
+    for (const char* n : names) {
+        const Str* k = intern(n);
+        auto it = std::find_if(items.begin(), items.end(), [&](const auto& e) { return e.first == k; });
+        if (it == items.end()) throw std::logic_error(std::string("datetime: no ") + n + " in " + c->name);
+        c->attrs.set(k, it->second);
+        it->first = nullptr;
+    }
+    for (const auto& e : items)
+        if (e.first != nullptr) throw std::logic_error("datetime: " + c->name + "." + e.first->text + " is not in CPython's dict");
+    c->bump();                                   // PyType_Modified
+}
 ClassObject* make_type(const char* name, ClassObject* base) {   // a static type of datetime's: "datetime.<name>", no __module__ in its dict
     ClassObject* c = builtin_type(name, {base});
     c->name_prefix = 9;
@@ -2702,6 +2762,31 @@ void make_types() {
     put_value(t.timezone_, "min", create_timezone_from_delta(-1, 60, 0, true));
     put_value(t.timezone_, "max", create_timezone_from_delta(0, (23 * 60 + 59) * 60, 0, false));
     for (ClassObject* k : {t.date_, t.datetime_, t.time_, t.timedelta_, t.tzinfo_, t.timezone_, t.isocalendar_date_}) finish_type(k);
+    // each dict in CPython's order (RL-1194): type_ready's slot wrappers in slotdefs' order after __new__, then tp_methods,
+    // tp_members and tp_getset in the C's tables, then __doc__, then what _PyDateTime_InitTypes adds (a spec's type: __module__ last)
+    order_like_cpython(t.date_, {"__new__", "__repr__", "__hash__", "__str__", "__lt__", "__le__", "__eq__", "__ne__", "__gt__", "__ge__",
+                       "__add__", "__radd__", "__sub__", "__rsub__", "fromtimestamp", "fromordinal", "fromisoformat", "fromisocalendar",
+                       "strptime", "today", "ctime", "strftime", "__format__", "timetuple", "isocalendar", "isoformat", "isoweekday",
+                       "toordinal", "weekday", "replace", "__replace__", "__reduce__", "year", "month", "day", "__doc__", "min", "max",
+                       "resolution"});
+    order_like_cpython(t.datetime_, {"__new__", "__repr__", "__hash__", "__str__", "__lt__", "__le__", "__eq__", "__ne__", "__gt__",
+                       "__ge__", "__add__", "__radd__", "__sub__", "__rsub__", "now", "utcnow", "fromtimestamp", "utcfromtimestamp",
+                       "strptime", "combine", "fromisoformat", "date", "time", "timetz", "ctime", "timetuple", "timestamp", "utctimetuple",
+                       "isoformat", "utcoffset", "tzname", "dst", "replace", "__replace__", "astimezone", "__reduce_ex__", "__reduce__",
+                       "hour", "minute", "second", "microsecond", "tzinfo", "fold", "__doc__", "min", "max", "resolution"});
+    order_like_cpython(t.time_, {"__new__", "__repr__", "__hash__", "__str__", "__lt__", "__le__", "__eq__", "__ne__", "__gt__", "__ge__",
+                       "fromisoformat", "strptime", "isoformat", "strftime", "__format__", "utcoffset", "tzname", "dst", "replace",
+                       "__replace__", "__reduce_ex__", "__reduce__", "hour", "minute", "second", "microsecond", "tzinfo", "fold",
+                       "__doc__", "min", "max", "resolution"});
+    order_like_cpython(t.timedelta_, {"__new__", "__repr__", "__hash__", "__str__", "__lt__", "__le__", "__eq__", "__ne__", "__gt__",
+                       "__ge__", "__add__", "__radd__", "__sub__", "__rsub__", "__mul__", "__rmul__", "__mod__", "__rmod__", "__divmod__",
+                       "__rdivmod__", "__neg__", "__pos__", "__abs__", "__bool__", "__floordiv__", "__rfloordiv__", "__truediv__",
+                       "__rtruediv__", "total_seconds", "__reduce__", "days", "seconds", "microseconds", "__doc__", "resolution", "min",
+                       "max"});
+    order_like_cpython(t.tzinfo_, {"__new__", "tzname", "utcoffset", "dst", "fromutc", "__reduce__", "__doc__"});
+    order_like_cpython(t.timezone_, {"__new__", "__repr__", "__hash__", "__str__", "__lt__", "__le__", "__eq__", "__ne__", "__gt__",
+                       "__ge__", "tzname", "utcoffset", "dst", "fromutc", "__getinitargs__", "__doc__", "utc", "min", "max"});
+    order_like_cpython(t.isocalendar_date_, {"__new__", "__repr__", "__reduce__", "year", "week", "weekday", "__doc__", "__module__"});
 }
 
 }  // namespace
@@ -2749,11 +2834,13 @@ BinFn number_slot(Obj v, BinOp op) {             // the kind's nb_add, nb_subtra
     }
 }
 }  // namespace
-// binary_op1 over two operands of which one at least is an exact object of these kinds, and neither is a program's: each
-// side's slot, the left's first, the right's when it is another (the other built-in's slot declines a datetime object)
+// binary_op1's two slots for the exact objects of these kinds among two operands, the left's first, the right's when it is
+// another; the other built-in's slot declines a datetime object. A program's subclass is not asked here: its side's slot is
+// asked as its own (datetime_operand_slot, from ops.cpp's operand_method), after a reflected method of its class (RL-1189)
+bool exact_datetime(Obj v) { return v.is_object() && datetime_kind(v.object()->kind) && !is_subclass_instance(v); }
 Ref datetime_binary(BinOp op, Obj a, Obj b) {
-    BinFn slotv = number_slot(a, op);
-    BinFn slotw = number_slot(b, op);
+    BinFn slotv = exact_datetime(a) ? number_slot(a, op) : nullptr;
+    BinFn slotw = exact_datetime(b) ? number_slot(b, op) : nullptr;
     if (slotw == slotv) slotw = nullptr;
     if (slotv != nullptr) {
         Ref r = slotv(a, b);
@@ -2761,6 +2848,11 @@ Ref datetime_binary(BinOp op, Obj a, Obj b) {
     }
     if (slotw != nullptr) return slotw(a, b);
     return Ref::share(Obj::of(NOTIMPLEMENTED));
+}
+Ref datetime_operand_slot(BinOp op, Obj self, Obj other, bool reflected) {   // self's nb_* slot, self of these kinds
+    BinFn slot = number_slot(self, op);
+    if (slot == nullptr) return Ref::share(Obj::of(NOTIMPLEMENTED));
+    return reflected ? slot(other, self) : slot(self, other);
 }
 Ref datetime_compare(CmpOp op, Obj a, Obj b) {   // tp_richcompare of a's kind
     switch (a.object()->kind) {
