@@ -1,0 +1,131 @@
+# The integer-loop slice: one loop through the whole typed pipeline
+
+Status: built 2026-12-09 (phase 2; the author's order of that day, `docs/DECISIONS.md`: "take one integer loop through the
+entire typed pipeline", with three refinements: minimal real L3 and L4, type facts the same cold and warm, exactness rows from
+the start). This document is what the slice built and how; `docs/design.md` section 8 has the levels, `docs/l2.md` the types.
+
+## 1. The example
+
+The loop row of phase 2's benchmark set (`bench/rows.py`, the Gate 0 report's second work row):
+
+```python
+def loops() -> int:
+    total = 0
+    for i in range(3_000_000):
+        total += i % 7
+    return total
+```
+
+Measured 2026-12-09 on the shared 16-CPU host (load average 18 during the run), best of five, the same work:
+
+| Build | ms |
+| --- | ---: |
+| CPython 3.15.2 | 161 |
+| Nuitka (phase 1's baseline, `bench/baseline-phase1.json`) | 116 |
+| Bella, boxed (phase 1's baseline) | 223 |
+| Bella, typed | 16.6 |
+
+## 2. What runs
+
+The function's C++ (the emitter's, unchanged around it; `pipeline/backend/cpp.py`), the typed body in the middle:
+
+```cpp
+static Ref f_loops(rt::PyFunction* fn, rt::Args args) {
+    ...                                          // the frame, its locals `total` and `i`, as in every build
+    Ref t1, t2, t3, t4, t5, t6;                  // the boxed body's temporaries: declared before the typed body
+    // typed body of loops (phase 2): exact ints, no dispatch; the boxed body below runs otherwise
+    {
+        frame.line = 2;
+        total = Ref::share(Obj::small(0));
+        frame.line = 3;
+        {
+            // for i in range(...): i a machine int in [0, 2999999] (certificate); when range is not the builtin or a bound no immediate, the boxed loop
+            Ref range_i = rt::load_global(M, GLOBALS, 3, S_range);
+            if (!rt::is_range_type(range_i.get())) goto boxed_3;
+            range_i = Ref{};
+            const std::int64_t i_stop = 3000000;
+            for (std::int64_t i_ = 0;; i_ += 1, BELLA_LOOK()) {
+                frame.line = 3;
+                if (!(i_ < i_stop)) break;
+                i = Ref::share(Obj::small(i_));
+                frame.line = 4;
+                const Obj x5 = total.get();
+                const std::int64_t x7 = rt::py_mod(i_, 7);
+                Ref x8 = rt::int_add_i64(x5, x7);
+                total = std::move(x8);
+            }
+        }
+        frame.line = 5;
+        const Obj x9 = total.get();
+        return Ref::share(x9);
+    }
+    // the boxed body: what runs when a guard of the typed body does not hold
+    frame.line = 2;
+    ...
+boxed_3:;
+    t1 = rt::load_global(M, GLOBALS, 3, S_range);
+    t1 = rt::invoke_moving(t1.release(), {Obj::small(3000000)}, 0x0, true);
+    ...                                          // the boxed loop, exactly as phase 1 writes it
+}
+```
+
+* **Exactness is Bella's own.** A literal is an exact int, so is what the builtin `range` yields and what int's operations give
+  for exact ints. A parameter mypy types `int` is guarded at the typed body's entry: a `bool` or an `int` subclass takes the
+  boxed body (the author, 2026-11-03). mypy's types say which parameters to guard; nothing else rests on them (C1's census:
+  they are claims).
+* **Machine ints only under a certificate.** Three claims for this loop, each decided at the build by
+  `validation/certificates.py` (the interval checker, Z3 where it is installed and the intervals cannot decide; only PROVED
+  counts, and anything else leaves the function boxed):
+  * `i` in [0, 2999999] fits the 63-bit tagged immediate (the variable is stored as one each turn);
+  * `i + 1` fits 64 bits (the counter steps past the last value);
+  * `i % 7` (Python's floor modulo, added to the checker's language for the slice) fits 63 bits.
+* **The fallbacks.**
+  * *Overflow*: `total` is an exact int, which the runtime holds as a tagged immediate or a big int; `rt::int_add_i64` adds
+    immediates and, past 63 bits, calls int's own add, so the loop goes on with a big int. Nothing leaves the loop.
+  * *Subclasses and `bool`*: the entry guard, then the boxed body from its start.
+  * *`range` rebound*: the loop's guard, then the boxed body from the loop (`goto boxed_3`): the boxed loop re-reads the global,
+    which has no effect a program could see, and runs what the program put there.
+* **The frame tells the truth.** The Python variables stay the frame's `Ref` slots and the typed body stores them at every
+  store, as tagged immediates (no count to keep). A traceback, a signal handler at a loop's turn (`BELLA_LOOK()`, where the
+  boxed loop looks), and the boxed body after a guard see the values CPython's frame has. Only temporaries are machine ints.
+* **Readable.** One C++ statement per L3 operation; the operations are named (`rt::py_mod`, `rt::int_add_i64`); the comment
+  says what the loop's certificate is and when the boxed loop runs.
+
+## 3. The levels, as far as the slice needed them
+
+* **L3** (`pipeline/l3/grammar.py`, the pass `typed-bodies` in `pipeline/l3/lower.py`): a typed body per function, each
+  temporary with a representation, `int` (an exact int in an `Obj` or `Ref`) or `i64` (a machine int under a certificate);
+  statements for a line, a store, a return, the entry guard and the range loop. A function gets one when every statement of its
+  body is one the slice lowers and it has a range loop; otherwise it stays boxed.
+* **L4** (`pipeline/l4/`): the typed body's C++ as a tree (declarations with a C++ type, assignments, calls by name, `if`, a
+  counted `for`, `break`, `goto`, `return`), checked by **wf4** before it is printed: every name declared, every call one of the
+  runtime's functions a typed body uses with its number of arguments, no `Ref` read after its move, every `goto` to a label the
+  boxed body has. The printer decides nothing. The pass is `typed-cpp`.
+* **The emitter** writes the typed body after the boxed body's temporaries are declared and before its statements, so a guard's
+  `goto` crosses no declaration, and labels the boxed body where a guard resumes it. The boxed body is the emitter's as before;
+  its port onto L4 comes later (the author's order).
+* **The runtime** (`runtime/include/bella/runtime.hpp`): `is_exact_int`, `is_range_type`, `py_mod`, `int_add_i64`, each giving
+  what the generic operation gives for such values.
+* **No evaluator** for L3 or L4 yet: the slice's semantics is checked by the compiled leg against CPython
+  (`pipeline/tests/test_typed_slice.py`, the compiled corpus, the six targets).
+
+## 4. What holds it
+
+* `conformance/cases/C-6-32_integer_loops_exact.py`: the deterministic rows as a case of the corpus, on its three legs (its three
+  functions take the typed path in the compiled build). Before it, no function of the corpus or of the six targets' drivers had
+  the shape the slice types (counted 2026-12-09): the rest of the compiled corpus holds the boxed path, not the typed one.
+* `pipeline/tests/test_typed_slice.py`: the exactness rows, each compiled with the oracle on and compared with CPython, and each
+  asserting which functions got a typed body: the benchmark's loop; an int that leaves 63 bits inside the loop; `True` and an
+  `int` subclass given to a typed parameter (a subclass's own `__add__` runs); `range` rebound in the globals and restored
+  while the program runs; negative steps and a negative divisor (floor modulo); a signal's handler raising at a loop's turn
+  (the traceback's entries and lines are CPython's; its source text is D-06's, and a traceback's frame is E-02's, so no
+  program reads the frame's values).
+* `pipeline/tests/test_oracle_types.py`: the type facts a build used are written beside the binary and are the same for a cold
+  build, a warm one and one after the cached units are removed.
+* `validation/tests/test_certificates.py`: floor modulo in both checkers.
+
+## 5. Not yet
+
+What C3 widened brings: other operations (`-`, `*`, `//`, comparisons, `if`), floats and bools, while loops, loops nested in
+other statements, a typed body without a loop. E1 (expression positions through the levels, for a traceback's line inside a
+statement of several lines) moved with the slice and is not done. Then C4: `fib`'s direct calls, then the method benchmark.

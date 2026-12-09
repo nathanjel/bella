@@ -1,0 +1,213 @@
+"""The integer-loop slice (phase 2; the author's order of 2026-12-09, refinement C): a typed body is exact from the start.
+
+Each row is a program compiled with the oracle on (the tests' switch cleared) and run beside CPython: the outputs are the same,
+and the kept C++ shows which functions got a typed body, so a row that passes because its function stayed boxed fails. The rows:
+the benchmark's loop; an int that leaves the tagged immediate's 63 bits inside the loop; `True` and an int subclass given to a
+typed parameter (the boxed body, the author's decision of 2026-11-03); `range` rebound in the module's globals while the
+program runs (the loop's guard, the boxed loop from there); a negative step (Python's floor modulo); a traceback out of the
+typed loop, from a signal's handler at a loop's turn, with the frame's values as CPython's frame has them.
+"""
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import textwrap
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+_HAVE_CXX = shutil.which("g++") is not None
+
+
+def same_typed(src: str, typed: set[str], timeout: int = 120) -> str:
+    """The program compiled with its types and run beside CPython; `typed`: the functions that must have a typed body."""
+    from pipeline.build import build
+    with tempfile.TemporaryDirectory() as tmp:
+        prog = Path(tmp, "prog.py")
+        prog.write_text(textwrap.dedent(src), encoding="utf-8")
+        env = {k: v for k, v in os.environ.items() if k != "BELLA_ORACLE"}
+        env["PYTHONHASHSEED"] = "0"
+        ref = subprocess.run([sys.executable, str(prog)], capture_output=True, text=True, check=False, cwd=tmp, env=env,
+                             timeout=timeout)
+        kept = Path(tmp, "prog.cpp")
+        saved = os.environ.pop("BELLA_ORACLE", None)
+        try:
+            exe = build(prog, "prog.py", keep=kept)
+        finally:
+            if saved is not None:
+                os.environ["BELLA_ORACLE"] = saved
+        got = subprocess.run([str(exe)], capture_output=True, text=True, check=False, cwd=tmp, env=env, timeout=timeout)
+        cpp = kept.read_text(encoding="utf-8")
+    shown = {line.split("typed body of ", 1)[1].split(" (", 1)[0] for line in cpp.splitlines() if "// typed body of " in line}
+    assert shown == typed, f"typed bodies: {sorted(shown)}, wanted {sorted(typed)}"
+    assert (got.stdout, got.returncode) == (ref.stdout, ref.returncode), (
+        f"\n--- compiled (exit {got.returncode})\n{got.stdout}{got.stderr}\n--- CPython (exit {ref.returncode})\n{ref.stdout}{ref.stderr}")
+    return ref.stdout
+
+
+def test_the_benchmarks_loop() -> None:
+    if not _HAVE_CXX:
+        return
+    same_typed('''
+        def loops() -> int:
+            total = 0
+            for i in range(3_000_000):
+                total += i % 7
+            return total
+
+
+        def upto(n: int) -> int:
+            total = 0
+            for i in range(n):
+                total += i % 7
+            return total
+
+
+        print(loops(), upto(0), upto(1), upto(10), upto(-5), type(loops()).__name__)
+    ''', {"loops", "upto"})
+
+
+def test_an_int_past_63_bits_inside_the_loop() -> None:
+    """The tagged immediate holds 63 bits: past them the add is int's own and the value a big int, the loop going on."""
+    if not _HAVE_CXX:
+        return
+    same_typed('''
+        def grow(start: int, n: int) -> int:
+            total = start
+            for i in range(n):
+                total += i % 7
+            return total
+
+
+        edge = 2 ** 62 - 4
+        for n in (0, 3, 4, 5, 20):
+            r = grow(edge, n)
+            print(n, r, r - edge, r > 2 ** 62 - 1, type(r).__name__)
+        print(grow(-(2 ** 62), 3), grow(2 ** 70, 9) - 2 ** 70, grow(-(2 ** 70), 2) + 2 ** 70)
+    ''', {"grow"})
+
+
+def test_bool_and_an_int_subclass_take_the_boxed_body() -> None:
+    """`int` admits bool and subclasses: they take the boxed body, so a subclass's own operator runs, as under CPython."""
+    if not _HAVE_CXX:
+        return
+    same_typed('''
+        class Loud(int):
+            def __add__(self, other: int) -> int:
+                print("Loud.__add__", int(self), other)
+                return int(self) + other
+
+
+        def run(start: int, n: int) -> int:
+            total = start
+            for i in range(n):
+                total += i % 7
+            return total
+
+
+        print(run(1, 4))
+        print(run(Loud(1), 3))
+        print(run(True, 3), run(0, True), run(False, False))
+        print(type(run(Loud(5), 0)).__name__, type(run(True, 0)).__name__)
+    ''', {"run"})
+
+
+def test_range_rebound_while_the_program_runs() -> None:
+    """The loop asks, each time it starts, whether `range` is the builtin: rebound in the module's globals, the boxed loop runs
+    what the program put there; deleted again, the typed loop."""
+    if not _HAVE_CXX:
+        return
+    same_typed('''
+        from collections.abc import Iterator
+
+
+        def loops() -> int:
+            total = 0
+            for i in range(5):
+                total += i % 7
+            return total
+
+
+        def fake(n: int) -> Iterator[int]:
+            print("fake range", n)
+            yield 100
+            yield 200
+
+
+        print(loops())
+        globals()["range"] = fake
+        print(loops())
+        del globals()["range"]
+        print(loops())
+    ''', {"loops"})
+
+
+def test_negative_steps_and_floor_modulo() -> None:
+    if not _HAVE_CXX:
+        return
+    same_typed('''
+        def down(a: int, b: int) -> int:
+            total = 0
+            for i in range(a, b, -3):
+                total += i % 7
+            return total
+
+
+        def mods() -> int:
+            total = 0
+            for i in range(-20, 20, 1):
+                total += i % -7
+            return total
+
+
+        print(down(10, -10), down(-1, -30), down(5, 5), down(0, 1), mods())
+    ''', {"down", "mods"})
+
+
+def test_a_signal_handler_interrupts_the_typed_loop() -> None:
+    """A timer's signal at a loop's turn: the handler raises, and the exception leaves the typed loop with CPython's traceback
+    (its entries' functions and lines: where CPython's eval loop looks, after the loop's body). The frame's values are no
+    program's to read in a compiled program (`tb_frame` is E-02's); the typed body keeps them in the frame anyway. The function
+    runs again from the start afterwards, typed, as the boxed one would."""
+    if not _HAVE_CXX:
+        return
+    same_typed('''
+        import signal
+        import traceback
+        from types import FrameType
+
+
+        class Stop(Exception):
+            pass
+
+
+        def handler(signum: int, frame: FrameType | None) -> None:
+            raise Stop()
+
+
+        def spin(n: int) -> int:
+            total = 0
+            for i in range(n):
+                total += i % 7
+            return total
+
+
+        signal.signal(signal.SIGALRM, handler)
+        signal.setitimer(signal.ITIMER_REAL, 0.05)
+        try:
+            spin(10 ** 12)
+            print("not interrupted")
+        except Stop as exc:
+            print([(entry.name, entry.lineno) for entry in traceback.extract_tb(exc.__traceback__)])   # the source text: D-06
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        print(spin(100))
+    ''', {"spin"})
+
+
+if __name__ == "__main__":
+    for name, fn in list(globals().items()):
+        if name.startswith("test_") and callable(fn):
+            fn()
+    print("ok")

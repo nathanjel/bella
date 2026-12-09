@@ -10,11 +10,13 @@ from __future__ import annotations
 from validation.certificates import (
     Add,
     Lit,
+    Mod,
     Mul,
     RangeCertificate,
     Var,
     check_intervals,
     evaluate,
+    interval,
     norm2_certificate,
 )
 
@@ -84,3 +86,37 @@ if __name__ == "__main__":
         if name.startswith("test_"):
             fn()
             print("ok", name)
+
+
+def test_floor_modulo_by_a_literal() -> None:
+    """The integer-loop slice (2026-12-09): `i % 7` for the range loop's `i` is in [0, 6], so it fits; Python's modulo takes the
+    divisor's sign; a divisor that is no nonzero literal is never proved; an intermediate past the range is still refuted."""
+    i63 = {"i": (0, (1 << 62) - 1)}
+    assert check_intervals(RangeCertificate(Mod(Var("i"), Lit(7)), i63, 63)).proved
+    assert interval(Mod(Var("i"), Lit(7)), {"i": (-(1 << 62), 5)}) == (0, 6)          # the divisor's sign, whatever the dividend
+    assert interval(Mod(Var("i"), Lit(-7)), {"i": (0, 100)}) == (-6, 0)
+    small = {"i": (-100, 100)}                                                           # every subexpression fits 8 bits, i too
+    assert check_intervals(RangeCertificate(Add(Mod(Var("i"), Lit(-7)), Lit(122)), small, 8)).proved      # 116..122
+    over = check_intervals(RangeCertificate(Add(Mod(Var("i"), Lit(7)), Lit(122)), small, 8))            # 122..128, at i % 7 == 6
+    assert not over.proved and not over.refuted   # no corner (-100, 100) reaches 6: it fails closed; check_z3 refutes it
+    assert all(evaluate(Mod(Var("i"), Lit(d)), {"i": v}) == v % d for v in (-8, -7, -1, 0, 5, 13) for d in (7, -7))
+    unknown = check_intervals(RangeCertificate(Mod(Var("i"), Var("d")), {"i": (0, 9), "d": (1, 3)}, 63))
+    assert not unknown.proved and not unknown.refuted
+    zero = check_intervals(RangeCertificate(Mod(Var("i"), Lit(0)), {"i": (0, 9)}, 63))
+    assert not zero.proved
+    refuted = check_intervals(RangeCertificate(Mul(Var("i"), Mod(Var("i"), Lit(7))), {"i": (0, 1 << 62)}, 63))
+    assert refuted.refuted
+
+
+def test_floor_modulo_z3_agrees() -> None:
+    try:
+        import z3  # noqa: F401, PLC0415
+    except ImportError:
+        return
+    from validation.certificates import check_z3  # noqa: PLC0415
+    small = {"i": (-100, 100)}
+    assert check_z3(RangeCertificate(Mod(Var("i"), Lit(7)), {"i": (0, (1 << 62) - 1)}, 63)).proved
+    assert check_z3(RangeCertificate(Add(Mod(Var("i"), Lit(-7)), Lit(122)), small, 8)).proved      # Python's sign: 116..122
+    refuted = check_z3(RangeCertificate(Add(Mod(Var("i"), Lit(7)), Lit(122)), small, 8))         # 122..128
+    assert refuted.refuted and refuted.witness is not None and refuted.witness["i"] % 7 == 6
+    assert not check_z3(RangeCertificate(Mod(Var("i"), Var("d")), {"i": (0, 9), "d": (1, 3)}, 63)).proved

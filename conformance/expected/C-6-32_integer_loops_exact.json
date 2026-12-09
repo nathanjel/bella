@@ -1,0 +1,12 @@
+{
+ "case": "C-6-32_integer_loops_exact.py",
+ "clause": "C-6-32",
+ "spec": "section 6 (int)",
+ "status": "P1",
+ "source": "Objects/longobject.c (long_add, long_mod: l_mod's floor division, the result with the divisor's sign), Objects/rangeobject.c (range_new, range_iter), Python/bytecodes.c (FOR_ITER_RANGE, LOAD_GLOBAL)",
+ "recorded_with": "3.15.2",
+ "authoritative": true,
+ "stdout": "sums: 0 0 24 2997 5 29994\npast 63 bits: [0, 3, 6, 10, 57] True int\nbig starts: 22 1 -4611686018427387901 -4611686018427387902\nnegative steps: -21 -26 0 0 -103\nbool and a subclass: 4 0 False bool\nLoud.__add__ 1 0\na subclass's operator: 4 Loud\nrange rebound: 29994\nfake range 10000\nfake range 7\nrange rebound: 6 6\nrange restored: 29994 21\n",
+ "stderr": "",
+ "exit_code": 0
+}

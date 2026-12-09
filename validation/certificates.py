@@ -50,7 +50,15 @@ class Neg:
     operand: Expr
 
 
-Expr = Var | Lit | Add | Sub | Mul | Neg
+@dataclass(frozen=True)
+class Mod:
+    """Python's floor modulo (`int.__mod__`: the result has the divisor's sign) by a nonzero literal, the one divisor a range
+    proof is made for (the integer-loop slice, 2026-12-09); any other divisor makes the claim UNKNOWN, never PROVED."""
+    left: Expr
+    right: Expr
+
+
+Expr = Var | Lit | Add | Sub | Mul | Neg | Mod
 Bounds = dict[str, tuple[int, int]]   # inclusive lower and upper bound per variable
 
 
@@ -103,7 +111,14 @@ def evaluate(e: Expr, env: dict[str, int]) -> int:
         return evaluate(e.left, env) - evaluate(e.right, env)
     if isinstance(e, Mul):
         return evaluate(e.left, env) * evaluate(e.right, env)
+    if isinstance(e, Mod):
+        return evaluate(e.left, env) % evaluate(e.right, env)
     return -evaluate(e.operand, env)
+
+
+def _literal_divisor(e: Mod) -> int | None:
+    """The divisor of a Mod the checkers decide: a nonzero literal, else None."""
+    return e.right.value if isinstance(e.right, Lit) and e.right.value != 0 else None
 
 
 def subexpressions(e: Expr) -> list[Expr]:
@@ -123,6 +138,11 @@ def interval(e: Expr, bounds: Bounds) -> tuple[int, int]:
     if isinstance(e, Neg):
         lo, hi = interval(e.operand, bounds)
         return -hi, -lo
+    if isinstance(e, Mod):
+        d = _literal_divisor(e)
+        if d is None:
+            raise ValueError(f"no interval for {render(e)}: the divisor is no nonzero literal")
+        return (0, d - 1) if d > 0 else (d + 1, 0)   # the divisor's sign, whatever the dividend
     a_lo, a_hi = interval(e.left, bounds)
     b_lo, b_hi = interval(e.right, bounds)
     if isinstance(e, Add):
@@ -140,7 +160,7 @@ def render(e: Expr) -> str:
         return str(e.value)
     if isinstance(e, Neg):
         return f"-({render(e.operand)})"
-    op = {"Add": "+", "Sub": "-", "Mul": "*"}[type(e).__name__]
+    op = {"Add": "+", "Sub": "-", "Mul": "*", "Mod": "%"}[type(e).__name__]
     return f"({render(e.left)} {op} {render(e.right)})"
 
 
@@ -149,6 +169,8 @@ def check_intervals(cert: RangeCertificate) -> Verdict:
     undecided: list[str] = []
     names = sorted(cert.bounds)
     for sub in subexpressions(cert.expr):
+        if isinstance(sub, Mod) and _literal_divisor(sub) is None:
+            return Verdict(Outcome.UNKNOWN, reason=f"{render(sub)}: the divisor is no nonzero literal")
         lo, hi = interval(sub, cert.bounds)
         if lo < cert.lo or hi > cert.hi:
             for corner in itertools.product(*(cert.bounds[n] for n in names)):
@@ -182,8 +204,15 @@ def check_z3(cert: RangeCertificate) -> Verdict:
             return tr(e.left) - tr(e.right)
         if isinstance(e, Mul):
             return tr(e.left) * tr(e.right)
+        if isinstance(e, Mod):
+            d = _literal_divisor(e)
+            assert d is not None                 # refused before the solver is asked
+            r = tr(e.left) % abs(d)              # SMT-LIB's mod: Euclidean, in [0, |d|)
+            return r if d > 0 else z3.If(r == 0, z3.IntVal(0), r + d)   # Python's: the divisor's sign
         return -tr(e.operand)
 
+    if any(isinstance(s, Mod) and _literal_divisor(s) is None for s in subexpressions(cert.expr)):
+        return Verdict(Outcome.UNKNOWN, reason="a % whose divisor is no nonzero literal")
     solver = z3.Solver()
     for n in names:
         lo, hi = cert.bounds[n]

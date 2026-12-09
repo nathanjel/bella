@@ -1386,6 +1386,27 @@ Ref native_binary(BinOp op, Obj a, Obj b);
 Ref float_compare(CmpOp op, Obj a, Obj b);       // float_richcompare; a is the float
 Ref complex_compare(CmpOp op, Obj v, Obj w);     // complex_richcompare, v the complex
 Ref binary(BinOp op, Obj a, Obj b);
+
+// ---- typed bodies (phase 2, the integer-loop slice; docs/typed-slice.md): what a typed body asks of a value before it runs,
+// and the operations it does on values whose class it knows. Each gives what the generic operation gives for such values ----
+constexpr std::int64_t kSmallMin = -(std::int64_t{1} << 62);   // Obj's tagged immediate: 63 bits
+constexpr std::int64_t kSmallMax = (std::int64_t{1} << 62) - 1;
+// a value whose class is int itself (a bool or an int subclass is not): a typed body's guard on what it is given
+inline bool is_exact_int(Obj v) { return v.is_small() || (v.is_object() && v.object()->cls == types().int_); }
+// the builtin range itself, where a typed loop finds the name the program wrote
+inline bool is_range_type(Obj v) { return v.is_object() && v.object() == static_cast<Object*>(types().range); }
+// Python's % of two machine ints, the divisor nonzero (a range certificate has proved both fit): the divisor's sign
+inline std::int64_t py_mod(std::int64_t a, std::int64_t d) {
+    const std::int64_t r = a % d;
+    return (r != 0 && ((r < 0) != (d < 0))) ? r + d : r;
+}
+// an exact int plus a machine int within the immediate's range: the immediates' add, else int's own (a big int past 63 bits)
+inline Ref int_add_i64(Obj a, std::int64_t b) {
+    std::int64_t s;
+    if (a.is_small() && !__builtin_add_overflow(a.small_value(), b, &s) && s >= kSmallMin && s <= kSmallMax)
+        return Ref::steal(Obj::small(s));
+    return binary(BinOp::Add, a, Obj::small(b));
+}
 Ref inplace(BinOp op, Obj a, Obj b);
 Ref unary_neg(Obj a);
 Ref unary_pos(Obj a);

@@ -44,6 +44,11 @@ from pipeline.l2 import grammar as G
 from pipeline.l1.constants import constant_key
 from pipeline.l2 import wf as _wf2
 from pipeline.l2.resolve import moved_on_use
+from pipeline.l3.lower import typed_body
+from pipeline.l4 import grammar as _C
+from pipeline.l4 import printer as _printer
+from pipeline.l4 import wf as _wf4
+from pipeline.l4.lower import Unit, typed_cpp
 
 # The last three are macros in a unit. BELLA_LEAN is the command line's, and only a lean build's units have it
 # (pipeline/build.py, LEAN_DEFINE): header_macros() asks the compiler with no define and never lists it, so without its
@@ -494,7 +499,11 @@ class Emitter:
             self.out.append("    Ref ret;                                   // a return's value while finally blocks run")
         if not self.inlined:                     # PEP 709: an inlined comprehension has no RESUME
             self.look(1)                         # RESUME: the frame is entered and its arguments are bound
-        self.region(c.body, 1)
+        typed = self.typed(c)
+        if typed is None:
+            self.region(c.body, 1)
+        else:
+            self.typed_region(c.body, *typed)
         if G.falls_through(c.body):
             self.out.append("    return rt::none_ref();")
         self.out.append("}")
@@ -801,6 +810,41 @@ class Emitter:
         elif temps:
             self.add(indent, "Ref " + ", ".join(f"t{s}" for s in sorted({self.tnames.get(n, n) for n in temps})) + ";")
         self.block(body, indent)
+
+    # ---- typed bodies (phase 2, the integer-loop slice; docs/typed-slice.md) ----
+
+    def typed(self, c: G.Code) -> tuple[list[str], frozenset[int]] | None:
+        """A function's typed body as C++ lines (pipeline/l3, pipeline/l4; wf4 checked), and the boxed body's statements its
+        guards resume at; None where it has none (most code: the slice types integer loops)."""
+        if self.prelude or self.unseen or self.inlined or c.kind != "function" or _direct(c) or c.qualname in self.refuse:
+            return None
+        tb = typed_body(c)
+        if tb is None:
+            return None
+
+        def global_args(name: str) -> tuple[_C.CExpr, ...]:
+            if not self.cells:
+                return (_C.CName(self.name(name)),)
+            layout, index, interned = self.cell(name).split(", ")
+            return _C.CName(layout), _C.CInt(int(index)), _C.CName(interned)
+        unit = Unit(local=lambda n: self.vars[n], global_args=global_args, label=lambda k: f"boxed_{k}", looks=self.looks)
+        tree = typed_cpp(tb, unit)
+        known = {*self.vars.values(), "frame", "M", "GLOBALS", *self.names.values()}
+        _wf4.check(tree, known, {f"boxed_{k}" for k in tb.resumes})
+        return _printer.stmts(tree, 1), tb.resumes
+
+    def typed_region(self, body: tuple[G.Stmt, ...], typed: list[str], resumes: frozenset[int]) -> None:
+        """The function's body with a typed body: the boxed body's temporaries declared, the typed body (which returns), then
+        the boxed body, labelled where a guard of the typed body resumes it (a goto that crosses no declaration)."""
+        temps = sorted(_assigned(body))
+        if temps:
+            self.add(1, "Ref " + ", ".join(f"t{s}" for s in sorted({self.tnames.get(n, n) for n in temps})) + ";")
+        self.out.extend(typed)
+        self.add(1, "// the boxed body: what runs when a guard of the typed body does not hold")
+        for k, st in enumerate(body):
+            if k in resumes:
+                self.add(0, f"boxed_{k}:;")
+            self.stmt(st, 1)
 
     def exception_copy_of(self, body: tuple[G.Stmt, ...], indent: int) -> None:
         """A finally block's copy for the exception. CPython has one too, laid out with the code only an exception

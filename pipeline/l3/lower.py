@@ -1,0 +1,312 @@
+"""typed-bodies: L2 to L3 for the integer-loop slice (phase 2; docs/typed-slice.md).
+
+A function gets a typed body when every statement of its body is one the slice lowers and every machine-int claim is proved;
+otherwise it has none and runs boxed, as before. What the slice lowers:
+
+* a parameter mypy types `int` at every load: the typed body's entry guard asks that it be an exact int (`int` admits `bool`
+  and subclasses, which take the boxed body: the author's decision of 2026-11-03);
+* a store of an int literal, a load of a local the function only ever gives exact ints, `x += y` and `x + y` on exact ints,
+  `x % c` by a nonzero literal, a return;
+* `for v in range(a[, b[, c]])`: the global `range` must be the builtin and its arguments immediates when the loop starts,
+  else the boxed body runs from the loop; the step a nonzero literal; no `else`, `break` or `continue`.
+
+Exactness is Bella's own: a literal is an exact int, so is what range yields and what int's operations give for exact ints, and
+a guarded parameter (the author, 2026-11-03: "Bella's own flow analysis proving what stays exact inside"). mypy's types only say
+which parameters to guard. A machine int is used where a certificate (validation/certificates.py) proves its value fits;
+an UNKNOWN or REFUTED verdict leaves the function boxed.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+from pipeline.l2 import grammar as G
+from pipeline.l3 import grammar as T
+from pipeline.passes.spec import Discharge, Level, Obligation, PassSpec, register
+from validation.certificates import Expr, Lit, Mod, RangeCertificate, Var, check_intervals
+
+SMALL_MIN, SMALL_MAX = -(1 << 62), (1 << 62) - 1   # Obj's tagged immediate (runtime/include/bella/object.hpp)
+
+
+class _NotTyped(Exception):
+    """The body has a statement the slice does not lower: it stays boxed."""
+
+
+def proved(cert: RangeCertificate) -> bool:
+    """The interval checker, then Z3 where it is installed and the intervals could not decide; only PROVED counts."""
+    verdict = check_intervals(cert)
+    if verdict.proved or verdict.refuted:
+        return verdict.proved
+    try:
+        from validation.certificates import check_z3  # noqa: PLC0415
+        return check_z3(cert).proved
+    except ImportError:
+        return False
+
+
+@dataclass
+class _Scope:
+    assigned: frozenset[str]                                  # locals bound on every path to here
+    counters: dict[str, tuple[int, int]] = field(default_factory=dict)   # a loop variable's bounds, in its loop's body
+    temps: dict[int, T.Atom] = field(default_factory=dict)    # an L2 temporary's value in L3
+    exprs: dict[int, Expr] = field(default_factory=dict)      # an i64 temporary's value as a certificate's expression
+
+
+class _Lower:
+    def __init__(self, code: G.Code, int_params: tuple[str, ...]) -> None:
+        self.code = code
+        self.int_params = int_params
+        self.resumes: set[int] = set()
+        self.certificates: list[RangeCertificate] = []
+
+    def certified(self, cert: RangeCertificate) -> RangeCertificate:
+        if not proved(cert):
+            raise _NotTyped(f"unproved: {cert}")
+        self.certificates.append(cert)
+        return cert
+
+    # ---- atoms ----
+
+    def atom(self, a: G.Atom, scope: _Scope) -> T.Atom:
+        if isinstance(a, G.Const):
+            if type(a.value) is int and SMALL_MIN <= a.value <= SMALL_MAX:
+                return T.IntConst(a.value)
+            raise _NotTyped(f"constant {a.value!r}")
+        if a.n not in scope.temps:
+            raise _NotTyped(f"t{a.n} has no typed value")
+        return scope.temps[a.n]
+
+    def rep(self, a: T.Atom) -> str:
+        return "i64" if isinstance(a, T.Counter) or (isinstance(a, T.T) and a.rep == "i64") else "int"
+
+    def expr_of(self, a: T.Atom, scope: _Scope) -> tuple[Expr, dict[str, tuple[int, int]]]:
+        """A machine int's value as a certificate's expression over the loop counters, and their bounds."""
+        if isinstance(a, T.Counter):
+            return Var(a.var), {a.var: scope.counters[a.var]}
+        if isinstance(a, T.T) and a.n in scope.exprs:
+            e = scope.exprs[a.n]
+            return e, {name: scope.counters[name] for name in _vars(e)}
+        if isinstance(a, T.IntConst):
+            return Lit(a.value), {}
+        raise _NotTyped("no machine value")
+
+    # ---- statements ----
+
+    def block(self, body: tuple[G.Stmt, ...], scope: _Scope, top: bool) -> list[T.Stmt]:
+        out: list[T.Stmt] = []
+        i = 0
+        while i < len(body):
+            s = body[i]
+            if top and isinstance(s, G.Let) and isinstance(s.op, G.Load) and s.op.ref.kind == "global" and s.op.ref.id == "range":
+                loop, i = self.range_loop(body, i, scope)
+                out.append(loop)
+                continue
+            out.extend(self.stmt(s, scope))
+            i += 1
+        return out
+
+    def stmt(self, s: G.Stmt, scope: _Scope) -> list[T.Stmt]:
+        match s:
+            case G.Line(n):
+                return [T.Line(n)]
+            case G.Release():
+                return []                          # a typed temporary is a C++ value: it dies with its scope
+            case G.Let(t, G.Load(ref)) if ref.kind == "local":
+                if ref.id in scope.counters:       # the loop's variable in its body: the counter's machine value
+                    scope.temps[t.n] = T.Counter(ref.id)
+                    return []
+                if ref.id not in self.int_locals:
+                    raise _NotTyped(f"local {ref.id} is no exact int")
+                typed = T.T(t.n, "int")
+                scope.temps[t.n] = typed
+                return [T.Let(typed, T.LoadLocal(ref.id, checked=ref.id not in scope.assigned))]
+            case G.Let(t, G.Binary(op, a, b) | G.InPlace(op, a, b)):   # an exact int has no __iadd__: += is +
+                return self.arith(t, op, self.atom(a, scope), self.atom(b, scope), scope)
+            case G.Store(ref, value) if ref.kind == "local":
+                if ref.id in scope.counters:
+                    raise _NotTyped("the loop's variable is stored in its body")
+                v = self.atom(value, scope)
+                out: list[T.Stmt] = []
+                if self.rep(v) == "i64":
+                    v = self.boxed(v, scope, out)
+                scope.assigned = scope.assigned | {ref.id}
+                return [*out, T.SetLocal(ref.id, v)]
+            case G.Return(value):
+                v = self.atom(value, scope)
+                out = []
+                if self.rep(v) == "i64":
+                    v = self.boxed(v, scope, out)
+                return [*out, T.Return(v)]
+        raise _NotTyped(type(s).__name__)
+
+    def boxed(self, v: T.Atom, scope: _Scope, out: list[T.Stmt]) -> T.Atom:
+        e, bounds = self.expr_of(v, scope)
+        self.certified(RangeCertificate(e, bounds, 63))
+        self.box_n -= 1
+        t = T.T(self.box_n, "int")
+        out.append(T.Let(t, T.Box(v)))
+        return t
+
+    box_n = 0                                     # the boxes' own temporaries: negative numbers, none of L2's
+
+    def arith(self, t: G.Temp, op: str, a: T.Atom, b: T.Atom, scope: _Scope) -> list[T.Stmt]:
+        if op == "%" and self.rep(a) == "i64" and isinstance(b, T.IntConst) and b.value != 0:
+            e, bounds = self.expr_of(a, scope)
+            value = Mod(e, Lit(b.value))
+            cert = self.certified(RangeCertificate(value, bounds, 63))
+            typed = T.T(t.n, "i64")
+            scope.temps[t.n] = typed
+            scope.exprs[t.n] = value
+            return [T.Let(typed, T.Mod(a, b.value, cert))]
+        if op == "+":
+            # exact ints: int.__add__, whose order of operands does not change what it gives
+            if self.rep(a) == "int" and self.rep(b) == "i64" and not isinstance(a, T.IntConst):
+                typed = T.T(t.n, "int")
+                scope.temps[t.n] = typed
+                return [T.Let(typed, T.AddInt(a, b))]
+            if self.rep(a) == "i64" and self.rep(b) == "int" and not isinstance(b, T.IntConst):
+                typed = T.T(t.n, "int")
+                scope.temps[t.n] = typed
+                return [T.Let(typed, T.AddInt(b, a))]
+        raise _NotTyped(f"{op} on {self.rep(a)}, {self.rep(b)}")
+
+    def range_loop(self, body: tuple[G.Stmt, ...], i: int, scope: _Scope) -> tuple[T.RangeLoop, int]:
+        """`t = range; [arguments' loads]; t' = call(t, args); it = iter(t'); release t'; loop holding it: ...`"""
+        load = body[i]
+        assert isinstance(load, G.Let) and isinstance(load.op, G.Load)
+        range_name = load.op.ref.id
+
+        def argument_load(s: G.Stmt) -> bool:
+            return isinstance(s, G.Let) and isinstance(s.op, G.Load) and s.op.ref.kind == "local"
+        j = i + 1
+        while j < len(body) and argument_load(body[j]):
+            j += 1
+        try:
+            call, it, release, loop = body[j], body[j + 1], body[j + 2], body[j + 3]
+        except IndexError:
+            raise _NotTyped("no range loop") from None
+        if not (isinstance(call, G.Let) and isinstance(call.op, G.Call) and call.op.func == load.t and not call.op.kw
+                and 1 <= len(call.op.args) <= 3 and isinstance(it, G.Let) and isinstance(it.op, G.Iter) and it.op.obj == call.t
+                and isinstance(release, G.Release) and release.t == call.t and isinstance(loop, G.Loop) and not loop.orelse
+                and loop.holds == (it.t,)):
+            raise _NotTyped("no range loop")
+        loads: list[T.Stmt] = []
+        for k in range(i + 1, j):
+            loads.extend(self.stmt(body[k], scope))
+        args = [self.atom(a, scope) for a in call.op.args]
+        if any(self.rep(a) != "int" for a in args):
+            raise _NotTyped("a range argument is no exact int")
+        start, stop = (T.IntConst(0), args[0]) if len(args) == 1 else (args[0], args[1])
+        step = 1
+        if len(args) == 3:
+            if not (isinstance(args[2], T.IntConst) and args[2].value != 0):
+                raise _NotTyped("a range step that is no nonzero literal")
+            step = args[2].value
+        # loop: line; v = for_next(it); if is_end(v): end loop, else: store local var, v; the body
+        head = loop.body
+        if not (len(head) == 3 and isinstance(head[0], G.Line) and isinstance(head[1], G.Let) and isinstance(head[1].op, G.ForNext)
+                and head[1].op.it == it.t and isinstance(head[2], G.IfEnd) and head[2].t == head[1].t
+                and head[2].body == (G.EndLoop(),) and head[2].orelse and isinstance(head[2].orelse[0], G.Store)
+                and head[2].orelse[0].ref.kind == "local" and head[2].orelse[0].value == head[1].t):
+            raise _NotTyped("no range loop's head")
+        var = head[2].orelse[0].ref.id
+        if var in self.int_params or any(_stores(s, var) for s in head[2].orelse[1:]):
+            raise _NotTyped("the loop's variable is stored elsewhere")
+        # each bound a literal or any immediate (its guard): the counter's values lie between them, the stop excluded
+        first = (start.value, start.value) if isinstance(start, T.IntConst) else (SMALL_MIN, SMALL_MAX)
+        last = (stop.value, stop.value) if isinstance(stop, T.IntConst) else (SMALL_MIN, SMALL_MAX)
+        bounds = (first[0], last[1] - 1) if step > 0 else (last[0] + 1, first[1])
+        if bounds[0] > bounds[1]:
+            raise _NotTyped("a range with no values")      # the boxed loop says it (and nothing to gain)
+        # the variable is stored each turn (a tagged immediate) and the counter steps past the last value without overflow
+        cert = self.certified(RangeCertificate(Var(var), {var: bounds}, 63))
+        self.certified(RangeCertificate(_add(Var(var), step), {var: bounds}, 64))
+        inner = _Scope(scope.assigned | {var}, {**scope.counters, var: bounds}, dict(scope.temps), dict(scope.exprs))
+        rest = self.block(head[2].orelse[1:], inner, top=False)
+        self.resumes.add(i)
+        return T.RangeLoop(var, range_name, tuple(loads), start, stop, step, tuple(rest), i, cert, head[0].n), j + 4
+
+    int_locals: frozenset[str] = frozenset()
+
+
+def _add(e: Expr, step: int) -> Expr:
+    from validation.certificates import Add  # noqa: PLC0415
+    return Add(e, Lit(step))
+
+
+def _vars(e: Expr) -> set[str]:
+    if isinstance(e, Var):
+        return {e.name}
+    out: set[str] = set()
+    for child in (getattr(e, "left", None), getattr(e, "right", None), getattr(e, "operand", None)):
+        if child is not None:
+            out |= _vars(child)
+    return out
+
+
+def _stores(s: object, name: str) -> bool:
+    """Whether an L2 statement (or anything in it) stores or deletes `name`."""
+    if isinstance(s, (G.Store, G.Delete)) and s.ref.id == name:
+        return True
+    if isinstance(s, tuple):
+        return any(_stores(x, name) for x in s)
+    if hasattr(s, "__dataclass_fields__") and not isinstance(s, G.Code):
+        return any(_stores(getattr(s, f), name) for f in s.__dataclass_fields__)
+    return False
+
+
+def _int_params(code: G.Code) -> tuple[str, ...] | None:
+    """The parameters mypy types int at every load (guarded at entry), or None when one of them is loaded untyped."""
+    loads: dict[str, set[str]] = {}
+
+    def walk(x: object) -> None:
+        if isinstance(x, G.Load) and x.ref.kind == "local":
+            loads.setdefault(x.ref.id, set()).add(x.ref.type)
+        if isinstance(x, tuple):
+            for y in x:
+                walk(y)
+        elif hasattr(x, "__dataclass_fields__") and not isinstance(x, G.Code):
+            for f in x.__dataclass_fields__:
+                walk(getattr(x, f))
+    walk(code.body)
+    params = [p.name for p in code.params]
+    if any(p in loads and loads[p] != {"int"} for p in params):
+        return None
+    return tuple(p for p in params if p in loads)
+
+
+@register(PassSpec(
+    name="typed-bodies", source=Level.L2, target=Level.L3,
+    obligations=(
+        Obligation("wf", "a typed body uses only L3's representations; every i64 value is under a PROVED certificate; every "
+                         "guard resumes at a statement of the boxed body"),
+        Obligation("semantics", "the compiled program with typed bodies == CPython: pipeline/tests/test_typed_slice.py (the "
+                                "exactness rows: overflow into big ints, bool and int subclasses, range shadowed, a negative "
+                                "step, a traceback and a signal inside the loop), the compiled corpus, the six targets"),
+        Obligation("fact_sound", "exactness from literals, range and int's own operations under the guards; machine ints only "
+                                 "under certificates validation/certificates.py proves at each build (rung 2's checker, used)"),
+        Obligation("terminates", "one walk of the body"),
+    ),
+    discharge=Discharge.TESTED, status="tested",
+    evidence=("conformance/cases/C-6-32", "pipeline/tests/test_typed_slice.py", "validation/tests/test_certificates.py",
+              "make compiled-corpus", "make targets-compiled"),
+))
+def typed_body(code: G.Code) -> T.TypedBody | None:
+    """The code object's typed body, or None (it stays boxed)."""
+    if code.kind != "function" or code.cellvars or code.freevars or dict(code.meta).get("inlined", False):
+        return None
+    int_params = _int_params(code)
+    if int_params is None:
+        return None
+    low = _Lower(code, int_params)
+    # a local is an exact int if every store to it is one: assumed for every local, refuted by the first store that is not
+    low.int_locals = frozenset(code.varnames)
+    try:
+        body = low.block(code.body, _Scope(frozenset(p.name for p in code.params)), top=True)
+    except _NotTyped:
+        return None
+    if not any(isinstance(s, T.RangeLoop) for s in body):
+        return None                                # the slice types loops; a straight-line body gains nothing yet
+    head: list[T.Stmt] = [T.EnterGuard(int_params)] if int_params else []
+    if int_params:
+        low.resumes.add(0)
+    return T.TypedBody(code.qualname, (*head, *body), frozenset(low.resumes), tuple(low.certificates))
