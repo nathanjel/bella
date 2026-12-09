@@ -704,8 +704,8 @@ with it), then C4 (`fib`'s direct calls, then the method benchmark), then C3 wid
 
 * **The integer-loop slice** (2026-12-09, `docs/typed-slice.md`): built. `pipeline/l3/` (typed bodies: exact ints, machine
   ints under certificates), `pipeline/l4/` (the typed body's C++, wf4), the emitter's typed block and labels, the runtime's
-  `is_exact_int`/`is_range_type`/`py_mod`/`int_add_i64`; the loop row 16.6 ms against CPython's 161. Left in the slice: E1
-  (expression positions through the levels). Next: C4 (`fib`'s direct calls, then the method benchmark), then C3 widened.
+  `is_exact_int`/`is_range_type`/`py_mod`/`int_add_i64`; the loop row 16.6 ms against CPython's 161. E1 done the same day
+  (RL-494). Next: C4 (`fib`'s direct calls, then the method benchmark), then C3 widened.
 
 * **C1, the oracle's types in L2** (2026-12-09; the author's decisions that day, DECISIONS): `pipeline/oracle.py` (mypy
   in-process on the program's own modules; the build refuses what it rejects; `BELLA_ORACLE=off` for the tests' ad-hoc
@@ -1262,7 +1262,8 @@ The review log has each with its reproduction (`docs/reviews/review-log.md`, RL-
 * **Open from review A23** (2026-11-20; RL-541 done the same day as C-3-78, the `__dict__` property under RL-548 too, the
   sweep of the order in which a built-in type lets go of what it holds on 2026-11-21, and RL-549, `struct.Struct.__new__`
   with no format, on 2026-11-22 as C-7-92): nothing open.
-* **A step of its own:** the line of a traceback entry inside a statement of several lines (RL-494): CPython gives an attribute or a
+* ~~**A step of its own:** the line of a traceback entry inside a statement of several lines (RL-494)~~ (done 2026-12-09, E1: the
+  four classes' rules from codegen.c, `pipeline/tests/test_traceback_lines.py`): CPython gives an attribute or a
   method call the line of the attribute's name, a decorator's call the decorator's line, a failed `assert` the line of its test,
   `raise (` ... `)` the line of the `raise`; the frontend gives each expression its first line. 17 of the reviewer's 140 constructs.
   To do with a case of those constructs and CPython's rules (`update_start_location_to_match_attr`, `maybe_optimize_method_call`,

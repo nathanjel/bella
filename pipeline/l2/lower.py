@@ -253,12 +253,18 @@ class _Code:
             case L.FunctionDef():
                 decorators = [self.expr(d) for d in st.decorators]   # top first, applied bottom-up
                 fn: G.Atom = self.make_function(st)
-                for d in reversed(decorators):
-                    fn = self.let(G.Call(d, (fn,)))
+                for k in reversed(range(len(decorators))):
+                    # each called at its decorator's line (codegen_apply_decorators; E1), the name stored at the def's
+                    self.expr_line = st.decorator_lines[k] if k < len(st.decorator_lines) else st.line
+                    fn = self.let(G.Call(decorators[k], (fn,)))
+                self.expr_line = st.line
+                if decorators:
+                    self.at(st.line)
                 self.emit(G.Store(self.ref(st.store or st.name, "store"), fn))
             case L.Raise(exc=exc, cause=cause):
                 e = self.expr(exc) if exc is not None else None
                 c = self.expr(cause) if cause is not None else None
+                self.at(st.line)                                    # RAISE_VARARGS at the statement's line (LOC(s); E1)
                 self.emit(G.Raise(e, c, cause is not None))
             case L.Try(body=body, handlers=handlers, orelse=orelse, finalbody=finalbody):
                 # A handler, the else block, the finally block and what follows the statement are reached from lines the
@@ -293,7 +299,10 @@ class _Code:
                 self.capture()
                 cls = self.let(G.Builtin("AssertionError"))       # LOAD_ASSERTION_ERROR
                 err = self.let(G.Call(cls, (self.expr(msg),))) if msg is not None else cls
+                passing = self.line                                 # the line where the test holds and the code goes on
+                self.at(test.line)                                  # RAISE_VARARGS at the test's line (codegen_assert; E1)
                 self.emit(G.Raise(err))
+                self.line = passing
                 self.emit(G.If(t, (), self.captured()))
             case _:
                 raise TypeError(f"to-anf: unknown L1 statement {type(st).__name__}")

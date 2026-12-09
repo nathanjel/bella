@@ -127,5 +127,6 @@ boxed_3:;
 ## 5. Not yet
 
 What C3 widened brings: other operations (`-`, `*`, `//`, comparisons, `if`), floats and bools, while loops, loops nested in
-other statements, a typed body without a loop. E1 (expression positions through the levels, for a traceback's line inside a
-statement of several lines) moved with the slice and is not done. Then C4: `fib`'s direct calls, then the method benchmark.
+other statements, a typed body without a loop. E1, which moved with the slice, is done (RL-494: a traceback entry's line inside
+a statement of several lines is CPython's instruction's, `pipeline/tests/test_traceback_lines.py`). Then C4: `fib`'s direct
+calls, then the method benchmark.

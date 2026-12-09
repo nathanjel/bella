@@ -212,6 +212,29 @@ class _BuiltinsBinding(ast.NodeVisitor):
         self._comprehension(node)
 
 
+def _imported_names(tree: ast.Module) -> frozenset[str]:
+    """The names an import statement binds in the module's own scope, which CPython's symbol table marks DEF_IMPORT in its
+    top scope (is_import_originated reads them: a method call on such a name is a plain call, codegen.c). A function's or a
+    class's imports are their scopes' own."""
+    out: set[str] = set()
+
+    def walk(stmts: list[ast.stmt]) -> None:
+        for st in stmts:
+            if isinstance(st, ast.Import):
+                out.update(a.asname or a.name.partition(".")[0] for a in st.names)
+            elif isinstance(st, ast.ImportFrom):
+                out.update(a.asname or a.name for a in st.names if a.name != "*")
+            elif not isinstance(st, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                for name in ("body", "orelse", "finalbody"):
+                    walk(getattr(st, name, []))
+                for h in getattr(st, "handlers", []):
+                    walk(h.body)
+                for case in getattr(st, "cases", []):
+                    walk(case.body)
+    walk(tree.body)
+    return frozenset(out)
+
+
 def check_builtins_binding(tree: ast.AST) -> None:
     """E-06: a binding of a module's `__builtins__` is refused at compile time (_BuiltinsBinding)."""
     _BuiltinsBinding().visit(tree)
@@ -840,7 +863,7 @@ class _TypeParams:
         helper.bella_classdict = in_class  # type: ignore[attr-defined]
         value: ast.expr = ast.Call(func=ast.Name(id=store, ctx=ast.Load()), args=[], keywords=[])
         for d in reversed(decorators):
-            value = ast.Call(func=d, args=[value], keywords=[])
+            value = ast.copy_location(ast.Call(func=d, args=[value], keywords=[]), d)   # CALL at the decorator's line (E1)
         out: list[ast.stmt] = [helper, ast.Assign(targets=[ast.Name(id=name, ctx=ast.Store())], value=value),
                                ast.Delete(targets=[ast.Name(id=store, ctx=ast.Del())])]
         return [ast.fix_missing_locations(_copy_loc(o, node)) for o in out]
@@ -2464,6 +2487,8 @@ class _Decorators(ast.NodeTransformer):
         pre = [ast.Assign(targets=[ast.Name(id=t, ctx=ast.Store())], value=d)
                for t, d in zip(temps, node.decorator_list, strict=True)]
         node.bella_first_line = node.decorator_list[0].lineno  # type: ignore[attr-defined]  # co_firstlineno is the first decorator's
+        # each applied at its own line, as codegen_apply_decorators calls each (LOC(decorator); E1)
+        node.bella_decorator_lines = [d.lineno for d in node.decorator_list]  # type: ignore[attr-defined]
         node.decorator_list = []
         # the def applies them bottom-up to the new function and binds the name once, as CPython
         # does (a __prepare__ namespace sees one store)
@@ -2553,9 +2578,28 @@ class _ToL1:
         self.units: list[_Unit] = []
         self.annotates: dict[str, L.FunctionDef] = {}   # desugar-function-annotations' functions, by marker
 
+    imported: frozenset[str] = frozenset()       # names an import binds in the module's own scope (is_import_originated)
+
     def module(self, tree: ast.Module, source: str) -> L.Module:
         self.units = [_Unit("module", "")]
+        self.imported = getattr(tree, "bella_imported", frozenset())
         return L.Module(line=1, body=self.block(tree.body), source=source)
+
+    def call_line(self, e: ast.Call) -> int:
+        """The CALL's line: a method call CPython makes as one (maybe_optimize_method_call) is at its name's line when the call
+        ends on a later line than it starts (update_start_location_to_match_attr: `x.f(` ... `).g(` is at `.g`); any other call
+        at its start (codegen_call). Not a method call: an object that is a name the module's scope imports
+        (is_import_originated), a starred argument or `**`, or 30 items on the stack (_PY_STACK_USE_GUIDELINE). E1."""
+        f = e.func
+        if not isinstance(f, ast.Attribute):
+            return e.lineno
+        if isinstance(f.value, ast.Name) and f.value.id in self.imported:
+            return e.lineno
+        if any(isinstance(a, ast.Starred) for a in e.args) or any(k.arg is None for k in e.keywords):
+            return e.lineno
+        if len(e.args) + len(e.keywords) + (1 if e.keywords else 0) >= 30:
+            return e.lineno
+        return _attribute_line(f)
 
     def qualname(self, name: str) -> str:
         """compiler_set_qualname: <parent>.<locals>.name in a function, <parent>.name in a class,
@@ -2678,6 +2722,7 @@ class _ToL1:
         decorators = tuple(L.Name(f.lineno, t) for t in getattr(f, "bella_decorators", []))
         return L.FunctionDef(f.lineno, f.name, params, body, frozenset(globals_), frozenset(nonlocals),
                              qualname=qualname, decorators=decorators, annotate=annotate, docstring=_docstring(f.body),
+                             decorator_lines=tuple(getattr(f, "bella_decorator_lines", ())),
                              store=getattr(f, "bella_store", "") if getattr(f, "bella_store", f.name) != f.name else "",
                              kind=kind, enclosing_binds=tuple(getattr(f, "bella_enclosing_binds", ())),
                              binds_through=bool(getattr(f, "bella_binds_through", False)),
@@ -2714,8 +2759,9 @@ class _ToL1:
                                            bool(getattr(c, "bella_classcell", False)),
                                            bool(getattr(c, "bella_classdict", False))), L.Const(ln, c.name), *bases),
                               keywords)
-        for t in reversed(getattr(c, "bella_decorators", [])):
-            made = L.Call(ln, L.Name(ln, t), (made,))
+        lines = getattr(c, "bella_decorator_lines", [])
+        for k, t in reversed(list(enumerate(getattr(c, "bella_decorators", [])))):
+            made = L.Call(lines[k] if k < len(lines) else ln, L.Name(ln, t), (made,))   # each at its decorator's line (E1)
         return L.Assign(ln, L.NameTarget(ln, getattr(c, "bella_store", c.name)), made)
 
     def lambda_(self, e: ast.Lambda) -> L.Lambda:
@@ -2784,7 +2830,7 @@ class _ToL1:
         if isinstance(e, ast.Call):
             args = tuple(L.Starred(a.lineno, self.expr(a.value)) if isinstance(a, ast.Starred) else self.expr(a)
                          for a in e.args)
-            return L.Call(ln, self.expr(e.func), args, tuple((k.arg, self.expr(k.value)) for k in e.keywords))
+            return L.Call(self.call_line(e), self.expr(e.func), args, tuple((k.arg, self.expr(k.value)) for k in e.keywords))
         if isinstance(e, ast.Lambda):
             return self.lambda_(e)
         if isinstance(e, ast.Yield):
@@ -3143,6 +3189,7 @@ def lower(source: str, filename: str = "<module>", mode: str = "exec",
     tree.bella_source = filename  # type: ignore[attr-defined]
     tree.bella_typed = typed if mode == "exec" else None  # type: ignore[attr-defined]
     tree.bella_future = future_features(tree) | inherit_future  # type: ignore[attr-defined]
+    tree.bella_imported = _imported_names(tree)  # type: ignore[attr-defined]  # before desugar-imports takes the statements
     global _counter
     _counter = itertools.count()                 # a unit's generated names are its own: not numbered on from whatever this process
     _TAKEN.clear()                               # lowered before it (a cold cache gave `_format8601` where a warm one gave `_format3`)

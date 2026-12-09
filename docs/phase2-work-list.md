@@ -67,7 +67,7 @@ a stop by name, focused checks per step and the nightly full check.
 
 | # | Item | Source | Kind, effort | Recommendation | Decision |
 | --- | --- | --- | --- | --- | --- |
-| E1 | A traceback entry's line inside a statement of several lines (17 of about 140 constructs): expression positions through L1 and L2 | final round B1 | older, one to two days | with C2 (the new levels carry positions from the start) | A2 |
+| E1 | A traceback entry's line inside a statement of several lines (17 of about 140 constructs): expression positions through L1 and L2 | final round B1 | older, one to two days | with C2 (the new levels carry positions from the start) | A2; **done** 2026-12-09 (RL-494: the four classes' rules from codegen.c) |
 | E2 | A comprehension's helper stays a variable of its frame until the frame ends; where a `match` statement's temporaries go (8 of 14 shapes) | final round C10, C12 | older, low | with C2 | A2 |
 
 ## F. Exact steps decided for phase 2
