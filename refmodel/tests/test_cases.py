@@ -682,6 +682,67 @@ def test_the_type_cache_answers_as_the_mro_does() -> None:
         cache.ignore_versions = False
 
 
+def test_a_store_site_stores_as_the_class_allows_c_3_105() -> None:
+    """A store's site (STORE_ATTR_INSTANCE_VALUE, phase 2's C4): after a generic store into a promoted field, the next ones
+    go into the field with nothing asked of the class, while its version and its found's own class's version hold. A data
+    descriptor on the class or a base, a class attribute whose class gains __set__, an exposed dict, another class, or a
+    fresh object of a subclass whose keys are full each take the generic way; a site whose entry the class no longer
+    allows is refused."""
+    from refmodel import objects as O
+    _fresh_heap()
+    rt = Runtime()
+    A = RefClass("A", promoted=("x",))
+    B = RefClass("B", bases=(A,))
+    site = O.Site()
+    a = RefObject(A)
+    for v in (1, 2, 3):
+        rt.setattr(a, "x", v, site)
+    assert a.inline["x"] == 3 and (site.hits, site.misses) == (2, 1)
+    calls: list[object] = []
+    D = make_descriptor_class("D", lambda d, o, c: -1, lambda d, o, v: calls.append(v))
+    A.set_attr("x", RefObject(D))                    # a data descriptor on the class: the version moves
+    rt.setattr(a, "x", 4, site)
+    assert calls == [4] and a.inline["x"] == 3
+    A.del_attr("x")
+    P = RefClass("P")                                # a plain class attribute, whose class then gains __set__
+    A.set_attr("x", RefObject(P))
+    rt.setattr(a, "x", 5, site)
+    rt.setattr(a, "x", 6, site)
+    assert a.inline["x"] == 6 and site.hits == 3
+    P.set_attr("__set__", lambda d, o, v: calls.append(("P", v)))
+    rt.setattr(a, "x", 7, site)
+    assert calls[-1] == ("P", 7) and a.inline["x"] == 6
+    P.del_attr("__set__")
+    A.del_attr("x")
+    b = RefObject(B)                                 # another class through the same site
+    rt.setattr(b, "x", 8, site)
+    rt.setattr(b, "x", 9, site)
+    assert b.inline["x"] == 9
+    rt.expose_dict(b)                                # an exposed dict: the store goes there
+    rt.setattr(b, "x", 10, site)
+    assert b.dict is not None and b.dict["x"] == 10
+    E = RefClass("E", bases=(A,))                    # E's keys full without x: a fresh E gets an ordinary dict
+    for n in range(O.SHARED_KEYS_MAX + 2):
+        E.note_key(f"n{n}")
+    for v in (11, 12):
+        fresh = RefObject(E)
+        rt.setattr(fresh, "x", v, site)
+        assert "x" not in E.keys and fresh.exposed and fresh.dict is not None and fresh.dict["x"] == v
+    rt.setattr(RefObject(A), "x", 12, site)          # A's new version: learnt
+    hits = site.hits
+    c = RefObject(A)
+    rt.setattr(c, "x", 13, site)                     # its entry: a fresh A's empty field
+    assert site.hits == hits + 1 and c.order == ["x"] and c.inline["x"] == 13
+    assert site.find(A.version, "x") is not None
+    site.entries = [O.CacheEntry(A.version, "x", O.STORE_FIELD, RefObject(P), P.version, id(A))]
+    try:
+        rt.setattr(c, "x", 14, site)
+    except ModelError as exc:
+        assert "unsound store cache" in str(exc)
+    else:
+        raise AssertionError("an entry the class does not allow went unnoticed")
+
+
 def test_the_method_form_leaves_a_dropped_object_as_it_is_c_3_58() -> None:
     """After `del obj.__dict__` the method form asks nothing of the object, whatever the class answers: a function, a
     plain class attribute or nothing (_PyObject_GetMethod finds the managed dict missing). getattr's read gives it an

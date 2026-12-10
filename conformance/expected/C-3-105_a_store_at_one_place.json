@@ -1,0 +1,12 @@
+{
+ "case": "C-3-105_a_store_at_one_place.py",
+ "clause": "C-3-105",
+ "spec": "section 3",
+ "status": "P1",
+ "source": "Objects/object.c (_PyObject_GenericSetAttrWithDict); Python/bytecodes.c (STORE_ATTR, STORE_ATTR_INSTANCE_VALUE); Objects/typeobject.c (PyType_Modified)",
+ "recorded_with": "3.15.2",
+ "authoritative": true,
+ "stdout": "warm: 4 {'x': 4, 'y': 2} []\na property on the class: -1 {'x': 4, 'y': 2} ['set 9', 'set 10', 'get']\nthe property gone: 11 {'x': 11, 'y': 2} []\na property on a base: -1 {'x': 2} ['set 7', 'get']\nthe base's property gone: 8 {'x': 8} []\na plain class attribute: 22 {'x': 22, 'y': 0} []\nits class gained __set__: 22 {'x': 22, 'y': 0} ['Plain.__set__ 30']\nits class lost __set__: 31 {'x': 31, 'y': 0} []\na descriptor with only __delete__: 31 {'x': 31, 'y': 0} ['AttributeError']\nit is gone: 41 {'x': 41, 'y': 0} []\n__setattr__ on the class: 50 {'x': 50, 'y': 0} ['__setattr__ x 50']\n__setattr__ gone: 51 {'x': 51, 'y': 0} []\n__setattr__ on a base: 63 {'x': 63} ['__setattr__ x 63']\nthe base's __setattr__ gone: 64 {'x': 64} []\nsix classes: [{'x': 70}, {'x': 70}, {'x': 70}, {'x': 3}, {'x': 70}, {'x': 70}] ['set 70']\nthe dict read: {'x': 90, 'y': 0} True\nthe dict replaced: 91 {'y': 5, 'x': 91} []\nthe dict deleted: 92 {'x': 92} []\ndeaths: [\"first dies, the holder's x is 0\", \"second dies, the holder's x is third\", \"third dies, the holder's x is 100\"]\nstored b then a: ['b', 'a'] ['a0', 'b0', 'a1', 'b1', 'a2', 'b2']\ndeaths: ['a', 'b']\nthe keys full: ['b', 'a', 'n39'] []\ndeaths: ['b2', 'a2']\na property on the MRO's other class: -1 {'x': 2} ['set 110', 'get']\ngone: 111 {'x': 111} []\nslots: 120 120 120\nend 121\n",
+ "stderr": "",
+ "exit_code": 0
+}

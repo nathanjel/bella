@@ -51,6 +51,8 @@ def build(cxx: str, std: str, out: Path, sanitize: bool = False) -> ctypes.CDLL:
     lib.bw_deaths.argtypes = [ctypes.c_void_p]
     lib.bw_hits.argtypes = [ctypes.c_void_p]
     lib.bw_hits.restype = ctypes.c_ulonglong
+    lib.bw_store_hits.argtypes = [ctypes.c_void_p]
+    lib.bw_store_hits.restype = ctypes.c_ulonglong
     return lib
 
 
@@ -82,6 +84,8 @@ def encode(op: tuple[Any, ...]) -> str:
         return f"ring {listed} {name} {extra} {tagged} {weak} {reviver or '-'} {'-' if hold is None else hold}"
     if kind == "get":
         return f"get {args[0]} {args[1]} {int(args[2])}"
+    if kind == "store_run":
+        return f"store_run {args[0]} {args[1]} {','.join(str(v) for v in args[2])}"
     if kind in ("set", "set_class_attr"):
         return f"{kind} {args[0]} {args[1]} {value(args[2])}"
     if kind == "revive":
@@ -114,11 +118,11 @@ REGRESSIONS: list[list[tuple[Any, ...]]] = [
 ]
 
 
-def run(lib: ctypes.CDLL, iterations: int, seed: int, ops_per_world: int = 60, cycles: bool = False) -> tuple[int, int, int, int]:
-    """Returns (worlds, operations, deaths compared, cache hits in the header). With `cycles`, the worlds make cycles and
+def run(lib: ctypes.CDLL, iterations: int, seed: int, ops_per_world: int = 60, cycles: bool = False) -> tuple[int, int, int, int, int]:
+    """Returns (worlds, operations, deaths compared, cache hits in the header, store sites' hits in it). With `cycles`, the worlds make cycles and
     collect them (refmodel World(cycles=True)): a collection's deaths are compared as a multiset (D-04)."""
     rng = random.Random(seed)
-    worlds = ops = deaths = hits = 0
+    worlds = ops = deaths = hits = store_hits = 0
     fixed = list(REGRESSIONS) if cycles else []
     while ops < iterations or fixed:
         world = World(cycles=cycles, namespaces=True)
@@ -150,10 +154,11 @@ def run(lib: ctypes.CDLL, iterations: int, seed: int, ops_per_world: int = 60, c
                                    f"(object {bad // 10}, name {bad % 10})\nlog:\n" + "\n".join(map(repr, world.log)))
                 ops += 1
             hits += lib.bw_hits(cpp)
+            store_hits += lib.bw_store_hits(cpp)
         finally:
             lib.bw_free(cpp)
             world.close()
-    return worlds, ops, deaths, hits
+    return worlds, ops, deaths, hits, store_hits
 
 
 def main() -> int:
@@ -181,12 +186,12 @@ def main() -> int:
             return subprocess.run([sys.executable, *sys.argv], env=env, check=False).returncode
         lib = build(args.cxx, args.std, Path(tmp) / "libbella_object_binding.so", args.sanitize)
         try:
-            worlds, ops, deaths, hits = run(lib, args.iterations, args.seed, cycles=args.cycles)
+            worlds, ops, deaths, hits, store_hits = run(lib, args.iterations, args.seed, cycles=args.cycles)
         except Mismatch as exc:
             print(f"MISMATCH (seed {args.seed}):\n{exc}", file=sys.stderr)
             return 1
     print(f"object.hpp{' with cycles' if args.cycles else ''}: {ops} operations over {worlds} worlds, seed {args.seed}: header == model == CPython; "
-          f"{deaths} deaths in CPython's order; {hits} inline cache hits")
+          f"{deaths} deaths in CPython's order; {hits} inline cache hits, {store_hits} store site hits")
     return 0
 
 

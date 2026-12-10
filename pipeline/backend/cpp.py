@@ -1324,7 +1324,9 @@ class Emitter:
                     return f"rt::state_get({a(obj)}, {self.name(name)})"
                 return f"rt::getattr({a(obj)}, {self.name(name)}, BELLA_SITE())"   # the place's inline cache (Question 82)
             case G.SetAttr(obj, name, value):
-                return f"rt::{'state_set' if name in self.state else 'setattr'}({a(obj)}, {self.name(name)}, {a(value)})"
+                if name in self.state:
+                    return f"rt::state_set({a(obj)}, {self.name(name)}, {a(value)})"
+                return f"rt::setattr({a(obj)}, {self.name(name)}, {a(value)}, BELLA_SITE())"   # the store's site (C-3-105)
             case G.DelAttr(obj, name):
                 return f"rt::{'state_del' if name in self.state else 'delattr'}({a(obj)}, {self.name(name)})"
             case G.GetItem(obj, key):

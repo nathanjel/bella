@@ -1607,7 +1607,13 @@ void refuse_readonly_member(Obj obj, const Str* name, Obj value) {
     if (d->owner != nullptr) check_member_applies(d, obj);       // descr_setcheck first: a member of a class that is no base (RL-563)
     check_member_store(d, value);
 }
-void setattr(Obj obj, const Str* name, Obj value) {
+// `o.name = v` (STORE_ATTR). At a site (compiled code's place, BELLA_SITE), an instance of a program's class whose class the
+// site's entry names stores into its promoted field with nothing asked of the class (CPython's STORE_ATTR_INSTANCE_VALUE;
+// object.hpp's store_cached): every check below is the class's state, which its version names, and the entry is learnt only
+// after them (store_learning). No other way into the store passes a site (C-3-105)
+void setattr(Obj obj, const Str* name, Obj value, Site* site) {
+    if (site != nullptr && obj.is_object() && obj.object()->kind == Kind::Instance) [[likely]]
+        if (store_cached(static_cast<Instance*>(obj.object()), name, value, *site)) return;
     if (is_kind(obj, Kind::Instance) || is_subclass_instance(obj)) {
         static const Str* const setattr_name = intern("__setattr__");
         if (overrides(obj, setattr_name)) {
@@ -1618,6 +1624,12 @@ void setattr(Obj obj, const Str* name, Obj value) {
         if (type_lookup(type_of(obj), name).is_unset()) refuse_absent_data_descriptor(obj, name);
         with_attribute_storage(obj, [&](auto* inst) {
             try {
+                if constexpr (std::is_same_v<std::remove_pointer_t<decltype(inst)>, Instance>) {
+                    if (site != nullptr) {
+                        store_learning(inst, name, value, *site);
+                        return;
+                    }
+                }
                 bella::setattr(inst, name, value);
             } catch (const bella::AttributeError& e) {
                 raise_set_failed(obj, name, e.what());

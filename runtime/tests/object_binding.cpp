@@ -44,6 +44,7 @@ struct World {
     std::vector<ClassObject*> classes;
     std::vector<Instance*> objects;                   // the program's variables: one count each
     std::map<std::string, std::unique_ptr<Site>> sites;
+    std::map<std::string, std::unique_ptr<Site>> store_sites;      // one per literal-name store, apart from the reads' (C-3-105)
     std::vector<std::unique_ptr<Descriptor>> descriptors;
     std::vector<ClassObject*> made;                   // every class this world made, to dispose of
     ClassObject* tracked;
@@ -92,6 +93,7 @@ struct World {
         ClassObject* R = classes[RUNTIME_CLASS];
         for (ClassObject* c : {A, A, B, B, S, T, E, G, X, I, R, R}) objects.push_back(held(new_instance(c)));
         for (const auto& n : NAMES) sites[n] = std::make_unique<Site>();
+        for (const auto& n : NAMES) store_sites[n] = std::make_unique<Site>();
         sites["<computed>"] = std::make_unique<Site>();
         ns_builtins = new DictObject();
         incref(ns_builtins);
@@ -469,7 +471,7 @@ struct World {
 
     void store_tagged(std::size_t i, const std::string& name, const std::string& tagged) {
         Ref v = Ref::steal(value(tagged));            // held by the object alone once it is stored
-        setattr(objects[i], intern(name), v.get());
+        setattr(objects[i], intern(name), v.get(), store_sites[name].get());
     }
 
     template <class F>
@@ -622,8 +624,20 @@ struct World {
                 std::size_t i; std::string name, v;
                 in >> i >> name >> v;
                 Ref temp = Ref::steal(value(v));
-                setattr(objects[i], intern(name), temp.get());
+                setattr(objects[i], intern(name), temp.get(), store_sites[name].get());
                 return "('value', None)";
+            }
+            if (op == "store_run") {             // one name stored several times at its site (refmodel World.op_store_run)
+                std::size_t i; std::string name, values;
+                in >> i >> name >> values;
+                std::string out = "('value', [";
+                bool first = true;
+                for (const std::string& v : split(values)) {
+                    Ref temp = Ref::steal(value("i:" + v));
+                    out += (first ? "" : ", ") + outcome([&] { setattr(objects[i], intern(name), temp.get(), store_sites[name].get()); });
+                    first = false;
+                }
+                return out + "])";
             }
             if (op == "del") {
                 std::size_t i; std::string name;
@@ -960,6 +974,12 @@ const char* bw_deaths(void* w) {
 unsigned long long bw_hits(void* w) {
     unsigned long long n = 0;
     for (auto& [k, s] : static_cast<World*>(w)->sites) n += s->hits;
+    return n;
+}
+
+unsigned long long bw_store_hits(void* w) {
+    unsigned long long n = 0;
+    for (auto& [k, s] : static_cast<World*>(w)->store_sites) n += s->hits;
     return n;
 }
 

@@ -2103,7 +2103,8 @@ inline Obj call_method(Obj fn, Obj self, std::initializer_list<Obj> rest) {
 // ---- inline caches (refmodel CacheEntry, Site) ----
 enum class Plan : std::uint8_t {
     DataDescriptor, Slot, Field, InstanceDict, ClassAttr, NonDataDescriptor, GetAttrHook, UncachedValue, Raise,
-    State                          // a member whose cell is a field of the built-in type's own (RefClass members)
+    State,                         // a member whose cell is a field of the built-in type's own (RefClass members)
+    StoreField                     // a store's entry (STORE_ATTR_INSTANCE_VALUE; refmodel STORE_FIELD): a promoted field
 };
 // The cell of the slot `name` that `owner` declares (refmodel _cell_of): in the object's state when the class keeps it as a
 // field of the built-in type's own; at a place of the declaration's own when a nearer class of the object's MRO declares the
@@ -2258,6 +2259,14 @@ inline Obj hook_of(ClassObject* c) {
     auto h = c->lookup(BELLA_NAME("__getattr__"));
     return h ? h->first : Obj{};
 }
+// Whether what a class's lookup found can change its descriptor status through its own class alone (a non-data descriptor
+// becoming a data descriptor), so that an entry depends on that class's version too. The model's RefObject is any object of
+// a program's class: an instance of a built-in kind's subclass too (HAS_ATTRIBUTES), and a class whose metaclass is the
+// program's (review A50, RL-1117)
+inline bool found_changeable(Obj found) {
+    return is_instance(found) || (found.is_object() && found.object()->cls != nullptr &&
+                                  (has_attributes(found.object()) || found.object()->cls->heap_type));
+}
 }  // namespace detail
 
 // Python's lookup order; the plan, and the entry to cache (if any). With `method`, the method form's: a dropped object's
@@ -2270,11 +2279,8 @@ inline std::pair<LookupPlan, std::optional<CacheEntry>> plan_generic(T* obj, con
     auto hit = cls->lookup(name);
     Obj found = hit ? hit->first : Obj{};
     // an entry that resolves to instance storage still depends on the version of found's class:
-    // a non-data descriptor can become a data descriptor through its own class alone. The model's
-    // RefObject is any object of a program's class: an instance of a built-in kind's subclass too
-    // (HAS_ATTRIBUTES), and a class whose metaclass is the program's (review A50, RL-1117)
-    bool changeable = is_instance(found) || (found.is_object() && found.object()->cls != nullptr &&
-                                             (has_attributes(found.object()) || found.object()->cls->heap_type));
+    // a non-data descriptor can become a data descriptor through its own class alone
+    bool changeable = detail::found_changeable(found);
     std::uint64_t found_version = changeable ? found.object()->cls->version : NO_VERSION;
     bool cacheable = version != NO_VERSION && (found_version != NO_VERSION || !changeable);
     auto entry = [&](Plan k, Obj f = Obj{}) -> std::optional<CacheEntry> {
@@ -2531,8 +2537,31 @@ inline void state_del(T* obj, const Str* name) {
     decref(old);
 }
 
+namespace detail {
+// The store into a promoted field of an object whose dict is neither exposed nor deleted, the generic store's and the site's
+// alike (refmodel Runtime._store_promoted). A name stored the first time joins the class's keys and the object's order;
+// where the keys are full and do not hold it (a name a subclass inherits as a field is not among its own keys, which fill as
+// its instances are made, with no new version), the object gets an ordinary dict, and the value goes there
 template <class T>
-inline void setattr(T* obj, const Str* name, Obj value) {
+inline void store_promoted(T* obj, const Str* name, Obj value) {
+    Obj& slot = obj->field(name);
+    if (slot.is_unset()) {
+        if (!obj->cls->keys->note(name)) {       // no place left for the name: an ordinary dict from here on
+            unshare(obj);
+            dict_store(obj->dict, Obj::of(name), value);
+            return;
+        }
+        if (obj->order.capacity() == 0)          // one allocation for the names the class keeps in the object
+            obj->order.reserve(std::max<std::size_t>(4, obj->cls->promoted_fields.size()));
+        obj->order.push_back(name);
+    }
+    incref(value);
+    Obj old = std::exchange(slot, value);
+    decref(old);
+}
+
+template <class T>
+inline void setattr_generic(T* obj, const Str* name, Obj value) {
     ClassObject* cls = obj->cls;
     if (auto hit = cls->lookup(name)) {
         Obj found = hit->first;
@@ -2555,32 +2584,19 @@ inline void setattr(T* obj, const Str* name, Obj value) {
         }
     }
     if (obj->flags & (DICT_EXPOSED | DICT_DROPPED)) {   // a new name joins a split dict's keys (dict_put)
-        if (obj->flags & DICT_DROPPED) detail::settle(obj, true);
+        if (obj->flags & DICT_DROPPED) settle(obj, true);
         dict_store(obj->dict, Obj::of(name), value);
         return;
     }
-    if (detail::is_promoted(obj, name)) {
-        Obj& slot = obj->field(name);
-        if (slot.is_unset()) {
-            if (!cls->keys->note(name)) {            // no place left for the name: an ordinary dict from here on
-                detail::unshare(obj);
-                dict_store(obj->dict, Obj::of(name), value);
-                return;
-            }
-            if (obj->order.capacity() == 0)          // one allocation for the names the class keeps in the object
-                obj->order.reserve(std::max<std::size_t>(4, cls->promoted_fields.size()));
-            obj->order.push_back(name);
-        }
-        incref(value);
-        Obj old = std::exchange(slot, value);
-        decref(old);
+    if (is_promoted(obj, name)) {
+        store_promoted(obj, name, value);
         return;
     }
     if (!cls->has_dict)
         throw AttributeError("'" + cls->name + "' object has no attribute '" + name->text + "' and no __dict__ for setting new attributes");
     if (obj->dict == nullptr) {
         if (cls->dict_kind != DictKind::Inline) {    // no values in the object: a dict of its own from the first write on
-            detail::settle(obj, cls->dict_kind == DictKind::Shared);
+            settle(obj, cls->dict_kind == DictKind::Shared);
             dict_store(obj->dict, Obj::of(name), value);
             return;
         }
@@ -2590,13 +2606,72 @@ inline void setattr(T* obj, const Str* name, Obj value) {
     }
     if (dict_find(obj->dict, Obj::of(name)).is_unset()) {
         if (!cls->keys->note(name)) {                // no place left for the name: an ordinary dict from here on
-            detail::unshare(obj);
+            unshare(obj);
             dict_store(obj->dict, Obj::of(name), value);
             return;
         }
         obj->order.push_back(name);
     }
     dict_store(obj->dict, Obj::of(name), value);
+}
+
+}  // namespace detail
+
+// What a store's site may keep for the object's class (refmodel Runtime._store_entry; CPython's STORE_ATTR_INSTANCE_VALUE):
+// the class keeps the name as a promoted field, and its lookup finds nothing of the name or an object that is no data
+// descriptor. What else a store asks of the class (a __setattr__ of its own, a member, a descriptor's __set__, a name the
+// runtime lacks) is the class's state, which its version names; what the object holds is asked at each store. A found object
+// is borrowed and its own class's version kept, as a read's entry keeps it (C-3-105)
+template <class T>
+inline std::optional<CacheEntry> store_entry(T* obj, const Str* name) {
+    ClassObject* cls = obj->cls;
+    if (cls->version == NO_VERSION || !detail::is_promoted(obj, name)) return std::nullopt;
+    auto hit = cls->lookup(name);
+    Obj found = hit ? hit->first : Obj{};
+    if (hit && ((found.is_object() && found.object()->kind == Kind::SlotDescriptor) || is_data_descriptor(found))) return std::nullopt;
+    bool changeable = detail::found_changeable(found);
+    std::uint64_t found_version = changeable ? found.object()->cls->version : NO_VERSION;
+    if (changeable && found_version == NO_VERSION) return std::nullopt;
+    return CacheEntry{cls->version, name, Plan::StoreField, found, found_version, reinterpret_cast<std::uintptr_t>(cls)};
+}
+
+// The store a site's entry selects (refmodel Runtime._store_cached): true when it stored the value into the promoted field
+// with nothing asked of the class; false when no valid entry applies, or the object's dict is exposed or deleted. In the
+// checking mode the entry is compared with what the class allows now
+template <class T>
+inline bool store_cached(T* obj, const Str* name, Obj value, Site& site) {
+    const CacheEntry* e = site.find(obj->cls->version, name);
+    if (e == nullptr || e->kind != Plan::StoreField) return false;
+    if (e->found.is_object() && !e->found.object()->alive())
+        throw ModelError("a valid store entry for '" + name->text + "' holds a dead borrowed found");
+    // found's class is read only now, after the version matched: the class still owns found
+    if (e->found_version != NO_VERSION && e->found.object()->cls->version != e->found_version) return false;
+    if (obj->flags & (DICT_EXPOSED | DICT_DROPPED)) return false;
+    if (heap().checking) {
+        auto now = store_entry(obj, name);
+        if (!now || !(now->found == e->found) || now->found_version != e->found_version || !obj->has_field(name))
+            throw ModelError("unsound store cache: '" + name->text + "' cached for a class that no longer allows it");
+    }
+    ++site.hits;
+    detail::store_promoted(obj, name, value);
+    return true;
+}
+
+// The generic store at a site, after which the site learns what the class allows: the entry is made before the store, which
+// may run a finaliser that changes the class (its version is then never seen again)
+template <class T>
+inline void store_learning(T* obj, const Str* name, Obj value, Site& site) {
+    auto entry = store_entry(obj, name);
+    detail::setattr_generic(obj, name, value);
+    ++site.misses;
+    if (entry) site.install(*entry);
+}
+
+// object.__setattr__'s store (refmodel Runtime.setattr): at a site, the entry's store when one applies, else the generic one
+template <class T>
+inline void setattr(T* obj, const Str* name, Obj value, Site* site = nullptr) {
+    if (site == nullptr) detail::setattr_generic(obj, name, value);
+    else if (!store_cached(obj, name, value, *site)) store_learning(obj, name, value, *site);
 }
 
 template <class T>

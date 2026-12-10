@@ -313,6 +313,8 @@ class World:
         # one inline cache per literal-name call site, plus one computed-name site
         self.sites: dict[str, Site] = {name: Site() for name in NAMES}
         self.sites["<computed>"] = Site()
+        # one store site per literal-name store (`o.name = v`), apart from the reads' (C-3-105)
+        self.store_sites: dict[str, Site] = {name: Site() for name in NAMES}
         self.descriptors: list[DescriptorPair] = []
         self.log: list[tuple[Any, ...]] = []
         # ---- buffers: a few exporters and views, in slots the program's variables stand for -------------------------
@@ -476,9 +478,17 @@ class World:
     def op_set(self, obj_i: int, name: str, value: Any) -> tuple[Outcome, Outcome]:
         m, r = self.objects[obj_i]
         vm, vr = self.value(value)
-        out = _outcome(lambda: self.rt.setattr(m, name, vm)), _outcome(lambda: setattr(r, name, vr))
+        out = _outcome(lambda: self.rt.setattr(m, name, vm, self.store_sites[name])), _outcome(lambda: setattr(r, name, vr))
         decref(vm)                                     # the caller's temporary ends with the operation
         return out
+
+    def op_store_run(self, obj_i: int, name: str, values: tuple[int, ...]) -> tuple[Outcome, Outcome]:
+        """One name stored several times at its site, as a loop's body stores it: after the first store the site's entry
+        stores while the class allows it, into a field that holds a value (C-3-105)."""
+        m, r = self.objects[obj_i]
+        om = [_outcome(functools.partial(self.rt.setattr, m, name, v, self.store_sites[name])) for v in values]
+        orr = [_outcome(functools.partial(setattr, r, name, v)) for v in values]
+        return ("value", om), ("value", orr)
 
     def op_drop(self, obj_i: int) -> tuple[Outcome, Outcome]:
         """The program drops its object: it dies, with what it holds; a fresh instance of the same
@@ -748,7 +758,7 @@ class World:
                 v = RefObject(self.tracked_m, tag=tag[1])
                 incref(v)
                 try:
-                    self.rt.setattr(m, n, v)
+                    self.rt.setattr(m, n, v, self.store_sites[n])
                 finally:
                     decref(v)
 
@@ -1675,6 +1685,8 @@ class World:
         if roll < 0.30:
             return ("optget", rng.randrange(n_obj), rng.choice(NAMES))
         if roll < 0.58:
+            if rng.random() < 0.15:                    # a loop's store: one name, several times, at its site
+                return ("store_run", rng.randrange(n_obj), rng.choice(NAMES), tuple(rng.randrange(100) for _ in range(rng.randint(2, 4))))
             value = self.new_tag() if rng.random() < 0.4 else rng.randrange(100)
             if self.cycles and rng.random() < 0.3:
                 # one of the program's objects: objects hold each other; not one of the runtime-created class's,

@@ -16,10 +16,11 @@ from refmodel.objects import TYPE_CACHE, ModelError
 from refmodel.oracle import Mismatch, World
 
 
-def run(iterations: int, seed: int, ops_per_world: int = 60) -> tuple[int, int, int, int, int]:
-    """Returns (worlds, ops, cache hits, cache misses, deaths compared); raises Mismatch or ModelError."""
+def run(iterations: int, seed: int, ops_per_world: int = 60) -> tuple[int, int, int, int, int, int, int]:
+    """Returns (worlds, ops, cache hits, cache misses, store hits, store misses, deaths compared); raises Mismatch or
+    ModelError."""
     rng = random.Random(seed)
-    worlds = ops = hits = misses = deaths = 0
+    worlds = ops = hits = misses = store_hits = store_misses = deaths = 0
     while ops < iterations:
         world = World(cycles=True, buffers=True, modules=True, namespaces=True)
         worlds += 1
@@ -34,8 +35,10 @@ def run(iterations: int, seed: int, ops_per_world: int = 60) -> tuple[int, int, 
             world.close()
         hits += sum(s.hits for s in world.sites.values())
         misses += sum(s.misses for s in world.sites.values())
+        store_hits += sum(s.hits for s in world.store_sites.values())
+        store_misses += sum(s.misses for s in world.store_sites.values())
         deaths += world.deaths_compared
-    return worlds, ops, hits, misses, deaths
+    return worlds, ops, hits, misses, store_hits, store_misses, deaths
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -44,7 +47,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--seed", type=int, default=20261031)
     args = ap.parse_args(argv)
     try:
-        worlds, ops, hits, misses, deaths = run(args.iterations, args.seed)
+        worlds, ops, hits, misses, store_hits, store_misses, deaths = run(args.iterations, args.seed)
     except Mismatch as exc:
         print(f"MISMATCH between model and CPython (seed {args.seed}):\n{exc}", file=sys.stderr)
         return 1
@@ -52,7 +55,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"MODEL INVARIANT VIOLATED (seed {args.seed}):\n{exc}", file=sys.stderr)
         return 1
     print(f"refmodel selftest: {ops} operations over {worlds} worlds, seed {args.seed}: model == CPython; "
-          f"inline caches: {hits} hits, {misses} misses; type cache: {TYPE_CACHE.hits} hits, {TYPE_CACHE.misses} misses; "
+          f"inline caches: {hits} hits, {misses} misses; store sites: {store_hits} hits, {store_misses} misses; type cache: {TYPE_CACHE.hits} hits, {TYPE_CACHE.misses} misses; "
           f"{deaths} deaths in CPython's order (a collection's as a multiset)")
     return 0
 

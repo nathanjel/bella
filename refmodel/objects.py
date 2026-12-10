@@ -1829,6 +1829,8 @@ NON_DATA_DESCRIPTOR = "NonDataDescriptor"
 GETATTR_HOOK = "GetAttrHook"
 _UNCACHED_VALUE = "UncachedValue"   # data descriptor without __get__: storage or the descriptor itself
 _RAISE = "Raise"                     # nothing found and no __getattr__
+# a store's entry (STORE_ATTR_INSTANCE_VALUE): the class keeps the name as a promoted field and has no data descriptor of it
+STORE_FIELD = "StoreField"
 
 
 @dataclass(frozen=True)
@@ -2205,8 +2207,91 @@ class Runtime:
         obj.state[name] = UNSET
         decref(old)
 
-    def setattr(self, obj: RefObject, name: str, value: Any) -> None:
-        """Every store keeps the new value before it releases the old one."""
+    def _store_entry(self, obj: RefObject, name: str) -> CacheEntry | None:
+        """What a store's site may keep for the object's class (CPython's STORE_ATTR_INSTANCE_VALUE): the class keeps the name
+        as a promoted field, and its lookup finds nothing of the name or an object that is no data descriptor. Every other
+        thing the store asks of the class (a __setattr__ of its own, a member, a descriptor's __set__) is the class's state,
+        which its version names; what the object holds is asked at each store (its dict exposed or deleted). A found object
+        is borrowed and its own class's version kept, as a read's entry keeps it: that class gaining __set__ makes it a data
+        descriptor (C-3-105)."""
+        cls = obj.cls
+        if cls.version == NO_VERSION or name not in cls.promoted_fields:
+            return None
+        hit = cls.lookup(name)
+        found = hit[0] if hit is not None else None
+        if hit is not None and (isinstance(found, SlotDescriptor) or is_data_descriptor(found)):
+            return None
+        found_version = found.cls.version if isinstance(found, RefObject) else NO_VERSION
+        if isinstance(found, RefObject) and found_version == NO_VERSION:
+            return None
+        return CacheEntry(cls.version, name, STORE_FIELD, found, found_version, id(cls))
+
+    def _store_promoted(self, obj: RefObject, name: str, value: Any) -> None:
+        """The store into a promoted field of an object whose dict is neither exposed nor deleted, the generic store's and
+        the cached one's alike. A name stored the first time joins the class's keys and the object's order; where the keys
+        are full and do not hold it (a name a subclass inherits as a field is not among its own keys, which fill as its
+        instances are made, with no new version), the object gets an ordinary dict, and the value goes there."""
+        old = obj.inline[name]
+        if old is UNSET:
+            if not obj.cls.note_key(name):
+                self._unshare(obj)          # the class's keys take no more names: an ordinary dict from here on
+                self._store_dict(obj, name, value)
+                return
+            obj.order.append(name)
+        incref(value)
+        obj.inline[name] = value
+        decref(old)
+
+    @staticmethod
+    def _store_dict(obj: RefObject, name: str, value: Any) -> None:
+        """The store into an exposed dict."""
+        d = obj.dict
+        assert d is not None
+        old = d.get(name)
+        incref(value)
+        if name not in d:
+            d.note_key(name)
+        d[name] = value
+        decref(old)
+
+    def _store_cached(self, obj: RefObject, name: str, value: Any, site: Site) -> bool:
+        """The store an entry of the site selects, or False when no valid one applies: the value goes into the promoted
+        field with nothing asked of the class. The entry is checked against what the class has now (its lookup), as the
+        type cache's entries are against the walk."""
+        e = site.find(obj.cls.version, name)
+        if e is None or e.kind != STORE_FIELD:
+            return False
+        if isinstance(e.found, RefObject) and not e.found.alive:
+            raise ModelError(f"the store entry for {name!r} is valid but its borrowed found {e.found!r} is dead")
+        if e.found_version != NO_VERSION and e.found.cls.version != e.found_version:
+            return False
+        if obj.exposed or obj.dropped:
+            return False
+        now = self._store_entry(obj, name)
+        if now is None or (now.version, now.kind, now.found_version) != (e.version, e.kind, e.found_version) or now.found is not e.found:
+            raise ModelError(f"unsound store cache: {name} cached for a class that no longer allows it")
+        if name not in obj.inline:
+            raise ModelError(f"unsound store cache: {name} cached as a field for a layout without it")
+        site.hits += 1
+        self._store_promoted(obj, name, value)
+        return True
+
+    def setattr(self, obj: RefObject, name: str, value: Any, site: Site | None = None) -> None:
+        """Every store keeps the new value before it releases the old one. At a site, the entry's store when one applies;
+        else the generic store, after which the site learns what the class allows (an entry made before the store, which
+        a finaliser the store runs may outdate: its version is then never seen again)."""
+        if site is None:
+            self._setattr_generic(obj, name, value)
+            return
+        if self._store_cached(obj, name, value, site):
+            return
+        entry = self._store_entry(obj, name)
+        self._setattr_generic(obj, name, value)
+        site.misses += 1
+        if entry is not None:
+            site.install(entry)
+
+    def _setattr_generic(self, obj: RefObject, name: str, value: Any) -> None:
         cls = obj.cls
         hit = cls.lookup(name)
         if hit is not None:
@@ -2235,23 +2320,10 @@ class Runtime:
             if not stored and not cls.note_key(name):
                 self._unshare(obj)          # the class's keys take no more names: an ordinary dict from here on
         if obj.exposed:
-            d = obj.dict
-            assert d is not None
-            old = d.get(name)
-            incref(value)
-            if name not in d:
-                d.note_key(name)
-            d[name] = value
-            decref(old)
+            self._store_dict(obj, name, value)
             return
         if name in cls.promoted_fields:
-            old = obj.inline[name]
-            if old is UNSET:
-                obj.order.append(name)
-                cls.note_key(name)
-            incref(value)
-            obj.inline[name] = value
-            decref(old)
+            self._store_promoted(obj, name, value)
             return
         if not cls.has_dict:
             raise AttributeError(f"'{cls.name}' object has no attribute '{name}' and no __dict__ for setting new attributes")

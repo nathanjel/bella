@@ -729,8 +729,13 @@ with it), then C4 (`fib`'s direct calls, then the method benchmark), then C3 wid
   compiled, where a site kept a stale method; abc's memo refuses a class with no version; `type.__call__`'s check of
   `__getattribute__` one lookup, not three): `type_lookup` 980 -> about 290 instructions a turn, `methods` 8,430 -> 7,320
   a turn (2,530M -> 2,196M; the wall time was not measured cleanly, the host loaded); start-up 48.2M instructions, of which
-  `ClassAttrs::set` is 1.72% inclusive (the map's insert with the bump; 0.4% its own). Next in C4: a store site cache and a class call's path to `__init__`; then C3
-  widened.
+  `ClassAttrs::set` is 1.72% inclusive (the map's insert with the bump; 0.4% its own). A store's site done the same day
+  (CPython's `STORE_ATTR_INSTANCE_VALUE`; `docs/design.md`, "A store's site"; model first, the oracle's store sites and
+  `store_run`, object-test's binding; C-3-105): the store path 1,020 -> about 420 instructions a turn, `methods` 7,310 -> 6,700 a
+  turn (2,194M -> 2,011M), 347 ms (CPython 68, the host at load 5; 548 before the type cache); `strings` and start-up
+  unchanged. Its cost: each target about 1 MB larger (1.1%), the code of `BELLA_SITE()`'s guarded static at each store
+  (234 bytes a site at -O1, 343 at -O0; rows has 17,622 sites and 3,887 of `BELLA_INTRINSIC()`), which the next step makes
+  cheaper. Next in C4: a class call's path to `__init__`; then C3 widened.
 
 * **C1, the oracle's types in L2** (2026-12-09; the author's decisions that day, DECISIONS): `pipeline/oracle.py` (mypy
   in-process on the program's own modules; the build refuses what it rejects; `BELLA_ORACLE=off` for the tests' ad-hoc

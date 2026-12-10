@@ -1541,7 +1541,7 @@ Ref i_held_once(Obj, Args a);                               // (obj, name): noth
 Ref i_tuple_set(Obj, Args a);                               // (tuple, i, value): PyTuple_SET_ITEM and the old item let go
 Ref i_bella_state_get(Obj, Args a);                          // (obj, name), where the name is a value
 Ref i_bella_state_set(Obj, Args a);                          // (obj, name, value)
-void setattr(Obj obj, const Str* name, Obj value);
+void setattr(Obj obj, const Str* name, Obj value, Site* site = nullptr);   // at a site: compiled code's store (C-3-105)
 void delattr(Obj obj, const Str* name);
 Ref getitem(Obj obj, Obj key);
 void setitem(Obj obj, Obj key, Obj value);
