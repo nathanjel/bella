@@ -534,6 +534,62 @@ def test_attribute_values_die_in_the_class_key_order_c_9_08() -> None:
     assert _deaths() == ["a", "b"]                  # __static_attributes__, sorted
 
 
+def test_a_class_statements_static_attributes_promoted_are_its_dicts() -> None:
+    """RefClass.promote (type_new's layout, phase 2's C4): a class whose static attributes are promoted fields and its twin
+    whose attributes are all the dict's give the same reads, the same deaths in the same order and the same exposed dict."""
+    from refmodel import objects as O
+    _fresh_heap()
+    rt = Runtime()
+    statics = ("y", "x", "w")
+    Kept = RefClass("Kept", static_attributes=statics)
+    assert Kept.promote(statics) == statics == Kept.promoted_fields   # those the keys took, in the order given
+    Twin = RefClass("Twin", static_attributes=statics)
+    assert Twin.promoted_fields == ()
+
+    def run(cls: RefClass, label: str) -> tuple[list[object], list[str], list[object]]:
+        o = RefObject(cls)
+        O.incref(o)
+        for name in ("x", "q", "y"):
+            _store(rt, o, name, f"{label}{name}1")
+        rt.delattr(o, "x")
+        _store(rt, o, "x", f"{label}x2")
+        _store(rt, o, "w", f"{label}w1")
+        reads = [getattr(rt.getattr(o, n), "tag", None) for n in ("w", "x", "y", "q")]
+        gone = RefObject(cls)                            # dies unexposed: the keys' order, then insertion order
+        O.incref(gone)
+        for name in ("z", "y", "x"):
+            _store(rt, gone, name, f"{label}{name}3")
+        O.decref(gone)
+        d = rt.expose_dict(o)
+        O.incref(d)
+        order = list(d.keys())
+        O.decref(o)
+        O.decref(d)
+        return reads, order, _deaths()
+
+    _deaths()
+    kept, twin = run(Kept, ""), run(Twin, "")
+    assert kept == twin, (kept, twin)
+    assert kept[1] == ["q", "y", "x", "w"]               # the instance's insertion order, x stored again after its delete
+    # a subclass that cannot keep a base's promoted attribute in the object keeps it in the dict, as its twin does
+    for kind, slots in (("shared", None), ("plain", None), (None, ("x", "__dict__"))):
+        sub = RefClass("SubK", (Kept,), dict_kind=kind, slots=slots)
+        sub_twin = RefClass("SubT", (Twin,), dict_kind=kind, slots=slots)
+        assert "x" not in sub.promoted_fields and (kind is not None or sub.promoted_fields == ("y", "w"))
+        assert run(sub, "") == run(sub_twin, ""), (kind, slots)
+    Sub = RefClass("Sub", (Kept,), static_attributes=("v", "w"))
+    assert Sub.promote(("v", "w")) == ("v",)             # w is the base's already
+    try:                                                 # Kept has a subclass now: its layout is fixed
+        Kept.promote(("x",))
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("promote after a subclass")
+    Slotted = RefClass("Slotted", slots=("a", "__dict__"), static_attributes=("a", "b"))
+    assert Slotted.promote(("a", "b")) == ("b",)         # a slot's name keeps its slot
+    assert RefClass("Ordinary", static_attributes=("a",), dict_kind="plain").promote(("a",)) == ()
+
+
 def test_rebinding_deleting_and_dicts_c_9_08() -> None:
     from refmodel import objects as O
     _fresh_heap()

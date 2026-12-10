@@ -707,8 +707,13 @@ with it), then C4 (`fib`'s direct calls, then the method benchmark), then C3 wid
   `is_exact_int`/`is_range_type`/`py_mod`/`int_add_i64`; the loop row 16.6 ms against CPython's 161. E1 done the same day
   (RL-494). C4's `fib` done the same day (direct calls under a guard at each call; 155 -> 44 ms, CPython 33;
   `docs/typed-slice.md` section 5). The per-call costs done 2026-12-10 (the frame's counters inline, `rt::Owned` in typed
-  bodies, `load_global_cell`; 44 -> 26 ms, CPython 33 to 37; none adds compile time to the boxed code). Next: the method
-  benchmark, then C3 widened.
+  bodies, `load_global_cell`; 44 -> 26 ms, CPython 33 to 37; none adds compile time to the boxed code). The method
+  benchmark begun 2026-12-10: a class statement's static attributes are promoted fields where the dict is inline, as
+  CPython 3.13's inline values keep them (`RefClass.promote`, the header's `promote` and `lay_out_fields`, `type.__new__`;
+  a subclass that cannot hold one keeps it in the dict; C-3-101), and an unexposed instance's release takes no allocation;
+  `methods` 685 -> 593 ms (CPython 62). Next in C4, by the profile's per-turn costs: a method call without a bound method
+  object (`_PyObject_GetMethod`, model first), a store site cache and a class call's path to `__init__`, a type lookup
+  cache; then C3 widened.
 
 * **C1, the oracle's types in L2** (2026-12-09; the author's decisions that day, DECISIONS): `pipeline/oracle.py` (mypy
   in-process on the program's own modules; the build refuses what it rejects; `BELLA_ORACLE=off` for the tests' ad-hoc

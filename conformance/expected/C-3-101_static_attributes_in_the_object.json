@@ -1,0 +1,12 @@
+{
+ "case": "C-3-101_static_attributes_in_the_object.py",
+ "clause": "C-3-101",
+ "spec": "section 3",
+ "status": "P1",
+ "source": "Objects/dictobject.c (_PyDict_NewKeysForClass, _PyObject_InitInlineValues, make_dict_from_instance_attributes); Objects/typeobject.c (subtype_dealloc); Python/codegen.c (__static_attributes__)",
+ "recorded_with": "3.15.2",
+ "authoritative": true,
+ "stdout": "the dict's order\n  made: ['y', 'x']\n  more: ['y', 'x', 'w', 'q']\n  y deleted: ['x', 'w', 'q']\n  y again: ['x', 'w', 'q', 'y']\n  reads: 1 5 3 4\n  static: ('w', 'x', 'y')\nthe dict itself\n  same each time: True\n  written through it: 10 11\n  stored after: 12 ['y', 'x', 'z']\n  replaced: ['w'] 13 False\n  stored into the new one: {'w': 13, 'x': 14}\nthe order they go in\n  unexposed: w x y a\n  exposed, held: -\n  then the dict: x y a\n  replaced: x1\n  deleted: y1\n  rest: x2\nsubclasses that keep it elsewhere\n  slot: 1 ['y'] False\n  the dict's x under the slot: 1 9\n  int's subclass: ['m', 'n'] 8\n  went: m\n  property: ('prop', None) ['y'] set 1\n  the base unchanged: ['y', 'x']\nmore static attributes than the keys hold\n  33 ['a29', 'a30', 'a31'] 31\n  ['a30', 'a31', 'z'] True\n  went: t\n  went: a00 a30 a31\ncopies and state\n  copy: ['y', 'w', 'x'] True\n  state: {'y': 2, 'w': 3, 'x': 4}\n  reduce: {'y': 2, 'w': 3, 'x': 4}\n  none set: None {}\n",
+ "stderr": "",
+ "exit_code": 0
+}

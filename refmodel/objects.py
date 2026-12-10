@@ -662,7 +662,6 @@ class RefClass:
         for p in self.promoted:
             if p in self.slot_fields:
                 raise ValueError(f"promoted field {p!r} collides with a slot")
-        self.promoted_fields = tuple(dict.fromkeys(n for c in reversed(self.mro) for n in c.promoted))
         # Which dict an instance has (type_new_descriptors, type_ready_managed_dict, ensure_nonmanaged_dict): "inline",
         # "shared" or "plain", as the module's account says. A class that says nothing has that of the nearest class in
         # its MRO that is not inline (its solid base's: class E(Mixin, Exception) is laid out as an exception).
@@ -670,7 +669,7 @@ class RefClass:
             dict_kind = next((c.dict_kind for c in self.mro[1:] if c.dict_kind != "inline"), "inline")
         if dict_kind not in ("inline", "shared", "plain"):
             raise ValueError(f"no such kind of dict: {dict_kind!r}")
-        if dict_kind != "inline" and self.promoted_fields:
+        if dict_kind != "inline" and self.promoted:
             raise ValueError("promoted fields are values kept in the object: an inline class's only")
         self.dict_kind: str = dict_kind
         # A built-in type's C fields (BaseException's args, __traceback__, __cause__, ...): stored in
@@ -722,8 +721,14 @@ class RefClass:
         # the built-in's own reads and stores reach it, and so does the base's descriptor (RL-564).
         self.shadowed_fields += tuple((None, n) for n in self.native_fields if n in self.slot_fields)
         for n in self.native_fields:
-            if n in self.promoted_fields:
+            if n in self.promoted:
                 raise ValueError(f"{n!r} is a field of a built-in base")
+        # The promoted fields: the MRO's where the class's dict is inline values, less a name the class keeps in a slot, a
+        # hidden field or a built-in base's field. A base's promoted attribute stays the dict's where the class cannot keep
+        # it (CPython's subclass whose dict has no inline values, an int's or an exception's, keeps it there as well)
+        kept = {*self.slot_fields, *self.hidden_fields, *self.native_fields}
+        self.promoted_fields: tuple[str, ...] = tuple(dict.fromkeys(
+            n for c in reversed(self.mro) for n in c.promoted if n not in kept)) if self.dict_kind == "inline" else ()
         if mro_hook:                             # the layout is read: no MRO until the metaclass's mro() gives one
             self.mro = ()
 
@@ -766,6 +771,23 @@ class RefClass:
         self.keys.append(name)
         self.keys_left -= 1
         return True
+
+    def promote(self, names: tuple[str, ...]) -> tuple[str, ...]:
+        """type_new's layout of a class statement's instance attributes (phase 2's C4): of `names` (its
+        __static_attributes__), those its shared keys took become promoted fields, held in the object until its dict is
+        exposed, where the class's dict is CPython's inline values. A program sees the same either way (an attribute is
+        the promoted field's or the dict's, and both are released, visited and exposed in the keys' order, then in
+        insertion order); the layout is the class's own, so it is fixed before anything can see the class: type_new
+        asks right after the dict's kind is known, with no instance and no subclass yet. Returns the names promoted."""
+        if self.subclasses:
+            raise ValueError("a class's layout is fixed once it has a subclass")
+        if not self.has_dict or self.dict_kind != "inline":
+            return ()
+        taken = {*self.slot_fields, *self.native_fields, *self.hidden_fields, *self.promoted_fields}
+        new = tuple(dict.fromkeys(n for n in names if n in self.keys and n not in taken))
+        self.promoted += new
+        self.promoted_fields += new
+        return new
 
     # -- lookup along the MRO -----------------------------------------------------------------
     def lookup(self, name: str) -> tuple[Any, RefClass] | None:

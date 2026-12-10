@@ -28,6 +28,7 @@
 // runtime/tests/object_differential.py runs this header against CPython and the model.
 #pragma once
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <cstring>
 #include <functional>
@@ -1482,6 +1483,44 @@ inline std::vector<ClassObject*> layout_order(ClassObject* c, bool mro_hook) {
     return out;
 }
 
+// The places of a class's fields in `fields`, its layout read in `order` (the MRO's; RefClass): the hidden fields, the slots, a
+// built-in base's fields, the promoted fields, then the cells of declarations a nearer class repeats. The promoted fields are the
+// MRO's where the class's dict is inline values, less a name the class keeps in a slot, a hidden field or a built-in base's field:
+// a base's promoted attribute stays the dict's where the class cannot keep it (CPython's subclass whose dict has no inline values
+// keeps it there as well)
+inline void lay_out_fields(ClassObject* c, const std::vector<ClassObject*>& order) {
+    auto in = [](const std::vector<const Str*>& v, const Str* n) { return std::find(v.begin(), v.end(), n) != v.end(); };
+    c->promoted_fields.clear();
+    if (c->dict_kind == DictKind::Inline)
+        for (auto it = order.rbegin(); it != order.rend(); ++it)
+            for (const Str* p : (*it)->promoted)
+                if (!in(c->slot_fields, p) && !in(c->hidden_fields, p) && !in(c->native_fields, p) && !in(c->promoted_fields, p))
+                    c->promoted_fields.push_back(p);
+    c->state_index.clear();
+    c->field_index.clear();
+    c->shadowed.clear();
+    std::uint32_t i = 0;
+    for (const Str* h : c->hidden_fields) c->state_index[h] = i++;      // first: a field keeps its place in every class that derives
+    for (const Str* s : c->slot_fields) c->field_index[s] = i++;
+    for (const Str* n : c->native_fields)                // one under a slot's name has its cell behind the slot's, below
+        if (!c->field_index.contains(n)) c->field_index[n] = i++;
+    for (const Str* p : c->promoted_fields) c->field_index[p] = i++;
+    // a declaration that a nearer class repeats: a cell of its own, the base-most first (RefClass.shadowed_fields)
+    std::unordered_map<const Str*, const ClassObject*> nearest;
+    std::vector<std::pair<ClassObject*, const Str*>> behind;
+    for (ClassObject* k : order)
+        for (const Str* s : k->own_slot_names()) {
+            if (k->hidden.contains(s)) continue;
+            if (nearest.try_emplace(s, k).first->second != k && std::find(behind.begin(), behind.end(), std::pair{k, s}) == behind.end())
+                behind.emplace_back(k, s);
+        }
+    for (auto it = behind.rbegin(); it != behind.rend(); ++it) c->shadowed.push_back({it->first, it->second, i++});
+    // a slot under the name of a field of the built-in base (class E(Exception): __slots__ = ("args",)): the base's field
+    // is a declaration behind the name's, with no class to name
+    for (const Str* n : c->native_fields)
+        if (in(c->slot_fields, n)) c->shadowed.push_back({nullptr, n, i++});
+}
+
 // RefClass.__init__
 inline ClassObject* make_class(const ClassSpec& spec) {
     auto* c = new ClassObject();
@@ -1554,8 +1593,6 @@ inline ClassObject* make_class(const ClassSpec& spec) {
     for (const Str* p : c->promoted)
         if (std::find(c->slot_fields.begin(), c->slot_fields.end(), p) != c->slot_fields.end())
             throw ModelError("promoted field '" + p->text + "' collides with a slot");
-    for (auto it = c->mro.rbegin(); it != c->mro.rend(); ++it)
-        for (const Str* p : (*it)->promoted) add_unique(c->promoted_fields, p);
     if (spec.dict_kind) {
         c->dict_kind = *spec.dict_kind;
     } else {
@@ -1565,7 +1602,7 @@ inline ClassObject* make_class(const ClassSpec& spec) {
                 break;
             }
     }
-    if (c->dict_kind != DictKind::Inline && !c->promoted_fields.empty())
+    if (c->dict_kind != DictKind::Inline && !c->promoted.empty())
         throw ModelError("promoted fields are values kept in the object: an inline class's only");
     if (spec.native) {
         c->native.clear();
@@ -1580,31 +1617,11 @@ inline ClassObject* make_class(const ClassSpec& spec) {
     }
     for (const Str* n : c->native)
         if (n != BELLA_NAME("__dict__")) {
-            auto in = [n](const std::vector<const Str*>& v) { return std::find(v.begin(), v.end(), n) != v.end(); };
-            if (in(c->promoted_fields)) throw ModelError("'" + n->text + "' is a field of a built-in base");
+            if (std::find(c->promoted.begin(), c->promoted.end(), n) != c->promoted.end())
+                throw ModelError("'" + n->text + "' is a field of a built-in base");
             c->native_fields.push_back(n);
         }
-    std::uint32_t i = 0;
-    for (const Str* h : c->hidden_fields) c->state_index[h] = i++;      // first: a field keeps its place in every class that derives
-    for (const Str* s : c->slot_fields) c->field_index[s] = i++;
-    for (const Str* n : c->native_fields)                // one under a slot's name has its cell behind the slot's, below
-        if (!c->field_index.contains(n)) c->field_index[n] = i++;
-    for (const Str* p : c->promoted_fields) c->field_index[p] = i++;
-    {   // a declaration that a nearer class repeats: a cell of its own, the base-most first (RefClass.shadowed_fields)
-        std::unordered_map<const Str*, const ClassObject*> nearest;
-        std::vector<std::pair<ClassObject*, const Str*>> behind;
-        for (ClassObject* k : c->mro)
-            for (const Str* s : k->own_slot_names()) {
-                if (k->hidden.contains(s)) continue;
-                if (nearest.try_emplace(s, k).first->second != k && std::find(behind.begin(), behind.end(), std::pair{k, s}) == behind.end())
-                    behind.emplace_back(k, s);
-            }
-        for (auto it = behind.rbegin(); it != behind.rend(); ++it) c->shadowed.push_back({it->first, it->second, i++});
-        // a slot under the name of a field of the built-in base (class E(Exception): __slots__ = ("args",)): the base's field
-        // is a declaration behind the name's, with no class to name
-        for (const Str* n : c->native_fields)
-            if (std::find(c->slot_fields.begin(), c->slot_fields.end(), n) != c->slot_fields.end()) c->shadowed.push_back({nullptr, n, i++});
-    }
+    lay_out_fields(c, c->mro);
     if (spec.release) {
         std::vector<const Str*> order;
         for (const auto& n : *spec.release) order.push_back(intern(n));
@@ -1623,6 +1640,26 @@ inline ClassObject* make_class(const ClassSpec& spec) {
     heap().classes.push_back(c);
     if (spec.mro_hook) c->mro.clear();           // the layout is read: no MRO until the metaclass's mro() gives one
     return c;
+}
+
+// RefClass.promote: type_new's layout of a class statement's instance attributes (phase 2's C4). Of `names` (its
+// __static_attributes__), those its shared keys took become promoted fields, held in the object until its dict is exposed,
+// where the class's dict is CPython's inline values; a program sees the same either way. The layout is the class's own, so
+// type_new asks before anything can see the class (no instance, no subclass), once it knows the dict's kind.
+inline std::vector<const Str*> promote(ClassObject* c, const std::vector<const Str*>& names) {
+    if (!c->subclasses.empty()) throw ModelError("a class's layout is fixed once it has a subclass");
+    std::vector<const Str*> made;
+    auto in = [](const std::vector<const Str*>& v, const Str* n) { return std::find(v.begin(), v.end(), n) != v.end(); };
+    if (c->has_dict && c->dict_kind == DictKind::Inline && c->keys)
+        for (const Str* n : names)
+            if (c->keys->contains(n) && !in(c->slot_fields, n) && !in(c->native_fields, n) && !in(c->hidden_fields, n) &&
+                !in(c->promoted_fields, n) && !in(made, n))
+                made.push_back(n);
+    c->promoted.insert(c->promoted.end(), made.begin(), made.end());
+    // laid out again under the dict's kind type_new found, which a base's promoted fields follow (lay_out_fields); a class made
+    // for its metaclass's mro() has no MRO yet, and its layout is read in the order make_class read it
+    lay_out_fields(c, c->mro.empty() ? layout_order(c, true) : c->mro);
+    return made;
 }
 
 // ---- instances (refmodel RefObject) ----
@@ -2379,6 +2416,8 @@ inline void setattr(T* obj, const Str* name, Obj value) {
                 dict_store(obj->dict, Obj::of(name), value);
                 return;
             }
+            if (obj->order.capacity() == 0)          // one allocation for the names the class keeps in the object
+                obj->order.reserve(std::max<std::size_t>(4, cls->promoted_fields.size()));
             obj->order.push_back(name);
         }
         incref(value);
@@ -2607,6 +2646,20 @@ inline void release_instance_dict(T* obj) {
         obj->flags &= static_cast<std::uint16_t>(~DICT_EXPOSED);   // no dict and no values: what a dealloc after the collector's clear finds
         if (d->embedded == obj) d->embedded = nullptr;   // its values are detached from the dead object
         decref(d);
+    } else if (obj->dict == nullptr && obj->cls->promoted_fields.size() <= 32) {
+        // the values are the promoted fields' alone: the same order, taken out into the stack before the first goes
+        std::array<Obj, 32> ranked;
+        std::size_t n = 0;
+        const auto& promoted = obj->cls->promoted_fields;
+        auto take = [&](const Str* k) {
+            if (std::find(promoted.begin(), promoted.end(), k) == promoted.end()) return;
+            Obj& f = obj->field(k);
+            if (!f.is_unset()) ranked[n++] = std::exchange(f, Obj{});
+        };
+        if (obj->cls->keys)
+            for (const Str* k : obj->cls->keys->names) take(k);
+        for (const Str* k : obj->order) take(k);
+        for (std::size_t i = 0; i < n; ++i) decref(ranked[i]);
     } else {
         std::vector<std::pair<const Str*, Obj>> held;
         std::vector<Obj> keys;

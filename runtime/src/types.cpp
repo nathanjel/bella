@@ -1151,6 +1151,9 @@ Ref type_new(ClassObject* meta, Obj name_obj, Obj bases_obj, Obj ns_obj, Args kw
         c->bases_tuple = bases_obj;
     }
     c->dict_kind = dict_kind_of(c);
+    // the instance attributes' layout (RefClass.promote): the static attributes the shared keys took are kept in the object until
+    // its dict is exposed, where that dict is CPython's inline values; before the first code that can see the class
+    promote(c, std::vector<const Str*>(c->keys->names));
     // type_ready_set_new: a class with no __new__ of its own takes its base's tp_new, which is NULL for a base still making its
     // MRO (its type_ready has not reached that step) and for a class that took it so: "cannot create 'D' instances" (RL-1043)
     if (!c->attrs.contains(BELLA_NAME("__new__")) && best->heap_type && !c_type(best) && (best->mro.empty() || best->disallow_instantiation))
