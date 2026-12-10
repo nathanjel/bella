@@ -360,6 +360,11 @@ struct World {
             case 1: return cls({.name = "R1", .slots = std::vector<std::string>{"x"}});
             case 2: return cls({.name = "R2", .promoted = {"y"}, .attrs = {{"x", Obj::small(7)}}});
             case 3: return cls({.name = "R3", .bases = {classes[0]}, .promoted = {"k"}});
+            case 5: {                            // a metaclass's mro() puts B and A after it, none of its bases (C-3-103)
+                ClassObject* c = cls({.name = "R5", .mro_hook = true});
+                c->set_mro({c, classes[1], classes[0]});
+                return c;
+            }
             default: {
                 auto* hook = native([](std::span<const Obj> a) -> Obj {
                     const auto* name = static_cast<const Str*>(a[1].object());
@@ -910,6 +915,7 @@ extern "C" {
 void* bw_new(int checking) {
     heap().checking = checking != 0;
     heap().quarantine = checking != 0;
+    if (checking != 0) type_cache.fill({});      // what an unchecked world left would be hit with no comparison
     auto* w = new World();
     current = w;
     heap().on_death = nullptr;                   // the tags are logged by their classes' finalisers (World::tag_logger)

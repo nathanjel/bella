@@ -24,7 +24,7 @@ template <class K, class V> std::size_t heap(const std::unordered_map<K, V>& m) 
 template <class K> std::size_t heap(const std::unordered_set<K>& m) {
     return m.bucket_count() * sizeof(void*) + m.size() * (sizeof(K) + sizeof(void*));
 }
-std::size_t names(const NameMap& m) {             // its entries in order and its index of them
+template <class M> std::size_t names(const M& m) {   // its entries in order and its index of them
     return m.size() * (sizeof(std::pair<const Str*, Obj>) + sizeof(std::pair<const Str* const, std::size_t>) + 2 * sizeof(void*));
 }
 std::size_t table(const DictObject* d) { return heap(d->entries) + heap(d->indices); }

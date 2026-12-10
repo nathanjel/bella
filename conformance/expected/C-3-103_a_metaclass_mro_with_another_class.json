@@ -1,0 +1,12 @@
+{
+ "case": "C-3-103_a_metaclass_mro_with_another_class.py",
+ "clause": "C-3-103",
+ "spec": "section 3",
+ "status": "P1",
+ "source": "Objects/typeobject.c (mro_internal, mro_check, type_mro_modified, _PyType_Lookup)",
+ "recorded_with": "3.15.2",
+ "authoritative": true,
+ "stdout": "['C', 'X', 'object'] ['D', 'X', 'object']\n1 1 X.m X.m 1 1\n1 1 X.m X.m 1 1\n1 1 X.m X.m 1 1\n2 2 replaced replaced 2 2\n2 2 replaced replaced 2 2\nFalse False False False\n3 3\n4 3\nend\n",
+ "stderr": "",
+ "exit_code": 0
+}

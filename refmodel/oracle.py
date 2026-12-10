@@ -50,7 +50,7 @@ NS_SLOTS = 2                          # the namespaces with cells a world with n
 NS_LAYOUT = ("a", "b", "c", "abs", "__name__")   # the layout of their module: abs and __name__ are also the builtins'
 NS_KEYS = (*NS_LAYOUT, "d")           # d: a name no code of the module's names, bound only through the dict
 FUNCTION_SLOTS = 3
-RUNTIME_VARIANTS = 5
+RUNTIME_VARIANTS = 6
 
 Outcome = tuple[str, Any]   # ("value", v) | ("error", "AttributeError") | ("dict", [(k, v), ...])
 
@@ -351,7 +351,7 @@ class World:
             gc.enable()
 
     def _make_runtime_class(self, variant: int) -> tuple[RefClass, type]:
-        """A new model class and a new CPython class on every call, in one of five shapes."""
+        """A new model class and a new CPython class on every call, in one of six shapes."""
         A, RA = self.classes[0]
         if variant == 0:
             class R0:
@@ -369,6 +369,20 @@ class World:
             class R3(RA):                                  # type: ignore[misc,valid-type]  # a runtime subclass
                 pass
             return RefClass("R3", (A,), promoted=("k",)), R3
+        if variant == 5:
+            # a metaclass's mro() puts B and A after the class, neither of them a base: what they have is read through
+            # the MRO, and a change to them is seen at once (C-3-103; CPython gives the class no version tag)
+            B, RB = self.classes[1]
+
+            class Meta(type):
+                def mro(cls) -> list[type]:
+                    return [cls, RB, RA, object]
+
+            class R5(metaclass=Meta):
+                pass
+            m = RefClass("R5", mro_hook=True)
+            m.set_mro([m, B, A])
+            return m, R5
 
         def model_hook(obj: RefObject, name: str) -> Any:
             if name in ("x", "k"):

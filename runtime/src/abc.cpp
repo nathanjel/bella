@@ -97,7 +97,7 @@ bool plain_metaclass(ClassObject* meta) {
     static const ClassObject* last = nullptr;
     static std::uint64_t last_version = 0;
     static bool last_plain = false;
-    if (meta == last && meta->version == last_version) return last_plain;
+    if (meta == last && meta->version != NO_VERSION && meta->version == last_version) return last_plain;   // no version: asked each time
     static const Str* const eq = BELLA_NAME("__eq__");
     static const Str* const hash = BELLA_NAME("__hash__");
     last_plain = type_lookup(meta, eq) == type_lookup(types().object, eq) && type_lookup(meta, hash) == type_lookup(types().object, hash);

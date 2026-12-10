@@ -12,7 +12,7 @@ import argparse
 import random
 import sys
 
-from refmodel.objects import ModelError
+from refmodel.objects import TYPE_CACHE, ModelError
 from refmodel.oracle import Mismatch, World
 
 
@@ -52,7 +52,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"MODEL INVARIANT VIOLATED (seed {args.seed}):\n{exc}", file=sys.stderr)
         return 1
     print(f"refmodel selftest: {ops} operations over {worlds} worlds, seed {args.seed}: model == CPython; "
-          f"inline caches: {hits} hits, {misses} misses; {deaths} deaths in CPython's order (a collection's as a multiset)")
+          f"inline caches: {hits} hits, {misses} misses; type cache: {TYPE_CACHE.hits} hits, {TYPE_CACHE.misses} misses; "
+          f"{deaths} deaths in CPython's order (a collection's as a multiset)")
     return 0
 
 

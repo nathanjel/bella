@@ -648,6 +648,40 @@ def test_the_method_form_gives_the_function_and_the_object_c_3_102() -> None:
         raise AssertionError("a deleted method is missing")
 
 
+def test_the_type_cache_answers_as_the_mro_does() -> None:
+    """_PyType_Lookup's method cache (TypeCache, phase 2's C4): an entry per (version, name), the walk's answer, a miss
+    as well as a hit. A base's change gives its subclasses new versions, so a subclass's entry for a name the base
+    gained or lost is behind it; a class cleared is modified first; a cache that ignored versions is refused."""
+    from refmodel import objects as O
+    _fresh_heap()
+    cache = O.TYPE_CACHE
+    A = RefClass("A", attrs={"x": 1})
+    B = RefClass("B", bases=(A,))
+    before = (cache.hits, cache.misses)
+    assert B.lookup("x") == (1, A) and B.lookup("y") is None
+    assert B.lookup("x") == (1, A) and B.lookup("y") is None
+    assert (cache.hits - before[0], cache.misses - before[1]) == (2, 2)
+    version = B.version
+    A.set_attr("y", 2)                               # the base's dict: the subclass is modified too
+    assert B.version != version and B.lookup("y") == (2, A)
+    A.del_attr("x")
+    assert B.lookup("x") is None
+    B.set_attr("x", 3)
+    assert B.lookup("x") == (3, B) and A.lookup("x") is None
+    cache.ignore_versions = True
+    try:
+        assert B.lookup("x") == (3, B)               # filled under the class's address
+        B.set_attr("x", 4)
+        try:
+            B.lookup("x")
+        except ModelError as exc:
+            assert "unsound type cache" in str(exc)
+        else:
+            raise AssertionError("an entry the version did not name went unnoticed")
+    finally:
+        cache.ignore_versions = False
+
+
 def test_the_method_form_leaves_a_dropped_object_as_it_is_c_3_58() -> None:
     """After `del obj.__dict__` the method form asks nothing of the object, whatever the class answers: a function, a
     plain class attribute or nothing (_PyObject_GetMethod finds the managed dict missing). getattr's read gives it an

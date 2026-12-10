@@ -36,6 +36,11 @@ ClassObject* builtin_type(const char* name, std::vector<ClassObject*> bases) {
     for (ClassObject* b : bases)
         for (ClassObject* m : b->mro)
             if (std::find(c->mro.begin(), c->mro.end(), m) == c->mro.end()) c->mro.push_back(m);
+    // in its bases' subclasses, so that a change to a base's dict gives it a new version too (PyType_Modified reaches a static
+    // type's subclasses); and a version for the MRO it has now, behind any entry the type cache made for it before
+    for (ClassObject* b : bases)
+        if (std::find(b->subclasses.begin(), b->subclasses.end(), c) == b->subclasses.end()) b->subclasses.push_back(c);
+    c->bump();
     c->cls = builtin_class("type");
     return c;
 }
@@ -1335,10 +1340,12 @@ struct ExceptionClasses {
         if (base == nullptr) {                     // BaseException derives from object
             c->bases = {types().object};
             c->mro = {c, types().object};
+            types().object->subclasses.push_back(c);
         } else {
             c->mro = {c};
             for (ClassObject* m : bases[0]->mro) c->mro.push_back(m);
         }
+        c->bump();                                 // the MRO it has now: a version behind any entry made before
         c->has_dict = true;                        // no __module__ in its dict: a static type's comes from tp_name (type_module)
         by_name[name] = c;
         return c;

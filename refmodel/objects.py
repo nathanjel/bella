@@ -26,6 +26,10 @@ What is modelled (design document, section 3, as revised by review rounds two an
   kind has its own validity predicate. Every cached read is checked against the generic path
   by comparing the *plans* both select before any user code runs (the selected plan then runs
   once); a disagreement raises ``ModelError`` -- the model refuses to be unsound silently.
+* The type lookup cache (phase 2's C4; ``TypeCache``, CPython's ``_PyType_Lookup`` method cache): an entry per (class
+  version, name) holds what the walk along the MRO found, or that it found nothing; every change to a class's dict, at
+  its construction and when it is cleared or dies too, gives the class and its subclasses new versions before anything
+  is released. ``RefClass.lookup`` walks at every lookup and refuses an entry that differs.
 * Lifetimes (task 3, RL-20, RL-49): ``RefObject`` and ``RefDict`` carry reference counts; every
   holder (an instance field, an instance dict, a class attribute, a program variable) owns one,
   and an object dies when its count reaches zero, with CPython's order (measured on 3.15.2):
@@ -160,6 +164,66 @@ class VersionCounter:
 
 
 VERSIONS = VersionCounter()
+
+
+class TypeCache:
+    """_PyType_Lookup's method cache (Objects/typeobject.c, MCACHE_SIZE_EXP 12; phase 2's C4): a table of 4096 entries,
+    each (version, name, what the walk along the MRO found: (value, owner) or nothing), at the place the version and the
+    name pick. A version names one class in one state of every dict its MRO walks (a change to a class's dict gives it and
+    its subclasses new versions, RefClass.bump, before anything is released), so an entry whose version and name match
+    is the walk's answer. Entries borrow: a value let go of has a version behind it that is never issued again. The model
+    walks at every lookup and refuses an entry that differs (RefClass.lookup); the header returns the entry and walks
+    only when checking."""
+
+    SIZE = 4096
+
+    def __init__(self) -> None:
+        self.entries: list[tuple[int, str, tuple[Any, Any] | None] | None] = [None] * self.SIZE
+        self.hits = 0
+        self.misses = 0
+        self.ignore_versions = False             # a test's wrong cache (keyed by the class alone), which the oracle must catch
+        self._codes: dict[str, int] = {}
+
+    def _place(self, version: int, name: str) -> int:
+        code = self._codes.get(name)
+        if code is None:                         # a name's own number, fixed across processes (the header's: its address)
+            code = self._codes[name] = sum((i + 1) * ord(ch) for i, ch in enumerate(name)) * 2654435761
+        return (version ^ code) & (self.SIZE - 1)
+
+    def check(self, cls: RefClass, name: str, walked: tuple[Any, RefClass] | None) -> None:
+        """The entry for (cls.version, name) against the walk's answer: a hit must equal it, a miss fills the entry."""
+        version = id(cls) if self.ignore_versions else cls.version
+        at = self._place(version, name)
+        e = self.entries[at]
+        if e is not None and e[0] == version and e[1] == name:
+            self.hits += 1
+            found = e[2]
+            if found is not None:
+                value = found[0]() if isinstance(found[0], weakref.ref) else None
+                if isinstance(found[0], weakref.ref) and (value is None or (isinstance(value, RefObject) and not value.alive)):
+                    raise ModelError(f"the type cache's entry for {name!r} is valid but its borrowed value is dead")
+            if (found is None) != (walked is None) or (found is not None and walked is not None
+                                                       and not (_borrows(found[0], walked[0]) and found[1]() is walked[1])):
+                raise ModelError(f"unsound type cache: {cls.name}.{name} cached another answer than the MRO's {walked!r}")
+            return
+        self.misses += 1
+        self.entries[at] = (version, name, None if walked is None else (_borrow(walked[0]), weakref.ref(walked[1])))
+
+
+def _borrow(v: Any) -> Any:
+    """What an entry keeps of a value: a weak reference, or the address of one that has none (an int, a str), which the
+    class's dict holds as long as the entry can be valid."""
+    try:
+        return weakref.ref(v)
+    except TypeError:
+        return id(v)
+
+
+def _borrows(kept: Any, v: Any) -> bool:
+    return kept() is v if isinstance(kept, weakref.ref) else kept == id(v)
+
+
+TYPE_CACHE = TypeCache()
 
 SHARED_KEYS_MAX = 30          # SHARED_KEYS_MAX_SIZE (Objects/dictobject.c): a class's shared keys have thirty places
 
@@ -583,7 +647,11 @@ class RefClass:
         for v in self.attrs.values():
             incref(v)
         self.dict_view: dict[str, Any] | None = None     # class_dict
-        self.version = VERSIONS.issue()
+        # A class whose MRO its metaclass gives has no version, now or after any change (type_mro_modified: its MRO may
+        # hold classes that are none of its bases, whose changes reach no version of its; C-3-103), and so has a class
+        # that derives from one (whose metaclass derives from that metaclass): nothing a lookup found is kept for it
+        self.unversioned: bool = any(b.unversioned for b in self.bases)
+        self.version = NO_VERSION if self.unversioned else VERSIONS.issue()
         # the shared keys of its instances' dicts, in CPython's order: the compiler's sorted
         # __static_attributes__, then each name the first time any instance stores it
         # A class has thirty places (dk_usable, _PyDict_NewKeysForClass): each key takes one, and so does each instance made
@@ -691,6 +759,8 @@ class RefClass:
         else:
             self.native = next((c.native for c in self.mro[1:] if c.native_declared), ("__dict__",))
         self.native_fields = tuple(n for n in self.native if n not in ("__dict__", "__payload__"))
+        if not self.unversioned:                 # its dict is complete (the members above): what a lookup cached is behind it
+            self.version = VERSIONS.issue()
         # A built-in base that keeps its own weak reference list (set's tp_weaklistoffset): subtype_dealloc leaves the weak
         # references to the base's dealloc, which clears them after the slots and the dict, before its own data (set_dealloc).
         # A class that says nothing has its MRO's (inherited with the layout).
@@ -736,10 +806,13 @@ class RefClass:
             self.mro = ()
 
     def set_mro(self, mro: list[RefClass]) -> None:
-        """A metaclass's mro() (mro_internal): every lookup walks it, under a new version. A class made for its metaclass's
-        mro() joins its bases' subclasses now (type_ready_add_subclasses)."""
+        """A metaclass's mro() (mro_internal): every lookup walks it, and the class has no version from now on
+        (type_mro_modified, as the metaclass's mro is not type's: a class of the MRO that is none of its bases reaches no
+        version of its when it changes; C-3-103). A class made for its metaclass's mro() joins its bases' subclasses now
+        (type_ready_add_subclasses)."""
         self._hold_mro(tuple(mro))
-        self.version = VERSIONS.issue()
+        self.unversioned = True
+        self.version = NO_VERSION
         if self.mro_hook:
             self.mro_hook = False
             for b in self.bases:
@@ -794,12 +867,17 @@ class RefClass:
 
     # -- lookup along the MRO -----------------------------------------------------------------
     def lookup(self, name: str) -> tuple[Any, RefClass] | None:
+        """_PyType_Lookup: the walk along the MRO, which the type cache's entry must equal (TypeCache)."""
         if self.cleared:                         # find_name_in_mro with no tp_mro: nothing
             return None
+        walked = None
         for c in self.mro:
             if name in c.attrs:
-                return c.attrs[name], c
-        return None
+                walked = c.attrs[name], c
+                break
+        if self.version != NO_VERSION:
+            TYPE_CACHE.check(self, name, walked)
+        return walked
 
     # -- mutation: every change gives this class and all subclasses new versions --------------
     def class_dict(self) -> dict[str, Any]:
@@ -836,7 +914,7 @@ class RefClass:
         decref(old)
 
     def bump(self) -> None:
-        self.version = VERSIONS.issue()
+        self.version = NO_VERSION if self.unversioned else VERSIONS.issue()
         for s in self.subclasses:
             s.bump()
 
@@ -879,7 +957,9 @@ class RefClass:
 
     def _release_dict(self) -> None:
         """The dict's values let go of in its order (PyDict_Clear, dict_dealloc); the view's second counts first, so that
-        attrs alone decides when a value dies (class_dict)."""
+        attrs alone decides when a value dies (class_dict). The class is modified first: a finaliser that runs meets new
+        versions (the type cache's entries are behind them)."""
+        self.bump()
         values = list(self.attrs.values())
         self.attrs.clear()
         if self.dict_view is not None:

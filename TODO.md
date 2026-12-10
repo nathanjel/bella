@@ -720,10 +720,16 @@ with it), then C4 (`fib`'s direct calls, then the method benchmark), then C3 wid
   ended, spec v0.88). eval1 and eval2 still differ in one row, a plain read after such a call
   (`pipeline/tests/test_instance_dict.py`: the host has no read of an object's managed dict that makes none). `methods` 593 -> 548 ms (CPython 61), 10,200 -> 8,430
   instructions a turn. Left of it: the C types' methods (`lst.append(x)`) are read as before, a bound built-in each time
-  (exact, not faster: the runtime marks only the function type a method descriptor). Next in C4, by the profile's per-turn
-  costs: a type lookup cache (`type_lookup` is 980 a turn: `type_call`'s `__new__` and `__init__`, setattr's data-descriptor
-  check, `__getattribute__` and `__getattr__` at each instance made), a store site cache and a class call's path to
-  `__init__`; then C3 widened.
+  (exact, not faster: the runtime marks only the function type a method descriptor). A type lookup cache done the
+  same day (CPython's method cache, `_PyType_Lookup`: 4,096 entries keyed by a class version and a name, filled by a walk;
+  every write to a class's dict through `ClassAttrs`, which bumps first; a class whose metaclass's `mro()` gave its MRO has
+  no version, nor one derived from it, as `type_mro_modified` leaves it; model first, `TypeCache` checked against the walk,
+  the oracle's sixth class shape; the header's checking mode compares every hit; C-3-103, which also fails at 54757fe
+  compiled, where a site kept a stale method; abc's memo refuses a class with no version; `type.__call__`'s check of
+  `__getattribute__` one lookup, not three): `type_lookup` 980 -> about 290 instructions a turn, `methods` 8,430 -> 7,320
+  a turn (2,530M -> 2,196M; the wall time was not measured cleanly, the host loaded); start-up 48.2M instructions, of which
+  the whole of `ClassAttrs::set` is 0.4%. Next in C4: a store site cache and a class call's path to `__init__`; then C3
+  widened.
 
 * **C1, the oracle's types in L2** (2026-12-09; the author's decisions that day, DECISIONS): `pipeline/oracle.py` (mypy
   in-process on the program's own modules; the build refuses what it rejects; `BELLA_ORACLE=off` for the tests' ad-hoc

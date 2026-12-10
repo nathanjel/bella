@@ -676,8 +676,9 @@ ClassObject* tp_base(ClassObject* c) {
 // from deque or dict ran with its override never asked)
 void refuse_getattribute_override(ClassObject* cls) {
     static const Str* const name = intern("__getattribute__");   // looked up at each instance made: interned once (RL-1086)
-    if (!cls->lookup(name).has_value()) return;
-    Obj found = type_lookup(cls, name);
+    auto hit = cls->lookup(name);
+    if (!hit || hit->second == types().object) return;   // object's own: one lookup at each instance made
+    Obj found = hit->first;
     if (found == type_lookup(types().object, name) || is_kind(found, Kind::Builtin)) return;   // _thread._local's is no program's
     if (is_kind(found, Kind::PyFunction)) {      // nor the runtime's own text, a C type's tp_getattro (decimal.Context's), before
         Module* home = static_cast<PyFunction*>(found.object())->module;   // fill_in_python presents it (the module's own contexts)

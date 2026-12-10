@@ -1122,6 +1122,46 @@ inline VersionCounter& versions() {
     return v;
 }
 
+// ---- a class's own attributes: every write modifies the class first ----
+// tp_dict as the runtime keeps it. A write gives the class and its subclasses new versions (PyType_Modified, RefClass.bump)
+// before it changes the map, so no entry of the type cache or of a site's cache that names what it replaces is valid when
+// the caller lets go of that: no write can forget to. Reads are NameMap's.
+class ClassAttrs {
+    NameMap map_;
+    ClassObject* owner_;
+public:
+    explicit ClassAttrs(ClassObject* owner) : owner_(owner) {}
+    ClassAttrs(const ClassAttrs&) = delete;
+    ClassAttrs& operator=(const ClassAttrs&) = delete;
+    const Obj* find(const Str* k) const { return map_.find(k); }
+    bool contains(const Str* k) const { return map_.contains(k); }
+    std::vector<std::pair<const Str*, Obj>> items() const { return map_.items(); }
+    std::size_t size() const { return map_.size(); }
+    Obj set(const Str* k, Obj v);                // the value it replaced, Unset if the name is new
+    Obj pop(const Str* k);                       // k's value, Unset if absent (and then nothing is modified)
+    std::vector<std::pair<const Str*, Obj>> take_all();   // empties the map, in insertion order
+};
+
+// ---- the type lookup cache (refmodel TypeCache; _PyType_Lookup's method cache, MCACHE_SIZE_EXP 12; phase 2's C4) ----
+// 4096 entries, each (version, name, what the walk along the MRO found: the value and its owner, or nothing), at the place
+// the version and the name's address pick (its bits above the allocation's 16-byte alignment). A version names one class in one state of every dict its MRO walks, so an entry
+// whose version and name match is the walk's answer. Entries borrow: a value let go of has a version behind it that is never
+// issued again. A class with no version (NO_VERSION: unversioned, or the counter spent) is walked at every lookup.
+struct TypeCacheEntry {
+    std::uint64_t version = NO_VERSION;
+    const Str* name = nullptr;
+    Obj value;                                   // borrowed; Unset when the walk found nothing
+    ClassObject* owner = nullptr;                // null when the walk found nothing
+};
+inline constexpr std::size_t TYPE_CACHE_SIZE = 4096;
+inline std::array<TypeCacheEntry, TYPE_CACHE_SIZE> type_cache{};
+// the checking mode's table: the lookup's own stays empty, so every lookup walks and compares an entry that matches here
+inline std::array<TypeCacheEntry, TYPE_CACHE_SIZE> type_cache_checked{};
+inline std::size_t type_cache_place(std::uint64_t version, const Str* name) {
+    return (version ^ (reinterpret_cast<std::uintptr_t>(name) >> 4)) & (TYPE_CACHE_SIZE - 1);
+}
+std::optional<std::pair<Obj, ClassObject*>> type_lookup_slow(const ClassObject* c, const Str* n);
+
 // ---- classes (refmodel RefClass) ----
 // Which dict an instance has (CPython 3.15.2: type_new_descriptors, type_ready_managed_dict, ensure_nonmanaged_dict; refmodel
 // RefClass.dict_kind). Inline: its values in the object until the dict is asked for (a managed dict with inline values: a
@@ -1143,8 +1183,12 @@ struct ClassObject : Object {
     Obj bases_tuple;                             // owned, or unset
     Obj mro_tuple;                               // owned, or unset
     std::vector<ClassObject*> subclasses;
-    NameMap attrs;                               // owns one count of each value
+    ClassAttrs attrs{this};                      // owns one count of each value
     std::uint64_t version = NO_VERSION;
+    // A class whose MRO its metaclass's mro() gave has no version, now or after any change (type_mro_modified: its MRO may hold
+    // classes that are none of its bases, whose changes reach no version of its; C-3-103), and so has a class that derives from
+    // one: nothing a lookup found is kept for it (RefClass.unversioned)
+    bool unversioned = false;
     // A class a program made is a counted object (C-3-12, spec section 9; refmodel RefClass): its creator, its objects and its member
     // descriptors hold it, and it holds its bases, its MRO (itself first: so it dies in a collection only) and its metaclass.
     // A built-in type and a class the runtime's own code makes are immortal, as CPython's C types are. `cleared`: type_clear
@@ -1257,26 +1301,43 @@ struct ClassObject : Object {
         }
         return *slot_release_order;
     }
-    // lookup along the MRO: (found, owner) or nullopt. Inlined always: it is every attribute access's walk, and GCC's budget for a
-    // unit's growth by inlining, which ops.cpp reaches, otherwise decides by the rest of the header whether it is (3% of a method
-    // call when it was not, measured 2026-11-24)
+    // _PyType_Lookup: (found, owner) or nullopt; the type cache's entry for the class's version and the name, else the walk
+    // (type_lookup_slow), which fills the entry. Checking, the walk runs every time and is compared with the checking mode's
+    // own table (type_cache_checked), so the probe here asks no flag. The entry's probe is inlined always:
+    // it is every attribute access's lookup, and GCC's budget for a unit's growth by inlining, which ops.cpp reaches, otherwise
+    // decides by the rest of the header whether it is (3% of a method call when the walk was not, measured 2026-11-24)
     [[gnu::always_inline]] std::optional<std::pair<Obj, ClassObject*>> lookup(const Str* n) const {
         if (cleared) [[unlikely]] return std::nullopt;   // find_name_in_mro with no tp_mro
+        if (version != NO_VERSION) [[likely]] {
+            const TypeCacheEntry& e = type_cache[type_cache_place(version, n)];
+            if (e.version == version && e.name == n) [[likely]] {
+                if (e.owner == nullptr) return std::nullopt;
+                return std::pair{e.value, e.owner};
+            }
+        }
+        return type_lookup_slow(this, n);
+    }
+    // the walk along the MRO itself, which no entry answers
+    std::optional<std::pair<Obj, ClassObject*>> walk(const Str* n) const {
         for (ClassObject* c : mro)
             if (const Obj* v = c->attrs.find(n)) return std::pair{*v, c};
         return std::nullopt;
     }
     bool has(const char* n) const { return lookup(intern(n)).has_value(); }
     bool has(const Str* n) const { return lookup(n).has_value(); }
+    // PyType_Modified: new versions for the class and every class that derives from it (none for an unversioned one)
     void bump() {
-        version = versions().issue();
+        version = unversioned ? NO_VERSION : versions().issue();
         for (ClassObject* s : subclasses) s->bump();
     }
     // type_setattro: the new value stored and the class modified before the old one is released
-    // RefClass.set_mro: a metaclass's mro(): what every lookup walks from now on, a new version as for an attribute
+    // RefClass.set_mro: a metaclass's mro(): what every lookup walks from now on; the class has no version from now on
+    // (type_mro_modified, as the metaclass's mro is not type's: a class of the MRO that is none of its bases reaches no
+    // version of its when it changes; C-3-103)
     void set_mro(std::vector<ClassObject*> m) {
         hold_mro(std::move(m));
-        version = versions().issue();
+        unversioned = true;
+        version = NO_VERSION;
         if (mro_hook) {                          // type_ready_add_subclasses, once mro_internal gave an MRO
             mro_hook = false;
             for (ClassObject* b : bases) b->subclasses.push_back(this);
@@ -1291,15 +1352,13 @@ struct ClassObject : Object {
     }
     void set_attr(const Str* n, Obj v) {
         incref(v);
-        Obj old = attrs.set(n, v);
-        bump();
+        Obj old = attrs.set(n, v);              // modified first (ClassAttrs)
         if (dict_view != nullptr) dict_store(dict_view, Obj::of(n), v);
         decref(old);
     }
     void del_attr(const Str* n) {
         if (!attrs.contains(n)) throw AttributeError(n->text);
         Obj old = attrs.pop(n);
-        bump();
         if (dict_view != nullptr) decref(dict_pop(dict_view, Obj::of(n)));
         decref(old);
     }
@@ -1314,6 +1373,33 @@ struct ClassObject : Object {
     // place (type_clear, then the count's end). Defined with the collector below
     void dispose();
 };
+
+inline Obj ClassAttrs::set(const Str* k, Obj v) {
+    owner_->bump();
+    return map_.set(k, v);
+}
+inline Obj ClassAttrs::pop(const Str* k) {
+    if (!map_.contains(k)) return Obj{};
+    owner_->bump();
+    return map_.pop(k);
+}
+inline std::vector<std::pair<const Str*, Obj>> ClassAttrs::take_all() {
+    owner_->bump();
+    return map_.take_all();
+}
+// the walk, and the type cache's entry made from it; checking, an entry that matches must be the walk's answer (TypeCache.check)
+[[gnu::noinline]] inline std::optional<std::pair<Obj, ClassObject*>> type_lookup_slow(const ClassObject* c, const Str* n) {
+    auto walked = c->walk(n);
+    if (c->version == NO_VERSION) return walked;
+    TypeCacheEntry& e = (heap().checking ? type_cache_checked : type_cache)[type_cache_place(c->version, n)];
+    if (e.version == c->version && e.name == n) {          // a hit, checking
+        bool same = walked ? e.owner == walked->second && e.value == walked->first : e.owner == nullptr;
+        if (!same) throw ModelError("unsound type cache: " + c->name + "." + n->text + " cached another answer than the MRO's");
+        return walked;
+    }
+    e = walked ? TypeCacheEntry{c->version, n, walked->first, walked->second} : TypeCacheEntry{c->version, n, Obj{}, nullptr};
+    return walked;
+}
 
 namespace detail {
 inline void release_type(ClassObject* c) {      // an object's class, let go of: a counted class only (C-3-12)
@@ -1540,11 +1626,12 @@ inline ClassObject* make_class(const ClassSpec& spec) {
     if (!spec.mro_hook)
         for (ClassObject* m : c->mro) incref(m);     // tp_mro's counts, the class's own first, then tp_bases'
     for (ClassObject* b : c->bases) incref(b);
+    c->unversioned = std::any_of(c->bases.begin(), c->bases.end(), [](ClassObject* b) { return b->unversioned; });
     for (auto& [k, v] : spec.attrs) {
         incref(v);
         c->attrs.set(intern(k), v);
     }
-    c->version = versions().issue();
+    c->version = c->unversioned ? NO_VERSION : versions().issue();
     if (!spec.mro_hook)
         for (ClassObject* b : c->bases) b->subclasses.push_back(c);
     if (spec.slots) {
@@ -1641,7 +1728,10 @@ inline ClassObject* make_class(const ClassSpec& spec) {
     std::sort(statics.begin(), statics.end());
     for (const auto& n : statics) c->keys->note(intern(n));
     heap().classes.push_back(c);
-    if (spec.mro_hook) c->mro.clear();           // the layout is read: no MRO until the metaclass's mro() gives one
+    if (spec.mro_hook) {                         // the layout is read: no MRO until the metaclass's mro() gives one
+        c->mro.clear();
+        c->bump();                               // what a lookup found along the layout's order is behind it
+    }
     return c;
 }
 
@@ -2628,6 +2718,12 @@ inline void check_not_named(Object* o) {
                 if (c->version == e.version)
                     throw ModelError("a valid cache entry for '" + e.name->text + "' names an object that dies");
         }
+    for (const TypeCacheEntry& e : type_cache_checked) {   // the type cache's too (TypeCache.check's dead borrowed value)
+        if (e.version == NO_VERSION || !((e.value.is_object() && e.value.object() == o) || e.owner == o)) continue;
+        for (ClassObject* c : heap().classes)
+            if (c->version == e.version)
+                throw ModelError("the type cache's entry for '" + e.name->text + "' is valid but names an object that dies");
+    }
 }
 inline void bury(Object* o) {
     if (o->flags & LISTED) unlist(o);            // a dead object leaves a collection's list, kept in the quarantine or not
