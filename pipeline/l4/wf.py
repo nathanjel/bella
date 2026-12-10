@@ -13,9 +13,9 @@ CALLS: dict[str, tuple[int, ...]] = {
     "rt::is_exact_int": (1,), "rt::is_range_type": (1,), "rt::py_mod": (2,), "rt::int_add_i64": (2,), "rt::load_fast": (2,),
     "rt::load_global": (2, 4), "Ref::share": (1,), "Obj::small": (1,), "std::move": (1,), "BELLA_LOOK": (0,), "rt::none_ref": (0,),
     "rt::int_compare": (3,), "rt::add_fast": (2, 3), "rt::sub_fast": (2, 3), "rt::is_function_of": (2,), "rt::as_function": (1,),
-    "rt::invoke_moving": (3, 4),
+    "rt::invoke_moving": (3, 4), "Ref::steal": (1,), "rt::load_global_cell": (4,), "rt::Owned::share": (1,), "rt::Owned::steal": (1,),
 }
-METHODS: dict[str, int] = {"get": 0, "is_small": 0, "small_value": 0, "release": 0}
+METHODS: dict[str, int] = {"get": 0, "is_small": 0, "small_value": 0, "release": 0, "reset": 0}
 
 
 class WellFormednessError(Exception):

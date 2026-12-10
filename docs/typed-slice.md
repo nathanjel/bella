@@ -170,15 +170,27 @@ guarantee; this form needs none.
 functions calling each other; the recursion limit (the depth where RecursionError comes, through direct calls and through a
 call of the boxed kind) and a traceback's entries through five direct calls; plus the compiled corpus and the six targets.
 
-**Timing** (`bench/rows.py fib`, `fib(27)`, the best of 5, the shared host): boxed 155 ms, direct 44 ms; CPython 33 ms, Nuitka
-44 ms (A3's baseline). What a call costs now (callgrind, about 350 instructions a call): the frame's record (the frame chain,
-the recursion count, `std::uncaught_exceptions` at entry and exit) about 100; `Ref`'s destructor, not inlined into a program's
-unit at -O1, about 80 (13 a call, most of an empty or immediate `Ref`); `load_global`, out of line, about 40. These are every
-call's, the boxed body's too: the next step.
+**Timing** (`bench/rows.py fib`, `fib(27)`, the best of 5, the shared host; CPython in the same minutes): boxed 155 ms; direct
+calls 44 ms (CPython 33); after the per-call costs below 26 ms (CPython 33 to 37). Nuitka's was 44 ms (A3's baseline).
+
+**The per-call costs** (callgrind, instructions a call: 378 with the first direct calls, 257 after; 2026-12-10). Each change is
+the same operations at the same points, and none costs the boxed code compile time:
+
+* the frame's record: the recursion count, its limit and the frame chain's head are inline variables of `runtime.hpp`, so
+  `FrameGuard` counts and links inline (`enter_frame`'s raises are cold functions of `call.cpp`); before, three calls a frame;
+* the typed body's temporaries are `rt::Owned`, a `Ref` whose destructor is inlined, and the typed helpers
+  (`rt::add_fast`, `rt::sub_fast`, `rt::int_add_i64`, `rt::load_global_cell`) and a direct body give one, so their fast paths
+  make no `Ref` to let go: `Ref`'s destructor stays out of line in the boxed code, a call even for an empty one, because
+  inlined in every unit it cost a third more compile time (`prelude__collections` 40 -> 52 s, `prelude_posix` 63 -> 91 s);
+* a global's cell read inlined in a typed body (`rt::load_global_cell`); the boxed code calls it out of line as before
+  (inlined there with `FrameGuard`'s exit it cost 28% more compile time; `FrameGuard`'s exit alone 8%).
+
+Left in a call: `FrameGuard`'s exit, out of line (45 instructions, with `std::uncaught_exceptions` at entry and exit, 18), the
+frame's own `Ref`s (the parameter, the boxed body's temporaries, the frame object's slot: 5 out-of-line destructors), the
+function object's count as the global is read.
 
 ## 6. Not yet
 
 What C3 widened brings: other operations (`*`, `//`, `%` of objects), floats, while loops, loops nested in other statements,
 calls of methods and with keywords. E1, which moved with the slice, is done (RL-494: a traceback entry's line inside a statement
-of several lines is CPython's instruction's, `pipeline/tests/test_traceback_lines.py`). After `fib`: the per-call costs above,
-then the method benchmark.
+of several lines is CPython's instruction's, `pipeline/tests/test_traceback_lines.py`). After `fib`: the method benchmark.

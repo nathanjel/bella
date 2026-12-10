@@ -589,7 +589,11 @@ bool is_exception_instance(Obj v);               // PyExceptionInstance_Check
 bool is_sequence(Obj v);                         // PySequence_Check
 bool callable_object(Obj v);                     // PyCallable_Check (call.cpp)
 bool instance_of(Obj inst, Obj cls);             // PyObject_IsInstance, with __instancecheck__ (call.cpp)
-int& recursion_limit();                          // sys.getrecursionlimit's (call.cpp)
+namespace detail {
+inline int recursion_limit_v = 1000;             // D-17: sys.setrecursionlimit's; 1000 is CPython's default
+inline int recursion_depth_v = 0;                // the Python frames running, which the limit counts
+}
+inline int& recursion_limit() { return detail::recursion_limit_v; }   // sys.getrecursionlimit's
 bool is_exception_group(Obj v);                  // _PyBaseExceptionGroup_Check
 ClassObject* exception_group_class();            // ExceptionGroup, a heap type made at start-up
 // a class whose metaclass is a class of the program's (a heap subclass of type): its special
@@ -991,8 +995,16 @@ Obj frame_object(FrameRecord& f);                // _PyFrame_GetFrameObject: mad
 // take_ownership: the values (moved out of where the frame had them), a class body's namespace, and f_back if the frame has a caller
 void take_ownership(FrameObject* f, Ref* const* values, std::size_t n, Obj ns, FrameRecord* back) noexcept;
 void clear_frame_values(FrameObject* f) noexcept;   // frame_tp_clear: the values in place, last first, then f_locals
-void enter_frame();                             // RecursionError past the limit (spec D-17), and where the native stack is nearly used
-void leave_frame() noexcept;
+[[noreturn, gnu::cold]] void recursion_exceeded();      // the count given back, RecursionError (call.cpp)
+[[noreturn, gnu::cold]] void frame_stack_exceeded();    // the count given back, the native stack's RecursionError (RL-624)
+// A Python frame's entry: RecursionError past the limit (spec D-17), and where the native stack is nearly used. A compiled call
+// is a native frame, so a limit a program raised past what the stack holds is met by the stack first: RecursionError there
+// too, as CPython's C raises it where its own stack is nearly used (RL-624). Inline, as each call's (C4's per-call costs)
+inline void enter_frame() {
+    if (++recursion_depth_v > recursion_limit_v) [[unlikely]] recursion_exceeded();
+    if (static_cast<const char*>(__builtin_frame_address(0)) < stack_watch.soft_limit) [[unlikely]] frame_stack_exceeded();
+}
+inline void leave_frame() noexcept { --recursion_depth_v; }
 void enter_hidden_frame();                       // a frame CPython does not have: the look at the native stack, and no count (RL-632)
 struct FrameRecord;
 void enter_quiet_frame(const FrameRecord* f);    // a quiet code's frame, for the warning its text raises (Code::quiet)
@@ -1018,7 +1030,8 @@ struct FrameRecord {
     ResumedFrame* resumed = nullptr;             // a generator's resume: where its frame goes on between resumes (Generator::resumed)
     const int* resumed_pc = nullptr;             // and its pc: the frame is over once the body has returned (GEN_RETURNED)
 };
-FrameRecord*& current_frame();
+inline FrameRecord* current_frame_v = nullptr;  // the innermost Python frame running (the frame chain's head)
+inline FrameRecord*& current_frame() { return current_frame_v; }
 // an inlined comprehension's line is its enclosing frame's (PEP 709): the nearest shown caller takes it
 inline void enclosing_line(FrameRecord& inlined, int line) {
     for (FrameRecord* f = inlined.caller; f != nullptr; f = f->caller)
@@ -1316,15 +1329,46 @@ inline Obj builtin_cell(const Module* m, Layout* layout, std::size_t i) {
     if (c == nullptr || layout->builtins_of != c->layout || layout->builtins_at[i] < 0) [[unlikely]] return builtin_cell_slow(b, layout, i);
     return cell_get(b, static_cast<std::size_t>(layout->builtins_at[i]));
 }
-inline Ref load_global(Module* m, Layout* layout, std::size_t i, const Str* name) {
+// A typed body's own reference (phase 2): a Ref whose destructor is inlined where the temporary ends, so one that holds no
+// object (moved from, released, an immediate) costs a test, not a call; the typed helpers below give one, so no Ref
+// temporary is made and let go on their fast paths. Ref's own destructor stays out of line in the boxed code: inlined in
+// every unit it cost a third more compile time (prelude__collections 40 -> 52 s, 2026-12-10). Its assignments are Ref's:
+// the new value in place, then the old one let go.
+class Owned {
+    Obj v_;
+    void set(Obj v) noexcept {
+        const Obj old = std::exchange(v_, v);
+        if (old.is_object()) decref(old.object());
+    }
+public:
+    Owned() = default;
+    Owned(Ref&& r) noexcept : v_(r.release()) {}
+    Owned(Owned&& o) noexcept : v_(o.release()) {}
+    Owned(const Owned&) = delete;
+    Owned& operator=(const Owned&) = delete;
+    Owned& operator=(Ref&& r) noexcept { set(r.release()); return *this; }
+    Owned& operator=(Owned&& o) noexcept { set(o.release()); return *this; }
+    [[gnu::always_inline]] ~Owned() { if (v_.is_object()) decref(v_.object()); }
+    static Owned steal(Obj v) { Owned o; o.v_ = v; return o; }
+    static Owned share(Obj v) { incref(v); return steal(v); }
+    Obj get() const { return v_; }
+    Obj release() { return std::exchange(v_, Obj{}); }
+    void reset() noexcept { set(Obj{}); }
+};
+// The cell's read inlined where it stands: a typed body's (C4's per-call costs). The boxed code calls load_global below, out of
+// line: inlined at each of its global loads it cost a sixth more compile time, with FrameGuard's exit inlined (2026-12-10)
+[[gnu::always_inline]] inline Owned load_global_cell(Module* m, Layout* layout, std::size_t i, const Str* name) {
     Dict* d = m->dict;
     const Cells* c = d->cells.get();
     if (c != nullptr && c->layout == layout) [[likely]] {
         Obj v = cell_get(d, i);
         if (v.is_unset() && !c->general) v = builtin_cell(m, layout, i);
-        if (!v.is_unset() && !is_kind(v, Kind::LazyImport)) [[likely]] return Ref::share(v);
+        if (!v.is_unset() && !is_kind(v, Kind::LazyImport)) [[likely]] return Owned::share(v);
     }
     return load_global(m, name);
+}
+[[gnu::noinline]] inline Ref load_global(Module* m, Layout* layout, std::size_t i, const Str* name) {
+    return Ref::steal(load_global_cell(m, layout, i, name).release());
 }
 inline void store_global(Module* m, Layout* layout, std::size_t i, const Str* name, Ref value) {
     Dict* d = m->dict;
@@ -1401,10 +1445,10 @@ inline std::int64_t py_mod(std::int64_t a, std::int64_t d) {
     return (r != 0 && ((r < 0) != (d < 0))) ? r + d : r;
 }
 // an exact int plus a machine int within the immediate's range: the immediates' add, else int's own (a big int past 63 bits)
-inline Ref int_add_i64(Obj a, std::int64_t b) {
+inline Owned int_add_i64(Obj a, std::int64_t b) {
     std::int64_t s;
     if (a.is_small() && !__builtin_add_overflow(a.small_value(), b, &s) && s >= kSmallMin && s <= kSmallMax)
-        return Ref::steal(Obj::small(s));
+        return Owned::steal(Obj::small(s));
     return binary(BinOp::Add, a, Obj::small(b));
 }
 Ref inplace(BinOp op, Obj a, Obj b);
@@ -1440,16 +1484,16 @@ inline bool int_compare(CmpOp op, Obj a, Obj b) {
 }
 // a + b, a - b: the immediates' when both are immediates and the result is one, else the protocol's (BINARY_OP, or its in-place
 // form for an augmented assignment), whatever the operands are: so exact for any two objects
-inline Ref add_fast(Obj a, Obj b, bool inplace_ = false) {
+inline Owned add_fast(Obj a, Obj b, bool inplace_ = false) {
     std::int64_t s;
     if (a.is_small() && b.is_small() && !__builtin_add_overflow(a.small_value(), b.small_value(), &s) && s >= kSmallMin && s <= kSmallMax)
-        return Ref::steal(Obj::small(s));
+        return Owned::steal(Obj::small(s));
     return inplace_ ? inplace(BinOp::Add, a, b) : binary(BinOp::Add, a, b);
 }
-inline Ref sub_fast(Obj a, Obj b, bool inplace_ = false) {
+inline Owned sub_fast(Obj a, Obj b, bool inplace_ = false) {
     std::int64_t s;
     if (a.is_small() && b.is_small() && !__builtin_sub_overflow(a.small_value(), b.small_value(), &s) && s >= kSmallMin && s <= kSmallMax)
-        return Ref::steal(Obj::small(s));
+        return Owned::steal(Obj::small(s));
     return inplace_ ? inplace(BinOp::Sub, a, b) : binary(BinOp::Sub, a, b);
 }
 // a function object whose code is `code` (a direct call's guard: the name still holds a function of that code; a function
@@ -1461,7 +1505,7 @@ inline PyFunction* as_function(Obj v) { return static_cast<PyFunction*>(v.object
 // a body run on a new segment when the stack it runs on is short (on_new_segment's, for a typed body's direct entry)
 template <class F>
 inline Ref on_new_segment_with(F& f) {
-    return run_on_segment([](void* c) -> Ref { return (*static_cast<F*>(c))(); }, &f);
+    return run_on_segment([](void* c) -> Ref { return Ref::steal((*static_cast<F*>(c))().release()); }, &f);
 }
 Ref getattr(Obj obj, const Str* name);
 // LOAD_ATTR at a place of the program's: the lookup an instance's attribute takes is kept in the place's inline cache (refmodel

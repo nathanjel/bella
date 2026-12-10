@@ -4,8 +4,8 @@ the boxed body crosses no declaration. The emitter gives what only it knows (`Un
 place, the boxed body's labels, whether the code looks for signals, and the unit's functions a call may enter directly.
 
 The names it declares, each of a form the emitter keeps from the program's names (pipeline/backend/cpp.py, _COMPILER_NAME):
-`tvN` for L3's temporary N and `tvbN` for a box's (`int`: an `Obj` view of a frame local's exact int, or a `Ref` it owns;
-`obj`: a `Ref` it owns; `bool`: a C++ bool; `i64`: `std::int64_t`), `ctr_v` for the machine value of a range loop's variable
+`tvN` for L3's temporary N and `tvbN` for a box's (`int`: an `Obj` view of a frame local's exact int, or an `rt::Owned` it
+owns, a Ref whose destructor is inlined; `obj`: an `rt::Owned`; `bool`: a C++ bool; `i64`: `std::int64_t`), `ctr_v` for the machine value of a range loop's variable
 `v`, `ctr_v_stop` for its bound, `ctr_v_range` for the global range read at its loop."""
 from __future__ import annotations
 
@@ -27,6 +27,10 @@ class Unit:
     looks: bool                                   # BELLA_LOOK at a loop's turns, as the boxed loop
     # a function of the unit a call may enter directly, by its global name: its code object's record and its body's C++ name
     direct: Callable[[str], tuple[str, str] | None] = lambda name: None
+    # what reads a global: rt::load_global_cell when the unit lays its globals out in cells (inlined), rt::load_global otherwise
+    global_load: str = "rt::load_global"
+    # what the function returns: Ref, or rt::Owned for a body a direct call enters (its result taken over with no Ref made)
+    returns: str = "Ref"
 
 
 @dataclass
@@ -56,16 +60,19 @@ def _i64(a: T.Atom, unit: Unit) -> C.CExpr:
     return C.CName(_name(a))
 
 
-def _ref(a: T.Atom, unit: Unit, values: _Values) -> C.CExpr:
-    """An exact int or an object as a Ref to store or return: an owned temporary moved, a view shared, an immediate made."""
+def _ref(a: T.Atom, unit: Unit, values: _Values, kind: str = "Ref") -> C.CExpr:
+    """An exact int or an object as a `kind` (Ref or rt::Owned) to store or return: an owned temporary's reference handed on,
+    a view shared, an immediate made."""
     if isinstance(a, T.T) and a.n in values.owned:
-        return C.CCall("std::move", (C.CName(_name(a)),))
-    return C.CCall("Ref::share", (_obj(a, unit, values),))
+        if kind == "rt::Owned":
+            return C.CCall("std::move", (C.CName(_name(a)),))
+        return C.CCall("Ref::steal", (C.CMethod(C.CName(_name(a)), "release"),))
+    return C.CCall("Ref::share" if kind == "Ref" else "rt::Owned::share", (_obj(a, unit, values),))
 
 
 def _shared(a: T.Atom, unit: Unit, values: _Values) -> C.CExpr:
     """A new reference to an exact int or an object, the temporary keeping its own."""
-    return C.CCall("Ref::share", (_obj(a, unit, values),))
+    return C.CCall("rt::Owned::share", (_obj(a, unit, values),))
 
 
 def _stmts(body: tuple[T.Stmt, ...], unit: Unit, values: _Values) -> list[C.CStmt]:
@@ -83,13 +90,13 @@ def _stmts(body: tuple[T.Stmt, ...], unit: Unit, values: _Values) -> list[C.CStm
             case T.SetLocal(name, value):
                 out.append(C.CAssign(unit.local(name), _ref(value, unit, values)))
             case T.Return(value):
-                out.append(C.CReturn(_ref(value, unit, values)))
+                out.append(C.CReturn(_ref(value, unit, values, unit.returns)))
             case T.Let(t, op):
                 out.extend(_let(t, op, unit, values))
             case T.Declare(t):
                 values.owned.add(t.n)
                 values.declared.add(t.n)
-                out.append(C.CDecl("Ref", _name(t)))
+                out.append(C.CDecl("rt::Owned", _name(t)))
             case T.Release(t):
                 if t.n in values.owned:              # a view of a frame local holds no reference of its own
                     out.append(C.CRelease(_name(t)))
@@ -109,23 +116,23 @@ def _let(t: T.T, op: T.Op, unit: Unit, values: _Values) -> list[C.CStmt]:
 
     def owned(value: C.CExpr) -> list[C.CStmt]:
         values.owned.add(t.n)
-        return [C.CAssign(name, value)] if into else [C.CDecl("Ref", name, value)]
+        return [C.CAssign(name, value)] if into else [C.CDecl("rt::Owned", name, value)]
 
     match op:
         case T.LoadLocal(local, checked):
             if checked:                                  # it may be unbound here: UnboundLocalError, as the boxed load
                 return owned(C.CCall("rt::load_fast", (C.CName(unit.local(local)), C.CStr(local))))
             if into:
-                return owned(C.CCall("Ref::share", (C.CMethod(C.CName(unit.local(local)), "get"),)))
+                return owned(C.CCall("rt::Owned::share", (C.CMethod(C.CName(unit.local(local)), "get"),)))
             return [C.CDecl("Obj", name, C.CMethod(C.CName(unit.local(local)), "get"), const=True)]
         case T.Mod(a, divisor, _):
             return [C.CDecl("std::int64_t", name, C.CCall("rt::py_mod", (_i64(a, unit), C.CInt(divisor))), const=True)]
         case T.AddInt(a, b):
             return owned(C.CCall("rt::int_add_i64", (_obj(a, unit, values), _i64(b, unit))))
         case T.Box(a):
-            return owned(C.CCall("Ref::share", (C.CCall("Obj::small", (_i64(a, unit),)),)))
+            return owned(C.CCall("rt::Owned::steal", (C.CCall("Obj::small", (_i64(a, unit),)),)))   # an immediate: no count
         case T.LoadGlobal(g):
-            return owned(C.CCall("rt::load_global", (C.CName("M"), *unit.global_args(g))))
+            return owned(C.CCall(unit.global_load, (C.CName("M"), *unit.global_args(g))))
         case T.Arith(o, a, b, inplace):
             fn = "rt::add_fast" if o == "+" else "rt::sub_fast"
             args = (_obj(a, unit, values), _obj(b, unit, values), *((C.CName("true"),) if inplace else ()))
@@ -149,7 +156,7 @@ def _call(t: T.T, op: T.Call, unit: Unit, values: _Values, into: bool) -> list[C
     assert isinstance(op.func, T.T) and op.func.n in values.owned
     func = C.CName(_name(op.func))
     moved = set(op.moved)
-    out: list[C.CStmt] = [] if into else [C.CDecl("Ref", name)]
+    out: list[C.CStmt] = [] if into else [C.CDecl("rt::Owned", name)]
     generic_args: list[C.CExpr] = []
     mask = 0
     for i, a in enumerate(op.args):
@@ -184,7 +191,7 @@ def _range_loop(s: T.RangeLoop, unit: Unit, values: _Values) -> C.CStmt:
     out: list[C.CStmt] = [
         C.CComment(f"for {s.var} in range(...): {s.var} a machine int in {list(s.cert.bounds[s.var])} (certificate); when range is"
                    f" not the builtin or a bound no immediate, the boxed loop"),
-        C.CDecl("Ref", rng, C.CCall("rt::load_global", (C.CName("M"), *unit.global_args(s.range_name)))),
+        C.CDecl("rt::Owned", rng, C.CCall(unit.global_load, (C.CName("M"), *unit.global_args(s.range_name)))),
         *_stmts(s.prelude, unit, values),
     ]
     cond: C.CExpr = C.CNot(C.CCall("rt::is_range_type", (C.CMethod(C.CName(rng), "get"),)))

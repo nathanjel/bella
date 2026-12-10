@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-CTYPES = ("std::int64_t", "Obj", "Ref", "bool")
+CTYPES = ("std::int64_t", "Obj", "Ref", "rt::Owned", "bool")
 
 
 @dataclass(frozen=True)

@@ -23,15 +23,8 @@
 
 namespace bella {
 
-int& recursion_limit() {                         // D-17: sys.setrecursionlimit's; 1000 is CPython's default
-    static int limit = 1000;
-    return limit;
-}
 namespace {
-int& recursion_depth() {
-    static int depth = 0;
-    return depth;
-}
+int& recursion_depth() { return detail::recursion_depth_v; }   // runtime.hpp's, which FrameGuard counts inline
 
 std::unordered_map<ClassObject*, NativeFn>& constructors() {
     static std::unordered_map<ClassObject*, NativeFn> table;
@@ -3427,19 +3420,14 @@ Ref runtime_call(const char* intrinsic, Obj ns, Module* m, std::initializer_list
 }
 
 // ---- frames ----
-void detail::enter_frame() {
-    if (++recursion_depth() > recursion_limit()) {
-        --recursion_depth();
-        raise_new("RecursionError", "maximum recursion depth exceeded");
-    }
-    // A compiled call is a native frame, so a limit a program raised past what the stack holds is met by the stack first:
-    // RecursionError there too, as CPython's C raises it where its own stack is nearly used (RL-624)
-    if (static_cast<const char*>(__builtin_frame_address(0)) < bella::detail::stack_watch.soft_limit) [[unlikely]] {
-        --recursion_depth();
-        native_stack_overflow(" while calling a Python object");
-    }
+void detail::recursion_exceeded() {             // enter_frame's (runtime.hpp)
+    --recursion_depth();
+    raise_new("RecursionError", "maximum recursion depth exceeded");
 }
-void detail::leave_frame() noexcept { --recursion_depth(); }
+void detail::frame_stack_exceeded() {
+    --recursion_depth();
+    native_stack_overflow(" while calling a Python object");
+}
 void detail::enter_hidden_frame() { check_native_stack(" while calling a Python object"); }
 // The frames of quiet code that are running, innermost last. Such a module's own text warns with a stack level that counts
 // its frames (`warnings.warn(..., stacklevel=2)` in datetime.utcnow, where CPython's C says 1): the warning takes them off
@@ -3460,10 +3448,6 @@ Ref i_warnings_quiet_callers(Obj, Args a) {
     std::int64_t n = 0;
     for (auto it = quiet_frames().rbegin(); it != quiet_frames().rend() && (*it)->caller == f; ++it) ++n;
     return Ref::steal(Obj::small(n));
-}
-detail::FrameRecord*& detail::current_frame() {
-    static FrameRecord* f = nullptr;
-    return f;
 }
 
 // ---- the program ----

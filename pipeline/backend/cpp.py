@@ -321,7 +321,7 @@ class Emitter:
                 out.append(f"static Ref {fn.entry}(rt::PyFunction* fn, rt::Args args);")
             if id(fn.code) in self.direct_bodies:
                 params = "".join(f", Obj tva{k}" for k in range(len(fn.code.params)))
-                out.append(f"static Ref {self.direct_bodies[id(fn.code)]}(rt::PyFunction* fn{params});")
+                out.append(f"static rt::Owned {self.direct_bodies[id(fn.code)]}(rt::PyFunction* fn{params});")
         out.append("")
         out.append("static void init_constants() {")
         out.append("    if (constants_made) return;")
@@ -468,10 +468,10 @@ class Emitter:
                          *([self._segment(f"{fn.entry}, fn, args")] if self._shown(c) else []),
                          *(f"    Ref {self.vars[n]};" for n in params),
                          f"    rt::bind(fn, args, {{{', '.join('&' + self.vars[n] for n in params)}}});",
-                         f"    return {body}(fn{handed});", "}",
+                         f"    return Ref::steal({body}(fn{handed}).release());", "}",
                          f"// the body of {c.qualname}: from its entry, or entered directly by a typed body's call; its parameters'",
                          "// references are handed to it, and it lets them go as the function's frame does",
-                         f"static Ref {body}(rt::PyFunction* fn{''.join(f', Obj tva{k}' for k in range(len(params)))}) {{",
+                         f"static rt::Owned {body}(rt::PyFunction* fn{''.join(f', Obj tva{k}' for k in range(len(params)))}) {{",
                          *(f"    Ref {self.vars[n]} = Ref::steal(tva{k});" for k, n in enumerate(params)),
                          *([f"    if (rt::stack_short()) [[unlikely]] {{ auto again = [&] {{ return {body}(fn{handed}); }}; "
                             f"return rt::on_new_segment_with(again); }}"] if self._shown(c) else []),
@@ -856,7 +856,8 @@ class Emitter:
             layout, index, interned = self.cell(name).split(", ")
             return _C.CName(layout), _C.CInt(int(index)), _C.CName(interned)
         unit = Unit(local=lambda n: self.vars[n], global_args=global_args, label=lambda k: f"boxed_{k}", looks=self.looks,
-                    direct=self.direct_names.get)
+                    direct=self.direct_names.get, global_load="rt::load_global_cell" if self.cells else "rt::load_global",
+                    returns="rt::Owned" if id(c) in self.direct_bodies else "Ref")
         tree = typed_cpp(tb, unit)
         known = {*self.vars.values(), "frame", "M", "GLOBALS", *self.names.values(), *(f.cname for f in self.functions)}
         bodies = {body: 1 + len(self.by_code[code].code.params) for code, body in self.direct_bodies.items()}   # fn, then each argument

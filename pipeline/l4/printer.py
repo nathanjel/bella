@@ -64,7 +64,7 @@ def stmts(body: tuple[C.CStmt, ...], indent: int) -> list[str]:
                 out += stmts(body_, indent + 1)
                 out.append(f"{pad}}}")
             case C.CRelease(name):
-                out.append(f"{pad}{name} = Ref{{}};")
+                out.append(f"{pad}{name}.reset();")      # an rt::Owned (L4's temporaries)
             case C.CBreak():
                 out.append(f"{pad}break;")
             case C.CGoto(label):
