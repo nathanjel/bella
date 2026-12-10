@@ -734,8 +734,13 @@ with it), then C4 (`fib`'s direct calls, then the method benchmark), then C3 wid
   `store_run`, object-test's binding; C-3-105): the store path 1,020 -> about 420 instructions a turn, `methods` 7,310 -> 6,700 a
   turn (2,194M -> 2,011M), 347 ms (CPython 68, the host at load 5; 548 before the type cache); `strings` and start-up
   unchanged. Its cost: each target about 1 MB larger (1.1%), the code of `BELLA_SITE()`'s guarded static at each store
-  (234 bytes a site at -O1, 343 at -O0; rows has 17,622 sites and 3,887 of `BELLA_INTRINSIC()`), which the next step makes
-  cheaper. Next in C4: a class call's path to `__init__`; then C3 widened.
+  (234 bytes a site at -O1, 343 at -O0; rows has 17,622 sites and 3,887 of `BELLA_INTRINSIC()`). Both made cheaper the same
+  day: a site's slot a pointer constant-initialised to null and filled out of line, no guard, a statement expression; an
+  intrinsic's site a `constinit` static (`docs/design.md`, the inline caches): 62 bytes a site at -O1, 26 at -O0, 0 for an
+  intrinsic's; a site compiles in 1.1 ms at -O1 (5.0 before) and 0.56 at -O0 (3.2); each target 10 MB smaller (rows 83.6 ->
+  73.2 MB, its code 67.9 -> 62.7). `methods` 2,011M -> 2,029M instructions and `strings` 1,899M -> 1,890M, both from where the
+  names land in a class's `field_index` (a map keyed by the name's address: the same 1.2M lookups at deaths, 21 -> 28
+  instructions each); an index that does not depend on addresses is a later item of C4's. Next in C4: a class call's path to `__init__`; then C3 widened.
 
 * **C1, the oracle's types in L2** (2026-12-09; the author's decisions that day, DECISIONS): `pipeline/oracle.py` (mypy
   in-process on the program's own modules; the build refuses what it rejects; `BELLA_ORACLE=off` for the tests' ad-hoc

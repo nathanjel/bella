@@ -1700,3 +1700,12 @@ void detail::frame_ends(FrameRecord& f, Ref* const* locals, std::size_t n, bool 
 }
 
 }  // namespace bella
+
+namespace bella::detail {
+// a site's first use (BELLA_SITE): made, then written to its slot, so a failure to make it leaves the slot empty for the next
+Site* new_site(Site*& slot) {
+    Site* site = new Site;
+    slot = site;
+    return site;
+}
+}  // namespace bella::detail

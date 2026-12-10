@@ -27,6 +27,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -1518,8 +1519,15 @@ Ref getattr(Obj obj, const Str* name, Site* site);
 // object unless the type's own lookup gave them; "no attribute" has both (C-3-102)
 Ref load_method(Ref& owner, const Str* name, Site* site);
 // the inline cache of the place it is written, made at its first use and never let go of (a program's sites live as long as
-// the program; their entries hold no reference, a class version naming each)
-#define BELLA_SITE() ([]() -> ::bella::Site* { static ::bella::Site* const bella_site = new ::bella::Site; return bella_site; }())
+// the program; their entries hold no reference, a class version naming each). A site's own code is a load and a test: its
+// slot is a pointer constant-initialised to null and filled out of line, with no guard of a function's static, which would
+// cost each site 70 to 100 bytes more (2026-12-10, a store's site: 343 bytes a site at -O0 and 234 at -O1 with the guard and
+// the construction inline; 26 and 62 now). The guard would protect nothing: the runtime is single-threaded (threads are
+// [P2+]) and a site's entries are not synchronised either; the threads milestone decides every cache's, this slot's with
+// them. A GNU statement expression, so that a site in a unit compiled at -O0 (the library's) is no function of its own; the
+// emitter writes it only in a function's body, where one is allowed.
+namespace detail { [[gnu::cold]] Site* new_site(Site*& slot); }
+#define BELLA_SITE() ({ static constinit ::bella::Site* bella_site = nullptr; bella_site != nullptr ? bella_site : ::bella::detail::new_site(bella_site); })
 // A built-in type's own field (RL-507; object.hpp's state_get): what a prelude unit's `self._name` is, for the names the
 // prelude's classes declare as slots. An object whose type keeps a field under the name gives the field, with no lookup and
 // no hook of any class; any other object is asked as getattr, setattr and delattr ask it.
@@ -1660,7 +1668,10 @@ Ref runtime_call(const char* intrinsic, Obj ns, Module* m, std::initializer_list
 struct IntrinsicSite {
     Obj value;                                   // Unset until found in one of the two
 };
-#define BELLA_INTRINSIC() ([]() -> ::bella::IntrinsicSite* { static ::bella::IntrinsicSite* const bella_intrinsic = new ::bella::IntrinsicSite; return bella_intrinsic; }())
+// the site itself a static of the place, constant-initialised and never destroyed: no guard, no allocation, no code but its
+// address (as BELLA_SITE, a statement expression written only in a function's body)
+static_assert(std::is_trivially_destructible_v<IntrinsicSite>);
+#define BELLA_INTRINSIC() ({ static constinit ::bella::IntrinsicSite bella_intrinsic; &bella_intrinsic; })
 Ref intrinsic_call(IntrinsicSite* site, const char* intrinsic, std::initializer_list<Obj> args,
                    std::initializer_list<const Str*> kwnames = {}, std::initializer_list<Obj> kwvalues = {});
 Ref build_slice(Obj start, Obj stop, Obj step);  // BUILD_SLICE, PySlice_New: what `x[a:b:c]` makes, with no call of the type
