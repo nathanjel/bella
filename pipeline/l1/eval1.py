@@ -94,6 +94,106 @@ class Scope:
 _MISSING = object()            # the `missing` intrinsic: what super() finds absent
 
 
+# ---- LOAD_ATTR's method form on the host (phase 2's C4; refmodel Runtime.load_method, the runtime's load_method) ----------
+class _Null:
+    """What LOAD_ATTR's method form pushes where no object is to be given first (NULL)."""
+    __slots__ = ()
+
+    def __repr__(self) -> str:
+        return "NULL"
+
+
+NULL = _Null()
+_NOT_FOUND = _Null()
+_METHOD_DESCRIPTOR = 1 << 17                     # Py_TPFLAGS_METHOD_DESCRIPTOR
+_MANAGED_DICT = 1 << 4                           # Py_TPFLAGS_MANAGED_DICT
+_GENERIC_GETATTRIBUTE = object.__dict__["__getattribute__"]
+_TYPE_DICT = type.__dict__["__dict__"]
+_TYPE_MRO = type.__dict__["__mro__"]
+
+
+def _type_lookup(tp: type, name: str) -> Any:
+    """_PyType_Lookup: the first class of the MRO whose own dict has the name, read as the type keeps them (no metaclass
+    asked)."""
+    for k in _TYPE_MRO.__get__(tp, type(tp)):
+        d = _TYPE_DICT.__get__(k, type(k))
+        if name in d:
+            return d[name]
+    return _NOT_FOUND
+
+
+def _instance_dict(obj: Any, tp: type) -> Any:
+    """The dict CPython keeps for the object itself (Py_TPFLAGS_MANAGED_DICT), as its `__dict__` descriptor gives it; None
+    when there is none."""
+    for k in _TYPE_MRO.__get__(tp, type(tp)):
+        g = _TYPE_DICT.__get__(k, type(k)).get("__dict__")
+        if isinstance(g, (types.GetSetDescriptorType, types.MemberDescriptorType)):
+            try:
+                return g.__get__(obj, tp)
+            except AttributeError:
+                return None
+    return None
+
+
+def load_method(obj: Any, name: str) -> tuple[Any, Any]:
+    """_PyObject_GetMethod on the host's objects: (what `obj.name(...)` calls, the object to give it first, or NULL). A
+    function the class has (its type a method descriptor), with nothing in the object's dict before it, comes with the object
+    and no bound method is made; anything else is the attribute. A type whose tp_getattro is not PyObject_GenericGetAttr (its
+    MRO's __getattribute__ is not object's, or a class has __getattr__) reads it as getattr does, which gives any
+    AttributeError without them the name and the object; the generic way gives them only to "no attribute", and an error a
+    descriptor raises is its own (C-3-102).
+
+    The host has no read of an object's dict that makes none. A dict at tp_dictoffset (an exception's, BytesIO's, a
+    function's) is read by the plain read, which makes none (BaseException.__reduce__ and BytesIO.__getstate__ tell): the plain
+    read is the method form but for the bound method it makes when the class's function is what it finds, which is told by
+    equality and dropped. The dict CPython keeps for the object is read through `__dict__`, which makes one where it has none
+    and the plain read would make an ordinary one; the two differ only after `del obj.__dict__` (D-23's state), where CPython's
+    method form makes none: eval1 then makes the dict sharing the class's keys that the next write would, so a plain read
+    after the call, before any write, is not exact here."""
+    tp = type(obj)
+    if _type_lookup(tp, "__getattribute__") is not _GENERIC_GETATTRIBUTE or _type_lookup(tp, "__getattr__") is not _NOT_FOUND:
+        return getattr(obj, name), NULL
+    descr = _type_lookup(tp, name)
+    get: Any = None
+    method = False
+    if descr is not _NOT_FOUND:
+        kind = type(descr)
+        get = _type_lookup(kind, "__get__")
+        if get is _NOT_FOUND:
+            get = None
+        if kind.__flags__ & _METHOD_DESCRIPTOR:
+            method = True
+        elif get is not None and (_type_lookup(kind, "__set__") is not _NOT_FOUND
+                                  or _type_lookup(kind, "__delete__") is not _NOT_FOUND):
+            return get(descr, obj, tp), NULL
+    if not tp.__flags__ & _MANAGED_DICT:
+        found = getattr(obj, name)
+        if method and get is not None:
+            bound = get(descr, obj, tp)
+            if type(found) is type(bound) and found == bound:
+                return descr, obj
+        return found, NULL
+    d = _instance_dict(obj, tp)
+    if d is not None:
+        found = dict.get(d, name, _NOT_FOUND)
+        if found is not _NOT_FOUND:
+            return found, NULL
+    if method:
+        return descr, obj
+    if get is not None:
+        return get(descr, obj, tp), NULL
+    if descr is not _NOT_FOUND:
+        return descr, NULL
+    return getattr(obj, name), NULL              # nothing has it: PyObject_GetAttr's error, with the name and the object
+
+
+def method_form(e: L.Call) -> bool:
+    """maybe_optimize_method_call: a call of an attribute with no starred argument, no `**` and fewer than 30 stack items is
+    made as a method call (an imported module's attribute is not, which reads the same either way)."""
+    return isinstance(e.func, L.GetAttr) and not any(isinstance(a, L.Starred) for a in e.args) \
+        and all(k is not None for k, _ in e.kwargs) and len(e.args) + len(e.kwargs) + (1 if e.kwargs else 0) < 30
+
+
 def __bella_call__(fn: Any, args: Any, kwargs: Any) -> Any:
     # a call with no keyword items passes no dict (CALL); one with any, even an empty **{},
     # passes the dict (CALL_FUNCTION_EX): a C type that refuses keywords can tell the two apart
@@ -1074,8 +1174,13 @@ class Interpreter:
             if isinstance(e, L.Call) and not isinstance(e.func, L.Intrinsic) and \
                     not (isinstance(e.func, L.Name) and e.func.id == "__bind__") and \
                     not any(isinstance(a, L.Starred) for a in e.args) and all(k is not None for k, _ in e.kwargs):
-                fn = yield from self.gexpr(e.func, scope)
-                args: list[Any] = []
+                owner: Any = NULL
+                if method_form(e):
+                    assert isinstance(e.func, L.GetAttr)
+                    fn, owner = load_method((yield from self.gexpr(e.func.obj, scope)), e.func.name)
+                else:
+                    fn = yield from self.gexpr(e.func, scope)
+                args: list[Any] = [] if owner is NULL else [owner]
                 for a in e.args:
                     args.append((yield from self.gexpr(a, scope)))
                 kwargs: dict[str, Any] = {}
@@ -1455,10 +1560,17 @@ class Interpreter:
                 value = self.expr(e.args[1], scope)
                 self.store(name.value, value, scope)
                 return value
-            fn = self.expr(e.func, scope)
-            if any(fn is h for h in _HOST_STATE):
+            owner: Any = NULL
+            if method_form(e):
+                assert isinstance(e.func, L.GetAttr)
+                fn, owner = load_method(self.expr(e.func.obj, scope), e.func.name)
+            else:
+                fn = self.expr(e.func, scope)
+            if owner is NULL and any(fn is h for h in _HOST_STATE):
                 return self._host_state(fn, e, scope)
             args, kwargs = self.arguments(e, fn, scope)
+            if owner is not NULL:
+                args = [owner, *args]
             return caller_for(_module_of(scope))(fn, args, kwargs if e.kwargs else None)
         if isinstance(e, L.Lambda):
             return self.function(e, scope)

@@ -4124,6 +4124,7 @@ void init_types() {
         static_cast<GetSet*>(t.type->attrs.find(N(n))->object())->deletable = true;
     // descriptors' own __get__ (and a getset's __set__ and __delete__)
     for (ClassObject* c : {t.function, t.method_descriptor, t.classmethod_descriptor, t.wrapper_descriptor, t.getset_descriptor, t.member_descriptor, t.method}) method(c, "__get__", get_native);
+    t.function->method_descriptor = true;        // Py_TPFLAGS_METHOD_DESCRIPTOR: LOAD_ATTR's method form gives a function unbound (load_method)
     for (ClassObject* c : {t.method_descriptor, t.classmethod_descriptor, t.wrapper_descriptor, t.method_wrapper}) {   // descr_members, descr_getset, wrapper_getsets
         auto member = [&](const char* name, Ref (*get)(Obj)) {
             auto* g = new GetSet(name, c, get, nullptr);

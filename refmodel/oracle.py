@@ -76,6 +76,44 @@ def _ns_code(kind: str, name: str) -> types.CodeType:
     return _NS_CODES[key]
 
 
+_CALLS: dict[str, Any] = {}
+
+
+def _call_function(name: str) -> Any:
+    """A function that calls `o.name()` as a program does (LOAD_ATTR's method form, then CALL), run on CPython's side; one a
+    name, so CPython's specialising applies."""
+    if name not in _CALLS:
+        scratch: dict[str, Any] = {}
+        exec(compile(f"def f(o):\n    return o.{name}()\n", "<call>", "exec"), scratch)  # noqa: S102 -- the oracle's own text
+        _CALLS[name] = scratch["f"]
+    return _CALLS[name]
+
+
+def _real_function(tag: str) -> Any:
+    """CPython's side of a model function: it says which it is and what it was given."""
+    def fn(*args: Any) -> Any:
+        return ("M", tag, tuple(_norm(a) for a in args))
+    fn.bella_tag = tag  # type: ignore[attr-defined]
+    return fn
+
+
+def _settled(v: Any) -> None:
+    """A model object a read made and nothing holds (a bound method getattr made) dies as the read ends, as CPython's does."""
+    if isinstance(v, RefObject) and v.alive and v.refs == 0:
+        incref(v)
+        decref(v)
+
+
+def _read(fn: Any) -> Any:
+    """A model read as the program makes it: its value normalised, then let go of (_settled)."""
+    def run() -> Any:
+        v = fn()
+        out = _norm(v)
+        _settled(v)
+        return out
+    return run
+
+
 class Mismatch(AssertionError):
     pass
 
@@ -135,6 +173,12 @@ def _norm(v: Any) -> Any:
         return ("R", v.revival)
     if isinstance(v, (RefObject, Tagged)) and getattr(v, "tag", None) is not None:
         return ("T", v.tag)
+    if isinstance(v, RefObject) and v.cls.static and v.cls.name == "method":      # a bound method: its function and object
+        return ("BM", _norm(v.state["__func__"]), _norm(v.state["__self__"]))
+    if isinstance(v, types.MethodType):
+        return ("BM", _norm(v.__func__), _norm(v.__self__))
+    if isinstance(v, types.FunctionType) and hasattr(v, "bella_tag"):
+        return ("T", v.bella_tag)
     if CURRENT is not None and (isinstance(v, RefObject) or type(v) in CURRENT.real_classes):
         return ("O", CURRENT.which(v))
     if CURRENT is not None and isinstance(v, (O.RefModule, types.ModuleType)):
@@ -201,6 +245,10 @@ class World:
         self.kept_r: list[Any] = []
         self.reviver_weaks: list[tuple[RefWeak, Any]] = []
         self.rt = Runtime()
+        self.function_m, self.method_m = O.function_classes(self.heap)   # functions in classes, and their bound methods
+        self.functions = 0
+        self.function_weaks: list[Any] = []    # CPython's side logs a function's death by a weak reference's callback
+        self.method_names: list[str] = []      # the names a function was installed under, which calls favour
         # ---- model classes -----------------------------------------------------------------
         A = RefClass("A", promoted=("x", "y"), attrs={"cv": 10})
         B = RefClass("B", (A,), promoted=("z",))
@@ -403,12 +451,12 @@ class World:
     def op_get(self, obj_i: int, name: str, computed: bool = False) -> tuple[Outcome, Outcome]:
         m, r = self.objects[obj_i]
         site = self.sites["<computed>" if computed else name]
-        return _outcome(lambda: self.rt.getattr(m, name, site)), _outcome(lambda: getattr(r, name))
+        return _outcome(_read(lambda: self.rt.getattr(m, name, site))), _outcome(lambda: getattr(r, name))
 
     def op_optget(self, obj_i: int, name: str) -> tuple[Outcome, Outcome]:
         """getattr with a default: the model's lookup that reports absence without an error (RL-1082)."""
         m, r = self.objects[obj_i]
-        return (_outcome(lambda: ABSENT if (v := self.rt.optional_getattr(m, name)) is UNSET else v),
+        return (_outcome(_read(lambda: ABSENT if (v := self.rt.optional_getattr(m, name)) is UNSET else v)),
                 _outcome(lambda: getattr(r, name, ABSENT)))
 
     def op_set(self, obj_i: int, name: str, value: Any) -> tuple[Outcome, Outcome]:
@@ -599,7 +647,7 @@ class World:
     def op_del_dict(self, obj_i: int, then: str, name: str, value: Any, probe: Any) -> tuple[Outcome, Outcome]:
         """del obj.__dict__, and the first thing asked of the object after it, as one operation: the sweep that follows
         every operation is a plain read, which would settle every dropped object the same way. `then` is "none" (the
-        next thing decides), "get", "set", "del" or "expose". With a probe (name, tag, name, tag) two tagged values are
+        next thing decides), "get", "set", "del", "expose" or "call" (`o.name()`, which leaves it as it is). With a probe (name, tag, name, tag) two tagged values are
         then stored under the two names and the dict is deleted again, so that the order in which they die says which
         dict the object had: the one that shares the class's keys, or an ordinary one."""
         m, r = self.objects[obj_i]
@@ -608,13 +656,15 @@ class World:
         def model() -> Any:
             self.rt.del_dict(m)
             if then == "get":
-                first = _outcome(lambda: self.rt.getattr(m, name, self.sites[name]))
+                first = _outcome(_read(lambda: self.rt.getattr(m, name, self.sites[name])))
             elif then == "set":
                 first = _outcome(lambda: self.rt.setattr(m, name, vm))
             elif then == "del":
                 first = _outcome(lambda: self.rt.delattr(m, name))
             elif then == "expose":
                 first = _outcome(lambda: len(self.rt.expose_dict(m)))
+            elif then == "call":
+                first = _outcome(lambda: self._call_method_m(m, name))
             else:
                 first = ("value", None)
             if probe is not None:
@@ -638,6 +688,8 @@ class World:
                 first = _outcome(lambda: delattr(r, name))
             elif then == "expose":
                 first = _outcome(lambda: len(r.__dict__))
+            elif then == "call":
+                first = _outcome(lambda: _call_function(name)(r))
             else:
                 first = ("value", None)
             if probe is not None:
@@ -721,6 +773,51 @@ class World:
         decref(model)                                  # the classes hold them now
         return out
 
+    def op_install_method(self, cls_i: int, name: str) -> tuple[Outcome, Outcome]:
+        """A function in a class (C-3-102): the model's a method descriptor of its function type, CPython's a function that
+        says which it is and what it was given. Its death is logged on both sides (CPython's by a weak reference's
+        callback, which runs as it dies)."""
+        mc, rc = self.classes[cls_i]
+        self.functions += 1
+        tag = f"f{self.functions}"
+        model = RefObject(self.function_m, tag=tag)
+        incref(model)                                  # the caller's reference, until the operation returns
+        real = _real_function(tag)
+        deaths = self.real_deaths
+        self.function_weaks.append(weakref.ref(real, lambda _w: deaths.append(tag)))
+        if name not in self.method_names:
+            self.method_names.append(name)
+        out = _outcome(lambda: mc.set_attr(name, model)), _outcome(lambda: setattr(rc, name, real))
+        decref(model)                                  # the classes hold them now
+        return out
+
+    def _call_m(self, fn: Any, args: tuple[Any, ...]) -> Any:
+        """A call on the model's side: a function says which it is and what it was given, a bound method calls its function
+        with its object first; nothing else of the world's is callable (ints, tags, tuples, its objects and modules)."""
+        if isinstance(fn, RefObject) and fn.cls is self.function_m:
+            return ("M", fn.tag, tuple(_norm(a) for a in args))
+        if isinstance(fn, RefObject) and fn.cls is self.method_m:
+            return self._call_m(fn.state["__func__"], (fn.state["__self__"], *args))
+        raise TypeError("not callable")
+
+    def op_call(self, obj_i: int, name: str) -> tuple[Outcome, Outcome]:
+        """`o.name()` (C-3-102): the model's method form (Runtime.load_method) and a call of what it found, CPython's
+        LOAD_ATTR and CALL. What the load gives is the caller's until the call returns (CALL lets go of the object, then
+        the callable); a bound method getattr made dies there."""
+        m, r = self.objects[obj_i]
+        return _outcome(lambda: self._call_method_m(m, name)), _outcome(lambda: _call_function(name)(r))
+
+    def _call_method_m(self, m: RefObject, name: str) -> Any:
+        """`m.name()` on the model's side (op_call)."""
+        fn, owner = self.rt.load_method(m, name, self.sites[name])
+        incref(fn)
+        incref(owner)
+        try:
+            return self._call_m(fn, () if owner is None else (owner,))
+        finally:
+            decref(owner)
+            decref(fn)
+
     def op_promote_descriptor(self, desc_i: int) -> tuple[Outcome, Outcome]:
         """Add __set__ to a descriptor's *class*: it becomes a data descriptor without any
         change to the classes that hold it (review round three, finding 3)."""
@@ -766,6 +863,7 @@ class World:
         del old, old_r
         mc, rc = self._make_runtime_class(variant)
         self.classes.append((mc, rc))
+        self.real_classes.add(rc)                      # _norm names its objects (a bound method's __self__ is one)
         self.objects += [(RefObject(mc), rc()) for _ in RUNTIME_OBJECTS]
         for m, _ in self.objects[-len(RUNTIME_OBJECTS):]:
             incref(m)
@@ -1490,11 +1588,16 @@ class World:
         for i, (m, r) in enumerate(self.objects):
             for name in NAMES:
                 site = self.sites[name]
-                om = _outcome(functools.partial(self.rt.getattr, m, name, site))
+                om = _outcome(_read(functools.partial(self.rt.getattr, m, name, site)))
                 orr = _outcome(functools.partial(getattr, r, name))
                 if om != orr:
                     raise Mismatch(f"sweep obj{i}.{name}: model {om!r} != cpython {orr!r}\nlog:\n"
                                    + "\n".join(map(repr, self.log)))
+                if name in self.method_names:          # the call through the same site, where a function may answer
+                    om, orr = self.op_call(i, name)
+                    if om != orr:
+                        raise Mismatch(f"sweep obj{i}.{name}(): model {om!r} != cpython {orr!r}\nlog:\n"
+                                       + "\n".join(map(repr, self.log)))
 
     def real_sweep(self) -> list[Outcome]:
         """CPython's side of a sweep, in its order: every object, every name."""
@@ -1542,15 +1645,19 @@ class World:
             return ("release_kept",)
         if roll < 0.18:
             obj_i = rng.randrange(n_obj)
-            then = rng.choice(("none", "none", "get", "get", "get", "set", "set", "del", "expose"))
+            then = rng.choice(("none", "none", "get", "get", "get", "set", "set", "del", "expose", "call", "call"))
             value = self.new_tag() if then == "set" and rng.random() < 0.6 else rng.randrange(100)
             probe = self.probe_names(rng, obj_i) if rng.random() < 0.7 else None
-            return ("del_dict", obj_i, then, rng.choice(NAMES), value, probe)
+            pool = self.method_names if then == "call" and self.method_names and rng.random() < 0.7 else NAMES
+            return ("del_dict", obj_i, then, rng.choice(pool), value, probe)
         if roll < 0.215:
             first, second = rng.sample(NAMES, 2)
             return ("probe", rng.randrange(n_obj), rng.random() < 0.5, (first, second, self.new_tag(), self.new_tag(), self.new_tag(), self.new_tag()))
-        if roll < 0.27:
+        if roll < 0.25:
             return ("get", rng.randrange(n_obj), rng.choice(NAMES), rng.random() < 0.2)
+        if roll < 0.27:
+            names = self.method_names if self.method_names and rng.random() < 0.7 else NAMES
+            return ("call", rng.randrange(n_obj), rng.choice(names))
         if roll < 0.30:
             return ("optget", rng.randrange(n_obj), rng.choice(NAMES))
         if roll < 0.58:
@@ -1572,8 +1679,10 @@ class World:
             return ("set_class_attr", rng.randrange(len(self.classes)), rng.choice(NAMES), value)
         if roll < 0.89:
             return ("del_class_attr", rng.randrange(len(self.classes)), rng.choice(NAMES))
-        if roll < 0.94:
+        if roll < 0.92:
             return ("install_descriptor", rng.randrange(len(self.classes)), rng.choice(NAMES), rng.random() < 0.5)
+        if roll < 0.94:
+            return ("install_method", rng.randrange(len(self.classes)), rng.choice(NAMES))
         if self.descriptors and roll < 0.97:
             return ("promote_descriptor", rng.randrange(len(self.descriptors)))
         if self.descriptors:

@@ -1511,6 +1511,12 @@ Ref getattr(Obj obj, const Str* name);
 // LOAD_ATTR at a place of the program's: the lookup an instance's attribute takes is kept in the place's inline cache (refmodel
 // Site, CacheEntry; design section 3), valid while the class's version is the same; anything else as getattr (Question 82)
 Ref getattr(Obj obj, const Str* name, Site* site);
+// LOAD_ATTR's method form (_PyObject_GetMethod; phase 2's C4, refmodel Runtime.load_method): the callable, `owner` kept as the
+// object to give it first when it is a function the object's class has (no bound method is made), else let go of once the
+// attribute is read, as LOAD_ATTR lets go of the owner. A type whose tp_getattro is its own (a class, a module, super, a bound
+// method, a class with __getattr__) reads the attribute as getattr does. An AttributeError a descriptor raises keeps no name and
+// object unless the type's own lookup gave them; "no attribute" has both (C-3-102)
+Ref load_method(Ref& owner, const Str* name, Site* site);
 // the inline cache of the place it is written, made at its first use and never let go of (a program's sites live as long as
 // the program; their entries hold no reference, a class version naming each)
 #define BELLA_SITE() ([]() -> ::bella::Site* { static ::bella::Site* const bella_site = new ::bella::Site; return bella_site; }())
@@ -1518,6 +1524,13 @@ Ref getattr(Obj obj, const Str* name, Site* site);
 // prelude's classes declare as slots. An object whose type keeps a field under the name gives the field, with no lookup and
 // no hook of any class; any other object is asked as getattr, setattr and delattr ask it.
 Ref state_get(Obj obj, const Str* name);
+// a method call's load of a prelude's own field (the emitter's GetAttr.method): the field, read as state_get reads it, and the
+// object let go of as LOAD_ATTR lets go of the owner; what it gives is called as it is
+inline Ref state_get_load(Ref& owner, const Str* name) {
+    Ref out = state_get(owner.get(), name);
+    owner = Ref{};
+    return out;
+}
 Ref optional_state(Obj obj, const Str* name);                // Unset when the field holds nothing
 void state_set(Obj obj, const Str* name, Obj value);
 void state_del(Obj obj, const Str* name);
@@ -1606,6 +1619,31 @@ inline Ref invoke_kw_moving(Obj f, std::initializer_list<Obj> args, std::initial
 }
 Ref invoke_kw(Obj f, std::initializer_list<Obj> pos, std::initializer_list<const Str*> names,
             std::initializer_list<Obj> values);
+// CALL after load_method: the first of the arguments is the object it kept, given first, or Unset when what it found is called
+// as it is (the mask's first place is the object's, and goes with it)
+inline Ref invoke_method_moving(Obj f, std::initializer_list<Obj> args, std::uint64_t mask, bool callable = false) {
+    const Obj* data = args.begin();
+    std::size_t n = args.size();
+    if (data->is_unset()) {
+        ++data;
+        --n;
+        mask >>= 1;
+    }
+    Handed handed{data, n, {mask, {}, nullptr, callable}, f};
+    return invoke(f, Args{data, n, nullptr, 0, &handed.handover});
+}
+inline Ref invoke_kw_method_moving(Obj f, std::initializer_list<Obj> args, std::initializer_list<const Str*> names,
+                                   std::uint64_t mask, bool callable = false) {
+    const Obj* data = args.begin();
+    std::size_t n = args.size();
+    if (data->is_unset()) {
+        ++data;
+        --n;
+        mask >>= 1;
+    }
+    Handed handed{data, n, {mask, {}, nullptr, callable}, f};
+    return invoke(f, Args{data, n - names.size(), names.begin(), names.size(), &handed.handover});
+}
 // CALL_FUNCTION_EX; kwargs Unset for none. handed: bit 0 when the caller handed over its count of args (the tuple), bit 1 of
 // kwargs (the dict), which a Python function's binding lets go of once it has its arguments, else the call when it returns
 Ref call_ex(Obj f, Obj args, Obj kwargs, unsigned handed = 0);

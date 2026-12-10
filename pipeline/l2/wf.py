@@ -162,6 +162,10 @@ class _Checker:
             self.use(code, live, a)
         if isinstance(o, G.Yield) and self.lifetimes and isinstance(o.value, G.Temp):
             live.discard(o.value.n)        # YIELD_VALUE hands the value to the caller at the suspension
+        if isinstance(o, G.GetAttr) and o.method and not isinstance(o.obj, G.Temp):
+            self.fail(code, f"getattr {o.name!r}: a method load's object is no temporary it may keep or empty")
+        if isinstance(o, G.Call) and o.method and (not o.args or not isinstance(o.args[0], G.Temp)):
+            self.fail(code, "call: a method call's first argument is no method load's object")
         if isinstance(o, (G.Call, G.CallEx)) and o.moved:
             given = [*o.args, *(v for _, v in o.kw)] if isinstance(o, G.Call) else [o.args, o.kwargs]
             for i in o.moved:

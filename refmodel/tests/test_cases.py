@@ -590,6 +590,107 @@ def test_a_class_statements_static_attributes_promoted_are_its_dicts() -> None:
     assert RefClass("Ordinary", static_attributes=("a",), dict_kind="plain").promote(("a",)) == ()
 
 
+def test_the_method_form_gives_the_function_and_the_object_c_3_102() -> None:
+    """Runtime.load_method (LOAD_ATTR's method form, phase 2's C4): a function the class has comes with the object and no
+    bound method; the instance's own value, a data descriptor, a class with __getattr__ and a plain class attribute come
+    as getattr gives them, with no object. The site's plans are getattr's, so one site serves both. A bound method getattr
+    makes holds the function and the object and lets go of them in that order (method_dealloc)."""
+    from refmodel import objects as O
+    _fresh_heap()
+    rt = Runtime()
+    function, method = O.function_classes(O.HEAP)
+    f = RefObject(function, tag="f")
+    O.incref(f)
+    C = RefClass("C", attrs={"m": f, "cv": 7})
+    H = RefClass("H", attrs={"m": f, "__getattr__": lambda obj, name: ("hook", name)})
+    O.decref(f)
+    o, h = RefObject(C), RefObject(H)
+    O.incref(o)
+    O.incref(h)
+    site = Site()
+    assert rt.load_method(o, "m", site) == (f, o) and (site.hits, site.misses) == (0, 1)
+    assert rt.load_method(o, "m", site) == (f, o) and site.hits == 1
+    bound = rt.getattr(o, "m", site)                 # the same site, getattr's way: a bound method
+    assert bound.cls is method and bound.state["__func__"] is f and bound.state["__self__"] is o and site.hits == 2
+    assert rt.load_method(o, "cv", site) == (7, None)
+    _store(rt, o, "m", "own")                        # the instance's own value shadows the function
+    own, given = rt.load_method(o, "m", site)
+    assert getattr(own, "tag", None) == "own" and given is None
+    rt.delattr(o, "m")
+    assert rt.load_method(o, "m", site) == (f, o)
+    found, given = rt.load_method(h, "m")            # __getattr__: tp_getattro is the hook's, and the read is getattr's
+    assert found.cls is method and given is None
+    O.incref(found)                                  # the call's reference, let go of when it returns: the method dies
+    O.decref(found)
+    H.del_attr("m")
+    assert rt.load_method(h, "other") == (("hook", "other"), None)
+    D = O.make_descriptor_class("D", lambda d, obj, owner: "from-get", lambda d, obj, v: None)
+    desc = RefObject(D)
+    O.incref(desc)
+    C.set_attr("m", desc)                            # a data descriptor of the name: its __get__ answers
+    O.decref(desc)
+    assert rt.load_method(o, "m", site) == ("from-get", None)
+    g = RefObject(function, tag="g")
+    O.incref(g)
+    C.set_attr("m", g)
+    O.decref(g)
+    O.incref(bound)                                  # the old bound method keeps f alive after the class lets go of it
+    _deaths()
+    C.del_attr("m")
+    assert _deaths() == ["g"]
+    O.decref(bound)                                  # method_dealloc: the function, then the object
+    assert _deaths() == ["f"] and o.alive
+    try:
+        rt.load_method(o, "m", site)
+    except AttributeError:
+        pass
+    else:
+        raise AssertionError("a deleted method is missing")
+
+
+def test_the_method_form_leaves_a_dropped_object_as_it_is_c_3_58() -> None:
+    """After `del obj.__dict__` the method form asks nothing of the object, whatever the class answers: a function, a
+    plain class attribute or nothing (_PyObject_GetMethod finds the managed dict missing). getattr's read gives it an
+    ordinary dict, and so does the method form of a class with __getattr__, which is getattr's (measured on 3.15.2,
+    2026-12-10; this ended D-23)."""
+    from refmodel import objects as O
+    _fresh_heap()
+    rt = Runtime()
+    function, _method = O.function_classes(O.HEAP)
+    f = RefObject(function, tag="f")
+    O.incref(f)
+    C = RefClass("C", attrs={"m": f, "cv": 7})
+    H = RefClass("H", attrs={"m": f, "__getattr__": lambda obj, name: ("hook", name)})
+    O.decref(f)
+    o, h = RefObject(C), RefObject(H)
+    O.incref(o)
+    O.incref(h)
+    rt.del_dict(o)
+    site = Site()
+    assert rt.load_method(o, "m", site) == (f, o) and _dict_state(o) == (True, "none")
+    assert rt.load_method(o, "m", site) == (f, o) and site.hits == 1 and _dict_state(o) == (True, "none")
+    assert rt.load_method(o, "cv", site) == (7, None) and _dict_state(o) == (True, "none")
+    try:
+        rt.load_method(o, "nope")
+    except AttributeError:
+        pass
+    else:
+        raise AssertionError("nothing has it")
+    assert _dict_state(o) == (True, "none")
+    rt.setattr(o, "z", 1)                            # the write still decides: the dict that shares the class's keys
+    assert _dict_state(o) == (False, "shared")
+    rt.del_dict(o)
+    bound = rt.getattr(o, "m", site)                 # getattr's read: an ordinary one
+    assert _dict_state(o) == (False, "plain")
+    O.incref(bound)
+    O.decref(bound)
+    rt.del_dict(h)
+    found, given = rt.load_method(h, "m")            # with the hook, getattr's read
+    assert given is None and _dict_state(h) == (False, "plain")
+    O.incref(found)
+    O.decref(found)
+
+
 def test_rebinding_deleting_and_dicts_c_9_08() -> None:
     from refmodel import objects as O
     _fresh_heap()

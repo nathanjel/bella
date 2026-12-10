@@ -1,6 +1,6 @@
 """`del obj.__dict__` compiled, against CPython on the same machine. Case C-3-58 compares which dict the object gets by the order
-in which its values go; here are the words of the refusals, which the case does not print, and the one row in which a compiled
-program and both evaluators differ from CPython: a method call as the first thing asked of the object, deviation D-23; and the
+in which its values go; here are the words of the refusals, which the case does not print, the method call as the first thing
+asked of the object (deviation D-23 until the method form, 2026-12-10) with the row in which the evaluators still differ; and the
 kind of dict (case C-3-59) of forty more types."""
 from __future__ import annotations
 
@@ -91,6 +91,7 @@ o.y = V("y")
 del o
 print(" ".join(log))
 """
+D23_READ = D23.replace("o.m()\n", "o.m()\no.m\n")
 
 
 # which dict an instance has, for forty more types than case C-3-59 prints: "a b" shares the class's keys, "b a" is an ordinary dict
@@ -185,22 +186,25 @@ def test_the_kind_of_dict_of_forty_more_types() -> None:
     same(KINDS)
 
 
-def test_d23_a_method_call_first_is_a_plain_read() -> None:
-    """Deviation D-23 (the author's decision of 2026-11-11, to reconsider): CPython's call form asks nothing of the instance
-    (_PyObject_GetMethod), so after it the write still decides and the object gets the dict that shares the class's keys; the
-    compiler does not tell a call's load from a plain one, so the call is the plain read that gives it an ordinary dict. When
-    this test fails because the two agree, the deviation is over: remove it from the register and the specification."""
-    evaluated, cpython = test_frontend_eval1.both(D23)
-    assert cpython == "y z\n" and evaluated == "z y\n"
-    evaluated2, cpython = test_l2.both(D23)
-    assert cpython == "y z\n" and evaluated2 == "z y\n"
+def test_a_method_call_first_asks_nothing_of_the_instance() -> None:
+    """CPython's call form asks nothing of the instance (_PyObject_GetMethod), so after `del obj.__dict__` the write still
+    decides and the object gets the dict that shares the class's keys. The compiler tells a call's load from a plain one
+    (phase 2's C4, 2026-12-10), which ended deviation D-23: a compiled program and both evaluators agree. A plain read after the
+    call gives the object an ordinary dict, in CPython and compiled; the evaluators read the host object's dict through its
+    `__dict__`, which makes the sharing one where CPython's method form makes none (eval1's load_method), and differ there.
+    When their row fails because they agree, the note in eval1's load_method goes."""
+    for program in (D23, D23_READ):
+        evaluated, cpython = test_frontend_eval1.both(program)
+        evaluated2, _ = test_l2.both(program)
+        assert (cpython, evaluated, evaluated2) == (("y z\n",) * 3 if program is D23 else ("z y\n", "y z\n", "y z\n"))
     if shutil.which("g++") is None:
         return
     env = dict(os.environ, PYTHONHASHSEED="0")
-    with tempfile.TemporaryDirectory() as tmp:
-        prog = Path(tmp, "prog.py")
-        prog.write_text(textwrap.dedent(D23), encoding="utf-8")
-        ref = subprocess.run([sys.executable, str(prog)], capture_output=True, text=True, check=False, env=env, cwd=tmp)
-        got = subprocess.run([str(build(prog, "prog.py"))], capture_output=True, text=True, check=False, env=env, cwd=tmp)
-    assert (ref.stdout, ref.returncode) == ("y z\n", 0)
-    assert (got.stdout, got.returncode) == ("z y\n", 0), got.stderr
+    for program, want in ((D23, "y z\n"), (D23_READ, "z y\n")):
+        with tempfile.TemporaryDirectory() as tmp:
+            prog = Path(tmp, "prog.py")
+            prog.write_text(textwrap.dedent(program), encoding="utf-8")
+            ref = subprocess.run([sys.executable, str(prog)], capture_output=True, text=True, check=False, env=env, cwd=tmp)
+            got = subprocess.run([str(build(prog, "prog.py"))], capture_output=True, text=True, check=False, env=env, cwd=tmp)
+        assert (ref.stdout, ref.returncode) == (want, 0)
+        assert (got.stdout, got.returncode) == (want, 0), got.stderr

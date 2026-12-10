@@ -538,6 +538,14 @@ class _Code:
             args = tuple(self.expr(a) for a in e.args)
             kw = tuple((k, self.expr(v)) for k, v in e.kwargs if k is not None)
             return self.let(G.Runtime(e.func.name, args, kw))
+        if isinstance(e.func, L.GetAttr) and simple and len(e.args) + len(e.kwargs) + (1 if e.kwargs else 0) < 30:
+            # maybe_optimize_method_call: LOAD_ATTR's method form, the object kept for the call as its first argument when the
+            # class's function is found (GetAttr.method, Call.method). A name the module imports is called the plain way in
+            # CPython (is_import_originated); its object, a module, reads the attribute as getattr does either way
+            meth, owner = self.method_load(e.func)
+            args = (owner, *(self.expr(a) for a in e.args))
+            kw = tuple((k, self.expr(v)) for k, v in e.kwargs if k is not None)
+            return self.let(G.Call(meth, args, kw, method=True))
         fn = self.expr(e.func)
         # codegen_call_helper_impl: past _PY_STACK_USE_GUIDELINE (30) the call is CALL_FUNCTION_EX, its arguments built into a
         # tuple and a dict even with no star (review A49, RL-1110)
@@ -582,6 +590,19 @@ class _Code:
         if star is not None:
             positional = self.let(G.Runtime("call_args_tuple", (star,)))   # _MAKE_CALLARGS_A_TUPLE
         return self.let(G.CallEx(fn, positional, kwargs))
+
+    def method_load(self, f: L.GetAttr) -> tuple[G.Temp, G.Temp]:
+        """The callable and the object of a method call, at the attribute's line as expr() would put them: the object in a
+        temporary of its own, which the load may empty (a constant, or a stack value another expression reads, is copied)."""
+        saved = self.expr_line
+        self.expr_line = f.line or saved
+        try:
+            owner = self.expr(f.obj)
+            if not isinstance(owner, G.Temp) or owner in self.expression_temps.values():
+                owner = self.let(G.Copy(owner))
+            return self.let(G.GetAttr(owner, f.name, method=True)), owner
+        finally:
+            self.expr_line = saved
 
     def display(self, e: L.ListLit | L.TupleLit | L.SetLit) -> G.Temp:
         kind = "set" if isinstance(e, L.SetLit) else "tuple" if isinstance(e, L.TupleLit) else "list"

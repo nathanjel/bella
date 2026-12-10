@@ -14,7 +14,7 @@ a driver that fails for any reason kills what it started. Nothing here sleeps an
 Also here: the words of every refusal of the _signal functions (cases C-7-75 and C-7-76 print classes only), the rows those
 cases leave out (a signal left waiting behind a handler that raised, or owed when a call that waits begins; a child that
 signals the program), and, at the end and marked so, what a build with fidelity="lean" does instead (deviation D-24), pinned
-the way test_instance_dict.py pins D-23."""
+the way test_instance_dict.py pinned D-23."""
 from __future__ import annotations
 
 import os
@@ -1951,7 +1951,7 @@ def test_a_wait_nobody_can_end_waits_for_a_signal() -> None:
 # A lean build has no look in generated code (no BELLA_LOOK at a function's entry or a loop's turn), does not install
 # default_int_handler at start (SIGINT stays as the program found it), and gives a handler None for its frame; every look
 # that lives in the runtime library stays. The first three tests pin what differs from CPython the way test_instance_dict.py
-# pins D-23: CPython's answer and the lean build's are each asserted against its own literal, so a test fails when the two
+# pinned D-23 (and pins the evaluators' row after a method call): CPython's answer and the lean build's are each asserted against its own literal, so a test fails when the two
 # come to agree. CPython's literals were measured on 3.15.2, the lean build's on its first run (2026-11-11). The last
 # test is no deviation: where only the runtime's own looks matter a lean build must still say what CPython says.
 

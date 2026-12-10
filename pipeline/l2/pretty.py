@@ -52,8 +52,8 @@ def op(o: G.Op) -> str:
             return f"truth({atom(a)})"
         case G.Compare(o_, a, b):
             return f"compare({o_}, {atom(a)}, {atom(b)})"
-        case G.GetAttr(obj, name, cache):
-            return f"getattr({atom(obj)}, {name!r})" + (f"@{cache}" if cache else "")
+        case G.GetAttr(obj, name, cache, method):
+            return f"{'load_method' if method else 'getattr'}({atom(obj)}, {name!r})" + (f"@{cache}" if cache else "")
         case G.SetAttr(obj, name, value):
             return f"setattr({atom(obj)}, {name!r}, {atom(value)})"
         case G.DelAttr(obj, name):
@@ -68,10 +68,10 @@ def op(o: G.Op) -> str:
             return f"iter({atom(a)})"
         case G.ForNext(a):
             return f"for_next({atom(a)})"
-        case G.Call(f, args, kw, moved):
+        case G.Call(f, args, kw, moved, method):
             given = [*map(atom, args), *_kw(kw)]
             callee = ("move " if -1 in moved else "") + atom(f)
-            return f"call({', '.join([callee, *(('move ' if i in moved else '') + g for i, g in enumerate(given))])})"
+            return f"{'call_method' if method else 'call'}({', '.join([callee, *(('move ' if i in moved else '') + g for i, g in enumerate(given))])})"
         case G.CallEx(f, args, kwargs, moved):
             return f"call_ex({atom(f)}, {'move ' if 0 in moved else ''}{atom(args)}, {'move ' if 1 in moved else ''}{atom(kwargs)})"
         case G.Runtime(name, args, kw):

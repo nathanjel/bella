@@ -1,0 +1,12 @@
+{
+ "case": "C-3-102_a_method_calls_lookup.py",
+ "clause": "C-3-102",
+ "spec": "section 3",
+ "status": "P1",
+ "source": "Objects/object.c (_PyObject_GetMethod); Python/codegen.c (maybe_optimize_method_call); Python/bytecodes.c (LOAD_ATTR's method form, CALL)",
+ "recorded_with": "3.15.2",
+ "authoritative": true,
+ "stdout": "what is called\n  the class's function: m(k, 1, 2) [m k]\n  the instance's: plain(1) [plain]\n  deleted, the class's again: m(k, 1) [m k]\n  a data descriptor: plain(1) (get ran 1 times) [plain]\n  over the instance's: plain(2) (get ran 2 times) [plain]\n  a property: plain(3) [prop plain]\n  a callable instance: callable(4)\n  a static method: st(5)\n  a class method: cm(Kinds, 6)\n  through the class: m(k, 7) [m k]\n  not callable: TypeError\n  missing: AttributeError\n  the error's name and object: nothing True\nthe name first, then the arguments\n  missing: AttributeError [-]\n  replaced by an argument: m(k, r) [m k]\n  then: plain(k, 1) [plain]\n  deleted by an argument: m(k, d) [m k]\n  then: AttributeError\nwhen the object goes\n  given first: m(a, x) [arg x m a del a]\n  not given: plain(y) [del b arg y plain]\n  missing: AttributeError [del c]\n  a static method: st(w) [del d arg w]\nother classes\n  a class with __getattr__: m(h, 1) plain(2) AttributeError [m h plain]\n  an int's subclass: 42\n  a list's: 6\n  a list's own: [1] a, b 1\none place, three times\n  ['m(k, 0)', 'plain(1)', 'new(k, 2)', 'm(k, 3)'] [m k plain m k]\na method kept\n  m(k, 1) True True [m k]\n  the method holds the object: [-]\n  then: [del k]\nwith a star\n  m(k, 1, 2) TypeError [m k]\nan AttributeError's name and object\n  a property's, called: inner | None NoneType\n  a property's, read: inner | p Raising\n  an empty slot's, called: 'Slotted' object has no attribute 'a' | None NoneType\n  an empty slot's, read: 'Slotted' object has no attribute 'a' | a Slotted\n  through __getattr__, called: hook | p HookedRaising\n  nothing there, called: 'Raising' object has no attribute 'zz' | zz Raising\n  an int's, called: 'int' object has no attribute 'zz' | zz int\n",
+ "stderr": "",
+ "exit_code": 0
+}

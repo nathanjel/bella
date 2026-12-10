@@ -154,7 +154,7 @@ class AttributeModel(RuleBasedStateMachine):
     def replace_dict(self, obj: int, src: int | None) -> None:
         self.world.apply(("replace_dict", obj, src))
 
-    @rule(obj=objects, then=st.sampled_from(("none", "get", "set", "del", "expose")), name=names, value=values,
+    @rule(obj=objects, then=st.sampled_from(("none", "get", "set", "del", "expose", "call")), name=names, value=values,
           probe=st.one_of(st.none(), st.tuples(names, names)))
     def del_dict(self, obj: int, then: str, name: str, value: int | str, probe: tuple[str, str] | None) -> None:
         tagged = None if probe is None else (probe[0], self.world.new_tag(), probe[1], self.world.new_tag())
@@ -176,6 +176,14 @@ class AttributeModel(RuleBasedStateMachine):
     @rule(cls=classes, name=names, data=st.booleans())
     def install_descriptor(self, cls: int, name: str, data: bool) -> None:
         self.world.apply(("install_descriptor", cls, name, data))
+
+    @rule(cls=classes, name=names)
+    def install_method(self, cls: int, name: str) -> None:
+        self.world.apply(("install_method", cls, name))
+
+    @rule(obj=objects, name=names)
+    def call(self, obj: int, name: str) -> None:
+        self.world.apply(("call", obj, name))
 
     @rule(idx=st.integers(0, 63))
     def promote_descriptor(self, idx: int) -> None:

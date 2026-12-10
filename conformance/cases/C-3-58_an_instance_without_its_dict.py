@@ -1,14 +1,15 @@
 # clause: C-3-58
 # spec: section 3
 # status: P1
-# source: Objects/typeobject.c (subtype_setdict), Objects/dictobject.c (_PyObject_SetManagedDict, set_dict_inline_values, _PyObject_MaterializeManagedDict, ensure_managed_dict), Objects/object.c (_PyObject_GenericGetAttrWithDict, _PyObject_GenericSetAttrWithDict)
+# source: Objects/typeobject.c (subtype_setdict), Objects/dictobject.c (_PyObject_SetManagedDict, set_dict_inline_values, _PyObject_MaterializeManagedDict, ensure_managed_dict), Objects/object.c (_PyObject_GenericGetAttrWithDict, _PyObject_GenericSetAttrWithDict, _PyObject_GetMethod)
 """An instance without its dict: `del obj.__dict__` leaves the object with none, and what is asked of it next decides
 what it gets. A plain read that reaches the instance gives it an ordinary dict, whose values go in the order they were
 set; a write, a delete or its __dict__ gives it one that shares the class's keys, whose values go in the keys' order;
-what the class answers alone (a data descriptor, a slot, a special method) gives it none yet. The instance of an int's
-or a tuple's subclass, whose dict is not kept in the object, gets the sharing one whatever comes first. Each row sets z
-then y on an object whose class has the keys y, z, and prints the order in which they went. A method call as the first
-thing asked is not here: deviation D-23."""
+what the class answers alone (a data descriptor, a slot, a special method) gives it none yet, and neither does a method
+call, which asks nothing of the instance whatever it finds (LOAD_ATTR's method form, _PyObject_GetMethod) unless the class
+has __getattr__. The instance of an int's or a tuple's subclass, whose dict is not kept in the object, gets the sharing
+one whatever comes first. Each row sets z then y on an object whose class has the keys y, z, and prints the order in
+which they went."""
 # ruff: noqa: E501, B009, B010
 # (getattr and setattr with a name written out: the helpers take any object, and the built-ins are the same read and write)
 import copy
@@ -120,6 +121,26 @@ def reads_missing(o: object) -> str:
         return "AttributeError"
 
 
+def calls_missing(o: C) -> str:
+    try:
+        return str(o.nope())  # type: ignore[attr-defined]
+    except AttributeError:
+        return "AttributeError"
+
+
+class Caller:
+    def __call__(self, s: str) -> int:
+        return len(s)
+
+
+class Static:
+    y: object
+    z: object
+    s = staticmethod(len)
+    c = Caller()
+    k = V("k")
+
+
 def deletes_missing(o: object) -> str:
     try:
         delattr(o, "nope")
@@ -170,6 +191,13 @@ print("a special method:", after(C, lambda o: len(o)))
 print("repr, ==, hash, isinstance:", after(C, lambda o: (len(repr(o)) > 0, o == o, hash(o) == hash(o), isinstance(o, C))))
 keys_of(Slot)
 print("a slot:", after(Slot, reads_slot), after(Slot, lambda o: setattr(o, "slot", 1)))
+print("-- a method call: asks nothing of the instance")
+print("a method called:", after(C, lambda o: o.m()))
+print("a name it has not, called:", after(C, calls_missing))
+keys_of(Static)
+print("a staticmethod called:", after(Static, lambda o: o.s("ab")))
+print("a class attribute called:", after(Static, lambda o: o.c("ab")))
+print("the call of what a read gives:", after(Static, lambda o: o.k.n.upper()))
 print("-- a plain read that reaches the instance")
 print("a class attribute:", after(C, lambda o: o.cv))
 print("a method not called:", after(C, lambda o: o.m))

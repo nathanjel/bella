@@ -20,6 +20,7 @@ using namespace bella;
 namespace {
 
 const std::vector<std::string> NAMES = {"x", "y", "z", "s", "t", "w", "cv", "g1", "attr", "k"};
+constexpr std::int64_t FUNCTION_TAGS = -(std::int64_t{1} << 40);   // a function's tag, 'f<n>': FUNCTION_TAGS - n
 constexpr std::size_t RUNTIME_CLASS = 8;
 constexpr std::size_t RUNTIME_OBJECTS[] = {10, 11};
 
@@ -52,9 +53,27 @@ struct World {
     std::vector<Instance*> kept;                      // what a finaliser kept
     std::unordered_map<const Object*, int> reviver_number;
     int weak_numbers = 0, revivals = 0;
+    // refmodel function_classes: a function in a class (a method descriptor) and the bound method its __get__ makes
+    ClassObject* function_cls = nullptr;
+    ClassObject* method_cls = nullptr;
+    int functions = 0;
 
     World() {
         tracked = cls({.name = "Tracked", .attrs = {{"__del__", Obj::of(tag_logger())}}});
+        method_cls = cls({.name = "method", .slots = std::vector<std::string>{"__func__", "__self__"}});   // let go of in that order
+        auto* func_get = native([this](std::span<const Obj> a) -> Obj {   // func_descr_get: itself for no object, else bound
+            if (a[1].is_unset()) {
+                incref(a[0]);
+                return a[0];
+            }
+            Instance* m = held(new_instance(method_cls));
+            setattr(m, intern("__func__"), a[0]);
+            setattr(m, intern("__self__"), a[1]);
+            return Obj::of(m);
+        });
+        function_cls = cls({.name = "function", .slots = std::vector<std::string>{},
+                            .attrs = {{"__get__", Obj::of(func_get)}, {"__del__", Obj::of(tag_logger())}}});
+        function_cls->method_descriptor = true;
         ClassObject* A = cls({.name = "A", .promoted = {"x", "y"}, .attrs = {{"cv", Obj::small(10)}}});
         ClassObject* B = cls({.name = "B", .bases = {A}, .promoted = {"z"}});
         ClassObject* S = cls({.name = "S", .bases = {A}, .slots = std::vector<std::string>{"s"}});
@@ -318,6 +337,7 @@ struct World {
         return native([this](std::span<const Obj> a) -> Obj {
             auto* i = static_cast<Instance*>(a[0].object());
             if (i->tag >= 0) deaths.push_back("'t" + std::to_string(i->tag) + "'");
+            else if (i->tag <= FUNCTION_TAGS) deaths.push_back("'f" + std::to_string(FUNCTION_TAGS - i->tag) + "'");
             else if (i->tag <= -2) deaths.push_back("'d" + std::to_string(-i->tag - 2) + "'");
             return Obj::small(0);
         });
@@ -377,8 +397,12 @@ struct World {
         if (o->kind == Kind::Str) return quote(static_cast<const Str*>(o)->text);
         if (auto it = reviver_number.find(o); it != reviver_number.end()) return "('R', " + std::to_string(it->second) + ")";
         if (o->kind == Kind::Instance) {
-            std::int64_t tag = static_cast<Instance*>(o)->tag;
+            auto* inst = static_cast<Instance*>(o);
+            if (inst->cls == method_cls)              // refmodel _norm: a bound method as its function and its object
+                return "('BM', " + lit(inst->field(intern("__func__"))) + ", " + lit(inst->field(intern("__self__"))) + ")";
+            std::int64_t tag = inst->tag;
             if (tag >= 0) return "('T', 't" + std::to_string(tag) + "')";
+            if (tag <= FUNCTION_TAGS) return "('T', 'f" + std::to_string(FUNCTION_TAGS - tag) + "')";
             if (tag <= -2) return "('T', 'd" + std::to_string(-tag - 2) + "')";
             for (std::size_t k = 0; k < objects.size(); ++k)   // refmodel _norm: one of the program's objects by its place
                 if (objects[k] == o) return "('O', " + std::to_string(k) + ")";
@@ -546,6 +570,28 @@ struct World {
         return out + "])";
     }
 
+    // refmodel World.op_call: `o.name()`, the method form (load_method) and a call of what it found; the object is let go of,
+    // then the callable (a bound method a class with __getattr__ gave dies there)
+    std::string call(std::size_t i, const std::string& name) {
+        MethodLoad how = MethodLoad::Generic;
+        Ref fn = load_method(objects[i], intern(name), sites[name].get(), how);
+        Ref owner = how == MethodLoad::Method ? Ref::share(Obj::of(objects[i])) : Ref{};
+        std::string out = "('value', " + called(fn.get(), owner.get()) + ")";
+        owner = Ref{};
+        return out;
+    }
+    // refmodel World._call_m: a function says which it is and what it was given, a bound method calls its function with its
+    // object first; nothing else of the world's is callable
+    std::string called(Obj fn, Obj self) const {
+        if (fn.is_object() && fn.object()->kind == Kind::Instance) {
+            auto* f = static_cast<Instance*>(fn.object());
+            if (f->cls == function_cls)
+                return "('M', 'f" + std::to_string(FUNCTION_TAGS - f->tag) + "', (" + (self.is_unset() ? "" : lit(self) + ",") + "))";
+            if (f->cls == method_cls) return called(f->field(intern("__func__")), f->field(intern("__self__")));
+        }
+        throw TypeError("not callable");
+    }
+
     std::string get(std::size_t i, const std::string& name, bool computed) {
         Ref r = getattr(objects[i], intern(name), sites[computed ? "<computed>" : name].get());
         return "('value', " + lit(r.get()) + ")";
@@ -604,6 +650,7 @@ struct World {
                 std::string first = "('value', None)";
                 try {
                     if (then == "get") first = get(i, name, false);
+                    else if (then == "call") first = call(i, name);
                     else if (then == "set") setattr(objects[i], intern(name), temp.get());
                     else if (then == "del") delattr(objects[i], intern(name));
                     else if (then == "expose") {
@@ -647,6 +694,20 @@ struct World {
                 in >> ci >> name;
                 classes[ci]->del_attr(intern(name));
                 return "('value', None)";
+            }
+            if (op == "install_method") {           // refmodel World.op_install_method
+                std::size_t ci; std::string name;
+                in >> ci >> name;
+                Instance* fn = new_instance(function_cls);
+                fn->tag = FUNCTION_TAGS - ++functions;
+                Ref temp = Ref::share(Obj::of(fn));       // the caller's reference until the operation returns
+                classes[ci]->set_attr(intern(name), temp.get());
+                return "('value', None)";
+            }
+            if (op == "call") {
+                std::size_t i; std::string name;
+                in >> i >> name;
+                return call(i, name);
             }
             if (op == "install_descriptor") {
                 std::size_t ci; std::string name; int data;

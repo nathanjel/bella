@@ -148,9 +148,15 @@ class Compare(Op):
 
 @dataclass(frozen=True)
 class GetAttr(Op):
+    """LOAD_ATTR. With `method` (maybe_optimize_method_call: the callable of a call made as a method call), LOAD_ATTR's method
+    form (_PyObject_GetMethod): when the attribute is a function the object's class has, with nothing in the instance before
+    it, the result is that function and `obj`, a temporary, keeps the object, which the call that follows gives first
+    (Call.method); otherwise the result is the attribute, as without `method`, and the temporary is emptied once it is read,
+    as LOAD_ATTR lets go of the owner. An AttributeError a descriptor raises then keeps no name and object (C-3-102)."""
     obj: Atom
     name: str
     cache: int = 0     # the inline cache slot of this site (0: none yet)
+    method: bool = False
 
 
 @dataclass(frozen=True)
@@ -209,6 +215,7 @@ class Call(Op):
     args: tuple[Atom, ...]
     kw: tuple[tuple[str, Atom], ...] = ()
     moved: tuple[int, ...] = ()
+    method: bool = False       # args[0] is a method load's object (GetAttr.method): given first, unless the load emptied it
 
 
 @dataclass(frozen=True)

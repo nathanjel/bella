@@ -1313,6 +1313,12 @@ class Emitter:
                 return f"rt::truth_ref({a(x)})"
             case G.Compare(op, x, y):
                 return f"rt::compare(rt::CmpOp::{_COMPARE[op]}, {a(x)}, {a(y)})"
+            case G.GetAttr(obj, name, _, True) if isinstance(obj, G.Temp):
+                # LOAD_ATTR's method form: the object's temporary kept for the call, or emptied (rt::load_method); a prelude's
+                # own field is read as one, and the object let go of as LOAD_ATTR does
+                if name in self.state:
+                    return f"rt::state_get_load({self.tn(obj.n)}, {self.name(name)})"
+                return f"rt::load_method({self.tn(obj.n)}, {self.name(name)}, BELLA_SITE())"
             case G.GetAttr(obj, name):
                 if name in self.state:
                     return f"rt::state_get({a(obj)}, {self.name(name)})"
@@ -1331,7 +1337,7 @@ class Emitter:
                 return f"rt::iter({a(x)})"
             case G.ForNext(it):
                 return f"rt::for_next({a(it)})"
-            case G.Call(f, args, kw, moved):
+            case G.Call(f, args, kw, moved, method):
                 # a moved argument is handed over (its Ref emptied), the call taking it or letting go of it (Question 30)
                 given = [f"{self.tn(x.n)}.release()" if i in moved and isinstance(x, G.Temp) else a(x)
                          for i, x in enumerate([*args, *(v for _, v in kw)])]
@@ -1339,6 +1345,11 @@ class Emitter:
                 callable_handed = -1 in moved and isinstance(f, G.Temp)   # the callable handed over too (a bound method's self)
                 callee = f"{self.tn(f.n)}.release()" if callable_handed and isinstance(f, G.Temp) else a(f)
                 tail = f", {mask:#x}, true" if callable_handed else f", {mask:#x}"
+                if method:                       # after rt::load_method: its object first, unless it emptied it
+                    if not kw:
+                        return f"rt::invoke_method_moving({callee}, {{{', '.join(given)}}}{tail})"
+                    names = ", ".join(self.name(k) for k, _ in kw)
+                    return f"rt::invoke_kw_method_moving({callee}, {{{', '.join(given)}}}, {{{names}}}{tail})"
                 if not kw:
                     if mask or callable_handed:
                         return f"rt::invoke_moving({callee}, {{{', '.join(given)}}}{tail})"

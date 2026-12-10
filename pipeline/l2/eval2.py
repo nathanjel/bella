@@ -84,6 +84,9 @@ class AuditError(AssertionError):
 class _Runtime:
     """One per module: its namespace (the globals of every function it defines) and the helpers."""
 
+    NULL = E1.NULL                               # LOAD_ATTR's method form: no object to give first
+    load_method = staticmethod(E1.load_method)
+
     @staticmethod
     def check_type(value: object, t: str, where: str, place: str) -> None:
         """The checking mode's test of a temporary's value against its type (TYPE_VIOLATIONS, TYPE_PLACES)."""
@@ -470,13 +473,16 @@ class _Translator:
                 return f"{R}.iter({a(x)})"
             case G.ForNext(it):
                 return f"{R}.next({a(it)})"
-            case G.Call(f, args, kw, moved):
+            case G.Call(f, args, kw, moved, method):
                 # a moved argument is handed over: the local is emptied as the argument is taken, so the call's stack entry is
                 # its only reference, which a Python function's frame takes (Question 30)
                 def given(i: int, x: G.Atom) -> str:
                     return f"({a(x)}, {a(x)} := None)[0]" if i in moved else a(x)
                 parts = [given(i, x) for i, x in enumerate(args)]
                 parts += [f"{k}={given(len(args) + j, v)}" for j, (k, v) in enumerate(kw)]
+                if method:                       # after a method load: its object first, unless the load emptied it
+                    plain = self.call(a(f), parts[1:], code, callee=given(-1, f))
+                    return f"({plain} if {a(args[0])} is {R}.NULL else {given(-1, f)}({', '.join(parts)}))"
                 return self.call(a(f), parts, code, callee=given(-1, f))
             case G.CallEx(f, args, kwargs, moved):
                 # a moved tuple or dict is handed over: the host's CALL_FUNCTION_EX then holds its only reference
@@ -667,6 +673,12 @@ class _Translator:
                 add(indent, f"del {fname}", line)
                 if isinstance(s, G.Let):
                     self.typed(s.t, code, indent, line)
+            case G.Let(t, G.GetAttr(G.Temp() as owner, name, _, True) as o):
+                # LOAD_ATTR's method form (_PyObject_GetMethod on the host): the object's temporary kept for the call, or
+                # emptied once the attribute is read, as LOAD_ATTR lets go of the owner
+                sources[t.n] = o
+                add(indent, f"{a(t)}, {a(owner)} = {RESERVED}R.load_method({a(owner)}, {name!r})", line)
+                self.typed(t, code, indent, line)
             case G.Let(t, o):
                 if isinstance(o, G.MakeFunction):
                     fname = self.function(o.code, indent, line)

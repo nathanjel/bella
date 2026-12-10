@@ -1293,6 +1293,62 @@ Ref getattr(Obj obj, const Str* name, Site* site) {
 }
 
 namespace {
+// Whether the type's tp_getattro is PyObject_GenericGetAttr, as _PyObject_GetMethod asks: not a class's, a module's, super's,
+// a bound method's, a lazy import's, nor one of the C types getattr_impl reads its own way first. A class with __getattr__ is
+// the plan's to tell (object.hpp's MethodLoad::Hooked)
+bool generic_getattro(Obj obj) {
+    if (!obj.is_object()) return true;
+    switch (obj.object()->kind) {
+        case Kind::Class: case Kind::Module: case Kind::Super: case Kind::LazyImport: case Kind::Method: return false;
+        default: break;
+    }
+    const ClassObject* c = obj.object()->cls;
+    return !c->dict_without_getset && !c->weak_proxy && !c->forwards_attributes && c->state_attributes == nullptr &&
+           (types().union_ == nullptr || c != types().union_);
+}
+std::string missing_text(Obj obj, const Str* name);
+Ref getattr_generic_kind(Obj obj, const Str* name, Site* site);
+}  // namespace
+
+Ref load_method(Ref& owner, const Str* name, Site* site) {
+    Obj obj = owner.get();
+    if (!generic_getattro(obj)) {                // PyObject_GetAttr
+        Ref out = getattr(obj, name, site);
+        owner = Ref{};
+        return out;
+    }
+    Ref out;
+    MethodLoad how = MethodLoad::Generic;
+    bool stored = false;
+    try {
+        stored = with_attribute_storage(obj, [&](auto* inst) {
+            try {
+                out = bella::load_method(inst, name, site, how);
+            } catch (const bella::AttributeError&) {
+                // member_get's error for an empty slot is its own (PyMember_GetOne): no name and object, unless the
+                // class's __getattr__ read it (it raised, or the slot's error reached no hook)
+                if (how == MethodLoad::Generic && is_kind(type_lookup(type_of(obj), name), Kind::SlotDescriptor))
+                    raise_new("AttributeError", missing_text(obj, name));
+                raise_attribute_error(obj, name, missing_text(obj, name));
+            } catch (const bella::TypeError& e) {
+                raise_new("TypeError", e.what());
+            }
+        });
+    } catch (const PyError& e) {                 // slot_tp_getattr_hook's lookup is PyObject_GetAttr's: set_attribute_error_context
+        Obj exc = e.exc.get();
+        if (how == MethodLoad::Hooked && isinstance(exc, exception_class("AttributeError")) &&
+            exception_field(exc, "name").is_unset() && exception_field(exc, "obj").is_unset()) {
+            set_exception_field(exc, "name", Obj::of(name));
+            set_exception_field(exc, "obj", obj);
+        }
+        rethrow(e);
+    }
+    if (!stored) out = getattr_generic_kind(obj, name, site);   // a C++ type's object: what it finds, its errors its own
+    if (how != MethodLoad::Method) owner = Ref{};
+    return out;
+}
+
+namespace {
 // ga_getattro: what types.GenericAlias keeps for itself; attr_exceptions and attr_blocked
 bool alias_keeps(const Str* name) {
     static const std::vector<const Str*> kept = [] {
@@ -1312,7 +1368,7 @@ static const Str* member_named(Obj obj, const Str* name) {   // the member's own
     Obj found = type_lookup(type_of(obj), name);
     return is_kind(found, Kind::SlotDescriptor) ? static_cast<SlotDescriptor*>(found.object())->name : name;
 }
-static std::string missing_text(Obj obj, const Str* name) {
+std::string missing_text(Obj obj, const Str* name) {
     Obj found = type_lookup(type_of(obj), name);
     if (is_kind(found, Kind::SlotDescriptor))
         return "'" + fully_qualified_name(type_of(obj)) + "' object has no attribute '" + static_cast<SlotDescriptor*>(found.object())->name->text + "'";
@@ -1369,6 +1425,9 @@ Ref getattr_impl(Obj obj, const Str* name, bool suppress, Site* site) {
     if (is_kind(obj, Kind::LazyImport)) return lazy_getattr(obj, name);
     return generic_getattr(obj, name, suppress);
 }
+// _PyObject_GetMethod's generic lookup of an object of a C++ type: getattr_impl's, without PyObject_GetAttr's context, which
+// generic_getattr's "no attribute" has of its own
+Ref getattr_generic_kind(Obj obj, const Str* name, Site* site) { return getattr_impl(obj, name, false, site); }
 }  // namespace
 
 // ---- a built-in type's own fields (RL-507) ----

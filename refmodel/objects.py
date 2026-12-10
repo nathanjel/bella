@@ -52,8 +52,8 @@ What is modelled (design document, section 3, as revised by review rounds two an
   gone, and the first thing asked of its instance storage decides what it gets (``RefObject.dropped``,
   ``Runtime.del_dict``): an ordinary dict for a plain read, one that shares the class's keys for a write, a delete or
   its ``__dict__``; a lookup the class answers alone (a data descriptor, a slot) leaves it as it is. CPython also tells
-  a method call's load from a plain one (``_PyObject_GetMethod`` asks nothing of the instance), which neither the model
-  nor the compiler does: deviation D-23.
+  a method call's load from a plain one (``_PyObject_GetMethod`` asks nothing of the instance), and so does the model
+  (``Runtime.load_method``): the method form leaves a dropped object as it is (this ended D-23, 2026-12-10).
 * The state of a built-in type that is written in Python (RL-507; the author's decision of 2026-11-20): a field of
   CPython's C struct has no name, so a class may declare some of its ``__slots__`` *hidden*
   (``RefClass(hidden=...)``). A hidden field is kept in the object and released as the slot it is declared as, but the
@@ -606,6 +606,9 @@ class RefClass:
         # instances holds it too (PyType_GenericAlloc). A static type (one of CPython's built-in types) is immortal and
         # holds nothing counted.
         self.static: bool = static
+        # Py_TPFLAGS_METHOD_DESCRIPTOR: the class's objects are functions (or a C type's methods), which LOAD_ATTR's method
+        # form gives with the object as the first argument instead of binding them (Runtime.load_method)
+        self.method_descriptor = False
         if static and not all(b.static for b in self.bases):
             raise ValueError("a static type derives from static types only")
         self.refs = 0 if static else 1
@@ -1843,10 +1846,13 @@ class Runtime:
         d.owner = None
 
     @staticmethod
-    def _instance_storage(obj: RefObject, name: str) -> tuple[bool, Any]:
+    def _instance_storage(obj: RefObject, name: str, plain: bool = True) -> tuple[bool, Any]:
         """(present, value) for the *__dict__-backed* storage of `name` (never slots). This is the plain read that
-        reaches the instance: an object whose dict was deleted gets an ordinary one here."""
+        reaches the instance: an object whose dict was deleted gets an ordinary one here. The method form's read
+        (`plain` false: _PyObject_GetMethod, which finds the managed dict missing and asks no more) leaves it without."""
         if obj.dropped:
+            if not plain:
+                return False, None
             Runtime._settle(obj, split=False)
         if obj.exposed:
             assert obj.dict is not None
@@ -1892,8 +1898,9 @@ class Runtime:
     # entries are stamped with the versions seen when the plan was made, before user code can
     # mutate a class.
 
-    def _plan_generic(self, obj: RefObject, name: str) -> tuple[_Plan, CacheEntry | None]:
-        """Python's lookup order. Returns the plan and the entry to cache (or None)."""
+    def _plan_generic(self, obj: RefObject, name: str, method: bool = False) -> tuple[_Plan, CacheEntry | None]:
+        """Python's lookup order. Returns the plan and the entry to cache (or None). With `method`, the method form's: a
+        dropped object's storage is not asked (load_method)."""
         cls = obj.cls
         version = cls.version
         hit = cls.lookup(name)
@@ -1915,6 +1922,7 @@ class Runtime:
         # calls it when that lookup raises AttributeError for any reason (C-3-09).
         hook_hit = cls.lookup("__getattr__")
         hook = hook_hit[0] if hook_hit is not None else None
+        plain = not method or hook is not None      # with the hook, the method form is getattr's (PyObject_GetAttr)
 
         # 1. data descriptor on the class (slots are data descriptors)
         if hit is not None and is_data_descriptor(found):
@@ -1930,12 +1938,12 @@ class Runtime:
             assert isinstance(found, RefObject)
             if found.cls.lookup("__get__") is None:
                 # data descriptor without __get__: instance storage wins, then the descriptor itself
-                present, v = self._instance_storage(obj, name)
+                present, v = self._instance_storage(obj, name, plain)
                 return _Plan(_UNCACHED_VALUE, None, v if present else found, hook), None
             return _Plan(DATA_DESCRIPTOR, found, None, hook), entry(DATA_DESCRIPTOR, found)
 
         # 2. instance storage
-        present, v = self._instance_storage(obj, name)
+        present, v = self._instance_storage(obj, name, plain)
         if present:
             kind = FIELD if (not obj.exposed and name in cls.promoted_fields) else INSTANCE_DICT
             return _Plan(kind, None, v, hook), entry(kind, found)
@@ -1953,9 +1961,9 @@ class Runtime:
         return _Plan(_RAISE, None, None, None), None
 
     # ---- cached lookup: validity predicates per kind ------------------------------------
-    def _plan_cached(self, obj: RefObject, name: str, site: Site) -> _Plan | None:
+    def _plan_cached(self, obj: RefObject, name: str, site: Site, method: bool = False) -> _Plan | None:
         """The plan the cache alone selects, or None when no valid entry applies. Runs no user code but what the instance
-        dict's probe for the name runs, once, as the generic path's would."""
+        dict's probe for the name runs, once, as the generic path's would (the method form's, with `method`)."""
         cls = obj.cls
         e = site.find(cls.version, name)    # the version alone names the class (review log D-1)
         if e is None:
@@ -1988,7 +1996,7 @@ class Runtime:
         # the generic path's answer (the entry being valid, the class's object is no data descriptor): given here, so that
         # the storage is asked once, as CPython's lookup asks it. A key of a dict's own can answer a second probe otherwise
         # (review A50, RL-1118)
-        present, v = self._instance_storage(obj, name)
+        present, v = self._instance_storage(obj, name, not method or hook is not None)
         if present:
             return _Plan(FIELD if (not obj.exposed and name in cls.promoted_fields) else INSTANCE_DICT, None, v, hook)
         if e.kind == CLASS_ATTR:
@@ -2034,10 +2042,12 @@ class Runtime:
             decref(hook)
 
     # ---- public operations ---------------------------------------------------------------
-    def getattr(self, obj: RefObject, name: str, site: Site | None = None) -> Any:
-        plan, entry = self._plan_generic(obj, name)
+    def _plan_at(self, obj: RefObject, name: str, site: Site | None, method: bool = False) -> _Plan:
+        """The plan of a read at a site: the generic one, which the cache's must equal; the site learns it on a miss. With
+        `method`, the method form's (load_method)."""
+        plan, entry = self._plan_generic(obj, name, method)
         if site is not None:
-            cached = self._plan_cached(obj, name, site)
+            cached = self._plan_cached(obj, name, site, method)
             if cached is not None:
                 site.hits += 1
                 if not cached.same_as(plan):
@@ -2046,7 +2056,26 @@ class Runtime:
                 site.misses += 1
                 if entry is not None:
                     site.install(entry)
-        return self._execute(plan, obj, name)
+        return plan
+
+    def getattr(self, obj: RefObject, name: str, site: Site | None = None) -> Any:
+        return self._execute(self._plan_at(obj, name, site), obj, name)
+
+    def load_method(self, obj: RefObject, name: str, site: Site | None = None) -> tuple[Any, RefObject | None]:
+        """LOAD_ATTR's method form (_PyObject_GetMethod; phase 2's C4): (the callable, the object to give it first, or
+        None). A function the class lookup finds (its type a method descriptor), with nothing in the instance's storage
+        before it, is given with the object and no bound method is made; anything else is what getattr gives, with no
+        object. A class with __getattr__ has its own tp_getattro (slot_tp_getattr_hook), and the lookup is getattr's
+        (PyObject_GetAttr). The plan, the site and its check are getattr's, so a program sees the same either way: the
+        bound method getattr makes is called with the object first, and holds the function and the object until the
+        call returns, as the caller's references do here. Both are borrowed: the caller takes its own. An object whose
+        dict was deleted is left without one, whatever the lookup finds (_PyObject_GetMethod finds the managed dict
+        missing and asks no more), where getattr's read gives it an ordinary one; with the hook it is getattr's
+        (measured on 3.15.2, 2026-12-10; this ended D-23)."""
+        plan = self._plan_at(obj, name, site, method=True)
+        if plan.kind == NON_DATA_DESCRIPTOR and plan.hook is None and plan.found.cls.method_descriptor:
+            return plan.found, obj
+        return self._execute(plan, obj, name), None
 
     def optional_getattr(self, obj: RefObject, name: str) -> Any:
         """PyObject_GetOptionalAttr (getattr with a default, hasattr): UNSET for a name nothing provides. Where the
@@ -2303,6 +2332,29 @@ def _same(a: Any, b: Any) -> bool:
 # ---------------------------------------------------------------------------------------------
 # Convenience for building descriptor classes in tests
 # ---------------------------------------------------------------------------------------------
+
+def function_classes(heap: Heap) -> tuple[RefClass, RefClass]:
+    """The function type and the bound method type, as LOAD_ATTR sees them: a function is a method descriptor whose
+    __get__ (func_descr_get) gives itself for no object and otherwise a new bound method (PyMethod_New), which holds the
+    function and the object and lets go of them in that order when it dies (method_dealloc). A function's object of the
+    model's has its tag; calling it is the caller's to model (the oracle's World.call)."""
+    method = RefClass("method", slots=("__func__", "__self__"), hidden=("__func__", "__self__"),
+                      release=("__func__", "__self__"), heap=heap, static=True)
+
+    def func_get(desc: RefObject, obj: RefObject | None, owner: RefClass | None) -> Any:
+        if obj is None:
+            return desc
+        bound = RefObject(method)
+        incref(desc)
+        incref(obj)
+        bound.state["__func__"] = desc
+        bound.state["__self__"] = obj
+        return bound
+
+    function = RefClass("function", slots=(), attrs={"__get__": func_get}, heap=heap, static=True)
+    function.method_descriptor = True
+    return function, method
+
 
 def make_descriptor_class(
     name: str,
