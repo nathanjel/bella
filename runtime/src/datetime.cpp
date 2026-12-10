@@ -878,7 +878,7 @@ time_t long_as_time_t(Obj obj) {                 // _PyLong_AsTime_t: PyLong_AsL
         Ref i = is_int(obj) ? Ref::share(obj) : int_index_of(obj);
         overflow = !int_fits_i64(i.get(), out);
     } catch (PyError& e) {                       // __index__'s own OverflowError too; the new error is set outside the handler
-        if (!exception_matches(e.exc.get(), Obj::of(exception_class("OverflowError")))) throw;
+        if (!exception_matches(e.exc.get(), Obj::of(exception_class("OverflowError")))) rethrow(e);
         overflow = true;
     }
     if (overflow) time_t_overflow();
