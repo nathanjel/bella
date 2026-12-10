@@ -125,6 +125,10 @@ class Call(Expr):
     func: Expr
     args: tuple[Expr, ...]
     kwargs: tuple[tuple[str | None, Expr], ...] = ()
+    # a call of an attribute of a name an import binds in the module's scope, wherever the call is (is_import_originated:
+    # CPython's compiler reads the module's symbol table, so a function's local of that name counts): CPython makes it an
+    # attribute read and a call, never LOAD_ATTR's method form (maybe_optimize_method_call; review A55, RL-1195)
+    plain: bool = False
 
 
 @dataclass(frozen=True)

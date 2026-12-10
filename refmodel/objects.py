@@ -1929,7 +1929,11 @@ class Runtime:
     def _instance_storage(obj: RefObject, name: str, plain: bool = True) -> tuple[bool, Any]:
         """(present, value) for the *__dict__-backed* storage of `name` (never slots). This is the plain read that
         reaches the instance: an object whose dict was deleted gets an ordinary one here. The method form's read
-        (`plain` false: _PyObject_GetMethod, which finds the managed dict missing and asks no more) leaves it without."""
+        (`plain` false: _PyObject_GetMethod, which finds the managed dict missing and asks no more) leaves it without.
+        The model's dicts have names for keys, whose comparison runs no code; the header's probe of a dict that holds a
+        key of the program's can raise, and an AttributeError it raises is cleared, the name not there, where the class
+        has __getattr__ or the read is an optional one (_PyObject_GenericGetAttrWithDict's suppress; review A55,
+        RL-1199)."""
         if obj.dropped:
             if not plain:
                 return False, None
@@ -2066,19 +2070,24 @@ class Runtime:
                 return None
             v = obj.inline[name]
             return _Plan(FIELD, None, v, hook) if v is not UNSET else None
-        if e.kind == INSTANCE_DICT:
-            if obj.dict is not None and name in obj.dict:
-                return _Plan(INSTANCE_DICT, None, obj.dict[name], hook)
-            return None
         if e.kind == DATA_DESCRIPTOR:
             return _Plan(DATA_DESCRIPTOR, e.found, None, hook)
-        # ClassAttr / NonDataDescriptor / GetAttrHook: instance storage that holds the name shadows them, and what it holds is
-        # the generic path's answer (the entry being valid, the class's object is no data descriptor): given here, so that
-        # the storage is asked once, as CPython's lookup asks it. A key of a dict's own can answer a second probe otherwise
-        # (review A50, RL-1118)
+        # InstanceDict / ClassAttr / NonDataDescriptor / GetAttrHook: instance storage that holds the name shadows the class's
+        # object, and what it holds is the generic path's answer (the entry being valid, the class's object is no data
+        # descriptor): given here, so that the storage is asked once, as CPython's lookup asks it. A key of a dict's own can
+        # answer a second probe otherwise (review A50, RL-1118). An InstanceDict entry whose object no longer holds the name
+        # (or another object of the class, which holds it in a field) answers the same way, and without the storage the
+        # class's object does, which the entry keeps as found: the generic path would ask the storage again first, and a
+        # key's __eq__ of the program's would run twice (review A55, RL-1200)
         present, v = self._instance_storage(obj, name, not method or hook is not None)
         if present:
             return _Plan(FIELD if (not obj.exposed and name in cls.promoted_fields) else INSTANCE_DICT, None, v, hook)
+        if e.kind == INSTANCE_DICT:
+            if e.found is None:
+                return _Plan(GETATTR_HOOK, hook, None, None) if hook is not None else _Plan(_RAISE, None, None, None)
+            if is_descriptor(e.found):
+                return _Plan(NON_DATA_DESCRIPTOR, e.found, None, hook)
+            return _Plan(CLASS_ATTR, e.found, e.found, hook)
         if e.kind == CLASS_ATTR:
             return _Plan(CLASS_ATTR, e.found, e.found, hook)
         if e.kind == NON_DATA_DESCRIPTOR:

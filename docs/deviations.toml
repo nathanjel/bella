@@ -285,3 +285,10 @@ status = "decided"
 lint = "no"
 observable = "measured on 3.15.2 (2026-12-07, review S52 comprehensions F5): `{H(0), H(1), H(2)}` with equal items: hash 0, hash 1, eq, del H 1, hash 2, eq, del H 2 under CPython; compiled, H 1 dies after H 2, when the set is built"
 note = "the author's decision of 2026-12-08 (B of two: the display taking its items over, as a call does since Question 30, about three hours; or this entry), with these words approved the same day. The dict half of RL-1163 was fixed (a display's pairs are let go of as BUILD_MAP's stack is, the last pushed first). No lint"
+
+[deviations.D-44]
+summary = "an AttributeError raised by a read through `super()` (a descriptor of a class above, such as a property's getter): CPython 3.15.2 gives it the name and the `super` object at a place's first run and neither from its second, once the place is specialised (`LOAD_SUPER_ATTR_ATTR` and `_METHOD` call `_PySuper_Lookup`, where the generic read is `PyObject_GetAttr`'s); a compiled program gives the first run's at every run, as D-38 and D-42 give a first run's answer"
+status = "decided"
+lint = "no"
+observable = "measured on 3.15.2 (2026-12-10, review A55 F4): `super().m()` at one place, three runs, `m` an inherited property raising `AttributeError()`: the error's `name` and `type(obj).__name__` are `m super`, then `None NoneType` twice under CPython; compiled, `m super` three times; the plain read `super().m` the same"
+note = "the author's decision of 2026-12-10 on Question 84 (A of two: this entry; or a run counter per `super()` read place imitating the specialiser, whose counters after a failed specialisation or a deopt cannot be followed exactly), with these words approved the same day. RL-1198. No lint: the trigger is a value"

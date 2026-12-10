@@ -189,8 +189,9 @@ def load_method(obj: Any, name: str) -> tuple[Any, Any]:
 
 def method_form(e: L.Call) -> bool:
     """maybe_optimize_method_call: a call of an attribute with no starred argument, no `**` and fewer than 30 stack items is
-    made as a method call (an imported module's attribute is not, which reads the same either way)."""
-    return isinstance(e.func, L.GetAttr) and not any(isinstance(a, L.Starred) for a in e.args) \
+    made as a method call; not one of an attribute of a name the module's scope imports (`plain`: is_import_originated,
+    whatever the name holds where the call is; review A55, RL-1195)."""
+    return isinstance(e.func, L.GetAttr) and not e.plain and not any(isinstance(a, L.Starred) for a in e.args) \
         and all(k is not None for k, _ in e.kwargs) and len(e.args) + len(e.kwargs) + (1 if e.kwargs else 0) < 30
 
 

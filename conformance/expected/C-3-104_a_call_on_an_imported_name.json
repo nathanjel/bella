@@ -1,0 +1,12 @@
+{
+ "case": "C-3-104_a_call_on_an_imported_name.py",
+ "clause": "C-3-104",
+ "spec": "section 3",
+ "status": "P1",
+ "source": "Python/codegen.c (maybe_optimize_method_call, is_import_originated); Objects/object.c (PyObject_GetAttr)",
+ "recorded_with": "3.15.2",
+ "authoritative": true,
+ "stdout": "a property's error, through a name the module imports: m True\na property's error, through another name: None False\nan empty slot's error, through a name the module imports: m True\nan empty slot's error, through another name: None False\na deleted dict, through a name the module imports:\n  the call gives 17\n  died: ['second', 'first']\na deleted dict, through another name:\n  the call gives 17\n  died: ['first', 'second']\nthe module itself: [1]\n",
+ "stderr": "",
+ "exit_code": 0
+}

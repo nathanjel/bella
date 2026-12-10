@@ -1243,8 +1243,9 @@ struct ClassObject : Object {
     bool dict_without_getset = false;            // _thread._local: a subclass still gets a __dict__ of its own to show
     bool sequence_slots = false;                 // a C type written in Python, with sq_concat and sq_item and no number slots
     bool weak_proxy = false;                     // weakref.ProxyType and its kin: attribute access goes to the target
-    // Py_TPFLAGS_METHOD_DESCRIPTOR (refmodel RefClass.method_descriptor): the class's objects are functions, which LOAD_ATTR's
-    // method form gives with the object as the first argument instead of binding them (load_method); not inherited
+    // Py_TPFLAGS_METHOD_DESCRIPTOR (refmodel RefClass.method_descriptor): the class's objects are functions (function,
+    // method_descriptor, wrapper_descriptor), which LOAD_ATTR's method form gives with the object as the first argument instead
+    // of binding them (load_method); not inherited
     bool method_descriptor = false;
     std::uint8_t collection_flags = 0;           // a program's class: Py_TPFLAGS_SEQUENCE, Py_TPFLAGS_MAPPING (what match and __flags__ read)
     bool abstract = false;                       // Py_TPFLAGS_IS_ABSTRACT: set by __abstractmethods__, not inherited
@@ -2215,14 +2216,29 @@ inline void settle(T* obj, bool split) {
 // (present, value) for the __dict__-backed storage of a name (never slots). This is the plain read that reaches the
 // instance, so a dropped object gets its ordinary dict here; the method form's read (`plain` false: _PyObject_GetMethod,
 // which finds the managed dict missing and asks no more) leaves it without. The two flags are one test for every other object.
+// The instance dict's probe for the name, which runs the __eq__ of a key of the program's that hashes like it. With `suppress`
+// (the class has __getattr__, whose slot_tp_getattr_hook reads the generic way with suppress, or the read is an optional one:
+// _PyObject_GenericGetAttrWithDict) an AttributeError it raises is cleared, as PyErr_Clear there, and the name is not there:
+// the lookup goes on to the class's object (review A55, RL-1199)
+inline Obj probe_dict(DictObject* d, const Str* name, bool suppress) {
+    if (!suppress) return dict_find(d, Obj::of(name));
+    try {
+        return dict_find(d, Obj::of(name));
+    } catch (const AttributeError&) {
+        return Obj{};
+    } catch (...) {
+        if (attribute_error_hook() == nullptr || !attribute_error_hook()()) throw;
+        return Obj{};
+    }
+}
 template <class T>
-inline std::pair<bool, Obj> instance_storage(T* obj, const Str* name, bool plain = true) {
+inline std::pair<bool, Obj> instance_storage(T* obj, const Str* name, bool plain = true, bool suppress = false) {
     if (obj->flags & (DICT_EXPOSED | DICT_DROPPED)) {
         if (obj->flags & DICT_DROPPED) {
             if (!plain) return {false, Obj{}};
             settle(obj, false);
         }
-        Obj v = dict_find(obj->dict, Obj::of(name));
+        Obj v = probe_dict(obj->dict, name, suppress);
         return v.is_unset() ? std::pair{false, Obj{}} : std::pair{true, v};
     }
     if (std::find(obj->cls->promoted_fields.begin(), obj->cls->promoted_fields.end(), name) != obj->cls->promoted_fields.end()) {
@@ -2230,7 +2246,7 @@ inline std::pair<bool, Obj> instance_storage(T* obj, const Str* name, bool plain
         if (!v.is_unset()) return {true, v};
     }
     if (obj->dict != nullptr)
-        if (Obj v = dict_find(obj->dict, Obj::of(name)); !v.is_unset()) return {true, v};
+        if (Obj v = probe_dict(obj->dict, name, suppress); !v.is_unset()) return {true, v};
     return {false, Obj{}};
 }
 template <class T>
@@ -2245,9 +2261,10 @@ inline Obj hook_of(ClassObject* c) {
 }  // namespace detail
 
 // Python's lookup order; the plan, and the entry to cache (if any). With `method`, the method form's: a dropped object's
-// storage is not asked (load_method)
+// storage is not asked (load_method). With `optional`, PyObject_GetOptionalAttr's, whose generic read suppresses an
+// AttributeError of the dict's probe, as a class's __getattr__ makes every read do (RL-1199)
 template <class T>
-inline std::pair<LookupPlan, std::optional<CacheEntry>> plan_generic(T* obj, const Str* name, bool method = false) {
+inline std::pair<LookupPlan, std::optional<CacheEntry>> plan_generic(T* obj, const Str* name, bool method = false, bool optional = false) {
     ClassObject* cls = obj->cls;
     std::uint64_t version = cls->version;
     auto hit = cls->lookup(name);
@@ -2266,6 +2283,7 @@ inline std::pair<LookupPlan, std::optional<CacheEntry>> plan_generic(T* obj, con
     };
     Obj hook = detail::hook_of(cls);       // slot_tp_getattr_hook looks __getattr__ up first (C-3-09)
     bool plain = !method || !hook.is_unset();     // with the hook, the method form is getattr's (PyObject_GetAttr)
+    bool suppress = optional || !hook.is_unset();
     if (hit && is_data_descriptor(found)) {
         if (found.object()->kind == Kind::SlotDescriptor) {
             // which cell is the class's matter, so the version covers it and the entry holds the kind alone. A member the
@@ -2279,12 +2297,12 @@ inline std::pair<LookupPlan, std::optional<CacheEntry>> plan_generic(T* obj, con
             return {{k, Obj{}, member_cell(obj, d), hook}, by_name ? entry(k) : std::nullopt};
         }
         if (!found.object()->cls->has(BELLA_NAME("__get__"))) {
-            auto [present, v] = detail::instance_storage(obj, name, plain);
+            auto [present, v] = detail::instance_storage(obj, name, plain, suppress);
             return {{Plan::UncachedValue, Obj{}, present ? v : found, hook}, std::nullopt};
         }
         return {{Plan::DataDescriptor, found, Obj{}, hook}, entry(Plan::DataDescriptor, found)};
     }
-    if (auto [present, v] = detail::instance_storage(obj, name, plain); present) {
+    if (auto [present, v] = detail::instance_storage(obj, name, plain, suppress); present) {
         Plan k = (!obj->exposed() && detail::is_promoted(obj, name)) ? Plan::Field : Plan::InstanceDict;
         return {{k, Obj{}, v, hook}, entry(k, found)};
     }
@@ -2321,21 +2339,24 @@ inline std::optional<LookupPlan> plan_cached(T* obj, const Str* name, const Site
             if (v.is_unset()) return std::nullopt;
             return LookupPlan{Plan::Field, Obj{}, v, hook};
         }
-        case Plan::InstanceDict:
-            if (obj->dict != nullptr)
-                if (Obj v = dict_find(obj->dict, Obj::of(name)); !v.is_unset()) return LookupPlan{Plan::InstanceDict, Obj{}, v, hook};
-            return std::nullopt;
         case Plan::DataDescriptor:
             return LookupPlan{Plan::DataDescriptor, e->found, Obj{}, hook};
         default:
             break;
     }
-    // ClassAttr / NonDataDescriptor / GetAttrHook: instance storage that holds the name shadows them, and what it holds is the
-    // generic path's answer (the entry being valid, the class's object is no data descriptor): given here, so that the storage
-    // is asked once, as CPython's lookup asks it (the model's _plan_cached; review A50, RL-1118)
-    if (auto [present, v] = detail::instance_storage(obj, name, !method || !hook.is_unset()); present) {
+    // InstanceDict / ClassAttr / NonDataDescriptor / GetAttrHook: instance storage that holds the name shadows the class's object,
+    // and what it holds is the generic path's answer (the entry being valid, the class's object is no data descriptor): given
+    // here, so that the storage is asked once, as CPython's lookup asks it (the model's _plan_cached; review A50, RL-1118). An
+    // InstanceDict entry whose object no longer holds the name answers without it what the class's object does, which the entry
+    // keeps as found: the generic path would probe the dict again (review A55, RL-1200)
+    if (auto [present, v] = detail::instance_storage(obj, name, !method || !hook.is_unset(), !hook.is_unset()); present) {
         Plan k = (!obj->exposed() && detail::is_promoted(obj, name)) ? Plan::Field : Plan::InstanceDict;
         return LookupPlan{k, Obj{}, v, hook};
+    }
+    if (e->kind == Plan::InstanceDict) {
+        if (e->found.is_unset()) return hook.is_unset() ? LookupPlan{Plan::Raise, Obj{}, Obj{}, Obj{}} : LookupPlan{Plan::GetAttrHook, hook, Obj{}, Obj{}};
+        if (is_descriptor(e->found)) return LookupPlan{Plan::NonDataDescriptor, e->found, Obj{}, hook};
+        return LookupPlan{Plan::ClassAttr, e->found, e->found, hook};
     }
     switch (e->kind) {
         case Plan::ClassAttr: return LookupPlan{Plan::ClassAttr, e->found, e->found, hook};
@@ -2446,7 +2467,8 @@ enum class MethodLoad : std::uint8_t { Method, Generic, Hooked };
 template <class T>
 inline Ref load_method(T* obj, const Str* name, Site* site, MethodLoad& how) {
     LookupPlan plan = plan_at(obj, name, site, true);
-    how = plan.hook.is_unset() ? MethodLoad::Generic : MethodLoad::Hooked;
+    // the class's __getattr__ decides, as its tp_getattro does: a plan the hook alone answers holds it as found (RL-1197)
+    how = plan.hook.is_unset() && plan.kind != Plan::GetAttrHook ? MethodLoad::Generic : MethodLoad::Hooked;
     if (plan.kind == Plan::NonDataDescriptor && how == MethodLoad::Generic && plan.found.object()->cls->method_descriptor) {
         how = MethodLoad::Method;
         return Ref::share(plan.found);
@@ -2460,7 +2482,7 @@ inline Ref load_method(T* obj, const Str* name, Site* site, MethodLoad& how) {
 // The values, the calls of user code and the deaths are getattr's; no site is read or filled (review F48, RL-1082).
 template <class T>
 inline Ref optional_getattr(T* obj, const Str* name) {
-    auto [plan, _] = plan_generic(obj, name);
+    auto [plan, _] = plan_generic(obj, name, false, true);
     if (plan.kind == Plan::Raise) {
         if (missing_name_hook() != nullptr) missing_name_hook()(Obj::of(obj), name);
         return Ref{};

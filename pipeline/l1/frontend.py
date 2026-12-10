@@ -2830,7 +2830,9 @@ class _ToL1:
         if isinstance(e, ast.Call):
             args = tuple(L.Starred(a.lineno, self.expr(a.value)) if isinstance(a, ast.Starred) else self.expr(a)
                          for a in e.args)
-            return L.Call(self.call_line(e), self.expr(e.func), args, tuple((k.arg, self.expr(k.value)) for k in e.keywords))
+            plain = isinstance(e.func, ast.Attribute) and isinstance(e.func.value, ast.Name) and e.func.value.id in self.imported
+            return L.Call(self.call_line(e), self.expr(e.func), args, tuple((k.arg, self.expr(k.value)) for k in e.keywords),
+                          plain=plain)
         if isinstance(e, ast.Lambda):
             return self.lambda_(e)
         if isinstance(e, ast.Yield):

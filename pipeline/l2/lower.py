@@ -538,10 +538,11 @@ class _Code:
             args = tuple(self.expr(a) for a in e.args)
             kw = tuple((k, self.expr(v)) for k, v in e.kwargs if k is not None)
             return self.let(G.Runtime(e.func.name, args, kw))
-        if isinstance(e.func, L.GetAttr) and simple and len(e.args) + len(e.kwargs) + (1 if e.kwargs else 0) < 30:
+        if isinstance(e.func, L.GetAttr) and not e.plain and simple and len(e.args) + len(e.kwargs) + (1 if e.kwargs else 0) < 30:
             # maybe_optimize_method_call: LOAD_ATTR's method form, the object kept for the call as its first argument when the
-            # class's function is found (GetAttr.method, Call.method). A name the module imports is called the plain way in
-            # CPython (is_import_originated); its object, a module, reads the attribute as getattr does either way
+            # class's function is found (GetAttr.method, Call.method). An attribute of a name the module's scope imports is read
+            # and called the plain way (`plain`, is_import_originated), whatever the name holds there: the read's AttributeError
+            # gets the name and the object, and an object whose dict was deleted gets an ordinary one (review A55, RL-1195)
             meth, owner = self.method_load(e.func)
             args = (owner, *(self.expr(a) for a in e.args))
             kw = tuple((k, self.expr(v)) for k, v in e.kwargs if k is not None)
