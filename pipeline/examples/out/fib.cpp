@@ -139,7 +139,6 @@ static rt::Owned f_fib_body(rt::PyFunction* fn, Obj tva0) {
     [[maybe_unused]] rt::Module* M = fn->module;
     rt::FrameGuard frame(code_fib, M, n);
     BELLA_LOOK();
-    Ref t1, t2, t3, t4;
     // typed body of fib (phase 2): exact ints, no dispatch; the boxed body below runs otherwise
     {
         // int admits bool and subclasses: they take the boxed body (the author, 2026-11-03)
@@ -180,6 +179,7 @@ static rt::Owned f_fib_body(rt::PyFunction* fn, Obj tva0) {
     }
     // the boxed body: what runs when a guard of the typed body does not hold
 boxed_0:;
+    Ref t1, t2, t3, t4;
     frame.line = 5;
     t1 = rt::load_fast(n, "n");
     t2 = rt::compare(rt::CmpOp::Lt, t1.get(), Obj::small(2));

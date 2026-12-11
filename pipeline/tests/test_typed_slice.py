@@ -12,6 +12,7 @@ recursion limit and a traceback through direct calls.
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -23,8 +24,9 @@ ROOT = Path(__file__).resolve().parents[2]
 _HAVE_CXX = shutil.which("g++") is not None
 
 
-def same_typed(src: str, typed: set[str], timeout: int = 120) -> str:
-    """The program compiled with its types and run beside CPython; `typed`: the functions that must have a typed body."""
+def same_typed(src: str, typed: set[str], timeout: int = 120, kept_cpp: list[str] | None = None) -> str:
+    """The program compiled with its types and run beside CPython; `typed`: the functions that must have a typed body;
+    `kept_cpp`, given, receives the program's C++."""
     from pipeline.build import build
     with tempfile.TemporaryDirectory() as tmp:
         prog = Path(tmp, "prog.py")
@@ -44,6 +46,8 @@ def same_typed(src: str, typed: set[str], timeout: int = 120) -> str:
         cpp = kept.read_text(encoding="utf-8")
     shown = {line.split("typed body of ", 1)[1].split(" (", 1)[0] for line in cpp.splitlines() if "// typed body of " in line}
     assert shown == typed, f"typed bodies: {sorted(shown)}, wanted {sorted(typed)}"
+    if kept_cpp is not None:
+        kept_cpp.append(cpp)
     assert (got.stdout, got.returncode) == (ref.stdout, ref.returncode), (
         f"\n--- compiled (exit {got.returncode})\n{got.stdout}{got.stderr}\n--- CPython (exit {ref.returncode})\n{ref.stdout}{ref.stderr}")
     return ref.stdout
@@ -346,3 +350,43 @@ if __name__ == "__main__":
         if name.startswith("test_") and callable(fn):
             fn()
     print("ok")
+
+
+def _function(cpp: str, name: str) -> list[str]:
+    """The lines of one C++ function of the kept unit, from its definition's opening line to its closing brace."""
+    lines = cpp.splitlines()
+    start = next(i for i, line in enumerate(lines) if line.startswith("static ") and f" {name}(" in line and line.endswith("{"))
+    end = next(i for i in range(start, len(lines)) if lines[i] == "}")
+    return lines[start:end + 1]
+
+
+def test_a_typed_return_lets_go_of_no_boxed_temporary() -> None:
+    """C4's per-call costs (the gate's fib row, DECISIONS 2026-12-11): where the typed body's guards resume the boxed body only
+    at its entry, its temporaries are declared after the entry's label, so a typed return runs no `Ref` destructor of theirs;
+    a loop's guard resumes inside the boxed body, and there they are declared before the typed body (a goto crosses no
+    declaration). The program's output is CPython's either way."""
+    if not _HAVE_CXX:
+        return
+    kept: list[str] = []
+    same_typed('''
+        def fib(n: int) -> int:
+            return n if n < 2 else fib(n - 1) + fib(n - 2)
+
+
+        def total(n: int) -> int:
+            t = 0
+            for i in range(n):
+                t += i % 7
+            return t
+
+
+        print(fib(20), fib(True), total(100))
+    ''', {"fib", "total"}, kept_cpp=kept)
+    body = _function(kept[0], "f_fib_body")
+    declared = [i for i, line in enumerate(body) if re.match(r"Ref t\d+[,;]", line.strip())]
+    label = body.index("boxed_0:;")
+    assert declared == [label + 1], body
+    loop = _function(kept[0], "f_total_body")
+    declared = [i for i, line in enumerate(loop) if re.match(r"Ref t\d+[,;]", line.strip())]
+    typed = next(i for i, line in enumerate(loop) if "// typed body of total" in line)
+    assert len(declared) == 1 and declared[0] < typed, loop

@@ -902,16 +902,22 @@ class Emitter:
             self.direct_names[name] = (self.by_code[id(code)].cname, body)
 
     def typed_region(self, body: tuple[G.Stmt, ...], typed: list[str], resumes: frozenset[int]) -> None:
-        """The function's body with a typed body: the boxed body's temporaries declared, the typed body (which returns), then
-        the boxed body, labelled where a guard of the typed body resumes it (a goto that crosses no declaration)."""
+        """The function's body with a typed body: the typed body (which returns), then the boxed body, labelled where a guard of
+        the typed body resumes it. A goto may cross no declaration, so the boxed body's temporaries are declared before the
+        typed body where a guard resumes inside the boxed body (a loop's), and after the entry's label where none does: then a
+        typed return lets go of no empty temporary (each `Ref`'s destructor is a call in the boxed code)."""
         temps = sorted(_assigned(body))
-        if temps:
-            self.add(1, "Ref " + ", ".join(f"t{s}" for s in sorted({self.tnames.get(n, n) for n in temps})) + ";")
+        declare = "Ref " + ", ".join(f"t{s}" for s in sorted({self.tnames.get(n, n) for n in temps})) + ";" if temps else None
+        entry_only = resumes <= {0}
+        if declare and not entry_only:
+            self.add(1, declare)
         self.out.extend(typed)
         self.add(1, "// the boxed body: what runs when a guard of the typed body does not hold")
         for k, st in enumerate(body):
             if k in resumes:
                 self.add(0, f"boxed_{k}:;")
+            if k == 0 and declare and entry_only:
+                self.add(1, declare)
             self.stmt(st, 1)
 
     def exception_copy_of(self, body: tuple[G.Stmt, ...], indent: int) -> None:
