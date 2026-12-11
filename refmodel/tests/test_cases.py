@@ -743,6 +743,109 @@ def test_a_store_site_stores_as_the_class_allows_c_3_105() -> None:
         raise AssertionError("an entry the class does not allow went unnoticed")
 
 
+def test_a_class_call_enters_init_as_the_class_allows_c_3_106() -> None:
+    """A class's calls keep its __init__ while its version holds (CPython's _spec_cache.init, CALL_ALLOC_AND_ENTER_INIT):
+    later calls hit; a replaced __init__, one on a base replaced, a __new__ of the program's and an __init__ that is no
+    function each take the call; an __init__ that replaces itself during its first call leaves an entry already invalid;
+    an __init__ that gives something else ends the call with TypeError and the object made dies; an entry the class does
+    not allow, or one whose function died while it was valid, is refused."""
+    from refmodel import objects as O
+    _fresh_heap()
+    rt = Runtime()
+    function, _method = O.function_classes(O.HEAP)
+    calls: list[tuple[object, ...]] = []
+
+    def call(fn: object, args: tuple[object, ...]) -> object:
+        assert isinstance(fn, RefObject)
+        calls.append((fn.tag, *args[1:]))
+        if fn.tag == "self-replacing":
+            C.set_attr("__init__", second)
+        return 5 if fn.tag == "returns" else None
+
+    def fn(tag: str) -> RefObject:
+        f = RefObject(function, tag=tag)
+        O.incref(f)
+        return f
+
+    def entry_of(c: RefClass) -> O.InitEntry | None:   # read anew each time: calls change it
+        return c.init_entry
+
+    first, second, base_init = fn("first"), fn("second"), fn("base")
+    B = RefClass("B", attrs={"__init__": base_init})
+    C = RefClass("C", (B,), attrs={"__init__": first})
+    D = RefClass("D", (B,))
+    for f in (first, base_init):
+        O.decref(f)                                  # the classes hold them now; the test keeps its count of `second`
+    made = [rt.call_class(C, (v,), call) for v in (1, 2, 3)]
+    assert calls == [("first", 1), ("first", 2), ("first", 3)] and (rt.init_hits, rt.init_misses) == (2, 1)
+    assert all(m.alive and m.cls is C and m.refs == 1 for m in made)
+    for m in made:
+        O.decref(m)
+    C.set_attr("__init__", second)                   # replaced: the next call misses and takes the new one
+    calls.clear()
+    for v in (4, 5):
+        O.decref(rt.call_class(C, (v,), call))
+    assert calls == [("second", 4), ("second", 5)] and (rt.init_hits, rt.init_misses) == (3, 2)
+    for v in (6, 7):
+        O.decref(rt.call_class(D, (v,), call))       # the base's, through D
+    third = fn("third")
+    B.set_attr("__init__", third)                    # the base's replaced: D's entry is no longer valid
+    O.decref(third)
+    calls.clear()
+    O.decref(rt.call_class(D, (8,), call))
+    d_entry = entry_of(D)
+    assert calls == [("third", 8)] and d_entry is not None and d_entry.init is third
+    replacing = fn("self-replacing")
+    C.set_attr("__init__", replacing)                # one that replaces itself during its first call
+    O.decref(replacing)
+    calls.clear()
+    for v in (9, 10, 11):
+        O.decref(rt.call_class(C, (v,), call))
+    assert calls == [("self-replacing", 9), ("second", 10), ("second", 11)]
+    c_entry = entry_of(C)
+    assert c_entry is not None and c_entry.init is second and c_entry.version == C.version
+    returns = fn("returns")
+    C.set_attr("__init__", returns)                  # one that gives something else: TypeError, the object let go of
+    O.decref(returns)
+    for _ in range(2):
+        try:
+            rt.call_class(C, (12,), call)
+        except TypeError:
+            pass
+        else:
+            raise AssertionError("an __init__ that gives 5 went unnoticed")
+    new = fn("new")
+    C.set_attr("__new__", new)                       # a __new__ of the program's: no entry, its result as it is
+    O.decref(new)
+    assert rt.call_class(C, (13,), lambda f, a: ("from new", len(a))) == ("from new", 2)
+    neg = entry_of(C)                                # an entry that names none: the generic path until the version moves
+    assert neg is not None and neg.init is None and neg.version == C.version
+    C.del_attr("__new__")
+    C.set_attr("__init__", second)
+    O.decref(rt.call_class(C, (14,), call))
+    learnt = entry_of(C)
+    assert learnt is not None and learnt.init is second
+    C.init_entry = O.InitEntry(C.version, third)     # forged: an __init__ the class does not find (B's)
+    try:
+        rt.call_class(C, (15,), call)
+    except ModelError as exc:
+        assert "unsound __init__ entry" in str(exc)
+    else:
+        raise AssertionError("an entry the class does not allow went unnoticed")
+    C.init_entry = None
+    O.decref(rt.call_class(C, (16,), call))          # learnt again: then its function dies while the entry is valid
+    again = entry_of(C)
+    assert again is not None and again.init is second
+    C.attrs.pop("__init__")                          # a write that moves no version, as no write of the runtime's does
+    O.decref(second)                                 # the class's count
+    try:
+        O.decref(second)                             # the test's: it dies
+    except ModelError as exc:
+        assert "names" in str(exc) and "which dies" in str(exc)
+    else:
+        raise AssertionError("a valid entry's function died unnoticed")
+
+
 def test_the_method_form_leaves_a_dropped_object_as_it_is_c_3_58() -> None:
     """After `del obj.__dict__` the method form asks nothing of the object, whatever the class answers: a function, a
     plain class attribute or nothing (_PyObject_GetMethod finds the managed dict missing). getattr's read gives it an

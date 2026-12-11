@@ -1169,6 +1169,14 @@ std::optional<std::pair<Obj, ClassObject*>> type_lookup_slow(const ClassObject* 
 // at the first write, the first delete or when asked for (a managed dict with no inline values: an int's or a tuple's
 // subclass). Plain: an ordinary dict made the same way (a type written in C with its own dict slot, and what derives from it).
 enum class DictKind : std::uint8_t { Inline, Shared, Plain };
+// CPython's _spec_cache.init (refmodel InitEntry; phase 2's C4, C-3-106): the __init__ a call of the class enters with
+// nothing else asked of the class, valid while the class's version is `version`. `init` is borrowed: the class's MRO holds
+// it, and a write that replaces it moves the version before it lets the old value go (ClassAttrs)
+struct InitEntry {
+    std::uint64_t version = NO_VERSION;
+    Obj init;
+};
+
 struct ClassObject : Object {
     std::string name;
     std::string qualname;                        // __qualname__ (the name unless the class body set one)
@@ -1189,6 +1197,7 @@ struct ClassObject : Object {
     // classes that are none of its bases, whose changes reach no version of its; C-3-103), and so has a class that derives from
     // one: nothing a lookup found is kept for it (RefClass.unversioned)
     bool unversioned = false;
+    InitEntry init_entry;                        // init_entry_for, init_entry_hit (C-3-106)
     // A class a program made is a counted object (C-3-12, spec section 9; refmodel RefClass): its creator, its objects and its member
     // descriptors hold it, and it holds its bases, its MRO (itself first: so it dies in a collection only) and its metaclass.
     // A built-in type and a class the runtime's own code makes are immortal, as CPython's C types are. `cleared`: type_clear
@@ -2667,6 +2676,48 @@ inline void store_learning(T* obj, const Str* name, Obj value, Site& site) {
     if (entry) site.install(*entry);
 }
 
+// ---- a class's call (refmodel Runtime._init_entry and call_class; phase 2's C4, C-3-106) ----
+// What a class's calls may keep (specialize_class_call, get_init_for_simple_managed_python_class): for a class with a version
+// whose lookup of __new__ finds only `object_type`'s (object in the runtime; nothing in object-test's world, which has no
+// object), whose lookup of __init__ finds a function (an object whose type is a method descriptor's and which is no C type's
+// method: a function written in Python) and for which `ready()` holds, that function; for another class with a version, an
+// entry that names none, so that its calls take the generic path without asking again until the version moves. It depends
+// on the class alone, never on a call's arguments. `ready` is what the caller adds that the model has no notion of (the
+// runtime's type_call: object's allocator, no __getattribute__ of the class's own, ...), each the class's state that its
+// version names; it is asked last, when an entry is made and in the checking mode, never at a hit
+template <class Ready>
+inline InitEntry init_entry_for(ClassObject* cls, const ClassObject* object_type, Ready&& ready) {
+    static const Str* const new_name = intern("__new__");
+    static const Str* const init_name = intern("__init__");
+    if (cls->version == NO_VERSION) return {};
+    InitEntry none{cls->version, Obj{}};
+    if (auto made = cls->lookup(new_name); made && made->second != object_type) return none;
+    auto hit = cls->lookup(init_name);
+    if (!hit || !hit->first.is_object()) return none;
+    const Object* f = hit->first.object();
+    if (f->kind == Kind::Builtin || f->cls == nullptr || !f->cls->method_descriptor || !ready()) return none;
+    return {cls->version, hit->first};
+}
+// A class's call's use of its entry (refmodel call_class): the function a valid entry names, which the caller enters with
+// the object it allocates first; Unset for the generic path. An entry no longer valid is made again from the class first,
+// before __init__ runs, so an __init__ that changes its class during the call leaves it already invalid. In the checking
+// mode a valid entry is made again and must be the same, its function alive
+template <class Ready>
+inline Obj init_entry_use(ClassObject* cls, const ClassObject* object_type, Ready&& ready) {
+    InitEntry& e = cls->init_entry;
+    if (e.version != cls->version || e.version == NO_VERSION) {
+        e = init_entry_for(cls, object_type, ready);
+        return Obj{};
+    }
+    if (heap().checking) {
+        if (!e.init.is_unset() && !(e.init.is_object() && e.init.object()->alive()))
+            throw ModelError("the valid __init__ entry of '" + cls->name + "' reads a dead function");
+        InitEntry fresh = init_entry_for(cls, object_type, ready);
+        if (fresh.version != e.version || fresh.init != e.init) throw ModelError("unsound __init__ entry of '" + cls->name + "'");
+    }
+    return e.init;
+}
+
 // object.__setattr__'s store (refmodel Runtime.setattr): at a site, the entry's store when one applies, else the generic one
 template <class T>
 inline void setattr(T* obj, const Str* name, Obj value, Site* site = nullptr) {
@@ -2815,6 +2866,10 @@ inline void check_not_named(Object* o) {
                 if (c->version == e.version)
                     throw ModelError("a valid cache entry for '" + e.name->text + "' names an object that dies");
         }
+    for (ClassObject* c : heap().classes)        // a class's __init__ entry too (C-3-106)
+        if (c->init_entry.version == c->version && c->init_entry.version != NO_VERSION && c->init_entry.init.is_object() &&
+            c->init_entry.init.object() == o)
+            throw ModelError("the valid __init__ entry of '" + c->name + "' names an object that dies");
     for (const TypeCacheEntry& e : type_cache_checked) {   // the type cache's too (TypeCache.check's dead borrowed value)
         if (e.version == NO_VERSION || !((e.value.is_object() && e.value.object() == o) || e.owner == o)) continue;
         for (ClassObject* c : heap().classes)

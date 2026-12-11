@@ -21,6 +21,7 @@ namespace {
 
 const std::vector<std::string> NAMES = {"x", "y", "z", "s", "t", "w", "cv", "g1", "attr", "k"};
 constexpr std::int64_t FUNCTION_TAGS = -(std::int64_t{1} << 40);   // a function's tag, 'f<n>': FUNCTION_TAGS - n
+constexpr std::int64_t INIT_TAGS = -(std::int64_t{1} << 41);       // an __init__ of install_init's, 'i<n>': INIT_TAGS - n
 constexpr std::size_t RUNTIME_CLASS = 8;
 constexpr std::size_t RUNTIME_OBJECTS[] = {10, 11};
 
@@ -58,6 +59,8 @@ struct World {
     ClassObject* function_cls = nullptr;
     ClassObject* method_cls = nullptr;
     int functions = 0;
+    std::vector<std::string> init_log;                // what the __init__ functions were called with (refmodel init_log_m; C-3-106)
+    std::uint64_t init_hits = 0, init_misses = 0;
 
     World() {
         tracked = cls({.name = "Tracked", .attrs = {{"__del__", Obj::of(tag_logger())}}});
@@ -339,6 +342,7 @@ struct World {
         return native([this](std::span<const Obj> a) -> Obj {
             auto* i = static_cast<Instance*>(a[0].object());
             if (i->tag >= 0) deaths.push_back("'t" + std::to_string(i->tag) + "'");
+            else if (i->tag <= INIT_TAGS) deaths.push_back("'i" + std::to_string(INIT_TAGS - i->tag) + "'");
             else if (i->tag <= FUNCTION_TAGS) deaths.push_back("'f" + std::to_string(FUNCTION_TAGS - i->tag) + "'");
             else if (i->tag <= -2) deaths.push_back("'d" + std::to_string(-i->tag - 2) + "'");
             return Obj::small(0);
@@ -409,13 +413,24 @@ struct World {
                 return "('BM', " + lit(inst->field(intern("__func__"))) + ", " + lit(inst->field(intern("__self__"))) + ")";
             std::int64_t tag = inst->tag;
             if (tag >= 0) return "('T', 't" + std::to_string(tag) + "')";
+            if (tag <= INIT_TAGS) return "('T', 'i" + std::to_string(INIT_TAGS - tag) + "')";
             if (tag <= FUNCTION_TAGS) return "('T', 'f" + std::to_string(FUNCTION_TAGS - tag) + "')";
             if (tag <= -2) return "('T', 'd" + std::to_string(-tag - 2) + "')";
             for (std::size_t k = 0; k < objects.size(); ++k)   // refmodel _norm: one of the program's objects by its place
                 if (objects[k] == o) return "('O', " + std::to_string(k) + ")";
             return "('O', 'elsewhere')";
         }
+        if (o->kind == Kind::Class) {                // refmodel _norm: one of the program's classes by its place
+            for (std::size_t k = 0; k < classes.size(); ++k)
+                if (classes[k] == o) return "('C', " + std::to_string(k) + ")";
+            return "('C', 'elsewhere')";
+        }
         return "<object>";
+    }
+    static std::string tup(const std::vector<std::string>& items) {   // a Python tuple's repr
+        std::string out = "(";
+        for (std::size_t k = 0; k < items.size(); ++k) out += (k == 0 ? "" : ", ") + items[k];
+        return out + (items.size() == 1 ? ",)" : ")");
     }
 
     // ---- descriptors ----
@@ -599,6 +614,81 @@ struct World {
         throw TypeError("not callable");
     }
 
+    // refmodel World._call_m with arguments: an __init__ of install_init's says it ran and gives None (Unset here); another
+    // function says which it is and what it was given; a bound method calls its function with its object first; nothing else
+    // is callable. A new reference, or Unset for None
+    Obj call_model(Obj fn, const std::vector<Obj>& args) {
+        if (fn.is_object() && fn.object()->kind == Kind::Instance) {
+            auto* f = static_cast<Instance*>(fn.object());
+            if (f->cls == function_cls) {
+                std::vector<std::string> shown;
+                for (Obj a : args) shown.push_back(lit(a));
+                if (f->tag <= INIT_TAGS) {
+                    init_log.push_back("('I', 'i" + std::to_string(INIT_TAGS - f->tag) + "', " + tup(shown) + ")");
+                    return Obj{};
+                }
+                return marker("('M', 'f" + std::to_string(FUNCTION_TAGS - f->tag) + "', " + tup(shown) + ")");
+            }
+            if (f->cls == method_cls) {
+                std::vector<Obj> with{f->field(intern("__self__"))};
+                with.insert(with.end(), args.begin(), args.end());
+                return call_model(f->field(intern("__func__")), with);
+            }
+        }
+        throw TypeError("not callable");
+    }
+    // refmodel Runtime.call_class, the class's calls through its __init__ entry (C-3-106): the outcome of `C(v)`, the object
+    // made let go of at once
+    std::string construct(ClassObject* c, std::int64_t v) {
+        static const Str* const init_name = intern("__init__");
+        static const Str* const new_name = intern("__new__");
+        Ref made;
+        if (Obj init = init_entry_use(c, nullptr, [] { return true; }); !init.is_unset()) {
+            ++init_hits;
+            made = Ref::steal(Obj::of(held(new_instance(c))));
+            init_tail(made, init, v);
+        } else {
+            ++init_misses;
+            if (auto n = c->lookup(new_name)) {      // slot_tp_new: the function the class's attribute gives, called with the class
+                Ref keep = Ref::share(n->first);
+                made = Ref::steal(call_model(n->first, {Obj::of(c), Obj::small(v)}));
+                return "('value', " + lit(made.get()) + ")";
+            }
+            auto found = c->lookup(init_name);
+            if (!found) throw TypeError("takes no arguments");
+            made = Ref::steal(Obj::of(held(new_instance(c))));
+            Obj f = found->first;
+            if (f.is_object() && f.object()->kind == Kind::Instance && f.object()->cls->method_descriptor) {
+                init_tail(made, f, v);
+            } else {                                 // lookup_maybe_method: bound by its type's __get__, then called alone
+                Ref hold = Ref::share(f);
+                auto get = f.is_object() && f.object()->cls != nullptr ? f.object()->cls->lookup(intern("__get__")) : std::nullopt;
+                Ref bound;
+                if (get) {
+                    bound = Ref::steal(static_cast<Function*>(get->first.object())->fn(std::vector<Obj>{f, made.get(), Obj::of(c)}));
+                    hold = Ref{};                    // let go of once bound
+                } else {
+                    bound = Ref::share(f);
+                }
+                Ref result = Ref::steal(call_model(bound.get(), {Obj::small(v)}));
+                bound = Ref{};
+                hold = Ref{};
+                if (!result.get().is_unset()) throw TypeError("__init__() should return None");
+            }
+        }
+        return "('value', " + lit(made.get()) + ")";
+    }
+    // refmodel _init_tail: the function held for the call and let go of before the result is asked
+    void init_tail(Ref& made, Obj init, std::int64_t v) {
+        Ref hold = Ref::share(init);
+        Ref result = Ref::steal(call_model(init, {made.get(), Obj::small(v)}));
+        hold = Ref{};
+        if (!result.get().is_unset()) {
+            result = Ref{};
+            throw TypeError("__init__() should return None");
+        }
+    }
+
     std::string get(std::size_t i, const std::string& name, bool computed) {
         Ref r = getattr(objects[i], intern(name), sites[computed ? "<computed>" : name].get());
         return "('value', " + lit(r.get()) + ")";
@@ -727,6 +817,53 @@ struct World {
                 std::size_t i; std::string name;
                 in >> i >> name;
                 return call(i, name);
+            }
+            if (op == "install_init") {             // refmodel World.op_install_init (C-3-106)
+                std::size_t ci; std::string kind;
+                in >> ci >> kind;
+                if (kind == "delete") {
+                    classes[ci]->del_attr(intern("__init__"));
+                    return "('value', None)";
+                }
+                Instance* fn;
+                if (kind == "data" || kind == "nondata") {
+                    Descriptor& d = make_descriptor(kind == "data");
+                    fn = new_instance(d.cls);
+                    fn->tag = -2 - d.idx;
+                } else {
+                    fn = new_instance(function_cls);
+                    ++functions;
+                    fn->tag = (kind == "init" ? INIT_TAGS : FUNCTION_TAGS) - functions;
+                }
+                Ref temp = Ref::share(Obj::of(fn));       // the caller's reference until the operation returns
+                classes[ci]->set_attr(intern("__init__"), temp.get());
+                return "('value', None)";
+            }
+            if (op == "install_new") {              // refmodel World.op_install_new
+                std::size_t ci;
+                in >> ci;
+                Instance* fn = new_instance(function_cls);
+                fn->tag = FUNCTION_TAGS - ++functions;
+                Ref temp = Ref::share(Obj::of(fn));
+                classes[ci]->set_attr(intern("__new__"), temp.get());
+                return "('value', None)";
+            }
+            if (op == "construct") {                // refmodel World.op_construct: the calls, then what the __init__s were given
+                std::size_t ci; std::string vs;
+                in >> ci >> vs;
+                std::vector<std::string> outs;
+                for (const std::string& v : split(vs)) {
+                    std::string out;
+                    try {
+                        out = construct(classes[ci], std::stoll(v));
+                    } catch (const TypeError&) {
+                        out = "('error', 'TypeError')";
+                    }
+                    outs.push_back(out);
+                }
+                std::string log = tup(init_log);
+                init_log.clear();
+                return "('value', (" + tup(outs) + ", " + log + "))";
             }
             if (op == "install_descriptor") {
                 std::size_t ci; std::string name; int data;
@@ -976,6 +1113,8 @@ unsigned long long bw_hits(void* w) {
     for (auto& [k, s] : static_cast<World*>(w)->sites) n += s->hits;
     return n;
 }
+
+unsigned long long bw_init_hits(void* w) { return static_cast<World*>(w)->init_hits; }
 
 unsigned long long bw_store_hits(void* w) {
     unsigned long long n = 0;

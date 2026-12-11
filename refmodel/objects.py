@@ -368,6 +368,10 @@ class Heap:
             for e in site.entries:
                 if e.found is obj and e.version in live:
                     raise ModelError(f"a valid cache entry for {e.name!r} names {obj!r}, which dies")
+        for c in self.classes:                   # a class's __init__ entry too (C-3-106)
+            ie = c.init_entry
+            if ie is not None and ie.init is obj and ie.version == c.version:
+                raise ModelError(f"the valid __init__ entry of {c.name!r} names {obj!r}, which dies")
 
 
 HEAP = Heap()
@@ -677,6 +681,9 @@ class RefClass:
         # Py_TPFLAGS_METHOD_DESCRIPTOR: the class's objects are functions (or a C type's methods), which LOAD_ATTR's method
         # form gives with the object as the first argument instead of binding them (Runtime.load_method)
         self.method_descriptor = False
+        # CPython's _spec_cache.init: the __init__ a call of the class enters with nothing else asked of the class, valid while
+        # the class's version is the entry's (Runtime.call_class; C-3-106)
+        self.init_entry: InitEntry | None = None
         if static and not all(b.static for b in self.bases):
             raise ValueError("a static type derives from static types only")
         self.refs = 0 if static else 1
@@ -1849,6 +1856,16 @@ class _Plan:
 
 
 @dataclass(frozen=True)
+class InitEntry:
+    """A class's __init__ for its calls (CPython's _spec_cache.init, which specialize_class_call fills and
+    CALL_ALLOC_AND_ENTER_INIT reads): valid while the class's version is ``version``. ``init`` is borrowed: the class's MRO
+    holds it, and a write that replaces it moves the version first (RefClass.set_attr)."""
+
+    version: int
+    init: Any                                    # None: this version's calls take the generic path
+
+
+@dataclass(frozen=True)
 class CacheEntry:
     """Immutable once installed. ``version`` names the class and its state (review log D-1), so
     no class reference is kept; ``cls_hint`` is the class's identity as a plain number, used only
@@ -1903,6 +1920,10 @@ class Site:
 
 class Runtime:
     """Attribute operations on model objects, with Python's semantics and Bella's caches."""
+
+    def __init__(self) -> None:
+        self.init_hits = 0                       # class calls the class's __init__ entry served (call_class)
+        self.init_misses = 0
 
     # ---- helpers -------------------------------------------------------------------------
     @staticmethod
@@ -2392,6 +2413,107 @@ class Runtime:
         if not cls.has_dict:
             raise AttributeError(f"'{cls.name}' object has no attribute '{name}' and no __dict__ for setting new attributes")
         raise AttributeError(name)
+
+    # ---- a class's call (type_call; phase 2's C4; C-3-106) -------------------------------------------
+    @staticmethod
+    def _init_entry(cls: RefClass) -> InitEntry | None:
+        """What a class's calls may keep (specialize_class_call, get_init_for_simple_managed_python_class): for a class with a
+        version whose lookup of __new__ finds only object's (nothing, here) and whose lookup of __init__ finds a function (an
+        object of the function type, the method descriptor of the model's), that function; for another class with a version,
+        an entry that names none, so that its calls take the generic path without asking again until the version moves. It
+        depends on the class alone, never on a call's arguments: object_new's test of excess arguments asks __init__, which
+        the entry says is no object's."""
+        if cls.version == NO_VERSION or cls.static:
+            return None
+        hit = cls.lookup("__init__") if cls.lookup("__new__") is None else None
+        if hit is None or not (isinstance(hit[0], RefObject) and hit[0].cls.method_descriptor):
+            return InitEntry(cls.version, None)
+        return InitEntry(cls.version, hit[0])
+
+    def call_class(self, cls: RefClass, args: tuple[Any, ...], call: Callable[[Any, tuple[Any, ...]], Any]) -> Any:
+        """Calling a class whose metaclass's __call__ is type's (type_call): __new__, then __init__ on what it made if that is
+        an instance of the class. ``call`` calls a model object as the program would (the oracle's). A class whose entry is
+        valid (InitEntry) is allocated and its __init__ entered with nothing else looked up (CALL_ALLOC_AND_ENTER_INIT);
+        checked against the class at every hit. Otherwise the entry is made again from the class as it is now, before
+        __init__ runs, so an __init__ that changes its class during the call leaves an entry already invalid."""
+        entry = cls.init_entry
+        if entry is not None and entry.version == cls.version != NO_VERSION:
+            if entry.init is not None and not (isinstance(entry.init, RefObject) and entry.init.alive):
+                raise ModelError(f"the valid __init__ entry of {cls.name!r} reads a dead function")
+            fresh = self._init_entry(cls)
+            if fresh is None or fresh.init is not entry.init or fresh.version != entry.version:
+                raise ModelError(f"unsound __init__ entry of {cls.name!r}")
+            if entry.init is not None:
+                self.init_hits += 1
+                obj = RefObject(cls)
+                incref(obj)                      # type_call's reference, the caller's once the call returns
+                return self._init_tail(obj, entry.init, args, call)
+        else:
+            cls.init_entry = self._init_entry(cls)
+        self.init_misses += 1
+        new = cls.lookup("__new__")
+        if new is not None:                      # slot_tp_new: the function the class's attribute gives, called with the class
+            made = call(new[0], (cls, *args))
+            if isinstance(made, RefObject) and cls in made.cls.mro:
+                raise ModelError("a __new__ of the model's that gives an instance is not modelled")
+            return made
+        init = cls.lookup("__init__")
+        if init is None and args:                # object_new: excess arguments with object's __init__
+            raise TypeError(f"{cls.name}() takes no arguments")
+        obj = RefObject(cls)
+        incref(obj)
+        if init is None:
+            return obj
+        found = init[0]
+        if isinstance(found, RefObject) and found.cls.method_descriptor:
+            return self._init_tail(obj, found, args, call)
+        # slot_tp_init's lookup_maybe_method for anything else: bound by its own type's __get__ if it has one, which lets go
+        # of what the lookup found once bound, then called with the arguments alone; with no __get__, held for the call
+        incref(found)
+        getter = found.cls.lookup("__get__") if isinstance(found, RefObject) else None
+        held = getter is None
+        try:
+            bound = getter[0](found, obj, cls) if getter is not None else found
+        except BaseException:
+            decref(found)
+            decref(obj)
+            raise
+        if not held:
+            decref(found)
+        try:
+            result = call(bound, args)
+        except BaseException:
+            if held:
+                decref(found)
+            decref(obj)
+            raise
+        if held:
+            decref(found)
+        return self._init_done(obj, result)
+
+    def _init_tail(self, obj: RefObject, init: RefObject, args: tuple[Any, ...],
+                   call: Callable[[Any, tuple[Any, ...]], Any]) -> Any:
+        """A function's __init__ entered with the object first, the generic call's and the entry's alike: the function held
+        for the call (slot_tp_init's reference; the frame's, in CPython's specialised call) and let go of before the result
+        is asked; an error lets go of the object, which dies if nothing else holds it."""
+        incref(init)
+        try:
+            result = call(init, (obj, *args))
+        except BaseException:
+            decref(init)
+            decref(obj)
+            raise
+        decref(init)
+        return self._init_done(obj, result)
+
+    @staticmethod
+    def _init_done(obj: RefObject, result: Any) -> RefObject:
+        """EXIT_INIT_CHECK and slot_tp_init's test: __init__ gave None, or the call fails and the object is let go of."""
+        if result is not None:
+            decref(result)
+            decref(obj)
+            raise TypeError(f"__init__() should return None, not '{type(result).__name__}'")
+        return obj
 
     def expose_dict(self, obj: RefObject) -> RefDict:
         """vars(obj) / obj.__dict__: migrate promoted fields once; stable identity afterwards. The

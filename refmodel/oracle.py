@@ -43,6 +43,8 @@ ABSENT = "<absent>"                 # what getattr with a default answers for a 
 NAMES: tuple[str, ...] = ("x", "y", "z", "s", "t", "w", "cv", "g1", "attr", "k")
 RUNTIME_CLASS = 8                     # index in World.classes of the class recreate_class replaces
 RUNTIME_OBJECTS = (10, 11)            # indices in World.objects of its instances
+CONSTRUCTIBLE = (0, 1, 2, 3, 4, 5, RUNTIME_CLASS)   # the classes whose __new__ is object's, which call_class models (C-3-106)
+HEAPTYPE = 1 << 9                     # Py_TPFLAGS_HEAPTYPE
 BUFFER_SLOTS = 3                      # the exporters a world with buffers keeps, and its views
 VIEW_SLOTS = 4
 MODULE_SLOTS = 2                      # the modules a world with modules keeps, and the functions made in them
@@ -95,6 +97,33 @@ def _real_function(tag: str) -> Any:
         return ("M", tag, tuple(_norm(a) for a in args))
     fn.bella_tag = tag  # type: ignore[attr-defined]
     return fn
+
+
+def _real_init(tag: str, log: list[Any]) -> Any:
+    """CPython's side of a model __init__ (C-3-106): it says it ran and with what, and gives None."""
+    def fn(*args: Any) -> None:
+        log.append(("I", tag, tuple(_norm(a) for a in args)))
+    fn.bella_tag = tag  # type: ignore[attr-defined]
+    return fn
+
+
+def _bare(rc: type) -> Any:
+    """An instance of a CPython class made as the model makes one (RefObject(cls)): by the first C type's __new__ of its
+    MRO, with no __new__ or __init__ the program gave a class run (C-3-106 installs both)."""
+    for b in rc.__mro__:
+        if not b.__flags__ & HEAPTYPE and "__new__" in vars(b):
+            return vars(b)["__new__"](rc)
+    raise AssertionError(f"no C type's __new__ in {rc!r}'s MRO")
+
+
+def _init_tag(mc: RefClass) -> str:
+    """The tag of the function a model class's MRO has under __init__ ("" for none, or for anything else), read without a
+    lookup, so that choosing an operation leaves the type cache as it was."""
+    for c in mc.mro:
+        if "__init__" in c.attrs:
+            found = c.attrs["__init__"]
+            return found.tag if isinstance(found, RefObject) and isinstance(found.tag, str) else ""
+    return ""
 
 
 def _settled(v: Any) -> None:
@@ -181,6 +210,8 @@ def _norm(v: Any) -> Any:
         return ("T", v.bella_tag)
     if CURRENT is not None and (isinstance(v, RefObject) or type(v) in CURRENT.real_classes):
         return ("O", CURRENT.which(v))
+    if CURRENT is not None and (isinstance(v, RefClass) or (isinstance(v, type) and v in CURRENT.real_classes)):
+        return ("C", CURRENT.which_class(v))
     if CURRENT is not None and isinstance(v, (O.RefModule, types.ModuleType)):
         return ("M", CURRENT.which_module(v))
     if isinstance(v, NsKey):
@@ -249,6 +280,8 @@ class World:
         self.functions = 0
         self.function_weaks: list[Any] = []    # CPython's side logs a function's death by a weak reference's callback
         self.method_names: list[str] = []      # the names a function was installed under, which calls favour
+        self.init_log_m: list[Any] = []        # what the model's __init__ functions were called with (C-3-106)
+        self.init_log_r: list[Any] = []
         # ---- model classes -----------------------------------------------------------------
         A = RefClass("A", promoted=("x", "y"), attrs={"cv": 10})
         B = RefClass("B", (A,), promoted=("z",))
@@ -336,6 +369,13 @@ class World:
     def which(self, v: Any) -> Any:
         """One of the program's objects as its place in the program's list, from either side."""
         for i, pair in enumerate(self.objects):
+            if v is pair[0] or v is pair[1]:
+                return i
+        return "elsewhere"
+
+    def which_class(self, v: Any) -> Any:
+        """One of the program's classes as its place in the program's list, from either side."""
+        for i, pair in enumerate(self.classes):
             if v is pair[0] or v is pair[1]:
                 return i
         return "elsewhere"
@@ -495,7 +535,7 @@ class World:
         class takes its place. The descriptor stores forget it first, on both sides alike."""
         m, r = self.objects[obj_i]
         self._forget(m, r)
-        self.objects[obj_i] = (RefObject(m.cls), type(r)())
+        self.objects[obj_i] = (RefObject(m.cls), _bare(type(r)))
         incref(self.objects[obj_i][0])
         decref(m)
         del m, r
@@ -815,10 +855,68 @@ class World:
         decref(model)                                  # the classes hold them now
         return out
 
+    def op_install_init(self, cls_i: int, kind: str) -> tuple[Outcome, Outcome]:
+        """__init__ in a class (C-3-106): a function that says it ran and gives None ("init"), one of install_method's,
+        which gives something else ("returns"), a data or non-data descriptor ("data", "nondata"), or the class's own
+        deleted ("delete"). A function's death is logged on both sides, as install_method's."""
+        mc, rc = self.classes[cls_i]
+        if kind == "delete":
+            return _outcome(lambda: mc.del_attr("__init__")), _outcome(lambda: delattr(rc, "__init__"))
+        if kind in ("data", "nondata"):
+            return self.op_install_descriptor(cls_i, "__init__", kind == "data")
+        self.functions += 1
+        tag = f"i{self.functions}" if kind == "init" else f"f{self.functions}"
+        model = RefObject(self.function_m, tag=tag)
+        incref(model)                                  # the caller's reference, until the operation returns
+        real = _real_init(tag, self.init_log_r) if kind == "init" else _real_function(tag)
+        deaths = self.real_deaths
+        self.function_weaks.append(weakref.ref(real, lambda _w: deaths.append(tag)))
+        out = _outcome(lambda: mc.set_attr("__init__", model)), _outcome(lambda: setattr(rc, "__init__", real))
+        decref(model)                                  # the class holds it now
+        return out
+
+    def op_install_new(self, cls_i: int) -> tuple[Outcome, Outcome]:
+        """A __new__ of the program's in a class, for good (C-3-106): one of install_method's functions, which gives what
+        says it ran and never an instance, so the class's calls give that and run no __init__."""
+        mc, rc = self.classes[cls_i]
+        self.functions += 1
+        tag = f"f{self.functions}"
+        model = RefObject(self.function_m, tag=tag)
+        incref(model)
+        real = _real_function(tag)
+        deaths = self.real_deaths
+        self.function_weaks.append(weakref.ref(real, lambda _w: deaths.append(tag)))
+        out = _outcome(lambda: mc.set_attr("__new__", model)), _outcome(lambda: setattr(rc, "__new__", real))
+        decref(model)
+        return out
+
+    def op_construct(self, cls_i: int, values: tuple[int, ...]) -> tuple[Outcome, Outcome]:
+        """A class called at one place, once a value (C-3-106): the model's call_class and CPython's call of the class.
+        What each call gave (an object made, which the program lets go of at once, what __new__ gave, or the error) and
+        which __init__ ran with what, on both sides."""
+        mc, rc = self.classes[cls_i]
+        out_m = tuple(_outcome(functools.partial(self._construct_m, mc, v)) for v in values)
+        out_r = tuple(_outcome(functools.partial(rc, v)) for v in values)
+        log_m, log_r = tuple(self.init_log_m), tuple(self.init_log_r)
+        self.init_log_m.clear()
+        self.init_log_r.clear()
+        return ("value", (out_m, log_m)), ("value", (out_r, log_r))
+
+    def _construct_m(self, mc: RefClass, v: int) -> Any:
+        """`C(v)` on the model's side (op_construct): the object made is the program's until the statement ends."""
+        made = self.rt.call_class(mc, (v,), self._call_m)
+        out = _norm(made)
+        if isinstance(made, RefObject):
+            decref(made)
+        return out
+
     def _call_m(self, fn: Any, args: tuple[Any, ...]) -> Any:
         """A call on the model's side: a function says which it is and what it was given, a bound method calls its function
         with its object first; nothing else of the world's is callable (ints, tags, tuples, its objects and modules)."""
         if isinstance(fn, RefObject) and fn.cls is self.function_m:
+            if fn.tag.startswith("i"):             # an __init__ of install_init's: it says it ran, and gives None
+                self.init_log_m.append(("I", fn.tag, tuple(_norm(a) for a in args)))
+                return None
             return ("M", fn.tag, tuple(_norm(a) for a in args))
         if isinstance(fn, RefObject) and fn.cls is self.method_m:
             return self._call_m(fn.state["__func__"], (fn.state["__self__"], *args))
@@ -888,7 +986,7 @@ class World:
         mc, rc = self._make_runtime_class(variant)
         self.classes.append((mc, rc))
         self.real_classes.add(rc)                      # _norm names its objects (a bound method's __self__ is one)
-        self.objects += [(RefObject(mc), rc()) for _ in RUNTIME_OBJECTS]
+        self.objects += [(RefObject(mc), _bare(rc)) for _ in RUNTIME_OBJECTS]
         for m, _ in self.objects[-len(RUNTIME_OBJECTS):]:
             incref(m)
         return ("value", mc.name), ("value", rc.__name__)
@@ -908,7 +1006,7 @@ class World:
             mc, rc = self.classes[c]
             ms.append(RefObject(mc))
             incref(ms[-1])
-            rs.append(rc())
+            rs.append(_bare(rc))
         out_m: list[Outcome] = []
         out_r: list[Outcome] = []
 
@@ -1628,6 +1726,28 @@ class World:
         return [_outcome(functools.partial(getattr, r, name)) for _, r in self.objects for name in NAMES]
 
     # ---- random operation source --------------------------------------------------------
+    def random_class_call_op(self, rng: random.Random) -> tuple[Any, ...]:
+        """A class's calls and what they depend on (C-3-106), for the classes whose __new__ is object's: a run of calls at
+        one place, an __init__ installed (mostly one that gives None), replaced or deleted, or a __new__ for good."""
+        cls_i = rng.choice(CONSTRUCTIBLE)
+        ready = [c for c in CONSTRUCTIBLE if _init_tag(self.classes[c][0]).startswith("i")]
+        if not ready and rng.random() < 0.7:            # a world's calls want a class whose __init__ is one of install_init's
+            return ("install_init", cls_i, "init")
+        r = rng.random()
+        if r < 0.55:
+            if ready and rng.random() < 0.75:           # mostly such a class: runs that hit
+                cls_i = rng.choice(ready)
+            return ("construct", cls_i, tuple(rng.randrange(100) for _ in range(rng.randint(2, 5))))
+        if r < 0.80:
+            return ("install_init", cls_i, "init")
+        if r < 0.86:
+            return ("install_init", cls_i, "returns")
+        if r < 0.90:
+            return ("install_init", cls_i, rng.choice(("data", "nondata")))
+        if r < 0.98:
+            return ("install_init", cls_i, "delete")
+        return ("install_new", cls_i)
+
     def random_op(self, rng: random.Random) -> tuple[Any, ...]:
         n_obj = len(self.objects)
         if self.buffers and rng.random() < 0.3:
@@ -1650,6 +1770,8 @@ class World:
                 reviver = rng.choice(NAMES) if rng.random() < 0.25 else None
                 hold = rng.randrange(RUNTIME_OBJECTS[0]) if rng.random() < 0.3 else None
                 return ("ring", classes, rng.choice(NAMES), rng.choice(NAMES), tags, weaks, reviver, hold)
+        if rng.random() < 0.10:
+            return self.random_class_call_op(rng)
         roll = rng.random()
         if roll < 0.03:
             return ("recreate_class", rng.randrange(RUNTIME_VARIANTS))

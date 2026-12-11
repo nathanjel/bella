@@ -8,6 +8,8 @@
 #include <algorithm>
 #include <charconv>
 #include <cctype>
+#include <cstdio>
+#include <cstdlib>
 
 namespace bella {
 std::size_t own_size(Obj v);                     // runtime/src/sizes.cpp: the compiled object's own bytes
@@ -136,8 +138,15 @@ std::vector<Obj> with_first(Obj first, Args a) {
     return data;
 }
 Ref call_with_first(Obj f, Obj first, Args a) {
+    std::size_t n = a.npos + a.nkw;
+    if (n < 8) {                                 // the usual call: its arguments on the stack, with no allocation
+        Obj data[8];
+        data[0] = first;
+        std::copy(a.data, a.data + n, data + 1);
+        return invoke(f, Args{data, a.npos + 1, a.kwnames, a.nkw, a.handed});   // a starred call's tuple goes on (tp_new, tp_init)
+    }
     auto data = with_first(first, a);
-    return invoke(f, Args{data.data(), a.npos + 1, a.kwnames, a.nkw, a.handed});   // a starred call's tuple goes on (tp_new, tp_init)
+    return invoke(f, Args{data.data(), a.npos + 1, a.kwnames, a.nkw, a.handed});
 }
 Args rest(Args a) { return Args{a.data + 1, a.npos - 1, a.kwnames, a.nkw}; }
 bool callable_check(Obj v) {
@@ -674,17 +683,20 @@ ClassObject* tp_base(ClassObject* c) {
 // [P2+] (spec section 3): a class that overrides __getattribute__ makes no instance, whatever would make it: object.__new__,
 // the call of the class, a built-in type's own __new__ under a class that derives from it (RL-533: a class that derived
 // from deque or dict ran with its override never asked)
-void refuse_getattribute_override(ClassObject* cls) {
+bool getattribute_refused(ClassObject* cls) {
     static const Str* const name = intern("__getattribute__");   // looked up at each instance made: interned once (RL-1086)
     auto hit = cls->lookup(name);
-    if (!hit || hit->second == types().object) return;   // object's own: one lookup at each instance made
+    if (!hit || hit->second == types().object) return false;   // object's own: one lookup at each instance made
     Obj found = hit->first;
-    if (found == type_lookup(types().object, name) || is_kind(found, Kind::Builtin)) return;   // _thread._local's is no program's
+    if (found == type_lookup(types().object, name) || is_kind(found, Kind::Builtin)) return false;   // _thread._local's is no program's
     if (is_kind(found, Kind::PyFunction)) {      // nor the runtime's own text, a C type's tp_getattro (decimal.Context's), before
         Module* home = static_cast<PyFunction*>(found.object())->module;   // fill_in_python presents it (the module's own contexts)
-        if (home != nullptr && runtime_namespace(home)) return;
+        if (home != nullptr && runtime_namespace(home)) return false;
     }
-    throw NotImplemented("[P2+] a class that overrides __getattribute__ (spec section 3)");
+    return true;
+}
+void refuse_getattribute_override(ClassObject* cls) {
+    if (getattribute_refused(cls)) throw NotImplemented("[P2+] a class that overrides __getattribute__ (spec section 3)");
 }
 // A class of the program's inherits its base's tp_new where it defines no __new__ (type_ready_set_new), so one that derives
 // from a type that cannot be instantiated cannot be either: type_call finds tp_new NULL, and object.__new__ finds it on the
@@ -800,7 +812,50 @@ Ref object_init(Obj self, Args a) {
 }
 }  // namespace
 
+namespace {
+// What a class's __init__ entry needs of the class beyond init_entry_for's two lookups (its `ready`; C-3-106): that type_call
+// and object_new, called with any arguments, would ask nothing of it but those lookups and its `abstract` flag, which the
+// entry's hit tests itself (type_abstractmethods_set sets it after the write that moves the version, and a finaliser can run
+// in between). A class of the program's, instantiable, whose allocator is object's however the slot and the names find it,
+// with no __getattribute__ of its own (a stop) and no C fields to fill: each the class's state that its version names (the
+// flags change only with a write of __new__ or of a base, the rest are the dicts of its MRO), or fixed when it was made
+bool init_entry_ready(ClassObject* cls) {
+    if (!cls->heap_type || c_type(cls) || cls->disallow_instantiation || cls->slot_tp_new || cls->stored_new_wrapper ||
+        !cls->state_index.empty() || io_object_new(cls))
+        return false;
+    if (base_has_no_tp_new(cls, true) || base_has_no_tp_new(cls, false) || !allocator_is_objects(cls) || getattribute_refused(cls))
+        return false;
+    ClassObject* staticbase = static_base(cls);  // new_wrapper_class's test: object.__new__ is safe for the class
+    return new_slot(staticbase) == new_slot(types().object);
+}
+// A function's __init__ entered with the object first, the generic call's and the entry's alike (slot_tp_init,
+// CALL_ALLOC_AND_ENTER_INIT): the function held for the call and let go of before the result is asked; an error lets go
+// of the object (the caller's Ref), after the function and the result
+Ref enter_init(Ref obj, Obj init, Args a) {
+    Ref result;
+    {
+        Ref hold = Ref::share(init);
+        result = call_with_first(init, obj.get(), a);
+    }
+    if (!is_none(result.get()))
+        raise_new("TypeError", "__init__() should return None, not '" + type_of(result.get())->name + "'");
+    return obj;
+}
+}  // namespace
+
 Ref type_call(ClassObject* cls, Args a) {
+    // CPython's _spec_cache.init (C-3-106): a class whose entry names its __init__ is allocated and the function entered, with
+    // nothing else asked of the class. An entry no longer valid is made again here, before __init__ can run
+    if (Obj init = init_entry_use(cls, types().object, [cls] { return init_entry_ready(cls); }); !init.is_unset() && !cls->abstract) {
+#ifdef BELLA_CHECK_INIT_ENTRY
+        InitEntry fresh = init_entry_for(cls, types().object, [cls] { return init_entry_ready(cls); });
+        if (fresh.version != cls->version || fresh.init != init) {
+            std::fprintf(stderr, "bella: unsound __init__ entry of '%s'\n", cls->name.c_str());
+            std::abort();
+        }
+#endif
+        return enter_init(own(allocate_instance(cls)), init, a);
+    }
     if (cls->disallow_instantiation || base_has_no_tp_new(cls, true)) raise_new("TypeError", "cannot create '" + cls->name + "' instances");
     if (cls == types().type && a.npos == 1 && a.nkw == 0) return Ref::share(Obj::of(observed_type(a.pos(0))));
     if (cls == types().type && a.npos != 3) raise_new("TypeError", "type() takes 1 or 3 arguments");
@@ -832,8 +887,7 @@ Ref type_call(ClassObject* cls, Args a) {
                          ? call_builtin(method, obj.get(), a)
                          : call_with_first(init, obj.get(), a);
         } else if (is_kind(init, Kind::PyFunction) && !presents_as_builtin(init)) {
-            Ref hold = Ref::share(init);
-            result = call_with_first(init, obj.get(), a);
+            return enter_init(std::move(obj), init, a);
         } else {
             Ref bound = descr_get(init, obj.get(), Obj::of(t));
             result = invoke(bound.get(), a);
