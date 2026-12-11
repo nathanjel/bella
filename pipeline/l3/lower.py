@@ -63,6 +63,7 @@ class _Lower:
         self.direct = direct                     # the unit's functions a call may enter directly, by global name: their arity
         self.direct_calls = 0
         self.resumes: set[int] = set()
+        self.handed: set[int] = set()            # the boxed body's temporaries a guard gives a value (a range loop's range)
         self.certificates: list[RangeCertificate] = []
 
     def certified(self, cert: RangeCertificate) -> RangeCertificate:
@@ -323,8 +324,9 @@ class _Lower:
         self.certified(RangeCertificate(_add(Var(var), step), {var: bounds}, 64))
         inner = _Scope(scope.assigned | {var}, {**scope.counters, var: bounds}, dict(scope.temps), dict(scope.exprs))
         rest = self.block(head[2].orelse[1:], inner, top=False)
-        self.resumes.add(i)
-        return T.RangeLoop(var, range_name, tuple(loads), start, stop, step, tuple(rest), i, cert, head[0].n), j + 4
+        self.resumes.add(i + 1)                   # after the load: the boxed loop takes the value the typed one loaded
+        self.handed.add(load.t.n)
+        return T.RangeLoop(var, range_name, tuple(loads), start, stop, step, tuple(rest), i + 1, cert, head[0].n, load.t.n), j + 4
 
     int_locals: frozenset[str] = frozenset()
 
@@ -419,4 +421,4 @@ def typed_body(code: G.Code, direct: Mapping[str, int] | None = None) -> T.Typed
     head: list[T.Stmt] = [T.EnterGuard(int_params)] if int_params else []
     if int_params:
         low.resumes.add(0)
-    return T.TypedBody(code.qualname, (*head, *body), frozenset(low.resumes), tuple(low.certificates))
+    return T.TypedBody(code.qualname, (*head, *body), frozenset(low.resumes), tuple(low.certificates), frozenset(low.handed))

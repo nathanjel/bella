@@ -147,8 +147,10 @@ class Return:
 class RangeLoop:
     """`for var in range(start, stop, step)` with range the builtin: the global `range_name` is loaded as L2 loads it, and the
     loop runs typed when it is the builtin range and the arguments are immediates (`start`, `stop` an exact int's atom; `step` a
-    nonzero literal), else the boxed body runs from `deopt` (the loop's first statement there). The variable takes each value
-    (a tagged immediate: `cert` proved the counter fits); a signal is looked for at each turn, as the boxed loop's."""
+    nonzero literal), else the boxed body runs from `deopt`, the statement after the load there, with the value loaded given to
+    the load's temporary (`range_temp`, L2's): the global is read once, as CPython's LOAD_GLOBAL is, so a namespace key whose
+    `__eq__` a lookup runs sees one lookup. The variable takes each value (a tagged immediate: `cert` proved the counter fits);
+    a signal is looked for at each turn, as the boxed loop's."""
     var: str
     range_name: str
     prelude: tuple[Stmt, ...]                    # the arguments' loads, after range's and before the guard, as L2 orders them
@@ -159,6 +161,7 @@ class RangeLoop:
     deopt: int
     cert: RangeCertificate
     line: int
+    range_temp: int
 
 
 @dataclass(frozen=True)
@@ -197,3 +200,4 @@ class TypedBody:
     body: tuple[Stmt, ...]
     resumes: frozenset[int] = field(default_factory=frozenset)
     certificates: tuple[RangeCertificate, ...] = ()
+    handed_temps: frozenset[int] = field(default_factory=frozenset)   # the boxed body's temporaries a guard gives a value

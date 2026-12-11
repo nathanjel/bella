@@ -41,7 +41,7 @@ static Ref f_loops(rt::PyFunction* fn, rt::Args args) {
         {
             // for i in range(...): i a machine int in [0, 2999999] (certificate); when range is not the builtin or a bound no immediate, the boxed loop
             Ref range_i = rt::load_global(M, GLOBALS, 3, S_range);
-            if (!rt::is_range_type(range_i.get())) goto boxed_3;
+            if (!rt::is_range_type(range_i.get())) { t1 = Ref::steal(range_i.release()); goto boxed_4; }
             range_i = Ref{};
             const std::int64_t i_stop = 3000000;
             for (std::int64_t i_ = 0;; i_ += 1, BELLA_LOOK()) {
@@ -62,8 +62,8 @@ static Ref f_loops(rt::PyFunction* fn, rt::Args args) {
     // the boxed body: what runs when a guard of the typed body does not hold
     frame.line = 2;
     ...
-boxed_3:;
     t1 = rt::load_global(M, GLOBALS, 3, S_range);
+boxed_4:;
     t1 = rt::invoke_moving(t1.release(), {Obj::small(3000000)}, 0x0, true);
     ...                                          // the boxed loop, exactly as phase 1 writes it
 }
@@ -83,8 +83,10 @@ boxed_3:;
   * *Overflow*: `total` is an exact int, which the runtime holds as a tagged immediate or a big int; `rt::int_add_i64` adds
     immediates and, past 63 bits, calls int's own add, so the loop goes on with a big int. Nothing leaves the loop.
   * *Subclasses and `bool`*: the entry guard, then the boxed body from its start.
-  * *`range` rebound*: the loop's guard, then the boxed body from the loop (`goto boxed_3`): the boxed loop re-reads the global,
-    which has no effect a program could see, and runs what the program put there.
+  * *`range` rebound*: the loop's guard, which gives the value it loaded to the boxed loop's temporary, then the boxed body
+    from after that load (`goto boxed_4`), which runs what the program put there. The global is read once, as CPython's
+    `LOAD_GLOBAL`: a second read was not invisible, since a namespace key whose hash collides with the name's has its
+    `__eq__` run by each lookup (codex's point, 2026-12-11; `test_a_failed_range_guard_reads_the_global_once`).
 * **The frame tells the truth.** The Python variables stay the frame's `Ref` slots and the typed body stores them at every
   store, as tagged immediates (no count to keep). A traceback, a signal handler at a loop's turn (`BELLA_LOOK()`, where the
   boxed loop looks), and the boxed body after a guard see the values CPython's frame has. Only temporaries are machine ints.

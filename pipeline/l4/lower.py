@@ -33,6 +33,8 @@ class Unit:
     returns: str = "Ref"
     # the frame is a MarkedFrameGuard (runtime.hpp): each return is preceded by frame.returning(), once its value is made
     marked: bool = False
+    # the boxed body's C++ variable for an L2 temporary: where a guard hands it a value the typed body made (a range loop's range)
+    boxed_temp: Callable[[int], str] = lambda n: f"t{n}"
 
 
 @dataclass
@@ -200,7 +202,8 @@ def _range_loop(s: T.RangeLoop, unit: Unit, values: _Values) -> C.CStmt:
     for bound in (s.start, s.stop):
         if isinstance(bound, T.T):
             cond = C.CBin("||", cond, C.CNot(C.CMethod(_obj(bound, unit, values), "is_small")))
-    out.append(C.CIf(cond, (C.CGoto(label),)))
+    handed = C.CAssign(unit.boxed_temp(s.range_temp), C.CCall("Ref::steal", (C.CMethod(C.CName(rng), "release"),)))
+    out.append(C.CIf(cond, (handed, C.CGoto(label))))    # the boxed loop goes on from after its load, with this value
     out.append(C.CRelease(rng))                  # the call takes it (CALL), and the range object it would make is not made:
                                                   # nothing could see it, nor the iterator (neither is tracked by the collector)
     stop_value = C.CInt(s.stop.value) if isinstance(s.stop, T.IntConst) else C.CMethod(_obj(s.stop, unit, values), "small_value")

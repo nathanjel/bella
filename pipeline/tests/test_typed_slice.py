@@ -445,3 +445,43 @@ def test_a_marked_frame_returns_and_raises_as_cpythons() -> None:
             entries = traceback.extract_tb(e.__traceback__)
             print(len(entries) > 100, {f.name for f in entries}, deep(50))
     ''', {"fib", "deep"})
+
+
+def test_a_failed_range_guard_reads_the_global_once() -> None:
+    """codex's point on C3's question (DECISIONS 2026-12-11): when `range` is not the builtin, the typed loop's guard hands the
+    value it loaded to the boxed loop, which goes on from after its own load. Reading it again would run, a second time, the
+    `__eq__` of a namespace key whose hash collides with the name's, where CPython's LOAD_GLOBAL probes once."""
+    if not _HAVE_CXX:
+        return
+    same_typed('''
+        class K(str):
+            def __hash__(self) -> int:
+                return hash("range")
+
+            def __eq__(self, other: object) -> bool:
+                print("eq", other)
+                return False
+
+
+        def total(n: int) -> int:
+            t = 0
+            for i in range(n):
+                t += i
+            return t
+
+
+        print(total(5))
+        globals()[K("other")] = 1
+        print(total(5))
+
+
+        def mine(n: int) -> list[int]:
+            print("mine", n)
+            return [1, 2]
+
+
+        globals()["range"] = mine
+        print(total(5))
+        del globals()["range"]
+        print(total(5))
+    ''', {"total"})

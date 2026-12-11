@@ -863,9 +863,10 @@ class Emitter:
             return _C.CName(layout), _C.CInt(int(index)), _C.CName(interned)
         unit = Unit(local=lambda n: self.vars[n], global_args=global_args, label=lambda k: f"boxed_{k}", looks=self.looks,
                     direct=self.direct_names.get, global_load="rt::load_global_cell" if self.cells else "rt::load_global",
-                    returns="rt::Owned" if id(c) in self.direct_bodies else "Ref", marked=marked)
+                    returns="rt::Owned" if id(c) in self.direct_bodies else "Ref", marked=marked, boxed_temp=self.tn)
         tree = typed_cpp(tb, unit)
-        known = {*self.vars.values(), "frame", "M", "GLOBALS", *self.names.values(), *(f.cname for f in self.functions)}
+        known = {*self.vars.values(), "frame", "M", "GLOBALS", *self.names.values(), *(f.cname for f in self.functions),
+                 *(self.tn(n) for n in tb.handed_temps)}
         bodies = {body: 1 + len(self.by_code[code].code.params) for code, body in self.direct_bodies.items()}   # fn, then each argument
         _wf4.check(tree, known, {f"boxed_{k}" for k in tb.resumes}, bodies, marked=marked)
         return _printer.stmts(tree, 1), tb.resumes
