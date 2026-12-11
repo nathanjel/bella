@@ -5,7 +5,12 @@ a value of each may be. The oracle (`pipeline/oracle.py`) writes these types fro
 A type is an upper bound (`docs/l2.md` section 8, decision 3): `int` admits a `bool` and a subclass of either; `float` admits
 an `int` too, as PEP 484's numeric promotion lets a checked program pass one (mypy applies it); `bytes` is `bytes` alone, mypy's
 strict mode having no promotion of `bytearray` or `memoryview`. A container's type bounds its items as they are when the value
-is checked. `object` admits everything and is what a node without a type has."""
+is checked. `object` admits everything and is what a node without a type has.
+
+A class of the program's own modules is `module.Class` (the main program's module `__main__`; pipeline/oracle.py's
+`_program_class` says which classes): it admits an instance of the class or of a class that derives from it, found along the
+value's class's MRO by each class's module and qualified name, read through `type`'s own descriptors, so no metaclass of the
+program's runs. wf2 does not hold one program class below another (mypy did), as it holds containers leniently."""
 from __future__ import annotations
 
 import ast
@@ -34,6 +39,8 @@ def parse(t: str) -> tuple[str, tuple[str, ...]]:
         raise ValueError(f"not a type: {t!r}") from None
     if isinstance(node, ast.Name):
         return node.id, ()
+    if isinstance(node, ast.Attribute) and _dotted(node):
+        return ast.unparse(node), ()                # a program's class: module.Class
     if isinstance(node, ast.Subscript) and isinstance(node.value, ast.Name):
         if isinstance(node.slice, ast.Tuple) and not node.slice.elts:
             return node.value.id, ("()",)        # tuple[()]: the empty tuple's type
@@ -42,13 +49,29 @@ def parse(t: str) -> tuple[str, tuple[str, ...]]:
     raise ValueError(f"not a type: {t!r}")
 
 
+def _dotted(node: ast.expr) -> bool:
+    """A dotted name of two parts or more (`pkg.mod.Class`)."""
+    while isinstance(node, ast.Attribute):
+        node = node.value
+    return isinstance(node, ast.Name)
+
+
+def program_class(t: str) -> bool:
+    """Whether a type is a class of the program's own modules (`module.Class`)."""
+    try:
+        return "." in parse(t)[0]
+    except ValueError:
+        return False
+
+
 def well_formed(t: str) -> bool:
-    """A type of the vocabulary: `object`, a scalar, or a container of them with its number of arguments."""
+    """A type of the vocabulary: `object`, a scalar, a class of the program's own modules, or a container of them with its
+    number of arguments."""
     try:
         head, args = parse(t)
     except ValueError:
         return False
-    if head == OBJECT or head in SCALARS:
+    if head == OBJECT or head in SCALARS or "." in head:
         return not args
     if head in ("list", "set"):
         return len(args) == 1 and well_formed(args[0])
@@ -85,6 +108,8 @@ def subtype(a: str, b: str) -> bool:
         return False
     ha, aa = parse(a)
     hb, ab = parse(b)
+    if "." in ha or "." in hb:                   # program classes by their names: one below another is mypy's to hold
+        return "." in ha and "." in hb
     if ha in SCALARS or hb in SCALARS:
         return (ha, hb) in _PROMOTED
     if ha != hb:
@@ -105,6 +130,8 @@ def admits(t: str, value: object) -> bool:
     if head == OBJECT:
         return True
     cls = type(value)
+    if "." in head:
+        return head in _class_names(cls)
     if head == "NoneType":
         return value is None
     if head == "bool":
@@ -136,6 +163,22 @@ def admits(t: str, value: object) -> bool:
             return all(admits(items[0], v) for v in held[:CHECKED_ITEMS])
         return len(held) == len(items) and all(admits(a, v) for a, v in zip(items, held, strict=True))
     raise ValueError(f"not a type of the vocabulary: {t!r}")
+
+
+_MRO = type.__dict__["__mro__"]
+_QUALNAME = type.__dict__["__qualname__"]
+_MODULE = type.__dict__["__module__"]
+
+
+def _class_names(cls: type) -> set[str]:
+    """The `module.Qualname` of each class along `cls`'s MRO, read through `type`'s own descriptors (a metaclass's attributes,
+    `__instancecheck__` among them, are the program's code)."""
+    out: set[str] = set()
+    for c in _MRO.__get__(cls):
+        module, qualname = _MODULE.__get__(c), _QUALNAME.__get__(c)
+        if isinstance(module, str) and isinstance(qualname, str):
+            out.add(f"{module}.{qualname}")
+    return out
 
 
 @dataclass(frozen=True)

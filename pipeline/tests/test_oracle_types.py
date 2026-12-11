@@ -90,10 +90,63 @@ def test_mypy_types_mapped_into_the_vocabulary() -> None:
     ''')
     got = _types_of(tree)
     expected = {"n + 1": "int", "s.upper()": "str", "xs[0]": "int", "d['k']": "float", "t": "tuple[int, str]",
-                "u": "tuple[bytes, ...]", "o": "object", "c": "object", "lit": "int", "n > 0": "bool", "2.5": "float",
+                "u": "tuple[bytes, ...]", "o": "object", "c": "__main__.C", "lit": "int", "n > 0": "bool", "2.5": "float",
                 "b'x'": "bytes", "{1, 2}": "set[int]", "xs": "list[int]", "d": "dict[str, float]"}
     assert {k: got.get(k) for k in expected} == expected
     assert got["print(n + 1, s.upper(), xs[0], d['k'], t, u, o, c, lit, n > 0, None, 2.5, b'x', {1, 2})"] == "NoneType"
+
+
+def test_a_programs_classes_in_the_vocabulary() -> None:
+    """A plain class of the program's own modules at a module's top level is `__main__.Class` (Question 87: C1's program classes
+    brought forward for the methods row, in the thinnest form); a generic, nested, protocol, enum, named tuple class, one with a
+    metaclass of its own or a built-in base other than object, and what derives from one, stay `object`. A type admits an
+    instance of the class or of one that derives from it, by the names along the value's class's MRO."""
+    _, tree, _ = _typed('''
+        import enum
+        from typing import NamedTuple, Protocol
+        class Plain:
+            pass
+        class Derived(Plain):
+            pass
+        class Box[T]:
+            pass
+        class Outer:
+            class Inner:
+                pass
+        class Proto(Protocol):
+            def f(self) -> int: ...
+        class Colour(enum.Enum):
+            RED = 1
+        class Pair(NamedTuple):
+            a: int
+        class Meta(type):
+            pass
+        class Made(metaclass=Meta):
+            pass
+        class Number(int):
+            pass
+        class FromNumber(Number):
+            pass
+        def f(p: Plain, d: Derived, b: Box[int], i: Outer.Inner, pr: Proto, c: Colour, pa: Pair, m: Made, n: Number,
+              fn: FromNumber, ps: list[Plain]) -> None:
+            print(p, d, b, i, pr, c, pa, m, n, fn, ps)
+    ''')
+    got = _types_of(tree)
+    expected = {"p": "__main__.Plain", "d": "__main__.Derived", "b": "object", "i": "object", "pr": "object", "c": "object",
+                "pa": "object", "m": "object", "n": "object", "fn": "object", "ps": "list[__main__.Plain]"}
+    assert {k: got.get(k) for k in expected} == expected
+    assert well_formed("__main__.Plain") and well_formed("list[pkg.mod.Plain]") and not well_formed("__main__.Plain[int]")
+    assert subtype("__main__.Derived", "__main__.Plain") and not subtype("__main__.Plain", "int") and not subtype("int", "m.C")
+
+    class Plain:
+        pass
+
+    class Derived(Plain):
+        pass
+    Plain.__module__ = Derived.__module__ = "__main__"
+    Plain.__qualname__, Derived.__qualname__ = "Plain", "Derived"
+    assert admits("__main__.Plain", Derived()) and admits("__main__.Plain", Plain()) and not admits("__main__.Derived", Plain())
+    assert not admits("__main__.Plain", 1) and admits("list[__main__.Plain]", [Derived()])
 
 
 def test_each_check_is_the_same_check() -> None:

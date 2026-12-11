@@ -1,11 +1,16 @@
 C-3-09_getattr_after_attributeerror.py: <module>, line 38: a str where the oracle's type is int
 C-3-105_a_store_at_one_place.py: Tracked.__del__, line 188: a Tracked where the oracle's type is int
+C-3-106_a_class_call_at_one_place.py: make_made, line 118: a int where the oracle's type is __main__.Made
 C-3-106_a_class_call_at_one_place.py: show, line 25: a list where the oracle's type is list[str]
 C-3-106_a_class_call_at_one_place.py: show, line 26: a list where the oracle's type is list[str]
+C-3-11_class_attribute_becomes_descriptor.py: <module>, line 27: a int where the oracle's type is __main__.D
 C-3-13_annotations_at_runtime.py: Item, line 45: a Field where the oracle's type is list[str]
+C-3-18_class_assignment.py: <module>, line 25: a B where the oracle's type is __main__.A
+C-3-18_class_assignment.py: <module>, line 28: a B where the oracle's type is __main__.A
 C-3-24_signatures_at_runtime.py: Item, line 22: a Field where the oracle's type is list[str]
 C-3-33_metaclasses.py: <module>, line 83: a int where the oracle's type is str
 C-3-34_dict_subclasses.py: <module>, line 87: a dict where the oracle's type is dict[str, object]
+C-3-36_generic_alias.py: <module>, line 108: a Q where the oracle's type is __main__.NoModule
 C-3-37_bytes.py: <module>, line 175: a NotImplementedType where the oracle's type is bool
 C-3-38_iteration_builtins.py: <lambda>, line 294: a list where the oracle's type is list[bool]
 C-3-38_iteration_builtins.py: <module>, line 245: a list where the oracle's type is list[tuple[int, object]]
@@ -18,8 +23,12 @@ C-3-40_tuple_subclasses.py: <module>, line 71: a NotImplementedType where the or
 C-3-41_generator_state_machine.py: delegates_list, line 373: a str where the oracle's type is NoneType
 C-3-41_generator_state_machine.py: delegates_list, line 374: a str where the oracle's type is NoneType
 C-3-45_str_subclasses.py: <lambda>, line 211: a list where the oracle's type is list[str]
+C-3-47_future_annotations.py: <module>, line 53: a list where the oracle's type is list[__main__.C]
+C-3-47_future_annotations.py: g, line 49: a list where the oracle's type is list[__main__.C]
 C-3-52_ordered_dict.py: <module>, line 35: a NoneType where the oracle's type is int
 C-3-52_ordered_dict.py: <module>, line 35: a list where the oracle's type is list[tuple[str, int]]
+C-3-54_attributes_that_cannot_be_set.py: main, line 166: a Plain where the oracle's type is __main__.Plain
+C-3-54_attributes_that_cannot_be_set.py: main, line 170: a Plain where the oracle's type is __main__.Plain
 C-3-55_property_staticmethod_classmethod_members.py: main, line 141: a NoneType where the oracle's type is str
 C-3-55_property_staticmethod_classmethod_members.py: main, line 143: a list where the oracle's type is list[str]
 C-3-55_property_staticmethod_classmethod_members.py: main, line 146: a int where the oracle's type is str
