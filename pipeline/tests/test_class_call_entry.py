@@ -1,11 +1,14 @@
 """A class's calls through its __init__ entry (phase 2's C4, C-3-106: CPython's _spec_cache.init and
 CALL_ALLOC_AND_ENTER_INIT), compiled against CPython where a recorded case cannot hold the row: the runtime's own stop at
 a place whose calls were already served by the entry, and a finaliser that calls the class while `__abstractmethods__` is
-being set, before the class's `abstract` flag follows the new value (the entry's hit tests the flag itself)."""
+being set, before the class's `abstract` flag follows the new value (the entry's hit tests the flag itself); and
+D-45's two sides, CPython's and the compiled call's."""
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
@@ -92,3 +95,41 @@ for i in range(3):
     print(depth)
 # reaches: 30
 """)
+
+
+D45 = """events = []
+class Temp:
+    def __init__(self, n):
+        self.n = n
+    def __del__(self):
+        events.append(f"temp {self.n} dies")
+class C:
+    def __init__(self, t):
+        del t
+        events.append("after del")
+def make(n):
+    return C(Temp(n))
+for i in range(8):
+    make(i)
+    print(i, events)
+    events.clear()
+"""
+
+
+def test_d45_an_argument_lives_in_the_call_until_init_returns() -> None:
+    """D-45 (Question 85): CPython's first run of a place holds a class call's argument until `__init__` returns, and from
+    its second run `CALL_ALLOC_AND_ENTER_INIT` gives it to `__init__`'s frame, where `del t` ends it; a compiled call holds it
+    at every run, the entry's hit as the generic call. Both sides are held, so neither changes without the register."""
+    if shutil.which("g++") is None:
+        return
+    env = dict(os.environ, PYTHONHASHSEED="0")
+    with tempfile.TemporaryDirectory() as tmp:
+        prog = Path(tmp, "prog.py")
+        prog.write_text(D45, encoding="utf-8")
+        ref = subprocess.run([sys.executable, "prog.py"], capture_output=True, text=True, check=False, env=env, cwd=tmp,
+                             stdin=subprocess.DEVNULL)
+        got = subprocess.run([str(build(prog, "prog.py"))], capture_output=True, text=True, check=False, env=env, cwd=tmp,
+                             stdin=subprocess.DEVNULL)
+    held = [f"{i} ['after del', 'temp {i} dies']" for i in range(8)]
+    assert ref.stdout.splitlines() == held[:1] + [f"{i} ['temp {i} dies', 'after del']" for i in range(1, 8)], ref
+    assert (got.returncode, got.stdout.splitlines()) == (0, held), got
