@@ -2164,6 +2164,10 @@ struct CacheEntry {                // immutable once installed
     Obj found;                     // BORROWED: the class owns it while version matches (RL-20)
     std::uint64_t found_version;   // the version of found's class at plan time; 0: found cannot change status
     std::uintptr_t cls_hint;       // the class's address as a number: install replaces its older entries; never read
+    // the place of the name's cell in an object's fields, for a slot's, a field's and a store's entry (-1 for the others): a
+    // hit reads or stores the cell there without the layout's map. The version names the class, whose layout is fixed before
+    // anything can see it (refmodel CacheEntry.place; the checking mode compares it with the map at every hit)
+    std::int32_t place = -1;
 };
 struct Site {
     static constexpr std::size_t N = 4;
@@ -2311,7 +2315,8 @@ inline std::pair<LookupPlan, std::optional<CacheEntry>> plan_generic(T* obj, con
     bool cacheable = version != NO_VERSION && (found_version != NO_VERSION || !changeable);
     auto entry = [&](Plan k, Obj f = Obj{}) -> std::optional<CacheEntry> {
         if (!cacheable) return std::nullopt;
-        return CacheEntry{version, name, k, f, found_version, reinterpret_cast<std::uintptr_t>(cls)};
+        std::int32_t place = (k == Plan::Slot || k == Plan::Field) ? static_cast<std::int32_t>(cls->field_index.at(name)) : -1;
+        return CacheEntry{version, name, k, f, found_version, reinterpret_cast<std::uintptr_t>(cls), place};
     };
     Obj hook = detail::hook_of(cls);       // slot_tp_getattr_hook looks __getattr__ up first (C-3-09)
     bool plain = !method || !hook.is_unset();     // with the hook, the method form is getattr's (PyObject_GetAttr)
@@ -2358,16 +2363,20 @@ inline std::optional<LookupPlan> plan_cached(T* obj, const Str* name, const Site
     // found's class is read only now, after the version matched: the class still owns found
     if (e->found_version != NO_VERSION && e->found.object()->cls->version != e->found_version) return std::nullopt;
     Obj hook = detail::hook_of(cls);       // covered by the class version
-    if (((e->kind == Plan::Slot || e->kind == Plan::Field) && !obj->has_field(name)) || (e->kind == Plan::State && !obj->cls->state_index.contains(name)))
-        throw ModelError("unsound cache: '" + name->text + "' cached as a field for a layout without it");
+    if (heap().checking) {
+        if (((e->kind == Plan::Slot || e->kind == Plan::Field) && !obj->has_field(name)) || (e->kind == Plan::State && !obj->cls->state_index.contains(name)))
+            throw ModelError("unsound cache: '" + name->text + "' cached as a field for a layout without it");
+        if ((e->kind == Plan::Slot || e->kind == Plan::Field) && static_cast<std::uint32_t>(e->place) != obj->cls->field_index.at(name))
+            throw ModelError("unsound cache: '" + name->text + "' cached at another place than the layout's");
+    }
     switch (e->kind) {
         case Plan::Slot:
-            return LookupPlan{Plan::Slot, Obj{}, obj->field(name), hook};
+            return LookupPlan{Plan::Slot, Obj{}, obj->fields[static_cast<std::size_t>(e->place)], hook};
         case Plan::State:
             return LookupPlan{Plan::State, Obj{}, obj->state(name), hook};
         case Plan::Field: {
             if (obj->exposed()) return std::nullopt;
-            Obj v = obj->field(name);
+            Obj v = obj->fields[static_cast<std::size_t>(e->place)];
             if (v.is_unset()) return std::nullopt;
             return LookupPlan{Plan::Field, Obj{}, v, hook};
         }
@@ -2569,8 +2578,7 @@ namespace detail {
 // where the keys are full and do not hold it (a name a subclass inherits as a field is not among its own keys, which fill as
 // its instances are made, with no new version), the object gets an ordinary dict, and the value goes there
 template <class T>
-inline void store_promoted(T* obj, const Str* name, Obj value) {
-    Obj& slot = obj->field(name);
+inline void store_promoted_at(T* obj, const Str* name, Obj& slot, Obj value) {   // the same, the field's cell given
     if (slot.is_unset()) {
         if (!obj->cls->keys->note(name)) {       // no place left for the name: an ordinary dict from here on
             unshare(obj);
@@ -2585,6 +2593,8 @@ inline void store_promoted(T* obj, const Str* name, Obj value) {
     Obj old = std::exchange(slot, value);
     decref(old);
 }
+template <class T>
+inline void store_promoted(T* obj, const Str* name, Obj value) { store_promoted_at(obj, name, obj->field(name), value); }
 
 template <class T>
 inline void setattr_generic(T* obj, const Str* name, Obj value) {
@@ -2658,7 +2668,8 @@ inline std::optional<CacheEntry> store_entry(T* obj, const Str* name) {
     bool changeable = detail::found_changeable(found);
     std::uint64_t found_version = changeable ? found.object()->cls->version : NO_VERSION;
     if (changeable && found_version == NO_VERSION) return std::nullopt;
-    return CacheEntry{cls->version, name, Plan::StoreField, found, found_version, reinterpret_cast<std::uintptr_t>(cls)};
+    return CacheEntry{cls->version, name, Plan::StoreField, found, found_version, reinterpret_cast<std::uintptr_t>(cls),
+                      static_cast<std::int32_t>(cls->field_index.at(name))};
 }
 
 // The store a site's entry selects (refmodel Runtime._store_cached): true when it stored the value into the promoted field
@@ -2677,9 +2688,11 @@ inline bool store_cached(T* obj, const Str* name, Obj value, Site& site) {
         auto now = store_entry(obj, name);
         if (!now || !(now->found == e->found) || now->found_version != e->found_version || !obj->has_field(name))
             throw ModelError("unsound store cache: '" + name->text + "' cached for a class that no longer allows it");
+        if (static_cast<std::uint32_t>(e->place) != obj->cls->field_index.at(name))
+            throw ModelError("unsound store cache: '" + name->text + "' cached at another place than the layout's");
     }
     ++site.hits;
-    detail::store_promoted(obj, name, value);
+    detail::store_promoted_at(obj, name, obj->fields[static_cast<std::size_t>(e->place)], value);
     return true;
 }
 
