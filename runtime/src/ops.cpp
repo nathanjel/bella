@@ -105,13 +105,13 @@ Ref concat_str(Obj a, Obj b) {                   // PyUnicode_Concat: with an em
     const Str* sb = as_str(b);
     if (sb->text.empty()) return is_exact_str(a) ? Ref::share(a) : str_new(sa->text);
     if (sa->text.empty()) return is_exact_str(b) ? Ref::share(b) : str_new(sb->text);
-    // both non-empty: at least two code points, so never one of the one-character singletons; the text made once and taken
-    // over, and two ASCII texts give an ASCII one, whose index needs no scan
+    // both non-empty: at least two code points, so never one of the one-character singletons; two ASCII texts give an ASCII
+    // one, written into the new str itself, whose index needs no scan; any other text is made once and taken over
+    if (sa->ascii && sb->ascii) return own(new Str(Str::AsciiText{}, sa->text, sb->text));
     std::string text;
     text.reserve(sa->text.size() + sb->text.size());
     text += sa->text;
     text += sb->text;
-    if (sa->ascii && sb->ascii) return own(new Str(std::move(text), Str::AsciiText{}));
     return str_take(std::move(text));
 }
 }  // namespace
@@ -1061,7 +1061,8 @@ std::string str_repr_of(const Str* s) { return str_repr(s); }
 Ref repr_unchecked(Obj v) {
     if (v.is_small()) {
         if (v.small_value() != 0) check_signals_if_tripped();   // long_to_decimal_string_internal: SIGCHECK once a digit, so not for 0
-        return str_take_ascii(int_text(v.small_value()));      // digits and a sign: ASCII
+        char buf[24];                                           // digits and a sign: ASCII
+        return str_ascii({buf, std::to_chars(buf, buf + sizeof buf, v.small_value()).ptr});
     }
     Object* o = v.object();
     switch (o->kind) {

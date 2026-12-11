@@ -430,6 +430,17 @@ struct Str : Object {
         cls = BELLA_CLASS("str");
         length = text.size();
     }
+    // the same, its text written in place from one or two ASCII pieces (a concatenation, an int's digits): no text made
+    // elsewhere and moved in
+    Str(AsciiText, std::string_view a, std::string_view b = {}) : Object(Kind::Str) {
+        cls = BELLA_CLASS("str");
+        text.resize_and_overwrite(a.size() + b.size(), [&](char* p, std::size_t n) {
+            std::memcpy(p, a.data(), a.size());
+            std::memcpy(p + a.size(), b.data(), b.size());
+            return n;
+        });
+        length = text.size();
+    }
     std::string_view code_units() const { return ascii ? std::string_view(text) : std::string_view(units); }   // PyUnicode_DATA
     char32_t at(std::size_t i) const {
         switch (width) {
@@ -3263,6 +3274,11 @@ inline void dealloc(Object* o) {
                 if (!detail::release_attributes(s)) return;
                 if (o->flags & WEAK_REFERENCE) weak_holder_dies(o);
                 detail::bury(o);
+                return;
+            }
+            if (!(o->flags & (HAS_WEAKREFS | WEAK_REFERENCE))) [[likely]] {   // an exact str (unicode_dealloc): its memory, as
+                o->flags |= DEAD;                                                // its destroyer frees it, without the walk below
+                delete static_cast<Str*>(o);
                 return;
             }
             [[fallthrough]];

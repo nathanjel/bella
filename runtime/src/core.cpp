@@ -651,6 +651,10 @@ Ref str_take_ascii(std::string&& ascii) {        // str_take of a text the calle
     if (ascii.size() <= 2) return str_new(ascii);  // the one-character singletons, as str_new gives them
     return own(new Str(std::move(ascii), Str::AsciiText{}));
 }
+Ref str_ascii(std::string_view ascii) {          // str_new of ASCII characters alone, the text written into the str itself
+    if (ascii.size() <= 2) return str_new(ascii);
+    return own(new Str(Str::AsciiText{}, ascii));
+}
 Ref str_from_codepoints(std::u32string_view cps) {
     if (cps.empty() || (cps.size() == 1 && cps[0] < 0x100)) {
         std::string utf8;

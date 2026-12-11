@@ -254,16 +254,19 @@ std::string to_text(Obj v) {
     std::string digits = bn::to_decimal(x.mag);
     return x.neg ? "-" + digits : digits;
 }
+// an immediate in base 2, 8 or 16 with its sign and prefix, its magnitude's digits lower case as _PyLong_Format's, in buf
+std::string_view small_in_base(std::int64_t s, int base, char (&buf)[72]) {
+    char* p = buf;
+    if (s < 0) *p++ = '-';
+    *p++ = '0';
+    *p++ = base == 2 ? 'b' : base == 8 ? 'o' : 'x';
+    std::uint64_t m = s < 0 ? static_cast<std::uint64_t>(-(s + 1)) + 1 : static_cast<std::uint64_t>(s);
+    return {buf, std::to_chars(p, buf + sizeof buf, m, base).ptr};
+}
 std::string in_base(Obj v, int base) {           // PyNumber_ToBase: bases 2, 8, 16, with the prefix
-    if (v.is_small()) {                          // an immediate: its magnitude's digits, lower case, as _PyLong_Format's
-        std::int64_t s = v.small_value();
+    if (v.is_small()) {
         char buf[72];
-        char* p = buf;
-        if (s < 0) *p++ = '-';
-        *p++ = '0';
-        *p++ = base == 2 ? 'b' : base == 8 ? 'o' : 'x';
-        std::uint64_t m = s < 0 ? static_cast<std::uint64_t>(-(s + 1)) + 1 : static_cast<std::uint64_t>(s);
-        return std::string(buf, std::to_chars(p, buf + sizeof buf, m, base).ptr);
+        return std::string(small_in_base(v.small_value(), base, buf));
     }
     IntView x(v);
     const char* prefix = base == 2 ? "0b" : base == 8 ? "0o" : "0x";
@@ -521,7 +524,11 @@ template <int base>
 Ref to_base(Obj, Args a) {                       // bin, oct, hex
     onearg(a, base == 2 ? "bin" : base == 8 ? "oct" : "hex");
     Ref i = int_index_of(a.pos(0));
-    return str_take_ascii(in_base(i.get(), base));   // a sign, a prefix and digits: ASCII
+    if (i.get().is_small()) {                    // a sign, a prefix and digits: ASCII, written into the str
+        char buf[72];
+        return str_ascii(small_in_base(i.get().small_value(), base, buf));
+    }
+    return str_take_ascii(in_base(i.get(), base));
 }
 Ref b_divmod(Obj, Args a) {                      // PyNumber_Divmod: binary_op1 over nb_divmod
     clinic(a, "divmod", "divmod", 2, 2);
