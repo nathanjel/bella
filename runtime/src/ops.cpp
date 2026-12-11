@@ -1321,6 +1321,20 @@ bool generic_getattro(Obj obj) {
 }
 std::string missing_text(Obj obj, const Str* name);
 Ref getattr_generic_kind(Obj obj, const Str* name, Site* site);
+// The built-in types whose CPython objects have no dict pointer and whose tp_getattro is PyObject_GenericGetAttr, an exact
+// object of one (a subclass's object has attribute storage and its own path): int, float, str, bytes, bytearray, list,
+// tuple, dict, set, frozenset. A kind whose CPython type keeps a dict (a function, an exception) is not one of them
+bool dictless_builtin(Obj obj) {
+    if (obj.is_small()) return true;
+    if (!obj.is_object() || has_attributes(obj.object())) return false;
+    switch (obj.object()->kind) {
+        case Kind::BigInt: case Kind::Float: case Kind::Str: case Kind::Bytes: case Kind::ByteArray: case Kind::List:
+        case Kind::Tuple: case Kind::Dict: case Kind::Set:          // a set and a frozenset alike
+            return true;
+        default:
+            return false;
+    }
+}
 }  // namespace
 
 Ref load_method(Ref& owner, const Str* name, Site* site) {
@@ -1356,7 +1370,19 @@ Ref load_method(Ref& owner, const Str* name, Site* site) {
         }
         rethrow(e);
     }
-    if (!stored) out = getattr_generic_kind(obj, name, site);   // a C++ type's object: what it finds, its errors its own
+    if (!stored) {
+        // an exact object of a built-in type whose CPython type has no dict pointer (no dict to ask after the class): the
+        // class's method descriptor comes with the object, no bound method made (_PyObject_GetMethod's meth_found; CPython's
+        // LOAD_ATTR_METHOD_NO_DICT); anything else the lookup finds is what a plain read gives (C-3-107)
+        if (dictless_builtin(obj)) {
+            Obj found = type_lookup(type_of(obj), name);
+            if (!found.is_unset() && type_of(found)->method_descriptor) {
+                out = Ref::share(found);
+                how = MethodLoad::Method;
+            }
+        }
+        if (how != MethodLoad::Method) out = getattr_generic_kind(obj, name, site);   // a C++ type's object: what it finds, its errors its own
+    }
     if (how != MethodLoad::Method) owner = Ref{};
     return out;
 }

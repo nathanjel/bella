@@ -590,6 +590,38 @@ def test_a_class_statements_static_attributes_promoted_are_its_dicts() -> None:
     assert RefClass("Ordinary", static_attributes=("a",), dict_kind="plain").promote(("a",)) == ()
 
 
+def test_a_dictless_objects_method_comes_with_it_c_3_107() -> None:
+    """The method form of an object whose class gives it no dict, as a built-in type's objects have none (a list, a dict, a
+    str: CPython's has no dict pointer): _PyObject_GetMethod finds the class's method descriptor, has no dict to ask, and
+    gives the descriptor with the object at every run, no bound method made; a plain class attribute, a data descriptor's
+    __get__ and a name the class lacks are a plain read's, and the object never gets a dict (C-3-107)."""
+    from refmodel import objects as O
+    _fresh_heap()
+    rt = Runtime()
+    function, _ = O.function_classes(O.HEAP)
+    f = RefObject(function, tag="append")
+    O.incref(f)
+    D = O.make_descriptor_class("D", lambda d, obj, owner: "from-get", lambda d, obj, v: None)
+    desc = RefObject(D)
+    O.incref(desc)
+    C = RefClass("C", attrs={"append": f, "cv": 7, "data": desc}, slots=())
+    O.decref(f)
+    O.decref(desc)
+    o = RefObject(C)
+    O.incref(o)
+    site = Site()
+    for _ in range(3):
+        assert rt.load_method(o, "append", site) == (f, o)
+    assert rt.load_method(o, "cv", site) == (7, None)
+    assert rt.load_method(o, "data", site) == ("from-get", None)
+    try:
+        rt.load_method(o, "missing", site)
+        raise AssertionError("a name the class lacks")
+    except AttributeError:
+        pass
+    assert not C.has_dict and o.dict is None and rt.load_method(o, "append") == (f, o)
+
+
 def test_the_method_form_gives_the_function_and_the_object_c_3_102() -> None:
     """Runtime.load_method (LOAD_ATTR's method form, phase 2's C4): a function the class has comes with the object and no
     bound method; the instance's own value, a data descriptor, a class with __getattr__ and a plain class attribute come

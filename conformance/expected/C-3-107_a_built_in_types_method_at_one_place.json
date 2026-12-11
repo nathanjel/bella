@@ -1,0 +1,12 @@
+{
+ "case": "C-3-107_a_built_in_types_method_at_one_place.py",
+ "clause": "C-3-107",
+ "spec": "section 3",
+ "status": "P1",
+ "source": "Objects/object.c (_PyObject_GetMethod); Python/bytecodes.c (LOAD_ATTR, LOAD_ATTR_METHOD_NO_DICT, CALL_METHOD_DESCRIPTOR_O, CALL_LIST_APPEND); Objects/descrobject.c (method_get, classmethod_get); Objects/listobject.c (list_dealloc)",
+ "recorded_with": "3.15.2",
+ "authoritative": true,
+ "stdout": "append 0: 1 []\nappend 1: 2 []\nappend 2: 3 []\nappend 3: 4 []\nthe list let go of: None ['item 3 dies', 'item 2 dies', 'item 1 dies', 'item 0 dies']\ntemporary 0: None ['run 0 argument dies', 'run 0 held 1 dies', 'run 0 held 0 dies', 'run 0 after the call']\ntemporary 1: None ['run 1 argument dies', 'run 1 held 1 dies', 'run 1 held 0 dies', 'run 1 after the call']\ntemporary 2: None ['run 2 argument dies', 'run 2 held 1 dies', 'run 2 held 0 dies', 'run 2 after the call']\nlookups 0: [1, -1, 'X-Y-0', ['x', 'y', '0'], 1, 2, True] []\nlookups 1: [1, 2, 'X-Y-1', ['x', 'y', '1'], 2, 2, True] []\nlookups 2: [1, -1, 'X-Y-2', ['x', 'y', '2'], 1, 2, True] []\nnot methods 0: [[('a', 0), ('b', 0)], {97: 98}, 'type', 'list', 'TypeError', 'no_such_method', 'list'] []\nnot methods 1: [[('a', 0), ('b', 0)], {97: 98}, 'type', 'list', 'TypeError', 'no_such_method', 'list'] []\nnot methods 2: [[('a', 0), ('b', 0)], {97: 98}, 'type', 'list', 'TypeError', 'no_such_method', 'list'] []\nwrappers 0: [3, 's!', False, 3, b'\\x00\\x05', 4] []\nwrappers 1: [3, 's!', False, 3, b'\\x00\\x06', 3] []\nwrappers 2: [3, 's!', False, 3, b'\\x00\\x07', 2] []\ncount in a list: 2 []\ncount in a tuple: 2 []\ncount in a str: 3 []\ncount in a Own: 42 ['Own.count a']\ncount in a Sub: 1 []\ncount in a list: 1 []\nbound: ('builtin_function_or_method', 1) []\nbound let go of: None [\"bound's list item dies\"]\n",
+ "stderr": "",
+ "exit_code": 0
+}

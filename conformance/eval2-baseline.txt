@@ -15,6 +15,7 @@ C-3-103_a_metaclass_mro_with_another_class.py
 C-3-104_a_call_on_an_imported_name.py
 C-3-105_a_store_at_one_place.py
 C-3-106_a_class_call_at_one_place.py
+C-3-107_a_built_in_types_method_at_one_place.py
 C-3-10_attribute_hooks_run_once.py
 C-3-11_class_attribute_becomes_descriptor.py
 C-3-12_dead_class_cache_entries.py
