@@ -1061,7 +1061,7 @@ std::string str_repr_of(const Str* s) { return str_repr(s); }
 Ref repr_unchecked(Obj v) {
     if (v.is_small()) {
         if (v.small_value() != 0) check_signals_if_tripped();   // long_to_decimal_string_internal: SIGCHECK once a digit, so not for 0
-        return str_new(int_text(v.small_value()));
+        return str_take_ascii(int_text(v.small_value()));      // digits and a sign: ASCII
     }
     Object* o = v.object();
     switch (o->kind) {
@@ -1198,6 +1198,7 @@ Ref str_of(Obj v) {                              // PyObject_Str
     check_signals_if_tripped();
     if (is_exact_str(v)) return Ref::share(v);
     check_native_stack(" while getting the str of an object");
+    if (v.is_small()) return repr_unchecked(v);  // an exact int: long_to_decimal_string, int's tp_str and tp_repr
     bool own_str = is_kind(v, Kind::Instance) || is_kind(v, Kind::Proxy) ||
                    ((has_python_type(v) || is_subclass_instance(v) || (v.is_object() && datetime_kind(v.object()->kind))) &&
                     type_lookup(type_of(v), BELLA_NAME("__str__")) != type_lookup(types().object, BELLA_NAME("__str__")));

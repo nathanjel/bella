@@ -1141,6 +1141,7 @@ StackValues(L&...) -> StackValues<sizeof...(L)>;
 // ---- strings ----
 Ref str_new(std::string_view utf8);                          // a new (counted) str
 Ref str_take(std::string&& utf8);                            // the same of text built for it, taken over
+Ref str_take_ascii(std::string&& ascii);                     // the same of an ASCII text: its index made without a scan
 Ref str_from_codepoints(std::u32string_view cps);
 const Str* as_str(Obj v);                                    // nullptr unless a str
 const Str* name_arg(Obj v);                                  // a str, or the program stops by name: for a primitive's own arguments (RL-1033)

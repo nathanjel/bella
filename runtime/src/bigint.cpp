@@ -4,6 +4,7 @@
 // A value that fits an immediate is an immediate, always: a BigInt is outside [-2**62, 2**62), so a
 // result is made through make_int. Everything here takes any int: an immediate, a bool, a BigInt, or
 // an instance of a subclass.
+#include <charconv>
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -254,6 +255,16 @@ std::string to_text(Obj v) {
     return x.neg ? "-" + digits : digits;
 }
 std::string in_base(Obj v, int base) {           // PyNumber_ToBase: bases 2, 8, 16, with the prefix
+    if (v.is_small()) {                          // an immediate: its magnitude's digits, lower case, as _PyLong_Format's
+        std::int64_t s = v.small_value();
+        char buf[72];
+        char* p = buf;
+        if (s < 0) *p++ = '-';
+        *p++ = '0';
+        *p++ = base == 2 ? 'b' : base == 8 ? 'o' : 'x';
+        std::uint64_t m = s < 0 ? static_cast<std::uint64_t>(-(s + 1)) + 1 : static_cast<std::uint64_t>(s);
+        return std::string(buf, std::to_chars(p, buf + sizeof buf, m, base).ptr);
+    }
     IntView x(v);
     const char* prefix = base == 2 ? "0b" : base == 8 ? "0o" : "0x";
     if (x.zero()) return std::string(prefix) + "0";
@@ -510,7 +521,7 @@ template <int base>
 Ref to_base(Obj, Args a) {                       // bin, oct, hex
     onearg(a, base == 2 ? "bin" : base == 8 ? "oct" : "hex");
     Ref i = int_index_of(a.pos(0));
-    return str_new(in_base(i.get(), base));
+    return str_take_ascii(in_base(i.get(), base));   // a sign, a prefix and digits: ASCII
 }
 Ref b_divmod(Obj, Args a) {                      // PyNumber_Divmod: binary_op1 over nb_divmod
     clinic(a, "divmod", "divmod", 2, 2);

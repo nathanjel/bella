@@ -208,6 +208,8 @@ Ref invoke_other(Obj f, Args a) {
                     return invoke(bound.get(), a);
                 }
             }
+            if (c == types().str && a.npos == 1 && a.nkw == 0)   // c_str's way for one argument, PyObject_Str (CALL_STR_1)
+                return no_memory_as_error([&] { return str_of(a.pos(0)); });
             auto it = constructors().find(c);       // a C++ type's own constructor
             if (it != constructors().end()) return no_memory_as_error([&] { return it->second(Obj::of(c), a); });   // RL-1136
             return type_call(c, a);

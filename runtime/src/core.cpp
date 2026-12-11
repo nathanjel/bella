@@ -647,6 +647,10 @@ Ref str_take(std::string&& utf8) {               // str_new of text built for it
     if (utf8.size() <= 2) return str_new(utf8);
     return own(new Str(std::move(utf8), false));
 }
+Ref str_take_ascii(std::string&& ascii) {        // str_take of a text the caller made of ASCII characters alone
+    if (ascii.size() <= 2) return str_new(ascii);  // the one-character singletons, as str_new gives them
+    return own(new Str(std::move(ascii), Str::AsciiText{}));
+}
 Ref str_from_codepoints(std::u32string_view cps) {
     if (cps.empty() || (cps.size() == 1 && cps[0] < 0x100)) {
         std::string utf8;
