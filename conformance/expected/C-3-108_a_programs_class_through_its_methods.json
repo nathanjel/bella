@@ -1,0 +1,12 @@
+{
+ "case": "C-3-108_a_programs_class_through_its_methods.py",
+ "clause": "C-3-108",
+ "spec": "section 3",
+ "status": "P1",
+ "source": "Python/bytecodes.c (LOAD_ATTR_INSTANCE_VALUE, STORE_ATTR_INSTANCE_VALUE, LOAD_ATTR_METHOD_WITH_VALUES, CALL_PY_EXACT_ARGS, CALL_ALLOC_AND_ENTER_INIT, BINARY_OP_ADD_INT); Objects/typeobject.c (type_call, slot_tp_init); Objects/object.c (_PyObject_GenericGetAttrWithDict, _PyObject_GenericSetAttrWithDict)",
+ "recorded_with": "3.15.2",
+ "authoritative": true,
+ "stdout": "walk: (1000, -1000) []\npast 63 bits: (4611686018427387907, -4611686018427387907) []\nbig: (1267650600228229401496703205379, -1267650600228229401496703205379) []\nint subclass: (7, -2) ['Counted 5 + 1']\nbools: (3, -2) []\nown method: ('Shifted', (30, 0)) ['Shifted 0', 'Shifted 10', 'Shifted 20']\ninherited method: ('Point', (3, -3)) []\nreplaced by a finaliser: 24 ['dies 0', 'dies 1', 'dies 2', 'dies 3', 'dies 4', 'dies 14', 'dies 24']\nshadowed method: 1 ['stand-in 1']\nnot shadowed: 8 []\ndeleted: AttributeError []\ndeleted with __getattr__: (42, 0) ['getattr x']\n__dict__ written: (102, 0) []\nbefore the property: 3 []\nproperty without a setter: AttributeError []\nproperty gone: 3 []\n__init__ returns 1: TypeError []\n__init__ given back: (2, -2) []\nslots: 5 []\nclass attribute, then the instance's: 10 []\n",
+ "stderr": "",
+ "exit_code": 0
+}
