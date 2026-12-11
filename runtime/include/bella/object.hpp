@@ -424,6 +424,12 @@ struct Str : Object {
         for (char32_t c : cps) append_utf8(text, c);
         index();
     }
+    // a text known to be ASCII, made for a new counted str (the concatenation of two ASCII strs): its index without a scan
+    struct AsciiText {};
+    Str(std::string utf8, AsciiText) : Object(Kind::Str), text(std::move(utf8)) {
+        cls = BELLA_CLASS("str");
+        length = text.size();
+    }
     std::string_view code_units() const { return ascii ? std::string_view(text) : std::string_view(units); }   // PyUnicode_DATA
     char32_t at(std::size_t i) const {
         switch (width) {

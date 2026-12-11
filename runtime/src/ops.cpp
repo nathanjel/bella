@@ -105,7 +105,14 @@ Ref concat_str(Obj a, Obj b) {                   // PyUnicode_Concat: with an em
     const Str* sb = as_str(b);
     if (sb->text.empty()) return is_exact_str(a) ? Ref::share(a) : str_new(sa->text);
     if (sa->text.empty()) return is_exact_str(b) ? Ref::share(b) : str_new(sb->text);
-    return str_new(sa->text + sb->text);
+    // both non-empty: at least two code points, so never one of the one-character singletons; the text made once and taken
+    // over, and two ASCII texts give an ASCII one, whose index needs no scan
+    std::string text;
+    text.reserve(sa->text.size() + sb->text.size());
+    text += sa->text;
+    text += sb->text;
+    if (sa->ascii && sb->ascii) return own(new Str(std::move(text), Str::AsciiText{}));
+    return str_take(std::move(text));
 }
 }  // namespace
 
@@ -468,6 +475,9 @@ Ref binary(BinOp op, Obj a, Obj b) { return no_memory_as_error([&] { return bina
 Ref inplace(BinOp op, Obj a, Obj b) { return no_memory_as_error([&] { return inplace_impl(op, a, b); }); }
 namespace {
 Ref binary_impl(BinOp op, Obj a, Obj b) {
+    // two exact strs: str has no number slot, and neither operand is a subclass's with a reflected method to ask first, so
+    // PyNumber_Add comes to str's sq_concat, PyUnicode_Concat (CPython's BINARY_OP_ADD_UNICODE goes there directly)
+    if (op == BinOp::Add && is_exact_str(a) && is_exact_str(b)) return concat_str(a, b);
     Ref r = binary_op1(op, a, b);
     if (!not_implemented(r)) return r;
     r = sequence_op(op, a, b, false);
@@ -483,6 +493,8 @@ Ref binary_impl(BinOp op, Obj a, Obj b) {
 // finds sq_inplace_concat alone under __iadd__, whose wrapper is nb_inplace_add's), so `+=` concatenates before any __add__ of
 // the class's is asked; __imul__'s wrapper is not nb_inplace_multiply's, which stays empty, and `*=` asks __mul__ (RL-1133)
 Ref inplace_impl(BinOp op, Obj a, Obj b) {
+    // two exact strs: str has no __iadd__ and no number slot, so PyNumber_InPlaceAdd comes to PyUnicode_Concat as `+` does
+    if (op == BinOp::Add && is_exact_str(a) && is_exact_str(b)) return concat_str(a, b);
     const char* iname = BIN_NAMES[static_cast<int>(op)][2];
     bool sequence_inplace = (op == BinOp::Add || op == BinOp::Mul) && a.is_object() && sequence_slot_of(a, bin_name(op, 2));
     if ((is_heap_obj(a) || overridden(a, iname)) && !sequence_inplace) {
