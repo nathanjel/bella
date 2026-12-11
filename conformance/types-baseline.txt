@@ -1,4 +1,7 @@
 C-3-09_getattr_after_attributeerror.py: <module>, line 38: a str where the oracle's type is int
+C-3-105_a_store_at_one_place.py: Tracked.__del__, line 188: a Tracked where the oracle's type is int
+C-3-106_a_class_call_at_one_place.py: show, line 25: a list where the oracle's type is list[str]
+C-3-106_a_class_call_at_one_place.py: show, line 26: a list where the oracle's type is list[str]
 C-3-13_annotations_at_runtime.py: Item, line 45: a Field where the oracle's type is list[str]
 C-3-24_signatures_at_runtime.py: Item, line 22: a Field where the oracle's type is list[str]
 C-3-33_metaclasses.py: <module>, line 83: a int where the oracle's type is str
