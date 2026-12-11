@@ -804,16 +804,19 @@ const HashSecret& secret() {
 }
 
 inline std::uint64_t rotl(std::uint64_t x, int b) { return (x << b) | (x >> (64 - b)); }
+// One SipRound, inlined: GCC kept the round a function of its own at its five places, so the four words went through memory
+// at each (a third of a short key's hash, the dicts row, 2026-12-11)
+[[gnu::always_inline]] inline void sip_round(std::uint64_t& v0, std::uint64_t& v1, std::uint64_t& v2, std::uint64_t& v3) {
+    v0 += v1; v1 = rotl(v1, 13); v1 ^= v0; v0 = rotl(v0, 32);
+    v2 += v3; v3 = rotl(v3, 16); v3 ^= v2;
+    v0 += v3; v3 = rotl(v3, 21); v3 ^= v0;
+    v2 += v1; v1 = rotl(v1, 17); v1 ^= v2; v2 = rotl(v2, 32);
+}
 std::uint64_t siphash13(std::uint64_t k0, std::uint64_t k1, const unsigned char* src, std::size_t len) {
     std::uint64_t b = static_cast<std::uint64_t>(len) << 56;
     std::uint64_t v0 = k0 ^ 0x736f6d6570736575ULL, v1 = k1 ^ 0x646f72616e646f6dULL;
     std::uint64_t v2 = k0 ^ 0x6c7967656e657261ULL, v3 = k1 ^ 0x7465646279746573ULL;
-    auto round = [&] {
-        v0 += v1; v1 = rotl(v1, 13); v1 ^= v0; v0 = rotl(v0, 32);
-        v2 += v3; v3 = rotl(v3, 16); v3 ^= v2;
-        v0 += v3; v3 = rotl(v3, 21); v3 ^= v0;
-        v2 += v1; v1 = rotl(v1, 17); v1 ^= v2; v2 = rotl(v2, 32);
-    };
+    auto round = [&] [[gnu::always_inline]] { sip_round(v0, v1, v2, v3); };
     while (len >= 8) {
         std::uint64_t m;
         std::memcpy(&m, src, 8);
