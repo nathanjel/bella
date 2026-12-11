@@ -313,3 +313,10 @@ status = "decided"
 lint = "no"
 observable = "measured on 3.15.2 (2026-12-11, review A56 F2): a class called eight times at one place, then given `__abstractmethods__ = frozenset({'pending'})`: 148 of the next 200 calls make an instance under CPython, the same count at each run of the program; compiled, none"
 note = "the author's decision of 2026-12-11 on Question 86 (A of two), with these words approved the same day. RL-1202. Neither `specialize_class_call` nor `_CHECK_OBJECT` nor `_ALLOCATE_OBJECT` asks `Py_TPFLAGS_IS_ABSTRACT`, so `object_new`'s check is skipped once the place is specialised again after the version moved. The standard library assigns `__abstractmethods__` only for `ABCMeta`'s classes (`_py_abc.py`, `abc.update_abstractmethods`), whose calls CPython never specialises this way. No lint: the trigger is a value"
+
+[deviations.D-48]
+summary = "a dict that has held only exact strs, given a key that is not one: CPython 3.15.2 rebuilds its table first (`insert_combined_dict`), sized for three times the entries in use, so a later lookup's probe sequence, and with it how many times a key's `__eq__` runs on a full-hash collision, can differ; a compiled dict's table grows only when it is full, whatever its keys"
+status = "decided"
+lint = "no"
+observable = "measured on 3.15.2 (2026-12-11, review A57 F1, `PYTHONHASHSEED=293`): a str subclass key whose hash is `\"range\"`'s and whose `__eq__` prints, put into a module's globals before `range` is rebound there: a load of `range` prints twice under CPython, once compiled"
+note = "the author's decision of 2026-12-11 on Question 87 (A of two: this entry; or a kind on every table, set where CPython sets it, about half a day and a sweep), with these words approved the same day. RL-1203. `insert_combined_dict`: a `DK_IS_UNICODE` table given a key that is not `PyUnicode_CheckExact` is resized by `insertion_resize(mp, 0)` to `GROWTH_RATE`. Of the standard library's and the venv's 11 str subclasses outside tests one defines `__eq__` (`importlib.metadata._text.FoldedCase`), whose only effect is its answer. No lint: the trigger is a key's hash"
