@@ -1084,6 +1084,37 @@ public:
 };
 template <class... L>
 FrameGuard(const Code&, Module*, L&...) -> FrameGuard<sizeof...(L)>;
+// The frame of a function with a typed body (phase 2's per-call costs, the gate's fib row): a shown frame whose every normal
+// exit the compiled code marks (`returning()`, written by the emitter before each return, the typed body's and the boxed
+// body's, once the value returned is made). Such a function has no try or with statement (L3 lowers none), so a return is its
+// only normal exit, and the mark tells it from an exception's exit without std::uncaught_exceptions, a thread-local read at
+// entry and at exit; its exit is inline. Everything else is FrameGuard's for a shown frame: the count and the chain's link at
+// entry, and at exit the entry an exception records and the frame object's values
+template <std::size_t N>
+class MarkedFrameGuard : public detail::FrameRecord {
+    std::array<Ref*, N> locals_;
+    bool returned_ = false;
+public:
+    template <class... L>
+    explicit MarkedFrameGuard(const Code& c, Module* m, L&... locals)
+        : detail::FrameRecord{&c, m, detail::current_frame(), c.first_line}, locals_{&locals...} {
+        slots = locals_.data();
+        detail::enter_frame();
+        detail::current_frame() = this;
+    }
+    void arrived(PyError& e) noexcept { detail::arrive(*this, e); }
+    void returning() noexcept { returned_ = true; }
+    ~MarkedFrameGuard() {
+        detail::leave_frame();
+        detail::current_frame() = caller;
+        if (!returned_) [[unlikely]] detail::record_frame(*this);
+        if (!frame_obj.get().is_unset()) [[unlikely]] detail::frame_ends(*this, locals_.data(), N, !returned_);
+    }
+    MarkedFrameGuard(const MarkedFrameGuard&) = delete;
+    MarkedFrameGuard& operator=(const MarkedFrameGuard&) = delete;
+};
+template <class... L>
+MarkedFrameGuard(const Code&, Module*, L&...) -> MarkedFrameGuard<sizeof...(L)>;
 
 // The variables the frontend made for values CPython keeps on its stack (a `with` statement's
 // manager, a match subject, an inlined comprehension's iterator and result, ...). Declared after

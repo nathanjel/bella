@@ -171,9 +171,9 @@ functions calling each other; the recursion limit (the depth where RecursionErro
 call of the boxed kind) and a traceback's entries through five direct calls; plus the compiled corpus and the six targets.
 
 **Timing** (`bench/rows.py fib`, `fib(27)`, the best of 5, the shared host; CPython in the same minutes): boxed 155 ms; direct
-calls 44 ms (CPython 33); after the per-call costs below 26 ms (CPython 33 to 37); with the boxed body's temporaries after its entry's label (2026-12-11, the gate's rows first) 23.1 ms against the same binary's 29.0 before it, CPython 31.9, in the same minutes. Nuitka's was 44 ms (A3's baseline). The gate's bar for this row is half CPython's time.
+calls 44 ms (CPython 33); after the per-call costs below 26 ms (CPython 33 to 37); with the boxed body's temporaries after its entry's label (2026-12-11, the gate's rows first) 23.1 ms against the same binary's 29.0 before it, CPython 31.9, in the same minutes; with the marked frame below 15.2 ms against 23.4 before it, CPython 33.1 in the same minutes (0.46 of its time, the host at load 9). Nuitka's was 44 ms (A3's baseline). The gate's bar for this row is half CPython's time.
 
-**The per-call costs** (callgrind, instructions a call: 378 with the first direct calls, 257 after; 2026-12-10; 228.5 on 2026-12-11). Each change is
+**The per-call costs** (callgrind, instructions a call: 378 with the first direct calls, 257 after; 2026-12-10; 228.5, then 172.5 on 2026-12-11). Each change is
 the same operations at the same points, and none costs the boxed code compile time:
 
 * the frame's record: the recursion count, its limit and the frame chain's head are inline variables of `runtime.hpp`, so
@@ -185,9 +185,10 @@ the same operations at the same points, and none costs the boxed code compile ti
 * a global's cell read inlined in a typed body (`rt::load_global_cell`); the boxed code calls it out of line as before
   (inlined there with `FrameGuard`'s exit it cost 28% more compile time; `FrameGuard`'s exit alone 8%).
 * the boxed body's temporaries declared after its entry's label where the typed body's guards resume it only there (`typed_region` in `pipeline/backend/cpp.py`): a typed return lets go of no empty temporary (`fib`: four destructor calls a call, 256.5 -> 228.5 instructions). Where a guard resumes inside the boxed body (a range loop's), they stay before the typed body, since a goto may cross no declaration.
+* the frame of a function with a typed body is a `MarkedFrameGuard` (`runtime.hpp`): such a function has no try or with statement, so its only normal exits are the returns the emitter writes, and the emitter marks each one (`frame.returning()`, once the value returned is made: wf4 holds both for the typed body, a mark before every return and a returned value whose making cannot raise). The mark tells a normal exit from an exception's, where `FrameGuard` asks `std::uncaught_exceptions` at entry and exit, and the exit is inline: 228.5 -> 172.5 instructions a call. A function whose stack values have a guard of their own keeps `FrameGuard`; the boxed code keeps it everywhere, so its compile time is as before.
 
-Left in a call: `FrameGuard`'s exit, out of line (45 instructions, with `std::uncaught_exceptions` at entry and exit, 18), the
-frame's own `Ref`s (the parameter and the frame object's slot), the function object's count as the global is read.
+Left in a call: the frame's own `Ref`s (the parameter and the frame object's slot: two out-of-line destructors), the function
+object's count as the global is read (CPython's `LOAD_GLOBAL` takes one too).
 
 ## 6. Not yet
 

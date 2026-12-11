@@ -390,3 +390,58 @@ def test_a_typed_return_lets_go_of_no_boxed_temporary() -> None:
     declared = [i for i, line in enumerate(loop) if re.match(r"Ref t\d+[,;]", line.strip())]
     typed = next(i for i, line in enumerate(loop) if "// typed body of total" in line)
     assert len(declared) == 1 and declared[0] < typed, loop
+
+
+def test_a_marked_frame_returns_and_raises_as_cpythons() -> None:
+    """C4's per-call costs: a function with a typed body has a MarkedFrameGuard, whose normal exits the emitter marks (its typed
+    body's returns, its boxed body's, the end). An int subclass takes the boxed body through the recursion and raises at one
+    depth: the frames that returned record no traceback entry, those the exception leaves do, and the objects the frames held
+    die as CPython's frames let them go; an exact int raising RecursionError the same through the typed body."""
+    if not _HAVE_CXX:
+        return
+    same_typed('''
+        import sys
+        import traceback
+
+
+        class Bomb(int):
+            def __lt__(self, other: int) -> bool:
+                if int(self) == 3:
+                    raise ValueError("at 3")
+                return int(self) < other
+
+            def __sub__(self, other: int) -> "Bomb":
+                return Bomb(int(self) - other)
+
+            def __del__(self) -> None:
+                print("Bomb", int(self), "dies")
+
+
+        def fib(n: int) -> int:
+            if n < 2:
+                return n
+            return fib(n - 1) + fib(n - 2)
+
+
+        print(fib(10))
+        try:
+            fib(Bomb(5))
+        except ValueError as e:
+            print([(f.name, f.lineno) for f in traceback.extract_tb(e.__traceback__)])
+            print("handled")
+        print("after")
+
+
+        def deep(n: int) -> int:
+            if n < 1:
+                return 0
+            return deep(n - 1) + 1
+
+
+        sys.setrecursionlimit(200)
+        try:
+            deep(500)
+        except RecursionError as e:
+            entries = traceback.extract_tb(e.__traceback__)
+            print(len(entries) > 100, {f.name for f in entries}, deep(50))
+    ''', {"fib", "deep"})

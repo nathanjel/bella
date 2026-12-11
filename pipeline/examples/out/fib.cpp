@@ -137,7 +137,7 @@ static rt::Owned f_fib_body(rt::PyFunction* fn, Obj tva0) {
     Ref n = Ref::steal(tva0);
     if (rt::stack_short()) [[unlikely]] { auto again = [&] { return f_fib_body(fn, n.release()); }; return rt::on_new_segment_with(again); }
     [[maybe_unused]] rt::Module* M = fn->module;
-    rt::FrameGuard frame(code_fib, M, n);
+    rt::MarkedFrameGuard frame(code_fib, M, n);
     BELLA_LOOK();
     // typed body of fib (phase 2): exact ints, no dispatch; the boxed body below runs otherwise
     {
@@ -149,6 +149,7 @@ static rt::Owned f_fib_body(rt::PyFunction* fn, Obj tva0) {
         if (tv2) {
             frame.line = 6;
             const Obj tv4 = n.get();
+            frame.returning();
             return rt::Owned::share(tv4);
         }
         frame.line = 7;
@@ -175,6 +176,7 @@ static rt::Owned f_fib_body(rt::PyFunction* fn, Obj tva0) {
         rt::Owned tv13 = rt::add_fast(tv8.get(), tv12.get());
         tv12.reset();
         tv8.reset();
+        frame.returning();
         return std::move(tv13);
     }
     // the boxed body: what runs when a guard of the typed body does not hold
@@ -189,6 +191,7 @@ boxed_0:;
     if (rt::test(t3)) {
         frame.line = 6;
         t1 = rt::load_fast(n, "n");
+        frame.returning();
         return std::move(t1);
     }
     frame.line = 7;
@@ -205,6 +208,7 @@ boxed_0:;
     t3 = rt::binary(rt::BinOp::Add, t1.get(), t2.get());
     t2 = Ref{};
     t1 = Ref{};
+    frame.returning();
     return std::move(t3);
 }
 

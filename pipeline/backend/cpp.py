@@ -429,6 +429,7 @@ class Emitter:
         self.brokes = 0                          # the flags of a break that looks: their own numbers, the others keep theirs
         self.exception_copy = 0                  # inside a finally block's copy for the exception (exception_copy_of)
         self.flat = False
+        self.marked = False                      # the frame is a MarkedFrameGuard: each return is marked (typed bodies)
         self.tnames = {} if c.kind == "generator" else _temp_slots(c, self.live_at.get(id(c), {}))
         # PEP 709: an inlined comprehension runs in its enclosing frame, so its lines are that frame's (a warning's stacklevel, a
         # traceback through the enclosing call); its own record is not on the frame chain (review G15 #2)
@@ -495,15 +496,19 @@ class Emitter:
             # no entry for this function in its traceback and nothing of the call kept by one (RL-482)
             self.out.append(f"    rt::bind(fn, args, {{{', '.join('&' + self.vars[n] for n in params)}}});")
         guard = ", ".join(["", *(self.vars[n] for n in frame_locals)])
-        self.out.append(f"    rt::FrameGuard frame({fn.cname}, M{guard});")
+        arguments = set() if c.kind == "generator" else {p.name for p in c.params}
+        stack = sorted((_synthetic_stored(c.body, self.hidden) | arguments) & self.hidden, key=_creation, reverse=True)
+        # a function with a typed body has no try or with statement, so the emitter writes its every normal exit and marks it
+        # (MarkedFrameGuard, runtime.hpp: no std::uncaught_exceptions at entry and exit); its stack values keep their own guard
+        typed = self.typed(c, marked=not stack)
+        self.marked = typed is not None and not stack
+        self.out.append(f"    rt::{'MarkedFrameGuard' if self.marked else 'FrameGuard'} frame({fn.cname}, M{guard});")
         if c.kind == "classbody":
             self.out.append("    frame.ns = ns;                             // what locals() is in a class body")
         # the frontend's variables for what CPython keeps on its stack, and a list, set or dict
         # comprehension helper's iterator (PEP 709 inlines those; a generator's is a real frame's
         # argument): dropped newest first when an exception leaves, before the frame is recorded,
         # as eval2's unwind_synthetic does (review log RL-186)
-        arguments = set() if c.kind == "generator" else {p.name for p in c.params}
-        stack = sorted((_synthetic_stored(c.body, self.hidden) | arguments) & self.hidden, key=_creation, reverse=True)
         if stack:
             self.out.append(f"    rt::StackValues stack_values({', '.join(self.vars[n] for n in stack)});")
         if c.kind == "classbody":
@@ -527,12 +532,13 @@ class Emitter:
             self.out.append("    Ref ret;                                   // a return's value while finally blocks run")
         if not self.inlined:                     # PEP 709: an inlined comprehension has no RESUME
             self.look(1)                         # RESUME: the frame is entered and its arguments are bound
-        typed = self.typed(c)
         if typed is None:
             self.region(c.body, 1)
         else:
             self.typed_region(c.body, *typed)
         if G.falls_through(c.body):
+            if self.marked:
+                self.out.append("    frame.returning();")
             self.out.append("    return rt::none_ref();")
         self.out.append("}")
         return self.out
@@ -841,7 +847,7 @@ class Emitter:
 
     # ---- typed bodies (phase 2, the integer-loop slice; docs/typed-slice.md) ----
 
-    def typed(self, c: G.Code) -> tuple[list[str], frozenset[int]] | None:
+    def typed(self, c: G.Code, marked: bool = False) -> tuple[list[str], frozenset[int]] | None:
         """A function's typed body as C++ lines (pipeline/l3, pipeline/l4; wf4 checked), and the boxed body's statements its
         guards resume at; None where it has none (most code: the slice types integer loops)."""
         if self.prelude or self.unseen or self.inlined or c.kind != "function" or _direct(c) or c.qualname in self.refuse:
@@ -857,11 +863,11 @@ class Emitter:
             return _C.CName(layout), _C.CInt(int(index)), _C.CName(interned)
         unit = Unit(local=lambda n: self.vars[n], global_args=global_args, label=lambda k: f"boxed_{k}", looks=self.looks,
                     direct=self.direct_names.get, global_load="rt::load_global_cell" if self.cells else "rt::load_global",
-                    returns="rt::Owned" if id(c) in self.direct_bodies else "Ref")
+                    returns="rt::Owned" if id(c) in self.direct_bodies else "Ref", marked=marked)
         tree = typed_cpp(tb, unit)
         known = {*self.vars.values(), "frame", "M", "GLOBALS", *self.names.values(), *(f.cname for f in self.functions)}
         bodies = {body: 1 + len(self.by_code[code].code.params) for code, body in self.direct_bodies.items()}   # fn, then each argument
-        _wf4.check(tree, known, {f"boxed_{k}" for k in tb.resumes}, bodies)
+        _wf4.check(tree, known, {f"boxed_{k}" for k in tb.resumes}, bodies, marked=marked)
         return _printer.stmts(tree, 1), tb.resumes
 
     def plan_direct(self) -> None:
@@ -1035,6 +1041,8 @@ class Emitter:
                     if self.flat:
                         self.gen_return(self.take(value), indent)
                     else:
+                        if self.marked:              # the value an atom's: made without raising, after the mark
+                            self.add(indent, "frame.returning();")
                         self.add(indent, f"return {self.take(value)};")
             case G.Raise(exc, cause, has_cause):
                 if exc is None:

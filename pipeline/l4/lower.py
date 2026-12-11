@@ -31,6 +31,8 @@ class Unit:
     global_load: str = "rt::load_global"
     # what the function returns: Ref, or rt::Owned for a body a direct call enters (its result taken over with no Ref made)
     returns: str = "Ref"
+    # the frame is a MarkedFrameGuard (runtime.hpp): each return is preceded by frame.returning(), once its value is made
+    marked: bool = False
 
 
 @dataclass
@@ -90,7 +92,7 @@ def _stmts(body: tuple[T.Stmt, ...], unit: Unit, values: _Values) -> list[C.CStm
             case T.SetLocal(name, value):
                 out.append(C.CAssign(unit.local(name), _ref(value, unit, values)))
             case T.Return(value):
-                out.append(C.CReturn(_ref(value, unit, values, unit.returns)))
+                out.extend(_returning(C.CReturn(_ref(value, unit, values, unit.returns)), unit))
             case T.Let(t, op):
                 out.extend(_let(t, op, unit, values))
             case T.Declare(t):
@@ -219,7 +221,8 @@ def _range_loop(s: T.RangeLoop, unit: Unit, values: _Values) -> C.CStmt:
     name="typed-cpp", source=Level.L3, target=Level.L4,
     obligations=(
         Obligation("wf", "the tree satisfies wf4 (pipeline/l4/wf.py): names declared, the runtime's calls with their arities, "
-                         "no use after a move, gotos to the boxed body's labels"),
+                         "no use after a move, gotos to the boxed body's labels, and in a marked frame each return right after "
+                         "frame.returning() with a value whose making cannot raise"),
         Obligation("semantics", "the printed C++ does what L3 says: the compiled program == CPython on "
                                 "pipeline/tests/test_typed_slice.py, the compiled corpus and the six targets"),
         Obligation("terminates", "structural recursion over L3"),
@@ -233,9 +236,15 @@ def typed_cpp_pass(job: tuple[T.TypedBody, Unit]) -> tuple[C.CStmt, ...]:
     return typed_cpp(*job)
 
 
+def _returning(ret: C.CReturn, unit: Unit) -> list[C.CStmt]:
+    """A return, marked where the frame is a MarkedFrameGuard: the mark first, then the return of a value whose making cannot
+    raise (a move, a share, None), so the frame's exit is a normal one exactly when it is marked."""
+    return [C.CExprStmt(C.CMethod(C.CName("frame"), "returning")), ret] if unit.marked else [ret]
+
+
 def typed_cpp(tb: T.TypedBody, unit: Unit) -> tuple[C.CStmt, ...]:
     body = _stmts(tb.body, unit, _Values())
     if not tb.body or not isinstance(tb.body[-1], T.Return):
-        body.append(C.CReturn(C.CCall("rt::none_ref")))     # never into the boxed body below
+        body.extend(_returning(C.CReturn(C.CCall("rt::none_ref")), unit))     # never into the boxed body below
     return (C.CComment(f"typed body of {tb.qualname} (phase 2): exact ints, no dispatch; the boxed body below runs otherwise"),
             C.CBlock(tuple(body)))

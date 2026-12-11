@@ -15,18 +15,37 @@ CALLS: dict[str, tuple[int, ...]] = {
     "rt::int_compare": (3,), "rt::add_fast": (2, 3), "rt::sub_fast": (2, 3), "rt::is_function_of": (2,), "rt::as_function": (1,),
     "rt::invoke_moving": (3, 4), "Ref::steal": (1,), "rt::load_global_cell": (4,), "rt::Owned::share": (1,), "rt::Owned::steal": (1,),
 }
-METHODS: dict[str, int] = {"get": 0, "is_small": 0, "small_value": 0, "release": 0, "reset": 0}
+METHODS: dict[str, int] = {"get": 0, "is_small": 0, "small_value": 0, "release": 0, "reset": 0, "returning": 0}
 
 
 class WellFormednessError(Exception):
     pass
 
 
+MARK = C.CExprStmt(C.CMethod(C.CName("frame"), "returning"))
+
+
+def _quiet(e: C.CExpr) -> bool:
+    """A value made without raising (what a marked frame's return may make): names and integers, moved, shared or taken over,
+    an immediate made, None."""
+    match e:
+        case C.CName() | C.CInt():
+            return True
+        case C.CCall("std::move" | "Ref::share" | "rt::Owned::share" | "Ref::steal" | "rt::Owned::steal" | "Obj::small"
+                     | "rt::none_ref", args):
+            return all(_quiet(a) for a in args)
+        case C.CMethod(obj, "get" | "release", ()):
+            return _quiet(obj)
+    return False
+
+
 def check(body: tuple[C.CStmt, ...], names: Iterable[str], labels: Iterable[str],
-          functions: dict[str, int] | None = None) -> None:
+          functions: dict[str, int] | None = None, marked: bool = False) -> None:
     """`names`: what the body may use without declaring it (the frame's locals, `frame`, `M`, the unit's S_ names, GLOBALS and
     its code objects' records); `labels`: the boxed body's labels a goto may name; `functions`: the unit's own functions a
-    typed body may call (a direct entry: its number of arguments). A qualified name (`rt::CmpOp::Lt`) is the runtime's."""
+    typed body may call (a direct entry: its number of arguments); `marked`: the frame is a MarkedFrameGuard, so every return
+    comes right after `frame.returning()` and returns a value whose making cannot raise (a name, a move or a share of a name,
+    None). A qualified name (`rt::CmpOp::Lt`) is the runtime's."""
     errors: list[str] = []
     known = set(names)
     targets = set(labels)
@@ -94,6 +113,12 @@ def check(body: tuple[C.CStmt, ...], names: Iterable[str], labels: Iterable[str]
                         errors.append(f"{name} is released where it is not declared")
                 case C.CExprStmt(e) | C.CReturn(e):
                     use(e, scope, moved)
+                    if isinstance(s, C.CReturn) and marked:
+                        k = body.index(s)
+                        if k == 0 or body[k - 1] != MARK:
+                            errors.append("a return of a marked frame comes after no frame.returning()")
+                        if not _quiet(e):
+                            errors.append("a return of a marked frame makes a value that may raise")
                 case C.CIf(cond, then, orelse):
                     use(cond, scope, moved)
                     block(then, scope, set(moved))
