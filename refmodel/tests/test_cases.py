@@ -1349,6 +1349,27 @@ def test_a_finaliser_runs_once_whoever_runs_it_first() -> None:
     assert ran == ["collected", "lone"] and not lone.alive
 
 
+def test_a_class_call_d_49_covers_is_not_compared_question_88() -> None:
+    """D-49 (Question 88): `__init__` set on a class that the runtime class's metaclass-given MRO lists without reaching it by
+    `__bases__` leaves CPython's slots as they were while the model finds the method by name, so the oracle compares that
+    class's calls no more, until the class is made again. Before the write its calls are compared and agree."""
+    from refmodel.oracle import RUNTIME_CLASS, World
+    w = World(cycles=True, buffers=True, modules=True, namespaces=True)
+    try:
+        w.apply(("recreate_class", 5))                     # R5: mro() gives [R5, B, A], neither a base
+        w.apply(("construct", RUNTIME_CLASS, (54, 97)))    # compared: TypeError on both sides (no __init__ anywhere)
+        assert RUNTIME_CLASS not in w.d49
+        w.apply(("install_init", 1, "init"))               # B.__init__: seen by name, not by CPython's slot
+        assert RUNTIME_CLASS in w.d49
+        w.apply(("construct", RUNTIME_CLASS, (54, 97)))    # D-49's: neither side calls
+        w.apply(("install_init", 0, "init"))               # A is a base of B: B's own slots are updated, R5's are not
+        assert RUNTIME_CLASS in w.d49
+        w.apply(("recreate_class", 5))                     # made again: its slots from its MRO as it is now
+        assert RUNTIME_CLASS not in w.d49
+    finally:
+        w.close()
+
+
 def test_a_metaclass_mro_is_what_lookups_walk() -> None:
     """mro_internal (RL-314): a replaced MRO decides lookups from then on, under a new version, so
     a cache entry of the old order cannot match."""

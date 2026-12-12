@@ -116,6 +116,18 @@ def _bare(rc: type) -> Any:
     raise AssertionError(f"no C type's __new__ in {rc!r}'s MRO")
 
 
+def _reachable_by_bases(c: RefClass) -> set[RefClass]:
+    """The classes reached from a class by following its bases, and theirs: where CPython's slot updates come down from."""
+    seen: set[RefClass] = set()
+    todo = list(c.bases)
+    while todo:
+        b = todo.pop()
+        if b not in seen:
+            seen.add(b)
+            todo.extend(b.bases)
+    return seen
+
+
 def _init_tag(mc: RefClass) -> str:
     """The tag of the function a model class's MRO has under __init__ ("" for none, or for anything else), read without a
     lookup, so that choosing an operation leaves the type cache as it was."""
@@ -250,6 +262,7 @@ class World:
     def __init__(self, cycles: bool = False, buffers: bool = False, modules: bool = False, namespaces: bool = False) -> None:
         global CURRENT
         CURRENT = self
+        self.d49: set[int] = set()               # classes whose calls D-49 covers (_special_written)
         self.cycles = cycles
         self.namespaces = namespaces              # module namespaces with cells and the code that runs in them (B2)
         self.buffers = buffers                    # memoryviews and their exporters too (the header has no buffers yet)
@@ -860,6 +873,7 @@ class World:
         which gives something else ("returns"), a data or non-data descriptor ("data", "nondata"), or the class's own
         deleted ("delete"). A function's death is logged on both sides, as install_method's."""
         mc, rc = self.classes[cls_i]
+        self._special_written(cls_i)
         if kind == "delete":
             return _outcome(lambda: mc.del_attr("__init__")), _outcome(lambda: delattr(rc, "__init__"))
         if kind in ("data", "nondata"):
@@ -879,6 +893,7 @@ class World:
         """A __new__ of the program's in a class, for good (C-3-106): one of install_method's functions, which gives what
         says it ran and never an instance, so the class's calls give that and run no __init__."""
         mc, rc = self.classes[cls_i]
+        self._special_written(cls_i)
         self.functions += 1
         tag = f"f{self.functions}"
         model = RefObject(self.function_m, tag=tag)
@@ -895,12 +910,23 @@ class World:
         What each call gave (an object made, which the program lets go of at once, what __new__ gave, or the error) and
         which __init__ ran with what, on both sides."""
         mc, rc = self.classes[cls_i]
+        if cls_i in self.d49:                    # D-49: CPython's slots do not see what the model finds by name; neither side calls
+            return ("value", "D-49"), ("value", "D-49")
         out_m = tuple(_outcome(functools.partial(self._construct_m, mc, v)) for v in values)
         out_r = tuple(_outcome(functools.partial(rc, v)) for v in values)
         log_m, log_r = tuple(self.init_log_m), tuple(self.init_log_r)
         self.init_log_m.clear()
         self.init_log_r.clear()
         return ("value", (out_m, log_m)), ("value", (out_r, log_r))
+
+    def _special_written(self, cls_i: int) -> None:
+        """A special method (`__init__`, `__new__`) set on or deleted from a class: every class whose MRO lists it but cannot reach
+        it by following `__bases__` (a metaclass's `mro()`, the runtime class's sixth shape) keeps its slots as they were under
+        CPython while the model finds the method by name, so its calls are D-49's from now on (Question 88)."""
+        written = self.classes[cls_i][0]
+        for h, (mh, _) in enumerate(self.classes):
+            if mh is not written and written in mh.mro and written not in _reachable_by_bases(mh):
+                self.d49.add(h)
 
     def _construct_m(self, mc: RefClass, v: int) -> Any:
         """`C(v)` on the model's side (op_construct): the object made is the program's until the statement ends."""
@@ -969,6 +995,7 @@ class World:
         instances, whose ids the new instances may take as well."""
         assert RUNTIME_CLASS == len(self.classes) - 1 and RUNTIME_OBJECTS == (len(self.objects) - 2, len(self.objects) - 1)
         old, old_r = self.classes.pop()
+        self.d49.discard(RUNTIME_CLASS)          # the new class's slots are made from its MRO as it is now
         for _ in RUNTIME_OBJECTS:
             m, r = self.objects.pop()
             self._forget(m, r)
