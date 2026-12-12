@@ -50,7 +50,13 @@ class NoneConst:
     """None (immortal): rep obj."""
 
 
-Atom = T | IntConst | Counter | NoneConst
+@dataclass(frozen=True)
+class ObjConst:
+    """A str constant: the module's own object, the one the boxed body uses (CPython's co_consts entry), rep obj."""
+    value: str
+
+
+Atom = T | IntConst | Counter | NoneConst | ObjConst
 
 
 # ---- operations ----

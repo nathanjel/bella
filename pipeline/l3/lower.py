@@ -124,6 +124,8 @@ class _Lower:
                 return T.IntConst(a.value)
             if a.value is None:
                 return T.NoneConst()
+            if type(a.value) is str:
+                return T.ObjConst(a.value)
             raise _NotTyped(f"constant {a.value!r}")
         if a.n not in scope.temps:
             raise _NotTyped(f"t{a.n} has no typed value")
@@ -132,7 +134,7 @@ class _Lower:
     def rep(self, a: T.Atom) -> str:
         if isinstance(a, T.Counter):
             return "i64"
-        if isinstance(a, T.NoneConst):
+        if isinstance(a, (T.NoneConst, T.ObjConst)):
             return "obj"
         return a.rep if isinstance(a, T.T) else "int"
 

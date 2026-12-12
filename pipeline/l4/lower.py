@@ -44,6 +44,12 @@ class Unit:
     # call may enter its __init__'s body directly, by global name: each its code object's record and its body's C++ name
     method: Callable[[tuple[str, str]], tuple[str, str] | None] = lambda key: None
     init: Callable[[str], tuple[str, str] | None] = lambda name: None
+    # a constant's C++ name, the one the boxed body reads (K_...): the module's own object
+    constant: Callable[[str], str] = lambda value: _no_constant(value)
+
+
+def _no_constant(value: str) -> str:
+    raise TypeError(f"typed-cpp: no constant table for {value!r}")
 
 
 @dataclass
@@ -64,6 +70,8 @@ def _obj(a: T.Atom, unit: Unit, values: _Values) -> C.CExpr:
         return C.CCall("Obj::small", (C.CInt(a.value),))
     if isinstance(a, T.NoneConst):
         return C.CCall("rt::None")
+    if isinstance(a, T.ObjConst):
+        return C.CName(unit.constant(a.value))
     assert isinstance(a, T.T) and a.rep in ("int", "obj"), a
     return C.CMethod(C.CName(_name(a)), "get") if a.n in values.owned else C.CName(_name(a))
 

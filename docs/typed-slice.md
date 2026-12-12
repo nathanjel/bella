@@ -251,8 +251,9 @@ turn is mostly an instance's birth and death (two allocations and the attribute 
 
 ## 7. Not yet
 
-What C3 widened brings: other operations (`*`, `//`, `%` of objects), comparisons of objects, constants other than ints (a
-string, a float: C-3-108's `step_by_ten`, `Defaulted.moved` and the functions that format strings stay boxed for these), floats,
+What C3 widened brings: other operations (`*`, `//`, `%` of objects), comparisons of objects, constants other than ints and
+strs (a float, a bytes, a big int, a bool: a str constant is an atom since 2026-12-12, L3's `ObjConst`, the module's own object
+the boxed body reads, so a constant's identity is CPython's `co_consts` entry's), floats,
 while loops, loops nested in other statements, calls with keywords, and methods of classes other than the main module's. E1,
 which moved with the slice, is done (RL-494: a traceback entry's line inside a statement of several lines is CPython's
 instruction's, `pipeline/tests/test_traceback_lines.py`). Next, by Question 87's 2 A: C3's loop regions, the strings row first,

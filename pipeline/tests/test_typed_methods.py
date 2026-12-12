@@ -74,10 +74,21 @@ TYPED_IN_C_3_108 = {
 
 def test_recursion_through_direct_method_calls() -> None:
     """A method calling itself on its object: RecursionError at CPython's depth, and a traceback through the direct calls with
-    CPython's entries and lines (down's last call generic: fail's string constant keeps it boxed)."""
+    CPython's entries and lines (down's last call generic: fail's keyword call keeps it boxed; the next row has it typed)."""
     if not _HAVE_CXX:
         return
-    same_typed('''
+    same_typed(WALKER.replace('int("x")', 'int("x", base=10)'), {"Walker.deep", "Walker.down"})
+
+
+def test_recursion_through_direct_method_calls_to_the_end() -> None:
+    """The same with fail's body typed too (a str constant is an atom): the traceback through three direct calls, the last
+    raising in a generic call of a builtin."""
+    if not _HAVE_CXX:
+        return
+    same_typed(WALKER, {"Walker.deep", "Walker.down", "Walker.fail"})
+
+
+WALKER = '''
         import traceback
 
 
@@ -107,7 +118,7 @@ def test_recursion_through_direct_method_calls() -> None:
             w.down(4)
         except ValueError as e:
             print([(f.name, f.lineno) for f in traceback.extract_tb(e.__traceback__)])
-    ''', {"Walker.deep", "Walker.down"})
+    '''
 
 
 def test_the_names_a_direct_call_makes_are_the_compilers() -> None:

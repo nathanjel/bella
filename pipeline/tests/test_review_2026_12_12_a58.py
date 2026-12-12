@@ -111,7 +111,7 @@ def test_rl_1206_a_store_outside_its_names_claimed_type() -> None:
 
 
         local()
-    ''', {"read_value", "Reading.read"}) == "12\n7\nmany\nmany\n3\n99\n13\n"
+    ''', {"read_value", "Reading.read", "local"}) == "12\n7\nmany\nmany\n3\n99\n13\n"   # local typed since str constants are atoms
 
 
 # every name the emitter declares in a function's scope that a Python identifier could spell (the sweep of RL-1207)
