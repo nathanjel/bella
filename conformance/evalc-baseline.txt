@@ -19,6 +19,7 @@ C-3-106_a_class_call_at_one_place.py
 C-3-107_a_built_in_types_method_at_one_place.py
 C-3-108_a_programs_class_through_its_methods.py
 C-3-10_attribute_hooks_run_once.py
+C-3-110_a_loop_over_range_with_its_builtins_replaced.py
 C-3-11_class_attribute_becomes_descriptor.py
 C-3-12_dead_class_cache_entries.py
 C-3-13_annotations_at_runtime.py

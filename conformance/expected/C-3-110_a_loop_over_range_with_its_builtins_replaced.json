@@ -1,0 +1,12 @@
+{
+ "case": "C-3-110_a_loop_over_range_with_its_builtins_replaced.py",
+ "clause": "C-3-110",
+ "spec": "section 3",
+ "status": "P1",
+ "source": "Python/bytecodes.c (FOR_ITER_RANGE, LOAD_GLOBAL_BUILTIN, CALL_STR_1, CALL_BUILTIN_O, CALL_LIST_APPEND); Objects/rangeobject.c (range_new); Objects/longobject.c (PyNumber_ToBase)",
+ "recorded_with": "3.15.2",
+ "authoritative": true,
+ "stdout": "as built: 0-0x0,1-0x1,2-0x2 []\nhex in builtins: 0-h,1-h,2-h ['fake hex', 'fake hex', 'fake hex']\nhex restored: 0-0x0,1-0x1,2-0x2 []\nstr in builtins: s-0x0,s-0x1 ['fake str', 'fake str']\nstr in builtins under another global: 0o0-0x0,0o1-0x1 []\nstr restored: 0-0x0,1-0x1 []\nhex replaced inside the loop: 0x0/0x0,0x1/h,h/h,h/0x3,0x4/0x4 ['fake hex', 'fake hex', 'fake hex', 'fake hex']\nrange in builtins: 7-0x7,8-0x8 ['fake range 5']\nrange restored: 0-0x0,1-0x1,2-0x2 []\nrange replaced inside the loop: 0-0x0,1-0x1,2-0x2,3-0x3 []\nand at the next call: 7-0x7,8-0x8 ['fake range 4']\nrange restored again: 0-0x0,1-0x1,2-0x2 []\n",
+ "stderr": "",
+ "exit_code": 0
+}
