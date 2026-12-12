@@ -26,6 +26,7 @@ an UNKNOWN or REFUTED verdict leaves the function boxed.
 """
 from __future__ import annotations
 
+import dataclasses
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 
@@ -73,6 +74,26 @@ class _Scope:
         return _Scope(self.assigned, dict(self.counters), dict(self.temps), dict(self.exprs), dict(self.origins))
 
 
+def _method_call_args(body: tuple[G.Stmt, ...]) -> dict[int, int]:
+    """For each method load of a body (L2's GetAttr.method), how many arguments the call of what it loaded gives, the receiver
+    among them; -1 for a call with keywords. Code objects inside are not entered: their temporaries are their own."""
+    out: dict[int, int] = {}
+
+    def walk(x: object) -> None:
+        if isinstance(x, G.Code):
+            return
+        if isinstance(x, G.Call) and x.method and isinstance(x.func, G.Temp):
+            out[x.func.n] = -1 if x.kw else len(x.args)
+        if isinstance(x, tuple):
+            for y in x:
+                walk(y)
+        elif dataclasses.is_dataclass(x) and not isinstance(x, type):
+            for f in dataclasses.fields(x):
+                walk(getattr(x, f.name))
+    walk(body)
+    return out
+
+
 class _Lower:
     def __init__(self, code: G.Code, int_params: tuple[str, ...], direct: Mapping[str, int],
                  methods: Mapping[tuple[str, str], int] | None = None, inits: Mapping[str, int] | None = None) -> None:
@@ -83,6 +104,7 @@ class _Lower:
         # included); and the unit's classes whose call may enter __init__'s body directly, by global name: its arity (self too)
         self.methods = methods or {}
         self.inits = inits or {}
+        self.method_args = _method_call_args(code.body)   # each method load's call: its arguments, the receiver among them
         self.direct_calls = 0
         self.resumes: set[int] = set()
         self.handed: set[int] = set()            # the boxed body's temporaries a guard gives a value (a range loop's range)
@@ -194,7 +216,9 @@ class _Lower:
                 if not (isinstance(o, T.T) and o.rep == "obj"):
                     raise _NotTyped("a method load of no object a temporary holds")
                 key = (obj.type, name) if isinstance(obj, G.Temp) else None
-                direct = key if key is not None and key in self.methods else None
+                # direct only for a call that gives as many arguments as the method has parameters: one that leaves a default
+                # out, or gives keywords, is the generic call of what the load found, which binds them (RL-1204)
+                direct = key if key is not None and key in self.methods and self.methods[key] == self.method_args.get(t.n) else None
                 self.direct_calls += direct is not None
                 typed = T.T(t.n, "meth")
                 scope.temps[t.n] = typed

@@ -64,14 +64,14 @@ int long mutable namespace new noexcept not not_eq nullptr operator or or_eq pri
 reinterpret_cast requires return short signed sizeof static static_assert static_cast struct switch template this
 thread_local throw true try typedef typeid typename union unsigned using virtual void volatile wchar_t while xor xor_eq
 final override import module contract_assert main std rt Obj Ref Args fn args frame stack_values ns M ret init_constants module_body
-GLOBALS
+GLOBALS again handed made keep recorded step constants_made
 BELLA_LEAN BELLA_LOOK BELLA_IS_LEAN
 """.split())
 # Every name the emitter makes matches this (review 2026-11-03, A9-20); a Python name that matches
 # it, or that C++ reserves, is escaped.
 # The typed bodies' (pipeline/l4/lower.py): tvN, tvbN, tvaN and ctr_*.
 _COMPILER_NAME = re.compile(r"^(t\d+|e\d+|h\d+|u\d+|gen1|cur1|fin\d+|ended\d+|raised\d+|after\d+|broke\d+|K_\d+|S_\w*|code_\w*|f_\w*|py\w*"
-                            r"|tv\d+|tvb\d+|tva\d+|ctr_\w*|(?:site|fn|held|init)_tvb?\d+|hold_tvb?\d+_(?:f|\d+))$")
+                            r"|tv\d+|tvb\d+|tva\d+|ctr_\w*|(?:site|fn|held|init)_tvb?\d+|hold_tvb?\d+_(?:f|\d+)|closure\d+)$")
 
 _BINARY = {"+": "Add", "-": "Sub", "*": "Mul", "/": "TrueDiv", "//": "FloorDiv", "%": "Mod", "**": "Pow",
            "<<": "LShift", ">>": "RShift", "&": "And", "|": "Or", "^": "Xor", "@": "MatMul"}

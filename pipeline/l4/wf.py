@@ -16,7 +16,7 @@ CALLS: dict[str, tuple[int, ...]] = {
     "rt::invoke_moving": (3, 4), "Ref::steal": (1,), "rt::load_global_cell": (4,), "rt::Owned::share": (1,), "rt::Owned::steal": (1,),
     # the methods row (Question 87): attribute and method sites, a class's call entered directly
     "rt::attr_at": (3,), "rt::set_attr_at": (4,), "rt::method_at": (4,), "rt::load_method_owned": (3,), "rt::init_function": (2,),
-    "rt::construct_direct": tuple(range(3, 16)), "rt::invoke_method_moving": (3, 4), "BELLA_SITE": (0,), "rt::None": (0,),
+    "rt::construct_direct": tuple(range(3, 34)), "rt::invoke_method_moving": (3, 4), "BELLA_SITE": (0,), "rt::None": (0,),
     "Obj::of": (1,),
 }
 METHODS: dict[str, int] = {"get": 0, "is_small": 0, "small_value": 0, "release": 0, "reset": 0, "returning": 0}

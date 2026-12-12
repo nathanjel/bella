@@ -21,6 +21,8 @@ from pipeline.l1.captures import store_order
 from pipeline.l2 import grammar as G
 from pipeline.l2.resolve import Scope, Scopes, co_cellvars, co_varnames, expression_temporary, moved_on_use, resolve
 from pipeline.passes.spec import Discharge, Fact, Level, Obligation, PassSpec, register
+from pipeline.typevocab import admits as type_admits
+from pipeline.typevocab import subtype
 
 STACK_USE_GUIDELINE = 30        # _PY_STACK_USE_GUIDELINE (Include/internal/pycore_compile.h)
 
@@ -335,7 +337,11 @@ class _Code:
         match t:
             case L.NameTarget(id=name):
                 ref = self.ref(name, "store")
-                self.emit(G.Store(ref if t.type == G.OBJECT else dataclasses.replace(ref, type=t.type), v))
+                # the target's claimed type where the value is within it; a value outside it (a store a coded `# type: ignore`
+                # lets through) is one whose correspondence Bella cannot establish, so the reference is object's (C1, the
+                # author's words; RL-1206)
+                within = t.type != G.OBJECT and self.within(v, t.type)
+                self.emit(G.Store(dataclasses.replace(ref, type=t.type) if within else ref, v))
             case L.AttrTarget(obj=obj, name=name):
                 o = self.expr(obj)
                 self.at(t.line)                  # STORE_ATTR at the target's position, its name's line (RL-1161)
@@ -356,6 +362,14 @@ class _Code:
                     self.assign(sub_t.target if isinstance(sub_t, L.StarTarget) else sub_t, value)
             case _:
                 raise TypeError(f"to-anf: illegal target {t}")
+
+    def within(self, v: G.Atom, claimed: str) -> bool:
+        """Whether a value stored is within a name's claimed type as far as the lowering knows: a constant the type admits, or a
+        temporary whose own type is a subtype; a temporary of no type is taken as the claim says (wf2 asks the same)."""
+        if isinstance(v, G.Const):
+            return type_admits(claimed, v.value)
+        own = self.types.get(v.n, G.OBJECT)
+        return own == G.OBJECT or subtype(own, claimed)
 
     def aug_assign(self, t: L.Target, op: str, value: L.Expr) -> None:
         match t:
