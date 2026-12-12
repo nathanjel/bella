@@ -1603,6 +1603,103 @@ Ref buffered_kind_iternext(Obj it);              // a buffered object's tp_itern
 Ref textio_iternext(Obj self);                   // textiowrapper_iternext: its own readline, or a subclass's
 ClassObject* buffered_type_of(const ClassObject* c);   // the nearest of BufferedReader, BufferedWriter, BufferedRandom in the MRO
 Object* allocate_instance(ClassObject* c);       // tp_alloc of a class of the program's or a prelude's: an object of its base's kind
+
+// ---- a typed body's attribute sites (phase 2, the methods row; Question 87): CPython's LOAD_ATTR_INSTANCE_VALUE,
+// STORE_ATTR_INSTANCE_VALUE and LOAD_ATTR_METHOD_WITH_VALUES. The site's first entry is asked inline for an object of a
+// program's class (Kind::Instance) whose class has the entry's version, as plan_cached and store_cached ask it, the cell at the
+// entry's place; anything else is the generic operation at the same site, which learns. A build with BELLA_CHECK_SITE_HITS
+// makes the generic plan at every hit and stops on a difference ----
+namespace detail {
+[[gnu::always_inline]] inline const CacheEntry* first_entry(const Site* s, const Instance* i, const Str* name) {
+    if (s->entries.empty()) return nullptr;
+    const CacheEntry& e = s->entries.front();
+    if (e.version != i->cls->version || e.name != name) return nullptr;
+    // found's class is read only now, after the version matched: the class still owns found
+    if (e.found_version != NO_VERSION && e.found.object()->cls->version != e.found_version) return nullptr;
+    return &e;
+}
+void check_field_hit(Instance* i, const Str* name, Obj value);            // BELLA_CHECK_SITE_HITS: the generic plan's value
+void check_store_hit(Instance* i, const Str* name, const CacheEntry& e);  // the class allows the entry's store now
+void check_method_hit(Instance* i, const Str* name, Obj function);        // the method form finds the function
+void store_first(Instance* i, const Str* name, Obj& cell, Obj value);     // a field's first store: the keys and the order too
+}  // namespace detail
+// `o.name` (LOAD_ATTR): a promoted field the object holds, read where the entry says; else getattr at the site
+[[gnu::always_inline]] inline Owned attr_at(Obj o, const Str* name, Site* s) {
+    if (o.is_object() && o.object()->kind == Kind::Instance) {
+        auto* i = static_cast<Instance*>(o.object());
+        if (const CacheEntry* e = detail::first_entry(s, i, name); e != nullptr && e->kind == Plan::Field && !i->exposed()) {
+            const Obj v = i->fields[static_cast<std::size_t>(e->place)];
+            if (!v.is_unset()) {
+#ifdef BELLA_CHECK_SITE_HITS
+                detail::check_field_hit(i, name, v);
+#endif
+                return Owned::share(v);
+            }
+        }
+    }
+    return Owned(getattr(o, name, s));
+}
+// `o.name = v` (STORE_ATTR): into the promoted field the entry names, the new value kept before the old one is let go of, as
+// every store; else setattr at the site
+[[gnu::always_inline]] inline void set_attr_at(Obj o, const Str* name, Obj v, Site* s) {
+    if (o.is_object() && o.object()->kind == Kind::Instance) {
+        auto* i = static_cast<Instance*>(o.object());
+        if (const CacheEntry* e = detail::first_entry(s, i, name);
+            e != nullptr && e->kind == Plan::StoreField && !(i->flags & (DICT_EXPOSED | DICT_DROPPED))) {
+#ifdef BELLA_CHECK_SITE_HITS
+            detail::check_store_hit(i, name, *e);
+#endif
+            Obj& cell = i->fields[static_cast<std::size_t>(e->place)];
+            if (cell.is_unset()) return detail::store_first(i, name, cell, v);
+            incref(v);
+            const Obj old = std::exchange(cell, v);
+            decref(old);
+            return;
+        }
+    }
+    setattr(o, name, v, s);
+}
+// LOAD_ATTR's method form on an object of a program's class: the function of `code` the class has under the name, when the
+// object holds nothing of it and the class has no __getattr__ (the method form, with no bound method made); null otherwise,
+// and the caller loads it generically (load_method) at the same site
+[[gnu::always_inline]] inline PyFunction* method_at(Obj o, const Str* name, Site* s, const Code* code) {
+    if (!o.is_object() || o.object()->kind != Kind::Instance) return nullptr;
+    auto* i = static_cast<Instance*>(o.object());
+    const CacheEntry* e = detail::first_entry(s, i, name);
+    if (e == nullptr || e->kind != Plan::NonDataDescriptor || (i->flags & (DICT_EXPOSED | DICT_DROPPED)) || i->dict != nullptr) return nullptr;
+    if (e->place >= 0 && !i->fields[static_cast<std::size_t>(e->place)].is_unset()) return nullptr;
+    if (!is_function_of(e->found, code) || !detail::hook_of(i->cls).is_unset()) return nullptr;
+#ifdef BELLA_CHECK_SITE_HITS
+    detail::check_method_hit(i, name, e->found);
+#endif
+    return as_function(e->found);
+}
+// the generic method load of a typed body (load_method with an rt::Owned owner, which it may empty)
+inline Owned load_method_owned(Owned& owner, const Str* name, Site* s) {
+    Ref r = Ref::steal(owner.release());
+    Ref out = load_method(r, name, s);
+    owner = Owned(std::move(r));
+    return Owned(std::move(out));
+}
+// A class's call entered directly (CALL_ALLOC_AND_ENTER_INIT): the class's __init__ when it is a function of `code` its
+// entry names (init_entry_use, as type_call asks) and the class's metaclass is `type` itself; null otherwise, for the generic
+// call (types.cpp)
+PyFunction* init_function(Obj callable, const Code* code);
+[[noreturn]] void init_not_none(Obj result);       // enter_init's TypeError: __init__ gave something other than None
+// The instance made and `body`, __init__'s typed body, entered with it and the arguments, which the call keeps holding until it
+// returns (the generic call's, D-45): the function held for the call and let go of before the result is asked; an __init__ that
+// returns anything but None is a TypeError; an error lets go of the instance after the function and the result (enter_init)
+template <class... A>
+inline Owned construct_direct(Obj cls, PyFunction* init, Owned (*body)(PyFunction*, Obj, A...), A... args) {
+    Owned obj = Owned(own(allocate_instance(static_cast<ClassObject*>(cls.object()))));
+    Owned result;
+    {
+        Owned hold = Owned::share(Obj::of(init));
+        result = body(init, Ref::share(obj.get()).release(), Ref::share(args).release()...);
+    }
+    if (result.get() != None()) init_not_none(result.get());
+    return obj;
+}
 Ref sequence_tuple(Obj v);                                   // PySequence_Tuple, with its order of letting go when the iterator fails
 // PyIter_Next in a loop of the C's: the item before is let go of before the next is asked for, where a `v = for_next(it)` in
 // a loop's step would keep it across the call (review A35, RL-782's class)

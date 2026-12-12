@@ -192,8 +192,68 @@ the same operations at the same points, and none costs the boxed code compile ti
 Left in a call: the frame's own `Ref`s (the parameter and the frame object's slot: two out-of-line destructors), the function
 object's count as the global is read (CPython's `LOAD_GLOBAL` takes one too).
 
-## 6. Not yet
+## 6. Methods: a program's classes (the methods row, Question 87, 2026-12-12)
 
-What C3 widened brings: other operations (`*`, `//`, `%` of objects), floats, while loops, loops nested in other statements,
-calls of methods and with keywords. E1, which moved with the slice, is done (RL-494: a traceback entry's line inside a statement
-of several lines is CPython's instruction's, `pipeline/tests/test_traceback_lines.py`). After `fib`: the method benchmark.
+```python
+class Point:
+    def __init__(self, x: int, y: int) -> None:
+        self.x = x
+        self.y = y
+
+    def moved(self, d: int) -> Point:
+        return Point(self.x + d, self.y - d)
+
+def methods() -> int:
+    p = Point(0, 0)
+    for _ in range(300_000):
+        p = p.moved(1)
+    return p.x
+```
+
+**What the oracle says.** C1's vocabulary has a program's classes (`docs/l2.md` section 8, the author's 1 A of Question 87): `self`
+and `p` are `__main__.Point`. The type chooses which function a call may enter directly; it is trusted for nothing else.
+
+**What L3 gained.** Locals of any object (`obj`: a local is an exact int's until a store refutes it, and the body is lowered
+again with it an object's), `None` as an atom, and four operations at sites of their own:
+
+* `GetAttr`, `obj.name`: the site's first entry asked inline for an object of a program's class (`Kind::Instance`) whose class
+  has the entry's version, the promoted field read at the entry's place (`rt::attr_at`; CPython's `LOAD_ATTR_INSTANCE_VALUE`);
+  anything else is `getattr` at the same site, which learns.
+* `SetAttr`, `obj.name = v`: the same for a store's entry (`rt::set_attr_at`, `STORE_ATTR_INSTANCE_VALUE`), the new value kept
+  before the old one is let go of; a field's first store (the class's keys, the object's order) out of line.
+* `LoadMethod` and `CallMethod`, `obj.m(...)`: at the load's place, where the receiver's type is a class of the unit with a
+  method `m`, the site's entry asked for a function of that method's code that the object does not shadow, with no
+  `__getattr__` on the class (`rt::method_at`, `LOAD_ATTR_METHOD_WITH_VALUES`); the call then enters its body directly with the
+  receiver first, the function held until it returns. Otherwise the generic load at the same site and the generic call. The
+  load is made where CPython's is, before the arguments.
+* `Call` of a class of the unit (`init`): when the class's entry names a function of its `__init__`'s code and its metaclass is
+  `type` itself (`rt::init_function`: what `invoke` and `type_call` ask first, through C4's `init_entry_use`), the instance is
+  made and `__init__`'s body entered with it (`rt::construct_direct`, `enter_init`'s tail: the function held, `None` asked for,
+  the instance let go of on an error); the arguments stay the call's until it returns and are then let go of last to first,
+  the class after them, as the generic call's hand-over does (D-45).
+
+**Which functions.** The emitter's plan (`plan_direct`, `class_methods`) takes, of a class the main module's code makes once at
+its top level whose bases are such classes, each function its body stores once by its `def` with positional parameters only
+and no cells. A method or `__init__` gets a typed body of its own when its statements lower and some typed body's call enters
+it (settled by a fixed point with the module's functions), so a method nothing enters directly stays boxed.
+
+**The runtime.** A cache entry keeps the place of its name's cell among the object's fields (`CacheEntry::place`, model first:
+`refmodel CacheEntry.place`); a class's layout is fixed in `type_new` before any code can see it, so the version names the
+place. A build with `BELLA_CHECK_SITE_HITS` makes the generic plan at every inline hit and stops on a difference.
+
+**Held by** `conformance/cases/C-3-108` (what may change between a place's runs), `pipeline/tests/test_typed_methods.py` (the row,
+the case with its typed bodies asserted, recursion through direct method calls, and D-45 and D-46 through typed bodies, both
+sides held), the compiled corpus and the six targets.
+
+**Measured** (callgrind, the row's turn; the host loaded for the times): 1,611M -> 892M instructions, the first-level instruction
+cache's misses 19.2M -> 1.7M (CPython 0.5M); 257 -> 124 ms against CPython's 65 in the same minutes (1.9). What is left of a
+turn is mostly an instance's birth and death (two allocations and the attribute storage's release) and the frames.
+
+## 7. Not yet
+
+What C3 widened brings: other operations (`*`, `//`, `%` of objects), comparisons of objects, constants other than ints (a
+string, a float: C-3-108's `step_by_ten`, `Defaulted.moved` and the functions that format strings stay boxed for these), floats,
+while loops, loops nested in other statements, calls with keywords, and methods of classes other than the main module's. E1,
+which moved with the slice, is done (RL-494: a traceback entry's line inside a statement of several lines is CPython's
+instruction's, `pipeline/tests/test_traceback_lines.py`). Next, by Question 87's 2 A: C3's loop regions, the strings row first,
+then dicts.

@@ -34,7 +34,7 @@ import struct
 import re
 import shutil
 import subprocess
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 from functools import cache
 from pathlib import Path
@@ -44,6 +44,8 @@ from pipeline.l2 import grammar as G
 from pipeline.l1.constants import constant_key
 from pipeline.l2 import wf as _wf2
 from pipeline.l2.resolve import moved_on_use
+from pipeline.l3 import grammar as L3
+from pipeline.l3.grammar import TypedBody
 from pipeline.l3.lower import typed_body
 from pipeline.l4 import grammar as _C
 from pipeline.l4 import printer as _printer
@@ -69,7 +71,7 @@ BELLA_LEAN BELLA_LOOK BELLA_IS_LEAN
 # it, or that C++ reserves, is escaped.
 # The typed bodies' (pipeline/l4/lower.py): tvN, tvbN, tvaN and ctr_*.
 _COMPILER_NAME = re.compile(r"^(t\d+|e\d+|h\d+|u\d+|gen1|cur1|fin\d+|ended\d+|raised\d+|after\d+|broke\d+|K_\d+|S_\w*|code_\w*|f_\w*|py\w*"
-                            r"|tv\d+|tvb\d+|tva\d+|ctr_\w*)$")
+                            r"|tv\d+|tvb\d+|tva\d+|ctr_\w*|site_tv\d+|fn_tv\d+|held_tv\d+)$")
 
 _BINARY = {"+": "Add", "-": "Sub", "*": "Mul", "/": "TrueDiv", "//": "FloorDiv", "%": "Mod", "**": "Pow",
            "<<": "LShift", ">>": "RShift", "&": "And", "|": "Or", "^": "Xor", "@": "MatMul"}
@@ -852,7 +854,7 @@ class Emitter:
         guards resume at; None where it has none (most code: the slice types integer loops)."""
         if self.prelude or self.unseen or self.inlined or c.kind != "function" or _direct(c) or c.qualname in self.refuse:
             return None
-        tb = typed_body(c, self.direct_arity)
+        tb = typed_body(c, self.direct_arity, self.method_arity, self.init_arity, entry=id(c) in self.entered)
         if tb is None:
             return None
 
@@ -863,10 +865,11 @@ class Emitter:
             return _C.CName(layout), _C.CInt(int(index)), _C.CName(interned)
         unit = Unit(local=lambda n: self.vars[n], global_args=global_args, label=lambda k: f"boxed_{k}", looks=self.looks,
                     direct=self.direct_names.get, global_load="rt::load_global_cell" if self.cells else "rt::load_global",
-                    returns="rt::Owned" if id(c) in self.direct_bodies else "Ref", marked=marked, boxed_temp=self.tn)
+                    returns="rt::Owned" if id(c) in self.direct_bodies else "Ref", marked=marked, boxed_temp=self.tn,
+                    attr=self.name, method=self.direct_methods.get, init=self.direct_inits.get)
         tree = typed_cpp(tb, unit)
         known = {*self.vars.values(), "frame", "M", "GLOBALS", *self.names.values(), *(f.cname for f in self.functions),
-                 *(self.tn(n) for n in tb.handed_temps)}
+                 *(self.tn(n) for n in tb.handed_temps), *self.direct_bodies.values()}
         bodies = {body: 1 + len(self.by_code[code].code.params) for code, body in self.direct_bodies.items()}   # fn, then each argument
         _wf4.check(tree, known, {f"boxed_{k}" for k in tb.resumes}, bodies, marked=marked)
         return _printer.stmts(tree, 1), tb.resumes
@@ -879,6 +882,13 @@ class Emitter:
         self.direct_bodies: dict[int, str] = {}                  # id(code) -> its body's C++ name
         self.direct_names: dict[str, tuple[str, str]] = {}      # global name -> (its code's record, its body's C++ name)
         self.direct_arity: dict[str, int] = {}
+        # the methods row (Question 87): a method of the unit's classes by the receiver's type and its name, and a class's
+        # __init__ by the class's global name, each (its code's record, its body's C++ name); a code entered directly
+        self.direct_methods: dict[tuple[str, str], tuple[str, str]] = {}
+        self.direct_inits: dict[str, tuple[str, str]] = {}
+        self.method_arity: dict[tuple[str, str], int] = {}
+        self.init_arity: dict[str, int] = {}
+        self.entered: set[int] = set()
         if self.prelude or self.unseen:
             return
         made: dict[int, G.Code] = {}
@@ -896,17 +906,89 @@ class Emitter:
                     and not dict(code.meta).get("inlined", False) and code.qualname not in self.refuse):
                 candidates[name] = code
         arity = {name: len(code.params) for name, code in candidates.items()}
+        methods, inits = self.class_methods(made, stores)
+        method_arity = {key: len(code.params) for key, code in methods.items()}
+        init_arity = {name: len(code.params) for name, code in inits.items()}
+        # a method or __init__ is entered directly only where a typed body's call does (so its own typed body needs no loop or
+        # call of its own): settled with the rest, by dropping what has no typed body and keeping what some typed body targets
+        used_m: set[tuple[str, str]] = set()
+        used_i: set[str] = set()
         while True:
-            keep = {name: n for name, n in arity.items() if typed_body(candidates[name], arity) is not None}
-            if keep == arity:
+            bodies = {name: typed_body(candidates[name], arity, method_arity, init_arity) for name in arity}
+            mbodies = {key: typed_body(methods[key], arity, method_arity, init_arity, entry=key in used_m) for key in method_arity}
+            ibodies = {name: typed_body(inits[name], arity, method_arity, init_arity, entry=name in used_i) for name in init_arity}
+            now_m, now_i = _targets(b for b in (*bodies.values(), *mbodies.values(), *ibodies.values()) if b is not None)
+            keep = {name: n for name, n in arity.items() if bodies[name] is not None}
+            keep_m = {key: n for key, n in method_arity.items() if mbodies[key] is not None or key in now_m}
+            keep_i = {name: n for name, n in init_arity.items() if ibodies[name] is not None or name in now_i}
+            if (keep, keep_m, keep_i, now_m, now_i) == (arity, method_arity, init_arity, used_m, used_i):
                 break
-            arity = keep
-        self.direct_arity = arity
+            arity, method_arity, init_arity, used_m, used_i = keep, keep_m, keep_i, now_m & set(keep_m), now_i & set(keep_i)
+        # a target must have a body of its own to enter: what no typed body has goes
+        method_arity = {key: n for key, n in method_arity.items() if mbodies[key] is not None}
+        init_arity = {name: n for name, n in init_arity.items() if ibodies[name] is not None}
+        self.direct_arity, self.method_arity, self.init_arity = arity, method_arity, init_arity
+        self.entered = {id(methods[k]) for k in used_m if k in method_arity} | {id(inits[k]) for k in used_i if k in init_arity}
+
+        def body_of(code: G.Code) -> tuple[str, str]:
+            if id(code) not in self.direct_bodies:
+                self.direct_bodies[id(code)] = self.unique("f_" + _ident(code.qualname) + "_body")
+            return self.by_code[id(code)].cname, self.direct_bodies[id(code)]
         for name in arity:
-            code = candidates[name]
-            body = self.unique("f_" + _ident(code.qualname) + "_body")
-            self.direct_bodies[id(code)] = body
-            self.direct_names[name] = (self.by_code[id(code)].cname, body)
+            self.direct_names[name] = body_of(candidates[name])
+        for key in method_arity:
+            self.direct_methods[key] = body_of(methods[key])
+        for name in init_arity:
+            self.direct_inits[name] = body_of(inits[name])
+
+    def class_methods(self, made: dict[int, G.Code], stores: dict[str, list[G.Code | None]]) -> tuple[
+            dict[tuple[str, str], G.Code], dict[str, G.Code]]:
+        """The methods a typed body's call may enter directly (the methods row, Question 87): of a class the main module's own
+        code makes once at its top level (`class X:` with no keywords, its name stored once, by it), each function its body
+        stores once under a name, by its `def`, with positional parameters only and no cells, keyed by the oracle's type of
+        the class (`__main__.X`) and the name; and the classes whose `__init__` is one of them, by their global name. The guard
+        at each call (the site's entry, the class's own) keeps it exact whatever the program does to the class."""
+        methods: dict[tuple[str, str], G.Code] = {}
+        inits: dict[str, G.Code] = {}
+        if self.namespace != "bella::m_main":     # the vocabulary's types name the main program's classes `__main__.X`
+            return methods, inits
+        built: dict[int, G.Code] = {}            # the temporary a class statement's call made: its body's code
+        loads: dict[int, str] = {}               # a temporary that holds a global's value: the name
+        classes: set[str] = set()                # the classes so far whose bases are such classes alone (the vocabulary's)
+        for st in self.module.code.body:
+            if isinstance(st, G.Let) and isinstance(st.op, G.Load) and st.op.ref.kind in ("name", "global"):
+                loads[st.t.n] = st.op.ref.id
+            if (isinstance(st, G.Let) and isinstance(st.op, G.Call) and not st.op.kw and len(st.op.args) >= 2
+                    and isinstance(st.op.args[0], G.Temp) and st.op.args[0].n in made and made[st.op.args[0].n].kind == "classbody"
+                    and all(isinstance(b, G.Temp) and loads.get(b.n) in classes for b in st.op.args[2:])):
+                built[st.t.n] = made[st.op.args[0].n]
+            if isinstance(st, G.Store) and isinstance(st.value, G.Temp) and st.value.n in built:
+                classes.add(st.ref.id)
+        for st in self.module.code.body:
+            if not (isinstance(st, G.Store) and st.ref.kind in ("name", "global") and isinstance(st.value, G.Temp)
+                    and st.value.n in built and len(stores.get(st.ref.id, [])) == 1):
+                continue
+            body = built[st.value.n]
+            if body.qualname != st.ref.id:
+                continue
+            defs: dict[int, G.Code] = {}
+            named: dict[str, list[G.Code | None]] = {}
+            for s in body.body:
+                if isinstance(s, G.Let) and isinstance(s.op, G.MakeFunction):
+                    defs[s.t.n] = s.op.code
+                elif isinstance(s, (G.Store, G.Delete)) and s.ref.kind == "name":
+                    value = s.value if isinstance(s, G.Store) else None
+                    named.setdefault(s.ref.id, []).append(defs.get(value.n) if isinstance(value, G.Temp) else None)
+            for m, codes in named.items():
+                code = codes[0] if len(codes) == 1 else None
+                if (code is not None and code.kind == "function" and not code.cellvars and not code.freevars
+                        and id(code) in self.by_code and code.params
+                        and all(p.kind in ("positional-only", "positional-or-keyword") for p in code.params)
+                        and not dict(code.meta).get("inlined", False) and code.qualname not in self.refuse):
+                    methods[(f"__main__.{st.ref.id}", m)] = code
+                    if m == "__init__":
+                        inits[st.ref.id] = code
+        return methods, inits
 
     def typed_region(self, body: tuple[G.Stmt, ...], typed: list[str], resumes: frozenset[int]) -> None:
         """The function's body with a typed body: the typed body (which returns), then the boxed body, labelled where a guard of
@@ -1659,6 +1741,28 @@ def _returns_through_finally(body: tuple[G.Stmt, ...], in_finally: bool = False)
             if _returns_through_finally(s.body, in_finally) or _returns_through_finally(s.orelse, in_finally):
                 return True
     return False
+
+
+def _targets(bodies: Iterable[TypedBody]) -> tuple[set[tuple[str, str]], set[str]]:
+    """The methods (by the receiver's type and name) and the classes (whose __init__) the typed bodies' calls enter directly."""
+    methods: set[tuple[str, str]] = set()
+    inits: set[str] = set()
+
+    def walk(stmts: tuple[object, ...]) -> None:
+        for s in stmts:
+            if isinstance(s, L3.Let) and isinstance(s.op, L3.LoadMethod) and s.op.direct is not None:
+                methods.add(s.op.direct)
+            elif isinstance(s, L3.Let) and isinstance(s.op, L3.Call) and s.op.init is not None:
+                inits.add(s.op.init)
+            elif isinstance(s, L3.If):
+                walk(s.then)
+                walk(s.orelse)
+            elif isinstance(s, L3.RangeLoop):
+                walk(s.prelude)
+                walk(s.body)
+    for b in bodies:
+        walk(b.body)
+    return methods, inits
 
 
 def emit_module(module: G.Module, namespace: str, filename: str, prelude: bool = False, looks: bool = True,

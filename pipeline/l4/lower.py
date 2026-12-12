@@ -6,7 +6,9 @@ place, the boxed body's labels, whether the code looks for signals, and the unit
 The names it declares, each of a form the emitter keeps from the program's names (pipeline/backend/cpp.py, _COMPILER_NAME):
 `tvN` for L3's temporary N and `tvbN` for a box's (`int`: an `Obj` view of a frame local's exact int, or an `rt::Owned` it
 owns, a Ref whose destructor is inlined; `obj`: an `rt::Owned`; `bool`: a C++ bool; `i64`: `std::int64_t`), `ctr_v` for the machine value of a range loop's variable
-`v`, `ctr_v_stop` for its bound, `ctr_v_range` for the global range read at its loop."""
+`v`, `ctr_v_stop` for its bound, `ctr_v_range` for the global range read at its loop; for the methods row `site_tvN` and
+`fn_tvN` for a method load's site and the function it found inline, `held_tvN` for what a direct call holds while it runs (the
+callable and the arguments handed over, let go of after it returns, the last first, as the generic call's Handed does: D-45)."""
 from __future__ import annotations
 
 from collections.abc import Callable
@@ -35,12 +37,20 @@ class Unit:
     marked: bool = False
     # the boxed body's C++ variable for an L2 temporary: where a guard hands it a value the typed body made (a range loop's range)
     boxed_temp: Callable[[int], str] = lambda n: f"t{n}"
+    # a name's interned str (S_...), for an attribute's site
+    attr: Callable[[str], str] = lambda name: f"S_{name}"
+    # a method of the unit's classes a call may enter directly, by the receiver's type and the name; a class of the unit whose
+    # call may enter its __init__'s body directly, by global name: each its code object's record and its body's C++ name
+    method: Callable[[tuple[str, str]], tuple[str, str] | None] = lambda key: None
+    init: Callable[[str], tuple[str, str] | None] = lambda name: None
 
 
 @dataclass
 class _Values:
     owned: set[int] = field(default_factory=set)  # the int and obj temporaries held by a Ref (an int's others are Obj views)
     declared: set[int] = field(default_factory=set)   # a value both branches of an if give: declared before it, assigned there
+    found: dict[int, tuple[str, str]] = field(default_factory=dict)   # a method load's direct target: its function's C++
+                                                                      # variable (null: no hit) and the body to enter
 
 
 def _name(a: T.T) -> str:
@@ -51,6 +61,8 @@ def _obj(a: T.Atom, unit: Unit, values: _Values) -> C.CExpr:
     """An exact int's or an object's value as an Obj."""
     if isinstance(a, T.IntConst):
         return C.CCall("Obj::small", (C.CInt(a.value),))
+    if isinstance(a, T.NoneConst):
+        return C.CCall("rt::None")
     assert isinstance(a, T.T) and a.rep in ("int", "obj"), a
     return C.CMethod(C.CName(_name(a)), "get") if a.n in values.owned else C.CName(_name(a))
 
@@ -71,6 +83,8 @@ def _ref(a: T.Atom, unit: Unit, values: _Values, kind: str = "Ref") -> C.CExpr:
         if kind == "rt::Owned":
             return C.CCall("std::move", (C.CName(_name(a)),))
         return C.CCall("Ref::steal", (C.CMethod(C.CName(_name(a)), "release"),))
+    if isinstance(a, T.NoneConst):                 # immortal: no count to take
+        return C.CCall("rt::none_ref") if kind == "Ref" else C.CCall("rt::Owned::steal", (C.CCall("rt::None"),))
     return C.CCall("Ref::share" if kind == "Ref" else "rt::Owned::share", (_obj(a, unit, values),))
 
 
@@ -109,6 +123,9 @@ def _stmts(body: tuple[T.Stmt, ...], unit: Unit, values: _Values) -> list[C.CStm
                 out.append(C.CIf(C.CName(_name(test)), tuple(_stmts(then, unit, values)), tuple(_stmts(orelse, unit, values))))
             case T.RangeLoop():
                 out.append(_range_loop(s, unit, values))
+            case T.SetAttr(obj, attr, value):
+                out.append(C.CExprStmt(C.CCall("rt::set_attr_at", (_obj(obj, unit, values), C.CName(unit.attr(attr)),
+                                                                   _obj(value, unit, values), C.CCall("BELLA_SITE")))))
             case _:
                 raise TypeError(f"typed-cpp: no C++ for {s!r}")
     return out
@@ -123,10 +140,10 @@ def _let(t: T.T, op: T.Op, unit: Unit, values: _Values) -> list[C.CStmt]:
         return [C.CAssign(name, value)] if into else [C.CDecl("rt::Owned", name, value)]
 
     match op:
-        case T.LoadLocal(local, checked):
+        case T.LoadLocal(local, checked, rep):
             if checked:                                  # it may be unbound here: UnboundLocalError, as the boxed load
                 return owned(C.CCall("rt::load_fast", (C.CName(unit.local(local)), C.CStr(local))))
-            if into:
+            if into or rep == "obj":                     # an object's local: a reference of its own, as L2's load takes one
                 return owned(C.CCall("rt::Owned::share", (C.CMethod(C.CName(unit.local(local)), "get"),)))
             return [C.CDecl("Obj", name, C.CMethod(C.CName(unit.local(local)), "get"), const=True)]
         case T.Mod(a, divisor, _):
@@ -148,7 +165,71 @@ def _let(t: T.T, op: T.Op, unit: Unit, values: _Values) -> list[C.CStmt]:
             return owned(_shared(a, unit, values))
         case T.Call():
             return _call(t, op, unit, values, into)
+        case T.GetAttr(obj, attr):
+            return owned(C.CCall("rt::attr_at", (_obj(obj, unit, values), C.CName(unit.attr(attr)), C.CCall("BELLA_SITE"))))
+        case T.LoadMethod():
+            return _load_method(t, op, unit, values, into)
+        case T.CallMethod():
+            return _call_method(t, op, unit, values, into)
     raise TypeError(f"typed-cpp: no C++ for {op!r}")
+
+
+def _load_method(t: T.T, op: T.LoadMethod, unit: Unit, values: _Values, into: bool) -> list[C.CStmt]:
+    """LOAD_ATTR's method form at the load's place: where the receiver's class may have a method of the unit, the site's entry
+    asked inline for a function of its code (held, as the method load holds what it finds); else, or when it does not find
+    one, the generic load at the same site, which may empty the receiver."""
+    name = _name(t)
+    values.owned.add(t.n)
+    recv = C.CName(_name(op.recv))
+    target = unit.method(op.direct) if op.direct is not None else None
+    if target is None:
+        load = C.CCall("rt::load_method_owned", (recv, C.CName(unit.attr(op.name)), C.CCall("BELLA_SITE")))
+        return [C.CAssign(name, load)] if into else [C.CDecl("rt::Owned", name, load)]
+    code, body = target
+    site, found = f"site_{name}", f"fn_{name}"
+    values.found[t.n] = (found, body)
+    load = C.CCall("rt::load_method_owned", (recv, C.CName(unit.attr(op.name)), C.CName(site)))
+    return [C.CDecl("rt::Site*", site, C.CCall("BELLA_SITE")),
+            C.CDecl("rt::PyFunction*", found, C.CCall("rt::method_at", (C.CMethod(recv, "get"), C.CName(unit.attr(op.name)),
+                                                                          C.CName(site), C.CAddr(code)))),
+            *([] if into else [C.CDecl("rt::Owned", name)]),
+            C.CIf(C.CName(found), (C.CAssign(name, C.CCall("rt::Owned::share", (C.CCall("Obj::of", (C.CName(found),)),))),),
+                  (C.CAssign(name, load),))]
+
+
+def _generic_args(args: tuple[T.Atom, ...], moved: set[int], unit: Unit, values: _Values) -> tuple[list[C.CExpr], int]:
+    """A call's arguments as the boxed body gives them: a moved one's reference handed over, the others as they are."""
+    out: list[C.CExpr] = []
+    mask = 0
+    for i, a in enumerate(args):
+        if i in moved and isinstance(a, T.T) and a.n in values.owned:
+            out.append(C.CMethod(C.CName(_name(a)), "release"))
+            mask |= 1 << i
+        else:
+            out.append(_obj(a, unit, values))
+    return out, mask
+
+
+def _call_method(t: T.T, op: T.CallMethod, unit: Unit, values: _Values, into: bool) -> list[C.CStmt]:
+    """The call after a method load: when the load found the method's function, its body entered directly with the receiver
+    and the arguments as its parameters (the function held until it returns, as the call holds its callable); otherwise the
+    generic call of what the load gave, its object first unless the load emptied it (invoke_method_moving)."""
+    name = _name(t)
+    values.owned.add(t.n)
+    method = C.CName(_name(op.method))
+    moved = set(op.moved)
+    given, mask = _generic_args(op.args, moved, unit, values)
+    generic = C.CCall("rt::invoke_method_moving", (C.CMethod(method, "release"), C.CBraced(tuple(given)), C.CInt(mask), C.CName("true")))
+    out: list[C.CStmt] = [] if into else [C.CDecl("rt::Owned", name)]
+    if op.method.n not in values.found:
+        return [*out, C.CAssign(name, generic)]
+    found, body = values.found[op.method.n]
+    direct_args = tuple(C.CMethod(C.CName(_name(a)), "release") if i in moved and isinstance(a, T.T) and a.n in values.owned
+                        else C.CMethod(_shared(a, unit, values), "release") for i, a in enumerate(op.args))
+    held = f"held_{name}"
+    direct = C.CBlock((C.CDecl("rt::Owned", held, C.CCall("std::move", (method,))),
+                       C.CAssign(name, C.CCall(body, (C.CName(found), *direct_args)))))
+    return [*out, C.CIf(C.CName(found), (direct,), (C.CAssign(name, generic),))]
 
 
 def _call(t: T.T, op: T.Call, unit: Unit, values: _Values, into: bool) -> list[C.CStmt]:
@@ -173,6 +254,8 @@ def _call(t: T.T, op: T.Call, unit: Unit, values: _Values, into: bool) -> list[C
     generic = C.CCall("rt::invoke_moving", (C.CMethod(func, "release") if callable_moved else C.CMethod(func, "get"),
                                             C.CBraced(tuple(generic_args)), C.CInt(mask),
                                             *((C.CName("true"),) if callable_moved else ())))
+    if op.init is not None and (made := unit.init(op.init)) is not None:
+        return [*out, *_construct(name, op, made, func, moved, generic, unit, values)]
     target = unit.direct(op.direct) if op.direct is not None else None
     if target is None:
         return [*out, C.CAssign(name, generic)]
@@ -185,6 +268,32 @@ def _call(t: T.T, op: T.Call, unit: Unit, values: _Values, into: bool) -> list[C
         direct.append(C.CRelease(_name(op.func)))   # the call took it: the callee's frame lets it go as it returns
     guard = C.CCall("rt::is_function_of", (C.CMethod(func, "get"), C.CAddr(code)))
     return [*out, C.CIf(guard, tuple(direct), (C.CAssign(name, generic),))]
+
+
+def _construct(name: str, op: T.Call, made: tuple[str, str], func: C.CName, moved: set[int], generic: C.CExpr, unit: Unit,
+               values: _Values) -> list[C.CStmt]:
+    """A class of the unit called: when its entry names a function of its __init__'s code (and nothing comes before type_call),
+    the instance made and __init__'s body entered with it and the arguments, which the call keeps until it returns and then
+    lets go of, the arguments last to first and the callable after them, as the generic call's hand-over does (rt::Handed);
+    otherwise the generic call."""
+    code, body = made
+    init = f"init_{name}"
+    holders: list[C.CStmt] = []
+    if -1 in moved:
+        holders.append(C.CDecl("rt::Owned", f"hold_{name}_f", C.CCall("std::move", (func,))))
+        callee: C.CExpr = C.CMethod(C.CName(f"hold_{name}_f"), "get")
+    else:
+        callee = C.CMethod(func, "get")
+    args: list[C.CExpr] = []
+    for i, a in enumerate(op.args):
+        if i in moved and isinstance(a, T.T) and a.n in values.owned:
+            holders.append(C.CDecl("rt::Owned", f"hold_{name}_{i}", C.CCall("std::move", (C.CName(_name(a)),))))
+            args.append(C.CMethod(C.CName(f"hold_{name}_{i}"), "get"))
+        else:
+            args.append(_obj(a, unit, values))
+    direct = C.CBlock((*holders, C.CAssign(name, C.CCall("rt::construct_direct", (callee, C.CName(init), C.CName(body), *args)))))
+    return [C.CDecl("rt::PyFunction*", init, C.CCall("rt::init_function", (C.CMethod(func, "get"), C.CAddr(code)))),
+            C.CIf(C.CName(init), (direct,), (C.CAssign(name, generic),))]
 
 
 def _range_loop(s: T.RangeLoop, unit: Unit, values: _Values) -> C.CStmt:
@@ -227,12 +336,15 @@ def _range_loop(s: T.RangeLoop, unit: Unit, values: _Values) -> C.CStmt:
                          "no use after a move, gotos to the boxed body's labels, and in a marked frame each return right after "
                          "frame.returning() with a value whose making cannot raise"),
         Obligation("semantics", "the printed C++ does what L3 says: the compiled program == CPython on "
-                                "pipeline/tests/test_typed_slice.py, the compiled corpus and the six targets"),
+                                "pipeline/tests/test_typed_slice.py, pipeline/tests/test_typed_methods.py, C-3-108, the "
+                                "compiled corpus and the six targets; a direct method or class call lets go of what it holds "
+                                "in the generic call's order (D-45, D-46 rows)"),
         Obligation("terminates", "structural recursion over L3"),
     ),
     discharge=Discharge.TESTED, status="tested",
-    evidence=("conformance/cases/C-6-32", "pipeline/tests/test_typed_slice.py", "validation/tests/test_certificates.py",
-              "make compiled-corpus", "make targets-compiled"),
+    evidence=("conformance/cases/C-6-32", "conformance/cases/C-3-108", "pipeline/tests/test_typed_slice.py",
+              "pipeline/tests/test_typed_methods.py", "validation/tests/test_certificates.py", "make compiled-corpus",
+              "make targets-compiled"),
 ))
 def typed_cpp_pass(job: tuple[T.TypedBody, Unit]) -> tuple[C.CStmt, ...]:
     """The pass as the registry runs it: one argument, the typed body and what the emitter knows of its unit."""

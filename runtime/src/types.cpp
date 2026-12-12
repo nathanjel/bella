@@ -843,6 +843,46 @@ Ref enter_init(Ref obj, Obj init, Args a) {
 }
 }  // namespace
 
+// a typed body's direct class call (runtime.hpp, init_function): what invoke and type_call would do first, asked so
+PyFunction* init_function(Obj callable, const Code* code) {
+    if (!is_kind(callable, Kind::Class) || type_of(callable) != types().type) return nullptr;   // a metaclass's __call__: invoke's
+    auto* cls = static_cast<ClassObject*>(callable.object());
+    Obj init = init_entry_use(cls, types().object, [cls] { return init_entry_ready(cls); });
+    if (init.is_unset() || cls->abstract || !is_function_of(init, code)) return nullptr;
+#ifdef BELLA_CHECK_INIT_ENTRY
+    InitEntry fresh = init_entry_for(cls, types().object, [cls] { return init_entry_ready(cls); });
+    if (fresh.version != cls->version || fresh.init != init) {
+        std::fprintf(stderr, "bella: unsound __init__ entry of '%s'\n", cls->name.c_str());
+        std::abort();
+    }
+#endif
+    return as_function(init);
+}
+void init_not_none(Obj result) {
+    raise_new("TypeError", "__init__() should return None, not '" + type_of(result)->name + "'");
+}
+
+namespace detail {
+void store_first(Instance* i, const Str* name, Obj& cell, Obj value) { store_promoted_at(i, name, cell, value); }
+// BELLA_CHECK_SITE_HITS: what a typed body's inline hit gave, against the generic plan made now
+[[noreturn]] static void unsound_hit(const char* what, const Str* name) {
+    std::fprintf(stderr, "bella: unsound %s hit for '%s'\n", what, name->text.c_str());
+    std::abort();
+}
+void check_field_hit(Instance* i, const Str* name, Obj value) {
+    auto [plan, _] = plan_generic(i, name);
+    if (plan.kind != Plan::Field || plan.value != value) unsound_hit("attribute", name);
+}
+void check_store_hit(Instance* i, const Str* name, const CacheEntry& e) {
+    auto now = store_entry(i, name);
+    if (!now || now->found != e.found || now->found_version != e.found_version || now->place != e.place) unsound_hit("store", name);
+}
+void check_method_hit(Instance* i, const Str* name, Obj function) {
+    auto [plan, _] = plan_generic(i, name, true);
+    if (plan.kind != Plan::NonDataDescriptor || plan.found != function || !plan.hook.is_unset()) unsound_hit("method", name);
+}
+}  // namespace detail
+
 Ref type_call(ClassObject* cls, Args a) {
     // CPython's _spec_cache.init (C-3-106): a class whose entry names its __init__ is allocated and the function entered, with
     // nothing else asked of the class. An entry no longer valid is made again here, before __init__ can run

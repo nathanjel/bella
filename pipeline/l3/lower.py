@@ -1,4 +1,4 @@
-"""typed-bodies: L2 to L3 for the integer-loop slice (phase 2; docs/typed-slice.md).
+"""typed-bodies: L2 to L3 for the integer-loop slice and the methods row (phase 2; docs/typed-slice.md).
 
 A function gets a typed body when every statement of its body is one the slice lowers and every machine-int claim is proved;
 otherwise it has none and runs boxed, as before. What the slice lowers:
@@ -8,7 +8,16 @@ otherwise it has none and runs boxed, as before. What the slice lowers:
 * a store of an int literal, a load of a local the function only ever gives exact ints, `x += y` and `x + y` on exact ints,
   `x % c` by a nonzero literal, a return;
 * `for v in range(a[, b[, c]])`: the global `range` must be the builtin and its arguments immediates when the loop starts,
-  else the boxed body runs from the loop; the step a nonzero literal; no `else`, `break` or `continue`.
+  else the boxed body runs from the loop; the step a nonzero literal; no `else`, `break` or `continue`;
+* a call of a global's value with positional arguments: entered directly when the global is one of the unit's functions with
+  a typed body (C4; its guard asks, at each call, that the global still holds a function of that code), else the generic call;
+* the methods row (Question 87, docs/typed-slice.md section 6): a local of any object (a parameter typed other than `int`, or a
+  local some store gives something other than an exact int), held as a reference of its own; `o.name` read and
+  `o.name = v` stored at a site of their own, a program's instance's field read or written inline at the place the site's
+  first entry names, and anything else the generic operation at the same site; `o.m(args)` entered directly into the typed
+  body of a method of one of the program's classes when the site finds that method's function on the object's class and
+  nothing of the name on the object, else the generic method call; `C(args)` for such a class whose `__init__` has a typed
+  body, made and initialised directly while the class's own call would enter that `__init__`, else the generic call.
 
 Exactness is Bella's own: a literal is an exact int, so is what range yields and what int's operations give for exact ints, and
 a guarded parameter (the author, 2026-11-03: "Bella's own flow analysis proving what stays exact inside"). mypy's types only say
@@ -30,6 +39,14 @@ SMALL_MIN, SMALL_MAX = -(1 << 62), (1 << 62) - 1   # Obj's tagged immediate (run
 
 class _NotTyped(Exception):
     """The body has a statement the slice does not lower: it stays boxed."""
+
+
+class _ObjLocal(Exception):
+    """A local found given something other than an exact int: the body is lowered again with it an object's local."""
+
+    def __init__(self, name: str) -> None:
+        super().__init__(name)
+        self.name = name
 
 
 def proved(cert: RangeCertificate) -> bool:
@@ -57,10 +74,15 @@ class _Scope:
 
 
 class _Lower:
-    def __init__(self, code: G.Code, int_params: tuple[str, ...], direct: Mapping[str, int]) -> None:
+    def __init__(self, code: G.Code, int_params: tuple[str, ...], direct: Mapping[str, int],
+                 methods: Mapping[tuple[str, str], int] | None = None, inits: Mapping[str, int] | None = None) -> None:
         self.code = code
         self.int_params = int_params
         self.direct = direct                     # the unit's functions a call may enter directly, by global name: their arity
+        # the unit's classes' methods a method call may enter directly, by the receiver's type and the name: their arity (self
+        # included); and the unit's classes whose call may enter __init__'s body directly, by global name: its arity (self too)
+        self.methods = methods or {}
+        self.inits = inits or {}
         self.direct_calls = 0
         self.resumes: set[int] = set()
         self.handed: set[int] = set()            # the boxed body's temporaries a guard gives a value (a range loop's range)
@@ -78,6 +100,8 @@ class _Lower:
         if isinstance(a, G.Const):
             if type(a.value) is int and SMALL_MIN <= a.value <= SMALL_MAX:
                 return T.IntConst(a.value)
+            if a.value is None:
+                return T.NoneConst()
             raise _NotTyped(f"constant {a.value!r}")
         if a.n not in scope.temps:
             raise _NotTyped(f"t{a.n} has no typed value")
@@ -86,6 +110,8 @@ class _Lower:
     def rep(self, a: T.Atom) -> str:
         if isinstance(a, T.Counter):
             return "i64"
+        if isinstance(a, T.NoneConst):
+            return "obj"
         return a.rep if isinstance(a, T.T) else "int"
 
     def expr_of(self, a: T.Atom, scope: _Scope) -> tuple[Expr, dict[str, tuple[int, int]]]:
@@ -120,7 +146,7 @@ class _Lower:
                 return [T.Line(n)]
             case G.Release(t):
                 v = scope.temps.get(t.n)          # an owned value goes where L2 lets it go (a finaliser could see an object's)
-                return [T.Release(v)] if isinstance(v, T.T) and v.rep in ("int", "obj") else []
+                return [T.Release(v)] if isinstance(v, T.T) and v.rep in ("int", "obj", "meth") else []
             case G.Let(t, G.Load(ref)) if ref.kind == "global":
                 typed = T.T(t.n, "obj")
                 scope.temps[t.n] = typed
@@ -149,14 +175,50 @@ class _Lower:
                 typed = T.T(t.n, self.rep(v))
                 scope.temps[t.n] = typed
                 return [T.Let(typed, T.Copy(v))]
+            case G.Let(t, G.Call(func, args, kw, moved, True)) if not kw:
+                return self.call_method(t, func, args, moved, scope)
             case G.Let(t, G.Call(func, args, kw, moved)) if not kw:
                 return self.call(t, func, args, moved, scope)
+            case G.Let(t, G.GetAttr(obj, name, _, False)):
+                o = self.atom(obj, scope)
+                pre: list[T.Stmt] = []
+                if self.rep(o) == "i64":
+                    o = self.boxed(o, scope, pre)
+                elif self.rep(o) not in ("int", "obj"):
+                    raise _NotTyped("an attribute of no object")
+                typed = T.T(t.n, "obj")
+                scope.temps[t.n] = typed
+                return [*pre, T.Let(typed, T.GetAttr(o, name))]
+            case G.Let(t, G.GetAttr(obj, name, _, True)):
+                o = self.atom(obj, scope)
+                if not (isinstance(o, T.T) and o.rep == "obj"):
+                    raise _NotTyped("a method load of no object a temporary holds")
+                key = (obj.type, name) if isinstance(obj, G.Temp) else None
+                direct = key if key is not None and key in self.methods else None
+                self.direct_calls += direct is not None
+                typed = T.T(t.n, "meth")
+                scope.temps[t.n] = typed
+                return [T.Let(typed, T.LoadMethod(o, name, direct))]
+            case G.Do(G.SetAttr(obj, name, value)):
+                o, v = self.atom(obj, scope), self.atom(value, scope)
+                pre = []
+                if self.rep(o) == "i64":
+                    o = self.boxed(o, scope, pre)
+                if self.rep(v) == "i64":
+                    v = self.boxed(v, scope, pre)
+                if self.rep(o) not in ("int", "obj") or self.rep(v) not in ("int", "obj"):
+                    raise _NotTyped("an attribute store of no object")
+                return [*pre, T.SetAttr(o, name, v)]
             case G.If(test, body, orelse):
                 return self.if_(test, body, orelse, scope)
             case G.Let(t, G.Load(ref)) if ref.kind == "local":
                 if ref.id in scope.counters:       # the loop's variable in its body: the counter's machine value
                     scope.temps[t.n] = T.Counter(ref.id)
                     return []
+                if ref.id in self.obj_locals:      # a new reference to whatever it holds, as L2's load
+                    typed = T.T(t.n, "obj")
+                    scope.temps[t.n] = typed
+                    return [T.Let(typed, T.LoadLocal(ref.id, checked=ref.id not in scope.assigned, rep="obj"))]
                 if ref.id not in self.int_locals:
                     raise _NotTyped(f"local {ref.id} is no exact int")
                 typed = T.T(t.n, "int")
@@ -170,11 +232,14 @@ class _Lower:
                 if ref.id in scope.counters:
                     raise _NotTyped("the loop's variable is stored in its body")
                 v = self.atom(value, scope)
-                pre: list[T.Stmt] = []
+                pre = []
                 if self.rep(v) == "i64":
                     v = self.boxed(v, scope, pre)
+                if ref.id in self.obj_locals:
+                    if self.rep(v) not in ("int", "obj"):
+                        raise _NotTyped(f"{ref.id} given a machine value")
                 elif self.rep(v) != "int":
-                    raise _NotTyped(f"{ref.id} given no exact int")      # the locals a typed body keeps are exact ints
+                    raise _ObjLocal(ref.id)         # not an exact int's local: lowered again, an object's
                 scope.assigned = scope.assigned | {ref.id}
                 return [*pre, T.SetLocal(ref.id, v)]
             case G.Return(value):
@@ -204,10 +269,30 @@ class _Lower:
             values.append(v)
         name = scope.origins[func.n]
         direct = name if self.direct.get(name) == len(values) else None
-        self.direct_calls += direct is not None
+        init = name if direct is None and self.inits.get(name) == len(values) + 1 else None
+        self.direct_calls += direct is not None or init is not None
         typed = T.T(t.n, "obj")
         scope.temps[t.n] = typed
-        return [*out, T.Let(typed, T.Call(f, tuple(values), direct, moved))]
+        return [*out, T.Let(typed, T.Call(f, tuple(values), direct, moved, init))]
+
+    def call_method(self, t: G.Temp, func: G.Atom, args: tuple[G.Atom, ...], moved: tuple[int, ...], scope: _Scope) -> list[T.Stmt]:
+        """The call after a method load, its first argument the receiver: direct when the load's method is one of the unit's
+        classes' (its guard asked at the load) and the arguments are as many as its parameters."""
+        m = self.atom(func, scope)
+        if not (isinstance(m, T.T) and m.rep == "meth"):
+            raise _NotTyped("a method call of no method load")
+        out: list[T.Stmt] = []
+        values = []
+        for a in args:
+            v = self.atom(a, scope)
+            if self.rep(v) == "i64":
+                v = self.boxed(v, scope, out)
+            elif self.rep(v) not in ("int", "obj"):
+                raise _NotTyped("an argument of no object")
+            values.append(v)
+        typed = T.T(t.n, "obj")
+        scope.temps[t.n] = typed
+        return [*out, T.Let(typed, T.CallMethod(m, tuple(values), moved))]
 
     def if_(self, test: G.Temp, body: tuple[G.Stmt, ...], orelse: tuple[G.Stmt, ...], scope: _Scope) -> list[T.Stmt]:
         cond = self.atom(test, scope)
@@ -329,6 +414,7 @@ class _Lower:
         return T.RangeLoop(var, range_name, tuple(loads), start, stop, step, tuple(rest), i + 1, cert, head[0].n, load.t.n), j + 4
 
     int_locals: frozenset[str] = frozenset()
+    obj_locals: frozenset[str] = frozenset()       # the locals that hold any object (a typed body keeps their references)
 
 
 def _add(e: Expr, step: int) -> Expr:
@@ -357,8 +443,8 @@ def _stores(s: object, name: str) -> bool:
     return False
 
 
-def _int_params(code: G.Code) -> tuple[str, ...] | None:
-    """The parameters mypy types int at every load (guarded at entry), or None when one of them is loaded untyped."""
+def _int_params(code: G.Code) -> tuple[str, ...]:
+    """The parameters mypy types int at every load (guarded at entry); the others are locals of any object."""
     loads: dict[str, set[str]] = {}
 
     def walk(x: object) -> None:
@@ -372,9 +458,7 @@ def _int_params(code: G.Code) -> tuple[str, ...] | None:
                 walk(getattr(x, f))
     walk(code.body)
     params = [p.name for p in code.params]
-    if any(p in loads and loads[p] != {"int"} for p in params):
-        return None
-    return tuple(p for p in params if p in loads)
+    return tuple(p for p in params if p in loads and loads[p] == {"int"})
 
 
 @register(PassSpec(
@@ -386,37 +470,58 @@ def _int_params(code: G.Code) -> tuple[str, ...] | None:
                                 "exactness rows: overflow into big ints, bool and int subclasses, range shadowed, a negative "
                                 "step, a traceback and a signal inside the loop; C4's direct calls: bool, an int subclass, big "
                                 "ints, the name rebound inside the recursion, mutual recursion, the recursion limit, a "
-                                "traceback through direct calls), the compiled corpus, the six targets"),
+                                "traceback through direct calls), pipeline/tests/test_typed_methods.py and C-3-108 (the methods "
+                                "row: ints past 63 bits, an int subclass, a subclass's own method, the method replaced in the "
+                                "middle of a loop, an attribute named as the method on one instance, an attribute deleted, "
+                                "`__dict__` written to, a property over an attribute, `__init__` returning something, "
+                                "`__slots__`, recursion through direct method calls, D-45 and D-46), the compiled corpus, the "
+                                "six targets"),
         Obligation("fact_sound", "exactness from literals, range and int's own operations under the guards; machine ints only "
                                  "under certificates validation/certificates.py proves at each build (rung 2's checker, used); "
-                                 "a call direct only while its guard finds a function of the callee's code in the global"),
+                                 "a call direct only while its guard finds a function of the callee's code in the global; an "
+                                 "attribute read or store inline only for a program's instance whose class has the site's "
+                                 "first entry's version, at the entry's place; a method call direct only while that entry finds "
+                                 "a function of the method's code on the class, nothing of the name on the object and no "
+                                 "`__getattr__`; a class call direct only while the class's call would enter an `__init__` of "
+                                 "that code (rt::init_function). A check build (BELLA_CHECK_SITE_HITS, BELLA_CHECK_INIT_ENTRY) "
+                                 "makes the generic plan at every inline hit and stops on a difference"),
         Obligation("terminates", "one walk of the body"),
     ),
     discharge=Discharge.TESTED, status="tested",
-    evidence=("conformance/cases/C-6-32", "pipeline/tests/test_typed_slice.py", "validation/tests/test_certificates.py",
-              "make compiled-corpus", "make targets-compiled"),
+    evidence=("conformance/cases/C-6-32", "conformance/cases/C-3-108", "pipeline/tests/test_typed_slice.py",
+              "pipeline/tests/test_typed_methods.py", "validation/tests/test_certificates.py", "make compiled-corpus",
+              "make targets-compiled"),
 ))
 def typed_bodies_pass(code: G.Code) -> T.TypedBody | None:
     """The pass as the registry runs it: one code object, no direct functions."""
     return typed_body(code)
 
 
-def typed_body(code: G.Code, direct: Mapping[str, int] | None = None) -> T.TypedBody | None:
+def typed_body(code: G.Code, direct: Mapping[str, int] | None = None, methods: Mapping[tuple[str, str], int] | None = None,
+               inits: Mapping[str, int] | None = None, entry: bool = False) -> T.TypedBody | None:
     """The code object's typed body, or None (it stays boxed). `direct`: the unit's functions a call may enter directly (the
-    emitter's: each with a typed body of its own, by its global name, with its number of parameters)."""
+    emitter's: each with a typed body of its own, by its global name, with its number of parameters); `methods` and `inits`:
+    the unit's classes' methods and `__init__`s a call may enter directly (the methods row, Question 87); `entry`: the code is
+    one of those a call enters directly, so it has a typed body whenever its statements lower, loop or no loop."""
     if code.kind != "function" or code.cellvars or code.freevars or dict(code.meta).get("inlined", False):
         return None
     int_params = _int_params(code)
-    if int_params is None:
-        return None
-    low = _Lower(code, int_params, direct or {})
-    # a local is an exact int if every store to it is one: assumed for every local, refuted by the first store that is not
-    low.int_locals = frozenset(code.varnames)
-    try:
-        body = low.block(code.body, _Scope(frozenset(p.name for p in code.params)), top=True)
-    except _NotTyped:
-        return None
-    if not any(isinstance(s, T.RangeLoop) for s in body) and not low.direct_calls:
+    # a local is an exact int if every store to it is one: assumed for every local but a parameter typed otherwise, and
+    # refuted by the first store that is not, after which the body is lowered again with it a local of any object
+    obj_locals = {p.name for p in code.params} - set(int_params)
+    while True:
+        low = _Lower(code, int_params, direct or {}, methods, inits)
+        low.int_locals = frozenset(code.varnames) - obj_locals
+        low.obj_locals = frozenset(obj_locals)
+        try:
+            body = low.block(code.body, _Scope(frozenset(p.name for p in code.params)), top=True)
+        except _ObjLocal as again:
+            obj_locals.add(again.name)
+            continue
+        except _NotTyped:
+            return None
+        break
+    if not any(isinstance(s, T.RangeLoop) for s in body) and not low.direct_calls and not entry:
         return None                                # a loop or a direct call: what the typed path has to gain so far
     head: list[T.Stmt] = [T.EnterGuard(int_params)] if int_params else []
     if int_params:

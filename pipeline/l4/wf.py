@@ -14,6 +14,10 @@ CALLS: dict[str, tuple[int, ...]] = {
     "rt::load_global": (2, 4), "Ref::share": (1,), "Obj::small": (1,), "std::move": (1,), "BELLA_LOOK": (0,), "rt::none_ref": (0,),
     "rt::int_compare": (3,), "rt::add_fast": (2, 3), "rt::sub_fast": (2, 3), "rt::is_function_of": (2,), "rt::as_function": (1,),
     "rt::invoke_moving": (3, 4), "Ref::steal": (1,), "rt::load_global_cell": (4,), "rt::Owned::share": (1,), "rt::Owned::steal": (1,),
+    # the methods row (Question 87): attribute and method sites, a class's call entered directly
+    "rt::attr_at": (3,), "rt::set_attr_at": (4,), "rt::method_at": (4,), "rt::load_method_owned": (3,), "rt::init_function": (2,),
+    "rt::construct_direct": tuple(range(3, 16)), "rt::invoke_method_moving": (3, 4), "BELLA_SITE": (0,), "rt::None": (0,),
+    "Obj::of": (1,),
 }
 METHODS: dict[str, int] = {"get": 0, "is_small": 0, "small_value": 0, "release": 0, "reset": 0, "returning": 0}
 
@@ -32,7 +36,7 @@ def _quiet(e: C.CExpr) -> bool:
         case C.CName() | C.CInt():
             return True
         case C.CCall("std::move" | "Ref::share" | "rt::Owned::share" | "Ref::steal" | "rt::Owned::steal" | "Obj::small"
-                     | "rt::none_ref", args):
+                     | "rt::none_ref" | "rt::None", args):
             return all(_quiet(a) for a in args)
         case C.CMethod(obj, "get" | "release", ()):
             return _quiet(obj)

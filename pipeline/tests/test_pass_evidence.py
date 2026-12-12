@@ -11,6 +11,8 @@ from pathlib import Path
 import pipeline.l1.frontend  # noqa: F401  # registers the L0 passes and to-l1
 import pipeline.l2.lifetimes  # noqa: F401  # registers lifetimes
 import pipeline.l2.lower  # noqa: F401  # registers to-anf
+import pipeline.l3.lower  # noqa: F401  # registers typed-bodies
+import pipeline.l4.lower  # noqa: F401  # registers typed-cpp
 from pipeline.passes.spec import REGISTRY
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -20,7 +22,7 @@ def test_every_pass_names_evidence_that_exists() -> None:
     targets = set(re.findall(r"^([A-Za-z0-9_-]+):", (ROOT / "Makefile").read_text(encoding="utf-8"), re.MULTILINE))
     cases = {p.name.split("_", 1)[0] for p in (ROOT / "conformance" / "cases").glob("C-*.py")}
     wrong = []
-    assert len(REGISTRY) >= 18, len(REGISTRY)
+    assert len(REGISTRY) >= 21, len(REGISTRY)
     for name, registered in sorted(REGISTRY.items()):
         spec = registered.spec
         wrong += [f"{name}: {problem}" for problem in spec.complete()]

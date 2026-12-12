@@ -8,8 +8,11 @@ temporary, how its value is held:
   frame's local or a `Ref` holds. Its operations are int's own, called without dispatch.
 * `i64`: a machine int, which a range certificate (validation/certificates.py) has proved fits; its operations are the machine's.
 * `bool`: a C++ bool, what a comparison of exact ints gives (COMPARE_OP then TO_BOOL) and an `if` tests.
-* `obj`: any object, held by a `Ref` (a call's result, a global): its operations are the protocol's, with the immediates' path
-  first (rt::add_fast), and it is released where L2 releases it, as a finaliser could see.
+* `obj`: any object, held by a `Ref` (a call's result, a global, an attribute, a local of a program's class): its operations
+  are the protocol's, with the immediates' path first (rt::add_fast), and it is released where L2 releases it, as a finaliser
+  could see.
+* `meth`: what LOAD_ATTR's method form found for a call that follows (the methods row, Question 87): the function of a method
+  the receiver's class has, when the site's entry says so (entered directly at the call), else what the generic load gave.
 
 The frame's locals stay what they are in the boxed body, `Ref` slots, and a typed body keeps them current at every store, so a
 traceback, a signal handler or the boxed body after a guard sees what CPython's frame would. What L3 holds grows with what the
@@ -21,7 +24,7 @@ from dataclasses import dataclass, field
 
 from validation.certificates import RangeCertificate
 
-REPS = ("int", "i64", "bool", "obj")
+REPS = ("int", "i64", "bool", "obj", "meth")
 
 
 @dataclass(frozen=True)
@@ -42,16 +45,23 @@ class Counter:
     var: str
 
 
-Atom = T | IntConst | Counter
+@dataclass(frozen=True)
+class NoneConst:
+    """None (immortal): rep obj."""
+
+
+Atom = T | IntConst | Counter | NoneConst
 
 
 # ---- operations ----
 
 @dataclass(frozen=True)
 class LoadLocal:
-    """A frame local's exact int (rep int); `checked`: it may be unbound here, so the load raises UnboundLocalError as L2's."""
+    """A frame local's exact int (rep int), or a new reference to any object it holds (rep obj); `checked`: it may be unbound
+    here, so the load raises UnboundLocalError as L2's."""
     name: str
     checked: bool
+    rep: str = "int"
 
 
 @dataclass(frozen=True)
@@ -108,6 +118,10 @@ class Call:
     args: tuple[Atom, ...]
     direct: str | None
     moved: tuple[int, ...] = ()                  # L2's: the places the call takes over (-1 the callable), the generic path's
+    # a class of the unit called (CALL_ALLOC_AND_ENTER_INIT): its global name, whose __init__'s body is entered directly with the
+    # instance made when the class's entry names that function (rt::init_function); the arguments stay the call's until it
+    # returns, as the generic call keeps them (D-45)
+    init: str | None = None
 
 
 @dataclass(frozen=True)
@@ -115,7 +129,34 @@ class Copy:
     a: Atom
 
 
-Op = LoadLocal | Mod | AddInt | Box | LoadGlobal | Arith | Compare | Call | Copy
+@dataclass(frozen=True)
+class GetAttr:
+    """`obj.name` (LOAD_ATTR) at a site of its own: a promoted field of a program's class's object read where the site's entry
+    says, else getattr at the site (rt::attr_at); rep obj."""
+    obj: Atom
+    name: str
+
+
+@dataclass(frozen=True)
+class LoadMethod:
+    """LOAD_ATTR's method form for the call that follows (L2's GetAttr.method), at the load's place: `direct` names the method
+    of the receiver's class (the oracle's type) a call may enter directly, when the site's entry finds a function of its code
+    (rt::method_at); otherwise the generic load (load_method), which may empty the receiver. Rep meth."""
+    recv: T
+    name: str
+    direct: tuple[str, str] | None
+
+
+@dataclass(frozen=True)
+class CallMethod:
+    """The call after LoadMethod (L2's Call.method): the method's body entered directly with the receiver first when the load
+    found the function, else the generic call of what it gave (invoke_method_moving). `args` begins with the receiver. Rep obj."""
+    method: T
+    args: tuple[Atom, ...]
+    moved: tuple[int, ...] = ()
+
+
+Op = LoadLocal | Mod | AddInt | Box | LoadGlobal | Arith | Compare | Call | Copy | GetAttr | LoadMethod | CallMethod
 
 
 # ---- statements ----
@@ -189,7 +230,15 @@ class Release:
     t: T
 
 
-Stmt = Line | Let | SetLocal | Return | RangeLoop | EnterGuard | If | Declare | Release
+@dataclass(frozen=True)
+class SetAttr:
+    """`obj.name = value` (STORE_ATTR) at a site of its own: into the promoted field the site's entry names, else setattr."""
+    obj: Atom
+    name: str
+    value: Atom
+
+
+Stmt = Line | Let | SetLocal | Return | RangeLoop | EnterGuard | If | Declare | Release | SetAttr
 
 
 @dataclass(frozen=True)
