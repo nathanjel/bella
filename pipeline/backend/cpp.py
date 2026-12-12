@@ -71,7 +71,7 @@ BELLA_LEAN BELLA_LOOK BELLA_IS_LEAN
 # it, or that C++ reserves, is escaped.
 # The typed bodies' (pipeline/l4/lower.py): tvN, tvbN, tvaN and ctr_*.
 _COMPILER_NAME = re.compile(r"^(t\d+|e\d+|h\d+|u\d+|gen1|cur1|fin\d+|ended\d+|raised\d+|after\d+|broke\d+|K_\d+|S_\w*|code_\w*|f_\w*|py\w*"
-                            r"|tv\d+|tvb\d+|tva\d+|ctr_\w*|site_tv\d+|fn_tv\d+|held_tv\d+)$")
+                            r"|tv\d+|tvb\d+|tva\d+|ctr_\w*|(?:site|fn|held|init)_tvb?\d+|hold_tvb?\d+_(?:f|\d+))$")
 
 _BINARY = {"+": "Add", "-": "Sub", "*": "Mul", "/": "TrueDiv", "//": "FloorDiv", "%": "Mod", "**": "Pow",
            "<<": "LShift", ">>": "RShift", "&": "And", "|": "Or", "^": "Xor", "@": "MatMul"}

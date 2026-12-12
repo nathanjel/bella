@@ -139,7 +139,7 @@ static rt::Owned f_fib_body(rt::PyFunction* fn, Obj tva0) {
     [[maybe_unused]] rt::Module* M = fn->module;
     rt::MarkedFrameGuard frame(code_fib, M, n);
     BELLA_LOOK();
-    // typed body of fib (phase 2): exact ints, no dispatch; the boxed body below runs otherwise
+    // typed body of fib (phase 2): what its guards prove, entered directly; the boxed body below runs otherwise
     {
         // int admits bool and subclasses: they take the boxed body (the author, 2026-11-03)
         if (!rt::is_exact_int(n.get())) goto boxed_0;

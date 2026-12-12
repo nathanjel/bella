@@ -33,7 +33,7 @@ The function's C++ (the emitter's, unchanged around it; `pipeline/backend/cpp.py
 static Ref f_loops(rt::PyFunction* fn, rt::Args args) {
     ...                                          // the frame, its locals `total` and `i`, as in every build
     Ref t1, t2, t3, t4, t5, t6;                  // the boxed body's temporaries: declared before the typed body
-    // typed body of loops (phase 2): exact ints, no dispatch; the boxed body below runs otherwise
+    // typed body of loops (phase 2): what its guards prove, entered directly; the boxed body below runs otherwise
     {
         frame.line = 2;
         total = Ref::share(Obj::small(0));

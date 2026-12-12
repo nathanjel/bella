@@ -7,8 +7,9 @@ The names it declares, each of a form the emitter keeps from the program's names
 `tvN` for L3's temporary N and `tvbN` for a box's (`int`: an `Obj` view of a frame local's exact int, or an `rt::Owned` it
 owns, a Ref whose destructor is inlined; `obj`: an `rt::Owned`; `bool`: a C++ bool; `i64`: `std::int64_t`), `ctr_v` for the machine value of a range loop's variable
 `v`, `ctr_v_stop` for its bound, `ctr_v_range` for the global range read at its loop; for the methods row `site_tvN` and
-`fn_tvN` for a method load's site and the function it found inline, `held_tvN` for what a direct call holds while it runs (the
-callable and the arguments handed over, let go of after it returns, the last first, as the generic call's Handed does: D-45)."""
+`fn_tvN` for a method load's site and the function it found inline, `held_tvN` for the method a direct method call holds while
+it runs, `init_tvN` for the `__init__` a class's call enters directly, `hold_tvN_f` and `hold_tvN_K` for the callable and the
+K-th argument that call holds until it returns (let go of the last first, as the generic call's Handed does: D-45)."""
 from __future__ import annotations
 
 from collections.abc import Callable
@@ -361,5 +362,6 @@ def typed_cpp(tb: T.TypedBody, unit: Unit) -> tuple[C.CStmt, ...]:
     body = _stmts(tb.body, unit, _Values())
     if not tb.body or not isinstance(tb.body[-1], T.Return):
         body.extend(_returning(C.CReturn(C.CCall("rt::none_ref")), unit))     # never into the boxed body below
-    return (C.CComment(f"typed body of {tb.qualname} (phase 2): exact ints, no dispatch; the boxed body below runs otherwise"),
+    return (C.CComment(f"typed body of {tb.qualname} (phase 2): what its guards prove, entered directly; the boxed body below "
+                       "runs otherwise"),
             C.CBlock(tuple(body)))
