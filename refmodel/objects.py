@@ -1889,9 +1889,10 @@ class CacheEntry:
     found: Any = None                 # borrowed: the class owns it (section 15, finding 3)
     found_version: int = NO_VERSION
     cls_hint: int = 0
-    # the place of the name's cell in an object's fields, for a slot's, a field's and a store's entry (-1 for the others): a
-    # hit reads or stores the cell there without asking the layout by the name. The version names the class, and a class's
-    # layout is fixed before anything can see it, so the place is the layout's at every hit (checked there)
+    # the place of the name's cell among an object's fields, whatever the entry's kind (-1: the layout has none): a slot's, a
+    # field's or a store's hit reads or stores the cell there, and a method's sees there whether the object holds the name,
+    # without asking the layout by the name. The version names the class, and a class's layout is fixed before anything can
+    # see it, so the place is the layout's at every hit (checked there)
     place: int = -1
 
 
@@ -2036,8 +2037,7 @@ class Runtime:
         def entry(kind: str, cached_found: Any = None) -> CacheEntry | None:
             if not cacheable:
                 return None
-            place = cls.field_place(name) if kind in (SLOT, FIELD) else -1
-            return CacheEntry(version, name, kind, cached_found, found_version, id(cls), place)
+            return CacheEntry(version, name, kind, cached_found, found_version, id(cls), cls.field_place(name))
         # CPython's slot_tp_getattr_hook looks __getattr__ up before running the generic lookup and
         # calls it when that lookup raises AttributeError for any reason (C-3-09).
         hook_hit = cls.lookup("__getattr__")
@@ -2097,7 +2097,7 @@ class Runtime:
         if (e.kind in (SLOT, FIELD) and name not in obj.inline) or (e.kind == STATE and name not in obj.state):
             # the C++ analogue reads a field offset from another layout (review log RL-23)
             raise ModelError(f"unsound cache: {name} cached as {e.kind} for a layout without that field")
-        if e.kind in (SLOT, FIELD) and e.place != cls.field_place(name):
+        if e.place != cls.field_place(name):
             raise ModelError(f"unsound cache: {name} cached at place {e.place}, the layout's is {cls.field_place(name)}")
         if e.kind == SLOT:
             return _Plan(SLOT, None, obj.inline[name], hook)

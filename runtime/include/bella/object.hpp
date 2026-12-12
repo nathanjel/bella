@@ -1263,6 +1263,13 @@ struct ClassObject : Object {
     // and the collection's pass and an explicit __del__ call it for both (RL-1150, RL-1151)
     bool dealloc_finalizes = true;
     std::size_t field_count() const { return field_index.size() + state_index.size() + shadowed.size(); }
+    // the place of the name's cell among an object's fields (the hidden fields and the others share lay_out_fields' numbering),
+    // -1 for a name the layout keeps no cell of (refmodel RefClass.field_place): a cache entry's place
+    std::int32_t place_of(const Str* n) const {
+        if (auto at = field_index.find(n); at != field_index.end()) return static_cast<std::int32_t>(at->second);
+        if (auto at = state_index.find(n); at != state_index.end()) return static_cast<std::int32_t>(at->second);
+        return -1;
+    }
     bool has_dict = false;
     DictKind dict_kind = DictKind::Inline;       // which dict an instance has; a class that says nothing has its solid base's
     bool has_weakref = false;                    // room for weak references (RefClass.has_weakref)
@@ -2164,9 +2171,10 @@ struct CacheEntry {                // immutable once installed
     Obj found;                     // BORROWED: the class owns it while version matches (RL-20)
     std::uint64_t found_version;   // the version of found's class at plan time; 0: found cannot change status
     std::uintptr_t cls_hint;       // the class's address as a number: install replaces its older entries; never read
-    // the place of the name's cell in an object's fields, for a slot's, a field's and a store's entry (-1 for the others): a
-    // hit reads or stores the cell there without the layout's map. The version names the class, whose layout is fixed before
-    // anything can see it (refmodel CacheEntry.place; the checking mode compares it with the map at every hit)
+    // the place of the name's cell among an object's fields, whatever the entry's kind (-1: the layout has none; a hidden
+    // field's place is state_index's, the same numbering): a slot's, a field's or a store's hit reads or stores the cell there,
+    // and a method's sees there whether the object holds the name, without the layout's maps. The version names the class,
+    // whose layout is fixed before anything can see it (refmodel CacheEntry.place; the checking mode compares at every hit)
     std::int32_t place = -1;
 };
 struct Site {
@@ -2315,8 +2323,7 @@ inline std::pair<LookupPlan, std::optional<CacheEntry>> plan_generic(T* obj, con
     bool cacheable = version != NO_VERSION && (found_version != NO_VERSION || !changeable);
     auto entry = [&](Plan k, Obj f = Obj{}) -> std::optional<CacheEntry> {
         if (!cacheable) return std::nullopt;
-        std::int32_t place = (k == Plan::Slot || k == Plan::Field) ? static_cast<std::int32_t>(cls->field_index.at(name)) : -1;
-        return CacheEntry{version, name, k, f, found_version, reinterpret_cast<std::uintptr_t>(cls), place};
+        return CacheEntry{version, name, k, f, found_version, reinterpret_cast<std::uintptr_t>(cls), cls->place_of(name)};
     };
     Obj hook = detail::hook_of(cls);       // slot_tp_getattr_hook looks __getattr__ up first (C-3-09)
     bool plain = !method || !hook.is_unset();     // with the hook, the method form is getattr's (PyObject_GetAttr)
@@ -2366,7 +2373,7 @@ inline std::optional<LookupPlan> plan_cached(T* obj, const Str* name, const Site
     if (heap().checking) {
         if (((e->kind == Plan::Slot || e->kind == Plan::Field) && !obj->has_field(name)) || (e->kind == Plan::State && !obj->cls->state_index.contains(name)))
             throw ModelError("unsound cache: '" + name->text + "' cached as a field for a layout without it");
-        if ((e->kind == Plan::Slot || e->kind == Plan::Field) && static_cast<std::uint32_t>(e->place) != obj->cls->field_index.at(name))
+        if (e->place != obj->cls->place_of(name))
             throw ModelError("unsound cache: '" + name->text + "' cached at another place than the layout's");
     }
     switch (e->kind) {
@@ -2669,7 +2676,7 @@ inline std::optional<CacheEntry> store_entry(T* obj, const Str* name) {
     std::uint64_t found_version = changeable ? found.object()->cls->version : NO_VERSION;
     if (changeable && found_version == NO_VERSION) return std::nullopt;
     return CacheEntry{cls->version, name, Plan::StoreField, found, found_version, reinterpret_cast<std::uintptr_t>(cls),
-                      static_cast<std::int32_t>(cls->field_index.at(name))};
+                      cls->place_of(name)};
 }
 
 // The store a site's entry selects (refmodel Runtime._store_cached): true when it stored the value into the promoted field
@@ -2688,7 +2695,7 @@ inline bool store_cached(T* obj, const Str* name, Obj value, Site& site) {
         auto now = store_entry(obj, name);
         if (!now || !(now->found == e->found) || now->found_version != e->found_version || !obj->has_field(name))
             throw ModelError("unsound store cache: '" + name->text + "' cached for a class that no longer allows it");
-        if (static_cast<std::uint32_t>(e->place) != obj->cls->field_index.at(name))
+        if (e->place != obj->cls->place_of(name))
             throw ModelError("unsound store cache: '" + name->text + "' cached at another place than the layout's");
     }
     ++site.hits;
