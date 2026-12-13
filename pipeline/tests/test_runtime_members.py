@@ -53,6 +53,21 @@ def test_the_library_has_no_debug_information_unless_asked() -> None:
     assert "-g" not in B.PROGRAM_FLAGS and "-g" not in B.LIBRARY_FLAGS
 
 
+def file_symbols(obj: Path) -> list[str]:
+    out = subprocess.run(["readelf", "-sW", str(obj)], capture_output=True, text=True, check=True).stdout
+    return [cols[7] for cols in (line.split() for line in out.splitlines()) if len(cols) > 7 and cols[3] == "FILE"]
+
+
+def test_an_object_names_its_source_without_a_key_or_a_build() -> None:
+    """An object keeps its source's name, a symbol of the file's in every binary linked from it: a prelude's object named the
+    prelude's key, which a pipeline edit changes where the text stays, and a unit's the process that compiled it. Each is
+    now compiled from a file named as the module alone, so one key is one object, whichever build made it."""
+    assert B._kept_prelude(B.PRELUDE[0][0]).name == f"prelude_{B.PRELUDE[0][0].stem}.cpp"
+    obj = B._object("int bella_an_object_names_its_source;\n", "probe", B.CXX, B.STD)
+    assert file_symbols(obj) == ["probe.cpp"], file_symbols(obj)
+    assert not [p for p in obj.parent.glob(f"{obj.stem}.*") if p.is_dir()]
+
+
 LOWER = """
 import sys
 from pathlib import Path

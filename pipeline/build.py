@@ -485,10 +485,17 @@ def _prelude_key(p: Path) -> str:
                 " ".join(sorted(header_macros())).encode(), *_pipeline_bytes())
 
 
+def _kept_prelude(p: Path) -> Path:
+    """Where a prelude module's C++ is kept: a directory of its key's, the file named as the module alone, so that the
+    object compiled from it names no key (an object kept from before a pipeline edit that left its text as it was is the
+    object a cold build makes, byte for byte), and a build with BELLA_KEEP_DEBUG finds its source."""
+    return BUILD / "preludes" / f"{p.stem}-{_prelude_key(p)}" / f"prelude_{p.stem}.cpp"
+
+
 def _lower_prelude(p: Path) -> Path:
     """A prelude module's C++, lowered once per key under build/compiled/preludes. Run in a worker process of its own: the
     preludes lower in parallel, each in seconds to a minute."""
-    kept = BUILD / "preludes" / f"{p.stem}-{_prelude_key(p)}.cpp"
+    kept = _kept_prelude(p)
     if not kept.exists():
         kept.parent.mkdir(parents=True, exist_ok=True)
         text = to_cpp(p.read_text(encoding="utf-8"), f"<bella prelude {p.name}>", f"bella::prelude_{p.stem.lstrip('_')}", prelude=True,
@@ -506,7 +513,7 @@ def _library_members(cxx: str, std: str) -> list[tuple[Path, Path, list[str]]]:
     preludes again but compiles only those whose text it changed."""
     jobs = max(1, int(os.environ.get("BELLA_JOBS") or os.cpu_count() or 1))
     preludes = [*(p for p, _ in PRELUDE), *NATIVE_IN_PYTHON, *RUNTIME_PYTHON]
-    unlowered = [p for p in preludes if not (BUILD / "preludes" / f"{p.stem}-{_prelude_key(p)}.cpp").exists()]
+    unlowered = [p for p in preludes if not _kept_prelude(p).exists()]
     if len(unlowered) > 1 and jobs > 1:
         with ProcessPoolExecutor(min(jobs, len(unlowered))) as pool:
             list(pool.map(_lower_prelude, unlowered))
@@ -516,7 +523,7 @@ def _library_members(cxx: str, std: str) -> list[tuple[Path, Path, list[str]]]:
     for src, flags, own in ([(u, RUNTIME_FLAGS, headers) for u in SOURCES]
                             + [(u, [*VENDORED_FLAGS, *VENDORED[u.parent]], tuple(h.read_bytes() for h in VENDORED_H)) for u in VENDORED_C]
                             + [(cpp, PRELUDE_FLAGS, headers) for cpp in lowered]):
-        stem = f"prelude_{src.stem.rpartition('-')[0]}" if src.parent.name == "preludes" else f"{src.stem}{'.c' if src.suffix == '.c' else ''}"
+        stem = f"{src.stem}{'.c' if src.suffix == '.c' else ''}"
         members.append((src, BUILD / "members" / f"{stem}-{_member_key(src.read_bytes(), own, flags, cxx, std)}.o", flags))
     return members
 
@@ -982,13 +989,19 @@ def _object(cpp: str, name: str, cxx: str, std: str, flags: list[str] = PROGRAM_
     obj.parent.mkdir(parents=True, exist_ok=True)
     with _UnitLock(obj):
         if not obj.exists():
-            # each build from a file of its own, though the lock makes one compile it: one reads no other's half
-            src = obj.with_name(f"{obj.stem}.{os.getpid()}.cpp")
-            src.write_text(cpp, encoding="utf-8")
-            tmp = obj.with_name(obj.name + f".{os.getpid()}.tmp")
-            _compile(src, tmp, flags, cxx, std)
-            os.replace(tmp, obj)
-            src.unlink()
+            # each build from a file of its own, though the lock makes one compile it: one reads no other's half; in a
+            # directory of the build's own, the file named as the unit alone, since the object keeps its source's name
+            # (a symbol of the file's, in every binary linked from it) and is then the same bytes whichever build made it
+            own = obj.parent / f"{obj.stem}.{os.getpid()}"
+            own.mkdir(exist_ok=True)
+            src = own / f"{name}.cpp"
+            try:
+                src.write_text(cpp, encoding="utf-8")
+                tmp = obj.with_name(obj.name + f".{os.getpid()}.tmp")
+                _compile(src, tmp, flags, cxx, std)
+                os.replace(tmp, obj)
+            finally:
+                shutil.rmtree(own, ignore_errors=True)
     return obj
 
 
