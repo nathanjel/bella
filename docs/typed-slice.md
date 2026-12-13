@@ -249,12 +249,92 @@ sides held), the compiled corpus and the six targets.
 cache's misses 19.2M -> 1.7M (CPython 0.5M); 257 -> 124 ms against CPython's 65 in the same minutes (1.9). What is left of a
 turn is mostly an instance's birth and death (two allocations and the attribute storage's release) and the frames.
 
-## 7. Not yet
+## 7. Loop regions: `strings` and `dicts` (C3, Question 87's 2 A; the author's B on Question 89, 2026-12-12)
+
+```python
+def strings() -> int:
+    parts: list[str] = []
+    for i in range(300_000):
+        parts.append(str(i) + "-" + hex(i))
+    return len("".join(parts))
+```
+
+Neither row's function gets a typed body (a list or dict display before the loop is not lowered), so the loop is typed by
+itself: a **region**, the pass `loop-regions` (`pipeline/l3/lower.py`, `loop_regions`). A region is a `for v in range(...)` at
+the top level of a function with no typed body (not inside a `try` or another statement, in a function with no cells),
+whose body's statements the typed lowering lowers with every local but the loop's variable an object's. The emitter writes it
+before the boxed loop it stands for; the boxed body is the emitter's as before:
+
+```cpp
+    frame.line = 3;
+    // loop region of strings (phase 2): the loop at line 3 typed, the boxed loop below it when its guard does not hold
+    {
+        rt::Owned ctr_i_range = rt::load_global_cell(M, GLOBALS, 22, S_range);
+        if (!rt::is_range_type(ctr_i_range.get())) {    // and a bound that is a variable not an immediate
+            t1 = Ref::steal(ctr_i_range.release());
+            goto boxed_5;                                // the boxed loop, after its load of range, with the value loaded
+        }
+        ctr_i_range.reset();
+        const std::int64_t ctr_i_stop = 300000;
+        for (std::int64_t ctr_i = 0;; ctr_i += 1, BELLA_LOOK()) {
+            frame.line = 3;
+            if (!(ctr_i < ctr_i_stop)) break;
+            i = Ref::share(Obj::small(ctr_i));           // the frame's i, stored at each turn
+            frame.line = 4;
+            ...
+            rt::Owned tv8 = rt::load_global_cell(M, GLOBALS, 20, S_str);
+            rt::Owned tvb1 = rt::Owned::steal(Obj::small(ctr_i));
+            rt::Owned tv10;
+            if (rt::is_str_type(tv8.get())) {            // CALL_STR_1
+                tv10 = rt::str_call_1(tvb1.get());
+                tvb1.reset();
+                tv8.reset();
+            } else {                                     // the generic call
+                tv10 = rt::invoke_moving(tv8.release(), {tvb1.release()}, 1, true);
+            }
+            ...                                          // + "-", hex(i) (CALL_BUILTIN_O), parts.append (CALL_LIST_APPEND)
+        }
+    }
+    goto after_4;
+    t1 = rt::load_global(M, GLOBALS, 22, S_range);
+boxed_5:;
+    ...                                                  // the boxed loop, exactly as phase 1 writes it
+after_4:;
+```
+
+* **The guard** is the typed body's range loop's: the global `range` read once (the boxed loop takes the value it loaded),
+  and each bound an immediate when the loop starts (an immediate is an exact int that fits; a bool, an int subclass or an
+  int past 63 bits takes the boxed loop). The counter's certificates are the typed body's.
+* **The locals are the frame's.** A region reads and stores the function's own variables; a load is checked (an
+  `UnboundLocalError` at CPython's line) unless every path to the loop binds the local and the function deletes it nowhere.
+  The loop's variable is stored at each turn, so it is CPython's after the loop, after an empty loop and after an exception.
+  A signal is looked for at each turn, where the boxed loop looks.
+* **CPython's specialised calls, made directly inside regions only** (the author's B): `str(x)` of one argument
+  (`CALL_STR_1`: when the value is the str type, `PyObject_Str`); a built-in's call (`CALL_BUILTIN_O`, `CALL_BUILTIN_FAST`:
+  when the value is a built-in that is no unbound method descriptor, `call_builtin` with its own self); `o.append(x)`
+  (`CALL_LIST_APPEND`: for an exact list, no method load and `list_append`, list's type being immutable). Each is the call the
+  generic one ends in for that callable (`invoke_other`, `rt::str_call_1`, `rt::call_builtin_with`, `rt::list_append_call` in
+  `runtime.hpp`, each with the generic path's MemoryError), and lets go of the moved arguments, the last first, then the
+  callable, as the generic call does (`rt::Handed`); anything else, a subclass's own `append` or `str` replaced in the globals
+  in the middle of the loop, takes the generic call at the same place.
+* `o[k] = v` is lowered (the generic store, `rt::setitem`, in typed bodies and regions), and so is a constant CPython 3.15
+  loads as one of its common constants (`LOAD_COMMON_CONSTANT`: a folded `-1`, `None`, `''`, `True`, `False`; the
+  fold-constants pass had left `-1` a negation run at each pass, which kept `range(n, 0, -1)` from the typed path).
+
+**Held by** `conformance/cases/C-3-109` and `C-3-110` (what may change between a region's turns; C-3-110's builtins replaced),
+`pipeline/tests/test_loop_regions.py` (which loops are regions, the bounds' guard, an unbound local, `range` rebound inside a
+region, a signal's handler raising at a region's turn, the specialised calls' guards), the compiled corpus and the six targets.
+
+**Measured** (callgrind, instructions a turn with the start subtracted, `bench/rows.py`): `strings` 3,187 -> 2,980 with the
+region alone, 2,329 with the specialised calls, against CPython's 2,341 (Question 89's hand-patched forecast was 2,287);
+`dicts` 4,222 -> 3,338 against CPython's 3,806. The wall times wait for a quiet host.
+
+## 8. Not yet
 
 What C3 widened brings: other operations (`*`, `//`, `%` of objects), comparisons of objects, constants other than ints and
 strs (a float, a bytes, a big int, a bool: a str constant is an atom since 2026-12-12, L3's `ObjConst`, the module's own object
 the boxed body reads, so a constant's identity is CPython's `co_consts` entry's), floats,
 while loops, loops nested in other statements, calls with keywords, and methods of classes other than the main module's. E1,
 which moved with the slice, is done (RL-494: a traceback entry's line inside a statement of several lines is CPython's
-instruction's, `pipeline/tests/test_traceback_lines.py`). Next, by Question 87's 2 A: C3's loop regions, the strings row first,
-then dicts.
+instruction's, `pipeline/tests/test_traceback_lines.py`). C3's loop regions are section 7; the specialised calls are made inside
+regions only, and typed bodies still make the generic calls (the author's B on Question 89).

@@ -236,9 +236,11 @@ class _Lower:
                 # out, or gives keywords, is the generic call of what the load found, which binds them (RL-1204)
                 direct = key if key is not None and key in self.methods and self.methods[key] == self.method_args.get(t.n) else None
                 self.direct_calls += direct is not None
+                # in a region, `o.append(x)` with one argument: an exact list's append, made directly (CALL_LIST_APPEND)
+                appended = self.region and direct is None and name == "append" and self.method_args.get(t.n) == 2
                 typed = T.T(t.n, "meth")
                 scope.temps[t.n] = typed
-                return [T.Let(typed, T.LoadMethod(o, name, direct))]
+                return [T.Let(typed, T.LoadMethod(o, name, direct, appended))]
             case G.Do(G.SetAttr(obj, name, value)):
                 o, v = self.atom(obj, scope), self.atom(value, scope)
                 pre = []
@@ -249,6 +251,13 @@ class _Lower:
                 if self.rep(o) not in ("int", "obj") or self.rep(v) not in ("int", "obj"):
                     raise _NotTyped("an attribute store of no object")
                 return [*pre, T.SetAttr(o, name, v)]
+            case G.Do(G.SetItem(obj, key, value)):
+                o, k, v = self.atom(obj, scope), self.atom(key, scope), self.atom(value, scope)
+                pre = []
+                o, k, v = (self.boxed(x, scope, pre) if self.rep(x) == "i64" else x for x in (o, k, v))
+                if any(self.rep(x) not in ("int", "obj") for x in (o, k, v)):
+                    raise _NotTyped("a subscript store of no object")
+                return [*pre, T.SetItem(o, k, v)]
             case G.If(test, body, orelse):
                 return self.if_(test, body, orelse, scope)
             case G.Let(t, G.Load(ref)) if ref.kind == "local":
@@ -311,9 +320,14 @@ class _Lower:
         direct = name if self.direct.get(name) == len(values) else None
         init = name if direct is None and self.inits.get(name) == len(values) + 1 else None
         self.direct_calls += direct is not None or init is not None
+        # in a region (the author's B on Question 89: the specialised calls inside regions), str of one argument and any
+        # built-in made directly where the value is one
+        builtin = None
+        if self.region and direct is None and init is None:
+            builtin = "str" if name == "str" and len(values) == 1 else "builtin"
         typed = T.T(t.n, "obj")
         scope.temps[t.n] = typed
-        return [*out, T.Let(typed, T.Call(f, tuple(values), direct, moved, init))]
+        return [*out, T.Let(typed, T.Call(f, tuple(values), direct, moved, init, builtin))]
 
     def call_method(self, t: G.Temp, func: G.Atom, args: tuple[G.Atom, ...], moved: tuple[int, ...], scope: _Scope) -> list[T.Stmt]:
         """The call after a method load, its first argument the receiver: direct when the load's method is one of the unit's
@@ -420,7 +434,8 @@ class _Lower:
         for k in range(i + 1, j):
             loads.extend(self.stmt(body[k], scope))
         args = [self.atom(a, scope) for a in call.op.args]
-        if any(self.rep(a) != "int" for a in args):
+        # an exact int's atom; in a region any object a temporary holds, whose guard asks for an immediate (an exact int)
+        if any(self.rep(a) != "int" and not (self.region and isinstance(a, T.T) and a.rep == "obj") for a in args):
             raise _NotTyped("a range argument is no exact int")
         start, stop = (T.IntConst(0), args[0]) if len(args) == 1 else (args[0], args[1])
         step = 1
@@ -455,6 +470,7 @@ class _Lower:
 
     int_locals: frozenset[str] = frozenset()
     obj_locals: frozenset[str] = frozenset()       # the locals that hold any object (a typed body keeps their references)
+    region = False                                 # a loop region's (loop_regions): a range argument may be any object
 
 
 def _add(e: Expr, step: int) -> Expr:
@@ -481,6 +497,30 @@ def _stores(s: object, name: str) -> bool:
     if hasattr(s, "__dataclass_fields__") and not isinstance(s, G.Code):
         return any(_stores(getattr(s, f), name) for f in s.__dataclass_fields__)
     return False
+
+
+def _deleted(s: object) -> set[str]:
+    """The locals an L2 statement (or anything in it) deletes, a handler's name at its end included."""
+    if isinstance(s, G.Delete) and s.ref.kind == "local":
+        return {s.ref.id}
+    out: set[str] = set()
+    if isinstance(s, tuple):
+        for x in s:
+            out |= _deleted(x)
+    elif hasattr(s, "__dataclass_fields__") and not isinstance(s, G.Code):
+        for f in s.__dataclass_fields__:
+            out |= _deleted(getattr(s, f))
+    return out
+
+
+def _bound_at(code: G.Code, i: int) -> frozenset[str]:
+    """The locals bound on every path to the body's statement i, whose loads need no check: the parameters and what the top
+    level stores before it, less any local the function deletes anywhere."""
+    bound = {p.name for p in code.params}
+    for s in code.body[:i]:
+        if isinstance(s, G.Store) and s.ref.kind == "local":
+            bound.add(s.ref.id)
+    return frozenset(bound - _deleted(code.body))
 
 
 def _int_params(code: G.Code) -> tuple[str, ...]:
@@ -567,3 +607,56 @@ def typed_body(code: G.Code, direct: Mapping[str, int] | None = None, methods: M
     if int_params:
         low.resumes.add(0)
     return T.TypedBody(code.qualname, (*head, *body), frozenset(low.resumes), tuple(low.certificates), frozenset(low.handed))
+
+
+@register(PassSpec(
+    name="loop-regions", source=Level.L2, target=Level.L3,
+    obligations=(
+        Obligation("wf", "a region is one range loop of the function's top level, in a function with no typed body; it uses "
+                         "only L3's representations, every i64 value under a PROVED certificate; its guard resumes at the "
+                         "statement after the range load, with the value loaded"),
+        Obligation("semantics", "the compiled program with loop regions == CPython: C-3-109 and C-3-110 (what may change between "
+                                "a region's turns: str, hex and range replaced in the globals and in builtins before the loop "
+                                "and from inside it, the list and the dict subclasses or rebound, bounds past 63 bits, an int "
+                                "subclass and bools, the variable read after the loop, after an empty loop and after an "
+                                "exception, a traceback's line, a str constant's identity), pipeline/tests/test_loop_regions.py "
+                                "(which functions have a region, a signal's handler raising at a region's turn, the specialised "
+                                "calls with their guards failing: str and a built-in function replaced by a Python function, "
+                                "append on a list subclass, a store to a dict subclass's item), the compiled corpus, the six "
+                                "targets"),
+        Obligation("fact_sound", "the loop's variable a machine int only under the certificates validation/certificates.py "
+                                 "proves at each build; the loop typed only while the global range is the builtin and each bound "
+                                 "an immediate when it starts; every other local an object's, read with a check unless every "
+                                 "path to the loop binds it and the function deletes it nowhere; a call made as CPython's specialised "
+                                 "form (CALL_STR_1, CALL_BUILTIN_O and its kin, CALL_LIST_APPEND) only while its guard holds at "
+                                 "that call, the generic call otherwise"),
+        Obligation("terminates", "one walk of the body, one lowering per range loop"),
+    ),
+    discharge=Discharge.TESTED, status="tested",
+    evidence=("conformance/cases/C-3-109", "conformance/cases/C-3-110", "pipeline/tests/test_loop_regions.py",
+              "validation/tests/test_certificates.py", "make compiled-corpus", "make targets-compiled"),
+))
+def loop_regions_pass(code: G.Code) -> tuple[T.Region, ...]:
+    """The pass as the registry runs it: one code object, no direct functions."""
+    return loop_regions(code)
+
+
+def loop_regions(code: G.Code, direct: Mapping[str, int] | None = None, methods: Mapping[tuple[str, str], int] | None = None,
+                 inits: Mapping[str, int] | None = None) -> tuple[T.Region, ...]:
+    """The loop regions of a code object with no typed body (the emitter asks only of such): each range loop of its top level
+    whose statements the typed lowering lowers, every local but the loop's variable an object's (C3; Question 89's 1 B)."""
+    if code.kind != "function" or code.cellvars or code.freevars or dict(code.meta).get("inlined", False):
+        return ()
+    out: list[T.Region] = []
+    for i, s in enumerate(code.body):
+        if not (isinstance(s, G.Let) and isinstance(s.op, G.Load) and s.op.ref.kind == "global" and s.op.ref.id == "range"):
+            continue
+        low = _Lower(code, (), direct or {}, methods, inits)
+        low.region = True
+        low.obj_locals = frozenset(code.varnames)
+        try:
+            loop, j = low.range_loop(code.body, i, _Scope(_bound_at(code, i)))
+        except (_NotTyped, _ObjLocal):
+            continue
+        out.append(T.Region(i, j - 1, loop, tuple(low.certificates), frozenset(low.handed)))
+    return tuple(out)

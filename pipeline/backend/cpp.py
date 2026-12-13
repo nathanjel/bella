@@ -47,11 +47,11 @@ from pipeline.l2 import wf as _wf2
 from pipeline.l2.resolve import moved_on_use
 from pipeline.l3 import grammar as L3
 from pipeline.l3.grammar import TypedBody
-from pipeline.l3.lower import typed_body
+from pipeline.l3.lower import loop_regions, typed_body
 from pipeline.l4 import grammar as _C
 from pipeline.l4 import printer as _printer
 from pipeline.l4 import wf as _wf4
-from pipeline.l4.lower import Unit, typed_cpp
+from pipeline.l4.lower import Unit, region_cpp, typed_cpp
 
 # The last three are macros in a unit. BELLA_LEAN is the command line's, and only a lean build's units have it
 # (pipeline/build.py, LEAN_DEFINE): header_macros() asks the compiler with no define and never lists it, so without its
@@ -547,7 +547,7 @@ class Emitter:
         if not self.inlined:                     # PEP 709: an inlined comprehension has no RESUME
             self.look(1)                         # RESUME: the frame is entered and its arguments are bound
         if typed is None:
-            self.region(c.body, 1)
+            self.region(c.body, 1, self.loops(c))
         else:
             self.typed_region(c.body, *typed)
         if G.falls_through(c.body):
@@ -849,15 +849,29 @@ class Emitter:
         if self.looks:
             self.add(indent, "BELLA_LOOK();")
 
-    def region(self, body: tuple[G.Stmt, ...], indent: int) -> None:
-        """A block that owns its temporaries: declared here, so unwinding destroys them."""
+    def region(self, body: tuple[G.Stmt, ...], indent: int, loops: dict[int, tuple[list[str], int]] | None = None) -> None:
+        """A block that owns its temporaries: declared here, so unwinding destroys them. `loops`: a function body's loop
+        regions, by the statement each begins at (`loops`): the region's C++ there, which jumps past the boxed loop it stands
+        for to `after_<start>`, and the boxed loop labelled after its range load, where the region's guard resumes it; no
+        goto crosses a declaration, the temporaries being declared first."""
         temps = sorted(_assigned(body))
         if temps and self.flat and _yields(body):
             for n in temps:
                 self.slot(f"t{n}")
         elif temps:
             self.add(indent, "Ref " + ", ".join(f"t{s}" for s in sorted({self.tnames.get(n, n) for n in temps})) + ";")
-        self.block(body, indent)
+        if not loops:
+            self.block(body, indent)
+            return
+        ends = {end: start for start, (_, end) in loops.items()}
+        for k, s in enumerate(body):
+            if k in loops:
+                self.out.extend(loops[k][0])
+            if k - 1 in loops:
+                self.add(0, f"boxed_{k}:;")
+            self.stmt(s, indent)
+            if k in ends:
+                self.add(0, f"after_{ends[k]}:;")
 
     # ---- typed bodies (phase 2, the integer-loop slice; docs/typed-slice.md) ----
 
@@ -870,22 +884,44 @@ class Emitter:
         tb = typed_body(c, self.direct_arity, self.method_arity, self.init_arity, entry=id(c) in self.entered)
         if tb is None:
             return None
+        tree = typed_cpp(tb, self.unit(c, marked))
+        _wf4.check(tree, self.typed_known(tb.handed_temps), {f"boxed_{k}" for k in tb.resumes}, self.typed_bodies(), marked=marked)
+        return _printer.stmts(tree, 1), tb.resumes
 
+    def loops(self, c: G.Code) -> dict[int, tuple[list[str], int]]:
+        """A function with no typed body: its loop regions (pipeline/l3, the pass loop-regions; C3, Question 89's 1 B) as C++
+        lines (wf4 checked), by the statement each begins at, with the statement of the loop each stands for."""
+        if (self.prelude or self.unseen or self.inlined or c.kind != "function" or _direct(c) or c.qualname in self.refuse
+                or not typed_paths()):
+            return {}
+        out: dict[int, tuple[list[str], int]] = {}
+        for r in loop_regions(c, self.direct_arity, self.method_arity, self.init_arity):
+            tree = region_cpp(r, self.unit(c, self.marked), c.qualname)
+            _wf4.check(tree, self.typed_known(r.handed_temps), {f"boxed_{r.start + 1}", f"after_{r.start}"}, self.typed_bodies(),
+                       marked=self.marked)
+            out[r.start] = (_printer.stmts(tree, 1), r.end)
+        return out
+
+    def unit(self, c: G.Code, marked: bool) -> Unit:
+        """What the typed lowering's C++ knows of this unit and function: its names, globals, labels and direct entries."""
         def global_args(name: str) -> tuple[_C.CExpr, ...]:
             if not self.cells:
                 return (_C.CName(self.name(name)),)
             layout, index, interned = self.cell(name).split(", ")
             return _C.CName(layout), _C.CInt(int(index)), _C.CName(interned)
-        unit = Unit(local=lambda n: self.vars[n], global_args=global_args, label=lambda k: f"boxed_{k}", looks=self.looks,
+        return Unit(local=lambda n: self.vars[n], global_args=global_args, label=lambda k: f"boxed_{k}", looks=self.looks,
                     direct=self.direct_names.get, global_load="rt::load_global_cell" if self.cells else "rt::load_global",
                     returns="rt::Owned" if id(c) in self.direct_bodies else "Ref", marked=marked, boxed_temp=self.tn,
                     attr=self.name, method=self.direct_methods.get, init=self.direct_inits.get, constant=self.const)
-        tree = typed_cpp(tb, unit)
-        known = {*self.vars.values(), "frame", "M", "GLOBALS", *self.names.values(), *self.consts.values(), *(f.cname for f in self.functions),
-                 *(self.tn(n) for n in tb.handed_temps), *self.direct_bodies.values()}
-        bodies = {body: 1 + len(self.by_code[code].code.params) for code, body in self.direct_bodies.items()}   # fn, then each argument
-        _wf4.check(tree, known, {f"boxed_{k}" for k in tb.resumes}, bodies, marked=marked)
-        return _printer.stmts(tree, 1), tb.resumes
+
+    def typed_known(self, handed: frozenset[int]) -> set[str]:
+        """The names a typed body or region uses without declaring them (wf4)."""
+        return {*self.vars.values(), "frame", "M", "GLOBALS", *self.names.values(), *self.consts.values(),
+                *(f.cname for f in self.functions), *(self.tn(n) for n in handed), *self.direct_bodies.values()}
+
+    def typed_bodies(self) -> dict[str, int]:
+        """The unit's direct entries a typed call may name, each with its number of arguments: the function, then each one."""
+        return {body: 1 + len(self.by_code[code].code.params) for code, body in self.direct_bodies.items()}
 
     def plan_direct(self) -> None:
         """The unit's functions a typed body's call may enter directly: a module-level `def` whose name the module's own code

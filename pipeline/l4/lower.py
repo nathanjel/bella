@@ -58,6 +58,7 @@ class _Values:
     declared: set[int] = field(default_factory=set)   # a value both branches of an if give: declared before it, assigned there
     found: dict[int, tuple[str, str]] = field(default_factory=dict)   # a method load's direct target: its function's C++
                                                                       # variable (null: no hit) and the body to enter
+    appends: dict[int, str] = field(default_factory=dict)   # a region's `o.append` load: the flag that its receiver is an exact list
 
 
 def _name(a: T.T) -> str:
@@ -132,6 +133,8 @@ def _stmts(body: tuple[T.Stmt, ...], unit: Unit, values: _Values) -> list[C.CStm
                 out.append(C.CIf(C.CName(_name(test)), tuple(_stmts(then, unit, values)), tuple(_stmts(orelse, unit, values))))
             case T.RangeLoop():
                 out.append(_range_loop(s, unit, values))
+            case T.SetItem(obj, key, value):
+                out.append(C.CExprStmt(C.CCall("rt::setitem", (_obj(obj, unit, values), _obj(key, unit, values), _obj(value, unit, values)))))
             case T.SetAttr(obj, attr, value):
                 out.append(C.CExprStmt(C.CCall("rt::set_attr_at", (_obj(obj, unit, values), C.CName(unit.attr(attr)),
                                                                    _obj(value, unit, values), C.CCall("BELLA_SITE")))))
@@ -191,6 +194,13 @@ def _load_method(t: T.T, op: T.LoadMethod, unit: Unit, values: _Values, into: bo
     values.owned.add(t.n)
     recv = C.CName(_name(op.recv))
     target = unit.method(op.direct) if op.direct is not None else None
+    if target is None and op.list_append:
+        # CALL_LIST_APPEND's guard at the load: an exact list's append needs no load (list's type is immutable)
+        flag = f"list_{name}"
+        values.appends[t.n] = flag
+        load = C.CCall("rt::load_method_owned", (recv, C.CName(unit.attr(op.name)), C.CCall("BELLA_SITE")))
+        return [C.CDecl("bool", flag, C.CCall("rt::is_exact_list", (C.CMethod(recv, "get"),)), const=True),
+                *([] if into else [C.CDecl("rt::Owned", name)]), C.CIf(C.CNot(C.CName(flag)), (C.CAssign(name, load),))]
     if target is None:
         load = C.CCall("rt::load_method_owned", (recv, C.CName(unit.attr(op.name)), C.CCall("BELLA_SITE")))
         return [C.CAssign(name, load)] if into else [C.CDecl("rt::Owned", name, load)]
@@ -230,6 +240,11 @@ def _call_method(t: T.T, op: T.CallMethod, unit: Unit, values: _Values, into: bo
     given, mask = _generic_args(op.args, moved, unit, values)
     generic = C.CCall("rt::invoke_method_moving", (C.CMethod(method, "release"), C.CBraced(tuple(given)), C.CInt(mask), C.CName("true")))
     out: list[C.CStmt] = [] if into else [C.CDecl("rt::Owned", name)]
+    if op.method.n in values.appends:              # an exact list's append (CALL_LIST_APPEND), else the generic call
+        recv, arg = op.args
+        appended = [C.CAssign(name, C.CCall("rt::list_append_call", (_obj(recv, unit, values), _obj(arg, unit, values)))),
+                    *_let_go(op.args, moved, values)]
+        return [*out, C.CIf(C.CName(values.appends[op.method.n]), tuple(appended), (C.CAssign(name, generic),))]
     if op.method.n not in values.found:
         return [*out, C.CAssign(name, generic)]
     found, body = values.found[op.method.n]
@@ -265,6 +280,8 @@ def _call(t: T.T, op: T.Call, unit: Unit, values: _Values, into: bool) -> list[C
                                             *((C.CName("true"),) if callable_moved else ())))
     if op.init is not None and (made := unit.init(op.init)) is not None:
         return [*out, *_construct(name, op, made, func, moved, generic, unit, values)]
+    if op.builtin is not None:
+        return [*out, *_specialised(name, op, func, moved, generic, values, unit)]
     target = unit.direct(op.direct) if op.direct is not None else None
     if target is None:
         return [*out, C.CAssign(name, generic)]
@@ -277,6 +294,28 @@ def _call(t: T.T, op: T.Call, unit: Unit, values: _Values, into: bool) -> list[C
         direct.append(C.CRelease(_name(op.func)))   # the call took it: the callee's frame lets it go as it returns
     guard = C.CCall("rt::is_function_of", (C.CMethod(func, "get"), C.CAddr(code)))
     return [*out, C.CIf(guard, tuple(direct), (C.CAssign(name, generic),))]
+
+
+def _let_go(args: tuple[T.Atom, ...], moved: set[int], values: _Values) -> list[C.CStmt]:
+    """After a call made directly, what the generic call would have let go of: the moved arguments, the last first
+    (rt::Handed's order)."""
+    return [C.CRelease(_name(a)) for i, a in reversed(list(enumerate(args))) if i in moved and isinstance(a, T.T) and a.n in values.owned]
+
+
+def _specialised(name: str, op: T.Call, func: C.CName, moved: set[int], generic: C.CExpr, values: _Values,
+                 unit: Unit) -> list[C.CStmt]:
+    """A region's call CPython specialises, made directly where the guard holds (CALL_STR_1: the str type with one argument;
+    CALL_BUILTIN_O and CALL_BUILTIN_FAST: a built-in), each the call the generic one ends in for that callable; the arguments
+    stay the caller's and go after it, the last first, then the callable, as the generic call lets go of them."""
+    given = tuple(_obj(a, unit, values) for a in op.args)
+    if op.builtin == "str":
+        guard: C.CExpr = C.CCall("rt::is_str_type", (C.CMethod(func, "get"),))
+        call: C.CExpr = C.CCall("rt::str_call_1", given)
+    else:
+        guard = C.CCall("rt::is_builtin_call", (C.CMethod(func, "get"),))
+        call = C.CCall("rt::call_builtin_with", (C.CMethod(func, "get"), C.CBraced(given)))
+    direct = [C.CAssign(name, call), *_let_go(op.args, moved, values), *([C.CRelease(func.id)] if -1 in moved else [])]
+    return [C.CIf(guard, tuple(direct), (C.CAssign(name, generic),))]
 
 
 def _construct(name: str, op: T.Call, made: tuple[str, str], func: C.CName, moved: set[int], generic: C.CExpr, unit: Unit,
@@ -351,9 +390,9 @@ def _range_loop(s: T.RangeLoop, unit: Unit, values: _Values) -> C.CStmt:
         Obligation("terminates", "structural recursion over L3"),
     ),
     discharge=Discharge.TESTED, status="tested",
-    evidence=("conformance/cases/C-6-32", "conformance/cases/C-3-108", "pipeline/tests/test_typed_slice.py",
-              "pipeline/tests/test_typed_methods.py", "validation/tests/test_certificates.py", "make compiled-corpus",
-              "make targets-compiled"),
+    evidence=("conformance/cases/C-6-32", "conformance/cases/C-3-108", "conformance/cases/C-3-109",
+              "pipeline/tests/test_typed_slice.py", "pipeline/tests/test_typed_methods.py", "pipeline/tests/test_loop_regions.py",
+              "validation/tests/test_certificates.py", "make compiled-corpus", "make targets-compiled"),
 ))
 def typed_cpp_pass(job: tuple[T.TypedBody, Unit]) -> tuple[C.CStmt, ...]:
     """The pass as the registry runs it: one argument, the typed body and what the emitter knows of its unit."""
@@ -364,6 +403,15 @@ def _returning(ret: C.CReturn, unit: Unit) -> list[C.CStmt]:
     """A return, marked where the frame is a MarkedFrameGuard: the mark first, then the return of a value whose making cannot
     raise (a move, a share, None), so the frame's exit is a normal one exactly when it is marked."""
     return [C.CExprStmt(C.CMethod(C.CName("frame"), "returning")), ret] if unit.marked else [ret]
+
+
+def region_cpp(r: T.Region, unit: Unit, qualname: str) -> tuple[C.CStmt, ...]:
+    """A loop region's C++ (the pass typed-cpp, for a region): its loop typed, then a jump past the boxed statements it stands
+    for (`after_<start>`, which the emitter puts after the boxed loop); its guard jumps into them instead."""
+    return (C.CComment(f"loop region of {qualname} (phase 2): the loop at line {r.loop.line} typed, the boxed loop below it when "
+                       f"its guard does not hold"),
+            _range_loop(r.loop, unit, _Values()),
+            C.CGoto(f"after_{r.start}"))
 
 
 def typed_cpp(tb: T.TypedBody, unit: Unit) -> tuple[C.CStmt, ...]:

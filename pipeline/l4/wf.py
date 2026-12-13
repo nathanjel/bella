@@ -18,6 +18,9 @@ CALLS: dict[str, tuple[int, ...]] = {
     "rt::attr_at": (3,), "rt::set_attr_at": (4,), "rt::method_at": (4,), "rt::load_method_owned": (3,), "rt::init_function": (2,),
     "rt::construct_direct": tuple(range(3, 34)), "rt::invoke_method_moving": (3, 4), "BELLA_SITE": (0,), "rt::None": (0,),
     "Obj::of": (1,),
+    # a loop region's specialised calls (Question 89's 1 B)
+    "rt::is_str_type": (1,), "rt::str_call_1": (1,), "rt::is_builtin_call": (1,), "rt::call_builtin_with": (2,),
+    "rt::is_exact_list": (1,), "rt::list_append_call": (2,), "rt::setitem": (3,),
 }
 METHODS: dict[str, int] = {"get": 0, "is_small": 0, "small_value": 0, "release": 0, "reset": 0, "returning": 0}
 

@@ -1750,6 +1750,22 @@ inline Ref invoke_moving(Obj f, std::initializer_list<Obj> args, std::uint64_t m
     Handed handed{args.begin(), args.size(), {mask, {}, nullptr, callable}, f};
     return invoke(f, Args{args.begin(), args.size(), nullptr, 0, &handed.handover});
 }
+// CPython's specialised calls a loop region makes directly where their guard holds, the generic call otherwise (Question 89's
+// 1 B; pipeline/l4/lower.py): each is the call invoke_other ends in for that callable, and the arguments stay the caller's,
+// which lets go of the moved ones after it, the last first, then the callable (Handed's order).
+// CALL_STR_1: str of one argument, PyObject_Str (invoke_other's case for the str type)
+inline bool is_str_type(Obj f) { return f == Obj::of(types().str); }
+inline Ref str_call_1(Obj v) { return no_memory_as_error([&] { return str_of(v); }); }
+// CALL_BUILTIN_O, CALL_BUILTIN_FAST: a built-in that is no unbound method descriptor, called with its own self (call_builtin)
+inline bool is_builtin_call(Obj f) {
+    if (!is_kind(f, Kind::Builtin)) return false;
+    auto* b = static_cast<Builtin*>(f.object());
+    return !(b->self.is_unset() && b->binding != Binding::Function);
+}
+inline Ref call_builtin_with(Obj f, std::initializer_list<Obj> args) {
+    auto* b = static_cast<Builtin*>(f.object());
+    return call_builtin(b, b->self, Args{args.begin(), args.size(), nullptr, 0});
+}
 inline Ref invoke_kw_moving(Obj f, std::initializer_list<Obj> args, std::initializer_list<const Str*> names, std::uint64_t mask,
                             bool callable = false) {
     Handed handed{args.begin(), args.size(), {mask, {}, nullptr, callable}, f};
@@ -1829,6 +1845,10 @@ const char* binop_dunder(BinOp op, bool reflected);   // "__or__", "__ror__": th
 Ref set_compare(CmpOp op, Obj a, Obj b);                     // equality, subset and superset
 void init_sets();
 void list_append(Obj list, Obj value);
+// CALL_LIST_APPEND: an exact list's append, with no method load (list's type is immutable, and its append list_append_m)
+inline Ref list_append_call(Obj list, Obj value) {
+    return no_memory_as_error([&] { list_append(list, value); return none_ref(); });
+}
 void list_extend(Obj list, Obj value);
 Ref list_to_tuple(Obj list);
 Ref make_cell(Obj value = Obj{});

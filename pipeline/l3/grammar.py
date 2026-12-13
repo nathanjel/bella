@@ -128,6 +128,9 @@ class Call:
     # instance made when the class's entry names that function (rt::init_function); the arguments stay the call's until it
     # returns, as the generic call keeps them (D-45)
     init: str | None = None
+    # in a loop region, CPython's specialised call made directly where its guard holds: "str", str of one argument (CALL_STR_1);
+    # "builtin", a built-in's (CALL_BUILTIN_O, CALL_BUILTIN_FAST); the generic call otherwise
+    builtin: str | None = None
 
 
 @dataclass(frozen=True)
@@ -151,6 +154,9 @@ class LoadMethod:
     recv: T
     name: str
     direct: tuple[str, str] | None
+    # in a loop region, `o.append(x)` (CALL_LIST_APPEND): an exact list's append made with no method load, the generic load and
+    # call otherwise
+    list_append: bool = False
 
 
 @dataclass(frozen=True)
@@ -245,7 +251,15 @@ class SetAttr:
     value: Atom
 
 
-Stmt = Line | Let | SetLocal | Return | RangeLoop | EnterGuard | If | Declare | Release | SetAttr
+@dataclass(frozen=True)
+class SetItem:
+    """`obj[key] = value` (L2's SetItem), the generic store (STORE_SUBSCR, rt::setitem), as the boxed body makes it."""
+    obj: Atom
+    key: Atom
+    value: Atom
+
+
+Stmt = Line | Let | SetLocal | Return | RangeLoop | EnterGuard | If | Declare | Release | SetAttr | SetItem
 
 
 @dataclass(frozen=True)
@@ -257,3 +271,17 @@ class TypedBody:
     resumes: frozenset[int] = field(default_factory=frozenset)
     certificates: tuple[RangeCertificate, ...] = ()
     handed_temps: frozenset[int] = field(default_factory=frozenset)   # the boxed body's temporaries a guard gives a value
+
+
+@dataclass(frozen=True)
+class Region:
+    """A loop region (C3's, Question 87's 2 A; the author's B on Question 89): a `for v in range(...)` at the top level of a
+    function with no typed body, lowered typed by itself. It stands in for the boxed statements from `start`, the index in
+    the L2 body of the load of the global `range`, to `end`, the loop's own; when its guard does not hold, the boxed body
+    runs from `start + 1` with the value it loaded. Every local but the loop's variable is an object's, read and stored in
+    the frame's own slot; the variable is a machine counter under the loop's certificate, stored at each turn."""
+    start: int
+    end: int
+    loop: RangeLoop
+    certificates: tuple[RangeCertificate, ...] = ()
+    handed_temps: frozenset[int] = field(default_factory=frozenset)   # the boxed body's temporaries the guard gives a value
