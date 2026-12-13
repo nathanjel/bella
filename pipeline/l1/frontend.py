@@ -355,8 +355,8 @@ def _constant_tree(e: ast.expr) -> bool:
 
 
 def _folded(e: ast.expr) -> tuple[bool, object]:
-    """What CPython 3.15.2's compiler makes of an expression of constants: one LOAD_CONST, whose value is the constant it
-    folded, or operations left to run. The pinned compiler is asked, so the limits (MAX_INT_SIZE and the others), what it
+    """What CPython 3.15.2's compiler makes of an expression of constants: one load of the constant it folded (LOAD_CONST,
+    LOAD_SMALL_INT, or LOAD_COMMON_CONSTANT of a value), or operations left to run. The pinned compiler is asked, so the limits (MAX_INT_SIZE and the others), what it
     refuses because it raises, and the very object it makes (a NaN's sign) are its own."""
     if isinstance(e, ast.Constant) or not _constant_tree(e):
         return False, None
@@ -364,7 +364,11 @@ def _folded(e: ast.expr) -> tuple[bool, object]:
         warnings.simplefilter("ignore")
         code = compile(ast.Expression(body=e), "<fold>", "eval")
     ops = [i for i in dis.get_instructions(code) if i.opname not in ("RESUME", "NOT_TAKEN", "NOP")]
-    if len(ops) == 2 and ops[0].opname in ("LOAD_CONST", "LOAD_SMALL_INT") and ops[1].opname == "RETURN_VALUE":
+    # 3.15 loads a folded None, '', True, False or -1 as one of its common constants (LOAD_COMMON_CONSTANT); the others in
+    # that table are classes and functions, which no expression of constants gives
+    if len(ops) == 2 and ops[1].opname == "RETURN_VALUE" and (
+            ops[0].opname in ("LOAD_CONST", "LOAD_SMALL_INT")
+            or (ops[0].opname == "LOAD_COMMON_CONSTANT" and not callable(ops[0].argval))):
         return True, ops[0].argval
     return False, None
 
@@ -444,13 +448,15 @@ def attach_types(tree: ast.Module) -> ast.Module:
     produces=frozenset({Fact.CONSTANTS_FOLDED}),
     obligations=(
         Obligation("wf", "a folded expression is an ast.Constant marked bella_folded, in the place of the expression"),
-        Obligation("semantics", "exactly the expressions CPython 3.15.2's compiler makes one LOAD_CONST of (the pinned compiler is "
-                                "asked of each), the value its own object: a folded constant is the same object at every "
-                                "evaluation; equal constants of one module are one (the emitter's keys, _PyCode_ConstantKey's)"),
+        Obligation("semantics", "exactly the expressions CPython 3.15.2's compiler makes one load of a constant of (LOAD_CONST, "
+                                "LOAD_SMALL_INT, or LOAD_COMMON_CONSTANT of a value; the pinned compiler is asked of each), "
+                                "the value its own object: a folded constant is the same object at every evaluation; equal "
+                                "constants of one module are one (the emitter's keys, _PyCode_ConstantKey's)"),
         Obligation("terminates", "one probe a node, a folded node not entered"),
     ),
     discharge=Discharge.TESTED, status="tested",
-    evidence=("conformance/cases/C-3-93", "pipeline/tests/test_review_2026_11_26_f48.py", "make eval1-corpus", "make targets-eval1", "make compiled-corpus"),
+    evidence=("conformance/cases/C-3-93", "pipeline/tests/test_review_2026_11_26_f48.py", "pipeline/tests/test_l1_forms.py",
+              "make eval1-corpus", "make targets-eval1", "make compiled-corpus"),
 ))
 def fold_constants(tree: ast.Module) -> ast.Module:
     folded = _FoldConstants("annotations" in getattr(tree, "bella_future", frozenset())).visit(tree)

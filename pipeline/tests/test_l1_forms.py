@@ -52,6 +52,17 @@ finally:
         raise AssertionError("running a coroutine was not refused")
 
 
+def test_what_cpython_loads_as_a_common_constant_is_folded() -> None:
+    """3.15's compiler loads a folded None, '', True, False or -1 with LOAD_COMMON_CONSTANT: the fold-constants pass takes
+    those too (a negative step of -1 was a negation run at each call, and kept a loop from its typed path)."""
+    import ast
+
+    from pipeline.l1.frontend import _folded
+    for text, value in (("-1", -1), ("1 - 2", -1), ("not 1", False), ("not 0", True), ("-(-1)", 1), ("-2", -2), ("(-1,)", (-1,))):
+        done, got = _folded(ast.parse(text, mode="eval").body)
+        assert done and got == value and type(got) is type(value), (text, done, got)
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

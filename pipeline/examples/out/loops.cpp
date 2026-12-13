@@ -232,10 +232,7 @@ rt::Ref module_body(rt::Module* m) {
     t1 = Ref{};
     frame.line = 37;
     t1 = rt::load_module_name(M, GLOBALS, 5, S_print);
-    t2 = rt::unary_neg(Obj::small(1));
-    t3 = rt::binary(rt::BinOp::RShift, t2.get(), Obj::small(3));
-    t2 = Ref{};
-    t1 = rt::invoke_moving(t1.release(), {K_7, Obj::small(1099511627776LL), t3.release(), Obj::small(2), Obj::small(7), Obj::small(5), Obj::small(-6), Obj::small(1048576)}, 0x4, true);
+    t1 = rt::invoke_moving(t1.release(), {K_7, Obj::small(1099511627776LL), Obj::small(-1), Obj::small(2), Obj::small(7), Obj::small(5), Obj::small(-6), Obj::small(1048576)}, 0x0, true);
     t1 = Ref{};
     return rt::none_ref();
 }
