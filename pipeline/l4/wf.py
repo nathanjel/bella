@@ -94,9 +94,12 @@ def check(body: tuple[C.CStmt, ...], names: Iterable[str], labels: Iterable[str]
                 for i in items:
                     use(i, scope, moved)
 
-    def block(body: tuple[C.CStmt, ...], outer: set[str], moved: set[str]) -> None:
+    def block(body: tuple[C.CStmt, ...], outer: set[str], moved: set[str], breaks: list[set[str]] | None) -> bool:
+        """Checks `body` with `moved` the names moved (or released) on the way in, which it updates to those moved on the
+        way out; whether the block falls through (a goto, a return or a break ends it). A break's moved names go to `breaks`,
+        the innermost loop's: what follows the loop sees them (review A59, RL-1213)."""
         scope = set(outer)
-        for s in body:
+        for k, s in enumerate(body):
             match s:
                 case C.CDecl(ctype, name, init, _):
                     if ctype not in C.CTYPES:
@@ -115,37 +118,70 @@ def check(body: tuple[C.CStmt, ...], names: Iterable[str], labels: Iterable[str]
                 case C.CRelease(name):
                     if name not in scope:
                         errors.append(f"{name} is released where it is not declared")
-                case C.CExprStmt(e) | C.CReturn(e):
+                    moved.add(name)                  # empty until assigned, as after a move
+                case C.CExprStmt(e):
                     use(e, scope, moved)
-                    if isinstance(s, C.CReturn) and marked:
-                        k = body.index(s)
+                case C.CReturn(e):
+                    use(e, scope, moved)
+                    if marked:
                         if k == 0 or body[k - 1] != MARK:
                             errors.append("a return of a marked frame comes after no frame.returning()")
                         if not _quiet(e):
                             errors.append("a return of a marked frame makes a value that may raise")
+                    return False
                 case C.CIf(cond, then, orelse):
                     use(cond, scope, moved)
-                    block(then, scope, set(moved))
-                    block(orelse, scope, set(moved))
+                    after_then, after_else = set(moved), set(moved)
+                    through_then = block(then, scope, after_then, breaks)
+                    through_else = block(orelse, scope, after_else, breaks)
+                    if not (through_then or through_else):
+                        return False
+                    moved.clear()                    # what either arm that falls through moved is moved after the if
+                    moved.update((after_then if through_then else set()) | (after_else if through_else else set()))
                 case C.CFor(init, steps, body_):
                     inner = set(scope)
                     if init.init is not None:
                         use(init.init, inner, moved)
                     inner.add(init.name)
+                    # a turn starts with what was moved before the loop or by the end of an earlier turn: to a fixed point,
+                    # quietly, then once more with the errors kept
+                    start = set(moved)
+                    while True:
+                        turn = set(start)
+                        turn_breaks: list[set[str]] = []
+                        kept = len(errors)
+                        through = block(body_, inner, turn, turn_breaks)
+                        del errors[kept:]
+                        grown = start | (turn if through else set())
+                        if grown == start:
+                            break
+                        start = grown
+                    turn, turn_breaks = set(start), list[set[str]]()
                     for x in steps:
                         if isinstance(x, C.CStep):
                             if x.name not in inner:
                                 errors.append(f"{x.name} is stepped where it is not declared")
                         else:
-                            use(x, inner, moved)
-                    block(body_, inner, set(moved))
+                            use(x, inner, start)
+                    block(body_, inner, turn, turn_breaks)
+                    if not turn_breaks:              # no way out but a goto or a return
+                        return False
+                    moved.clear()
+                    moved.update(set().union(*turn_breaks))
                 case C.CGoto(label):
                     if label not in targets:
                         errors.append(f"goto {label}: the boxed body has no such label")
+                    return False
                 case C.CBlock(body_):
-                    block(body_, scope, moved)
-                case C.CBreak() | C.CComment():
+                    if not block(body_, scope, moved, breaks):
+                        return False
+                case C.CBreak():
+                    if breaks is not None:
+                        breaks.append(set(moved))
+                    return False
+                case C.CComment():
                     pass
-    block(body, known, set())
+        return True
+    block(body, known, set(), None)
     if errors:
         raise WellFormednessError("\n".join(errors))

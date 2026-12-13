@@ -83,6 +83,17 @@ _UNARY = {"-": "unary_neg", "+": "unary_pos", "~": "unary_invert"}
 _RUNTIME_WITH_NAMESPACE = frozenset({"import_name", "import_from", "class_module", "import_star", "setup_annotations"})
 
 
+def typed_paths() -> bool:
+    """Whether a build writes typed paths (typed bodies, the direct calls between them, loop regions). `BELLA_TYPED=off`
+    builds a program boxed, as at phase 1's close: the gate's clause (iii) times the rows that way, and a typed path's
+    difference is told from an older one by building both (review A59, RL-1211). Internal, with no command-line option; a
+    value that is neither stops, as a fidelity that is neither does."""
+    value = os.environ.get("BELLA_TYPED") or "on"
+    if value not in ("on", "off"):
+        raise ValueError(f"BELLA_TYPED is {value!r}: it is on or off")
+    return value == "on"
+
+
 @cache
 def header_macros() -> frozenset[str]:
     """The macros bella/runtime.hpp defines, its system headers' included (`ENOENT`, `errno`,
@@ -852,7 +863,8 @@ class Emitter:
     def typed(self, c: G.Code, marked: bool = False) -> tuple[list[str], frozenset[int]] | None:
         """A function's typed body as C++ lines (pipeline/l3, pipeline/l4; wf4 checked), and the boxed body's statements its
         guards resume at; None where it has none (most code: the slice types integer loops)."""
-        if self.prelude or self.unseen or self.inlined or c.kind != "function" or _direct(c) or c.qualname in self.refuse:
+        if (self.prelude or self.unseen or self.inlined or c.kind != "function" or _direct(c) or c.qualname in self.refuse
+                or not typed_paths()):
             return None
         tb = typed_body(c, self.direct_arity, self.method_arity, self.init_arity, entry=id(c) in self.entered)
         if tb is None:
@@ -889,7 +901,7 @@ class Emitter:
         self.method_arity: dict[tuple[str, str], int] = {}
         self.init_arity: dict[str, int] = {}
         self.entered: set[int] = set()
-        if self.prelude or self.unseen:
+        if self.prelude or self.unseen or not typed_paths():
             return
         made: dict[int, G.Code] = {}
         stores: dict[str, list[G.Code | None]] = {}

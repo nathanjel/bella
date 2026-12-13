@@ -2541,8 +2541,16 @@ void unpack(Obj value, std::span<Ref> targets, int star) {
 // ---- displays ----
 Ref build_list(std::initializer_list<Obj> items) { return list_new(items); }
 Ref build_tuple(std::initializer_list<Obj> items) { return tuple_new(items); }
+// BUILD_MAP (_PyDict_FromItems): the dict made presized for the number of pairs, as dict_new_presized does it: more than
+// five, a table for that many entries (at most 2**17 slots), so a display that names one key many times has the pairs'
+// table, not its entries' (review A59, RL-1214; C-6-33)
 Ref build_map(std::initializer_list<Obj> keys, std::initializer_list<Obj> values) {
     Ref d = dict_new();
+    if (const std::size_t n = values.size(); n > 5) {
+        auto* made = static_cast<Dict*>(d.get().object());
+        if (n > (std::size_t{1} << 17) * 2 / 3) detail::rebuild(made, std::size_t{1} << 17);
+        else dict_resize_estimate(made, n);
+    }
     auto k = keys.begin();
     for (Obj v : values) dict_set(static_cast<Dict*>(d.get().object()), *k++, v);
     return d;

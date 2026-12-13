@@ -1,0 +1,12 @@
+{
+ "case": "C-6-33_a_dict_displays_table.py",
+ "clause": "C-6-33",
+ "spec": "section 6 (dict)",
+ "status": "P1",
+ "source": "Python/codegen.c (codegen_subdict: up to 15 pairs one BUILD_MAP, more BUILD_MAP 0 and MAP_ADD); Python/ceval.c (_Py_BuildMap_StackRefSteal); Objects/dictobject.c (_PyDict_FromItems, dict_new_presized, estimate_log2_keysize, insertdict, find_empty_slot, delitem_common)",
+ "recorded_with": "3.15.2",
+ "authoritative": true,
+ "stdout": "1 pair: last value 0, 2 entries, C found False, ['A==B', 'B==C', 'A==C']\n5 pairs: last value 4, 2 entries, C found False, ['A==B', 'B==C', 'A==C']\n6 pairs: last value 5, 2 entries, C found False, ['A==B', 'A==C', 'B==C']\n10 pairs: last value 9, 2 entries, C found False, ['A==B', 'A==C', 'B==C']\n15 pairs: last value 14, 2 entries, C found False, ['A==B', 'A==C', 'B==C']\n16 pairs: last value 15, 2 entries, C found False, ['A==B', 'B==C', 'A==C']\na str, then 5 pairs: last value 5, 3 entries, C found False, ['A==B', 'A==C', 'B==C']\n6 stores: last value 5, 2 entries, C found False, ['A==B', 'B==C', 'A==C']\n6 different keys: 6 entries, C found False, ['A==C']\n",
+ "stderr": "",
+ "exit_code": 0
+}

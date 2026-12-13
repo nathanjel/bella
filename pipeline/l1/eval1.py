@@ -1396,9 +1396,7 @@ class Interpreter:
                     key = self.expr(k, scope)
                     sub[key] = self.expr(v, scope)
             else:
-                pairs = [(self.expr(k, scope), self.expr(v, scope)) for k, v in run]
-                for key, value in pairs:
-                    sub[key] = value
+                sub = _display([(self.expr(k, scope), self.expr(v, scope)) for k, v in run])
             if result is None:
                 result = sub
             else:
@@ -1686,6 +1684,22 @@ _ABSENT = object()
 
 
 _STACK_USE_GUIDELINE = 30          # _PY_STACK_USE_GUIDELINE (Include/internal/pycore_compile.h)
+_DISPLAYS: dict[int, Callable[..., dict[Any, Any]]] = {}
+
+
+def _display(pairs: list[tuple[Any, Any]]) -> dict[Any, Any]:
+    """The dict a display of these pairs makes, made by CPython's own BUILD_MAP: `_PyDict_FromItems` presizes it for the
+    number of pairs (more than five) and the kind of its keys, so a display that names a key more than once has CPython's
+    table, and a later colliding key's `__eq__` runs in CPython's order (C-6-33; review A59, RL-1214). A function of 2n
+    parameters whose body is the display, compiled once for each n."""
+    build = _DISPLAYS.get(len(pairs))
+    if build is None:
+        names = range(len(pairs))
+        text = f"lambda {', '.join(f'k{i}, v{i}' for i in names)}: {{{', '.join(f'k{i}: v{i}' for i in names)}}}"
+        build = _DISPLAYS[len(pairs)] = eval(compile(text, "<bella display>", "eval", dont_inherit=True))  # noqa: S307  # names only
+    return build(*(x for pair in pairs for x in pair))
+
+
 _MATCH_HELPERS = frozenset({"match_is_sequence", "match_is_mapping", "match_keys", "mapping_rest", "match_class"})   # match.py's
 _PRIMITIVES = {"_bella_tp_name_of": _tp_name}    # the runtime's that the prelude's match.py takes
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Phase 2's benchmark runner: design section 11's gate (A1 of docs/phase2-work-list.md), built as A3.
 
-    python tools/bench.py [--systems cpython,compiled,nuitka] [--repeat 5] [--only NAME,...] [--bella CHECKOUT]
+    python tools/bench.py [--systems cpython,compiled,boxed,nuitka] [--repeat 5] [--only NAME,...] [--bella CHECKOUT]
                           [--nuitka PYTHON] [--out FILE] [--against FILE] [--allow-unpinned]
 
 What is measured. bench/rows.py's seven work rows, each timing its own work inside one process (the best of --repeat runs,
@@ -11,7 +11,10 @@ CPython's, so a row that runs fast and wrong fails instead of being reported.
 
 The systems. `cpython`: this interpreter running the text, which must be the pin (bella.toml) unless --allow-unpinned.
 `compiled`: the binary the checkout at --bella builds (this checkout by default; a worktree of an older commit gives that
-commit's times, e.g. the boxed baseline at phase 1's close). `nuitka`: Nuitka's standalone build, by the interpreter
+commit's times, e.g. the boxed baseline at phase 1's close), exact and typed. `boxed`: the same checkout's build with no typed
+path (BELLA_TYPED=off), the gate's clause (iii). Each system's build settings are its own: the caller's BELLA_FIDELITY,
+BELLA_ORACLE, BELLA_SYNTAX_WARNINGS and BELLA_TYPED are not passed on, and the report says what each system was built with
+(review A59, RL-1212). `nuitka`: Nuitka's standalone build, by the interpreter
 --nuitka names (an environment of its own with nuitka and patchelf, outside uv.lock: Nuitka is AGPL-3.0-or-later and a
 measuring tool only, never linked into an artefact). Nuitka's times are a reference beside the rows, never a bar (the
 author, 2026-12-03). Its builds are kept under build/bench/nuitka by the program's text and Nuitka's version; its standalone
@@ -20,8 +23,9 @@ mode wants patchelf, which PyPI has as a wheel. The environment, made once (4.4.
     uv venv --python "$(uv python find --system 3.15.2)" build/nuitka-env
     uv pip install --python build/nuitka-env/bin/python nuitka==4.4.1 patchelf
 
---out writes the results as JSON, with the machine, its load and the commits; --against compares this run's compiled times
-with such a file (the gate's "no slower than at phase 1's close"). A shared host gives noisy times: the load is recorded
+--out writes the results as JSON, with the machine, its load and the commits; --against compares this run's boxed times
+(the compiled ones where boxed was not run) with such a file (the gate's "no slower than at phase 1's close", clause (iii)) and
+shows each typed row against its bar (clause (ii): within CPython's time, the integer rows within half). A shared host gives noisy times: the load is recorded
 before and after, and a gate claim is measured on a quiet machine.
 """
 from __future__ import annotations
@@ -47,7 +51,11 @@ else:
     import run_targets
 
 ROWS = ("fib", "loop", "methods", "strings", "dicts", "sort", "json")
-SYSTEMS = ("cpython", "compiled", "nuitka")
+SYSTEMS = ("cpython", "compiled", "boxed", "nuitka")
+# what a build reads from the environment besides the pins: each system gives its own (BUILT_WITH), the caller's are dropped
+BUILD_SETTINGS = ("BELLA_FIDELITY", "BELLA_ORACLE", "BELLA_SYNTAX_WARNINGS", "BELLA_TYPED")
+BUILT_WITH = {"compiled": {"BELLA_FIDELITY": "exact", "BELLA_TYPED": "on"}, "boxed": {"BELLA_FIDELITY": "exact", "BELLA_TYPED": "off"}}
+INTEGER_ROWS = ("fib", "loop")                   # the gate's integer rows: within half of CPython's time (A1 B)
 
 
 class Program(TypedDict):
@@ -74,19 +82,20 @@ def programs(repeat: int) -> list[Program]:
     return rows + nothing + targets
 
 
-def environment(extra_path: Path | None = None) -> dict[str, str]:
-    env = dict(run_targets.env_for(0))
+def environment(extra_path: Path | None = None, built_with: dict[str, str] | None = None) -> dict[str, str]:
+    env = {k: v for k, v in run_targets.env_for(0).items() if k not in BUILD_SETTINGS}
+    env.update(built_with or {})
     if extra_path is not None:
         env["PATH"] = f"{extra_path}{os.pathsep}{env.get('PATH', '')}"
     return env
 
 
-def build_compiled(program: Program, bella: Path) -> list[str]:
+def build_compiled(program: Program, bella: Path, system: str = "compiled") -> list[str]:
     driver = bella / "pipeline" / "build.py"
-    done = subprocess.run([sys.executable, "-P", str(driver), program["source"]], cwd=program["cwd"], env=environment(),
-                          capture_output=True, text=True, check=False)
+    done = subprocess.run([sys.executable, "-P", str(driver), program["source"]], cwd=program["cwd"],
+                          env=environment(built_with=BUILT_WITH[system]), capture_output=True, text=True, check=False)
     if done.returncode != 0:
-        raise SystemExit(f"bench: the compiled build of {program['name']} failed:\n{done.stderr[-3000:]}")
+        raise SystemExit(f"bench: the {system} build of {program['name']} failed:\n{done.stderr[-3000:]}")
     return [done.stdout.strip().splitlines()[-1]]
 
 
@@ -120,9 +129,9 @@ def run(program: Program, command: list[str], repeat: int) -> Run:
         if done.returncode != 0:
             raise SystemExit(f"bench: {program['name']} exited {done.returncode}:\n{done.stderr[-2000:]}")
         name, ms, result = done.stdout.strip().split("\t")
-        return Run(ms=float(ms), output=f"{name}\t{result}")
+        return Run(ms=float(ms), output=f"{name}\t{result}\n--- stderr\n{done.stderr}")
     best = float("inf")
-    output = ""
+    output: str | None = None
     for _ in range(repeat):
         start = time.perf_counter()
         done = subprocess.run(command + program["argv"], cwd=program["cwd"], env=environment(), capture_output=True,
@@ -130,8 +139,12 @@ def run(program: Program, command: list[str], repeat: int) -> Run:
         best = min(best, time.perf_counter() - start)
         if done.returncode < 0:
             raise SystemExit(f"bench: {program['name']} ended by signal {-done.returncode}:\n{done.stderr[-2000:]}")
-        output = f"exit {done.returncode}\n{done.stdout}"   # a target's status is its own (pycodestyle's 1), compared with CPython's
-    return Run(ms=round(best * 1000, 2), output=output)
+        # a target's status is its own (pycodestyle's 1), compared with CPython's; stderr too; and each run with the first
+        this = f"exit {done.returncode}\n{done.stdout}\n--- stderr\n{done.stderr}"
+        if output is not None and this != output:
+            raise SystemExit(f"bench: {program['name']} printed other output at another run:\n{this[:500]!r}\n{output[:500]!r}")
+        output = this
+    return Run(ms=round(best * 1000, 2), output=output or "")
 
 
 def commit(checkout: Path) -> str:
@@ -169,12 +182,15 @@ def main(argv: list[str]) -> int:
     report: dict[str, object] = {
         "date": time.strftime("%Y-%m-%d %H:%M", time.gmtime()), "machine": machine(), "repeat": args.repeat,
         "cpython": current, "authoritative": pinned == current, "bella": commit(args.bella), "nuitka": version,
+        "built_with": {system: BUILT_WITH[system] for system in systems if system in BUILT_WITH},
+        "caller_settings_dropped": {k: os.environ[k] for k in BUILD_SETTINGS if k in os.environ},
     }
     results: dict[str, dict[str, float]] = {}
     for program in chosen:
         commands = {"cpython": [sys.executable, "-P", program["source"]]}
-        if "compiled" in systems:
-            commands["compiled"] = build_compiled(program, args.bella)
+        for system in ("compiled", "boxed"):
+            if system in systems:
+                commands[system] = build_compiled(program, args.bella, system)
         if "nuitka" in systems:
             commands["nuitka"] = build_nuitka(program, args.nuitka, version)
         reference = run(program, commands["cpython"], args.repeat)
@@ -211,16 +227,23 @@ def table_row(name: str, times: dict[str, float], systems: list[str]) -> str:
 
 
 def against(results: dict[str, dict[str, float]], baseline: dict[str, object]) -> int:
-    """The compiled times against a baseline's, each as a ratio of the same run's CPython time (so the machine's speed
-    cancels): a ratio above the baseline's is reported. The answer is for a reader: a shared host is noisy."""
+    """This run against a baseline's, each as a ratio of the same run's CPython time (so the machine's speed cancels). Clause
+    (iii): the boxed build (the compiled one where boxed was not run) against the baseline's compiled build, boxed at phase
+    1's close; a ratio above the baseline's is reported. Clause (ii): each row's typed build against its bar. The answer is
+    for a reader: a shared host is noisy, and the gate's claim is a quiet machine's run."""
     rows = baseline["results"]
     assert isinstance(rows, dict)
     for name, times in results.items():
         old = rows.get(name)
-        if not isinstance(old, dict) or "compiled" not in times or "compiled" not in old:
-            continue
-        now, then = times["compiled"] / times["cpython"], old["compiled"] / old["cpython"]
-        print(f"{name:24s} compiled/CPython {now:5.2f}, baseline {then:5.2f}{'  SLOWER' if now > then * 1.05 else ''}")
+        boxed = times.get("boxed", times.get("compiled"))
+        if isinstance(old, dict) and boxed is not None and "compiled" in old:
+            now, then = boxed / times["cpython"], old["compiled"] / old["cpython"]
+            which = "boxed" if "boxed" in times else "compiled"
+            print(f"{name:24s} {which}/CPython {now:5.2f}, baseline {then:5.2f}{'  SLOWER' if now > then * 1.05 else ''}")
+        if name in ROWS and "compiled" in times:
+            bar = 0.5 if name in INTEGER_ROWS else 1.0
+            ratio = times["compiled"] / times["cpython"]
+            print(f"{name:24s} typed/CPython {ratio:5.2f}, bar {bar:4.2f}{'  OVER THE BAR' if ratio > bar else ''}")
     return 0
 
 

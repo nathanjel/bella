@@ -87,7 +87,7 @@ a stop by name, focused checks per step and the nightly full check.
 | # | Item | Source | Kind, effort | Recommendation | Decision |
 | --- | --- | --- | --- | --- | --- |
 | G1 | `bella-lint` as a variant of ruff (the deviations' lint rules; ruff has no plugin API: a pinned fork or configured rules first) | final round D3, the author 2026-12-01 | tooling, days | after C3 (its type rules read the same checker) | A2 |
-| G2 | Deviations due for a look in phase 2: D-08 (exception message text free), D-20 (B1 ends its decimal clauses), D-23 (after `del obj.__dict__`; ended 2026-12-10 with C4's method call, spec v0.88), D-25 (where an exact build looks for signals), D-36 (B2 ends it) | `docs/deviations.toml` (`expires`) | words | each with its step; D-08 and D-25 at the phase's end, with evidence | A2 |
+| G2 | Deviations due for a look in phase 2: D-08 (exception message text free), D-20 (B1 ends its decimal clauses), D-23 (after `del obj.__dict__`; ended 2026-12-10 with C4's method call, spec v0.88), D-25 (where an exact build looks for signals), D-36 (B2 was to end it; narrowed instead to the modules CPython writes in C, the author's A on B2's point 3, 2026-12-04, spec v0.82) | `docs/deviations.toml` (`expires`) | words | each with its step; D-08 and D-25 at the phase's end, with evidence | A2 |
 
 ## Later (named milestones, not phase 2)
 
