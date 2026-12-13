@@ -1407,7 +1407,12 @@ def children() -> None:
     pid = os.posix_spawn("/bin/sh", ["sh", "-c", "kill -USR1 $PPID; exit 3"], {})
     got = os.waitpid(pid, 0)
     log.append("waitpid returned")
-    by_waitpid = (got[0] == pid, got[1], taken())
+    # both handlers run before waitpid returns, but in which order is not CPython's to hold: the child's USR1 and its
+    # SIGCHLD can both be waiting when the program next runs, and CPython itself gave [17, 10] once on a loaded runner
+    # (CI run 49024190660, 2026-12-12); os.system's row keeps its order, system(3) holding SIGCHLD while it waits
+    seen = taken()
+    k = seen.index("waitpid returned")
+    by_waitpid = (got[0] == pid, got[1], sorted(seen[:k]) + seen[k:])
     signal.signal(U1, signal.SIG_DFL)
     pid = os.posix_spawn("/bin/sh", ["sh", "-c", "exit 4"], {})
     got = os.wait()
