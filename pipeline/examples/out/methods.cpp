@@ -467,23 +467,23 @@ static rt::Owned f_walk_body(rt::PyFunction* fn, Obj tva0, Obj tva1) {
                 if (!(ctr__ < ctr___stop)) break;
                 _ = Ref::share(Obj::small(ctr__));
                 frame.line = 16;
-                rt::Owned tv6 = rt::Owned::share(p.get());
-                rt::Site* site_tv7 = BELLA_SITE();
-                rt::PyFunction* fn_tv7 = rt::method_at(tv6.get(), S_moved, site_tv7, &code_Point_moved);
-                rt::Owned tv7;
-                if (fn_tv7) {
-                    tv7 = rt::Owned::share(Obj::of(fn_tv7));
+                rt::Owned tv6;
+                rt::Owned tv7 = rt::Owned::share(p.get());
+                rt::Site* site_tv6 = BELLA_SITE();
+                rt::PyFunction* fn_tv6 = rt::method_at(tv7.get(), S_moved, site_tv6, &code_Point_moved);
+                if (fn_tv6) {
+                    tv6 = rt::Owned::share(Obj::of(fn_tv6));
                 } else {
-                    tv7 = rt::load_method_owned(tv6, S_moved, site_tv7);
+                    tv6 = rt::load_method_owned(tv7, S_moved, site_tv6);
                 }
                 rt::Owned tv8;
-                if (fn_tv7) {
+                if (fn_tv6) {
                     {
-                        rt::Owned held_tv8 = std::move(tv7);
-                        tv8 = f_Point_moved_body(fn_tv7, tv6.release(), rt::Owned::share(Obj::small(1)).release());
+                        rt::Owned held_tv8 = std::move(tv6);
+                        tv8 = f_Point_moved_body(fn_tv6, tv7.release(), rt::Owned::share(Obj::small(1)).release());
                     }
                 } else {
-                    tv8 = rt::invoke_method_moving(tv7.release(), {tv6.release(), Obj::small(1)}, 1, true);
+                    tv8 = rt::invoke_method_moving(tv6.release(), {tv7.release(), Obj::small(1)}, 1, true);
                 }
                 p = Ref::steal(tv8.release());
             }
@@ -511,9 +511,9 @@ boxed_2:;
         } else {
             _ = std::move(t3);
             frame.line = 16;
-            t3 = rt::load_fast(p, "p");
-            t4 = rt::load_method(t3, S_moved, BELLA_SITE());
-            t3 = rt::invoke_method_moving(t4.release(), {t3.release(), Obj::small(1)}, 0x1, true);
+            t4 = rt::load_fast(p, "p");
+            t3 = rt::load_method(t4, S_moved, BELLA_SITE());
+            t3 = rt::invoke_method_moving(t3.release(), {t4.release(), Obj::small(1)}, 0x1, true);
             p = std::move(t3);
         }
     }

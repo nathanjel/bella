@@ -74,16 +74,20 @@ class _Scope:
         return _Scope(self.assigned, dict(self.counters), dict(self.temps), dict(self.exprs), dict(self.origins))
 
 
-def _method_call_args(body: tuple[G.Stmt, ...]) -> dict[int, int]:
+def _method_call_args(body: tuple[G.Stmt, ...]) -> tuple[dict[int, int], dict[int, int]]:
     """For each method load of a body (L2's GetAttr.method), how many arguments the call of what it loaded gives, the receiver
-    among them; -1 for a call with keywords. Code objects inside are not entered: their temporaries are their own."""
+    among them (-1 for a call with keywords); and each method load's object's temporary, with the load's. Code objects
+    inside are not entered: their temporaries are their own."""
     out: dict[int, int] = {}
+    owners: dict[int, int] = {}
 
     def walk(x: object) -> None:
         if isinstance(x, G.Code):
             return
         if isinstance(x, G.Call) and x.method and isinstance(x.func, G.Temp):
             out[x.func.n] = -1 if x.kw else len(x.args)
+        if isinstance(x, G.Let) and isinstance(x.op, G.GetAttr) and x.op.method and isinstance(x.op.obj, G.Temp):
+            owners[x.op.obj.n] = x.t.n
         if isinstance(x, tuple):
             for y in x:
                 walk(y)
@@ -91,7 +95,7 @@ def _method_call_args(body: tuple[G.Stmt, ...]) -> dict[int, int]:
             for f in dataclasses.fields(x):
                 walk(getattr(x, f.name))
     walk(body)
-    return out
+    return out, owners
 
 
 class _Lower:
@@ -104,7 +108,9 @@ class _Lower:
         # included); and the unit's classes whose call may enter __init__'s body directly, by global name: its arity (self too)
         self.methods = methods or {}
         self.inits = inits or {}
-        self.method_args = _method_call_args(code.body)   # each method load's call: its arguments, the receiver among them
+        # each method load's call: its arguments, the receiver among them; and each method load's object's temporary, whose
+        # Let declares the load's temporary first (RL-1208)
+        self.method_args, self.method_owners = _method_call_args(code.body)
         self.direct_calls = 0
         self.resumes: set[int] = set()
         self.handed: set[int] = set()            # the boxed body's temporaries a guard gives a value (a range loop's range)
@@ -165,6 +171,14 @@ class _Lower:
         return out
 
     def stmt(self, s: G.Stmt, scope: _Scope) -> list[T.Stmt]:
+        out = self.stmt_of(s, scope)
+        if isinstance(s, G.Let) and s.t.n in self.method_owners:
+            # the method load's temporary declared before its object's: C++ destroys the later declared first, so unwinding
+            # lets go of the object first, as CPython's method form does (RL-1208); the load assigns it (`into`)
+            out.insert(0, T.Declare(T.T(self.method_owners[s.t.n], "meth")))
+        return out
+
+    def stmt_of(self, s: G.Stmt, scope: _Scope) -> list[T.Stmt]:
         match s:
             case G.Line(n):
                 return [T.Line(n)]

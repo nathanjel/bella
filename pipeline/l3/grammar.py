@@ -226,7 +226,8 @@ class If:
 
 @dataclass(frozen=True)
 class Declare:
-    """A temporary both branches of the next If assign (`into`): made before it, owned (a Ref)."""
+    """A temporary declared before it is assigned (`into`), owned (a Ref): one both branches of the next If assign, or a
+    method load's, declared before its object's so that it outlives it on unwinding (RL-1208)."""
     t: T
 
 

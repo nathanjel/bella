@@ -608,14 +608,21 @@ class _Code:
 
     def method_load(self, f: L.GetAttr) -> tuple[G.Temp, G.Temp]:
         """The callable and the object of a method call, at the attribute's line as expr() would put them: the object in a
-        temporary of its own, which the load may empty (a constant, or a stack value another expression reads, is copied)."""
+        temporary of its own, which the load may empty (a constant, or a stack value another expression reads, is copied).
+        The callable's temporary is numbered before the object's, though the object is made first: CPython's method form
+        leaves the function where the object was and the object above it, so unwinding (newest first) lets go of the object
+        first, and a call that hands neither over lets go of its arguments, the object among them, before its callable, as
+        a plain call does (_Py_VectorCall_StackRefSteal; RL-1208)."""
         saved = self.expr_line
         self.expr_line = f.line or saved
         try:
+            meth = self.temp()
             owner = self.expr(f.obj)
             if not isinstance(owner, G.Temp) or owner in self.expression_temps.values():
                 owner = self.let(G.Copy(owner))
-            return self.let(G.GetAttr(owner, f.name, method=True)), owner
+            self.at(self.expr_line)
+            self.emit(G.Let(meth, G.GetAttr(owner, f.name, method=True)))
+            return meth, owner
         finally:
             self.expr_line = saved
 

@@ -28,6 +28,7 @@ order, and `frame.line = n` marks the source lines. The rules (docs/emitter.md):
 """
 from __future__ import annotations
 
+import dataclasses
 import math
 import os
 import struct
@@ -1666,6 +1667,7 @@ def _temp_slots(code: G.Code, live_at: dict[int, frozenset[int]]) -> dict[int, i
     those of the regions around it, so no name is hidden; regions side by side share their numbers, as the C++ compiler
     shares their storage."""
     slots: dict[int, int] = {}
+    method_pairs = _method_pairs(code.body)
 
     def region(body: tuple[G.Stmt, ...], base: int) -> int:
         own = _assigned(body)
@@ -1675,6 +1677,13 @@ def _temp_slots(code: G.Code, live_at: dict[int, frozenset[int]]) -> dict[int, i
             if seen is None:                     # not walked: no ordering known
                 raise _NoReuse
             before[t] = seen & own
+        # a method load's function before its object, which is made first: the object takes the slot above the function's,
+        # so unwinding lets go of it first, as CPython's method form does (RL-1208). The function's slot is free when its
+        # load fills it (above every other temporary live there), and whatever is made while the two are live goes above both
+        for m, o in method_pairs.items():
+            if m in before and o in before[m]:
+                before[m] = before[m] - {o}
+                before[o] = before[o] | {m}
         # each after every temporary live where it is assigned (the lowest number first among those ready); a temporary
         # assigned in two branches may come after one made later than its number says
         local: dict[int, int] = {}
@@ -1702,6 +1711,23 @@ def _temp_slots(code: G.Code, live_at: dict[int, frozenset[int]]) -> dict[int, i
     except _NoReuse:
         return {}
     return slots
+
+
+def _method_pairs(body: object) -> dict[int, int]:
+    """Each method load's temporary and its object's (L2's GetAttr.method), in a body and the blocks inside it; code objects
+    inside are not entered, their temporaries being their own."""
+    out: dict[int, int] = {}
+    if isinstance(body, G.Code):
+        return out
+    if isinstance(body, G.Let) and isinstance(body.op, G.GetAttr) and body.op.method and isinstance(body.op.obj, G.Temp):
+        out[body.t.n] = body.op.obj.n
+    if isinstance(body, tuple):
+        for x in body:
+            out.update(_method_pairs(x))
+    elif dataclasses.is_dataclass(body) and not isinstance(body, type):
+        for f in dataclasses.fields(body):
+            out.update(_method_pairs(getattr(body, f.name)))
+    return out
 
 
 def _tries(body: tuple[G.Stmt, ...]) -> Iterator[G.Try]:

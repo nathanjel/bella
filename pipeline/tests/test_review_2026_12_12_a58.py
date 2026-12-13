@@ -10,10 +10,22 @@ and run under CPython, each row here compiled with the oracle on and run beside 
 * RL-1207: the emitter's own names in a function's scope, each a Python parameter or local in every kind of code a probe
   could think of (a plain function, a typed function, a typed method and `__init__`, a class attribute, a generator
   expression, a comprehension, a generator with `yield from` and a handler, a closure and a generator expression that
-  captures it)."""
+  captures it).
+
+Found rerunning its programs, RL-1208 (older, exotic; the author's A on Question 89): a method call whose argument removes the
+method from its class and raises let go of the function before its object, where CPython's method form lets go of the
+object first. The function's temporary is now numbered before the object's (L2), given the slot below it (the emitter) and
+declared before it in a typed body; its row runs the order in a typed body, a boxed one, one inside `try` and a
+generator, compiled and under eval2."""
 from __future__ import annotations
 
 import textwrap
+
+import os
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
 
 from pipeline.tests.test_typed_methods import _both
 from pipeline.tests.test_typed_slice import _HAVE_CXX, same_typed
@@ -183,3 +195,89 @@ def test_rl_1207_the_emitters_names_as_a_programs_names() -> None:
     for n in EMITTER_NAMES:                      # the split bodies the names collided in are there
         for typed in (f"typed_{n}", f"walk_{n}", f"Holder_{n}.get", f"Holder_{n}.__init__"):
             assert f"typed body of {typed} " in cpp, typed
+
+
+UNWOUND = """
+from collections.abc import Iterator
+
+events: list[str] = []
+
+
+class LoggedDefault:
+    def __init__(self, label: str) -> None:
+        self.label = label
+
+    def __del__(self) -> None:
+        events.append(self.label + " function released")
+
+
+def receiver(n: int) -> type:
+    class Receiver:
+        def consume(self, value: object = LoggedDefault(str(n))) -> None:
+            pass
+
+        def __del__(self) -> None:
+            events.append(f"receiver {n} released")
+    return Receiver
+
+
+R1, R2, R3, R4 = receiver(1), receiver(2), receiver(3), receiver(4)
+
+
+def argument(owner: type, turn: int) -> int:
+    if turn:
+        delattr(owner, "consume")
+        raise ValueError
+    return 0
+
+
+def plain() -> None:
+    for turn in range(2):
+        R1().consume(argument(R1, turn))
+
+
+def listed() -> None:
+    log: list[str] = []
+    for turn in range(2):
+        log.append("turn")
+        R2().consume(argument(R2, turn))
+
+
+def guarded() -> None:
+    try:
+        for turn in range(2):
+            R3().consume(argument(R3, turn))
+    finally:
+        events.append("finally")
+
+
+def generated() -> Iterator[int]:
+    for turn in range(2):
+        R4().consume(argument(R4, turn))
+        yield turn
+
+
+for each in (plain, listed, guarded, lambda: list(generated())):
+    try:
+        each()
+    except ValueError:
+        print(events)
+        events.clear()
+"""
+
+
+def test_rl_1208_an_unwound_method_calls_object_dies_before_its_function() -> None:
+    expected = "".join(f"['receiver {n} released', 'receiver {n} released', '{n} function released'{extra}]\n"
+                       for n, extra in ((1, ""), (2, ""), (3, ", 'finally'"), (4, "")))
+    with tempfile.TemporaryDirectory() as tmp:
+        prog = Path(tmp, "prog.py")
+        prog.write_text(UNWOUND, encoding="utf-8")
+        ref = subprocess.run([sys.executable, str(prog)], capture_output=True, text=True, check=True, cwd=tmp)
+        assert ref.stdout == expected, ref.stdout
+        root = Path(__file__).resolve().parents[2]
+        env = {**os.environ, "PYTHONHASHSEED": "0"}
+        got = subprocess.run([sys.executable, "-P", str(root / "pipeline" / "l2" / "run.py"), str(prog)], capture_output=True,
+                             text=True, check=False, cwd=tmp, env=env)
+        assert (got.stdout, got.returncode) == (expected, 0), got.stdout + got.stderr
+    if _HAVE_CXX:
+        same_typed(UNWOUND, {"plain"})       # a typed body; `listed` boxed (its display), `guarded` in a try, a generator
