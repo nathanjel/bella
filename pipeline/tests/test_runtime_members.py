@@ -1,0 +1,75 @@
+"""The runtime library keyed by its members (review A59's throughput items, the author's A of 2026-12-12): each member's object
+is kept by what makes it, so an edit of one source compiles that one, and a pipeline edit lowers the preludes again but
+compiles only those whose text changed; the library is the archive of its members in D5's order, with no debug information
+unless BELLA_KEEP_DEBUG asks for it."""
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from pipeline import build as B
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def test_a_members_key_holds_its_text_what_it_includes_its_flags_and_compiler(monkeypatch: pytest.MonkeyPatch) -> None:
+    key = B._member_key(b"int x;", (b"header",), ["-O2"], "g++", "c++26")
+    assert B._member_key(b"int y;", (b"header",), ["-O2"], "g++", "c++26") != key
+    assert B._member_key(b"int x;", (b"another header",), ["-O2"], "g++", "c++26") != key
+    assert B._member_key(b"int x;", (b"header",), ["-O1"], "g++", "c++26") != key
+    monkeypatch.setattr(B, "_compiler_identity", lambda cxx: b"g++ 99.0.0 another-target")
+    assert B._member_key(b"int x;", (b"header",), ["-O2"], "g++", "c++26") != key
+
+
+def test_the_runtimes_units_may_include_every_header_beside_them() -> None:
+    held = B._runtime_headers()
+    for h in [*sorted(B.INCLUDE.rglob("*.hpp")), *B.INCLUDED, *B.VENDORED_H]:
+        assert h.read_bytes() in held, h
+    assert any(h.suffix == ".inc" for h in B.INCLUDED) and B.VENDORED_H
+
+
+def test_a_preludes_key_holds_the_slot_names_and_not_the_other_preludes(monkeypatch: pytest.MonkeyPatch) -> None:
+    first = B.PRELUDE[0][0]
+    key = B._prelude_key(first)
+    monkeypatch.setattr(B, "prelude_state", lambda: frozenset({"a_name_no_prelude_declares"}))
+    assert B._prelude_key(first) != key
+    monkeypatch.undo()
+    monkeypatch.setattr(B, "header_macros", lambda: frozenset({"A_MACRO"}))
+    assert B._prelude_key(first) != key
+    monkeypatch.undo()
+    assert B._prelude_key(first) == key
+    assert B._prelude_key(B.PRELUDE[1][0]) != key
+
+
+def test_the_library_has_no_debug_information_unless_asked() -> None:
+    if os.environ.get("BELLA_KEEP_DEBUG"):
+        assert "-g" in B.RUNTIME_FLAGS and "-g" in B.PRELUDE_FLAGS
+    else:
+        assert "-g" not in B.RUNTIME_FLAGS and "-g" not in B.PRELUDE_FLAGS
+    assert "-g" not in B.PROGRAM_FLAGS and "-g" not in B.LIBRARY_FLAGS
+
+
+LOWER = """
+import sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+from pipeline import build as B
+p = Path(sys.argv[2])
+sys.stdout.write(B.to_cpp(p.read_text(encoding="utf-8"), f"<bella prelude {p.name}>", f"bella::prelude_{p.stem.lstrip('_')}",
+                          prelude=True, frames=B.bootstrap_frames().get(p.name), class_lines=B.bootstrap_class_lines().get(p.name)))
+"""
+
+
+@pytest.mark.parametrize("name", ["errno.py", "_stat.py"])
+def test_a_prelude_lowers_to_one_text_whatever_the_hash_seed(name: str) -> None:
+    """A member's object is kept by its lowered text, which must not depend on the order of a set of strs."""
+    texts = set()
+    for seed in ("1", "2"):
+        proc = subprocess.run([sys.executable, "-P", "-c", LOWER, str(ROOT), str(ROOT / "runtime" / "prelude" / name)],
+                              capture_output=True, text=True, check=True, env={**os.environ, "PYTHONHASHSEED": seed})
+        texts.add(proc.stdout)
+    assert len(texts) == 1

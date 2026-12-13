@@ -61,7 +61,7 @@ import sys
 import tokenize
 import typing
 import warnings
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
@@ -164,7 +164,11 @@ STD = os.environ.get("CXXSTD", "c++26")
 # may fuse them gives -0.0 + 0.0 another sign and rounds a subnormal differently (the runner's g++ did, in complex
 # division; -mfma reproduces it): the program's numbers must not depend on what the compiler's target has.
 FP_FLAGS = ["-ffp-contract=off"]
-RUNTIME_FLAGS = ["-O2", "-g", "-Wall", "-Wextra", *FP_FLAGS]
+# -g: the runtime's and the prelude's debug information is for a debugger alone. A program's link drops it (--strip-debug,
+# below), and GCC's -g changes no instruction, so a binary is the same without it; with it the library was 1.09 GB and each
+# runtime directory 2.1 GB (review A59's panel). BELLA_KEEP_DEBUG keeps it, in the library and in the program.
+DEBUG_FLAGS = ["-g"] if os.environ.get("BELLA_KEEP_DEBUG") else []
+RUNTIME_FLAGS = ["-O2", *DEBUG_FLAGS, "-Wall", "-Wextra", *FP_FLAGS]
 VENDORED_FLAGS = ["-O2", "-w", *FP_FLAGS]          # the vendored C, with its own warnings off
 # -fno-tree-pta: GCC 16's -O1 is super-linear on a long function full of temporaries with destructors.
 # A 3143-line module body took over 25 minutes and 24 MB; without the analysis, 15 seconds and 1.2 MB,
@@ -176,7 +180,7 @@ VENDORED_FLAGS = ["-O2", "-w", *FP_FLAGS]          # the vendored C, with its ow
 # bytes to 320). Stack layout only: no instruction changes what it computes.
 STACK_SHARING = ["--param=min-size-for-stack-sharing=0"]
 PROGRAM_FLAGS = ["-O1", "-w", "-fno-tree-pta", *STACK_SHARING, *FP_FLAGS]
-PRELUDE_FLAGS = ["-O1", "-g", "-fno-tree-pta", *STACK_SHARING, *FP_FLAGS]     # the prelude's units are lowered Python, the program's kind of code: -O2 takes GCC 16
+PRELUDE_FLAGS = ["-O1", *DEBUG_FLAGS, "-fno-tree-pta", *STACK_SHARING, *FP_FLAGS]     # the prelude's units are lowered Python, the program's kind of code: -O2 takes GCC 16
 #                                                               nine minutes on _io.py's unit alone, -O1 under a minute
 LIBRARY_FLAGS = ["-O0", "-w", *FP_FLAGS]      # the standard library's units: a fifth of the compile time; speed is not a goal yet
 # A build's fidelity. The whole difference is this define, and only build() gives it: to the units compiled from Python
@@ -289,6 +293,17 @@ def lowered_unit(source: str, filename: str, namespace: str, mode: str = "exec",
         if facts is not None and typed:
             facts.extend(said.read_text(encoding="utf-8").splitlines())
         return kept.read_text(encoding="utf-8")
+    kept.parent.mkdir(parents=True, exist_ok=True)
+    with _UnitLock(kept):                        # another build lowering it: its text, when made
+        if kept.exists() and (not typed or said.exists()):
+            if facts is not None and typed:
+                facts.extend(said.read_text(encoding="utf-8").splitlines())
+            return kept.read_text(encoding="utf-8")
+        return _lower_unit(kept, said, source, filename, namespace, mode, future, looks, unseen, refuse, typed, facts)
+
+
+def _lower_unit(kept: Path, said: Path, source: str, filename: str, namespace: str, mode: str, future: frozenset[str], looks: bool,
+                unseen: bool, refuse: tuple[tuple[str, str], ...], typed: list[Typed] | None, facts: list[str] | None) -> str:
     made: list[str] = []
     text = to_cpp(source, filename, namespace, mode=mode, future=future, looks=looks, unseen=unseen, refuse=refuse, typed=typed,
                   facts=made)
@@ -436,32 +451,98 @@ class _Lock:
         self.f.close()
 
 
-def _runtime_key(cxx: str, std: str) -> str:
-    """What the runtime library is built from. No fidelity: one library serves an exact build and a lean one."""
-    return _key(*(s.read_bytes() for s in [*SOURCES, *INCLUDED, *VENDORED_C, *VENDORED_H]), *(p.read_bytes() for p, _ in PRELUDE),
-                BOOTSTRAP_FRAMES.read_bytes(),
-                *(p.read_bytes() for p in [*NATIVE_IN_PYTHON, *RUNTIME_PYTHON]), *_pipeline_bytes(), _compiler_identity(cxx),
-                " ".join([cxx, std, *RUNTIME_FLAGS, *PRELUDE_FLAGS, *VENDORED_FLAGS, *(f for d in VENDORED.values() for f in d)]).encode())
+class _UnitLock(_Lock):
+    """A unit's own lock while it is made, under build/compiled/locks: builds run side by side (the corpus's prebuild) need
+    many of the same units, and one makes each while the others wait, then find it made. The file goes when the holder lets
+    go: whoever opens the name afresh then finds the unit made too (or, if the holder failed, makes it as the others may)."""
+
+    def __init__(self, made: Path) -> None:
+        self.path = BUILD / "locks" / f"{made.parent.name}-{made.name}.lock"
+        super().__init__(self.path)
+
+    def __exit__(self, *exc: object) -> None:
+        self.path.unlink(missing_ok=True)
+        super().__exit__(*exc)
+
+
+def _runtime_headers() -> tuple[bytes, ...]:
+    """What a unit of the runtime's own may include: runtime/include, the generated tables and private headers beside its
+    sources (INCLUDED), and the vendored libraries' headers (zlib.cpp and decimal.cpp include them as the C does)."""
+    return tuple(h.read_bytes() for h in [*sorted(INCLUDE.rglob("*.hpp")), *INCLUDED, *VENDORED_H])
+
+
+def _member_key(text: bytes, headers: tuple[bytes, ...], flags: list[str], cxx: str, std: str) -> str:
+    """A member of the runtime library: its text, what it may include, how it is compiled and by which compiler."""
+    return _key(text, *headers, " ".join([cxx, std, *flags]).encode(), _compiler_identity(cxx))
+
+
+def _prelude_key(p: Path) -> str:
+    """What decides a prelude module's lowered text: its own, its name, its CPython frames and class lines (bootstrap's two),
+    the names every prelude declares as `__slots__` (prelude_state, the set and not the files it is read from), the
+    headers' macros and the pipeline. Another prelude's edit that leaves the set as it was lowers none again."""
+    return _key(p.read_bytes(), p.name.encode(), json.dumps(bootstrap_frames().get(p.name), sort_keys=True).encode(),
+                json.dumps(bootstrap_class_lines().get(p.name), sort_keys=True).encode(), " ".join(sorted(prelude_state())).encode(),
+                " ".join(sorted(header_macros())).encode(), *_pipeline_bytes())
+
+
+def _lower_prelude(p: Path) -> Path:
+    """A prelude module's C++, lowered once per key under build/compiled/preludes. Run in a worker process of its own: the
+    preludes lower in parallel, each in seconds to a minute."""
+    kept = BUILD / "preludes" / f"{p.stem}-{_prelude_key(p)}.cpp"
+    if not kept.exists():
+        kept.parent.mkdir(parents=True, exist_ok=True)
+        text = to_cpp(p.read_text(encoding="utf-8"), f"<bella prelude {p.name}>", f"bella::prelude_{p.stem.lstrip('_')}", prelude=True,
+                      frames=bootstrap_frames().get(p.name), class_lines=bootstrap_class_lines().get(p.name))
+        tmp = kept.with_name(f"{kept.name}.{os.getpid()}.tmp")
+        tmp.write_text(text, encoding="utf-8")
+        os.replace(tmp, kept)
+    return kept
+
+
+def _library_members(cxx: str, std: str) -> list[tuple[Path, Path, list[str]]]:
+    """The runtime library's members in D5's order, the runtime's sources, the vendored C, then the prelude's modules: each
+    as (source, object, flags), the object under build/compiled/members by the member's key. A member is compiled again
+    only when what it is made from changed: an edit of one source compiles that one, and a pipeline edit lowers the
+    preludes again but compiles only those whose text it changed."""
+    jobs = max(1, int(os.environ.get("BELLA_JOBS") or os.cpu_count() or 1))
+    preludes = [*(p for p, _ in PRELUDE), *NATIVE_IN_PYTHON, *RUNTIME_PYTHON]
+    unlowered = [p for p in preludes if not (BUILD / "preludes" / f"{p.stem}-{_prelude_key(p)}.cpp").exists()]
+    if len(unlowered) > 1 and jobs > 1:
+        with ProcessPoolExecutor(min(jobs, len(unlowered))) as pool:
+            list(pool.map(_lower_prelude, unlowered))
+    lowered = [_lower_prelude(p) for p in preludes]
+    headers = _runtime_headers()
+    members: list[tuple[Path, Path, list[str]]] = []
+    for src, flags, own in ([(u, RUNTIME_FLAGS, headers) for u in SOURCES]
+                            + [(u, [*VENDORED_FLAGS, *VENDORED[u.parent]], tuple(h.read_bytes() for h in VENDORED_H)) for u in VENDORED_C]
+                            + [(cpp, PRELUDE_FLAGS, headers) for cpp in lowered]):
+        stem = f"prelude_{src.stem.rpartition('-')[0]}" if src.parent.name == "preludes" else f"{src.stem}{'.c' if src.suffix == '.c' else ''}"
+        members.append((src, BUILD / "members" / f"{stem}-{_member_key(src.read_bytes(), own, flags, cxx, std)}.o", flags))
+    return members
 
 
 def runtime_library(cxx: str = CXX, std: str = STD) -> Path:
-    out = BUILD / f"runtime-{_runtime_key(cxx, std)}"
-    lib = out / "libbella.a"
+    """The runtime library, keyed by its members' keys in their order: the same members make the same archive (`ar D`, no
+    dates), whether each was compiled now or kept."""
     with _Lock(BUILD / "runtime.lock"):
+        members = _library_members(cxx, std)
+        out = BUILD / f"runtime-{_key(*(o.name.encode() for _, o, _ in members), b'ar rcsD')}"
+        lib = out / "libbella.a"
         if lib.exists():
             return lib
-        out.mkdir(parents=True, exist_ok=True)
-        units = [(u, RUNTIME_FLAGS) for u in SOURCES] + [(u, [*VENDORED_FLAGS, *VENDORED[u.parent]]) for u in VENDORED_C]
-        for p in [*(p for p, _ in PRELUDE), *NATIVE_IN_PYTHON, *RUNTIME_PYTHON]:
-            cpp = out / f"prelude_{p.stem}.cpp"
-            cpp.write_text(to_cpp(p.read_text(encoding="utf-8"), f"<bella prelude {p.name}>", f"bella::prelude_{p.stem.lstrip('_')}", prelude=True,
-                                  frames=bootstrap_frames().get(p.name), class_lines=bootstrap_class_lines().get(p.name)),
-                           encoding="utf-8")
-            units.append((cpp, PRELUDE_FLAGS))
-        objs = [out / f"{u.stem}{'.c' if u.suffix == '.c' else ''}.o" for u, _ in units]   # zlib's crc32.c beside the runtime's units
+        (BUILD / "members").mkdir(parents=True, exist_ok=True)
+        missing = [(src, obj, flags) for src, obj, flags in members if not obj.exists()]
+
+        def made(member: tuple[Path, Path, list[str]]) -> None:
+            src, obj, flags = member
+            tmp = obj.with_name(f"{obj.name}.{os.getpid()}.tmp")
+            _compile(src, tmp, flags, cxx, std)
+            os.replace(tmp, obj)
+
         with ThreadPoolExecutor(max(1, int(os.environ.get("BELLA_JOBS") or os.cpu_count() or 1))) as pool:
-            list(pool.map(lambda uo: _compile(uo[0][0], uo[1], uo[0][1], cxx, std), zip(units, objs, strict=True)))
-        subprocess.run(["ar", "rcs", str(lib) + ".tmp", *map(str, objs)], check=True)
+            list(pool.map(made, missing))
+        out.mkdir(parents=True, exist_ok=True)
+        subprocess.run(["ar", "rcsD", str(lib) + ".tmp", *(str(o) for _, o, _ in members)], check=True)
         os.replace(str(lib) + ".tmp", lib)
     return lib
 
@@ -899,13 +980,15 @@ def _object(cpp: str, name: str, cxx: str, std: str, flags: list[str] = PROGRAM_
     if obj.exists():
         return obj
     obj.parent.mkdir(parents=True, exist_ok=True)
-    # parallel builds compile the same unit: each from a file of its own, or one reads another's half
-    src = obj.with_name(f"{obj.stem}.{os.getpid()}.cpp")
-    src.write_text(cpp, encoding="utf-8")
-    tmp = obj.with_name(obj.name + f".{os.getpid()}.tmp")
-    _compile(src, tmp, flags, cxx, std)
-    os.replace(tmp, obj)
-    src.unlink()
+    with _UnitLock(obj):
+        if not obj.exists():
+            # each build from a file of its own, though the lock makes one compile it: one reads no other's half
+            src = obj.with_name(f"{obj.stem}.{os.getpid()}.cpp")
+            src.write_text(cpp, encoding="utf-8")
+            tmp = obj.with_name(obj.name + f".{os.getpid()}.tmp")
+            _compile(src, tmp, flags, cxx, std)
+            os.replace(tmp, obj)
+            src.unlink()
     return obj
 
 

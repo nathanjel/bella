@@ -56,7 +56,7 @@ def test_what_separates_a_lean_build_is_in_its_keys() -> None:
         lean = build_module._unit_flags(flags, "lean")
         assert lean == [*flags, "-DBELLA_LEAN"] and build_module._unit_flags(flags, "exact") is flags
         assert build_module._object_key("int x;\n", "g++", "c++26", lean) != build_module._object_key("int x;\n", "g++", "c++26", flags)
-    for unaware in (build_module.runtime_library, build_module._runtime_key, build_module.lowered_unit, build_module.to_cpp,
+    for unaware in (build_module.runtime_library, build_module._library_members, build_module._member_key, build_module.lowered_unit, build_module.to_cpp,
                     build_module.main_unit):
         assert "fidelity" not in inspect.signature(unaware).parameters, unaware.__name__
     assert not any("BELLA_LEAN" in f for f in [*build_module.RUNTIME_FLAGS, *build_module.PRELUDE_FLAGS, *build_module.VENDORED_FLAGS])

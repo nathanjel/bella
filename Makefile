@@ -163,6 +163,7 @@ targets-closure:
 prune-builds:
 	@find build/compiled -mindepth 1 -maxdepth 1 -type d -name '*-*' -mmin +1440 -exec rm -rf {} + 2>/dev/null || true
 	@find build/compiled/units -type f -mtime +7 -delete 2>/dev/null || true
+	@find build/compiled/members build/compiled/preludes -type f -mtime +7 -delete 2>/dev/null || true
 
 lint:
 	$(PY) -m ruff check . && $(PY) -m mypy

@@ -40,10 +40,10 @@ def test_rl_1210_the_keys_hold_the_compilers_identity(monkeypatch: pytest.Monkey
         return
     version = subprocess.run(["g++", "-dumpfullversion"], capture_output=True, text=True, check=True).stdout.strip()
     assert version.encode() in B._compiler_identity("g++")
-    obj, lib = B._object_key("int x;", "g++", "c++26", []), B._runtime_key("g++", "c++26")
+    obj, member = B._object_key("int x;", "g++", "c++26", []), B._member_key(b"int x;", (), [], "g++", "c++26")
     monkeypatch.setattr(B, "_compiler_identity", lambda cxx: b"g++ 99.0.0 another-target")
     assert B._object_key("int x;", "g++", "c++26", []) != obj
-    assert B._runtime_key("g++", "c++26") != lib
+    assert B._member_key(b"int x;", (), [], "g++", "c++26") != member      # each member of the runtime library (its key, below)
 
 
 LOOP = '''

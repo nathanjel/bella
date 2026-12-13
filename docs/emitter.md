@@ -284,8 +284,10 @@ not yet anywhere: subclasses of `str`, `tuple`, `list` and the other C++ types (
 
 `python3 pipeline/build.py --run prog.py args...` lowers the program and the modules it imports
 (section 4a), compiles each at `-O1` under `build/compiled/units/` and links them with `libbella.a`,
-which is the runtime sources and the compiled prelude at `-O2`, built once per content hash
-(sources, prelude, the compiler's own Python, the flags) under a lock, so parallel builds share it.
+which is the runtime sources at `-O2` and the compiled prelude, each member kept by its own key (a
+source by its text, the headers, its flags and the compiler; a prelude by its lowered text, itself kept by
+the prelude's text and the compiler's own Python) and the archive by its members, under a lock, so
+parallel builds share it (design section 10, "The build").
 The program's `main` is `run_main`: the builtins module and `sys`, the prelude modules (each runs
 as the module it names; an `__all__` goes into builtins), the built-in modules' specs, then
 `__main__`. At the end the modules' globals are released (section 4a), stdout is flushed, and an uncaught exception prints CPython's

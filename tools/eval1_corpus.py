@@ -28,6 +28,7 @@ import os
 import subprocess
 import sys
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -53,12 +54,25 @@ def syntax_warnings(level: int | str) -> str:
 
 
 def prebuild() -> None:
-    """Compile each case before the harness runs it: a closure takes longer than a case's time limit
-    the first time, and the units are shared, so one case at a time spends the CPUs on one compiler
-    per unit. A case that does not build fails when the harness runs it, with the build's own words."""
-    for case in sorted(CASES.glob("*.py")):
-        if case.name[0] in "CX":
-            subprocess.run([sys.executable, str(ROOT / "pipeline" / "build.py"), case.name], capture_output=True, check=False, cwd=CASES)
+    """Compile each case before the harness runs it: a closure takes longer than a case's time limit the first time. The
+    first case builds alone with every job (the runtime library is every build's first need, and takes them all); the rest
+    build a few at once, the jobs (BELLA_JOBS, else the CPUs) shared among them so that no more compilers run than before,
+    each unit made by one build while the others that need it wait for it (pipeline/build.py, _UnitLock): a build's own
+    work in Python, lowering and staging, no longer waits for the one before. A case that does not build fails when the
+    harness runs it, with the build's own words."""
+    cases = [case for case in sorted(CASES.glob("*.py")) if case.name[0] in "CX"]
+    jobs = max(1, int(os.environ.get("BELLA_JOBS") or os.cpu_count() or 1))
+    workers = max(1, min(4, jobs // 2))
+    shared = {**os.environ, "BELLA_JOBS": str(max(1, jobs // workers))}
+
+    def one(case: Path, env: dict[str, str] | None = None) -> None:
+        subprocess.run([sys.executable, str(ROOT / "pipeline" / "build.py"), case.name], capture_output=True, check=False, cwd=CASES,
+                       env=env)
+
+    if cases:
+        one(cases[0])
+    with ThreadPoolExecutor(workers) as pool:
+        list(pool.map(lambda case: one(case, shared), cases[1:]))
 
 
 def run(level: int | str = 1, census: Path | None = None) -> dict[str, bool]:
