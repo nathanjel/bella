@@ -366,6 +366,14 @@ class _Lower:
             if not reps or not reps <= {"int", "obj"}:
                 raise _NotTyped("a value the branches give as machine values")
             joined = T.T(n, "int" if reps == {"int"} else "obj")
+            if n in self.method_owners:
+                # a method call's object both branches give (`(a if c else b).m()`): its method's temporary is declared
+                # before it here, not in each branch, so the load after the if assigns it and unwinding lets go of the
+                # object first (RL-1208; review A60)
+                meth = T.Declare(T.T(self.method_owners[n], "meth"))
+                then = [x for x in then if x != meth]
+                other = [x for x in other if x != meth]
+                declared.append(meth)
             declared.append(T.Declare(joined))
             scope.temps[n] = joined
         scope.assigned = then_scope.assigned & else_scope.assigned
@@ -500,10 +508,13 @@ def _stores(s: object, name: str) -> bool:
 
 
 def _deleted(s: object) -> set[str]:
-    """The locals an L2 statement (or anything in it) deletes, a handler's name at its end included."""
+    """The locals an L2 statement (or anything in it) deletes, a handler's name at its end included: L2 keeps that name in
+    the handler (`G.Handler.name`), and the emitter writes its `e = None; del e` (review A60)."""
     if isinstance(s, G.Delete) and s.ref.kind == "local":
         return {s.ref.id}
     out: set[str] = set()
+    if isinstance(s, G.Handler) and s.name is not None and s.name.kind == "local":
+        out.add(s.name.id)
     if isinstance(s, tuple):
         for x in s:
             out |= _deleted(x)

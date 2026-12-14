@@ -141,7 +141,8 @@ class _Checker:
             fixed = () if args == ("()",) else None if len(args) == 2 and args[1] == "..." else args
             if fixed is not None and len(fixed) != len(o.items):
                 self.fail(code, f"t{t.n} has type {t.type!r}, but the tuple made has {len(o.items)} items")
-        elif isinstance(o, G.Load) and o.ref.type not in (G.OBJECT, t.type):
+        elif isinstance(o, G.Load) and o.ref.type not in (G.OBJECT, t.type) and not subtype(o.ref.type, t.type):
+            # a name narrowed below the temporary's type (an arm of `w if c else Node()` where `w` is a Sub) is within it
             self.fail(code, f"t{t.n} has type {t.type!r}, but it loads {o.ref.id!r} of type {o.ref.type!r}")
 
     def stored_type(self, code: G.Code, r: G.NameRef, v: G.Atom) -> None:

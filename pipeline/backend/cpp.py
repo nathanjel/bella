@@ -70,9 +70,10 @@ BELLA_LEAN BELLA_LOOK BELLA_IS_LEAN
 """.split())
 # Every name the emitter makes matches this (review 2026-11-03, A9-20); a Python name that matches
 # it, or that C++ reserves, is escaped.
-# The typed bodies' (pipeline/l4/lower.py): tvN, tvbN, tvaN and ctr_*.
+# The typed bodies' (pipeline/l4/lower.py): tvN, tvbN, tvaN, ctr_* and the guards' site_, fn_, held_, init_ and list_ (a region's
+# CALL_LIST_APPEND; review A60).
 _COMPILER_NAME = re.compile(r"^(t\d+|e\d+|h\d+|u\d+|gen1|cur1|fin\d+|ended\d+|raised\d+|after\d+|broke\d+|K_\d+|S_\w*|code_\w*|f_\w*|py\w*"
-                            r"|tv\d+|tvb\d+|tva\d+|ctr_\w*|(?:site|fn|held|init)_tvb?\d+|hold_tvb?\d+_(?:f|\d+)|closure\d+)$")
+                            r"|tv\d+|tvb\d+|tva\d+|ctr_\w*|(?:site|fn|held|init|list)_tvb?\d+|hold_tvb?\d+_(?:f|\d+)|closure\d+)$")
 
 _BINARY = {"+": "Add", "-": "Sub", "*": "Mul", "/": "TrueDiv", "//": "FloorDiv", "%": "Mod", "**": "Pow",
            "<<": "LShift", ">>": "RShift", "&": "And", "|": "Or", "^": "Xor", "@": "MatMul"}

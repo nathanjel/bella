@@ -433,9 +433,17 @@ class _Code:
             a = self._expr(e)
         finally:
             self.expr_line = saved
-        if isinstance(a, G.Temp) and e.type != G.OBJECT:
+        if isinstance(a, G.Temp) and e.type != G.OBJECT and self.arms_within(e):
             self.types.setdefault(a.n, e.type)   # the innermost expression's when two hold one temporary: each bounds its value
         return a
+
+    @staticmethod
+    def arms_within(e: L.Expr) -> bool:
+        """A conditional or boolean expression's value is one of its arms': its temporary has the expression's type only where
+        each arm's is within it (an arm mypy finds unreachable keeps its own type), else it is object's, as C1's rule says of
+        what Bella cannot establish (review A60). An arm of no type is taken as the claim says, as `within` takes one."""
+        arms = (e.body, e.orelse) if isinstance(e, L.IfExp) else (e.left, e.right) if isinstance(e, L.BoolOp) else ()
+        return all(x.type == G.OBJECT or subtype(x.type, e.type) for x in arms)
 
     def _expr(self, e: L.Expr) -> G.Atom:
         match e:
