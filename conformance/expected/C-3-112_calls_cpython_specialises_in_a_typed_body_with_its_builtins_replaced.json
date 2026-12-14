@@ -1,0 +1,12 @@
+{
+ "case": "C-3-112_calls_cpython_specialises_in_a_typed_body_with_its_builtins_replaced.py",
+ "clause": "C-3-112",
+ "spec": "section 3",
+ "status": "P1",
+ "source": "Python/bytecodes.c (LOAD_GLOBAL_BUILTIN, CALL_STR_1, CALL_BUILTIN_O, CALL_BUILTIN_FAST, CALL_LEN); Objects/longobject.c (PyNumber_ToBase)",
+ "recorded_with": "3.15.2",
+ "authoritative": true,
+ "stdout": "as built: (3, 1, 2, ['0-0x0', '1-0x1', '2-0x2', '0/0x0/0x1/(0, 0)', '1/0x1/0x2/(0, 1)', '0:0x0', '1:0x1']) []\nhex in builtins: (2, ['0-h', '1-h']) ['fake hex', 'fake hex']\nhex in builtins, directly entered: (1, ['0/h/h/(0, 0)', '1/h/h/(0, 1)']) ['fake hex', 'fake hex', 'fake hex', 'fake hex']\nhex in builtins, a method's body: (4, ['2:h', '3:h']) ['fake hex', 'fake hex']\nlen in builtins: (-1, ['0-0x0', '1-0x1']) ['fake len']\nstr in builtins: (2, 0, ['s-0x0', 's-0x1', 's/0x0/0x1/s']) ['fake str', 'fake str', 'fake str', 'fake str']\nstr in builtins under another global: (2, ['0o0-0x0', '0o1-0x1']) []\nstr restored: (2, 5, ['0-0x0', '1-0x1', '4:0x0']) []\nhex replaced inside the body: (5, ['0x0/0x0', '0x1/h', 'h/h', 'h/0x3', '0x4/0x4']) ['fake hex', 'fake hex', 'fake hex', 'fake hex']\nand after it: (2, ['0-0x0', '1-0x1']) []\n",
+ "stderr": "",
+ "exit_code": 0
+}
