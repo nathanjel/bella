@@ -326,6 +326,85 @@ def test_rl_1222_a_name_is_stored_at_its_targets_line() -> None:
     ''', {}, typed=frozenset({"Managed.__enter__", "Noisy.__init__", "annotated", "assign", "augmented", "make"}))
 
 
+def test_rl_1222_a_signal_at_a_loops_turn_says_the_targets_line() -> None:
+    """The finding's own program and its variants: a signal at a loop's turn, the body's last statement a multi-line store
+    (a name, an augmented name, two names, a float, after a subscript store), in a region, a typed body and a boxed loop."""
+    same_regions('''
+        import signal
+
+        class Interrupted(Exception):
+            pass
+
+        def interrupt(signum: int, frame: object) -> None:
+            raise Interrupted
+
+        def assign(n: int) -> None:
+            ends: list[int] = []
+            for i in range(n):
+                last = (
+                    i
+                )
+
+        def augmented(n: int) -> int:
+            total = 0
+            for i in range(n):
+                total += (
+                    i
+                )
+            return total
+
+        def unpacked(n: int) -> int:
+            a = 0
+            b = 0
+            for i in range(n):
+                a, b = (
+                    i,
+                    a
+                )
+            return a + b
+
+        def floats(n: int) -> float:
+            x = 0.0
+            for i in range(n):
+                x = (
+                    x
+                    + 1.5
+                )
+            return x
+
+        def boxed(n: int) -> None:
+            seen: dict[int, int] = {}
+            for i in range(n):
+                seen[0] = i
+                last = (
+                    seen
+                )
+
+        def nested(n: int) -> int:
+            k = 0
+            for i in range(1):
+                for j in range(n):
+                    k = (
+                        j
+                    )
+            return k
+
+        signal.signal(signal.SIGALRM, interrupt)
+        for spin in (assign, augmented, unpacked, floats, boxed, nested, assign):
+            signal.setitimer(signal.ITIMER_REAL, 0.05)
+            try:
+                spin(10**14)
+            except Interrupted as exc:
+                tb = exc.__traceback__
+                lines = []
+                while tb is not None:
+                    lines.append(tb.tb_lineno)
+                    tb = tb.tb_next
+                print(spin.__name__, lines)
+            signal.setitimer(signal.ITIMER_REAL, 0)
+    ''', {"assign": 1, "boxed": 1}, typed=frozenset({"augmented"}))
+
+
 def test_rl_1222_a_class_bodys_own_stores_are_at_cpythons_lines() -> None:
     """A class body's stores of its own, seen by a namespace from `__prepare__` that warns at each store: `__module__`,
     `__qualname__` and `__firstlineno__` at the class code's first line (a decorator's), `__doc__` at the docstring's,
