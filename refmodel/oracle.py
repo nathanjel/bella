@@ -209,7 +209,11 @@ CURRENT: World | None = None             # the world whose program objects _norm
 
 def _norm(v: Any) -> Any:
     """Tagged values compare by tag on both sides, an object that revives by its number, and one of the
-    program's objects by its place in the program's list."""
+    program's objects by its place in the program's list. One of CPython's objects of the program is named before anything
+    is read of it: a read is a plain one of its instance storage, which gives an object whose dict was deleted an ordinary
+    dict (the model's _settle), and the model's side of a call reads nothing of its arguments (seed 99991's deaths)."""
+    if CURRENT is not None and not isinstance(v, RefObject) and type(v) in CURRENT.real_classes:
+        return ("O", CURRENT.which(v))
     if hasattr(v, "revival"):
         return ("R", v.revival)
     if isinstance(v, (RefObject, Tagged)) and getattr(v, "tag", None) is not None:

@@ -1370,6 +1370,28 @@ def test_a_class_call_d_49_covers_is_not_compared_question_88() -> None:
         w.close()
 
 
+def test_a_methods_call_reads_nothing_of_its_object_seed_99991() -> None:
+    """Seed 99991: a ring that gives B's shared keys the order x, cv; a method installed on B; then on another instance of B
+    `del o.__dict__`, a call of that method and two stores in the order cv, x, whose values die as the object's next dict
+    holds them. CPython's side of the call once read `revival` and `tag` of its object to name it (`_norm`), a plain read that
+    gives an object whose dict was deleted an ordinary dict, where the model's side read nothing: the values died in the order
+    stored under CPython and in the keys' order in the model. The oracle names the program's objects before reading them,
+    and the two sides agree; a plain read on both sides still gives the ordinary dict (CPython's own rule, the model's
+    _settle)."""
+    from refmodel.oracle import World
+    probe = ("cv", ("T", "t19"), "x", ("T", "t20"))
+    ring = ("ring", (1,), "x", "cv", (("T", "t1"),), (None,), "w", None)
+    for then, deaths in (("call", ["t20", "t19"]), ("get", ["t19", "t20"])):
+        w = World(cycles=True, buffers=True, modules=True, namespaces=True)
+        try:
+            w.apply(ring)
+            w.apply(("install_method", 1, "y"))
+            w.apply(("del_dict", 3, then, "y", 56, probe))     # raises Mismatch if the two sides differ
+            assert w.last_deaths == deaths, (then, w.last_deaths)
+        finally:
+            w.close()
+
+
 def test_a_metaclass_mro_is_what_lookups_walk() -> None:
     """mro_internal (RL-314): a replaced MRO decides lookups from then on, under a new version, so
     a cache entry of the old order cannot match."""
