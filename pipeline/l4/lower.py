@@ -58,7 +58,7 @@ class _Values:
     declared: set[int] = field(default_factory=set)   # a value both branches of an if give: declared before it, assigned there
     found: dict[int, tuple[str, str]] = field(default_factory=dict)   # a method load's direct target: its function's C++
                                                                       # variable (null: no hit) and the body to enter
-    appends: dict[int, str] = field(default_factory=dict)   # a region's `o.append` load: the flag that its receiver is an exact list
+    appends: dict[int, str] = field(default_factory=dict)   # an `o.append` load: the flag that its receiver is an exact list
 
 
 def _name(a: T.T) -> str:
@@ -304,9 +304,10 @@ def _let_go(args: tuple[T.Atom, ...], moved: set[int], values: _Values) -> list[
 
 def _specialised(name: str, op: T.Call, func: C.CName, moved: set[int], generic: C.CExpr, values: _Values,
                  unit: Unit) -> list[C.CStmt]:
-    """A region's call CPython specialises, made directly where the guard holds (CALL_STR_1: the str type with one argument;
-    CALL_BUILTIN_O and CALL_BUILTIN_FAST: a built-in), each the call the generic one ends in for that callable; the arguments
-    stay the caller's and go after it, the last first, then the callable, as the generic call lets go of them."""
+    """A call CPython specialises (in a region or a typed body), made directly where the guard holds (CALL_STR_1: the str
+    type with one argument; CALL_BUILTIN_O and CALL_BUILTIN_FAST: a built-in), each the call the generic one ends in for that
+    callable; the arguments stay the caller's and go after it, the last first, then the callable, as the generic call lets go
+    of them."""
     given = tuple(_obj(a, unit, values) for a in op.args)
     if op.builtin == "str":
         guard: C.CExpr = C.CCall("rt::is_str_type", (C.CMethod(func, "get"),))

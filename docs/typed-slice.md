@@ -309,7 +309,8 @@ after_4:;
   `UnboundLocalError` at CPython's line) unless every path to the loop binds the local and the function deletes it nowhere.
   The loop's variable is stored at each turn, so it is CPython's after the loop, after an empty loop and after an exception.
   A signal is looked for at each turn, where the boxed loop looks.
-* **CPython's specialised calls, made directly inside regions only** (the author's B): `str(x)` of one argument
+* **CPython's specialised calls, made directly** inside regions (the author's B) and, since 2026-12-14, in typed bodies too
+  (the author's B on Question 90; a specialised call is no gain that makes a body typed): `str(x)` of one argument
   (`CALL_STR_1`: when the value is the str type, `PyObject_Str`); a built-in's call (`CALL_BUILTIN_O`, `CALL_BUILTIN_FAST`:
   when the value is a built-in that is no unbound method descriptor, `call_builtin` with its own self); `o.append(x)`
   (`CALL_LIST_APPEND`: for an exact list, no method load and `list_append`, list's type being immutable). Each is the call the
@@ -324,6 +325,10 @@ after_4:;
 **Held by** `conformance/cases/C-3-109` and `C-3-110` (what may change between a region's turns; C-3-110's builtins replaced),
 `pipeline/tests/test_loop_regions.py` (which loops are regions, the bounds' guard, an unbound local, `range` rebound inside a
 region, a signal's handler raising at a region's turn, the specialised calls' guards), the compiled corpus and the six targets.
+In typed bodies by `C-3-111` and `C-3-112` (`str` shadowed in the globals, and `str`, `hex` and `len` replaced in builtins,
+before a call and from inside the body; a function a typed body enters directly and a method's body; a list subclass's own
+`append`, one replaced in the loop, another object's; arguments that raise and that die at the call) and
+`pipeline/tests/test_typed_calls.py`; the corpus's typed bodies and regions the same before and after (37 and 15).
 
 **Measured** (callgrind, instructions a turn with the start subtracted, `bench/rows.py`): `strings` 3,187 -> 2,980 with the
 region alone, 2,329 with the specialised calls, against CPython's 2,341 (Question 89's hand-patched forecast was 2,287);
@@ -336,5 +341,5 @@ strs (a float, a bytes, a big int, a bool: a str constant is an atom since 2026-
 the boxed body reads, so a constant's identity is CPython's `co_consts` entry's), floats,
 while loops, loops nested in other statements, calls with keywords, and methods of classes other than the main module's. E1,
 which moved with the slice, is done (RL-494: a traceback entry's line inside a statement of several lines is CPython's
-instruction's, `pipeline/tests/test_traceback_lines.py`). C3's loop regions are section 7; the specialised calls are made inside
-regions only, and typed bodies still make the generic calls (the author's B on Question 89).
+instruction's, `pipeline/tests/test_traceback_lines.py`). C3's loop regions are section 7; the specialised calls are made in
+regions (the author's B on Question 89) and in typed bodies (the author's B on Question 90).

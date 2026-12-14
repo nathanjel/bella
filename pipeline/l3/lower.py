@@ -236,8 +236,9 @@ class _Lower:
                 # out, or gives keywords, is the generic call of what the load found, which binds them (RL-1204)
                 direct = key if key is not None and key in self.methods and self.methods[key] == self.method_args.get(t.n) else None
                 self.direct_calls += direct is not None
-                # in a region, `o.append(x)` with one argument: an exact list's append, made directly (CALL_LIST_APPEND)
-                appended = self.region and direct is None and name == "append" and self.method_args.get(t.n) == 2
+                # `o.append(x)` with one argument: an exact list's append, made directly (CALL_LIST_APPEND; in a region, Question
+                # 89's 1 B, and in a typed body, Question 90's 1 B)
+                appended = direct is None and name == "append" and self.method_args.get(t.n) == 2
                 typed = T.T(t.n, "meth")
                 scope.temps[t.n] = typed
                 return [T.Let(typed, T.LoadMethod(o, name, direct, appended))]
@@ -320,10 +321,10 @@ class _Lower:
         direct = name if self.direct.get(name) == len(values) else None
         init = name if direct is None and self.inits.get(name) == len(values) + 1 else None
         self.direct_calls += direct is not None or init is not None
-        # in a region (the author's B on Question 89: the specialised calls inside regions), str of one argument and any
-        # built-in made directly where the value is one
+        # str of one argument and any built-in made directly where the value is one (CPython's specialised calls: in a region,
+        # the author's B on Question 89, and in a typed body, the author's B on Question 90); not a gain that makes a body typed
         builtin = None
-        if self.region and direct is None and init is None:
+        if direct is None and init is None:
             builtin = "str" if name == "str" and len(values) == 1 else "builtin"
         typed = T.T(t.n, "obj")
         scope.temps[t.n] = typed
@@ -565,8 +566,11 @@ def _int_params(code: G.Code) -> tuple[str, ...]:
                                 "row: ints past 63 bits, an int subclass, a subclass's own method, the method replaced in the "
                                 "middle of a loop, an attribute named as the method on one instance, an attribute deleted, "
                                 "`__dict__` written to, a property over an attribute, `__init__` returning something, "
-                                "`__slots__`, recursion through direct method calls, D-45 and D-46), the compiled corpus, the "
-                                "six targets"),
+                                "`__slots__`, recursion through direct method calls, D-45 and D-46), C-3-111 and C-3-112 (CPython's "
+                                "specialised calls in a typed body: str shadowed in the globals and str, hex and len replaced in "
+                                "builtins, before the call and from inside the body; a list subclass's append, one replaced in "
+                                "the loop, another object's; arguments that raise and that die at the call), the compiled "
+                                "corpus, the six targets"),
         Obligation("fact_sound", "exactness from literals, range and int's own operations under the guards; machine ints only "
                                  "under certificates validation/certificates.py proves at each build (rung 2's checker, used); "
                                  "a call direct only while its guard finds a function of the callee's code in the global; an "
@@ -574,12 +578,15 @@ def _int_params(code: G.Code) -> tuple[str, ...]:
                                  "first entry's version, at the entry's place; a method call direct only while that entry finds "
                                  "a function of the method's code on the class, nothing of the name on the object and no "
                                  "`__getattr__`; a class call direct only while the class's call would enter an `__init__` of "
-                                 "that code (rt::init_function). A check build (BELLA_CHECK_SITE_HITS, BELLA_CHECK_INIT_ENTRY) "
-                                 "makes the generic plan at every inline hit and stops on a difference"),
+                                 "that code (rt::init_function); a call made as CPython's specialised form (CALL_STR_1, "
+                                 "CALL_BUILTIN_O and its kin, CALL_LIST_APPEND; Question 90's 1 B) only while its guard holds "
+                                 "at that call, the generic call otherwise. A check build (BELLA_CHECK_SITE_HITS, "
+                                 "BELLA_CHECK_INIT_ENTRY) makes the generic plan at every inline hit and stops on a difference"),
         Obligation("terminates", "one walk of the body"),
     ),
     discharge=Discharge.TESTED, status="tested",
-    evidence=("conformance/cases/C-6-32", "conformance/cases/C-3-108", "pipeline/tests/test_typed_slice.py",
+    evidence=("conformance/cases/C-6-32", "conformance/cases/C-3-108", "conformance/cases/C-3-111", "conformance/cases/C-3-112",
+              "pipeline/tests/test_typed_slice.py",
               "pipeline/tests/test_typed_methods.py", "validation/tests/test_certificates.py", "make compiled-corpus",
               "make targets-compiled"),
 ))
