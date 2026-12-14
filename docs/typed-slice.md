@@ -327,7 +327,7 @@ region, a signal's handler raising at a region's turn, the specialised calls' gu
 
 **Measured** (callgrind, instructions a turn with the start subtracted, `bench/rows.py`): `strings` 3,187 -> 2,980 with the
 region alone, 2,329 with the specialised calls, against CPython's 2,341 (Question 89's hand-patched forecast was 2,287);
-`dicts` 4,222 -> 3,338 against CPython's 3,806. The wall times wait for a quiet host.
+`dicts` 4,222 -> 3,338 against CPython's 3,806. By time (2026-12-14, `20c92f8`, best of seven, CPython in the same minutes, the host's load about 2 to 4 of 16): `strings` 102.3 ms against 98.7 (1.04: at CPython's count of instructions, not yet at its time), `dicts` 148.1 against 149.5 (0.99).
 
 ## 8. Not yet
 
