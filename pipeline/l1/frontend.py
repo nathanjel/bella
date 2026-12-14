@@ -279,6 +279,14 @@ def _copy_loc[N: ast.AST](new: N, old: ast.AST) -> N:
     return ast.copy_location(new, old)
 
 
+def _at_line[N: ast.AST](tree: N, line: int) -> N:
+    """Every located node of `tree` on `line` (0: no line of its own, the line in force; RL-1222)."""
+    for n in ast.walk(tree):
+        if isinstance(n, (ast.stmt, ast.expr, ast.excepthandler, ast.arg, ast.keyword, ast.alias, ast.pattern)):
+            n.lineno = n.end_lineno = line
+    return tree
+
+
 def _as_module(tree: object) -> ast.Module:
     assert isinstance(tree, ast.Module)
     return tree
@@ -628,9 +636,12 @@ class _Annotations:
         self.classes.pop()
         head = c.body[:1] if doc is not None else []
         if any(index is not None for _, _, index in entries):
-            head.append(ast.fix_missing_locations(_copy_loc(ast.Assign(
+            made = ast.fix_missing_locations(_copy_loc(ast.Assign(
                 targets=[ast.Name(id=condition_name, ctx=ast.Store())],
-                value=ast.Call(func=_intrinsic("set"), args=[], keywords=[])), c)))
+                value=ast.Call(func=_intrinsic("set"), args=[], keywords=[])), c))
+            if c.decorator_list:      # stored at the class body's first line, its first decorator's (RL-1222)
+                _at_line(made, c.decorator_list[0].lineno)
+            head.append(made)
         tail: list[ast.stmt] = []
         if entries:
             fn = _annotate_function(entries, ast.Name(id=condition_name, ctx=ast.Load()), self.future, c)
@@ -1296,7 +1307,10 @@ class _ClassBodies:
             prologue.append(_setup_annotations())      # PEP 563: codegen_body, before the docstring
         doc = _docstring(c.body)
         if doc is not None:
-            body = [store("__doc__", ast.Constant(doc)), *body[1:]]
+            docstore = store("__doc__", ast.Constant(doc))
+            ast.copy_location(docstore, body[0])     # STORE_NAME __doc__ at the docstring's line (RL-1222)
+            ast.fix_missing_locations(docstore)
+            body = [docstore, *body[1:]]
         epilogue = [store("__static_attributes__", ast.Tuple(elts=[ast.Constant(a) for a in attributes], ctx=ast.Load()))]
         classdict = _needs_classdict(c, self.future)
         c.bella_classdict = classdict  # type: ignore[attr-defined]
@@ -1304,8 +1318,12 @@ class _ClassBodies:
             epilogue.append(store("__classdictcell__", _intrinsic("classdictcell")))
         if classcell:
             epilogue += [store("__classcell__", _intrinsic("classcell")), ast.Return(_intrinsic("classcell"))]
+        for s in prologue:                           # at the class code's first line: a decorator's when there is one
+            _at_line(_copy_loc(s, c), first)
+        for s in epilogue:                           # no location of their own in CPython (the codegen's
+            _at_line(_copy_loc(s, c), 0)             # NO_LOCATION): line 0, so they say no line and keep the
+                                                     # body's last one (RL-1222)
         for s in [*prologue, *epilogue]:
-            _copy_loc(s, c)
             ast.fix_missing_locations(s)
         c.body = [*prologue, *body, *epilogue]
         return c
@@ -1695,7 +1713,12 @@ class _Match(ast.NodeTransformer):
         order of the stores is the optimizer's, and depends on which names are fast locals, which the next level knows
         (pipeline/l1/captures.py)."""
         if len(names) < 2:
-            return [_assign(n, ast.Name(id=self.captures[n], ctx=ast.Load())) for n in names]
+            one = [_assign(n, ast.Name(id=self.captures[n], ctx=ast.Load())) for n in names]
+            for st in one:                       # stored at the case's pattern, as CPython's STORE (RL-1222)
+                assert isinstance(st, ast.Assign)
+                ast.copy_location(st, pattern)
+                ast.copy_location(st.targets[0], pattern)
+            return one
         captured, plan = capture_plan(pattern)
         assert captured == names, (captured, names)
         stores = ast.Assign(targets=[ast.Tuple(elts=[ast.Name(id=n, ctx=ast.Store()) for n in names], ctx=ast.Store())],

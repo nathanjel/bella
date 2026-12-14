@@ -1,5 +1,5 @@
 """Review A60 (codex gpt-6.3-astra and a Claude panel, `0319f73..701aec9`: RL-1208's order, folding's common constants, loop
-regions): the findings fixed, those commits' own and one older, each a program compiled and run beside CPython, with the
+regions): the findings fixed, those commits' own and two older, each a program compiled and run beside CPython, with the
 regions the kept C++ shows.
 
 * RL-1218: a method call whose object both arms of a conditional give, in a typed body or a region: the method's temporary
@@ -7,6 +7,7 @@ regions the kept C++ shows.
 * RL-1219: a local an `except ... as` deleted is read with a check in a region (`UnboundLocalError`, not the old object);
 * RL-1220: a region's CALL_LIST_APPEND guard (`list_tvN`) is one of the emitter's names, so a Python name of that spelling is
   escaped (the C++ did not compile);
+* RL-1222 (older; the author's B on Question 91): a name's store, and a class body's own stores, at CPython's lines;
 * RL-1223 (older, `de71c65`): a name narrowed to a program's subclass, as an arm of a conditional or boolean expression,
   builds (wf2 refused it)."""
 from __future__ import annotations
@@ -173,4 +174,211 @@ def test_rl_1223_a_narrowed_name_in_a_conditional_expression() -> None:
 
         print(stored(True), stored(False), walrus(True), walrus(False))
         print(checked(Sub(), True), checked(Sub(), False), checked(Node(), True), unreachable(Node()))
+    ''', {})
+
+
+def test_rl_1222_a_name_is_stored_at_its_targets_line() -> None:
+    """Every kind of name store whose value ends on a later line than its target, the old value's finaliser warning with
+    `stacklevel=2` (a `showwarning` printing the line): an assignment, an annotated one, a parenthesised tuple of targets
+    over two lines, an augmented one, a `for` target, a `with ... as`, an `import ... as`, a walrus, a match capture, a
+    `nonlocal` store, an `except ... as` whose type is on a later line, a module's global. CPython's STORE_FAST, STORE_DEREF,
+    STORE_NAME and STORE_GLOBAL carry the target's position (an except clause's, the clause's); six of them said the
+    value's last line before (RL-1222)."""
+    if not _HAVE_CXX:
+        return
+    same_regions('''
+        import warnings
+        from collections.abc import Iterator
+        from types import TracebackType
+
+
+        class Noisy:
+            def __init__(self, label: str) -> None:
+                self.label = label
+
+            def __del__(self) -> None:
+                warnings.warn(self.label, stacklevel=2)
+
+
+        def shown(message: Warning | str, category: type[Warning], filename: str, lineno: int, file: object = None,
+                  line: str | None = None) -> None:
+            print("line", lineno, str(message))
+
+
+        def make(label: str) -> Noisy:
+            return Noisy(label)
+
+
+        def several(n: int) -> list[Noisy]:
+            return [Noisy(f"item {k}") for k in range(n)]
+
+
+        class Managed:
+            def __enter__(self) -> Noisy:
+                return Noisy("entered")
+
+            def __exit__(self, t: type[BaseException] | None, v: BaseException | None, tb: TracebackType | None) -> None:
+                return None
+
+
+        def assign() -> None:
+            x: object = Noisy("assign old")
+            x = (
+                make("assign new")
+            )
+
+
+        def annotated() -> None:
+            x: object = Noisy("annotated old")
+            y: object = (
+                make("y")
+            )
+            x = y
+
+
+        def unpacked() -> None:
+            a: object = Noisy("a old")
+            b: object = Noisy("b old")
+            (a,
+             b) = make("a new"), make("b new")
+
+
+        def augmented() -> None:
+            s = "s"
+            t = Noisy("aug")
+            t = None  # type: ignore[assignment]
+            s += (
+                "t"
+            )
+
+
+        def looped() -> None:
+            for x in several(
+                2
+            ):
+                pass
+
+
+        def within() -> None:
+            x: object = Noisy("with old")
+            with Managed(
+            ) as x:
+                pass
+
+
+        def imported() -> None:
+            p: object = Noisy("import old")
+            from os import (
+                path as p
+            )
+
+
+        def walrus() -> None:
+            x: object = Noisy("walrus old")
+            if (x := (
+                make("walrus new")
+            )):
+                pass
+
+
+        def captured(subject: list[object]) -> None:
+            x: object = Noisy("capture old")
+            match subject:
+                case [
+                    x
+                ]:
+                    pass
+
+
+        def enclosing() -> None:
+            x: object = Noisy("cell old")
+
+            def inner() -> None:
+                nonlocal x
+                x = (
+                    make("cell new")
+                )
+            inner()
+
+
+        def handler() -> None:
+            e: object = Noisy("except old")
+            try:
+                raise KeyError
+            except (
+                KeyError
+            ) as e:
+                pass
+
+
+        warnings.showwarning = shown
+        warnings.simplefilter("always")
+        for f in (assign, annotated, unpacked, augmented, looped, within, imported, walrus, enclosing, handler):
+            print(f.__name__)
+            f()
+        captured([make("subject")])
+        g: object = Noisy("global old")
+        g = (
+            make("global new")
+        )
+        del g
+        print("end")
+    ''', {}, typed=frozenset({"Managed.__enter__", "Noisy.__init__", "annotated", "assign", "augmented", "make"}))
+
+
+def test_rl_1222_a_class_bodys_own_stores_are_at_cpythons_lines() -> None:
+    """A class body's stores of its own, seen by a namespace from `__prepare__` that warns at each store: `__module__`,
+    `__qualname__` and `__firstlineno__` at the class code's first line (a decorator's), `__doc__` at the docstring's,
+    `__static_attributes__`, `__classdictcell__` and `__classcell__` at the line of the body's last instruction (CPython
+    gives them no line of their own)."""
+    if not _HAVE_CXX:
+        return
+    same_regions('''
+        import warnings
+
+
+        class Recording(dict[str, object]):
+            def __setitem__(self, key: str, value: object) -> None:
+                warnings.warn(key, stacklevel=2)
+                super().__setitem__(key, value)
+
+
+        class Meta(type):
+            @classmethod
+            def __prepare__(mcs, name: str, bases: tuple[type, ...], /, **kw: object) -> Recording:
+                return Recording()
+
+
+        def deco(c: type) -> type:
+            return c
+
+
+        def shown(message: Warning | str, category: type[Warning], filename: str, lineno: int, file: object = None,
+                  line: str | None = None) -> None:
+            print("line", lineno, str(message))
+
+
+        warnings.showwarning = shown
+        warnings.simplefilter("always")
+
+
+        @deco
+        class Shown(metaclass=Meta):
+            """the docstring"""
+            x: int = 1
+
+            def method(self) -> None:
+                self.y = 2
+
+            def other(self) -> str:
+                return super().__repr__()
+
+
+        class Plain(metaclass=Meta):
+            z = (
+                3
+            )
+
+
+        print("end")
     ''', {})

@@ -147,9 +147,9 @@ static Ref f_Point(rt::PyFunction* fn, rt::Args args) {
     py_1_1classdict_1_1 = rt::make_cell();
     BELLA_LOOK();
     Ref t1, t2, t3;
+    frame.line = 5;
     t1 = Ref::share(ns);
     rt::store_deref(py_1_1classdict_1_1, std::move(t1));
-    frame.line = 5;
     t1 = rt::runtime_call("class_module", ns, M, {});
     rt::store_name(ns, S_dunder_module, std::move(t1));
     rt::store_name(ns, S_dunder_qualname, Ref::share(K_1));
@@ -168,7 +168,6 @@ static Ref f_Point(rt::PyFunction* fn, rt::Args args) {
     t3 = rt::make_function(code_Point_moved, f_Point_moved, M, Obj{}, Obj{}, {}, t2.get());
     t2 = Ref{};
     rt::store_name(ns, S_moved, std::move(t3));
-    frame.line = 5;
     t1 = rt::build_tuple({K_3, K_4});
     rt::store_name(ns, S_dunder_static_attributes, std::move(t1));
     t1 = Ref::share(py_1_1classdict_1_1.get());

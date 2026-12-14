@@ -130,7 +130,9 @@ class _Code:
         elif isinstance(node, L.ClassBody):
             kind = "classbody"
             if s.needs_classdict:
-                # LOAD_LOCALS; STORE_DEREF __classdict__, before anything else the body does
+                # LOAD_LOCALS; STORE_DEREF __classdict__, before anything else the body does, at its first line
+                first = next((st.line for st in node.body if st.line), 0)
+                self.at(first)
                 self.emit(G.Store(G.NameRef("cell", "__classdict__"), self.let(G.Locals())))
             self.block(node.body)
             name = node.qualname.rsplit(".", 1)[-1]
@@ -282,6 +284,8 @@ class _Code:
                     ty = self.expr(h.type) if h.type is not None else None
                     if ty is not None and not isinstance(ty, G.Temp):
                         ty = self.let(G.Copy(ty))
+                    if h.type is not None:       # CHECK_EXC_MATCH and the name's store at the clause's own line, after a
+                        self.at(h.line)          # type on a later one (RL-1222)
                     match_ = self.captured()
                     name = self.ref(h.name, "store") if h.name is not None else None
                     lowered.append(G.Handler(match_, ty if isinstance(ty, G.Temp) else None, name, self.sub(h.body)))
@@ -330,6 +334,7 @@ class _Code:
         assert len(names) == len(t.elts)
         fast = set(co_varnames(self.scope)) - set(co_cellvars(self.scope)) if self.scope.function_like else set()
         values = [self.expr(item) for item in value.items]
+        self.at(captures.line)                   # the stores at the case's pattern (RL-1222)
         for i in store_order(captures, [name in fast for name in names]):
             self.emit(G.Store(self.ref(names[i], "store"), values[i]))
 
@@ -337,6 +342,8 @@ class _Code:
         match t:
             case L.NameTarget(id=name):
                 ref = self.ref(name, "store")
+                if not expression_temporary(name, self.scope.synthetic) and name not in self.scope.synthetic:
+                    self.at(t.line)              # STORE_FAST/NAME/GLOBAL/DEREF at the target's position (RL-1222)
                 # the target's claimed type where the value is within it; a value outside it (a store a coded `# type: ignore`
                 # lets through) is one whose correspondence Bella cannot establish, so the reference is object's (C1, the
                 # author's words; RL-1206)
