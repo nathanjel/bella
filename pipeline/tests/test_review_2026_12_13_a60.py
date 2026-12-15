@@ -8,6 +8,7 @@ regions the kept C++ shows.
 * RL-1220: a region's CALL_LIST_APPEND guard (`list_tvN`) is one of the emitter's names, so a Python name of that spelling is
   escaped (the C++ did not compile);
 * RL-1222 (older; the author's B on Question 91): a name's store, and a class body's own stores, at CPython's lines;
+  its residue (Question 92): try/except*'s own work at no line, the original group let go of before the last match;
 * RL-1223 (older, `de71c65`): a name narrowed to a program's subclass, as an arm of a conditional or boolean expression,
   builds (wf2 refused it)."""
 from __future__ import annotations
@@ -403,6 +404,196 @@ def test_rl_1222_a_signal_at_a_loops_turn_says_the_targets_line() -> None:
                 print(spin.__name__, lines)
             signal.setitimer(signal.ITIMER_REAL, 0)
     ''', {"assign": 1, "boxed": 1}, typed=frozenset({"augmented"}))
+
+
+def test_rl_1222_try_except_star_at_cpythons_lines() -> None:
+    """RL-1222's residue (the author's fix, Question 92): try/except*'s own work after a clause runs at no line under CPython
+    (a finaliser's warning says -1), the name's clean-up at the line in force; the original group dies when the reraise's
+    preparation takes it, before the last match is given back (a function's catch lets go of it there, a generator's handler
+    before its POP_EXCEPT). Every shape: the whole group matched, a partial match over two clauses, an unnamed clause after one
+    that matches nothing, a clause that raises, what is left re-raised, else and finally, a generator that yields inside a
+    clause, except* inside a clause and inside a plain handler, and a group thrown into a generator by a handler of it."""
+    same_regions('''
+        import warnings
+        from collections.abc import Generator, Iterator
+
+
+        def shown(message, category, filename, lineno, file=None, line=None):  # type: ignore[no-untyped-def]
+            print(f"  line {lineno} {message}")
+
+
+        warnings.showwarning = shown
+        warnings.simplefilter("always")
+
+
+        class Noisy(Exception):
+            def __init__(self, label: str) -> None:
+                super().__init__(label)
+                self.label = label
+
+            def __del__(self) -> None:
+                warnings.warn(f"{self.label} dies", stacklevel=2)
+
+
+        class Other(Exception):
+            def __del__(self) -> None:
+                warnings.warn("other dies", stacklevel=2)
+
+
+        class Group(ExceptionGroup):
+            def __del__(self) -> None:
+                warnings.warn(f"group {self.message} dies", stacklevel=2)
+
+            def derive(self, excs):  # type: ignore[no-untyped-def]
+                return Group(self.message + "'", excs)
+
+
+        def whole() -> None:
+            try:
+                raise Group("g", [Noisy("a")])
+            except* Noisy as e:
+                print("  caught", len(e.exceptions))
+                x = 1
+            print("  after", x)
+
+
+        def partial() -> None:
+            try:
+                raise Group("g", [Noisy("a"), Other()])
+            except* Noisy as e:
+                print("  noisy", len(e.exceptions))
+            except* Other as o:
+                print("  other", len(o.exceptions))
+            print("  after")
+
+
+        def unnamed_and_none() -> None:
+            try:
+                raise Group("g", [Noisy("a")])
+            except* Other:
+                print("  never")
+            except* Noisy:
+                print("  noisy")
+                y = 2
+            print("  after", y)
+
+
+        def body_raises() -> None:
+            try:
+                try:
+                    raise Group("g", [Noisy("a")])
+                except* Noisy as e:
+                    print("  raising")
+                    raise Noisy("b")
+            except Exception as outer:
+                tb = outer.__traceback__
+                lines = []
+                while tb is not None:
+                    lines.append(tb.tb_lineno)
+                    tb = tb.tb_next
+                print("  outer", type(outer).__name__, lines)
+                del outer
+            print("  after")
+
+
+        def left_over() -> None:
+            try:
+                try:
+                    raise Group("g", [Noisy("a"), Other()])
+                except* Noisy:
+                    print("  noisy")
+            except ExceptionGroup as rest:
+                tb = rest.__traceback__
+                lines = []
+                while tb is not None:
+                    lines.append(tb.tb_lineno)
+                    tb = tb.tb_next
+                print("  rest", len(rest.exceptions), lines)
+                del rest
+            print("  after")
+
+
+        def with_else_finally() -> None:
+            for k in range(2):
+                try:
+                    if k:
+                        raise Group("g", [Noisy("a")])
+                except* Noisy as e:
+                    print("  caught")
+                else:
+                    print("  else")
+                finally:
+                    print("  finally")
+            print("  after")
+
+
+        def gen() -> Iterator[int]:
+            try:
+                raise Group("g", [Noisy("a")])
+            except* Noisy as e:
+                yield 1
+                print("  resumed")
+            yield 2
+
+
+        def generator() -> None:
+            for v in gen():
+                print("  got", v)
+            print("  after")
+
+
+        def nested() -> None:
+            try:
+                raise Group("g", [Noisy("a")])
+            except* Noisy as e:
+                try:
+                    raise Group("h", [Other()])
+                except* Other as o:
+                    print("  inner")
+                print("  outer clause")
+            print("  after")
+
+
+        def inside_plain() -> None:
+            try:
+                raise ValueError
+            except ValueError:
+                try:
+                    raise Group("g", [Noisy("a")])
+                except* Noisy as e:
+                    print("  caught in a handler")
+                print("  handler goes on")
+            print("  after")
+
+
+        def receiver() -> Generator[int, None, None]:
+            try:
+                yield 1
+            except* Noisy as e:
+                print("  received", len(e.exceptions))
+            yield 2
+
+
+        def thrown() -> None:
+            g = receiver()
+            next(g)
+            try:
+                raise Group("g", [Noisy("t")])
+            except Group as eg:
+                print("  thrown in:", g.throw(eg))
+                try:
+                    raise
+                except Group as again:
+                    print("  re-raised", again.message)
+                    del again
+                del eg
+            print("  after")
+
+
+        for f in (whole, partial, unnamed_and_none, body_raises, left_over, with_else_finally, generator, nested, inside_plain, thrown):
+            print(f.__name__)
+            f()
+    ''', {}, typed=frozenset())
 
 
 def test_rl_1222_a_class_bodys_own_stores_are_at_cpythons_lines() -> None:

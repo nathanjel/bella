@@ -489,11 +489,14 @@ void gen_handling_push(Generator* g, int k) {     // the except clause's PUSH_EX
     ++g->handling;
 }
 void gen_handling_pop(Generator* g, int k) {      // POP_EXCEPT
+    // what the clause caught goes first, then the exception being handled: the same object but where try/except* has made
+    // its last match the one handled, and there CPython's PREP_RERAISE_STAR has taken the original off the stack before
+    // POP_EXCEPT gives the match back (RL-1222's residue, Question 92)
+    g->errors[static_cast<std::size_t>(k)].reset();
     Obj exc = handled_exceptions().back();
     handled_exceptions().pop_back();
     --g->handling;
     decref(exc);
-    g->errors[static_cast<std::size_t>(k)].reset();
 }
 [[noreturn]] void gen_rethrow(Generator* g, int k) {
     std::unique_ptr<PyError> taken = std::move(g->errors[static_cast<std::size_t>(k)]);

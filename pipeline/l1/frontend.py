@@ -2007,7 +2007,10 @@ class _TryStar(ast.NodeTransformer):
 
     The clause runs inside `try: %raise_handled(match) except: ...`, which is how an evaluator running on CPython makes
     the match the exception being handled (it cannot set it); compiled, %eg_match has already set it, and the raise adds
-    nothing. Every statement of the clause's own work is at the except* line (LOC(handler)). The else and finally blocks
+    nothing. The match and its name are at the except* line (LOC(handler)); the name's clean-up and the append of what is left
+    at the line in force (NO_LOCATION: the body's last line, the clause's where nothing matched, none after the body raised);
+    what the body raises joins the list at no line, and so does the statement's own work from the reraise's preparation on
+    (CPython's blocks with no location of their own: the frame says -1 there, RL-1222). The else and finally blocks
     are the statement's own; a return, break or continue in a clause is CPython's SyntaxError before this runs."""
 
     def visit_TryStar(self, node: ast.TryStar) -> Any:
@@ -2042,24 +2045,32 @@ class _TryStar(ast.NodeTransformer):
             if h.name is not None:
                 clause += at(h, _assign(h.name, name(match)))
             clause += at(h, _assign(match, ast.Constant(None)))
-            gather = ast.Try(body=list(h.body), handlers=at(h, ast.ExceptHandler(type=None, name=None, body=at(h, ast.Expr(ast.Call(
-                func=ast.Attribute(value=name(raised), attr="append", ctx=ast.Load()), args=[call("exception")], keywords=[]))))),
+            # what the clause's body raises joins the list at no line (CPython's cleanup_body handler: NO_LOCATION, a block
+            # of its own, so the frame says none, -1; RL-1222)
+            gather = ast.Try(body=list(h.body), handlers=[_at_line(_copy_loc(ast.ExceptHandler(type=None, name=None, body=[ast.Expr(
+                ast.Call(func=ast.Attribute(value=name(raised), attr="append", ctx=ast.Load()), args=[call("exception")],
+                         keywords=[]))]), h), -1)],
                 orelse=[], finalbody=[])
             clause += at(h, gather)
-            if h.name is not None:                   # name = None; del name, on both ways out of the clause
-                clause += at(h, _assign(h.name, ast.Constant(None)), ast.Delete(targets=[ast.Name(id=h.name, ctx=ast.Del())]))
+            if h.name is not None:                   # name = None; del name, on both ways out of the clause, at the line in
+                clause += [_at_line(_copy_loc(st, h), 0) for st in (  # force (NO_LOCATION: the body's last, or none)
+                    _assign(h.name, ast.Constant(None)), ast.Delete(targets=[ast.Name(id=h.name, ctx=ast.Del())]))]
             handled = ast.Try(body=at(h, ast.Expr(call("raise_handled", name(match)))),
                               handlers=at(h, ast.ExceptHandler(type=None, name=None, body=clause)), orelse=[], finalbody=[])
             handler_body += at(h, ast.If(test=ast.Compare(left=name(match), ops=[ast.IsNot()], comparators=[ast.Constant(None)]),
                                          body=[handled], orelse=[]))
         last = node.handlers[-1]
-        handler_body += at(last,
-                           ast.Expr(ast.Call(func=ast.Attribute(value=name(raised), attr="append", ctx=ast.Load()), args=[name(rest)], keywords=[])),
-                           _assign(rest, ast.Constant(None)),
-                           _assign(res, call("prep_reraise_star", name(orig), name(raised))),
-                           _assign(orig, ast.Constant(None)), _assign(raised, ast.Constant(None)),
-                           ast.If(test=ast.Compare(left=name(res), ops=[ast.IsNot()], comparators=[ast.Constant(None)]),
-                                  body=[ast.Expr(call("reraise_star", name(res)))], orelse=[]))
+        # what is left joins the list at the line in force (the last clause's line where it matched nothing, else its body's
+        # last or none: NO_LOCATION), and the rest is the statement's own, at no line (CPython: from PREP_RERAISE_STAR to
+        # POP_EXCEPT, a block of its own; what dies there says -1; RL-1222)
+        handler_body.append(_at_line(_copy_loc(ast.Expr(ast.Call(func=ast.Attribute(value=name(raised), attr="append", ctx=ast.Load()),
+                                                                    args=[name(rest)], keywords=[])), last), 0))
+        handler_body += [_at_line(_copy_loc(st, last), -1) for st in (
+                         _assign(rest, ast.Constant(None)),
+                         _assign(res, call("prep_reraise_star", name(orig), name(raised))),
+                         _assign(orig, ast.Constant(None)), _assign(raised, ast.Constant(None)),
+                         ast.If(test=ast.Compare(left=name(res), ops=[ast.IsNot()], comparators=[ast.Constant(None)]),
+                                body=[ast.Expr(call("reraise_star", name(res)))], orelse=[]))]
         out = ast.Try(body=node.body, handlers=at(first, ast.ExceptHandler(type=None, name=None, body=handler_body)),
                       orelse=node.orelse, finalbody=node.finalbody)
         return ast.copy_location(out, node)

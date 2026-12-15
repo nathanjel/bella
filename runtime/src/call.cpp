@@ -3265,9 +3265,34 @@ Ref i_raise_handled(Obj, Args a) {
     positional_only(a, "raise_handled", 1, 1);
     reraise_as_is(a.pos(0));
 }
+// PREP_RERAISE_STAR takes the original exception off the stack (CALL_INTRINSIC_2 consumes its inputs): the handler's caught
+// C++ exception holds it no more, so it dies where the statement lets go of it, at no line, before the handled exception (the
+// last match) is given back at POP_EXCEPT; CPython's order of the two (RL-1222's residue; the author's fix, Question 92). The
+// caller is try/except*'s own handler (pipeline/l1 _TryStar), whose clauses' catches are closed by then; only a caught
+// exception that is that original is let go of, so any other the thread is handling is left as it is. A generator's or a
+// coroutine's handler keeps what it caught in the generator (gen_handling_push), not in a catch, and lets go of it before
+// the handled exception at its POP_EXCEPT (gen_handling_pop): the innermost catch there may be a caller's, and is not touched
+void let_go_of_caught(Obj original) noexcept {
+    const detail::FrameRecord* f = detail::current_frame();
+    if (f != nullptr && (f->code->flags & (0x20 | 0x80 | 0x200)) != 0) return;   // CO_GENERATOR, CO_COROUTINE, CO_ASYNC_GENERATOR
+    if (!std::current_exception()) return;
+    try {
+        throw;
+    } catch (PyError& e) {
+        if (e.exc.get() != original) return;
+        if (detail::raising_owner() == &e) {     // its mark too: what it pointed at may die now
+            detail::raising() = Obj{};
+            detail::raising_owner() = nullptr;
+        }
+        e.exc = Ref{};
+    } catch (...) {
+    }
+}
 Ref i_prep_reraise_star(Obj, Args a) {
     positional_only(a, "prep_reraise_star", 2, 2);
-    return prep_reraise_star(a.pos(0), a.pos(1));
+    Ref res = prep_reraise_star(a.pos(0), a.pos(1));
+    let_go_of_caught(a.pos(0));
+    return res;
 }
 Ref i_reraise_star(Obj, Args a) {
     positional_only(a, "reraise_star", 1, 1);
