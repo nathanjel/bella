@@ -3033,7 +3033,10 @@ Ref exception_setstate(Obj self, Args a) {       // BaseException___setstate___i
     }
     return none_ref();
 }
-Ref traceback_lineno(Obj self) { return int_from_i64(static_cast<Traceback*>(self.object())->line); }
+Ref traceback_lineno(Obj self) {                 // tb_lineno_get: None for an entry at no line
+    std::int64_t line = static_cast<Traceback*>(self.object())->line;
+    return line < 0 ? none_ref() : int_from_i64(line);
+}
 Ref traceback_next(Obj self) {                   // tb_next_get: the entry one call deeper, or None
     Obj next = static_cast<Traceback*>(self.object())->next.get();
     return is_kind(next, Kind::Traceback) ? Ref::share(next) : none_ref();

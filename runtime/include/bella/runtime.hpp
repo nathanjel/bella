@@ -1015,6 +1015,7 @@ void leave_quiet_frame() noexcept;
 struct ResumedFrame {
     std::uint64_t id = 0;
     Ref frame_obj;
+    Generator* owner = nullptr;                  // the generator it is part of (set when the generator is made)
 };
 // What a frame shows to the builtins that read their caller (globals(), a lazy import's declaration).
 // A frame CPython does not have (the prelude's, an inlined comprehension's) is not linked in.

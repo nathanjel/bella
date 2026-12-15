@@ -12,6 +12,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <string_view>
+#include <exception>
+#include <typeinfo>
 #include <fcntl.h>
 #include <dlfcn.h>
 #include <pthread.h>
@@ -3072,7 +3074,8 @@ Ref i_call_sites(Obj, Args a) {
     Ref out = list_new({});
     for (detail::FrameRecord* f = detail::current_frame(); f != nullptr; f = f->caller) {
         if (!f->code->shown) continue;
-        Ref file = str_new(f->code->filename), name = str_new(f->code->name), line = int_from_i64(f->line);
+        // a frame at no line (an instruction CPython gives no location, as try/except*'s own work after a clause): f_lineno None
+        Ref file = str_new(f->code->filename), name = str_new(f->code->name), line = f->line < 0 ? none_ref() : int_from_i64(f->line);
         Ref site = tuple_new({file.get(), line.get(), name.get()});
         list_append(out.get(), site.get());
     }
@@ -3168,7 +3171,7 @@ Ref i_stack(Obj, Args a) {
     for (detail::FrameRecord* f = from; f != nullptr; f = f->caller) {
         if (!f->code->shown) continue;
         Ref frame = own(new FrameObject(f->code, f->module));
-        Ref line = int_from_i64(f->line);
+        Ref line = f->line < 0 ? none_ref() : int_from_i64(f->line);   // no line: f_lineno None (try/except*'s own work)
         Ref pair = tuple_new({frame.get(), line.get()});
         list_append(out.get(), pair.get());
     }
@@ -3269,24 +3272,32 @@ Ref i_raise_handled(Obj, Args a) {
 // C++ exception holds it no more, so it dies where the statement lets go of it, at no line, before the handled exception (the
 // last match) is given back at POP_EXCEPT; CPython's order of the two (RL-1222's residue; the author's fix, Question 92). The
 // caller is try/except*'s own handler (pipeline/l1 _TryStar), whose clauses' catches are closed by then; only a caught
-// exception that is that original is let go of, so any other the thread is handling is left as it is. A generator's or a
-// coroutine's handler keeps what it caught in the generator (gen_handling_push), not in a catch, and lets go of it before
-// the handled exception at its POP_EXCEPT (gen_handling_pop): the innermost catch there may be a caller's, and is not touched
+// exception that is that original is let go of, so any other the thread is handling is left as it is. A generator's handler
+// with a yield inside it keeps what it caught in the generator (gen_caught), not in a catch, and the innermost catch then may
+// be a caller's: the generator's rows are asked first
+// The innermost exception the thread's catch handles, when it is a PyError, read without a rethrow: libstdc++'s exception_ptr
+// is the thrown object's address (a GCC-only project; the size asserted), and it names the object's type
+PyError* caught_python_error() noexcept {
+    std::exception_ptr p = std::current_exception();
+    if (!p || p.__cxa_exception_type() == nullptr || *p.__cxa_exception_type() != typeid(PyError)) return nullptr;
+    static_assert(sizeof(std::exception_ptr) == sizeof(void*), "libstdc++'s exception_ptr: the thrown object's address");
+    void* object;
+    __builtin_memcpy(&object, static_cast<const void*>(&p), sizeof object);
+    return static_cast<PyError*>(object);
+}
 void let_go_of_caught(Obj original) noexcept {
     const detail::FrameRecord* f = detail::current_frame();
-    if (f != nullptr && (f->code->flags & (0x20 | 0x80 | 0x200)) != 0) return;   // CO_GENERATOR, CO_COROUTINE, CO_ASYNC_GENERATOR
-    if (!std::current_exception()) return;
-    try {
-        throw;
-    } catch (PyError& e) {
-        if (e.exc.get() != original) return;
-        if (detail::raising_owner() == &e) {     // its mark too: what it pointed at may die now
-            detail::raising() = Obj{};
-            detail::raising_owner() = nullptr;
-        }
-        e.exc = Ref{};
-    } catch (...) {
+    PyError* e = nullptr;
+    if (f != nullptr && f->resumed != nullptr && f->resumed->owner != nullptr)
+        for (auto& row : f->resumed->owner->errors)
+            if (row != nullptr && row->exc.get() == original) e = row.get();
+    if (e == nullptr) e = caught_python_error();  // a catch of the frame's own: a function's, or a generator's with no yield in it
+    if (e == nullptr || e->exc.get() != original) return;
+    if (detail::raising_owner() == e) {          // its mark too: what it pointed at may die now
+        detail::raising() = Obj{};
+        detail::raising_owner() = nullptr;
     }
+    e->exc = Ref{};
 }
 Ref i_prep_reraise_star(Obj, Args a) {
     positional_only(a, "prep_reraise_star", 2, 2);

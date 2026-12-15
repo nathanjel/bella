@@ -596,6 +596,119 @@ def test_rl_1222_try_except_star_at_cpythons_lines() -> None:
     ''', {}, typed=frozenset())
 
 
+def test_rl_1222_try_except_star_in_generators_and_a_stack_walk() -> None:
+    """The residue's other ways out: in a generator, what is left re-raised out of it, a clause that raises, and a clause that
+    yields and then raises (the original group still dies first; a generator's handler with a yield inside keeps what it
+    caught in the generator, which prep_reraise_star lets go of there); and a finaliser walking the stack at the statement's
+    own work, where CPython's frame has no line (f_lineno None in the walk, -1 in a warning)."""
+    same_regions('''
+        import logging
+        import sys
+        import traceback
+        import warnings
+        from collections.abc import Iterator
+
+
+        def shown(message, category, filename, lineno, file=None, line=None):  # type: ignore[no-untyped-def]
+            print(f"  line {lineno} {message}")
+
+
+        warnings.showwarning = shown
+        warnings.simplefilter("always")
+
+
+        raising: bool = True
+
+
+        class Noisy(Exception):
+            def __init__(self, label: str) -> None:
+                super().__init__(label)
+                self.label = label
+
+            def __del__(self) -> None:
+                warnings.warn(f"{self.label} dies", stacklevel=2)
+
+
+        class Other(Exception):
+            def __del__(self) -> None:
+                warnings.warn("other dies", stacklevel=2)
+
+
+        class Group(ExceptionGroup):
+            def __del__(self) -> None:
+                warnings.warn(f"group {self.message} dies", stacklevel=2)
+
+            def derive(self, excs):  # type: ignore[no-untyped-def]
+                return Group(self.message + "'", excs)
+
+
+        def partial_out() -> Iterator[int]:
+            yield 0
+            try:
+                raise Group("g", [Noisy("a"), Other()])
+            except* Noisy as e:
+                print("  noisy in the generator")
+            yield 1
+
+
+        def raising_clause() -> Iterator[int]:
+            yield 0
+            try:
+                raise Group("g", [Noisy("a")])
+            except* Noisy as e:
+                print("  raising in the generator")
+                if raising:
+                    raise Noisy("b")
+            yield 1
+
+
+        def unwinding_clause() -> Iterator[int]:
+            try:
+                raise Group("g", [Noisy("a")])
+            except* Noisy as e:
+                yield 0
+                if raising:
+                    raise Noisy("c")
+            yield 1
+
+
+        for make in (partial_out, raising_clause, unwinding_clause):
+            print(make.__name__)
+            try:
+                for v in make():
+                    print("  got", v)
+            except Exception as exc:
+                tb = exc.__traceback__
+                lines = []
+                while tb is not None:
+                    lines.append(tb.tb_lineno)
+                    tb = tb.tb_next
+                print("  left with", type(exc).__name__, lines)
+                del exc
+            print("  after")
+
+
+        class Walking(Exception):
+            def __del__(self) -> None:
+                for entry in traceback.extract_stack()[-3:-1]:
+                    print("  stack", entry.name, entry.lineno)
+                logging.getLogger("t").warning("dying")
+
+
+        def star() -> None:
+            try:
+                raise ExceptionGroup("g", [Walking()])
+            except* Walking as e:
+                print("  caught")
+            print("  after")
+
+
+        logging.basicConfig(format="  log %(funcName)s %(lineno)s %(message)s", stream=sys.stdout)
+        print("walking")
+        star()
+    ''', {}, typed=frozenset())
+
+
 def test_rl_1222_a_class_bodys_own_stores_are_at_cpythons_lines() -> None:
     """A class body's stores of its own, seen by a namespace from `__prepare__` that warns at each store: `__module__`,
     `__qualname__` and `__firstlineno__` at the class code's first line (a decorator's), `__doc__` at the docstring's,
