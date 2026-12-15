@@ -35,7 +35,7 @@ What is modelled (design document, section 3, as revised by review rounds two an
   and an object dies when its count reaches zero, with CPython's order (measured on 3.15.2):
   its finaliser, then its ``__slots__`` (the most-derived class's first, each class's sorted by
   name, as CPython sorts them when it makes the class), then its ``__dict__``-backed values in the *class's* shared-keys order
-  (``RefClass.keys``: the sorted ``__static_attributes__``, then each name in the order any
+  (``RefClass.keys``: the ``__static_attributes__`` tuple in its order, then each name in the order any
   instance first stored it), or, once the dict is a separate object, the dict's release. A
   dict made by exposure stays split and releases its values in key order; a dict installed by
   ``obj.__dict__ = d`` is ordinary and releases them in insertion order. An exposed dict is an
@@ -503,7 +503,8 @@ class RefDict(dict[Any, Any]):
     def store(self, key: Any, value: Any) -> None:
         if self.split is not None:
             if type(key) is not str:
-                self.split = None           # insertdict on a split table: a combined one first
+                if key not in self:         # insertdict: a key the table has is replaced, split (RL-1232); a new one combines it
+                    self.split = None
             elif key not in self:
                 self.note_key(key)
         old = self.get(key)
@@ -656,15 +657,15 @@ class RefClass:
         # that derives from one (whose metaclass derives from that metaclass): nothing a lookup found is kept for it
         self.unversioned: bool = any(b.unversioned for b in self.bases)
         self.version = NO_VERSION if self.unversioned else VERSIONS.issue()
-        # the shared keys of its instances' dicts, in CPython's order: the compiler's sorted
-        # __static_attributes__, then each name the first time any instance stores it
+        # the shared keys of its instances' dicts, in CPython's order: __static_attributes__ in the tuple's order (the
+        # compiler's is sorted; a metaclass may give another), then each name the first time any instance stores it
         # A class has thirty places (dk_usable, _PyDict_NewKeysForClass): each key takes one, and so does each instance made
         # while more than one is left (_PyObject_InitInlineValues: "it will shrink by one before each new object"). A class
         # that has made some thirty instances therefore takes no new name, and an instance that stores one gets an ordinary
         # dict (found by the Hypothesis machine on 2026-11-11, once an operation made instances fast enough; measured).
         self.keys: list[str] = []
         self.keys_left = SHARED_KEYS_MAX
-        for name in sorted(static_attributes):
+        for name in static_attributes:    # the tuple's order (RL-1227); the compiler's is sorted
             self.note_key(name)
         self.heap = heap if heap is not None else HEAP
         self.heap.classes.add(self)

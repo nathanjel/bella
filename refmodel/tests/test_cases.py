@@ -251,7 +251,7 @@ def test_a_class_has_thirty_places_for_its_keys() -> None:
         RefObject(shared)
     assert shared.keys_left == 30 and RefClass("S", (K,)).keys_left == 30       # and a subclass has places of its own
     known = RefClass("Known", static_attributes=("b", "a"))
-    assert known.keys == ["a", "b"] and known.keys_left == 28
+    assert known.keys == ["b", "a"] and known.keys_left == 28   # the tuple's order (RL-1227; the compiler's is sorted)
 
 
 def test_inline_field_shadows_class_attribute_and_cache_notices() -> None:
@@ -528,10 +528,38 @@ def test_attribute_values_die_in_the_class_key_order_c_9_08() -> None:
     Init = RefClass("Init", static_attributes=("b", "a"))
     init = RefObject(Init)
     O.incref(init)
-    _store(rt, init, "b", "b")
     _store(rt, init, "a", "a")
+    _store(rt, init, "b", "b")
     O.decref(init)
-    assert _deaths() == ["a", "b"]                  # __static_attributes__, sorted
+    assert _deaths() == ["b", "a"]                  # __static_attributes__ in the tuple's order (RL-1227: the compiler's is
+                                                    # sorted; CPython keeps a metaclass's order, measured)
+
+
+def test_a_split_dicts_key_given_again_as_a_str_subclass_stays_split_rl_1232() -> None:
+    """insertdict on a split table looks a key that is not an exact str up first (RL-1232): one the dict has is replaced
+    and the table stays split, so the values die in the class's key order; a new one makes it combined, and the values die
+    in insertion order (CPython 3.15.2, measured: `a, b` and `b, old, c`)."""
+    from refmodel import objects as O
+
+    class Name(str):
+        pass
+
+    for key, tag, expected in (("a", "new", ["new", "b1"]), ("c", "c1", ["b1", "a1", "c1"])):
+        _fresh_heap()
+        rt = Runtime()
+        Pair = RefClass("Pair", static_attributes=("a", "b"))
+        pair = RefObject(Pair)
+        O.incref(pair)
+        _store(rt, pair, "b", "b1")
+        _store(rt, pair, "a", "a1")
+        d = rt.expose_dict(pair)
+        v = _tagged(O.HEAP, tag)
+        d.store(Name(key), v)
+        O.decref(v)
+        assert (d.split is not None) == (key == "a"), key
+        assert _deaths() == (["a1"] if key == "a" else []), key
+        O.decref(pair)
+        assert _deaths() == expected, key
 
 
 def test_a_class_statements_static_attributes_promoted_are_its_dicts() -> None:

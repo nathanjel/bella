@@ -595,8 +595,7 @@ void delete_name(Obj ns, const Str* name) {
     }
     try {
         delitem(ns, Obj::of(name));
-    } catch (const PyError& e) {
-        if (!isinstance(e.exc.get(), exception_class("KeyError"))) rethrow(e);
+    } catch (const PyError&) {                   // any failure, not a KeyError only: CPython's NameError replaces it (RL-1233)
         raise_name_error(name);
     }
 }

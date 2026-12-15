@@ -1195,7 +1195,8 @@ Ref type_new(ClassObject* meta, Obj name_obj, Obj bases_obj, Obj ns_obj, Args kw
     for (auto& [k, v] : entries) spec.attrs.emplace_back(k->text, v);
     if (Obj sa = dict_get(ns, Obj::of(BELLA_NAME("__static_attributes__"))); is_kind(sa, Kind::Tuple))
         for (Obj s : static_cast<Tuple*>(sa.object())->items)
-            if (const Str* t = as_str(s)) spec.static_attributes.push_back(t->text);
+            if (const Str* t = as_str(s); t != nullptr && !(t->flags & HAS_ATTRIBUTES))   // PyUnicode_CheckExact
+                spec.static_attributes.push_back(t->text);
     // __new__ is a static method, __init_subclass__ and __class_getitem__ class methods
     std::vector<Ref> wrapped;                    // held until make_class takes its counts
     for (auto& [k, v] : spec.attrs) {

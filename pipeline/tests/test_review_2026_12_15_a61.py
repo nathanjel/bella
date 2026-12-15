@@ -9,7 +9,10 @@ CPython.
   the target's position, swept over every kind of store, delete and unpacking with its target on another line;
 * RL-1224, RL-1234 (older): a match's own work keeps the line in force (a class's closing stores, an except* clause's name
   clean-up after a case body), and a temporary subject dies where CPython's stack lets it go; the line in force after each
-  kind of compound statement, swept."""
+  kind of compound statement, swept;
+* RL-1227, RL-1232 (older, exotic; the model first): a class's shared keys in its `__static_attributes__` tuple's order,
+  exact strs only; a split dict given a key it has as a str subclass's object stays split;
+* RL-1233 (older, exotic): a class body's `del name` turns any failure of its namespace's `__delitem__` into NameError."""
 from __future__ import annotations
 
 from pipeline.tests.test_loop_regions import same_regions
@@ -760,5 +763,168 @@ def test_rl_1224_the_line_in_force_after_each_compound_statement() -> None:
                             a = 1
 
 
+        print("end")
+    ''', {}, typed=frozenset())
+
+
+def test_rl_1227_1232_shared_keys_and_a_split_dicts_keys() -> None:
+    """A metaclass's `__static_attributes__` out of sorted order, with a str subclass's entry, twice, and as a list; an
+    instance's exposed dict given a key it has, and a new one, as a str subclass's object, by store and by setdefault: the
+    values die in CPython's order."""
+    if not _HAVE_CXX:
+        return
+    same_regions('''
+        class Logged:
+            def __init__(self, label: str) -> None:
+                self.label = label
+
+            def __del__(self) -> None:
+                print("  del", self.label)
+
+
+        class Name(str):
+            pass
+
+
+        class Reordering(type):
+            def __new__(cls, name: str, bases: tuple[type, ...], ns: dict[str, object]) -> type:
+                given = ns.get("given")
+                if given is not None:
+                    ns["__static_attributes__"] = given
+                return super().__new__(cls, name, bases, ns)
+
+
+        class Reversed(metaclass=Reordering):
+            given = ("second", "first")
+
+            def __init__(self) -> None:
+                self.first = Logged("first")
+                self.second = Logged("second")
+
+
+        class SubclassEntry(metaclass=Reordering):
+            given = (Name("second"), "first")
+
+            def __init__(self) -> None:
+                self.first = Logged("first")
+                self.second = Logged("second")
+
+
+        class Twice(metaclass=Reordering):
+            given = ("second", "first", "second")
+
+            def __init__(self) -> None:
+                self.first = Logged("first")
+                self.second = Logged("second")
+
+
+        class AList(metaclass=Reordering):
+            given = ["second", "first"]
+
+            def __init__(self) -> None:
+                self.first = Logged("first")
+                self.second = Logged("second")
+
+
+        for cls in (Reversed, SubclassEntry, Twice, AList):
+            print(cls.__name__, vars(cls)["__static_attributes__"])
+            obj = cls()
+            del obj
+
+
+        class Pair:
+            def __init__(self) -> None:
+                self.b = Logged("b")
+                self.a = Logged("old")
+
+
+        print("replaced by an equal subclass key")
+        pair = Pair()
+        pair.__dict__[Name("a")] = Logged("a")
+        print(list(pair.__dict__))
+        del pair
+        print("setdefault of a key it has")
+        pair = Pair()
+        pair.__dict__.setdefault(Name("a"), Logged("unused"))
+        print(list(pair.__dict__))
+        del pair
+        print("a new subclass key")
+        pair = Pair()
+        pair.__dict__[Name("c")] = Logged("c")
+        print(list(pair.__dict__))
+        del pair
+        print("setdefault of a new subclass key")
+        pair = Pair()
+        pair.__dict__.setdefault(Name("c"), Logged("c"))
+        print(list(pair.__dict__))
+        del pair
+        print("end")
+    ''', {}, typed=frozenset({"AList.__init__", "Logged.__init__", "Pair.__init__", "Reversed.__init__",
+                                  "SubclassEntry.__init__", "Twice.__init__"}))
+
+
+def test_rl_1233_a_class_bodys_del_name_raises_name_error_for_any_failure() -> None:
+    """A namespace whose `__delitem__` raises RuntimeError or KeyError, at a plain `del`, an except* clause's name clean-up
+    and a `del` inside a handler: NameError with the name, the handled exception its context, as CPython's."""
+    if not _HAVE_CXX:
+        return
+    same_regions('''
+        class Raising(dict[str, object]):
+            def __delitem__(self, key: str) -> None:
+                raise RuntimeError("from delitem")
+
+
+        class Missing(dict[str, object]):
+            def __delitem__(self, key: str) -> None:
+                raise KeyError(key)
+
+
+        class Checking(type):
+            @classmethod
+            def __prepare__(mcs, name: str, bases: tuple[type, ...], /, **kw: object) -> dict[str, object]:
+                return Raising() if name.startswith("R") else Missing()
+
+
+        def shown(e: BaseException) -> None:
+            lines: list[int | None] = []
+            tb = e.__traceback__
+            while tb is not None:
+                lines.append(tb.tb_lineno)
+                tb = tb.tb_next
+            print(" ", type(e).__name__, str(e), repr(getattr(e, "name", None)), type(e.__context__).__name__, lines)
+
+
+        try:
+            class RaisingDel(metaclass=Checking):
+                x = 1
+                del x
+        except Exception as e:
+            shown(e)
+
+        try:
+            class MissingDel(metaclass=Checking):
+                x = 1
+                del x
+        except Exception as e:
+            shown(e)
+
+        try:
+            class RaisingStar(metaclass=Checking):
+                try:
+                    raise ValueError
+                except* ValueError as caught:
+                    pass
+        except Exception as e:
+            shown(e)
+
+        try:
+            class RaisingHandled(metaclass=Checking):
+                try:
+                    raise KeyError("k")
+                except KeyError:
+                    x = 1
+                    del x
+        except Exception as e:
+            shown(e)
         print("end")
     ''', {}, typed=frozenset())

@@ -16,7 +16,7 @@
 //    its validity check; an entry's `found` is BORROWED (RL-20).
 //  * Lifetimes (C-9-08): counted objects and dicts; an object dies at zero with CPython 3.15.2's
 //    order: finaliser, __slots__ (most-derived class first, each class's sorted), then the instance attributes in the
-//    class's shared-keys order (sorted __static_attributes__, then first store or attempted
+//    class's shared-keys order (__static_attributes__ in its tuple's order, then first store or attempted
 //    delete by any instance); a split dict releases in key order, an ordinary one in insertion
 //    order. A store keeps the new value before it releases the old one; a class mutation takes a
 //    new version before it releases the old attribute, which is what makes a borrowed `found` safe.
@@ -869,14 +869,15 @@ inline Obj dict_find(DictObject* d, Obj key) { return dict_find(d, key, detail::
 
 // Stores value under key (insertdict), moving in one count of value the caller holds once the
 // lookup has succeeded; a lookup that raises takes nothing. Returns the value it replaced with
-// its count (Unset if the key is new, which goes to the end). A key that is not a str makes a
-// split dict ordinary; a new str key joins its shared keys while there is room.
+// its count (Unset if the key is new, which goes to the end). A new key that is not an exact str makes a split dict
+// ordinary, after the lookup (insert_combined_dict; one the dict has is replaced and it stays split, RL-1232); a new str key
+// joins its shared keys while there is room.
 inline Obj dict_put(DictObject* d, Obj key, std::int64_t hash, Obj value) {
-    if (d->split && !detail::is_exact_str_key(key)) d->split.reset();
     if (d->indices.empty()) detail::rebuild(d, 0);
     auto [slot, ix] = detail::probe(d, key, hash);
     ++d->version;
     if (ix >= 0) return std::exchange(d->entries[static_cast<std::size_t>(ix)].value, value);
+    if (d->split && !detail::is_exact_str_key(key)) d->split.reset();
     detail::insert_new(d, key, hash, value, slot);
     return Obj{};
 }
@@ -896,10 +897,10 @@ inline void dict_store(DictObject* d, Obj key, std::int64_t hash, Obj value) {
 // dict.setdefault(key, dflt): one lookup; a missing key is inserted where it was looked for
 // (dict_setdefault_ref_lock_held). Returns the value now under key, borrowed.
 inline Obj dict_setdefault(DictObject* d, Obj key, std::int64_t hash, Obj dflt) {
-    if (d->split && !detail::is_exact_str_key(key)) d->split.reset();
     if (d->indices.empty()) detail::rebuild(d, 0);
     auto [slot, ix] = detail::probe(d, key, hash);
     if (ix >= 0) return d->entries[static_cast<std::size_t>(ix)].value;
+    if (d->split && !detail::is_exact_str_key(key)) d->split.reset();   // a new key only, after the lookup (RL-1232)
     ++d->version;
     incref(dflt);
     detail::insert_new(d, key, hash, dflt, slot);
@@ -1801,9 +1802,7 @@ inline ClassObject* make_class(const ClassSpec& spec) {
             }
     }
     c->keys = std::make_shared<SharedKeys>();
-    std::vector<std::string> statics = spec.static_attributes;
-    std::sort(statics.begin(), statics.end());
-    for (const auto& n : statics) c->keys->note(intern(n));
+    for (const auto& n : spec.static_attributes) c->keys->note(intern(n));   // the tuple's order (RL-1227)
     heap().classes.push_back(c);
     if (spec.mro_hook) {                         // the layout is read: no MRO until the metaclass's mro() gives one
         c->mro.clear();
