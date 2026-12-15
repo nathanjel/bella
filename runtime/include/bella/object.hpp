@@ -38,7 +38,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
-#ifdef BELLA_CHECK_RELEASE_PLAN
+#if defined(BELLA_CHECK_RELEASE_PLAN) || defined(BELLA_CHECK_GC_WALK)
 #include <cstdio>
 #include <cstdlib>
 #endif
@@ -3611,6 +3611,59 @@ inline void children_of(Object* o, std::vector<Object*>& out) {
     }
     if (o->flags & WEAK_REFERENCE) visit_callback(o, out);
 }
+// A collection's walk of what an exact list, tuple, dict or set holds (list_traverse, tuple_traverse, dict_traverse,
+// set_traverse): each tracked object given to `f` as children_of finds it, in its order, with no vector filled and no call per
+// child; false for any other object, which the walk asks children_of. Its loops are children_of's own for an object of
+// these kinds with neither a class's attribute storage nor a weak reference's callback. The objects walked and their order
+// are unchanged: only what a walk costs (json's construction, Question 92's 1 B). A build with BELLA_CHECK_GC_WALK asks
+// children_of beside it at every object and stops on a difference
+template <class F>
+[[gnu::always_inline]] inline bool each_plain_child(Object* o, F&& f) {
+    if (o->flags & (HAS_ATTRIBUTES | WEAK_REFERENCE)) return false;
+    auto see = [&](Obj v) {
+        if (v.is_object() && walked(v.object())) f(const_cast<Object*>(v.object()));
+    };
+    switch (o->kind) {
+        case Kind::List:
+            for (Obj v : static_cast<List*>(o)->items) see(v);
+            return true;
+        case Kind::Tuple:
+            for (Obj v : static_cast<Tuple*>(o)->items) see(v);
+            return true;
+        case Kind::Dict:
+            for (const auto& e : static_cast<DictObject*>(o)->entries)
+                if (!e.key.is_unset()) {
+                    see(e.value);
+                    see(e.key);
+                }
+            return true;
+        case Kind::Set:
+            for (const auto& e : static_cast<SetObject*>(o)->table) see(e.key);
+            return true;
+        default:
+            return false;
+    }
+}
+// What `o` holds, each given to `f`: the plain kinds' loops inline, any other through children_of into `kids`
+template <class F>
+[[gnu::always_inline]] inline void each_child(Object* o, std::vector<Object*>& kids, F&& f) {
+#ifdef BELLA_CHECK_GC_WALK
+    {
+        std::vector<Object*> seen;
+        if (each_plain_child(o, [&](Object* k) { seen.push_back(k); })) {
+            children_of(o, kids);
+            if (kids != seen) {
+                std::fprintf(stderr, "bella: BELLA_CHECK_GC_WALK: a collection's walk of a %s differs from children_of\n",
+                             o->cls != nullptr ? o->cls->name.c_str() : "?");
+                std::abort();
+            }
+        }
+    }
+#endif
+    if (each_plain_child(o, f)) return;
+    children_of(o, kids);
+    for (Object* k : kids) f(k);
+}
 
 // subtype_clear (RefObject.gc_clear): the slots up to the built-in base, then the base's own fields and the dict at their
 // places; no finaliser and no weak reference, which the collector has seen to
@@ -3723,6 +3776,42 @@ inline void list_release(GcList& l) {
     for (Object* o : list_items(l)) unlist(o);
 }
 
+// A walk's stack, or its list of what it marked: a push inline and the growth out of line (std::vector's push_back stayed a call
+// in trial_deletion, two at each object marked gray). Its memory is only ever pointers; nothing runs while it is used
+class WalkStack {
+public:
+    WalkStack() = default;
+    WalkStack(const WalkStack&) = delete;
+    WalkStack& operator=(const WalkStack&) = delete;
+    ~WalkStack() { ::operator delete(items_); }
+    [[gnu::always_inline]] void push(Object* o) {
+        if (size_ == capacity_) [[unlikely]] grow();
+        items_[size_++] = o;
+    }
+    Object* pop() { return items_[--size_]; }
+    bool empty() const { return size_ == 0; }
+    void restart(Object* o) {                    // empty, then `o`
+        size_ = 0;
+        push(o);
+    }
+    void push_reversed(const std::vector<Object*>& v) {   // the last first: popped in v's order
+        for (auto it = v.rbegin(); it != v.rend(); ++it) push(*it);
+    }
+    Object* const* begin() const { return items_; }
+    Object* const* end() const { return items_ + size_; }
+private:
+    [[gnu::noinline]] void grow() {
+        std::size_t capacity = capacity_ == 0 ? 256 : 2 * capacity_;
+        auto* items = static_cast<Object**>(::operator new(capacity * sizeof(Object*)));
+        if (size_ != 0) std::memcpy(items, items_, size_ * sizeof(Object*));
+        ::operator delete(items_);
+        items_ = items;
+        capacity_ = capacity;
+    }
+    Object** items_ = nullptr;
+    std::size_t size_ = 0, capacity_ = 0;
+};
+
 // mark_gray, scan and collect_white from the roots (collector.trial_deletion): what nothing outside holds, in the order taken.
 // The trial counts are the objects' own counts, lessened in place and given back, every one, before anything runs (gc.c's
 // way, update_refs and subtract_refs on its own copy); the colours are two of the header's bits (GC_GRAY, GC_BLACK, both for
@@ -3731,55 +3820,50 @@ inline void trial_deletion(const std::vector<Object*>& roots, GcList& unreachabl
     constexpr std::uint16_t GRAY = GC_GRAY, BLACK = GC_BLACK, WHITE = GC_GRAY | GC_BLACK, COLOR = GC_GRAY | GC_BLACK;
     auto color = [](const Object* o) { return static_cast<std::uint16_t>(o->flags & COLOR); };
     auto paint = [](Object* o, std::uint16_t c) { o->flags = static_cast<std::uint16_t>((o->flags & ~(GC_GRAY | GC_BLACK)) | c); };
-    std::vector<Object*> marked, kids, stack, todo;
+    std::vector<Object*> kids, sub;
+    WalkStack marked, stack, todo;
     for (Object* root : roots) {                 // mark_gray: each reference among the reached lessens a count once
         if (color(root) != 0) continue;
         paint(root, GRAY);
-        marked.push_back(root);
-        stack.assign(1, root);
+        marked.push(root);
+        stack.restart(root);
         while (!stack.empty()) {
-            Object* o = stack.back();
-            stack.pop_back();
-            children_of(o, kids);
-            for (Object* k : kids) {
+            Object* o = stack.pop();
+            each_child(o, kids, [&](Object* k) {
                 --k->refs;
                 if (color(k) == 0) {
                     paint(k, GRAY);
-                    marked.push_back(k);
-                    stack.push_back(k);
+                    marked.push(k);
+                    stack.push(k);
                 }
-            }
+            });
         }
     }
     auto scan_black = [&](Object* from) {        // held from outside: it and all it reaches get their counts back
         paint(from, BLACK);
-        todo.assign(1, from);
-        std::vector<Object*> sub;
+        todo.restart(from);
         while (!todo.empty()) {
-            Object* o = todo.back();
-            todo.pop_back();
-            children_of(o, sub);
-            for (Object* k : sub) {
+            Object* o = todo.pop();
+            each_child(o, sub, [&](Object* k) {
                 ++k->refs;
                 if (color(k) != BLACK) {
                     paint(k, BLACK);
-                    todo.push_back(k);
+                    todo.push(k);
                 }
-            }
+            });
         }
     };
     for (Object* root : roots) {                 // scan
-        stack.assign(1, root);
+        stack.restart(root);
         while (!stack.empty()) {
-            Object* o = stack.back();
-            stack.pop_back();
+            Object* o = stack.pop();
             if (color(o) != GRAY) continue;
             if (o->refs > 0) {
                 scan_black(o);
             } else {
                 paint(o, WHITE);
                 children_of(o, kids);
-                stack.insert(stack.end(), kids.rbegin(), kids.rend());
+                stack.push_reversed(kids);
             }
         }
     }
@@ -3789,14 +3873,13 @@ inline void trial_deletion(const std::vector<Object*>& roots, GcList& unreachabl
             for (Object* k : kids) ++k->refs;
         }
     for (Object* root : roots) {                 // collect_white: from each root, in the order a walk first meets them
-        stack.assign(1, root);
+        stack.restart(root);
         while (!stack.empty()) {
-            Object* o = stack.back();
-            stack.pop_back();
+            Object* o = stack.pop();
             if (color(o) != WHITE || (o->flags & LISTED)) continue;
             list_move(o, unreachable);
             children_of(o, kids);
-            stack.insert(stack.end(), kids.rbegin(), kids.rend());
+            stack.push_reversed(kids);
         }
     }
     for (Object* o : marked) paint(o, 0);
