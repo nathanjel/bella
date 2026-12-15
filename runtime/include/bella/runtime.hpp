@@ -585,6 +585,7 @@ void check_except_type_valid(Obj spec);           // _PyEval_CheckExceptTypeVali
 // statement re-raises (_PyExc_PrepReraiseStar), None for nothing
 std::pair<Ref, Ref> eg_match(Obj exc, Obj match_type);
 Ref prep_reraise_star(Obj orig, Obj excs);
+Ref prep_reraise_star_from(PyError& caught, Obj orig, Obj raised);   // the handler's catch or row lets go of orig (RL-1225)
 Obj traceback_of(Obj exc);
 bool is_exception_instance(Obj v);               // PyExceptionInstance_Check
 bool is_sequence(Obj v);                         // PySequence_Check
@@ -1015,7 +1016,6 @@ void leave_quiet_frame() noexcept;
 struct ResumedFrame {
     std::uint64_t id = 0;
     Ref frame_obj;
-    Generator* owner = nullptr;                  // the generator it is part of (set when the generator is made)
 };
 // What a frame shows to the builtins that read their caller (globals(), a lazy import's declaration).
 // A frame CPython does not have (the prelude's, an inlined comprehension's) is not linked in.

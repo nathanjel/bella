@@ -439,6 +439,9 @@ class Emitter:
         self.code = c
         self.out: list[str] = []
         self.exits: list[_Exit] = []
+        # the exception each enclosing handler holds, innermost last: a catch's PyError, or a generator's row; None for a
+        # finally's exception edge. PREP_RERAISE_STAR lets go of its handler's (RL-1225)
+        self.handling: list[str | None] = []
         self.hidden = _hidden(c)
         self.counter = 0
         self.brokes = 0                          # the flags of a break that looks: their own numbers, the others keep theirs
@@ -734,9 +737,11 @@ class Emitter:
         self.add(indent, f"rt::gen_handling_push(gen1, {row});")
         self.enter_row(inner, indent)
         self.exits.append(_Exit("handling", row=row, restore=parent))
+        self.handling.append(None)
         self.add(indent, "{")
         self.exception_copy_of(s.finalbody, indent + 1)
         self.add(indent, "}")
+        self.handling.pop()
         self.exits.pop()
         self.cur = parent
         self.add(indent, f"cur1 = {parent};")
@@ -775,7 +780,9 @@ class Emitter:
         self.add(indent, f"rt::gen_handling_push(gen1, {row});")
         self.enter_row(inner, indent)
         self.exits.append(_Exit("handling", row=row, restore=parent))
+        self.handling.append(f"(*gen1->errors[{row}])")
         self.flat_chain(s.handlers, 0, row, indent)
+        self.handling.pop()
         self.exits.pop()
         self.cur = parent
         self.add(indent, f"rt::gen_handling_pop(gen1, {row});")
@@ -1266,9 +1273,11 @@ class Emitter:
         for name in sorted(_synthetic_stored(s.body, self.hidden), key=_creation, reverse=True):
             self.add(indent + 2, f"{self.vars[name]} = rt::none_ref();")   # stack values (RL-186)
         self.add(indent + 2, f"rt::Handling {self.aux('h')}({e}.exc);")
+        self.handling.append(None)
         self.add(indent + 2, "{")
         self.exception_copy_of(s.finalbody, indent + 3)
         self.add(indent + 2, "}")
+        self.handling.pop()
         self.add(indent + 2, f"rt::rethrow({e});")
         self.add(indent + 1, "}")
         self.add(indent + 1, f"{flag}_end:")
@@ -1301,7 +1310,9 @@ class Emitter:
         if s.orelse:
             self.add(indent + 1, f"{raised} = true;")
         self.add(indent + 1, f"rt::Handling {self.aux('h')}({e}.exc);")
+        self.handling.append(e)
         self.handlers(s.handlers, 0, e, indent + 1)
+        self.handling.pop()
         self.add(indent, "}")
         if s.orelse:
             self.add(indent, f"if (!{raised}) {{")
@@ -1515,6 +1526,12 @@ class Emitter:
                 return f"rt::call_ex({a(f)}, {ex(0, args)}, {ex(1, kwargs)}{tail})"
             case G.Runtime("slice", (start, stop, step), ()):
                 return f"rt::build_slice({a(start)}, {a(stop)}, {a(step)})"   # BUILD_SLICE: PySlice_New, the type not called (D8)
+            case G.Runtime("prep_reraise_star", (orig, raised), ()):
+                # PREP_RERAISE_STAR consumes the original: the handler that caught it lets go of it here, the handler being
+                # the innermost (the desugaring's own, desugar-try-star), named by the emitter (RL-1225)
+                if not self.handling or self.handling[-1] is None:
+                    raise AssertionError("prep_reraise_star outside the handler of a try/except*")
+                return f"rt::prep_reraise_star_from({self.handling[-1]}, {a(orig)}, {a(raised)})"
             case G.Runtime(name, args, kw):
                 tail = ""
                 if kw:

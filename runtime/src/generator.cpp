@@ -344,7 +344,6 @@ Generator::Generator(PyFunction* fn, const Code& c, Ref (*r)(Generator*), std::s
     : Object(Kind::Generator), code(&c), module(fn->module), resume(r), slots(nslots), ints(nints, 0), errors(nerrors), line(c.first_line),
       function(Ref::share(Obj::of(fn))), name(fn->name), qualname(fn->qualname) {
     cls = types().generator;
-    resumed.owner = this;
 }
 Ref make_generator(PyFunction* fn, const Code& c, Ref (*r)(Generator*), std::size_t nslots, std::size_t nints, std::size_t nerrors) {
     return own(new Generator(fn, c, r, nslots, nints, nerrors));
