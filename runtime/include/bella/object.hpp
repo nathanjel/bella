@@ -3381,7 +3381,20 @@ inline void dealloc(Object* o) {
             if (has_attributes(o) && !detail::release_attributes(static_cast<DictInstance*>(o))) return;   // then dict_dealloc
             d->flags |= DEAD;
             auto split = std::move(d->split);
-            detail::release_entries(dict_take_all(d), split.get());
+            // An ordinary dict: free_keys_object's order, each entry's key then its value, released in place: nothing reaches a
+            // dead dict (a collection walks no DEAD object; gc.get_objects stops, E-05), so the copy dict_take_all made first is
+            // spared (json's death 46.7M -> 36.8M instructions, 2026-12-15). A split dict's values in its keys' order, as before
+            if (!split && !d->cells) {
+                for (auto& e : d->entries)
+                    if (!e.key.is_unset()) {
+                        Obj k = std::exchange(e.key, Obj{});
+                        Obj v = std::exchange(e.value, Obj{});
+                        decref(k);
+                        decref(v);
+                    }
+            } else {
+                detail::release_entries(dict_take_all(d), split.get());
+            }
             detail::bury(o);
             return;
         }

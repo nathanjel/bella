@@ -546,7 +546,8 @@ these choices of implementation:
   then its instance attributes in the order of the class's shared keys.
 * Shared keys are per class: the sorted `__static_attributes__`, then each name the first time any
   instance stores it or tries to delete it (a failed `del obj.y` inserts `y`; found by the
-  Hypothesis machine). So an instance's attributes die in an order that is not its own assignment
+  Hypothesis machine). (2026-12-15, RL-1227: the tuple's exact strs in the tuple's order, which is
+  sorted as the compiler records it; a metaclass may give another, and CPython keeps it.) So an instance's attributes die in an order that is not its own assignment
   order, and the runtime must keep the per-class key order, beside the per-instance insertion
   order that `vars()` iterates. A dict made by exposure stays split (key order); one installed by
   `obj.__dict__ = d` is ordinary (insertion order).
