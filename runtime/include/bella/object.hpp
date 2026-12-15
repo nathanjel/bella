@@ -38,6 +38,10 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#ifdef BELLA_CHECK_RELEASE_PLAN
+#include <cstdio>
+#include <cstdlib>
+#endif
 #include <new>
 #include <unordered_map>
 #include <unordered_set>
@@ -343,15 +347,37 @@ inline void unlist(Object* o) {                  // out of the collection's list
     o->flags &= static_cast<std::uint16_t>(~LISTED);
 }
 inline void release_type(ClassObject* c);     // below ClassObject: a counted class let go of
-// The end of an object's memory: what the buffer names is left as a tombstone, its destructor run now as any other's. Then its
-// class is let go of, which a class a program made counts (subtype_dealloc: the type last, after the memory; RefObject.dealloc).
+// The end of an object's memory: what the buffer names past its last eight is left as a tombstone, its destructor run now as
+// any other's. Then its class is let go of, which a class a program made counts (subtype_dealloc: the type last, after the
+// memory; RefObject.dealloc).
 // The class's release is a plain call on the common path, so that the function stays small where it is inlined; only the
 // buffered path, whose compaction can throw, holds it in a guard
+// A dying candidate leaves the buffer at once when it is among the last eight (the model's buffer forgets a dying object; the
+// header has no room for its place): an object buffered by the release just before its death is found there, as a class's
+// call's instance is, buffered when its __init__ lets go of it (the methods row's exact steps, Question 90's 2 C). The others
+// keep their order; what the buffer counts (its size less its tombstones) is the same as with a tombstone
+inline bool unbuffer_recent(Object* o) {
+    Collector& c = collector();
+    std::size_t n = c.candidates.size();
+    std::size_t stop = n > 8 ? n - 8 : 0;
+    for (std::size_t i = n; i > stop; --i)
+        if (c.candidates[i - 1] == o) {
+            c.candidates.erase(c.candidates.begin() + static_cast<std::ptrdiff_t>(i - 1));
+            o->flags &= static_cast<std::uint16_t>(~BUFFERED);
+            return true;
+        }
+    return false;
+}
 template <class T>
 inline void free_object(T* o) {
     ClassObject* type = o->cls;
     if (o->flags & LISTED) [[unlikely]] unlist(o);
     if (o->flags & BUFFERED) [[unlikely]] {
+        if (unbuffer_recent(o)) {
+            delete o;
+            release_type(type);
+            return;
+        }
         struct Last {
             ClassObject* type;
             ~Last() { release_type(type); }
@@ -1305,6 +1331,20 @@ struct ClassObject : Object {
     // equal to attrs from then on; its counts are dropped first, so attrs decides when a value dies
     DictObject* dict_view = nullptr;
     std::shared_ptr<SharedKeys> keys;
+    // The release plan (detail::release_instance_dict): the promoted fields' places in the class's key order, made at the first
+    // death that needs it after the keys grew or the fields were laid out again (the methods row's exact steps, Question 90's
+    // 2 C); `covers`: every promoted field is in it, so the walk in an object's own insertion order has nothing left to take.
+    // The order is the class's keys' and the object's, as before; the plan only spares the lookups at each death
+    struct ReleasePlan {
+        const SharedKeys* keys = nullptr;
+        std::size_t size = SIZE_MAX;             // the keys' size when made; SIZE_MAX: no plan
+        std::vector<std::uint32_t> places;
+        bool covers = false;
+    } release_plan;
+    // allocate_instance's kind (the nearest of _io's types in the MRO, or none): asked of the MRO once, cleared where the MRO
+    // is replaced after the class is made (hold_mro); the methods row's exact steps
+    const ClassObject* alloc_kind = nullptr;
+    bool alloc_kind_known = false;
     // Made for its metaclass's mro(), which has given no MRO yet (RefClass mro_hook, RL-940): `mro` is empty, so a lookup
     // finds nothing and __mro__ is None, it holds no count of an MRO and is not among its bases' subclasses
     bool mro_hook = false;
@@ -1379,6 +1419,7 @@ struct ClassObject : Object {
     }
     // tp_mro replaced (Py_XSETREF): the new one's classes held, then the old one's let go of, last to first
     void hold_mro(std::vector<ClassObject*> m) {
+        alloc_kind_known = false;                // allocate_instance asks the new MRO
         std::vector<ClassObject*> old = std::exchange(mro, std::move(m));
         if ((flags & IMMORTAL) || cleared) return;
         for (ClassObject* c : mro) incref(c);
@@ -1577,6 +1618,7 @@ inline void hide_slots(ClassObject* c, const std::vector<const Str*>& names, con
             if (at == k->field_index.end()) continue;
             k->state_index[n] = at->second;
             k->field_index.erase(at);
+            k->release_plan = {};                // the fields changed: the plan is made again
             std::erase(k->slot_fields, n);
             k->hidden_fields.push_back(n);
             auto theirs = k->own_slot_names();
@@ -1622,6 +1664,7 @@ inline void lay_out_fields(ClassObject* c, const std::vector<ClassObject*>& orde
     c->state_index.clear();
     c->field_index.clear();
     c->shadowed.clear();
+    c->release_plan = {};                        // the fields laid out again: the plan is made again
     std::uint32_t i = 0;
     for (const Str* h : c->hidden_fields) c->state_index[h] = i++;      // first: a field keeps its place in every class that derives
     for (const Str* s : c->slot_fields) c->field_index[s] = i++;
@@ -2961,6 +3004,22 @@ inline void empty_graveyard() {
 // class's sorted by name, as type_new stores them), then the __dict__-backed values in the class's shared-keys
 // order, or the dict's release once it is an object of its own.
 namespace detail {
+// The class's release plan: the places of the promoted fields that its keys hold, in the keys' order (RefObject._release_dict's
+// first walk, its lookups done once); `covers` when that is every promoted field
+inline void make_release_plan(ClassObject* c) {
+    ClassObject::ReleasePlan plan;
+    plan.keys = c->keys.get();
+    plan.size = plan.keys != nullptr ? plan.keys->names.size() : 0;
+    std::size_t taken = 0;
+    if (plan.keys != nullptr)
+        for (const Str* k : plan.keys->names)
+            if (std::find(c->promoted_fields.begin(), c->promoted_fields.end(), k) != c->promoted_fields.end()) {
+                plan.places.push_back(c->field_index.at(k));
+                ++taken;
+            }
+    plan.covers = taken == c->promoted_fields.size();
+    c->release_plan = std::move(plan);
+}
 // A dying instance's __dict__-backed values in the class's key order, or the dict's own release
 // once it is an object of its own (RefObject._release_dict).
 template <class T>
@@ -2971,18 +3030,57 @@ inline void release_instance_dict(T* obj) {
         if (d->embedded == obj) d->embedded = nullptr;   // its values are detached from the dead object
         decref(d);
     } else if (obj->dict == nullptr && obj->cls->promoted_fields.size() <= 32) {
-        // the values are the promoted fields' alone: the same order, taken out into the stack before the first goes
+        // the values are the promoted fields' alone: the same order, taken out into the stack before the first goes. The
+        // class's keys first, by the class's plan (their places among the fields, made once while the keys and the fields
+        // stay as they are), then any promoted name the keys do not hold, in the object's insertion order
         std::array<Obj, 32> ranked;
         std::size_t n = 0;
-        const auto& promoted = obj->cls->promoted_fields;
+        ClassObject* cls = obj->cls;
+        const auto& promoted = cls->promoted_fields;
         auto take = [&](const Str* k) {
             if (std::find(promoted.begin(), promoted.end(), k) == promoted.end()) return;
             Obj& f = obj->field(k);
             if (!f.is_unset()) ranked[n++] = std::exchange(f, Obj{});
         };
-        if (obj->cls->keys)
-            for (const Str* k : obj->cls->keys->names) take(k);
-        for (const Str* k : obj->order) take(k);
+        const SharedKeys* keys = cls->keys.get();
+        std::size_t size = keys != nullptr ? keys->names.size() : 0;
+        if (cls->release_plan.keys != keys || cls->release_plan.size != size) make_release_plan(cls);
+        const ClassObject::ReleasePlan& plan = cls->release_plan;
+#ifdef BELLA_CHECK_RELEASE_PLAN
+        std::vector<const Obj*> walked;          // the walk without the plan: the cells it would take, in its order
+        {
+            std::vector<const Str*> seen;
+            auto look = [&](const Str* k) {
+                if (std::find(promoted.begin(), promoted.end(), k) == promoted.end()) return;
+                if (std::find(seen.begin(), seen.end(), k) != seen.end()) return;
+                seen.push_back(k);
+                if (!obj->field(k).is_unset()) walked.push_back(&obj->field(k));
+            };
+            if (keys != nullptr) for (const Str* k : keys->names) look(k);
+            for (const Str* k : obj->order) look(k);
+        }
+        std::vector<const Obj*> planned;
+#endif
+        for (std::uint32_t at : plan.places) {
+            Obj& f = obj->fields[at];
+#ifdef BELLA_CHECK_RELEASE_PLAN
+            if (!f.is_unset()) planned.push_back(&f);
+#endif
+            if (!f.is_unset()) ranked[n++] = std::exchange(f, Obj{});
+        }
+        if (!plan.covers) {
+#ifdef BELLA_CHECK_RELEASE_PLAN
+            for (const Str* k : obj->order)
+                if (std::find(promoted.begin(), promoted.end(), k) != promoted.end() && !obj->field(k).is_unset()) planned.push_back(&obj->field(k));
+#endif
+            for (const Str* k : obj->order) take(k);
+        }
+#ifdef BELLA_CHECK_RELEASE_PLAN
+        if (planned != walked) {
+            std::fprintf(stderr, "bella: BELLA_CHECK_RELEASE_PLAN: the plan of class %s releases another order\n", cls->name.c_str());
+            std::abort();
+        }
+#endif
         for (std::size_t i = 0; i < n; ++i) decref(ranked[i]);
     } else {
         std::vector<std::pair<const Str*, Obj>> held;

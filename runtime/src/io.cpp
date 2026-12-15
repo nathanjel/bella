@@ -3986,7 +3986,14 @@ bool io_object_new(const ClassObject* c) {
     return k != nullptr && k != types().string_io_ && k != types().file_io_;
 }
 Object* allocate_instance(ClassObject* c) {
-    const ClassObject* k = nearest_io_type(c);
+    if (!c->alloc_kind_known) [[unlikely]] {     // asked of the MRO once, until it is replaced (ClassObject::hold_mro)
+        c->alloc_kind = nearest_io_type(c);
+        c->alloc_kind_known = true;
+    }
+    const ClassObject* k = c->alloc_kind;
+#ifdef BELLA_CHECK_ALLOC_KIND
+    if (k != nearest_io_type(c)) throw ModelError("BELLA_CHECK_ALLOC_KIND: class " + c->name + "'s allocation kind is not its MRO's");
+#endif
     if (k == nullptr) return new_instance(c);
     if (k == types().string_io_) return new StringIOObject(c);
     if (k == types().file_io_) return new FileIOObject(c);
