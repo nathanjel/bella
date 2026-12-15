@@ -361,6 +361,7 @@ class _Code:
             case L.TupleTarget(elts=elts):
                 star = next((i for i, x in enumerate(elts) if isinstance(x, L.StarTarget)), -1)
                 temps = tuple(self.temp() for _ in elts)
+                self.at(t.line)                  # UNPACK_SEQUENCE/UNPACK_EX at the target tuple's position (RL-1228)
                 self.emit(G.Unpack(temps, v, star))
                 pairs = list(zip(elts, temps, strict=True))
                 if last_first:                   # L.Assign.swapped, for fast locals: CPython's order of the stores (RL-825)
@@ -386,11 +387,16 @@ class _Code:
                 load, store = self.ref(name), self.ref(name, "store")
                 if t.type != G.OBJECT:
                     load, store = dataclasses.replace(load, type=t.type), dataclasses.replace(store, type=t.type)
-                cur = self.let(G.Load(load))                         # loaded before the value
-                result = self.let(G.InPlace(op, cur, self.expr(value)))
+                shown = not expression_temporary(name, self.scope.synthetic) and name not in self.scope.synthetic
+                saved, self.expr_line = self.expr_line, (t.line or self.expr_line) if shown else self.expr_line
+                cur = self.let(G.Load(load))                         # loaded before the value, at the target's position (RL-1226)
+                self.expr_line = saved
+                result = self.let(G.InPlace(op, cur, self.expr(value)))   # BINARY_OP at the statement's
                 if t.type != G.OBJECT:
                     self.types.setdefault(cur.n, t.type)
                     self.types.setdefault(result.n, t.type)
+                if shown:
+                    self.at(t.line)              # STORE_FAST/NAME/GLOBAL/DEREF at the target's position (RL-1226)
                 self.emit(G.Store(store, result))
             case L.AttrTarget(obj=obj, name=name):
                 o = self.expr(obj)
@@ -415,6 +421,8 @@ class _Code:
     def delete(self, t: L.Target) -> None:
         match t:
             case L.NameTarget(id=name):
+                if not expression_temporary(name, self.scope.synthetic) and name not in self.scope.synthetic:
+                    self.at(t.line)              # DELETE_FAST/NAME/GLOBAL/DEREF at the name's position (RL-1230)
                 self.emit(G.Delete(self.ref(name, "del")))
             case L.AttrTarget(obj=obj, name=name):
                 o = self.expr(obj)

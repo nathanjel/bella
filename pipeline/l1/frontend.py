@@ -1680,11 +1680,26 @@ class _Match(ast.NodeTransformer):
         return name
 
     def visit_Match(self, node: ast.Match) -> Any:
+        """The statement's own work runs at no line of its own (0: the line in force), as CPython's runs nothing after a case
+        body and its tests are the patterns' (RL-1224, RL-1234). The subject is CPython's stack value: every case before the
+        last one that tests a pattern (a trailing `case _` is the default, codegen's has_default) works on a copy, and its
+        success pops the subject at the next instruction, the body's first line; that last case consumes it in its pattern,
+        so it dies there, at the pattern's line, whether the case matched or not."""
         self.generic_visit(node)
         subj, done = _tmp("subj"), _tmp("done")
-        out: list[ast.stmt] = [_assign(subj, node.subject), _assign(done, ast.Constant(False))]
-        for i, case in enumerate(node.cases):
-            if i < len(node.cases) - 1 and case.guard is None and _irrefutable(case.pattern):
+
+        def unless_done(body: list[ast.stmt]) -> ast.If:   # its test at the line in force, its body at its own
+            test = _at_line(ast.UnaryOp(op=ast.Not(), operand=ast.Name(id=done, ctx=ast.Load())), 0)
+            return ast.If(test=test, body=body, orelse=[], lineno=0, end_lineno=0, col_offset=0, end_col_offset=0)
+
+        def let_go(line: int) -> ast.stmt:
+            return _at_line(ast.Delete(targets=[ast.Name(id=subj, ctx=ast.Del())]), line)
+
+        cases = node.cases
+        last = len(cases) - 1 - (1 if len(cases) > 1 and _is_wildcard(cases[-1].pattern) else 0)
+        out: list[ast.stmt] = [_copy_loc(_assign(subj, node.subject), node), _at_line(_assign(done, ast.Constant(False)), 0)]
+        for i, case in enumerate(cases):
+            if i < len(cases) - 1 and case.guard is None and _irrefutable(case.pattern):
                 p = case.pattern
                 name = p.name if isinstance(p, ast.MatchAs) and p.pattern is None else None
                 raise SyntaxError(f"name capture {name!r} makes remaining patterns unreachable (line {p.lineno})"
@@ -1692,20 +1707,25 @@ class _Match(ast.NodeTransformer):
             names = _pattern_names(case.pattern)
             self.case_temps: list[str] = []
             self.captures = {n: self.tmp("cap") for n in names}
-            success: list[ast.stmt] = [_assign(done, ast.Constant(True)),
-                                       ast.Delete(targets=[ast.Name(id=subj, ctx=ast.Del())]), *case.body]
+            success: list[ast.stmt] = [_at_line(_assign(done, ast.Constant(True)), 0)]
+            if i < last:                         # the copy's success: the subject popped at the body's first line
+                success.append(let_go(case.body[0].lineno))
+            success += case.body
             then: list[ast.stmt] = self._stores(case.pattern, names)
+            if i == last:                        # consumed by the pattern, before its captures' stores and the guard
+                then.insert(0, _at_line(_assign(subj, ast.Constant(None)), case.pattern.lineno))
             then.append(ast.Expr(ast.Constant(self._CLEAR)))
             then += [ast.If(test=case.guard, body=success, orelse=[])] if case.guard is not None else success
             tested = self.pattern(case.pattern, ast.Name(id=subj, ctx=ast.Load()), then)
-            clear = [_assign(t, ast.Constant(None)) for t in reversed(self.case_temps)]
-            out.append(ast.If(test=ast.UnaryOp(op=ast.Not(), operand=ast.Name(id=done, ctx=ast.Load())),
-                              body=self._place(tested, clear), orelse=[]))
-            out += [_assign(t, ast.Constant(None)) for t in reversed(self.case_temps)]   # the failed paths
-        out.append(ast.If(test=ast.UnaryOp(op=ast.Not(), operand=ast.Name(id=done, ctx=ast.Load())),
-                          body=[ast.Delete(targets=[ast.Name(id=subj, ctx=ast.Del())])], orelse=[]))
-        out.append(ast.Delete(targets=[ast.Name(id=done, ctx=ast.Del())]))
-        return [ast.fix_missing_locations(_copy_loc(o, node)) for o in out]
+            clear = [_at_line(_assign(t, ast.Constant(None)), 0) for t in reversed(self.case_temps)]
+            for st in tested:
+                ast.fix_missing_locations(_copy_loc(st, case.pattern))
+            out.append(unless_done(self._place(tested, clear)))
+            out += [_at_line(_assign(t, ast.Constant(None)), 0) for t in reversed(self.case_temps)]   # the failed paths
+            if i == last:                        # where it failed: consumed in its pattern (its guard's line if that failed)
+                out.append(unless_done([let_go(case.pattern.lineno if case.guard is None else 0)]))
+        out.append(_at_line(ast.Delete(targets=[ast.Name(id=done, ctx=ast.Del())]), 0))
+        return [ast.fix_missing_locations(o) for o in out]
 
     def _stores(self, pattern: ast.pattern, names: list[str]) -> list[ast.stmt]:
         """The stores of a case's captures. One name is an assignment. Two or more are one statement, a tuple of the
