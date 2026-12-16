@@ -2,7 +2,8 @@
 frame's locals and the unit's names given by the emitter); every call is to a function of the runtime the typed bodies use,
 with its number of arguments; a declaration's type is one L4 knows; a `Ref` passed to std::move is not read again until it is
 assigned (no use after a move); a view (`Obj v = n.get()`, held by n's reference) is not read once n is assigned, moved, reset
-or let go of, on any path (RL-1235); a `goto` names one of the labels the boxed body has."""
+or let go of, on any path (RL-1235), nor handed where the callee takes a reference (`Ref::steal`, a body entered directly, a
+generic call's argument whose bit says it is handed over: review A62); a `goto` names one of the labels the boxed body has."""
 from __future__ import annotations
 
 from collections.abc import Iterable
@@ -64,6 +65,11 @@ def check(body: tuple[C.CStmt, ...], names: Iterable[str], labels: Iterable[str]
         """`name`'s reference is given up (assigned, moved, reset, let go of): every view of it names what may be freed."""
         moved.update(v for v, of in views.items() if of == name)
 
+    def handed(e: C.CExpr, to: str) -> None:
+        """`e` given where the callee takes over a reference: a view has none to give (review A62)."""
+        if isinstance(e, C.CName) and e.id in views:
+            errors.append(f"{e.id}, a view of {views[e.id]}, is handed to {to}, which takes a reference")
+
     def use(e: C.CExpr, scope: set[str], moved: set[str]) -> None:
         match e:
             case C.CName(id):
@@ -74,6 +80,14 @@ def check(body: tuple[C.CStmt, ...], names: Iterable[str], labels: Iterable[str]
                 elif id in moved:
                     errors.append(f"{id} is read after it was moved")
             case C.CCall(fn, args):
+                if fn in own or fn in ("Ref::steal", "rt::Owned::steal"):
+                    for a in args:
+                        handed(a, fn)
+                if fn in ("rt::invoke_moving", "rt::invoke_method_moving") and len(args) >= 3 \
+                        and isinstance(args[1], C.CBraced) and isinstance(args[2], C.CInt):
+                    for at, given in enumerate(args[1].items):
+                        if args[2].value >> at & 1:
+                            handed(given, fn)
                 if fn in own:
                     if len(args) != own[fn]:
                         errors.append(f"{fn} takes {own[fn]} arguments, given {len(args)}")

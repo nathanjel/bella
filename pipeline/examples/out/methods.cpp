@@ -242,14 +242,12 @@ static rt::Owned f_Point_init_body(rt::PyFunction* fn, Obj tva0, Obj tva1, Obj t
         if (!rt::is_exact_int(x.get()) || !rt::is_exact_int(y.get())) goto boxed_0;
         frame.line = 7;
         const Obj tv1 = x.get();
-        rt::Owned tv2 = rt::Owned::share(self.get());
-        rt::set_attr_at(tv2.get(), S_x, tv1, BELLA_SITE());
-        tv2.reset();
+        const Obj tv2 = self.get();
+        rt::set_attr_at(tv2, S_x, tv1, BELLA_SITE());
         frame.line = 8;
         const Obj tv3 = y.get();
-        rt::Owned tv4 = rt::Owned::share(self.get());
-        rt::set_attr_at(tv4.get(), S_y, tv3, BELLA_SITE());
-        tv4.reset();
+        const Obj tv4 = self.get();
+        rt::set_attr_at(tv4, S_y, tv3, BELLA_SITE());
         frame.returning();
         return rt::Owned::steal(rt::None());
     }
@@ -334,15 +332,13 @@ static rt::Owned f_Point_moved_body(rt::PyFunction* fn, Obj tva0, Obj tva1) {
         if (!rt::is_exact_int(d.get())) goto boxed_0;
         frame.line = 11;
         rt::Owned tv1 = rt::load_global_cell(M, GLOBALS, 0, S_Point);
-        rt::Owned tv2 = rt::Owned::share(self.get());
-        rt::Owned tv3 = rt::attr_at(tv2.get(), S_x, BELLA_SITE());
-        tv2.reset();
+        const Obj tv2 = self.get();
+        rt::Owned tv3 = rt::attr_at(tv2, S_x, BELLA_SITE());
         const Obj tv4 = d.get();
         rt::Owned tv5 = rt::add_fast(tv3.get(), tv4);
         tv3.reset();
-        rt::Owned tv6 = rt::Owned::share(self.get());
-        rt::Owned tv7 = rt::attr_at(tv6.get(), S_y, BELLA_SITE());
-        tv6.reset();
+        const Obj tv6 = self.get();
+        rt::Owned tv7 = rt::attr_at(tv6, S_y, BELLA_SITE());
         const Obj tv8 = d.get();
         rt::Owned tv9 = rt::sub_fast(tv7.get(), tv8);
         tv7.reset();
@@ -488,9 +484,9 @@ static rt::Owned f_walk_body(rt::PyFunction* fn, Obj tva0, Obj tva1) {
             }
         }
         frame.line = 17;
-        rt::Owned tv9 = rt::Owned::share(p.get());
+        const Obj tv9 = p.get();
         frame.returning();
-        return std::move(tv9);
+        return rt::Owned::share(tv9);
     }
     // the boxed body: what runs when a guard of the typed body does not hold
 boxed_0:;

@@ -21,7 +21,7 @@ author, 2026-12-03). Its builds are kept under build/bench/nuitka by the program
 mode wants patchelf, which PyPI has as a wheel. The environment, made once (4.4.1 was current on 2026-12-03):
 
     uv venv --python "$(uv python find --system 3.15.2)" build/nuitka-env
-    uv pip install --python build/nuitka-env/bin/python nuitka==4.4.1 patchelf
+    uv pip install --python build/nuitka-env/bin/python nuitka==4.4.3 patchelf
 
 --out writes the results as JSON, with the machine, its load and the commits; --against compares this run's boxed times
 (the compiled ones where boxed was not run) with such a file (the gate's "no slower than at phase 1's close", clause (iii)) and
