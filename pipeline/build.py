@@ -170,6 +170,17 @@ FP_FLAGS = ["-ffp-contract=off"]
 DEBUG_FLAGS = ["-g"] if os.environ.get("BELLA_KEEP_DEBUG") else []
 RUNTIME_FLAGS = ["-O2", *DEBUG_FLAGS, "-Wall", "-Wextra", *FP_FLAGS]
 VENDORED_FLAGS = ["-O2", "-w", *FP_FLAGS]          # the vendored C, with its own warnings off
+# The compiled program's allocator (Question 93, 2026-12-16; docs/licences.md L-12; runtime/vendor/mimalloc-3.7.2/README.bella):
+# mimalloc's single-file unit compiled as C++, so that a failed `operator new` throws std::bad_alloc, which the runtime turns into
+# MemoryError (compiled as C, mimalloc's `new` aborts); with its static override, a member of the runtime library, which every
+# program links whole and first, so its malloc family and operator new and delete are the process's; MI_NO_GETENV: no MIMALLOC_*
+# variable changes it or makes it print. Upstream's release defines and its flags for GCC with the override. Keyed by every
+# file of its tree, since the unit includes them all.
+ALLOCATOR = ROOT / "runtime" / "vendor" / "mimalloc-3.7.2"
+ALLOCATOR_UNIT = ALLOCATOR / "src" / "static.c"
+ALLOCATOR_FLAGS = [*VENDORED_FLAGS, "-DNDEBUG", "-DMI_MALLOC_OVERRIDE", "-DMI_NO_GETENV=1", "-fno-builtin-malloc",
+                   "-ftls-model=initial-exec"]             # its include directories _compile gives (no path in a key)
+ALLOCATOR_FILES = sorted(f for f in ALLOCATOR.rglob("*") if f.suffix in (".c", ".h"))
 # -fno-tree-pta: GCC 16's -O1 is super-linear on a long function full of temporaries with destructors.
 # A 3143-line module body took over 25 minutes and 24 MB; without the analysis, 15 seconds and 1.2 MB,
 # with no measurable cost at run time (fib and an object, dict and exception workload, within noise).
@@ -429,10 +440,11 @@ def _compiler_identity(cxx: str) -> bytes:
 
 
 def _compile(src: Path, obj: Path, flags: list[str], cxx: str, std: str) -> None:
-    if src.suffix == ".c":                       # a vendored C library: the compiler's C front end, its own standard
+    if src.suffix == ".c" and src != ALLOCATOR_UNIT:   # a vendored C library: the compiler's C front end, its own standard
         proc = subprocess.run([cxx, *flags, "-x", "c", "-c", str(src), "-o", str(obj)], capture_output=True, text=True, check=False)
     else:
-        proc = subprocess.run([cxx, f"-std={std}", *flags, f"-I{INCLUDE}", "-x", "c++", "-c", str(src), "-o", str(obj)],
+        own = [f"-I{ALLOCATOR / 'include'}", f"-I{ALLOCATOR / 'src'}"] if src == ALLOCATOR_UNIT else [f"-I{INCLUDE}"]
+        proc = subprocess.run([cxx, f"-std={std}", *flags, *own, "-x", "c++", "-c", str(src), "-o", str(obj)],
                               capture_output=True, text=True, check=False)
     if proc.returncode != 0:
         raise RuntimeError(f"{cxx} failed on {src}:\n{proc.stderr[-4000:]}")
@@ -507,7 +519,7 @@ def _lower_prelude(p: Path) -> Path:
 
 
 def _library_members(cxx: str, std: str) -> list[tuple[Path, Path, list[str]]]:
-    """The runtime library's members in D5's order, the runtime's sources, the vendored C, then the prelude's modules: each
+    """The runtime library's members in D5's order, the runtime's sources, the vendored C, the allocator, then the prelude's modules: each
     as (source, object, flags), the object under build/compiled/members by the member's key. A member is compiled again
     only when what it is made from changed: an edit of one source compiles that one, and a pipeline edit lowers the
     preludes again but compiles only those whose text it changed."""
@@ -522,8 +534,9 @@ def _library_members(cxx: str, std: str) -> list[tuple[Path, Path, list[str]]]:
     members: list[tuple[Path, Path, list[str]]] = []
     for src, flags, own in ([(u, RUNTIME_FLAGS, headers) for u in SOURCES]
                             + [(u, [*VENDORED_FLAGS, *VENDORED[u.parent]], tuple(h.read_bytes() for h in VENDORED_H)) for u in VENDORED_C]
+                            + [(ALLOCATOR_UNIT, ALLOCATOR_FLAGS, tuple(f.read_bytes() for f in ALLOCATOR_FILES))]
                             + [(cpp, PRELUDE_FLAGS, headers) for cpp in lowered]):
-        stem = f"{src.stem}{'.c' if src.suffix == '.c' else ''}"
+        stem = "mimalloc" if src == ALLOCATOR_UNIT else f"{src.stem}{'.c' if src.suffix == '.c' else ''}"
         members.append((src, BUILD / "members" / f"{stem}-{_member_key(src.read_bytes(), own, flags, cxx, std)}.o", flags))
     return members
 
