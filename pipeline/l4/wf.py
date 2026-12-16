@@ -1,7 +1,8 @@
 """wf4: what an L4 tree must be before it is printed (pipeline/l4/grammar.py). Every name is declared before it is used (the
 frame's locals and the unit's names given by the emitter); every call is to a function of the runtime the typed bodies use,
 with its number of arguments; a declaration's type is one L4 knows; a `Ref` passed to std::move is not read again until it is
-assigned (no use after a move); a `goto` names one of the labels the boxed body has."""
+assigned (no use after a move); a view (`Obj v = n.get()`, held by n's reference) is not read once n is assigned, moved, reset
+or let go of, on any path (RL-1235); a `goto` names one of the labels the boxed body has."""
 from __future__ import annotations
 
 from collections.abc import Iterable
@@ -57,13 +58,20 @@ def check(body: tuple[C.CStmt, ...], names: Iterable[str], labels: Iterable[str]
     known = set(names)
     targets = set(labels)
     own = dict(functions or {})
+    views: dict[str, str] = {}                    # a view's name: the name whose reference keeps what it names (RL-1235)
+
+    def gone(name: str, moved: set[str]) -> None:
+        """`name`'s reference is given up (assigned, moved, reset, let go of): every view of it names what may be freed."""
+        moved.update(v for v, of in views.items() if of == name)
 
     def use(e: C.CExpr, scope: set[str], moved: set[str]) -> None:
         match e:
             case C.CName(id):
                 if id not in scope and "::" not in id and id not in ("true", "false", "nullptr"):
                     errors.append(f"{id} is used where it is not declared")
-                if id in moved:
+                if id in moved and id in views:
+                    errors.append(f"{id} is read after {views[id]}, whose value it views, was assigned or let go of")
+                elif id in moved:
                     errors.append(f"{id} is read after it was moved")
             case C.CCall(fn, args):
                 if fn in own:
@@ -77,6 +85,7 @@ def check(body: tuple[C.CStmt, ...], names: Iterable[str], labels: Iterable[str]
                     use(a, scope, moved)
                 if fn == "std::move" and len(args) == 1 and isinstance(args[0], C.CName):
                     moved.add(args[0].id)
+                    gone(args[0].id, moved)
             case C.CMethod(obj, name, args):
                 if METHODS.get(name) != len(args):
                     errors.append(f".{name} is no method a typed body calls with {len(args)} arguments")
@@ -85,6 +94,8 @@ def check(body: tuple[C.CStmt, ...], names: Iterable[str], labels: Iterable[str]
                     use(a, scope, moved)
                 if name == "release" and isinstance(obj, C.CName):
                     moved.add(obj.id)                # Ref::release empties it as a move does
+                if name in ("release", "reset") and isinstance(obj, C.CName):
+                    gone(obj.id, moved)
             case C.CBin(_, a, b):
                 use(a, scope, moved)
                 use(b, scope, moved)
@@ -113,15 +124,19 @@ def check(body: tuple[C.CStmt, ...], names: Iterable[str], labels: Iterable[str]
                         errors.append(f"{name} is declared twice")
                     scope.add(name)
                     moved.discard(name)
+                    if ctype == "Obj" and isinstance(init, C.CMethod) and init.name == "get" and isinstance(init.obj, C.CName):
+                        views[name] = init.obj.id
                 case C.CAssign(target, value):
                     use(value, scope, moved)
                     if target.partition(".")[0] not in scope:      # frame.line: a member of a declared name
                         errors.append(f"{target} is assigned where it is not declared")
                     moved.discard(target)
+                    gone(target, moved)
                 case C.CRelease(name):
                     if name not in scope:
                         errors.append(f"{name} is released where it is not declared")
                     moved.add(name)                  # empty until assigned, as after a move
+                    gone(name, moved)
                 case C.CExprStmt(e):
                     use(e, scope, moved)
                 case C.CReturn(e):

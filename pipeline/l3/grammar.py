@@ -64,10 +64,12 @@ Atom = T | IntConst | Counter | NoneConst | ObjConst
 @dataclass(frozen=True)
 class LoadLocal:
     """A frame local's exact int (rep int), or a new reference to any object it holds (rep obj); `checked`: it may be unbound
-    here, so the load raises UnboundLocalError as L2's."""
+    here, so the load raises UnboundLocalError as L2's. An exact int's load is a view (an `Obj` the local's own reference keeps)
+    unless `held`: the local is stored before the temporary's last use, so the temporary takes a count of its own (RL-1235)."""
     name: str
     checked: bool
     rep: str = "int"
+    held: bool = False
 
 
 @dataclass(frozen=True)

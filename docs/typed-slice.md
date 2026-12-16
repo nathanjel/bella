@@ -101,8 +101,10 @@ boxed_4:;
   body is one the slice lowers and it has a range loop; otherwise it stays boxed.
 * **L4** (`pipeline/l4/`): the typed body's C++ as a tree (declarations with a C++ type, assignments, calls by name, `if`, a
   counted `for`, `break`, `goto`, `return`), checked by **wf4** before it is printed: every name declared, every call one of the
-  runtime's functions a typed body uses with its number of arguments, no `Ref` read after its move, every `goto` to a label the
-  boxed body has. The printer decides nothing. The pass is `typed-cpp`.
+  runtime's functions a typed body uses with its number of arguments, no `Ref` read after its move, no view (`Obj v = n.get()`,
+  an exact int's load that takes no count) read once `n` was assigned, moved or let go of on any path (RL-1235: L3 gives a
+  load a count of its own when its local is stored before the temporary's last use, as in `x + (x := 7)`), every `goto` to a
+  label the boxed body has. The printer decides nothing. The pass is `typed-cpp`.
 * **The emitter** writes the typed body after the boxed body's temporaries are declared and before its statements, so a guard's
   `goto` crosses no declaration, and labels the boxed body where a guard resumes it. The boxed body is the emitter's as before;
   its port onto L4 comes later (the author's order).

@@ -152,10 +152,12 @@ def _let(t: T.T, op: T.Op, unit: Unit, values: _Values) -> list[C.CStmt]:
         return [C.CAssign(name, value)] if into else [C.CDecl("rt::Owned", name, value)]
 
     match op:
-        case T.LoadLocal(local, checked, rep):
+        case T.LoadLocal(local, checked, rep, held):
             if checked:                                  # it may be unbound here: UnboundLocalError, as the boxed load
                 return owned(C.CCall("rt::load_fast", (C.CName(unit.local(local)), C.CStr(local))))
-            if into or rep == "obj":                     # an object's local: a reference of its own, as L2's load takes one
+            # an object's local: a reference of its own, as L2's load takes one; an exact int's whose local is stored before
+            # the temporary's last use, too (RL-1235)
+            if into or rep == "obj" or held:
                 return owned(C.CCall("rt::Owned::share", (C.CMethod(C.CName(unit.local(local)), "get"),)))
             return [C.CDecl("Obj", name, C.CMethod(C.CName(unit.local(local)), "get"), const=True)]
         case T.Mod(a, divisor, _):
@@ -382,7 +384,8 @@ def _range_loop(s: T.RangeLoop, unit: Unit, values: _Values) -> C.CStmt:
     name="typed-cpp", source=Level.L3, target=Level.L4,
     obligations=(
         Obligation("wf", "the tree satisfies wf4 (pipeline/l4/wf.py): names declared, the runtime's calls with their arities, "
-                         "no use after a move, gotos to the boxed body's labels, and in a marked frame each return right after "
+                         "no use after a move, no view read after what it views was assigned, moved, reset or let go of on any "
+                         "path (RL-1235), gotos to the boxed body's labels, and in a marked frame each return right after "
                          "frame.returning() with a value whose making cannot raise"),
         Obligation("semantics", "the printed C++ does what L3 says: the compiled program == CPython on "
                                 "pipeline/tests/test_typed_slice.py, pipeline/tests/test_typed_methods.py, C-3-108, the "
@@ -393,7 +396,8 @@ def _range_loop(s: T.RangeLoop, unit: Unit, values: _Values) -> C.CStmt:
     discharge=Discharge.TESTED, status="tested",
     evidence=("conformance/cases/C-6-32", "conformance/cases/C-3-108", "conformance/cases/C-3-109",
               "pipeline/tests/test_typed_slice.py", "pipeline/tests/test_typed_methods.py", "pipeline/tests/test_loop_regions.py",
-              "validation/tests/test_certificates.py", "make compiled-corpus", "make targets-compiled"),
+              "pipeline/tests/test_review_2026_12_16_a62.py", "validation/tests/test_certificates.py", "make compiled-corpus",
+              "make targets-compiled"),
 ))
 def typed_cpp_pass(job: tuple[T.TypedBody, Unit]) -> tuple[C.CStmt, ...]:
     """The pass as the registry runs it: one argument, the typed body and what the emitter knows of its unit."""

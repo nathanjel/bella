@@ -508,6 +508,52 @@ def _stores(s: object, name: str) -> bool:
     return False
 
 
+def _uses(x: object, n: int) -> bool:
+    """Whether an L3 statement (or anything in it) names the temporary n."""
+    if isinstance(x, T.T):
+        return x.n == n
+    if isinstance(x, tuple):
+        return any(_uses(y, n) for y in x)
+    if hasattr(x, "__dataclass_fields__") and not isinstance(x, RangeCertificate):
+        return any(_uses(getattr(x, f), n) for f in x.__dataclass_fields__)
+    return False
+
+
+def _sets(x: object, name: str) -> bool:
+    """Whether an L3 statement (or anything in it) stores the frame local `name`: a SetLocal, or a range loop of that variable."""
+    if isinstance(x, T.SetLocal):
+        return x.name == name
+    if isinstance(x, T.RangeLoop) and x.var == name:
+        return True
+    if isinstance(x, tuple):
+        return any(_sets(y, name) for y in x)
+    if hasattr(x, "__dataclass_fields__") and not isinstance(x, RangeCertificate):
+        return any(_sets(getattr(x, f), name) for f in x.__dataclass_fields__)
+    return False
+
+
+def _held_loads(body: tuple[T.Stmt, ...], after: tuple[T.Stmt, ...] = ()) -> tuple[T.Stmt, ...]:
+    """RL-1235: a load of a frame local that L4 makes a view (an `Obj` the local's own reference keeps) takes a count of its own
+    when the local is stored before the temporary's last use: in `x + (x := 7)` the walrus's store lets go of the int the view
+    names before `+` reads it. The span runs from the load to the statement of its block that holds the temporary's last use,
+    that statement whole and searched to any depth (an if's arms, a loop's later turns). `after`: what follows the block and may
+    still use its temporaries (a range loop's bounds, read after its prelude and before its first turn)."""
+    out = list(body)
+    rest = (*out, *after)
+    for i, s in enumerate(out):
+        if isinstance(s, T.Let) and isinstance(s.op, T.LoadLocal) and not s.op.checked and not s.op.held:
+            last = max((j for j in range(i + 1, len(rest)) if _uses(rest[j], s.t.n)), default=None)
+            if last is not None and any(_sets(rest[j], s.op.name) for j in range(i + 1, last + 1)):
+                out[i] = T.Let(s.t, dataclasses.replace(s.op, held=True))
+    for i, s in enumerate(out):
+        if isinstance(s, T.If):
+            out[i] = dataclasses.replace(s, then=_held_loads(s.then), orelse=_held_loads(s.orelse))
+        elif isinstance(s, T.RangeLoop):
+            bounds = dataclasses.replace(s, prelude=(), body=())        # the bounds, read once before the first turn
+            out[i] = dataclasses.replace(s, prelude=_held_loads(s.prelude, (bounds,)), body=_held_loads(s.body))
+    return tuple(out)
+
+
 def _deleted(s: object) -> set[str]:
     """The locals an L2 statement (or anything in it) deletes, a handler's name at its end included: L2 keeps that name in
     the handler (`G.Handler.name`), and the emitter writes its `e = None; del e` (review A60)."""
@@ -557,7 +603,8 @@ def _int_params(code: G.Code) -> tuple[str, ...]:
     name="typed-bodies", source=Level.L2, target=Level.L3,
     obligations=(
         Obligation("wf", "a typed body uses only L3's representations; every i64 value is under a PROVED certificate; every "
-                         "guard resumes at a statement of the boxed body"),
+                         "guard resumes at a statement of the boxed body; a frame local's load that L4 makes a view holds a "
+                         "count of its own when the local is stored before the temporary's last use (RL-1235, _held_loads)"),
         Obligation("semantics", "the compiled program with typed bodies == CPython: pipeline/tests/test_typed_slice.py (the "
                                 "exactness rows: overflow into big ints, bool and int subclasses, range shadowed, a negative "
                                 "step, a traceback and a signal inside the loop; C4's direct calls: bool, an int subclass, big "
@@ -587,8 +634,8 @@ def _int_params(code: G.Code) -> tuple[str, ...]:
     discharge=Discharge.TESTED, status="tested",
     evidence=("conformance/cases/C-6-32", "conformance/cases/C-3-108", "conformance/cases/C-3-111", "conformance/cases/C-3-112",
               "pipeline/tests/test_typed_slice.py",
-              "pipeline/tests/test_typed_methods.py", "validation/tests/test_certificates.py", "make compiled-corpus",
-              "make targets-compiled"),
+              "pipeline/tests/test_typed_methods.py", "pipeline/tests/test_review_2026_12_16_a62.py",
+              "validation/tests/test_certificates.py", "make compiled-corpus", "make targets-compiled"),
 ))
 def typed_bodies_pass(code: G.Code) -> T.TypedBody | None:
     """The pass as the registry runs it: one code object, no direct functions."""
@@ -624,7 +671,8 @@ def typed_body(code: G.Code, direct: Mapping[str, int] | None = None, methods: M
     head: list[T.Stmt] = [T.EnterGuard(int_params)] if int_params else []
     if int_params:
         low.resumes.add(0)
-    return T.TypedBody(code.qualname, (*head, *body), frozenset(low.resumes), tuple(low.certificates), frozenset(low.handed))
+    return T.TypedBody(code.qualname, _held_loads((*head, *body)), frozenset(low.resumes), tuple(low.certificates),
+                       frozenset(low.handed))
 
 
 @register(PassSpec(
@@ -676,5 +724,7 @@ def loop_regions(code: G.Code, direct: Mapping[str, int] | None = None, methods:
             loop, j = low.range_loop(code.body, i, _Scope(_bound_at(code, i)))
         except (_NotTyped, _ObjLocal):
             continue
-        out.append(T.Region(i, j - 1, loop, tuple(low.certificates), frozenset(low.handed)))
+        held = _held_loads((loop,))[0]
+        assert isinstance(held, T.RangeLoop)
+        out.append(T.Region(i, j - 1, held, tuple(low.certificates), frozenset(low.handed)))
     return tuple(out)
