@@ -9,7 +9,7 @@ CPython.
   the target's position, swept over every kind of store, delete and unpacking with its target on another line;
 * RL-1224, RL-1234 (older): a match's own work keeps the line in force (a class's closing stores, an except* clause's name
   clean-up after a case body), and a temporary subject dies where CPython's stack lets it go; the line in force after each
-  kind of compound statement, swept;
+  kind of compound statement, swept; a guarded last case failing in a sub-pattern on a later line, swept for D-52;
 * RL-1227, RL-1232 (older, exotic; the model first): a class's shared keys in its `__static_attributes__` tuple's order,
   exact strs only; a split dict given a key it has as a str subclass's object stays split;
 * RL-1233 (older, exotic): a class body's `del name` turns any failure of its namespace's `__delitem__` into NameError."""
@@ -766,6 +766,113 @@ def test_rl_1224_the_line_in_force_after_each_compound_statement() -> None:
         print("end")
     ''', {}, typed=frozenset())
 
+
+
+def test_rl_1224_a_guarded_last_case_lets_its_subject_go_at_cpythons_line() -> None:
+    """D-52's measure (Question 93, 2026-12-16): a temporary subject that warns at its death, the last case guarded and
+    failing in a sub-pattern written on a later line (a class keyword's list, a second keyword, a mapping key, an
+    or-pattern, a list class pattern, a class sub-pattern, a starred item, an as-capture) or in a guard on a later line:
+    each lets the subject go at the case pattern's line, as CPython's fail pop does (`emit_and_reset_fail_pop` at the
+    pattern's location). The residue drafted for the question in this shape was inferred from the desugaring's code and
+    is none; D-52 has the other one alone."""
+    if not _HAVE_CXX:
+        return
+    same_regions('''
+        import warnings
+
+
+        class Inner:
+            def __init__(self, n: int) -> None:
+                self.n = n
+
+
+        class Subject:
+            def __init__(self, items: list[int], extra: dict[str, int], inner: Inner) -> None:
+                self.items = items
+                self.extra = extra
+                self.inner = inner
+
+            def __del__(self) -> None:
+                warnings.warn("subject", stacklevel=2)
+
+
+        def show(message: Warning | str, category: type[Warning], filename: str, lineno: int, file: object = None,
+                 line: str | None = None) -> None:
+            print("  let go at line", lineno)
+
+
+        warnings.showwarning = show
+        warnings.simplefilter("always")
+
+
+        class K:
+            TWO = 2
+            NAME = "b"
+
+
+        def yes() -> bool:
+            return True
+
+
+        def make() -> Subject:
+            return Subject([1, 3], {"a": 1}, Inner(5))
+
+
+        print("a class keyword's list on a later line")
+        match make():
+            case Subject(
+                    items=[
+                        1,
+                        K.TWO]) if yes():
+                print("matched")
+        print("a second keyword on a later line")
+        match make():
+            case Subject(items=[1, 3],
+                         extra={
+                             "a": 2}) if yes():
+                print("matched")
+        print("a mapping key on a later line")
+        match make():
+            case Subject(extra={
+                    "a": 1,
+                    K.NAME: 2}) if yes():
+                print("matched")
+        print("an or-pattern's alternatives on later lines")
+        match make():
+            case Subject(items=(
+                    [2, 3]
+                    | [1, 2])) if yes():
+                print("matched")
+        print("a list class pattern on the case's line")
+        match make():
+            case Subject(items=list(
+                    [1, 2])) if yes():
+                print("matched")
+        print("a class sub-pattern starting on a later line")
+        match make():
+            case Subject(items=[1, 3],
+                         inner=Inner(
+                             n=6)) if yes():
+                print("matched")
+        print("a starred item, the failing item on a later line")
+        match make():
+            case Subject(items=[
+                    1,
+                    *rest,
+                    2]) if yes():
+                print("matched", rest)
+        print("an as-capture on a later line")
+        match make():
+            case Subject(items=(
+                    [1, 2] as pair)) if yes():
+                print("matched", pair)
+        print("a guard failing on a later line")
+        match make():
+            case Subject(items=[1, 3]) if (
+                    not yes()):
+                print("matched")
+        print("done")
+    ''', {})
 
 def test_rl_1227_1232_shared_keys_and_a_split_dicts_keys() -> None:
     """A metaclass's `__static_attributes__` out of sorted order, with a str subclass's entry, twice, and as a list; an
