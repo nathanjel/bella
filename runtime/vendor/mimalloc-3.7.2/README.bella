@@ -9,14 +9,15 @@ windows, osx, emscripten and wasi directories, which a build on Linux never incl
 __APPLE__, __EMSCRIPTEN__, __wasi__, MI_OSX_ZONE or MI_TRACK_ETW; src/prim/windows/etw.h, a header Microsoft's message
 compiler generates, carries a notice of its own). Nothing else is changed.
 
-The runtime compiles upstream's single-file unit, src/static.c, as C++ (pipeline/build.py, ALLOCATOR), so that a failed
-`operator new` throws std::bad_alloc, which the runtime turns into MemoryError (compiled as C, upstream's `new` aborts). Its
-defines and flags are upstream's release build's for GCC on Linux (NDEBUG; with the override, -fno-builtin-malloc and
+The runtime compiles upstream's single-file unit, src/static.c, as C++ (pipeline/build.py, ALLOCATOR), as upstream's
+MI_USE_CXX build does (for GCC that option adds no flag; the standard is the runtime's), so that a failed `operator new`
+throws std::bad_alloc, which the runtime turns into MemoryError (compiled as C, upstream's `new` aborts). Its defines and
+flags are upstream's release build's for GCC on Linux (NDEBUG; with the override, -fno-builtin-malloc and
 -ftls-model=initial-exec) and two more: MI_MALLOC_OVERRIDE, upstream's static override (the object defines malloc, free,
 calloc, realloc, the aligned and usable-size functions and operator new and delete; linked whole and first, as the runtime
 library is, they are the process's), and MI_NO_GETENV=1, so that no MIMALLOC_* variable in the environment changes the
-allocator or makes it print. The optimisation level is the runtime's for vendored C (-O2, where upstream's release build
-says -O3); no architecture flags (upstream's default).
+allocator or makes it print. The optimisation level is the runtime's for vendored C (-O2, where upstream's release build says
+-O3); no architecture flags (upstream's default).
 
 Source: https://github.com/microsoft/mimalloc/archive/refs/tags/v3.7.2.tar.gz
         (1,959,113 bytes, downloaded 2026-12-16)
