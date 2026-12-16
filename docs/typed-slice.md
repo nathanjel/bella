@@ -251,6 +251,21 @@ sides held), the compiled corpus and the six targets.
 cache's misses 19.2M -> 1.7M (CPython 0.5M); 257 -> 124 ms against CPython's 65 in the same minutes (1.9). What is left of a
 turn is mostly an instance's birth and death (two allocations and the attribute storage's release) and the frames.
 
+**Views of locals (2026-12-16; the methods row, an exact step of Question 90's 2 C).** A typed body or a loop region reads a
+frame local through a view, an `Obj` with no count of its own, where CPython 3.15's compiler uses `LOAD_FAST_BORROW`: the
+local's own reference keeps the value for the view's whole life, so no object dies at another moment. `self.x` and `self.y` took
+and dropped a count each before, and a `decref` that leaves an instance alive also buffers it as a possible root of a cycle,
+about 30 instructions a pair. L3 decides (`_held_loads`), and a load keeps a count of its own where the value goes on beyond the
+local: a method load's receiver (`rt::load_method_owned` may empty it), a call's callable, an if's join, a load that may raise
+`UnboundLocalError` (`rt::load_fast`), and a local stored before the temporary's last use (`x + (x := 7)`, `(x := y).peer = x`:
+RL-1235, which the exact ints' views had since `9b31b27`). wf4 refuses a view read once what it views was assigned, moved, reset
+or let go of, on every path. What could tell the difference is excluded or accepted: a frame's locals written from elsewhere
+(`frame.f_locals`) stop by name (E-02; CPython keeps an overwritten value until the frame ends for this reason), counts
+(`sys.getrefcount`) are E-05's, and fewer possible roots move a collection's moment (D-04). Held by `C-9-16` (a property,
+`__getattr__` and `__setattr__` dropping every other reference to the instance, a raising getter, `self` rebound between reads) and
+`test_typed_methods.py`'s rows of which loads are views (review A62's programs); validated before it started by codex (review
+A62). The methods row: 549M -> 513M instructions a repetition (CPython 559M), calls 18.0M -> 15.6M (CPython 2.4M).
+
 ## 7. Loop regions: `strings` and `dicts` (C3, Question 87's 2 A; the author's B on Question 89, 2026-12-12)
 
 ```python

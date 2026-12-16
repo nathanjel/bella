@@ -532,10 +532,26 @@ def _sets(x: object, name: str) -> bool:
     return False
 
 
+def _handed(x: object, n: int) -> bool:
+    """Whether an L3 statement (or anything in it) gives the temporary n where L4 needs a count of its own: a method load's
+    receiver (rt::load_method_owned may empty it) or a call's callable (handed on or released by the call)."""
+    if isinstance(x, T.LoadMethod):
+        return x.recv.n == n
+    if isinstance(x, T.Call) and isinstance(x.func, T.T) and x.func.n == n:
+        return True
+    if isinstance(x, tuple):
+        return any(_handed(y, n) for y in x)
+    if hasattr(x, "__dataclass_fields__") and not isinstance(x, RangeCertificate):
+        return any(_handed(getattr(x, f), n) for f in x.__dataclass_fields__)
+    return False
+
+
 def _held_loads(body: tuple[T.Stmt, ...], after: tuple[T.Stmt, ...] = ()) -> tuple[T.Stmt, ...]:
-    """RL-1235: a load of a frame local that L4 makes a view (an `Obj` the local's own reference keeps) takes a count of its own
-    when the local is stored before the temporary's last use: in `x + (x := 7)` the walrus's store lets go of the int the view
-    names before `+` reads it. The span runs from the load to the statement of its block that holds the temporary's last use,
+    """Which loads of a frame local take a count of their own; L4 makes the others views (an `Obj` the local's own reference
+    keeps, as CPython 3.15's LOAD_FAST_BORROW: the methods row, 2026-12-16; the local outlives the view, so no object dies at
+    another moment). A load is held when its temporary is a method load's receiver or a call's callable (`_handed`), and when
+    the local is stored before the temporary's last use (RL-1235: in `x + (x := 7)` the walrus's store lets go of what a view
+    names before `+` reads it). The span runs from the load to the statement of its block that holds the temporary's last use,
     that statement whole and searched to any depth (an if's arms, a loop's later turns). `after`: what follows the block and may
     still use its temporaries (a range loop's bounds, read after its prelude and before its first turn)."""
     out = list(body)
@@ -543,7 +559,8 @@ def _held_loads(body: tuple[T.Stmt, ...], after: tuple[T.Stmt, ...] = ()) -> tup
     for i, s in enumerate(out):
         if isinstance(s, T.Let) and isinstance(s.op, T.LoadLocal) and not s.op.checked and not s.op.held:
             last = max((j for j in range(i + 1, len(rest)) if _uses(rest[j], s.t.n)), default=None)
-            if last is not None and any(_sets(rest[j], s.op.name) for j in range(i + 1, last + 1)):
+            if last is not None and (any(_sets(rest[j], s.op.name) for j in range(i + 1, last + 1))
+                                     or any(_handed(rest[j], s.t.n) for j in range(i + 1, last + 1))):
                 out[i] = T.Let(s.t, dataclasses.replace(s.op, held=True))
     for i, s in enumerate(out):
         if isinstance(s, T.If):
@@ -628,12 +645,17 @@ def _int_params(code: G.Code) -> tuple[str, ...]:
                                  "that code (rt::init_function); a call made as CPython's specialised form (CALL_STR_1, "
                                  "CALL_BUILTIN_O and its kin, CALL_LIST_APPEND; Question 90's 1 B) only while its guard holds "
                                  "at that call, the generic call otherwise. A check build (BELLA_CHECK_SITE_HITS, "
-                                 "BELLA_CHECK_INIT_ENTRY) makes the generic plan at every inline hit and stops on a difference"),
-        Obligation("terminates", "one walk of the body"),
+                                 "BELLA_CHECK_INIT_ENTRY) makes the generic plan at every inline hit and stops on a difference. "
+                                 "A frame local's load a view with no count of its own (CPython 3.15's LOAD_FAST_BORROW) only where "
+                                 "the local outlives it: not checked, not an if's join, not stored before the temporary's last use "
+                                 "(RL-1235), not a method load's receiver or a call's callable (_held_loads); nothing else writes a "
+                                 "frame's locals (E-02), so no object dies at another moment; counts are E-05's, the collector's "
+                                 "moments D-04's"),
+        Obligation("terminates", "one walk of the body, and one of each block for the held loads"),
     ),
     discharge=Discharge.TESTED, status="tested",
     evidence=("conformance/cases/C-6-32", "conformance/cases/C-3-108", "conformance/cases/C-3-111", "conformance/cases/C-3-112",
-              "pipeline/tests/test_typed_slice.py",
+              "conformance/cases/C-9-16", "pipeline/tests/test_typed_slice.py",
               "pipeline/tests/test_typed_methods.py", "pipeline/tests/test_review_2026_12_16_a62.py",
               "validation/tests/test_certificates.py", "make compiled-corpus", "make targets-compiled"),
 ))
@@ -695,7 +717,8 @@ def typed_body(code: G.Code, direct: Mapping[str, int] | None = None, methods: M
                                  "an immediate when it starts; every other local an object's, read with a check unless every "
                                  "path to the loop binds it and the function deletes it nowhere; a call made as CPython's specialised "
                                  "form (CALL_STR_1, CALL_BUILTIN_O and its kin, CALL_LIST_APPEND) only while its guard holds at "
-                                 "that call, the generic call otherwise"),
+                                 "that call, the generic call otherwise; a local's load a view only where the local outlives it, "
+                                 "as in a typed body (_held_loads)"),
         Obligation("terminates", "one walk of the body, one lowering per range loop"),
     ),
     discharge=Discharge.TESTED, status="tested",

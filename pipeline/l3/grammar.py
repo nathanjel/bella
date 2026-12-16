@@ -10,7 +10,8 @@ temporary, how its value is held:
 * `bool`: a C++ bool, what a comparison of exact ints gives (COMPARE_OP then TO_BOOL) and an `if` tests.
 * `obj`: any object, held by a `Ref` (a call's result, a global, an attribute, a local of a program's class): its operations
   are the protocol's, with the immediates' path first (rt::add_fast), and it is released where L2 releases it, as a finaliser
-  could see.
+  could see. A frame local's value is a view instead (an `Obj`, no count), as CPython 3.15's LOAD_FAST_BORROW, unless the load
+  is `held` (LoadLocal).
 * `meth`: what LOAD_ATTR's method form found for a call that follows (the methods row, Question 87): the function of a method
   the receiver's class has, when the site's entry says so (entered directly at the call), else what the generic load gave.
 
@@ -64,8 +65,9 @@ Atom = T | IntConst | Counter | NoneConst | ObjConst
 @dataclass(frozen=True)
 class LoadLocal:
     """A frame local's exact int (rep int), or a new reference to any object it holds (rep obj); `checked`: it may be unbound
-    here, so the load raises UnboundLocalError as L2's. An exact int's load is a view (an `Obj` the local's own reference keeps)
-    unless `held`: the local is stored before the temporary's last use, so the temporary takes a count of its own (RL-1235)."""
+    here, so the load raises UnboundLocalError as L2's. An unchecked load is a view (an `Obj` the local's own reference keeps, as
+    CPython 3.15's LOAD_FAST_BORROW is) unless `held`, when the temporary takes a count of its own: the local is stored before
+    the temporary's last use (RL-1235), or the temporary is a method load's receiver or a call's callable, which L4 hands on."""
     name: str
     checked: bool
     rep: str = "int"

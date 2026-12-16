@@ -329,3 +329,168 @@ def test_a_class_attribute_then_the_instances() -> None:
         Defaulted.x = 100
         print(walk_defaulted(Defaulted(), 3), walk_defaulted(d, 2))
     ''', {"Defaulted.moved", "walk_defaulted"}) == "9\n7 5\n103 102\n"
+
+
+def _typed_section(cpp: str, name: str) -> str:
+    """The C++ of a function's typed body, from its comment to its boxed body's."""
+    start = cpp.index(f"// typed body of {name} ")
+    return cpp[start:cpp.index("// the boxed body", start)]
+
+
+def test_c_9_16_with_typed_bodies() -> None:
+    """The case's methods read their instance through views (CPython's LOAD_FAST_BORROW; the methods row, 2026-12-16): its
+    deaths are CPython's while a property, `__getattr__` and `__setattr__` drop every other reference to the instance, a getter
+    raises, and a method rebinds `self` between its reads; a method's receiver keeps a count of its own."""
+    if not _HAVE_CXX:
+        return
+    src = (ROOT / "conformance" / "cases" / "C-9-16_a_methods_reads_of_its_instance_hold_no_count.py").read_text(encoding="utf-8")
+    kept: list[str] = []
+    same_typed(src, {"Cell.__init__", "Cell.moved", "Cell.swapped", "fresh", "swaps", "walk"}, kept_cpp=kept)
+    for name in ("Cell.__init__", "Cell.moved", "Cell.swapped"):
+        typed = _typed_section(kept[0], name)
+        assert "= self.get();" in typed and "rt::Owned::share(self.get())" not in typed, name
+    assert "rt::Owned::share(p.get())" in _typed_section(kept[0], "walk")     # the method load's receiver
+
+
+VIEWS = '''
+        from __future__ import annotations
+
+        import gc
+
+        keep: list[object] = []
+
+
+        class Item:
+            def __init__(self, value: int) -> None:
+                self.value = value
+                self.peer: Item | None = None
+
+            def __add__(self, other: Item) -> int:
+                keep.clear()
+                return self.value + other.value
+
+            def __radd__(self, other: int) -> int:
+                keep.clear()
+                return other + self.value
+
+            def __del__(self) -> None:
+                print("drop", self.value)
+
+
+        def ints(x: int) -> int:
+            for i in range(1):
+                return x + (x := 7)
+            return 0
+
+
+        def objects(x: Item, y: Item, flag: int) -> int:
+            for i in range(1):
+                return x + ((x := y) if flag > 0 else y)
+            return 0
+
+
+        def target(x: Item, y: Item) -> None:
+            for i in range(1):
+                (x := y).value = x.value
+
+
+        def store(x: Item, y: Item) -> None:
+            for i in range(1):
+                (x := y).peer = x
+
+
+        def read(n: int, v: Item) -> int:
+            for i in range(n):
+                tmp = v
+            return tmp.value
+
+
+        def guard(n: int, v: Item) -> int:
+            a = v.value
+            for i in range(n):
+                a = a + 1
+            return a
+
+
+        def put(out: list[Item], v: Item, n: int) -> int:
+            for i in range(n):
+                out[i] = v
+            return len(out)
+
+
+        def added(n: int, v: Item) -> int:
+            total = 0
+            for i in range(n):
+                total = total + v
+            return total
+
+
+        class Box:
+            def __init__(self, v: Item) -> None:
+                self.peer = v
+
+            def swap(self, x: Item) -> Item:
+                old = self.peer
+                self.peer = x
+                return old
+
+            def plus(self, x: Item) -> int:
+                return self.peer + x
+
+
+        def boxes(n: int) -> int:
+            b = Box(Item(100))
+            total = 0
+            for i in range(n):
+                it = Item(i)
+                keep.append(it)
+                total = total + b.plus(it)
+                b.swap(it)
+            return total
+
+
+        print(ints(1 << 100))
+        print(objects(Item(2), Item(9), 1))
+        target(Item(3), Item(4))
+        store(Item(5), Item(6))
+        try:
+            read(0, Item(9))
+        except UnboundLocalError as err:
+            t = err.__traceback__
+            while t:
+                print(t.tb_lineno)
+                t = t.tb_next
+            del t
+        print(read(2, Item(8)))
+        print(guard(-(1 << 100), Item(5)))
+        print(guard(3, Item(5)))
+        print(put([Item(-1), Item(-2)], Item(70), 2))
+        x = Item(71)
+        keep.append(x)
+        print(added(2, x))
+        del x
+        print(boxes(3))
+        keep.clear()
+        gc.collect()
+        print("end")
+'''
+
+
+def test_views_of_locals_where_a_store_or_a_call_needs_a_count() -> None:
+    """Which loads of a local are views: a walrus storing the local while its load is pending (in an arm, as an attribute
+    store's target: review A62's programs) keeps a count, as a method load's receiver does; a read finished before the store,
+    a subscript store's operands, an argument and an operand whose `__add__` or `__radd__` drops every other reference are
+    views; a local that may be unbound is read with its check (UnboundLocalError at CPython's lines)."""
+    if not _HAVE_CXX:
+        return
+    kept: list[str] = []
+    same_typed(VIEWS, {"ints", "objects", "target", "store", "read", "guard", "put", "added", "boxes", "Item.__init__",
+                       "Box.__init__", "Box.plus", "Box.swap"}, kept_cpp=kept)
+    cpp = kept[0]
+    assert "rt::Owned::share(x.get())" in _typed_section(cpp, "store") and "= y.get();" in _typed_section(cpp, "store")
+    assert "rt::Owned::share(x.get())" in _typed_section(cpp, "objects")
+    assert "= x.get();" in _typed_section(cpp, "target") and "rt::Owned::share(x.get())" not in _typed_section(cpp, "target")
+    assert "rt::Owned::share(x.get())" in _typed_section(cpp, "ints")       # RL-1235
+    assert "rt::load_fast(tmp" in _typed_section(cpp, "read")
+    assert "= out.get();" in _typed_section(cpp, "put") and "= v.get();" in _typed_section(cpp, "added")
+    assert "rt::Owned::share(b.get())" in _typed_section(cpp, "boxes") and "= it.get();" in _typed_section(cpp, "boxes")

@@ -1,0 +1,12 @@
+{
+ "case": "C-9-16_a_methods_reads_of_its_instance_hold_no_count.py",
+ "clause": "C-9-16",
+ "spec": "section 9 (lifetimes: an object is finalised when its last reference goes away, as under CPython)",
+ "status": "P1",
+ "source": "Python/flowgraph.c (optimize_load_fast: LOAD_FAST_BORROW where the frame's local outlives the borrowed",
+ "recorded_with": "3.15.2",
+ "authoritative": true,
+ "stdout": "walk: (3, -3) ['dies Cell 0', 'dies Cell 1', 'dies Cell 2']\nwalk's last: None ['dies Cell 3']\nfresh: 6 ['dies Cell 0', 'dies Cell 1', 'dies Cell 1', 'dies Cell 2', 'dies Cell 2', 'dies Cell 3']\nswaps: (7, 7) ['dies Cell 6', 'dies Cell 5', 'dies Cell 7', 'dies Cell 6']\nswaps' last: None ['dies Cell 7']\nheld only by the list and the method: 0 ['getter', 'dies Dropping 1', 'dies Cell 2', 'dies Cell 3']\nafter: 0 []\n__getattr__: 0 ['getattr x', 'dies Asked None', 'dies Cell 41', 'dies Cell 42']\n__setattr__: 0 ['setattr x 1', 'setattr y 2', 'setattr x 2', 'setattr y 1', 'dies Storing 1', 'setattr x 3', 'setattr y 0', 'dies Storing 2', 'dies Storing 3']\n__setattr__'s last: None []\nraising getter: LookupError ['dies Raising 0', 'dies Raising 1']\nafter the raise: None ['dies Raising 2']\n",
+ "stderr": "",
+ "exit_code": 0
+}

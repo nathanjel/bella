@@ -5,7 +5,8 @@ place, the boxed body's labels, whether the code looks for signals, and the unit
 
 The names it declares, each of a form the emitter keeps from the program's names (pipeline/backend/cpp.py, _COMPILER_NAME):
 `tvN` for L3's temporary N and `tvbN` for a box's (`int`: an `Obj` view of a frame local's exact int, or an `rt::Owned` it
-owns, a Ref whose destructor is inlined; `obj`: an `rt::Owned`; `bool`: a C++ bool; `i64`: `std::int64_t`), `ctr_v` for the machine value of a range loop's variable
+owns, a Ref whose destructor is inlined; `obj`: an `rt::Owned`, or an `Obj` view of a frame local's value where L3 holds no
+count for it; `bool`: a C++ bool; `i64`: `std::int64_t`), `ctr_v` for the machine value of a range loop's variable
 `v`, `ctr_v_stop` for its bound, `ctr_v_range` for the global range read at its loop; for the methods row `site_tvN` and
 `fn_tvN` for a method load's site and the function it found inline, `held_tvN` for the method a direct method call holds while
 it runs, `init_tvN` for the `__init__` a class's call enters directly, `hold_tvN_f` and `hold_tvN_K` for the callable and the
@@ -152,12 +153,12 @@ def _let(t: T.T, op: T.Op, unit: Unit, values: _Values) -> list[C.CStmt]:
         return [C.CAssign(name, value)] if into else [C.CDecl("rt::Owned", name, value)]
 
     match op:
-        case T.LoadLocal(local, checked, rep, held):
+        case T.LoadLocal(local, checked, _, held):
             if checked:                                  # it may be unbound here: UnboundLocalError, as the boxed load
                 return owned(C.CCall("rt::load_fast", (C.CName(unit.local(local)), C.CStr(local))))
-            # an object's local: a reference of its own, as L2's load takes one; an exact int's whose local is stored before
-            # the temporary's last use, too (RL-1235)
-            if into or rep == "obj" or held:
+            # a reference of its own where L3 says the temporary needs one (its local stored before its last use, RL-1235; a
+            # method's receiver; a call's callable) or an if's arms assign it; else a view, as CPython 3.15's LOAD_FAST_BORROW
+            if into or held:
                 return owned(C.CCall("rt::Owned::share", (C.CMethod(C.CName(unit.local(local)), "get"),)))
             return [C.CDecl("Obj", name, C.CMethod(C.CName(unit.local(local)), "get"), const=True)]
         case T.Mod(a, divisor, _):
@@ -388,13 +389,14 @@ def _range_loop(s: T.RangeLoop, unit: Unit, values: _Values) -> C.CStmt:
                          "path (RL-1235), gotos to the boxed body's labels, and in a marked frame each return right after "
                          "frame.returning() with a value whose making cannot raise"),
         Obligation("semantics", "the printed C++ does what L3 says: the compiled program == CPython on "
-                                "pipeline/tests/test_typed_slice.py, pipeline/tests/test_typed_methods.py, C-3-108, the "
+                                "pipeline/tests/test_typed_slice.py, pipeline/tests/test_typed_methods.py, C-3-108, C-9-16, the "
                                 "compiled corpus and the six targets; a direct method or class call lets go of what it holds "
-                                "in the generic call's order (D-45, D-46 rows)"),
+                                "in the generic call's order (D-45, D-46 rows); a load L3 does not hold is an Obj view, which "
+                                "no Release lets go of and no call is handed"),
         Obligation("terminates", "structural recursion over L3"),
     ),
     discharge=Discharge.TESTED, status="tested",
-    evidence=("conformance/cases/C-6-32", "conformance/cases/C-3-108", "conformance/cases/C-3-109",
+    evidence=("conformance/cases/C-6-32", "conformance/cases/C-3-108", "conformance/cases/C-3-109", "conformance/cases/C-9-16",
               "pipeline/tests/test_typed_slice.py", "pipeline/tests/test_typed_methods.py", "pipeline/tests/test_loop_regions.py",
               "pipeline/tests/test_review_2026_12_16_a62.py", "validation/tests/test_certificates.py", "make compiled-corpus",
               "make targets-compiled"),
