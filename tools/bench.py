@@ -18,7 +18,7 @@ BELLA_ORACLE, BELLA_SYNTAX_WARNINGS and BELLA_TYPED are not passed on, and the r
 --nuitka names (an environment of its own with nuitka and patchelf, outside uv.lock: Nuitka is AGPL-3.0-or-later and a
 measuring tool only, never linked into an artefact). Nuitka's times are a reference beside the rows, never a bar (the
 author, 2026-12-03). Its builds are kept under build/bench/nuitka by the program's text and Nuitka's version; its standalone
-mode wants patchelf, which PyPI has as a wheel. The environment, made once (4.4.1 was current on 2026-12-03):
+mode wants patchelf, which PyPI has as a wheel. The environment, made once (4.4.1 was current on 2026-12-03, 4.4.3 on 2026-12-16):
 
     uv venv --python "$(uv python find --system 3.15.2)" build/nuitka-env
     uv pip install --python build/nuitka-env/bin/python nuitka==4.4.3 patchelf
