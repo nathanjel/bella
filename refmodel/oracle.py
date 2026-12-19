@@ -547,6 +547,24 @@ class World:
         orr = [_outcome(functools.partial(setattr, r, name, v)) for v in values]
         return ("value", om), ("value", orr)
 
+    def op_attribute_run(self, obj_i: int, steps: tuple[tuple[str, Any], ...], then: str) -> tuple[Outcome, Outcome]:
+        """A fresh object of its class given and losing tagged values in a run (None: a deletion), then its dict asked for, or
+        let go of as it is, or left: the order its block keeps through any of them (C-9-18)."""
+        self.op_drop(obj_i)
+        om: list[Outcome] = []
+        orr: list[Outcome] = []
+        for name, tagged in steps:
+            a, b = self.op_del(obj_i, name) if tagged is None else self._store_tagged(obj_i, ((name, tagged),))
+            om.append(a)
+            orr.append(b)
+        if then == "expose":
+            a, b = self.op_expose(obj_i)
+            om.append(a)
+            orr.append(b)
+        if then != "leave":
+            self.op_drop(obj_i)
+        return ("value", om), ("value", orr)
+
     def op_drop(self, obj_i: int) -> tuple[Outcome, Outcome]:
         """The program drops its object: it dies, with what it holds; a fresh instance of the same
         class takes its place. The descriptor stores forget it first, on both sides alike."""
@@ -1831,6 +1849,14 @@ class World:
             obj_i = rng.randrange(n_obj)                # a class of the object's own MRO, so that its death has the answer to show
             its = [c for c, (mc, _) in enumerate(self.classes) if mc in self.objects[obj_i][0].cls.mro]
             return ("finaliser", rng.choice(its), rng.choice(("give", "take")), obj_i, rng.choice(NAMES), self.new_tag())
+        if rng.random() < 0.05:
+            # mostly an object whose class keeps names in it, and those names: the order its block holds
+            keeps = [i for i, (m, _) in enumerate(self.objects) if m.cls.promoted_fields]
+            obj_i = rng.choice(keeps) if keeps and rng.random() < 0.8 else rng.randrange(n_obj)
+            kept = self.objects[obj_i][0].cls.promoted_fields or NAMES
+            steps = tuple((rng.choice(kept if rng.random() < 0.8 else NAMES), None if rng.random() < 0.35 else self.new_tag())
+                          for _ in range(rng.randint(3, 9)))
+            return ("attribute_run", obj_i, steps, rng.choice(("expose", "drop", "drop", "leave")))
         roll = rng.random()
         if roll < 0.03:
             return ("recreate_class", rng.randrange(RUNTIME_VARIANTS))

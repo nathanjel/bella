@@ -4134,9 +4134,11 @@ inline void clear_unreachable_weakrefs(GcList& unreachable) {
             for (WeakRecord* r : records) weak_unlink(r);
         }
         // a class's bases' lists of subclasses hold weak references without callbacks: they forget it here (RefClass.leave_bases),
-        // and it is modified, since a base's clear no longer reaches it: no entry stays valid for it as their dicts go (RL-20)
+        // and it has no version from now on, since a base's clear no longer reaches it: an entry made for it meanwhile (delete_garbage
+        // asks its objects' classes for __del__) would stay valid as the base's dict goes (RL-20, RL-1243)
         if (op->kind == Kind::Class) {
             static_cast<ClassObject*>(op)->leave_bases();
+            static_cast<ClassObject*>(op)->unversioned = true;
             static_cast<ClassObject*>(op)->bump();
         }
     }

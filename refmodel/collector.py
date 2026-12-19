@@ -237,9 +237,9 @@ def handle_resurrected_objects(gc: GcState, unreachable: GcList, old: GcList) ->
 def clear_weakrefs(unreachable: GcList) -> None:
     """No unreachable object is weakly referenced any more, and no callback runs; an unreachable weak reference is
     cleared too. A class's bases' lists of subclasses hold weak references without callbacks: they forget it here, so a
-    base's clear no longer modifies it, and it is modified here: no cache entry stays valid for it while its bases' dicts
-    are cleared (RL-20; CPython's PyType_Modified skips the dead reference too, and nothing reads a garbage class's
-    entries from here on, so the version is the model's matter alone)."""
+    base's clear no longer modifies it, and it has no version from here on: no cache entry stays valid for it while its
+    bases' dicts are cleared (RL-20; CPython's PyType_Modified skips the dead reference too). A new version alone is not
+    enough: the deaths that follow ask the class for its finaliser, which would fill the cache again (RL-1243)."""
     for op in unreachable:
         if isinstance(op, RefWeak):
             op.clear_ref()
@@ -248,6 +248,7 @@ def clear_weakrefs(unreachable: GcList) -> None:
                 op.weakrefs[0].clear_ref()
         if isinstance(op, RefClass):
             op.leave_bases()
+            op.unversioned = True
             op.bump()
 
 

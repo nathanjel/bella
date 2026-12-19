@@ -88,6 +88,8 @@ def encode(op: tuple[Any, ...]) -> str:
         return f"get {args[0]} {args[1]} {int(args[2])}"
     if kind == "store_run":
         return f"store_run {args[0]} {args[1]} {','.join(str(v) for v in args[2])}"
+    if kind == "attribute_run":
+        return f"attribute_run {args[0]} {args[2]} " + " ".join(f"{n} {'-' if v is None else value(v)}" for n, v in args[1])
     if kind == "construct":
         return f"construct {args[0]} {','.join(str(v) for v in args[1])}"
     if kind in ("set", "set_class_attr"):
@@ -118,9 +120,11 @@ def answer(raw: bytes) -> Any:
 
 # Worlds that once failed, run first with cycles whatever the seed. RL-20 in a collection (2026-11-29): the world's end
 # collects a cycle of B's objects with A and B, A cleared first; B had left A's list of subclasses, so A's new version did
-# not reach it, and B's entry for A's descriptor was valid as the descriptor died (refmodel test_cases, rl_20)
+# not reach it, and B's entry for A's descriptor was valid as the descriptor died (refmodel test_cases, rl_20). RL-1243
+# (2026-12-19): the same for A's finaliser, B's entry for it made by the collection itself, as it asked the class of B's object
 REGRESSIONS: list[list[tuple[Any, ...]]] = [
     [("install_descriptor", 0, "z", False), ("set", 1, "x", ("O", 3)), ("set", 3, "s", ("O", 1))],
+    [("set", 2, "t", ("O", 0)), ("set", 2, "z", ("O", 2)), ("collect", 0), ("finaliser", 0, "give", 0, "attr", ("T", "t8"))],
 ]
 
 

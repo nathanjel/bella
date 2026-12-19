@@ -484,6 +484,25 @@ struct World {
         decref(old);
     }
 
+    std::string exposed(std::size_t i) {                // refmodel World.op_expose: an AttributeError is the operation's
+        try {
+            Ref d1 = expose_dict(objects[i]);
+            Ref d2 = expose_dict(objects[i]);
+            std::string out = "('value', ('stable', ";
+            out += d1.get() == d2.get() ? "True" : "False";
+            out += ", [";
+            bool first = true;
+            for (auto& e : static_cast<DictObject*>(d1.get().object())->entries) {
+                if (e.key.is_unset()) continue;
+                out += (first ? "" : ", ") + std::string("(") + quote(static_cast<const Str*>(e.key.object())->text) + ", " + lit(e.value) + ")";
+                first = false;
+            }
+            return out + "]))";
+        } catch (const AttributeError&) {
+            return "('error', 'AttributeError')";
+        }
+    }
+
     void store_tagged(std::size_t i, const std::string& name, const std::string& tagged) {
         Ref v = Ref::steal(value(tagged));            // held by the object alone once it is stored
         setattr(objects[i], intern(name), v.get(), store_sites[name].get());
@@ -735,21 +754,27 @@ struct World {
                 delattr(objects[i], intern(name));
                 return "('value', None)";
             }
+            if (op == "attribute_run") {            // refmodel World.op_attribute_run (C-9-18)
+                std::size_t i; std::string then, name, v;
+                in >> i >> then;
+                drop(i);
+                std::string out = "('value', [";
+                bool first = true;
+                while (in >> name >> v) {
+                    out += (first ? "" : ", ") + outcome([&] {
+                        if (v == "-") delattr(objects[i], intern(name));
+                        else store_tagged(i, name, v);
+                    });
+                    first = false;
+                }
+                if (then == "expose") out += ", " + exposed(i);
+                if (then != "leave") drop(i);
+                return out + "])";
+            }
             if (op == "expose") {
                 std::size_t i;
                 in >> i;
-                Ref d1 = expose_dict(objects[i]);
-                Ref d2 = expose_dict(objects[i]);
-                std::string out = "('value', ('stable', ";
-                out += d1.get() == d2.get() ? "True" : "False";
-                out += ", [";
-                bool first = true;
-                for (auto& e : static_cast<DictObject*>(d1.get().object())->entries) {
-                    if (e.key.is_unset()) continue;
-                    out += (first ? "" : ", ") + std::string("(") + quote(static_cast<const Str*>(e.key.object())->text) + ", " + lit(e.value) + ")";
-                    first = false;
-                }
-                return out + "]))";
+                return exposed(i);
             }
             if (op == "del_dict") {              // the del, the first thing asked after it, and the probe (refmodel World.op_del_dict)
                 std::size_t i; std::string then, name, v, n1, v1, n2, v2;

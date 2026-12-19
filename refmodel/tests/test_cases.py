@@ -2947,13 +2947,6 @@ def test_a_module_is_a_counted_object() -> None:
     assert model() == want
 
 
-if __name__ == "__main__":
-    for name, fn in list(globals().items()):
-        if name.startswith("test_"):
-            fn()
-            print("ok", name)
-
-
 def test_a_subclass_garbage_in_a_collection_keeps_no_valid_entry_rl_20() -> None:
     """RL-20's rule in a collection (2026-11-29, found by the lockstep test's teardown with cycles): a collection that finds
     a class and its subclass garbage clears the weak references its bases' lists of subclasses hold before it clears the
@@ -3027,3 +3020,40 @@ def test_a_subclass_garbage_in_a_collection_keeps_no_valid_entry_rl_20() -> None
         gc.enable()
     assert want == ["read 5", "descriptor dies"], want
     assert model() == want
+
+
+def test_a_class_a_collection_takes_apart_has_no_version_rl_1243() -> None:
+    """RL-20's rule once more (2026-12-19, found by the lockstep's operation that gives a class a finaliser): a class that
+    leaves its bases' lists in a collection had a new version, under which the deaths that follow, asking it for its
+    finaliser, made an entry that a base's clear no longer reached. It has no version from there on, so a lookup walks its
+    bases and nothing is kept for it."""
+    from refmodel import collector
+    from refmodel import objects as O
+    from refmodel.objects import NO_VERSION
+    saved = O.HEAP
+    heap = O.HEAP = O.Heap()
+    try:
+        log: list[str] = []
+        A = RefClass("A", attrs={"__del__": lambda self: log.append("gone")}, heap=heap)
+        B = RefClass("B", (A,), heap=heap)
+        rt = Runtime()
+        for _ in range(2):
+            b = RefObject(B)
+            incref(b)
+            rt.setattr(b, "me", b)
+            decref(b)
+        assert B.version != NO_VERSION
+        decref(B)
+        decref(A)
+        collector.collect(heap)
+        assert log == ["gone", "gone"] and not B.alive
+        assert B.unversioned and B.version == NO_VERSION
+    finally:
+        O.HEAP = saved
+
+
+if __name__ == "__main__":
+    for name, fn in list(globals().items()):
+        if name.startswith("test_"):
+            fn()
+            print("ok", name)
