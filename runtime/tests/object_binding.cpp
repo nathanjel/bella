@@ -755,16 +755,16 @@ struct World {
                 return "('value', None)";
             }
             if (op == "attribute_run") {            // refmodel World.op_attribute_run (C-9-18)
-                std::size_t i; std::string then, name, v;
-                in >> i >> then;
-                drop(i);
+                std::size_t i; int fill; std::string then, name, v;
+                in >> i >> fill >> then;
+                for (int k = 0; k <= fill; ++k) drop(i);
                 std::string out = "('value', [";
                 bool first = true;
                 while (in >> name >> v) {
-                    out += (first ? "" : ", ") + outcome([&] {
+                    out += (first ? "" : ", ") + (name == "=" ? exposed(i) : outcome([&] {
                         if (v == "-") delattr(objects[i], intern(name));
                         else store_tagged(i, name, v);
-                    });
+                    }));
                     first = false;
                 }
                 if (then == "expose") out += ", " + exposed(i);

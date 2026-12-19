@@ -2872,7 +2872,8 @@ inline void delattr(T* obj, const Str* name) {
     else if (obj->dict == nullptr && cls->has_dict && cls->dict_kind != DictKind::Inline)   // _PyObjectDict_SetItem makes the dict before it finds the name missing
         detail::settle(obj, cls->dict_kind == DictKind::Shared);
     if (obj->exposed()) {
-        if (obj->dict->embedded == obj) obj->dict->note_key(name);
+        // a missing name joins the class's keys where they have room; where they have none the dict stays split (RL-1244)
+        if (obj->dict->embedded == obj && obj->dict->split) obj->dict->split->note(name);
         Obj old = dict_pop(obj->dict, Obj::of(name));
         if (old.is_unset()) throw AttributeError(name->text);
         decref(old);

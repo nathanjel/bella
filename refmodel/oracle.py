@@ -547,14 +547,20 @@ class World:
         orr = [_outcome(functools.partial(setattr, r, name, v)) for v in values]
         return ("value", om), ("value", orr)
 
-    def op_attribute_run(self, obj_i: int, steps: tuple[tuple[str, Any], ...], then: str) -> tuple[Outcome, Outcome]:
-        """A fresh object of its class given and losing tagged values in a run (None: a deletion), then its dict asked for, or
-        let go of as it is, or left: the order its block keeps through any of them (C-9-18)."""
-        self.op_drop(obj_i)
+    def op_attribute_run(self, obj_i: int, fill: int, steps: tuple[tuple[str, Any], ...], then: str) -> tuple[Outcome, Outcome]:
+        """A fresh object of its class given and losing tagged values in a run (None: a deletion; the name "=": its dict asked
+        for), then its dict asked for, or let go of as it is, or left: the order it keeps through any of them (C-9-18). `fill`
+        objects are made and let go of first: after some thirty the class shares no new name (RL-1244)."""
+        self.op_churn(obj_i, fill + 1)
         om: list[Outcome] = []
         orr: list[Outcome] = []
         for name, tagged in steps:
-            a, b = self.op_del(obj_i, name) if tagged is None else self._store_tagged(obj_i, ((name, tagged),))
+            if name == "=":
+                a, b = self.op_expose(obj_i)
+            elif tagged is None:
+                a, b = self.op_del(obj_i, name)
+            else:
+                a, b = self._store_tagged(obj_i, ((name, tagged),))
             om.append(a)
             orr.append(b)
         if then == "expose":
@@ -1854,9 +1860,15 @@ class World:
             keeps = [i for i, (m, _) in enumerate(self.objects) if m.cls.promoted_fields]
             obj_i = rng.choice(keeps) if keeps and rng.random() < 0.8 else rng.randrange(n_obj)
             kept = self.objects[obj_i][0].cls.promoted_fields or NAMES
-            steps = tuple((rng.choice(kept if rng.random() < 0.8 else NAMES), None if rng.random() < 0.35 else self.new_tag())
-                          for _ in range(rng.randint(3, 9)))
-            return ("attribute_run", obj_i, steps, rng.choice(("expose", "drop", "drop", "leave")))
+            steps = [(rng.choice(kept if rng.random() < 0.8 else NAMES), None if rng.random() < 0.35 else self.new_tag())
+                     for _ in range(rng.randint(3, 9))]
+            fill = rng.randrange(24, 34) if rng.random() < 0.4 else 0
+            if rng.random() < 0.5:                      # each kept name in an order of the object's own, then its dict, then the run
+                gone = [(rng.choice(NAMES), None) for _ in range(rng.randrange(3))]      # some of them names it does not have
+                steps = [(n, self.new_tag()) for n in rng.sample(kept, len(kept))] + [("=", None), *gone, *steps[:3]]
+            elif rng.random() < 0.3:
+                steps.insert(rng.randrange(len(steps)), ("=", None))
+            return ("attribute_run", obj_i, fill, tuple(steps), rng.choice(("expose", "drop", "drop", "leave")))
         roll = rng.random()
         if roll < 0.03:
             return ("recreate_class", rng.randrange(RUNTIME_VARIANTS))

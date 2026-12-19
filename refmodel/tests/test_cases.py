@@ -3052,6 +3052,23 @@ def test_a_class_a_collection_takes_apart_has_no_version_rl_1243() -> None:
         O.HEAP = saved
 
 
+def test_a_failed_deletion_leaves_a_split_dict_split_rl_1244() -> None:
+    """Deleting a name an exposed object lacks, with the class's keys full (review A67): the deletion goes through the dict
+    and finds nothing (store_instance_attr_lock_held: insert_split_key has no place, then PyDict_DelItem), so the dict stays
+    split and its values go in the keys' order. The model made it an ordinary one, whose values go in insertion order. The
+    operations of the lockstep driver's fixed world, against CPython."""
+    from refmodel.oracle import World
+
+    def t(n: int) -> tuple[str, str]:
+        return ("T", f"t{n}")
+
+    world = World(cycles=True, namespaces=True)
+    world.apply(("attribute_run", 0, 0, (("x", t(1)), ("y", t(2))), "drop"))
+    assert world.last_deaths == ["t1", "t2"]
+    world.apply(("attribute_run", 0, 30, (("y", t(3)), ("x", t(4)), ("=", None), ("k", None), ("w", None), ("s", None)), "drop"))
+    assert world.last_deaths == ["t4", "t3"]
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

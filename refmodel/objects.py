@@ -2409,8 +2409,8 @@ class Runtime:
             self._settle(obj, split=cls.dict_kind == "shared")     # _PyObjectDict_SetItem makes the dict before it finds the name missing
         if obj.exposed:
             assert obj.dict is not None
-            if obj.dict.owner is obj:
-                obj.dict.note_key(name)
+            if obj.dict.owner is obj and obj.dict.split is not None:
+                obj.dict.split.note_key(name)   # where there is room; where there is none the dict stays split (RL-1244)
             if name not in obj.dict:
                 raise AttributeError(name)
             decref(obj.dict.pop(name))

@@ -89,7 +89,7 @@ def encode(op: tuple[Any, ...]) -> str:
     if kind == "store_run":
         return f"store_run {args[0]} {args[1]} {','.join(str(v) for v in args[2])}"
     if kind == "attribute_run":
-        return f"attribute_run {args[0]} {args[2]} " + " ".join(f"{n} {'-' if v is None else value(v)}" for n, v in args[1])
+        return f"attribute_run {args[0]} {args[1]} {args[3]} " + " ".join(f"{n} {'-' if v is None else value(v)}" for n, v in args[2])
     if kind == "construct":
         return f"construct {args[0]} {','.join(str(v) for v in args[1])}"
     if kind in ("set", "set_class_attr"):
@@ -125,6 +125,10 @@ def answer(raw: bytes) -> Any:
 REGRESSIONS: list[list[tuple[Any, ...]]] = [
     [("install_descriptor", 0, "z", False), ("set", 1, "x", ("O", 3)), ("set", 3, "s", ("O", 1))],
     [("set", 2, "t", ("O", 0)), ("set", 2, "z", ("O", 2)), ("collect", 0), ("finaliser", 0, "give", 0, "attr", ("T", "t8"))],
+    # RL-1244 (2026-12-19): the first object gives A's keys their order; the second stores the other way round and has its dict
+    # asked for; the names it lacks find the keys full, and its values still go in the keys' order
+    [("attribute_run", 0, 0, (("x", ("T", "t901")), ("y", ("T", "t902"))), "drop"),
+     ("attribute_run", 0, 30, (("y", ("T", "t903")), ("x", ("T", "t904")), ("=", None), ("k", None), ("w", None), ("s", None)), "drop")],
 ]
 
 
