@@ -73,7 +73,7 @@ BELLA_LEAN BELLA_LOOK BELLA_IS_LEAN
 # The typed bodies' (pipeline/l4/lower.py): tvN, tvbN, tvaN, ctr_* and the guards' site_, fn_, held_, init_ and list_ (a region's
 # CALL_LIST_APPEND; review A60).
 _COMPILER_NAME = re.compile(r"^(t\d+|e\d+|h\d+|u\d+|gen1|cur1|fin\d+|ended\d+|raised\d+|after\d+|broke\d+|K_\d+|S_\w*|code_\w*|f_\w*|py\w*"
-                            r"|tv\d+|tvb\d+|tva\d+|ctr_\w*|(?:site|fn|held|init|list)_tvb?\d+|hold_tvb?\d+_(?:f|\d+)|closure\d+)$")
+                            r"|tv\d+|tvb\d+|tva\d+|tvp\d+|ctr_\w*|(?:site|fn|held|init|list)_tvb?\d+|hold_tvb?\d+_(?:f|\d+)|closure\d+)$")
 
 _BINARY = {"+": "Add", "-": "Sub", "*": "Mul", "/": "TrueDiv", "//": "FloorDiv", "%": "Mod", "**": "Pow",
            "<<": "LShift", ">>": "RShift", "&": "And", "|": "Or", "^": "Xor", "@": "MatMul"}
@@ -491,7 +491,7 @@ class Emitter:
                          f"// the body of {c.qualname}: from its entry, or entered directly by a typed body's call; its parameters'",
                          "// references are handed to it, and it lets them go as the function's frame does",
                          f"static rt::Owned {body}(rt::PyFunction* fn{''.join(f', Obj tva{k}' for k in range(len(params)))}) {{",
-                         *(f"    Ref {self.vars[n]} = Ref::steal(tva{k});" for k, n in enumerate(params)),
+                         *(f"    rt::Param tvp{k}{{tva{k}}}; Ref& {self.vars[n]} = tvp{k}.ref();" for k, n in enumerate(params)),
                          *([f"    if (rt::stack_short()) [[unlikely]] {{ auto again = [&] {{ return {body}(fn{handed}); }}; "
                             f"return rt::on_new_segment_with(again); }}"] if self._shown(c) else []),
                          "    [[maybe_unused]] rt::Module* M = fn->module;"]

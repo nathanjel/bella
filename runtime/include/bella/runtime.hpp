@@ -1371,9 +1371,9 @@ inline Obj builtin_cell(const Module* m, Layout* layout, std::size_t i) {
 // the new value in place, then the old one let go.
 class Owned {
     Obj v_;
-    void set(Obj v) noexcept {
+    [[gnu::always_inline]] void set(Obj v) noexcept {
         const Obj old = std::exchange(v_, v);
-        if (old.is_object()) decref(old.object());
+        decref_here(old);
     }
 public:
     Owned() = default;
@@ -1381,14 +1381,25 @@ public:
     Owned(Owned&& o) noexcept : v_(o.release()) {}
     Owned(const Owned&) = delete;
     Owned& operator=(const Owned&) = delete;
-    Owned& operator=(Ref&& r) noexcept { set(r.release()); return *this; }
-    Owned& operator=(Owned&& o) noexcept { set(o.release()); return *this; }
-    [[gnu::always_inline]] ~Owned() { if (v_.is_object()) decref(v_.object()); }
+    [[gnu::always_inline]] Owned& operator=(Ref&& r) noexcept { set(r.release()); return *this; }
+    [[gnu::always_inline]] Owned& operator=(Owned&& o) noexcept { set(o.release()); return *this; }
+    [[gnu::always_inline]] ~Owned() { decref_here(v_); }
     static Owned steal(Obj v) { Owned o; o.v_ = v; return o; }
-    static Owned share(Obj v) { incref(v); return steal(v); }
+    [[gnu::always_inline]] static Owned share(Obj v) { incref_here(v); return steal(v); }
     Obj get() const { return v_; }
     Obj release() { return std::exchange(v_, Obj{}); }
-    void reset() noexcept { set(Obj{}); }
+    [[gnu::always_inline]] void reset() noexcept { set(Obj{}); }
+};
+// A direct body's parameter: the reference its caller handed over, let go of inline at the body's end, where Ref's own end
+// is a call. The boxed body reads and stores it as any local (`ref`)
+class Param {
+    union { Ref r_; };                           // no end of Ref's own runs: ~Param is it
+public:
+    [[gnu::always_inline]] explicit Param(Obj v) : r_(Ref::steal(v)) {}
+    Param(const Param&) = delete;
+    Param& operator=(const Param&) = delete;
+    [[gnu::always_inline]] ~Param() { decref_here(r_.release()); }
+    [[gnu::always_inline]] Ref& ref() { return r_; }
 };
 // The cell's read inlined where it stands: a typed body's (C4's per-call costs). The boxed code calls load_global below, out of
 // line: inlined at each of its global loads it cost a sixth more compile time, with FrameGuard's exit inlined (2026-12-10)
@@ -1696,7 +1707,7 @@ inline Owned construct_direct(Obj cls, PyFunction* init, Owned (*body)(PyFunctio
     Owned result;
     {
         Owned hold = Owned::share(Obj::of(init));
-        result = body(init, Ref::share(obj.get()).release(), Ref::share(args).release()...);
+        result = body(init, Owned::share(obj.get()).release(), Owned::share(args).release()...);
     }
     if (result.get() != None()) init_not_none(result.get());
     return obj;

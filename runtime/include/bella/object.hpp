@@ -408,6 +408,35 @@ inline void decref(Obj v) {
     if (v.is_object()) decref(v.object());
 }
 
+// The two counts with their common paths inline, for the handles of typed bodies (rt::Owned, rt::Param): an immortal object costs
+// a test, one that stays alive and is no new candidate for the collector an add besides, and the last reference goes straight to
+// the death. What is left (a new candidate, a count already nought, a dead object) is the whole function's, out of line
+[[gnu::noinline, gnu::flatten]] inline void incref_rare(Object* o) { incref(o); }
+[[gnu::noinline, gnu::flatten]] inline void decref_rare(Object* o) { decref(o); }
+[[gnu::always_inline]] inline void incref_here(Obj v) {
+    if (!v.is_object()) return;
+    Object* o = v.object();
+    if (o->flags & (IMMORTAL | DEAD)) {
+        if (!(o->flags & IMMORTAL)) [[unlikely]] incref_rare(o);
+        return;
+    }
+    ++o->refs;
+}
+[[gnu::always_inline]] inline void decref_here(Obj v) {
+    if (!v.is_object()) return;
+    Object* o = v.object();
+    if (o->flags & IMMORTAL) return;
+    if (o->refs == 1) {
+        o->refs = 0;
+        return detail::dealloc_or_later(o);
+    }
+    if (o->refs != 0 && ((o->flags & BUFFERED) || !detail::holds_others(o->kind, o->flags))) [[likely]] {
+        --o->refs;
+        return;
+    }
+    decref_rare(o);
+}
+
 // An owning handle for a value: the caller's reference to what an operation returns.
 class Ref {
     Obj v_;
@@ -1342,6 +1371,11 @@ struct ClassObject : Object {
         std::vector<std::uint32_t> places;
         bool covers = false;
     } release_plan;
+    // Whether an object of the class dies plainly (detail::dies_plainly): asked once for the class's version
+    struct PlainDeath {
+        std::uint64_t version = NO_VERSION;
+        bool plain = false;
+    } plain_death;
     // allocate_instance's kind (the nearest of _io's types in the MRO, or none): asked of the MRO once, cleared where the MRO
     // is replaced after the class is made (hold_mro); the methods row's exact steps
     const ClassObject* alloc_kind = nullptr;
@@ -1421,6 +1455,7 @@ struct ClassObject : Object {
     // tp_mro replaced (Py_XSETREF): the new one's classes held, then the old one's let go of, last to first
     void hold_mro(std::vector<ClassObject*> m) {
         alloc_kind_known = false;                // allocate_instance asks the new MRO
+        plain_death = {};
         std::vector<ClassObject*> old = std::exchange(mro, std::move(m));
         if ((flags & IMMORTAL) || cleared) return;
         for (ClassObject* c : mro) incref(c);
@@ -1572,6 +1607,7 @@ inline void set_release(ClassObject* c, std::vector<const Str*> order) {
         ClassObject* k = todo.back();
         todo.pop_back();
         k->dealloc_base = nullptr;
+        k->plain_death = {};                     // asked of the dealloc it had
         for (ClassObject* m : k->mro)
             if (m->release) {
                 k->dealloc_base = m;
@@ -1619,7 +1655,8 @@ inline void hide_slots(ClassObject* c, const std::vector<const Str*>& names, con
             if (at == k->field_index.end()) continue;
             k->state_index[n] = at->second;
             k->field_index.erase(at);
-            k->release_plan = {};                // the fields changed: the plan is made again
+            k->release_plan = {};                // the fields changed: the plan is made again, and the answer asked again
+            k->plain_death = {};
             std::erase(k->slot_fields, n);
             k->hidden_fields.push_back(n);
             auto theirs = k->own_slot_names();
@@ -1665,7 +1702,8 @@ inline void lay_out_fields(ClassObject* c, const std::vector<ClassObject*>& orde
     c->state_index.clear();
     c->field_index.clear();
     c->shadowed.clear();
-    c->release_plan = {};                        // the fields laid out again: the plan is made again
+    c->release_plan = {};                        // the fields laid out again: the plan is made again, and the answer asked again
+    c->plain_death = {};
     std::uint32_t i = 0;
     for (const Str* h : c->hidden_fields) c->state_index[h] = i++;      // first: a field keeps its place in every class that derives
     for (const Str* s : c->slot_fields) c->field_index[s] = i++;
@@ -3019,6 +3057,16 @@ inline void make_release_plan(ClassObject* c) {
     plan.covers = taken == c->promoted_fields.size();
     c->release_plan = std::move(plan);
 }
+// The promoted values in the plan's order, each out of the object before the first is let go of: what one runs may make the
+// plan again. The plan covers every promoted field (at most 32: release_instance_dict, class_dies_plainly)
+template <class T>
+[[gnu::always_inline]] inline void release_by_plan(T* obj, const ClassObject::ReleasePlan& plan) {
+    union Taken { Taken() {} Obj at[32]; } taken;
+    std::size_t n = 0;
+    for (std::uint32_t at : plan.places)
+        if (Obj& f = obj->fields[at]; !f.is_unset()) std::construct_at(&taken.at[n++], std::exchange(f, Obj{}));
+    for (std::size_t i = 0; i < n; ++i) decref(taken.at[i]);
+}
 // A dying instance's __dict__-backed values in the class's key order, or the dict's own release
 // once it is an object of its own (RefObject._release_dict).
 template <class T>
@@ -3029,6 +3077,10 @@ inline void release_instance_dict(T* obj) {
         if (d->embedded == obj) d->embedded = nullptr;   // its values are detached from the dead object
         decref(d);
     } else if (obj->dict == nullptr && obj->cls->promoted_fields.size() <= 32) {
+#ifndef BELLA_CHECK_RELEASE_PLAN
+        if (obj->cls->release_plan.covers && obj->cls->release_plan.keys == obj->cls->keys.get() &&
+            obj->cls->release_plan.size == (obj->cls->keys != nullptr ? obj->cls->keys->names.size() : 0)) return release_by_plan(obj, obj->cls->release_plan);
+#endif
         // the values are the promoted fields' alone: the same order, taken out into the stack before the first goes. The
         // class's keys first, by the class's plan (their places among the fields, made once while the keys and the fields
         // stay as they are), then any promoted name the keys do not hold, in the object's insertion order
@@ -3343,6 +3395,46 @@ inline void (*class_forgotten)(const ClassObject*) = nullptr;
     decref(this);
 }
 
+namespace detail {
+// An instance whose death is its values' alone: no finaliser, no slots, no built-in base's state, few enough promoted fields
+inline bool class_dies_plainly(ClassObject* c) {
+    static const Str* const del = intern("__del__");
+    if (c->dealloc_base != nullptr || !c->native.empty() || c->promoted_fields.size() > 32 || c->lookup(del)) return false;
+    for (ClassObject* m : c->mro) if (!m->release_order_of_slots().empty()) return false;
+    return true;
+}
+[[gnu::noinline]] inline bool ask_plain_death(ClassObject* c) {
+    bool plain = class_dies_plainly(c);
+    if (c->version != NO_VERSION) c->plain_death = {c->version, plain};
+    return plain;
+}
+// release_attributes, bury and free_object for such an instance, in one place: the same steps in the same order, those with
+// nothing to do left out. False: not one, nothing done
+inline bool dies_plainly(Instance* obj) {
+    ClassObject* cls = obj->cls;
+    if ((obj->flags & (HAS_WEAKREFS | WEAK_REFERENCE | DICT_EXPOSED)) || obj->dict != nullptr) return false;
+    if (cls->plain_death.version == cls->version && cls->version != NO_VERSION ? !cls->plain_death.plain : !ask_plain_death(cls)) return false;
+    Heap& h = heap();
+    obj->flags |= DEAD;
+    if (h.on_death) [[unlikely]] h.on_death(obj);
+    if (h.checking) [[unlikely]] {
+        if (!class_dies_plainly(cls)) throw ModelError("'" + cls->name + "' is kept as a class whose objects die plainly, and is not one");
+        check_not_named(obj);
+    }
+    const SharedKeys* keys = cls->keys.get();
+    if (cls->release_plan.keys != keys || cls->release_plan.size != (keys != nullptr ? keys->names.size() : 0)) [[unlikely]] make_release_plan(cls);
+#ifdef BELLA_CHECK_RELEASE_PLAN
+    release_instance_dict(obj);
+#else
+    if (cls->release_plan.covers) [[likely]] release_by_plan(obj, cls->release_plan);
+    else release_instance_dict(obj);
+#endif
+    if (h.quarantine) [[unlikely]] bury(obj);
+    else free_object(obj);
+    return true;
+}
+}  // namespace detail
+
 inline void dealloc(Object* o) {
     switch (o->kind) {
         case Kind::Class:                        // (the cases below fall through to `default`: these two come first)
@@ -3357,6 +3449,7 @@ inline void dealloc(Object* o) {
             return;
         }
         case Kind::Instance:
+            if (detail::dies_plainly(static_cast<Instance*>(o))) [[likely]] return;
             if (!detail::release_attributes(static_cast<Instance*>(o))) return;
             if (o->flags & WEAK_REFERENCE) weak_holder_dies(o);
             detail::bury(o);

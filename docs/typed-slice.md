@@ -191,8 +191,15 @@ the same operations at the same points, and none costs the boxed code compile ti
 * the boxed body's temporaries declared after its entry's label where the typed body's guards resume it only there (`typed_region` in `pipeline/backend/cpp.py`): a typed return lets go of no empty temporary (`fib`: four destructor calls a call, 256.5 -> 228.5 instructions). Where a guard resumes inside the boxed body (a range loop's), they stay before the typed body, since a goto may cross no declaration.
 * the frame of a function with a typed body is a `MarkedFrameGuard` (`runtime.hpp`): such a function has no try or with statement, so its only normal exits are the returns the emitter writes, and the emitter marks each one (`frame.returning()`, once the value returned is made: wf4 holds both for the typed body, a mark before every return and a returned value whose making cannot raise). The mark tells a normal exit from an exception's, where `FrameGuard` asks `std::uncaught_exceptions` at entry and exit, and the exit is inline: 228.5 -> 172.5 instructions a call. A function whose stack values have a guard of their own keeps `FrameGuard`; the boxed code keeps it everywhere, so its compile time is as before.
 
-Left in a call: the frame's own `Ref`s (the parameter and the frame object's slot: two out-of-line destructors), the function
-object's count as the global is read (CPython's `LOAD_GLOBAL` takes one too).
+* the counts' common paths inline in those handles, and a direct body's parameters held by one (2026-12-19, Question 94's B1):
+  `incref_here` and `decref_here` (`object.hpp`) test an immortal object, count one that stays alive and is no new candidate for
+  the collector, and send the last reference straight to the death; what is left is the whole function's, out of line. A direct
+  body's parameter is an `rt::Param`, a `Ref` whose end is inline, declared where the `Ref` was, so it ends where it did. The
+  boxed code's `Ref` keeps its calls: the same path inline there made a unit 2 to 2.6 times slower to compile and the binary
+  twice as large. `fib`: 138.3M -> 102.7M instructions a repetition (CPython 293M), calls 5.1M -> 1.3M.
+
+Left in a call: the frame object's slot (an out-of-line destructor), the function object's count as the global is read
+(CPython's `LOAD_GLOBAL` takes one too).
 
 ## 6. Methods: a program's classes (the methods row, Question 87, 2026-12-12)
 
@@ -265,6 +272,14 @@ or let go of, on every path. What could tell the difference is excluded or accep
 `__getattr__` and `__setattr__` dropping every other reference to the instance, a raising getter, `self` rebound between reads) and
 `test_typed_methods.py`'s rows of which loads are views (review A62's programs); validated before it started by codex (review
 A62). The methods row: 549M -> 513M instructions a repetition (CPython 559M), calls 18.0M -> 15.6M (CPython 2.4M).
+
+**Counts and a plain death (2026-12-19; Question 94's B1 and C).** The row runs fewer instructions than CPython and stalls on
+calls. The counts of a typed body's temporaries and parameters went inline (section 5's per-call costs), and an instance whose
+death is its values' alone now dies in one function (`detail::dies_plainly`; `docs/design.md`, Deaths). The methods row:
+513.3M -> 453.6M instructions a repetition (CPython 559M), calls 15.6M -> 10.8M (CPython 2.4M), taken branches 69.1M -> 49.6M. The other rows run as many as before or
+fewer, within the counter's noise (`json` 212.2M -> 212.6M). Held by `C-9-17` (a class and its base given and losing a
+finaliser between its instances' deaths, and during one), the lockstep's operation of the same kind (`World.op_finaliser`),
+and `test_typed_methods.py`; validated before it was committed by codex (review A65).
 
 ## 7. Loop regions: `strings` and `dicts` (C3, Question 87's 2 A; the author's B on Question 89, 2026-12-12)
 

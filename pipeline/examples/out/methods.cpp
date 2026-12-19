@@ -229,9 +229,9 @@ static Ref f_Point_init(rt::PyFunction* fn, rt::Args args) {
 // the body of Point.__init__: from its entry, or entered directly by a typed body's call; its parameters'
 // references are handed to it, and it lets them go as the function's frame does
 static rt::Owned f_Point_init_body(rt::PyFunction* fn, Obj tva0, Obj tva1, Obj tva2) {
-    Ref self = Ref::steal(tva0);
-    Ref x = Ref::steal(tva1);
-    Ref y = Ref::steal(tva2);
+    rt::Param tvp0{tva0}; Ref& self = tvp0.ref();
+    rt::Param tvp1{tva1}; Ref& x = tvp1.ref();
+    rt::Param tvp2{tva2}; Ref& y = tvp2.ref();
     if (rt::stack_short()) [[unlikely]] { auto again = [&] { return f_Point_init_body(fn, self.release(), x.release(), y.release()); }; return rt::on_new_segment_with(again); }
     [[maybe_unused]] rt::Module* M = fn->module;
     rt::MarkedFrameGuard frame(code_Point_init, M, self, x, y);
@@ -320,8 +320,8 @@ static Ref f_Point_moved(rt::PyFunction* fn, rt::Args args) {
 // the body of Point.moved: from its entry, or entered directly by a typed body's call; its parameters'
 // references are handed to it, and it lets them go as the function's frame does
 static rt::Owned f_Point_moved_body(rt::PyFunction* fn, Obj tva0, Obj tva1) {
-    Ref self = Ref::steal(tva0);
-    Ref d = Ref::steal(tva1);
+    rt::Param tvp0{tva0}; Ref& self = tvp0.ref();
+    rt::Param tvp1{tva1}; Ref& d = tvp1.ref();
     if (rt::stack_short()) [[unlikely]] { auto again = [&] { return f_Point_moved_body(fn, self.release(), d.release()); }; return rt::on_new_segment_with(again); }
     [[maybe_unused]] rt::Module* M = fn->module;
     rt::MarkedFrameGuard frame(code_Point_moved, M, self, d);
@@ -434,8 +434,8 @@ static Ref f_walk(rt::PyFunction* fn, rt::Args args) {
 // the body of walk: from its entry, or entered directly by a typed body's call; its parameters'
 // references are handed to it, and it lets them go as the function's frame does
 static rt::Owned f_walk_body(rt::PyFunction* fn, Obj tva0, Obj tva1) {
-    Ref p = Ref::steal(tva0);
-    Ref n = Ref::steal(tva1);
+    rt::Param tvp0{tva0}; Ref& p = tvp0.ref();
+    rt::Param tvp1{tva1}; Ref& n = tvp1.ref();
     if (rt::stack_short()) [[unlikely]] { auto again = [&] { return f_walk_body(fn, p.release(), n.release()); }; return rt::on_new_segment_with(again); }
     [[maybe_unused]] rt::Module* M = fn->module;
     Ref _;

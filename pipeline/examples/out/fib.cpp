@@ -134,7 +134,7 @@ static Ref f_fib(rt::PyFunction* fn, rt::Args args) {
 // the body of fib: from its entry, or entered directly by a typed body's call; its parameters'
 // references are handed to it, and it lets them go as the function's frame does
 static rt::Owned f_fib_body(rt::PyFunction* fn, Obj tva0) {
-    Ref n = Ref::steal(tva0);
+    rt::Param tvp0{tva0}; Ref& n = tvp0.ref();
     if (rt::stack_short()) [[unlikely]] { auto again = [&] { return f_fib_body(fn, n.release()); }; return rt::on_new_segment_with(again); }
     [[maybe_unused]] rt::Module* M = fn->module;
     rt::MarkedFrameGuard frame(code_fib, M, n);

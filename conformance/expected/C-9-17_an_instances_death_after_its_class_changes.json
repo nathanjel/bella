@@ -1,0 +1,12 @@
+{
+ "case": "C-9-17_an_instances_death_after_its_class_changes.py",
+ "clause": "C-9-17",
+ "spec": "section 9 (lifetimes: an object is finalised when its last reference goes away, as under CPython)",
+ "status": "P1",
+ "source": "Objects/typeobject.c (subtype_dealloc: the finaliser looked up at each death, weak references, slots, the dict),",
+ "recorded_with": "3.15.2",
+ "authoritative": true,
+ "stdout": "plain ['a', 'b']\na subclass ['c', 'a', 'b']\nstored backwards ['a', 'b']\na subclass with a slot ['slot', 'a', 'b']\na built-in base ['a', 'b']\nturns []\nthe last turn's ['right', 'left']\nthe base has a finaliser ['Pair gone', 'a', 'b', 'Third gone', 'c', 'a', 'b', 'WithSlot gone', 'slot', 'a', 'b']\nand lost it ['a', 'b', 'c', 'a', 'b']\nonly the subclass has one ['a', 'b', 'Third gone', 'c', 'a', 'b']\nnor the subclass ['c', 'a', 'b']\na weak reference ['ref True', 'a', 'b']\na weak reference that went first ['a', 'b']\nits dict kept []\nits dict gone ['a', 'b']\nits dict shown ['a', 'b']\na value deleted ['a', 'b']\na value stored again ['a', 'a again', 'b']\none more value ['a', 'b', 'extra', 'a', 'b']\ninstances made and dropped ['a', 'b']\na finaliser given during a death ['a', 'b', 'Pair gone', 'c', 'd']\nand taken during one ['Pair gone', 'a', 'b', 'c', 'd']\nthe class's keys grow during a death ['a', 'x', 'y', 'late', 'b', 'c', 'd']\na collection during a death ['a', 'True', 'b']\nnested ['a', 'b', 'c', 'd']\na value that stays ['a kept', 'b']\n1 a\nits finaliser does not run again []\na chain 5 ['0', '2000', '4000'] 8000\nplain ['a', 'b']\na subclass ['c', 'a', 'b']\nstored backwards ['a', 'b']\na subclass with a slot ['slot', 'a', 'b']\na built-in base ['a', 'b']\nturns []\nthe last turn's ['right', 'left']\n",
+ "stderr": "",
+ "exit_code": 0
+}

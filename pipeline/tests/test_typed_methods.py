@@ -494,3 +494,42 @@ def test_views_of_locals_where_a_store_or_a_call_needs_a_count() -> None:
     assert "rt::load_fast(tmp" in _typed_section(cpp, "read")
     assert "= out.get();" in _typed_section(cpp, "put") and "= v.get();" in _typed_section(cpp, "added")
     assert "rt::Owned::share(b.get())" in _typed_section(cpp, "boxes") and "= it.get();" in _typed_section(cpp, "boxes")
+
+
+NAMES = '''
+        class Counter:
+            def __init__(self, start: int, tvp1: int) -> None:
+                self.total = start + tvp1
+
+            def add(self, tvp0: int, tva1: int) -> Counter:
+                tvp1 = tvp0 + tva1
+                return Counter(self.total, tvp1)
+
+            def twice(self, by: int) -> Counter:
+                by = by + by
+                self = self.add(by, 0)
+                return self.add(by, 1)
+
+
+        def walk(n: int) -> int:
+            c = Counter(0, 0)
+            for i in range(n):
+                c = c.twice(i)
+            return c.total
+
+
+        print(walk(5), Counter(1, 2).add(True, 1 << 70).twice(1 << 65).total)
+'''
+
+
+def test_a_direct_bodys_parameters_end_inline() -> None:
+    """A direct body holds its parameters by rt::Param, whose end is inline (Question 94's B1), under names of the emitter's
+    own: a Python parameter or local called tvp0, tvp1 or tva1 is renamed (review A65). Parameters rebound in the body, and a
+    bool and ints past 63 bits, which the boxed body takes."""
+    if not _HAVE_CXX:
+        return
+    kept: list[str] = []
+    same_typed(NAMES, {"Counter.__init__", "Counter.add", "Counter.twice", "walk"}, kept_cpp=kept)
+    assert "rt::Param tvp0{tva0}; Ref& self = tvp0.ref();" in kept[0]
+    assert "= Ref::steal(tva" not in kept[0]
+    assert "Ref& tvp" not in kept[0]
