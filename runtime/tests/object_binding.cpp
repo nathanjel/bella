@@ -168,6 +168,20 @@ struct World {
             if (d != nullptr)
                 if (std::string wrong = namespace_check(d); !wrong.empty()) throw ModelError("namespace cells: " + wrong);
     }
+    // a split dict (an object's, exposed or not): an entry for each value and no place of a deleted one, each under a name of the
+    // class's keys (detail::close_up; what a walk by position and dict_equal rest on: RL-1245, RL-1246)
+    void split_check() const {
+        for (const Instance* o : objects) {
+            const DictObject* d = o == nullptr ? nullptr : o->dict;
+            if (d == nullptr || !d->split) continue;
+            if (d->entries.size() != d->used) throw ModelError("a split dict keeps a deleted entry's place");
+            for (const auto& e : d->entries)
+                if (!d->split->contains(static_cast<const Str*>(e.key.object()))) throw ModelError("a split dict has a name its keys have not");
+            for (std::size_t ix = 0; ix < d->entries.size(); ++ix)
+                if (std::count(d->indices.begin(), d->indices.end(), static_cast<std::int64_t>(ix)) != 1)
+                    throw ModelError("a split dict's entry has not one index");
+        }
+    }
     // refmodel module_attr_load: `module.name` at the name's site, through the cell the site keeps, else the dict's lookup
     // (a module of the module type: no data descriptor of these names), after which the site learns the name's place
     struct AttrErr {};
@@ -1064,6 +1078,7 @@ struct World {
             if (op.starts_with("ns_")) {
                 std::string out = ns_op(op, in);
                 ns_check();
+                split_check();
                 return out;
             }
             return "('error', 'UnknownOperation')";

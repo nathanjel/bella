@@ -239,10 +239,12 @@ void set_update(Obj setv, Obj iterable) {
         auto* so = static_cast<SetObject*>(setv.object());
         std::size_t incoming = static_cast<Dict*>(iterable.object())->used;
         if ((so->fill + incoming) * 5 >= (so->table.size() - 1) * 3) resize(so, (so->used + incoming) * 2);
-        std::vector<std::pair<Ref, std::int64_t>> entries;
-        for (auto& e : static_cast<Dict*>(iterable.object())->entries)
-            if (!e.key.is_unset()) entries.emplace_back(Ref::share(e.key), e.hash);
-        for (auto& [k, h] : entries) set_add_hashed(setv, k.get(), h);
+        auto* d = static_cast<Dict*>(iterable.object());
+        for (std::size_t pos = 0; pos < d->entries.size(); ++pos) {   // _PyDict_Next, live: a comparison may change the dict (RL-1245)
+            if (d->entries[pos].key.is_unset()) continue;
+            Ref key = Ref::share(d->entries[pos].key);
+            set_add_hashed(setv, key.get(), d->entries[pos].hash);
+        }
         return;
     }
     Ref it = iter(iterable);

@@ -468,6 +468,24 @@ class RefDict(dict[Any, Any]):
         if self.split is not None and not self.split.note_key(name):
             self.split = None             # the keys are full: the dict becomes an ordinary one
 
+    def next_(self, pos: int) -> tuple[Any, Any] | None:
+        """_PyDict_Next over a split table, and each of its iterators' steps: the entry at a position of the order as it is
+        now (get_index_from_order), which closes up when a value goes (delete_index_from_values). So a walk that deletes an
+        attribute it has passed skips the one after its place, and meets a name stored again at the end (RL-1245). An
+        ordinary dict keeps a deleted entry's place in its table, which this model does not have."""
+        assert self.split is not None
+        return list(self.items())[pos] if pos < len(self) else None
+
+    def asked(self, name: str) -> bool:
+        """Whether a lookup by a key that is no exact str (a str subclass's object, whose __eq__ is the program's) compares it
+        with `name`, the text they both have: a split table compares with the class's keys, whether the object has a value
+        under the name or not (compare_unicode_generic; RL-1248)."""
+        return name in (self.split.keys if self.split is not None else self)
+
+    def equal_order(self) -> list[Any]:
+        """dict_equal on this dict: a split table's values by their keys' index, not in their order (RL-1246)."""
+        return self._release_order()
+
     def _release_order(self) -> list[Any]:
         order = list(self)
         if self.split is not None:

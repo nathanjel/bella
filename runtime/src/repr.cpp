@@ -101,19 +101,11 @@ Ref anydict_repr(Obj self) {                     // anydict_repr_impl: a dict's,
     try {
         bool first = true;
         // _PyDict_Next, the dict as it is now: a combined table by its slots, a deleted one skipped; a split table (an instance's
-        // dict) by the position in its order, which a deletion compacts (get_index_from_order; RL-1125)
+        // dict) by the position in its order, which a deletion closes up (detail::close_up; RL-1125, RL-1245)
         for (std::size_t pos = 0;;) {
-            std::size_t i = 0;
-            if (d->split) {
-                if (pos >= d->used) break;
-                for (std::size_t live = 0; i < d->entries.size(); ++i)
-                    if (!d->entries[i].key.is_unset() && live++ == pos) break;
-                ++pos;
-            } else {
-                while (pos < d->entries.size() && d->entries[pos].key.is_unset()) ++pos;
-                if (pos >= d->entries.size()) break;
-                i = pos++;
-            }
+            while (pos < d->entries.size() && d->entries[pos].key.is_unset()) ++pos;
+            if (pos >= d->entries.size()) break;
+            std::size_t i = pos++;
             key = Ref::share(d->entries[i].key);                // held: a repr may delete the entry
             value = Ref::share(d->entries[i].value);
             if (!first) out += ", ";

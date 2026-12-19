@@ -3069,6 +3069,90 @@ def test_a_failed_deletion_leaves_a_split_dict_split_rl_1244() -> None:
     assert world.last_deaths == ["t4", "t3"]
 
 
+def _pair(order: str) -> tuple[RefObject, object]:
+    """An object of the model and one of CPython's, their classes' keys in the order a, b, c, d, their attributes stored in
+    `order` (each value its own name)."""
+    rt = Runtime()
+    R = RefClass("R", promoted=("a", "b", "c", "d"))
+    real = type("R", (), {})
+    for names in ("abcd", order):
+        x, y = RefObject(R), real()
+        for n in names:
+            rt.setattr(x, n, n)
+            setattr(y, n, n)
+    rt.expose_dict(x)
+    return x, y
+
+
+def test_a_walk_of_a_split_dict_goes_by_the_order_as_it_is_rl_1245() -> None:
+    """Review A68: a walk of an object's __dict__ is at a position of its order, which closes up when an attribute is
+    deleted; every place of a deletion (the name stored again) against every step of the walk, against CPython's iterator."""
+    for order in ("abcd", "dcba", "bdac"):
+        for step in range(4):
+            for name in "abcd":
+                x, y = _pair(order)
+                d = x.dict
+                assert d is not None
+                seen: list[str] = []
+                pos = 0
+                while (entry := d.next_(pos)) is not None and pos < 4:
+                    seen.append(entry[0])
+                    if pos == step:
+                        d.delete(name)
+                        d.store(name, name)
+                    pos += 1
+                theirs: list[str] = []
+                for k in vars(y):
+                    theirs.append(k)
+                    if len(theirs) == step + 1:
+                        delattr(y, name)
+                        setattr(y, name, name)
+                assert (seen, list(d)) == (theirs, list(vars(y))), (order, step, name)
+
+
+def test_equality_compares_a_split_dict_by_its_keys_rl_1246() -> None:
+    """Review A68: dict_equal walks a split table by its class's keys, whatever order the attributes were stored in."""
+    class Noted:
+        def __init__(self, name: str) -> None:
+            self.name = name
+
+        def __eq__(self, other: object) -> bool:
+            log.append(self.name)
+            return True
+
+    for order in ("abcd", "dcba", "bdac"):
+        x, y = _pair(order)
+        for n in order:
+            setattr(y, n, Noted(n))
+        log: list[str] = []
+        assert vars(y) == {"d": 0, "a": 0, "c": 0, "b": 0}
+        assert x.dict is not None and x.dict.equal_order() == log == list("abcd"), (order, log)
+
+
+def test_a_split_dict_compares_with_its_classes_keys_rl_1248() -> None:
+    """Review A68's sweep: a str subclass's object looked up in an object's __dict__ is compared with the class's key of its
+    text, also where the object has no such attribute; a copy that is an ordinary dict compares with the keys it has."""
+    class Sly(str):
+        def __eq__(self, other: object) -> bool:
+            log.append(str(other))
+            return str.__eq__(self, other) is True
+
+        __hash__ = str.__hash__
+
+    x, y = _pair("dcba")
+    d = x.dict
+    assert d is not None
+    d.delete("b")
+    del vars(y)["b"]
+    log: list[str] = []
+    for theirs in (vars(y), dict(vars(y))):
+        for n in "abce":
+            log.clear()
+            assert (Sly(n) in theirs) == (n in "acd")
+            assert bool(log) == d.asked(n), (n, log)
+        d.split = None                           # the second: an ordinary dict
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

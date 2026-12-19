@@ -964,11 +964,18 @@ std::int64_t length_value(Obj v) {
 }
 
 // dict_equal: the same size, and each of a's entries found in b with an equal value; a's entries
-// read again at every step, each key and value held while user code runs
+// read again at every step, each key and value held while user code runs. A table's entries go by their place; a split one's by
+// their keys', whatever order the object's attributes were stored in (refmodel RefDict.equal_order; RL-1246)
 bool dict_equal(Dict* a, Dict* b) {
     if (a->used != b->used) return false;
-    for (std::size_t i = 0; i < a->entries.size(); ++i) {
-        auto& e = a->entries[i];
+    for (std::size_t i = 0; i < (a->split ? a->split->names.size() : a->entries.size()); ++i) {
+        std::size_t ix = i;
+        if (a->split) {
+            std::int64_t at = detail::entry_of(a, Obj::of(a->split->names[i]));
+            if (at < 0) continue;                // the object has no such attribute
+            ix = static_cast<std::size_t>(at);
+        }
+        auto& e = a->entries[ix];
         if (e.key.is_unset()) continue;
         Ref aval = Ref::share(e.value), key = Ref::share(e.key);
         Obj found = dict_find(b, key.get(), e.hash);
@@ -2259,10 +2266,10 @@ Ref iterator_next(Obj itv) {
                 it->size = -2;
                 raise_new("RuntimeError", "dictionary changed size during iteration");
             }
-            // a table rebuilt shorter under it (a resize packs the entries) leaves it past the end, and it ends there; a
-            // split table keeps its order
-            if (d->split == nullptr && it->pos >= static_cast<std::int64_t>(d->entries.size())) return finish();
-            std::int64_t i = std::min(it->pos, static_cast<std::int64_t>(d->entries.size()) - 1);
+            // a table rebuilt shorter under it (a resize packs the entries) leaves it past the end, and it ends there (a split
+            // table has an entry for each value, so there the place is always one of them)
+            if (it->pos >= static_cast<std::int64_t>(d->entries.size())) return finish();
+            std::int64_t i = it->pos;
             while (i >= 0 && d->entries[static_cast<std::size_t>(i)].key.is_unset()) --i;
             if (i < 0) return finish();
             if (it->len == 0) {                      // an entry it did not expect: the rebuilt table put one back under it

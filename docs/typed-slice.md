@@ -281,14 +281,15 @@ fewer, within the counter's noise (`json` 212.2M -> 212.6M). Held by `C-9-17` (a
 finaliser between its instances' deaths, and during one), the lockstep's operation of the same kind (`World.op_finaliser`),
 and `test_typed_methods.py`; validated before it was committed by codex (review A65).
 
-**One block an instance (2026-12-19; Question 94's A).** An instance was three allocations, the object, its cells and the
-order of its attributes; it is one (`docs/design.md`, "Instances"), so the birth and the death of one without a dict are one
-call of the allocator each, and a store that fills an empty cell writes two bytes of order beside it. The methods row:
-453.6M -> 408.8M instructions a repetition (402M to 417M between runs; CPython 559M), calls 10.8M -> 8.5M (CPython 2.4M),
-taken branches 49.6M -> 43.4M. `strings` +0.3 and `dicts` +0.4 per cent, the others as before. The typed unit (`rows`)
-compiles 7.5 per cent slower and its code is 9 per cent larger; the six targets run as many instructions as before (-0.4 to
-0 per cent). On a quiet host (the median of seven interleaved rounds, each the best of five; before Question 94, after B1
-and C, after A; CPython; Nuitka 4.4.3), in ms:
+**One block an instance (2026-12-19; Question 94's A).** An instance such as the row's `Point` was three allocations, the
+object, its cells and the order of its attributes; it is one (`docs/design.md`, "Instances"), so the storage of one whose
+attributes the class keeps in it is got and given back by one call of the allocator each, and the first store of such an
+attribute writes two bytes of order beside it. The methods row: 453.6M -> 408.8M instructions a repetition (402M to 417M
+between runs; CPython 559M), calls 10.8M -> 8.5M (CPython 2.4M), taken branches 49.6M -> 43.4M. `strings` +0.3 and `dicts`
++0.4 per cent, the others as before. Compiling a typed unit (`rows`) takes 6.8 per cent more instructions and its code is 9
+per cent larger, a boxed one (`pycodestyle`) 1.7 and 1.8; the six targets run as many instructions as before (-0.4 to 0 per
+cent). On a quiet host (the median of seven interleaved rounds, each the best of five; before Question 94, after B1 and C,
+after A; CPython; Nuitka 4.4.3), in ms:
 
 | Row | Before | B1, C | A | CPython | Nuitka | A, least, of CPython's least |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -300,11 +301,13 @@ and C, after A; CPython; Nuitka 4.4.3), in ms:
 | `sort` | 62.1 | 62.0 | 58.7 | 89.0 | 84.2 | 0.66 |
 | `json` | 35.2 | 34.3 | 35.2 | 27.7 | 30.0 | 1.25 |
 
-`loop` and `sort` run the same instructions before and after A, so their change is not the step's work; where the code landed is the likely cause.
-Held by `C-9-18` (the order under stores, deletions, exposure and names from outside), the lockstep's run of stores and
-deletions on one object (`op_attribute_run`, the header built with `BELLA_CHECK_CELLS`) and `test_review_2026_12_19_a67.py`
-(an object on either side of the place limit, a slot declared again); its plan and draft validated by codex (review A67). On
-the way two older defects of the order the values die in came out, RL-1243 and RL-1244.
+`loop` and `sort` run the same instructions before and after A, so their change is not the step's work; where the code
+landed is the likely cause. Held by `C-9-18` (the order under stores, deletions, exposure and names from outside), the
+lockstep's run of stores and deletions on one object (`op_attribute_run`, the header built with `BELLA_CHECK_CELLS`) and
+`test_review_2026_12_19_a67.py` (an object on either side of the place limit, a slot declared again); its plan and draft
+validated by codex (review A67). On the way two older defects came out: RL-1243 (a garbage class's cached lookup, met in the
+checking mode) and RL-1244 (the order values die in). codex's review of the step (A68) found no difference of it, and the
+older class of RL-1245 to RL-1248 (walks of an instance's dict).
 
 ## 7. Loop regions: `strings` and `dicts` (C3, Question 87's 2 A; the author's B on Question 89, 2026-12-12)
 

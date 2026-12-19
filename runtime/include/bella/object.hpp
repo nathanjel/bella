@@ -653,6 +653,12 @@ struct SharedKeys {
     // some thirty instances therefore takes one more name and then none (refmodel RefClass.keys_left; C-3-60).
     std::size_t left = SHARED_KEYS_MAX;
     bool contains(const Str* n) const { return std::find(names.begin(), names.end(), n) != names.end(); }
+    // The names are interned ones. The one that a str of the program's equals, or null: nothing of the program's runs
+    const Str* equal(const Str* n) const {
+        if (contains(n)) return n;
+        for (const Str* k : names) if (k->text == n->text) return k;
+        return nullptr;
+    }
     // Records n; false when no place is left and n is not there.
     bool note(const Str* n) {
         if (contains(n)) return true;
@@ -716,8 +722,22 @@ struct DictObject : Object {
     std::int64_t frozen_hash = -1;               // a frozendict's hash once asked (ma_hash); -1: not yet
     std::unique_ptr<Cells> cells;                // a module's namespace: the cells of its module's globals (B2); else null
     DictObject();
-    void note_key(const Str* n) {
-        if (split && !split->note(n)) split.reset();   // the keys are full: an ordinary dict from now on
+    void unsplit() {                             // an ordinary dict from now on: a table of its own, so a lookup under way starts again
+        split.reset();
+        ++layout;
+    }
+    // insert_split_key: a new exact str joins the shared keys, and the entry's key is theirs (for a str made at run time, the
+    // interned one: D-03; RL-1247); with the keys full the dict is an ordinary one. The key the entry takes
+    Obj note_key(Obj key) {
+        const Str* n = static_cast<const Str*>(key.object());
+        if (const Str* k = split->equal(n)) return Obj::of(k);
+        if (split->left > 0) {
+            n = intern(n->text);
+            split->note(n);
+            return Obj::of(n);
+        }
+        unsplit();
+        return key;
     }
 };
 
@@ -782,6 +802,48 @@ inline std::size_t slot_of_entry(const DictObject* d, std::size_t ix) {
     return i;
 }
 
+// The place of a key's entry, the very object, or -1: nothing compared, no user code
+inline std::int64_t entry_of(const DictObject* d, Obj key) {
+    for (std::size_t ix = 0; ix < d->entries.size(); ++ix)
+        if (d->entries[ix].key == key) return static_cast<std::int64_t>(ix);
+    return DKIX_EMPTY;
+}
+
+// find_empty_slot: the first index slot on hash's probe sequence that holds no entry (empty or a
+// dummy); no key is compared
+inline std::size_t find_empty_slot(const DictObject* d, std::int64_t hash) {
+    std::size_t mask = d->indices.size() - 1;
+    auto perturb = static_cast<std::uint64_t>(hash);
+    std::size_t i = static_cast<std::size_t>(hash) & mask;
+    while (d->indices[i] >= 0) {
+        perturb >>= PERTURB_SHIFT;
+        i = (i * 5 + static_cast<std::size_t>(perturb) + 1) & mask;
+    }
+    return i;
+}
+
+// A split table asked for a key that is no exact str, whose __eq__ is the program's (compare_unicode_generic; refmodel
+// RefDict.asked; RL-1248). The class's keys stay when an object's values go, so (asked) the comparison with an entry that went
+// while it ran stands, and nothing starts again; and (probe_split) a key of the same hash under which the object has no value is
+// compared too, after which the lookup starts again if the dict took another table. Both off the ways a str's lookup goes
+[[gnu::noinline, gnu::cold]] inline std::pair<std::size_t, std::int64_t> asked(const DictObject* d, Obj name, bool eq, std::int64_t hash) {
+    if (d->indices.empty()) return {0, DKIX_EMPTY};
+    std::int64_t ix = eq ? entry_of(d, name) : DKIX_EMPTY;
+    if (ix == DKIX_EMPTY) return {find_empty_slot(d, hash), ix};
+    return {slot_of_entry(d, static_cast<std::size_t>(ix)), ix};
+}
+[[gnu::noinline, gnu::cold]] inline std::optional<std::pair<std::size_t, std::int64_t>> probe_split(DictObject* d, Obj key, std::int64_t hash) {
+    const std::shared_ptr<SharedKeys> keys = d->split;
+    for (std::size_t i = 0; i < keys->names.size(); ++i) {
+        Obj name = Obj::of(keys->names[i]);
+        if (key_hash(name) != hash || entry_of(d, name) != DKIX_EMPTY) continue;   // one with a value: compared already
+        bool eq = key_eq(name, key);
+        if (d->split != keys) return std::nullopt;
+        if (eq) return asked(d, name, eq, hash);
+    }
+    return asked(d, Obj{}, false, hash);
+}
+
 // The index slot where `key` is, or where it would go, and its entry index (or DKIX_EMPTY). A
 // comparison that changed the table or the entry starts the lookup again, as CPython does
 // (DKIX_KEY_CHANGED).
@@ -793,7 +855,14 @@ restart:
     std::optional<std::size_t> free_slot;
     for (;;) {
         std::int64_t ix = d->indices[i];
-        if (ix == DKIX_EMPTY) return {free_slot.value_or(i), DKIX_EMPTY};
+        if (ix == DKIX_EMPTY) {
+            if (d->split && !is_exact_str_key(key)) [[unlikely]] {
+                if (auto found = probe_split(d, key, hash)) return *found;
+                if (d->indices.empty()) return {0, DKIX_EMPTY};
+                goto restart;
+            }
+            return {free_slot.value_or(i), DKIX_EMPTY};
+        }
         if (ix == DKIX_DUMMY) {
             if (!free_slot) free_slot = i;
         } else {
@@ -814,6 +883,7 @@ restart:
                             d->entries[static_cast<std::size_t>(ix)].key == start;
                 decref(start);
                 if (!same) {
+                    if (d->split) return asked(d, start, eq, hash);   // its names are the class's, and live on
                     if (d->indices.empty()) return {0, DKIX_EMPTY};
                     goto restart;
                 }
@@ -823,6 +893,13 @@ restart:
         perturb >>= PERTURB_SHIFT;
         i = (i * 5 + static_cast<std::size_t>(perturb) + 1) & mask;
     }
+}
+
+// The same for a dict that has no table yet, or no more: an object with no value, whose class's keys are asked
+[[gnu::noinline, gnu::cold]] inline std::pair<std::size_t, std::int64_t> lookup_empty(DictObject* d, Obj key, std::int64_t hash) {
+    if (d->split && !is_exact_str_key(key))
+        if (auto found = probe_split(d, key, hash)) return *found;
+    return d->indices.empty() ? std::pair{std::size_t{0}, DKIX_EMPTY} : probe(d, key, hash);
 }
 
 // dictresize to calculate_log2_keysize(minsize): the smallest power of two at least minsize, and 8
@@ -857,17 +934,13 @@ inline void rebuild(DictObject* d, std::size_t minsize) {
     }
 }
 
-// find_empty_slot: the first index slot on hash's probe sequence that holds no entry (empty or a
-// dummy); no key is compared
-inline std::size_t find_empty_slot(const DictObject* d, std::int64_t hash) {
-    std::size_t mask = d->indices.size() - 1;
-    auto perturb = static_cast<std::uint64_t>(hash);
-    std::size_t i = static_cast<std::size_t>(hash) & mask;
-    while (d->indices[i] >= 0) {
-        perturb >>= PERTURB_SHIFT;
-        i = (i * 5 + static_cast<std::size_t>(perturb) + 1) & mask;
-    }
-    return i;
+// delete_index_from_values: a split table's order closes up as a value goes, so a walk by position, whatever it is for, sees
+// what CPython's sees (refmodel RefDict.next_; RL-1245). The room the entry took stays taken. An ordinary table keeps the place.
+inline void close_up(DictObject* d, std::size_t ix) {
+    d->entries.erase(d->entries.begin() + static_cast<std::ptrdiff_t>(ix));
+    for (std::int64_t& at : d->indices)
+        if (at > static_cast<std::int64_t>(ix)) --at;
+    ++d->taken;
 }
 
 // insert_combined_dict: a key the lookup did not find goes at the end, at the slot the lookup
@@ -875,7 +948,7 @@ inline std::size_t find_empty_slot(const DictObject* d, std::int64_t hash) {
 // count is taken here, value's is the caller's. The table is full when dk_usable is spent: every
 // entry made since it was built counts, those popitem gave back too (RL-1139)
 inline void insert_new(DictObject* d, Obj key, std::int64_t hash, Obj value, std::size_t slot) {
-    if (d->split) d->note_key(static_cast<const Str*>(key.object()));
+    if (d->split) key = d->note_key(key);
     if (d->entries.size() + d->taken >= usable(d)) {
         rebuild(d, d->used * 3);
         slot = find_empty_slot(d, hash);
@@ -890,8 +963,7 @@ inline void insert_new(DictObject* d, Obj key, std::int64_t hash, Obj value, std
 
 // The value stored under key (borrowed), or Unset.
 inline Obj dict_find(DictObject* d, Obj key, std::int64_t hash) {
-    if (d->indices.empty()) return Obj{};
-    auto [slot, ix] = detail::probe(d, key, hash);
+    auto [slot, ix] = d->indices.empty() ? detail::lookup_empty(d, key, hash) : detail::probe(d, key, hash);
     return ix >= 0 ? d->entries[static_cast<std::size_t>(ix)].value : Obj{};
 }
 inline Obj dict_find(DictObject* d, Obj key) { return dict_find(d, key, detail::key_hash(key)); }
@@ -906,7 +978,7 @@ inline Obj dict_put(DictObject* d, Obj key, std::int64_t hash, Obj value) {
     auto [slot, ix] = detail::probe(d, key, hash);
     ++d->version;
     if (ix >= 0) return std::exchange(d->entries[static_cast<std::size_t>(ix)].value, value);
-    if (d->split && !detail::is_exact_str_key(key)) d->split.reset();
+    if (d->split && !detail::is_exact_str_key(key)) d->unsplit();
     detail::insert_new(d, key, hash, value, slot);
     return Obj{};
 }
@@ -929,7 +1001,7 @@ inline Obj dict_setdefault(DictObject* d, Obj key, std::int64_t hash, Obj dflt) 
     if (d->indices.empty()) detail::rebuild(d, 0);
     auto [slot, ix] = detail::probe(d, key, hash);
     if (ix >= 0) return d->entries[static_cast<std::size_t>(ix)].value;
-    if (d->split && !detail::is_exact_str_key(key)) d->split.reset();   // a new key only, after the lookup (RL-1232)
+    if (d->split && !detail::is_exact_str_key(key)) d->unsplit();   // a new key only, after the lookup (RL-1232)
     ++d->version;
     incref(dflt);
     detail::insert_new(d, key, hash, dflt, slot);
@@ -942,14 +1014,14 @@ inline void dict_store(DictObject* d, Obj key, Obj value) { dict_store(d, key, d
 
 // Removes key and releases the key; returns its value with its count, or Unset when absent.
 inline Obj dict_pop(DictObject* d, Obj key, std::int64_t hash) {
-    if (d->indices.empty()) return Obj{};
-    auto [slot, ix] = detail::probe(d, key, hash);
+    auto [slot, ix] = d->indices.empty() ? detail::lookup_empty(d, key, hash) : detail::probe(d, key, hash);
     if (ix < 0) return Obj{};
     auto& e = d->entries[static_cast<std::size_t>(ix)];
     d->indices[slot] = detail::DKIX_DUMMY;
     if (d->cells) [[unlikely]] detail::cells_left(d, e.key, e.hash);
     Obj k = std::exchange(e.key, Obj{});
     Obj v = std::exchange(e.value, Obj{});
+    if (d->split) detail::close_up(d, static_cast<std::size_t>(ix));
     --d->used;
     ++d->version;
     decref(k);
@@ -996,6 +1068,7 @@ inline std::pair<Obj, Obj> dict_remove_at(DictObject* d, std::size_t ix) {
     d->indices[detail::slot_of_entry(d, ix)] = detail::DKIX_DUMMY;
     if (d->cells) [[unlikely]] detail::cells_left(d, e.key, e.hash);
     std::pair<Obj, Obj> out{std::exchange(e.key, Obj{}), std::exchange(e.value, Obj{})};
+    if (d->split) detail::close_up(d, ix);
     --d->used;
     ++d->version;
     return out;
@@ -1031,7 +1104,7 @@ inline void dict_clear(DictObject* d) {
     detail::release_entries(dict_take_all(d), split.get());
 }
 // dict.popitem()'s first step: a split dict becomes ordinary.
-inline void dict_unsplit(DictObject* d) { d->split.reset(); }
+inline void dict_unsplit(DictObject* d) { d->unsplit(); }
 // clone_combined_dict_keys (and copy_values for a split dict): `to`, empty, takes from's table as
 // it stands, deleted entries and all; no key is compared. A split dict's copy shares its keys.
 inline void dict_clone_into(DictObject* to, const DictObject* from) {   // `to` a new dict: a copy has no cells
@@ -2725,7 +2798,7 @@ namespace detail {
 template <class T>
 inline void unshare(T* obj) {
     expose_dict(obj);
-    obj->dict->split.reset();
+    obj->dict->unsplit();
     obj->dict->embedded = nullptr;
 }
 }  // namespace detail
@@ -3015,6 +3088,7 @@ inline Ref expose_dict(T* obj) {
     if (obj->exposed()) return Ref::share(Obj::of(obj->dict));
     if (heap().checking) [[unlikely]] detail::check_order(obj);
     auto* d = new DictObject();
+    if (obj->dict != nullptr) obj->dict->split.reset();   // emptied below, name by name, and let go of
     each_ordered(obj, [&](const Str* name) {     // the references move: no count changes
         Obj v = detail::is_promoted(obj, name) ? std::exchange(obj->field(name), Obj{}) : dict_pop(obj->dict, Obj::of(name));
         dict_put(d, Obj::of(name), detail::key_hash(Obj::of(name)), v);
