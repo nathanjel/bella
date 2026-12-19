@@ -1640,7 +1640,7 @@ void store_first(Instance* i, const Str* name, Obj& cell, Obj value);     // a f
     if (o.is_object() && o.object()->kind == Kind::Instance) {
         auto* i = static_cast<Instance*>(o.object());
         if (const CacheEntry* e = detail::first_entry(s, i, name); e != nullptr && e->kind == Plan::Field && !i->exposed()) {
-            const Obj v = i->fields[static_cast<std::size_t>(e->place)];
+            const Obj v = i->cell(static_cast<std::size_t>(e->place));
             if (!v.is_unset()) {
 #ifdef BELLA_CHECK_SITE_HITS
                 detail::check_field_hit(i, name, v);
@@ -1661,7 +1661,7 @@ void store_first(Instance* i, const Str* name, Obj& cell, Obj value);     // a f
 #ifdef BELLA_CHECK_SITE_HITS
             detail::check_store_hit(i, name, *e);
 #endif
-            Obj& cell = i->fields[static_cast<std::size_t>(e->place)];
+            Obj& cell = i->cell(static_cast<std::size_t>(e->place));
             if (cell.is_unset()) return detail::store_first(i, name, cell, v);
             incref(v);
             const Obj old = std::exchange(cell, v);
@@ -1679,7 +1679,7 @@ void store_first(Instance* i, const Str* name, Obj& cell, Obj value);     // a f
     auto* i = static_cast<Instance*>(o.object());
     const CacheEntry* e = detail::first_entry(s, i, name);
     if (e == nullptr || e->kind != Plan::NonDataDescriptor || (i->flags & (DICT_EXPOSED | DICT_DROPPED)) || i->dict != nullptr) return nullptr;
-    if (e->place >= 0 && !i->fields[static_cast<std::size_t>(e->place)].is_unset()) return nullptr;
+    if (e->place >= 0 && !i->cell(static_cast<std::size_t>(e->place)).is_unset()) return nullptr;
     if (!is_function_of(e->found, code) || !detail::hook_of(i->cls).is_unset()) return nullptr;
 #ifdef BELLA_CHECK_SITE_HITS
     detail::check_method_hit(i, name, e->found);

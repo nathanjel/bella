@@ -6,7 +6,9 @@
 // as a Python literal, ('value', v) or ('error', 'AttributeError'), with the same normal form the
 // oracle uses: tagged objects as ('T', 't5'), descriptor and hook results as the tuples the
 // oracle's Python callables return. Deaths are logged in order, as the oracle logs them.
+#define BELLA_CHECK_CELLS                        // a place past an object's cells, or no room in its order, is a ModelError
 #include "bella/object.hpp"
+#include "tags.hpp"
 
 #include <map>
 #include <memory>
@@ -341,10 +343,10 @@ struct World {
     Function* tag_logger() {
         return native([this](std::span<const Obj> a) -> Obj {
             auto* i = static_cast<Instance*>(a[0].object());
-            if (i->tag >= 0) deaths.push_back("'t" + std::to_string(i->tag) + "'");
-            else if (i->tag <= INIT_TAGS) deaths.push_back("'i" + std::to_string(INIT_TAGS - i->tag) + "'");
-            else if (i->tag <= FUNCTION_TAGS) deaths.push_back("'f" + std::to_string(FUNCTION_TAGS - i->tag) + "'");
-            else if (i->tag <= -2) deaths.push_back("'d" + std::to_string(-i->tag - 2) + "'");
+            if (tag_of(i) >= 0) deaths.push_back("'t" + std::to_string(tag_of(i)) + "'");
+            else if (tag_of(i) <= INIT_TAGS) deaths.push_back("'i" + std::to_string(INIT_TAGS - tag_of(i)) + "'");
+            else if (tag_of(i) <= FUNCTION_TAGS) deaths.push_back("'f" + std::to_string(FUNCTION_TAGS - tag_of(i)) + "'");
+            else if (tag_of(i) <= -2) deaths.push_back("'d" + std::to_string(-tag_of(i) - 2) + "'");
             return Obj::small(0);
         });
     }
@@ -393,7 +395,7 @@ struct World {
         }
         if (v.starts_with("t:")) {
             Instance* t = new_instance(tracked);
-            t->tag = std::stoll(v.substr(2));
+            tag_of(t) = std::stoll(v.substr(2));
             incref(t);
             return Obj::of(t);
         }
@@ -411,7 +413,7 @@ struct World {
             auto* inst = static_cast<Instance*>(o);
             if (inst->cls == method_cls)              // refmodel _norm: a bound method as its function and its object
                 return "('BM', " + lit(inst->field(intern("__func__"))) + ", " + lit(inst->field(intern("__self__"))) + ")";
-            std::int64_t tag = inst->tag;
+            std::int64_t tag = tag_of(inst);
             if (tag >= 0) return "('T', 't" + std::to_string(tag) + "')";
             if (tag <= INIT_TAGS) return "('T', 'i" + std::to_string(INIT_TAGS - tag) + "')";
             if (tag <= FUNCTION_TAGS) return "('T', 'f" + std::to_string(FUNCTION_TAGS - tag) + "')";
@@ -627,7 +629,7 @@ struct World {
         if (fn.is_object() && fn.object()->kind == Kind::Instance) {
             auto* f = static_cast<Instance*>(fn.object());
             if (f->cls == function_cls)
-                return "('M', 'f" + std::to_string(FUNCTION_TAGS - f->tag) + "', (" + (self.is_unset() ? "" : lit(self) + ",") + "))";
+                return "('M', 'f" + std::to_string(FUNCTION_TAGS - tag_of(f)) + "', (" + (self.is_unset() ? "" : lit(self) + ",") + "))";
             if (f->cls == method_cls) return called(f->field(intern("__func__")), f->field(intern("__self__")));
         }
         throw TypeError("not callable");
@@ -642,11 +644,11 @@ struct World {
             if (f->cls == function_cls) {
                 std::vector<std::string> shown;
                 for (Obj a : args) shown.push_back(lit(a));
-                if (f->tag <= INIT_TAGS) {
-                    init_log.push_back("('I', 'i" + std::to_string(INIT_TAGS - f->tag) + "', " + tup(shown) + ")");
+                if (tag_of(f) <= INIT_TAGS) {
+                    init_log.push_back("('I', 'i" + std::to_string(INIT_TAGS - tag_of(f)) + "', " + tup(shown) + ")");
                     return Obj{};
                 }
-                return marker("('M', 'f" + std::to_string(FUNCTION_TAGS - f->tag) + "', " + tup(shown) + ")");
+                return marker("('M', 'f" + std::to_string(FUNCTION_TAGS - tag_of(f)) + "', " + tup(shown) + ")");
             }
             if (f->cls == method_cls) {
                 std::vector<Obj> with{f->field(intern("__self__"))};
@@ -848,7 +850,7 @@ struct World {
                 std::size_t ci; std::string name;
                 in >> ci >> name;
                 Instance* fn = new_instance(function_cls);
-                fn->tag = FUNCTION_TAGS - ++functions;
+                tag_of(fn) = FUNCTION_TAGS - ++functions;
                 Ref temp = Ref::share(Obj::of(fn));       // the caller's reference until the operation returns
                 classes[ci]->set_attr(intern(name), temp.get());
                 return "('value', None)";
@@ -869,11 +871,11 @@ struct World {
                 if (kind == "data" || kind == "nondata") {
                     Descriptor& d = make_descriptor(kind == "data");
                     fn = new_instance(d.cls);
-                    fn->tag = -2 - d.idx;
+                    tag_of(fn) = -2 - d.idx;
                 } else {
                     fn = new_instance(function_cls);
                     ++functions;
-                    fn->tag = (kind == "init" ? INIT_TAGS : FUNCTION_TAGS) - functions;
+                    tag_of(fn) = (kind == "init" ? INIT_TAGS : FUNCTION_TAGS) - functions;
                 }
                 Ref temp = Ref::share(Obj::of(fn));       // the caller's reference until the operation returns
                 classes[ci]->set_attr(intern("__init__"), temp.get());
@@ -883,7 +885,7 @@ struct World {
                 std::size_t ci;
                 in >> ci;
                 Instance* fn = new_instance(function_cls);
-                fn->tag = FUNCTION_TAGS - ++functions;
+                tag_of(fn) = FUNCTION_TAGS - ++functions;
                 Ref temp = Ref::share(Obj::of(fn));
                 classes[ci]->set_attr(intern("__new__"), temp.get());
                 return "('value', None)";
@@ -910,7 +912,7 @@ struct World {
                 in >> ci >> name >> data;
                 Descriptor& d = make_descriptor(data != 0);
                 Instance* desc = new_instance(d.cls);
-                desc->tag = -2 - d.idx;
+                tag_of(desc) = -2 - d.idx;
                 Ref temp = Ref::share(Obj::of(desc));       // the caller's reference until the operation returns
                 classes[ci]->set_attr(intern(name), temp.get());
                 return "('value', None)";
@@ -1109,7 +1111,7 @@ void* bw_new(int checking) {
     if (checking != 0) type_cache.fill({});      // what an unchecked world left would be hit with no comparison
     auto* w = new World();
     current = w;
-    heap().on_death = nullptr;                   // the tags are logged by their classes' finalisers (World::tag_logger)
+    heap().on_death = [](Object* o) { untag(o); };   // the tags are logged by their classes' finalisers (World::tag_logger)
     return w;
 }
 

@@ -2,6 +2,7 @@
 // runtime/tests/object_reentrancy.py prints under CPython 3.15.2 (review 2026-11-02, A8-1).
 // Built without quarantine, under ASan and UBSan by `make object-test`: a lookup that kept only a
 // borrowed descriptor or __getattr__ hook while that code ran would read freed memory.
+#define BELLA_CHECK_CELLS                        // a place past an object's cells, or no room in its order, is a ModelError
 #include "bella/object.hpp"
 
 #include <iostream>

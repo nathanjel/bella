@@ -1875,22 +1875,124 @@ inline void instance_made(ClassObject* c) {
     incref(c);                                   // PyType_GenericAlloc: an object of a heap type holds its type (RefObject)
     if (c->has_dict && c->dict_kind == DictKind::Inline && c->keys) c->keys->instance_made();
 }
+// One block: this header, then the cells of its fields (the class's field_index and the others' numbering; Unset: absent),
+// then the order its __dict__-backed values were first stored in, as places among the cells (RefObject.places): a place is
+// there once, while its cell holds a value, so the room for one of each promoted field is enough and a store never allocates.
+// From the first name the class does not keep in the object on, the whole order is by name, in `mixed` (RefObject.mixed); an
+// object of more cells than a place can number has it from the start
 struct Instance : Object {
-    std::vector<Obj> fields;                    // by the class's field_index; Unset: absent
     DictObject* dict = nullptr;                 // before exposure: the names not promoted; after: the __dict__
-    std::vector<const Str*> order;              // first-assignment order of __dict__-backed names (insertion_order)
-    std::int64_t tag = -1;                      // tests log the deaths of tagged objects
-    explicit Instance(ClassObject* c) : Object(Kind::Instance) {
+    std::vector<const Str*>* mixed = nullptr;
+    std::uint32_t cells;
+    std::uint16_t ordered = 0;                  // how many places the order holds (while there is no `mixed`)
+    static constexpr std::size_t MOST_PLACES = 0xFFFF;
+    bool exposed() const { return (flags & DICT_EXPOSED) != 0; }
+    Obj& cell(std::size_t place) {
+#ifdef BELLA_CHECK_CELLS
+        if (place >= cells) throw ModelError("a place past an object's cells");   // in its block all the same: no sanitizer sees it
+#endif
+        return reinterpret_cast<Obj*>(this + 1)[place];
+    }
+    std::uint16_t* places() { return reinterpret_cast<std::uint16_t*>(reinterpret_cast<Obj*>(this + 1) + cells); }
+    const std::uint16_t* places() const { return const_cast<Instance*>(this)->places(); }
+    Obj& field(const Str* n) { return cell(cls->field_index.at(n)); }
+    Obj& state(const Str* n) { return cell(cls->state_index.at(n)); }
+    bool has_field(const Str* n) const { return cls->field_index.contains(n); }
+    ~Instance() { delete mixed; }
+    // the block's size is the class's: freed without one (a sized delete would say this header's)
+    static void operator delete(void* p) { ::operator delete(p); }
+private:
+    struct Room { std::size_t bytes; };
+    static void* operator new(std::size_t, Room r) { return ::operator new(r.bytes); }
+    static void operator delete(void* p, Room) { ::operator delete(p); }
+    Instance(ClassObject* c, std::size_t n) : Object(Kind::Instance), cells(static_cast<std::uint32_t>(n)) {
         cls = c;
         instance_made(c);
-        fields.assign(c->field_count(), Obj{});
+        std::uninitialized_fill_n(reinterpret_cast<Obj*>(this + 1), n, Obj{});
+        if (n > MOST_PLACES) [[unlikely]] mixed = new std::vector<const Str*>;
     }
-    bool exposed() const { return (flags & DICT_EXPOSED) != 0; }
-    Obj& field(const Str* n) { return fields[cls->field_index.at(n)]; }
-    Obj& state(const Str* n) { return fields[cls->state_index.at(n)]; }
-    bool has_field(const Str* n) const { return cls->field_index.contains(n); }
+    friend Instance* new_instance(ClassObject* c);
 };
-inline Instance* new_instance(ClassObject* c) { return new Instance(c); }
+static_assert(sizeof(Instance) % alignof(Obj) == 0);
+inline Instance* new_instance(ClassObject* c) {
+    std::size_t n = c->field_count();
+    std::size_t places = n > Instance::MOST_PLACES ? 0 : c->promoted_fields.size();
+    return new (Instance::Room{sizeof(Instance) + n * sizeof(Obj) + places * sizeof(std::uint16_t)}) Instance(c, n);
+}
+
+// An object's cells and its order, whichever way it keeps them: an Instance in its block, an object of a built-in kind beside
+// its data in two vectors
+template <class T>
+inline Obj& cell(T* o, std::size_t place) { return o->fields[place]; }
+inline Obj& cell(Instance* o, std::size_t place) { return o->cell(place); }
+template <class T>
+inline bool order_empty(const T* o) { return o->order.empty(); }
+inline bool order_empty(const Instance* o) { return o->mixed != nullptr ? o->mixed->empty() : o->ordered == 0; }
+// f(name) for each, in the order they were first stored; f may empty the cells and not change the order
+template <class T, class F>
+inline void each_ordered(const T* o, F&& f) {
+    for (const Str* n : o->order) f(n);
+}
+template <class F>
+inline void each_ordered(const Instance* o, F&& f) {
+    if (o->mixed != nullptr) {
+        for (const Str* n : *o->mixed) f(n);
+    } else if (o->ordered != 0) {
+        const auto& kept = o->cls->promoted_fields;
+        std::size_t first = o->cls->field_index.at(kept[0]);    // theirs are one after the other (lay_out_fields)
+        for (std::size_t i = 0; i < o->ordered; ++i) f(kept[o->places()[i] - first]);
+    }
+}
+// A promoted field stored, whose cell held nothing (RefObject.order_note)
+template <class T>
+inline void order_note_kept(T* o, const Str* name, const Obj&) {
+    if (o->order.capacity() == 0)                // one allocation for the names the class keeps in the object
+        o->order.reserve(std::max<std::size_t>(4, o->cls->promoted_fields.size()));
+    o->order.push_back(name);
+}
+inline void order_note_kept(Instance* o, const Str* name, const Obj& stored) {
+    if (o->mixed != nullptr) [[unlikely]] return o->mixed->push_back(name);
+#ifdef BELLA_CHECK_CELLS
+    if (o->ordered >= o->cls->promoted_fields.size()) throw ModelError("an object's order holds a place twice: no room for '" + name->text + "'");
+#endif
+    o->places()[o->ordered++] = static_cast<std::uint16_t>(&stored - reinterpret_cast<const Obj*>(o + 1));
+}
+// A name the class does not keep in the object stored, which it did not have
+template <class T>
+inline void order_note_other(T* o, const Str* name) { o->order.push_back(name); }
+inline void order_note_other(Instance* o, const Str* name) {
+    if (o->mixed == nullptr) {
+        auto all = std::make_unique<std::vector<const Str*>>();
+        all->reserve(o->ordered + std::size_t{4});
+        each_ordered(o, [&](const Str* n) { all->push_back(n); });
+        o->mixed = all.release();
+        o->ordered = 0;
+    }
+    o->mixed->push_back(name);
+}
+template <class T>
+inline void order_forget(T* o, const Str* name) { std::erase(o->order, name); }
+inline void order_forget(Instance* o, const Str* name) {
+    if (o->mixed != nullptr) {
+        std::erase(*o->mixed, name);
+        return;
+    }
+    std::uint16_t* end = o->places() + o->ordered;
+    std::uint16_t* at = std::find(o->places(), end, static_cast<std::uint16_t>(o->cls->field_index.at(name)));
+    if (at == end) return;
+    std::copy(at + 1, end, at);
+    --o->ordered;
+}
+// What empties the promoted fields of an object that may be used again empties the order with them: one the collector cleared may
+// be stored to again. A plain death (dies_plainly) leaves the order, its object freed next
+template <class T>
+inline void order_clear(T* o) { o->order.clear(); }
+inline void order_clear(Instance* o) {
+    o->ordered = 0;
+    if (o->mixed == nullptr) return;
+    if (o->cells > Instance::MOST_PLACES) return o->mixed->clear();
+    delete std::exchange(o->mixed, nullptr);
+}
 
 // An instance of a program's subclass of dict (decision 2026-11-03: a subclass of a built-in type is
 // that type's object): a dict, its entries its own, with the subclass's attribute storage beside them,
@@ -1899,7 +2001,6 @@ struct DictInstance : DictObject {
     std::vector<Obj> fields;
     DictObject* dict = nullptr;
     std::vector<const Str*> order;
-    std::int64_t tag = -1;
     explicit DictInstance(ClassObject* c) {
         cls = c;
         instance_made(c);
@@ -1921,7 +2022,6 @@ struct IntInstance : Object {
     std::vector<Obj> fields;
     DictObject* dict = nullptr;
     std::vector<const Str*> order;
-    std::int64_t tag = -1;
     IntInstance(ClassObject* c, std::int64_t v) : Object(Kind::IntInstance), value(v) {
         cls = c;
         instance_made(c);
@@ -1943,7 +2043,6 @@ struct FloatInstance : Float {
     std::vector<Obj> fields;
     DictObject* dict = nullptr;
     std::vector<const Str*> order;
-    std::int64_t tag = -1;
     FloatInstance(ClassObject* c, double v) : Float(v) {
         kind = Kind::FloatInstance;
         cls = c;
@@ -1970,7 +2069,6 @@ struct TupleInstance : Tuple {
     std::vector<Obj> fields;
     DictObject* dict = nullptr;
     std::vector<const Str*> order;
-    std::int64_t tag = -1;
     explicit TupleInstance(ClassObject* c) {
         cls = c;
         instance_made(c);
@@ -1992,7 +2090,6 @@ struct ListInstance : List {
     std::vector<Obj> fields;
     DictObject* dict = nullptr;
     std::vector<const Str*> order;
-    std::int64_t tag = -1;
     explicit ListInstance(ClassObject* c) {
         cls = c;
         instance_made(c);
@@ -2022,7 +2119,6 @@ struct SetInstance : SetObject {
     std::vector<Obj> fields;
     DictObject* dict = nullptr;
     std::vector<const Str*> order;
-    std::int64_t tag = -1;
     SetInstance(ClassObject* c, bool frozen_set) : SetObject(frozen_set) {
         cls = c;
         instance_made(c);
@@ -2046,7 +2142,6 @@ struct BytesInstance : BytesObject {
     std::vector<Obj> fields;
     DictObject* dict = nullptr;
     std::vector<const Str*> order;
-    std::int64_t tag = -1;
     BytesInstance(ClassObject* c, Kind k, std::string d) : BytesObject(k, std::move(d)) {
         cls = c;
         instance_made(c);
@@ -2064,7 +2159,6 @@ struct StrInstance : Str {
     std::vector<Obj> fields;
     DictObject* dict = nullptr;
     std::vector<const Str*> order;
-    std::int64_t tag = -1;
     StrInstance(ClassObject* c, std::string text) : Str(std::move(text), false) {
         cls = c;
         instance_made(c);
@@ -2085,7 +2179,6 @@ struct ComplexInstance : Complex {
     std::vector<Obj> fields;
     DictObject* dict = nullptr;
     std::vector<const Str*> order;
-    std::int64_t tag = -1;
     ComplexInstance(ClassObject* c, double r, double i) : Complex(r, i) {
         kind = Kind::ComplexInstance;
         cls = c;
@@ -2107,7 +2200,6 @@ struct Extensible : Object {
     std::vector<Obj> fields;
     DictObject* dict = nullptr;
     std::vector<const Str*> order;
-    std::int64_t tag = -1;
     // tp_alloc: an object of `c`, the kind's type `type` or a program's class that derives from it. `own_storage`: the type's own
     // objects have the storage too (a C type with tp_dictoffset and tp_weaklistoffset of its own: _io's base classes)
     Extensible(Kind k, ClassObject* type, ClassObject* c, bool own_storage = false) : Object(k) {
@@ -2232,7 +2324,7 @@ template <class T>
 inline Obj& slot_cell(T* obj, const ClassObject* owner, const Str* name) {
     if (owner != nullptr && owner->hidden.contains(name)) return obj->state(name);
     if (!obj->cls->shadowed.empty())
-        if (const auto* behind = slot_behind(obj->cls, owner, name)) return obj->fields[behind->place];
+        if (const auto* behind = slot_behind(obj->cls, owner, name)) return cell(obj, behind->place);
     return obj->field(name);
 }
 // The cell a member reads and stores: its own declaration's, whatever name a class has the member under (_member_cells)
@@ -2459,12 +2551,12 @@ inline std::optional<LookupPlan> plan_cached(T* obj, const Str* name, const Site
     }
     switch (e->kind) {
         case Plan::Slot:
-            return LookupPlan{Plan::Slot, Obj{}, obj->fields[static_cast<std::size_t>(e->place)], hook};
+            return LookupPlan{Plan::Slot, Obj{}, cell(obj, static_cast<std::size_t>(e->place)), hook};
         case Plan::State:
             return LookupPlan{Plan::State, Obj{}, obj->state(name), hook};
         case Plan::Field: {
             if (obj->exposed()) return std::nullopt;
-            Obj v = obj->fields[static_cast<std::size_t>(e->place)];
+            Obj v = cell(obj, static_cast<std::size_t>(e->place));
             if (v.is_unset()) return std::nullopt;
             return LookupPlan{Plan::Field, Obj{}, v, hook};
         }
@@ -2661,6 +2753,22 @@ inline void state_del(T* obj, const Str* name) {
 }
 
 namespace detail {
+// The checking mode's: each name that holds a value is in the order once, and no other is (RefObject.check_order)
+template <class T>
+[[gnu::noinline]] inline void check_order(T* obj) {
+    std::vector<const Str*> held, ordered;
+    for (const Str* p : obj->cls->promoted_fields)
+        if (!obj->field(p).is_unset()) held.push_back(p);
+    if (!obj->exposed() && obj->dict != nullptr)
+        for (const auto& e : obj->dict->entries)
+            if (!e.key.is_unset()) held.push_back(static_cast<const Str*>(e.key.object()));
+    each_ordered(obj, [&](const Str* n) { ordered.push_back(n); });
+    std::sort(held.begin(), held.end());
+    std::sort(ordered.begin(), ordered.end());
+    if (held != ordered)
+        throw ModelError("an object of '" + obj->cls->name + "' holds " + std::to_string(held.size()) + " names and its order has " +
+                         std::to_string(ordered.size()) + ", or others");
+}
 // The store into a promoted field of an object whose dict is neither exposed nor deleted, the generic store's and the site's
 // alike (refmodel Runtime._store_promoted). A name stored the first time joins the class's keys and the object's order;
 // where the keys are full and do not hold it (a name a subclass inherits as a field is not among its own keys, which fill as
@@ -2673,9 +2781,7 @@ inline void store_promoted_at(T* obj, const Str* name, Obj& slot, Obj value) {  
             dict_store(obj->dict, Obj::of(name), value);
             return;
         }
-        if (obj->order.capacity() == 0)          // one allocation for the names the class keeps in the object
-            obj->order.reserve(std::max<std::size_t>(4, obj->cls->promoted_fields.size()));
-        obj->order.push_back(name);
+        order_note_kept(obj, name, slot);
     }
     incref(value);
     Obj old = std::exchange(slot, value);
@@ -2733,7 +2839,7 @@ inline void setattr_generic(T* obj, const Str* name, Obj value) {
             dict_store(obj->dict, Obj::of(name), value);
             return;
         }
-        obj->order.push_back(name);
+        order_note_other(obj, name);
     }
     dict_store(obj->dict, Obj::of(name), value);
 }
@@ -2779,7 +2885,7 @@ inline bool store_cached(T* obj, const Str* name, Obj value, Site& site) {
             throw ModelError("unsound store cache: '" + name->text + "' cached at another place than the layout's");
     }
     ++site.hits;
-    detail::store_promoted_at(obj, name, obj->fields[static_cast<std::size_t>(e->place)], value);
+    detail::store_promoted_at(obj, name, cell(obj, static_cast<std::size_t>(e->place)), value);
     return true;
 }
 
@@ -2882,13 +2988,13 @@ inline void delattr(T* obj, const Str* name) {
     if (cls->has_dict) cls->keys->note(name);
     if (detail::is_promoted(obj, name) && !obj->field(name).is_unset()) {
         Obj old = std::exchange(obj->field(name), Obj{});
-        std::erase(obj->order, name);
+        order_forget(obj, name);
         decref(old);
         return;
     }
     if (obj->dict != nullptr && !dict_find(obj->dict, Obj::of(name)).is_unset()) {
         Obj old = dict_pop(obj->dict, Obj::of(name));
-        std::erase(obj->order, name);
+        order_forget(obj, name);
         decref(old);
         return;
     }
@@ -2907,17 +3013,18 @@ inline Ref expose_dict(T* obj) {
     if (obj->flags & DICT_DROPPED) detail::settle(obj, true);
     else if (obj->dict == nullptr && cls->dict_kind != DictKind::Inline) detail::settle(obj, cls->dict_kind == DictKind::Shared);
     if (obj->exposed()) return Ref::share(Obj::of(obj->dict));
+    if (heap().checking) [[unlikely]] detail::check_order(obj);
     auto* d = new DictObject();
-    for (const Str* name : obj->order) {         // the references move: no count changes
+    each_ordered(obj, [&](const Str* name) {     // the references move: no count changes
         Obj v = detail::is_promoted(obj, name) ? std::exchange(obj->field(name), Obj{}) : dict_pop(obj->dict, Obj::of(name));
         dict_put(d, Obj::of(name), detail::key_hash(Obj::of(name)), v);
-    }
+    });
     d->split = cls->keys;                        // split from here on, as the class's keys
     d->embedded = obj;                           // its values are the object's while it lives
     if (obj->dict != nullptr) decref(obj->dict); // the overflow dict, emptied
     incref(d);
     obj->dict = d;
-    obj->order.clear();
+    order_clear(obj);
     obj->flags |= DICT_EXPOSED;
     return Ref::share(Obj::of(d));
 }
@@ -3064,13 +3171,14 @@ template <class T>
     union Taken { Taken() {} Obj at[32]; } taken;
     std::size_t n = 0;
     for (std::uint32_t at : plan.places)
-        if (Obj& f = obj->fields[at]; !f.is_unset()) std::construct_at(&taken.at[n++], std::exchange(f, Obj{}));
+        if (Obj& f = cell(obj, at); !f.is_unset()) std::construct_at(&taken.at[n++], std::exchange(f, Obj{}));
     for (std::size_t i = 0; i < n; ++i) decref(taken.at[i]);
 }
 // A dying instance's __dict__-backed values in the class's key order, or the dict's own release
 // once it is an object of its own (RefObject._release_dict).
 template <class T>
 inline void release_instance_dict(T* obj) {
+    if (heap().checking) [[unlikely]] check_order(obj);
     if (obj->exposed()) {
         DictObject* d = std::exchange(obj->dict, nullptr);
         obj->flags &= static_cast<std::uint16_t>(~DICT_EXPOSED);   // no dict and no values: what a dealloc after the collector's clear finds
@@ -3079,7 +3187,10 @@ inline void release_instance_dict(T* obj) {
     } else if (obj->dict == nullptr && obj->cls->promoted_fields.size() <= 32) {
 #ifndef BELLA_CHECK_RELEASE_PLAN
         if (obj->cls->release_plan.covers && obj->cls->release_plan.keys == obj->cls->keys.get() &&
-            obj->cls->release_plan.size == (obj->cls->keys != nullptr ? obj->cls->keys->names.size() : 0)) return release_by_plan(obj, obj->cls->release_plan);
+            obj->cls->release_plan.size == (obj->cls->keys != nullptr ? obj->cls->keys->names.size() : 0)) {
+            order_clear(obj);
+            return release_by_plan(obj, obj->cls->release_plan);
+        }
 #endif
         // the values are the promoted fields' alone: the same order, taken out into the stack before the first goes. The
         // class's keys first, by the class's plan (their places among the fields, made once while the keys and the fields
@@ -3108,12 +3219,12 @@ inline void release_instance_dict(T* obj) {
                 if (!obj->field(k).is_unset()) walked.push_back(&obj->field(k));
             };
             if (keys != nullptr) for (const Str* k : keys->names) look(k);
-            for (const Str* k : obj->order) look(k);
+            each_ordered(obj, look);
         }
         std::vector<const Obj*> planned;
 #endif
         for (std::uint32_t at : plan.places) {
-            Obj& f = obj->fields[at];
+            Obj& f = cell(obj, at);
 #ifdef BELLA_CHECK_RELEASE_PLAN
             if (!f.is_unset()) planned.push_back(&f);
 #endif
@@ -3121,11 +3232,13 @@ inline void release_instance_dict(T* obj) {
         }
         if (!plan.covers) {
 #ifdef BELLA_CHECK_RELEASE_PLAN
-            for (const Str* k : obj->order)
+            each_ordered(obj, [&](const Str* k) {
                 if (std::find(promoted.begin(), promoted.end(), k) != promoted.end() && !obj->field(k).is_unset()) planned.push_back(&obj->field(k));
+            });
 #endif
-            for (const Str* k : obj->order) take(k);
+            each_ordered(obj, take);
         }
+        order_clear(obj);
 #ifdef BELLA_CHECK_RELEASE_PLAN
         if (planned != walked) {
             std::fprintf(stderr, "bella: BELLA_CHECK_RELEASE_PLAN: the plan of class %s releases another order\n", cls->name.c_str());
@@ -3151,8 +3264,10 @@ inline void release_instance_dict(T* obj) {
         if (obj->cls->keys)               // a C++ type's instance (object()) shares no keys
             for (const Str* k : obj->cls->keys->names)
                 for (auto& [n, v] : held) if (n == k && !v.is_unset()) { ranked.emplace_back(n, v); v = Obj{}; }
-        for (const Str* n : obj->order)
+        each_ordered(obj, [&](const Str* n) {
             for (auto& [m, v] : held) if (m == n && !v.is_unset()) { ranked.emplace_back(m, v); v = Obj{}; }
+        });
+        order_clear(obj);
         for (auto& [n, v] : ranked) decref(v);
         for (Obj k : keys) decref(k);
     }
@@ -3420,6 +3535,7 @@ inline bool dies_plainly(Instance* obj) {
     if (h.checking) [[unlikely]] {
         if (!class_dies_plainly(cls)) throw ModelError("'" + cls->name + "' is kept as a class whose objects die plainly, and is not one");
         check_not_named(obj);
+        check_order(obj);
     }
     const SharedKeys* keys = cls->keys.get();
     if (cls->release_plan.keys != keys || cls->release_plan.size != (keys != nullptr ? keys->names.size() : 0)) [[unlikely]] make_release_plan(cls);
@@ -3629,6 +3745,7 @@ inline void visit_attributes(T* obj, std::vector<Object*>& out) {
             if (c->untraversed.empty() || std::find(c->untraversed.begin(), c->untraversed.end(), s) == c->untraversed.end())
                 visit(slot_cell(obj, c, s), out);
     auto dict_values = [&] {
+        if (heap().checking) [[unlikely]] check_order(obj);
         if (obj->exposed()) {
             if (obj->dict != nullptr) visit(Obj::of(obj->dict), out);
             return;
@@ -3642,8 +3759,9 @@ inline void visit_attributes(T* obj, std::vector<Object*>& out) {
         if (obj->cls->keys)
             for (const Str* k : obj->cls->keys->names)
                 for (auto& [n, v] : held) if (n == k && !v.is_unset()) { visit(v, out); v = Obj{}; }
-        for (const Str* n : obj->order)
+        each_ordered(obj, [&](const Str* n) {
             for (auto& [m, v] : held) if (m == n && !v.is_unset()) { visit(v, out); v = Obj{}; }
+        });
     };
     // the type, a counted class only: before a built-in base's own fields (which have the dict among them), else after the dict
     // and before a built-in kind's own data, which the caller visits next (RefObject.traverse)

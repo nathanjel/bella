@@ -882,7 +882,7 @@ std::int64_t c_long(Obj v) {
 }
 bool sio_has_dict(Obj self) {                    // self->dict is not NULL
     bool has = false;
-    with_attribute_storage(self, [&](auto* inst) { has = inst->dict != nullptr || inst->exposed() || !inst->order.empty(); });
+    with_attribute_storage(self, [&](auto* inst) { has = inst->dict != nullptr || inst->exposed() || !order_empty(inst); });
     return has;
 }
 

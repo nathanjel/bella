@@ -281,6 +281,31 @@ fewer, within the counter's noise (`json` 212.2M -> 212.6M). Held by `C-9-17` (a
 finaliser between its instances' deaths, and during one), the lockstep's operation of the same kind (`World.op_finaliser`),
 and `test_typed_methods.py`; validated before it was committed by codex (review A65).
 
+**One block an instance (2026-12-19; Question 94's A).** An instance was three allocations, the object, its cells and the
+order of its attributes; it is one (`docs/design.md`, "Instances"), so the birth and the death of one without a dict are one
+call of the allocator each, and a store that fills an empty cell writes two bytes of order beside it. The methods row:
+453.6M -> 408.8M instructions a repetition (402M to 417M between runs; CPython 559M), calls 10.8M -> 8.5M (CPython 2.4M),
+taken branches 49.6M -> 43.4M. `strings` +0.3 and `dicts` +0.4 per cent, the others as before. The typed unit (`rows`)
+compiles 7.5 per cent slower and its code is 9 per cent larger; the six targets run as many instructions as before (-0.4 to
+0 per cent). On a quiet host (the median of seven interleaved rounds, each the best of five; before Question 94, after B1
+and C, after A; CPython; Nuitka 4.4.3), in ms:
+
+| Row | Before | B1, C | A | CPython | Nuitka | A, least, of CPython's least |
+| --- | --- | --- | --- | --- | --- | --- |
+| `methods` | 76.7 | 67.0 | 56.7 | 63.4 | 113.5 | 0.89 |
+| `fib` | 21.1 | 13.4 | 13.3 | 33.2 | 46.8 | 0.41 |
+| `loop` | 15.7 | 14.6 | 11.0 | 158.1 | 119.8 | 0.07 |
+| `strings` | 90.0 | 88.2 | 89.1 | 99.3 | 92.4 | 0.91 |
+| `dicts` | 138.5 | 134.0 | 140.1 | 153.2 | 139.8 | 0.90 |
+| `sort` | 62.1 | 62.0 | 58.7 | 89.0 | 84.2 | 0.66 |
+| `json` | 35.2 | 34.3 | 35.2 | 27.7 | 30.0 | 1.25 |
+
+`loop` and `sort` run the same instructions before and after A, so their change is not the step's work; where the code landed is the likely cause.
+Held by `C-9-18` (the order under stores, deletions, exposure and names from outside), the lockstep's run of stores and
+deletions on one object (`op_attribute_run`, the header built with `BELLA_CHECK_CELLS`) and `test_review_2026_12_19_a67.py`
+(an object on either side of the place limit, a slot declared again); its plan and draft validated by codex (review A67). On
+the way two older defects of the order the values die in came out, RL-1243 and RL-1244.
+
 ## 7. Loop regions: `strings` and `dicts` (C3, Question 87's 2 A; the author's B on Question 89, 2026-12-12)
 
 ```python

@@ -176,7 +176,7 @@ namespace {
 // an object whose type is a class of the program's: an instance, or a class whose metaclass is one
 bool is_heap_obj(Obj v) { return (v.is_object() && v.object()->kind == Kind::Instance) || has_python_type(v); }
 // a subclass instance of a built-in whose class overrides this special method (decision 2026-11-03)
-bool overridden(Obj v, const char* name) { return is_subclass_instance(v) && overrides_builtin(v, name); }
+[[gnu::always_inline]] inline bool overridden(Obj v, const char* name) { return is_subclass_instance(v) && overrides_builtin(v, name); }
 // what PyIndex_Check asks of an object that is not an int: nb_index, which a class that defines __index__ has, a built-in's
 // subclass included
 bool has_index_method(Obj v) {
@@ -1479,7 +1479,7 @@ Obj* state_cell(Obj obj, const Str* name) {
     auto at = cls->state_index.find(name);
     if (at == cls->state_index.end()) return nullptr;
     Obj* cell = nullptr;
-    with_attribute_storage(obj, [&](auto* inst) { cell = &inst->fields[at->second]; });
+    with_attribute_storage(obj, [&](auto* inst) { cell = &bella::cell(inst, at->second); });
     return cell;
 }
 }  // namespace

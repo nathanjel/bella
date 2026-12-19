@@ -1296,7 +1296,7 @@ void fill_collections(Module* m) {               // its types are named for `col
 Ref i_has_dict(Obj, Args a) {                    // the C's self->dict is not NULL: an attribute set, or __dict__ asked for
     positional_only(a, "_has_dict", 1, 1);
     bool has = false;
-    with_attribute_storage(a.pos(0), [&](auto* inst) { has = inst->dict != nullptr || inst->exposed() || !inst->order.empty(); });
+    with_attribute_storage(a.pos(0), [&](auto* inst) { has = inst->dict != nullptr || inst->exposed() || !order_empty(inst); });
     return Ref::steal(boolean(has));
 }
 Ref i_own_dict(Obj, Args a) {                    // the C's self->dict, read or replaced: the field, whatever a class has under __dict__

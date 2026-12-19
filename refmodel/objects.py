@@ -1117,7 +1117,11 @@ class RefObject:
         self.exports = 0                    # a bytearray's ob_exports: the holds on its octets (buffers, below)
         # the cells of the slots a nearer class declares again: each its declaring class's and the name
         self.shadowed: dict[tuple[RefClass | None, str], Any] = {k: UNSET for k in cls.shadowed_fields}
-        self.order: list[str] = []          # first-assignment order of __dict__-backed names
+        # the first-assignment order of the __dict__-backed names: the places of the promoted fields that hold a value, each
+        # once, which the header keeps in the object's own block; from the first name the class does not keep in the object
+        # on, the whole order by name (`mixed`), the places no longer read
+        self.places: list[int] = []
+        self.mixed: list[str] | None = None
         self.dict: RefDict | None = None    # before exposure: the attributes not promoted; after: the object's __dict__
         self.exposed = False
         self.dropped = False                # del obj.__dict__ took its dict: the next thing asked decides what it gets (Runtime.del_dict)
@@ -1228,7 +1232,44 @@ class RefObject:
             out.append(self.cls)                # object's layout: the managed dict, then the type
         return [v for v in out if _counted(v)]
 
+    @property
+    def order(self) -> list[str]:
+        """The __dict__-backed names in the order they were first stored; empty once the dict is exposed."""
+        if self.mixed is not None:
+            return list(self.mixed)
+        names = {self.cls.field_place(n): n for n in self.cls.promoted_fields}
+        return [names[p] for p in self.places]
+
+    def order_note(self, name: str, kept: bool) -> None:
+        """`name` is stored, and had no value: a promoted field (`kept`), or a name the class does not keep in the object."""
+        if kept and self.mixed is None:
+            self.places.append(self.cls.field_place(name))
+            assert len(self.places) <= len(self.cls.promoted_fields)        # the block has room for each once
+            return
+        if self.mixed is None:
+            self.mixed, self.places = self.order, []
+        self.mixed.append(name)
+
+    def order_forget(self, name: str) -> None:
+        if self.mixed is None:
+            self.places.remove(self.cls.field_place(name))
+        else:
+            self.mixed.remove(name)
+
+    def order_clear(self) -> None:
+        """Whatever empties the promoted fields of an object that may be used again empties the order with them."""
+        self.places, self.mixed = [], None
+
+    def check_order(self) -> None:
+        """Each name that holds a value is in the order once, and no other is: what keeps the places within their room."""
+        held = [n for n in self.cls.promoted_fields if self.inline[n] is not UNSET]
+        if not self.exposed and self.dict is not None:
+            assert self.mixed is not None
+            held += list(self.dict)
+        assert sorted(self.order) == sorted(held), (self.order, held)
+
     def _dict_referents(self) -> list[Any]:
+        self.check_order()
         if self.exposed:
             return [self.dict]
         held: dict[str, Any] = {n: v for n, v in self.inline.items() if n in self.cls.promoted_fields and v is not UNSET}
@@ -1288,6 +1329,7 @@ class RefObject:
                 decref(v)
 
     def _release_dict(self) -> None:
+        self.check_order()
         if self.exposed:
             d, self.dict = self.dict, None
             self.exposed = False            # no dict and no values: what a dealloc after the collector's clear finds
@@ -1303,6 +1345,7 @@ class RefObject:
         for n in self.cls.promoted_fields:
             self.inline[n] = UNSET
         self.dict = None
+        self.order_clear()                  # an object the collector cleared may live on and be stored to again
         for k in ranked:
             decref(held[k])
 
@@ -2274,7 +2317,7 @@ class Runtime:
                 self._unshare(obj)          # the class's keys take no more names: an ordinary dict from here on
                 self._store_dict(obj, name, value)
                 return
-            obj.order.append(name)
+            obj.order_note(name, kept=True)
         incref(value)
         obj.inline[name] = value
         decref(old)
@@ -2370,7 +2413,7 @@ class Runtime:
             obj.dict = RefDict(split=cls)
         old = obj.dict.get(name)
         if name not in obj.dict:
-            obj.order.append(name)
+            obj.order_note(name, kept=False)
             cls.note_key(name)
         incref(value)
         obj.dict[name] = value
@@ -2420,12 +2463,12 @@ class Runtime:
         if name in cls.promoted_fields and obj.inline[name] is not UNSET:
             old = obj.inline[name]
             obj.inline[name] = UNSET
-            obj.order.remove(name)
+            obj.order_forget(name)
             decref(old)
             return
         if obj.dict is not None and name in obj.dict:
             old = obj.dict.pop(name)
-            obj.order.remove(name)
+            obj.order_forget(name)
             decref(old)
             return
         if not cls.has_dict:
@@ -2548,6 +2591,7 @@ class Runtime:
         if obj.exposed:
             assert obj.dict is not None
             return obj.dict
+        obj.check_order()
         d = RefDict(split=cls).made()
         for name in obj.order:                       # the references move: no count changes
             if name in cls.promoted_fields:
@@ -2559,7 +2603,7 @@ class Runtime:
         d.refs = 1
         d.owner = obj
         obj.dict = d
-        obj.order = []
+        obj.order_clear()
         obj.exposed = True
         return d
 

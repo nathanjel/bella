@@ -2,7 +2,9 @@
 // prints from the reference model. Built under ASan and UBSan by `make object-test`. Part 5 is the header's own
 // form of it: the slots hidden once the class, a class that derives from it and an object exist (hide_slots), which
 // the model states as a class made with them hidden.
+#define BELLA_CHECK_CELLS                        // a place past an object's cells, or no room in its order, is a ModelError
 #include "bella/object.hpp"
+#include "tags.hpp"
 
 #include <functional>
 #include <iostream>
@@ -19,7 +21,7 @@ const Str* N(const char* n) { return intern(n); }
 
 std::string shown(Obj v) {
     if (v.is_small()) return std::to_string(v.small_value());
-    return "t" + std::to_string(static_cast<Instance*>(v.object())->tag);
+    return "t" + std::to_string(tag_of(v.object()));
 }
 
 void attempt(const std::string& what, const std::function<std::string()>& f) {
@@ -50,12 +52,13 @@ int main() {
     heap().checking = true;
     heap().quarantine = false;
     heap().on_death = [](Object* o) {
-        if (o->kind == Kind::Instance && static_cast<Instance*>(o)->tag >= 0) deaths.push_back("t" + std::to_string(static_cast<Instance*>(o)->tag));
+        if (o->kind == Kind::Instance && tag_of(o) >= 0) deaths.push_back("t" + std::to_string(tag_of(o)));
+        untag(o);
     };
     auto* T = make_class({.name = "T"});
     auto tagged = [T](std::int64_t n) {
         Instance* i = new_instance(T);
-        i->tag = n;
+        tag_of(i) = n;
         return Ref::share(Obj::of(i));
     };
     using Names = std::vector<std::string>;

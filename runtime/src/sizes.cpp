@@ -29,9 +29,13 @@ template <class M> std::size_t names(const M& m) {   // its entries in order and
 }
 std::size_t table(const DictObject* d) { return heap(d->entries) + heap(d->indices); }
 // a class's attribute storage beside a built-in's data: its fields, and the names not promoted while no __dict__ shows them
+template <class T> std::size_t cells(const T* o) { return heap(o->fields) + heap(o->order); }
+std::size_t cells(const Instance* o) {            // in its block, the places' room with them; the order by name apart
+    std::size_t places = o->cells > Instance::MOST_PLACES ? 0 : o->cls->promoted_fields.size();
+    return o->cells * sizeof(Obj) + places * sizeof(std::uint16_t) + (o->mixed != nullptr ? sizeof(*o->mixed) + heap(*o->mixed) : 0);
+}
 template <class T> std::size_t attributes(const T* o) {
-    std::size_t n = heap(o->fields);
-    if constexpr (requires { o->order; }) n += heap(o->order);
+    std::size_t n = cells(o);
     if (o->dict != nullptr && !o->exposed()) n += sizeof(DictObject) + table(o->dict);
     return n;
 }

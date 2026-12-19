@@ -2970,7 +2970,7 @@ Ref oserror_reduce(Obj self, Args a) {           // OSError_reduce
     }
     Ref cls = Ref::share(Obj::of(type_of(self)));
     bool has_dict = false;
-    with_attribute_storage(self, [&](auto* inst) { has_dict = inst->dict != nullptr || inst->exposed() || !inst->order.empty(); });
+    with_attribute_storage(self, [&](auto* inst) { has_dict = inst->dict != nullptr || inst->exposed() || !order_empty(inst); });
     if (has_dict) {
         Ref d = instance_dict_of(self);          // the C reads its field: a deriving class's __dict__ is not asked (RL-580)
         return tuple_new({cls.get(), args.get(), d.get()});
@@ -2979,7 +2979,7 @@ Ref oserror_reduce(Obj self, Args a) {           // OSError_reduce
 }
 bool instance_dict_made(Obj self) {              // self->dict != NULL
     bool has_dict = false;
-    with_attribute_storage(self, [&](auto* inst) { has_dict = inst->dict != nullptr || inst->exposed() || !inst->order.empty(); });
+    with_attribute_storage(self, [&](auto* inst) { has_dict = inst->dict != nullptr || inst->exposed() || !order_empty(inst); });
     return has_dict;
 }
 Ref exception_reduce(Obj self, Args a) {         // BaseException___reduce___impl: (type, args) or, with a dict made, (type, args, dict)
@@ -3833,7 +3833,7 @@ Ref i_bella_instance_dict(Obj, Args a) {         // the dict, or None when it is
         return truth(d.get()) ? d : none_ref();
     }
     bool empty = true;
-    if (!with_attribute_storage(self, [&](auto* inst) { empty = inst->order.empty() && inst->dict == nullptr; })) return none_ref();
+    if (!with_attribute_storage(self, [&](auto* inst) { empty = order_empty(inst) && inst->dict == nullptr; })) return none_ref();
     if (empty) return none_ref();
     Ref d = instance_dict_of(self);
     return truth(d.get()) ? d : none_ref();
