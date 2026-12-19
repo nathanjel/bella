@@ -804,6 +804,21 @@ struct World {
                 classes[ci]->del_attr(intern(name));
                 return "('value', None)";
             }
+            if (op == "finaliser") {                // refmodel World.op_finaliser (C-9-17)
+                std::size_t ci, i; std::string kind, name, v;
+                in >> ci >> kind >> i >> name >> v;
+                drop(i);
+                std::string out = "('value', (" + outcome([&] {
+                    if (kind == "take") return classes[ci]->del_attr(intern("__del__"));
+                    classes[ci]->set_attr(intern("__del__"), Obj::of(native([this, ci](std::span<const Obj>) -> Obj {
+                        deaths.push_back("('gone', " + std::to_string(ci) + ")");
+                        return Obj::small(0);
+                    })));
+                }) + ", ";
+                out += outcome([&] { store_tagged(i, name, v); }) + "))";
+                drop(i);
+                return out;
+            }
             if (op == "install_method") {           // refmodel World.op_install_method
                 std::size_t ci; std::string name;
                 in >> ci >> name;

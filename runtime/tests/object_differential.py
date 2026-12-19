@@ -92,6 +92,8 @@ def encode(op: tuple[Any, ...]) -> str:
         return f"construct {args[0]} {','.join(str(v) for v in args[1])}"
     if kind in ("set", "set_class_attr"):
         return f"{kind} {args[0]} {args[1]} {value(args[2])}"
+    if kind == "finaliser":
+        return f"finaliser {args[0]} {args[1]} {args[2]} {args[3]} {value(args[4])}"
     if kind == "revive":
         return f"revive {args[0]} {args[1]} {value(args[2])}"
     if kind == "del_dict":
@@ -139,6 +141,9 @@ def run(lib: ctypes.CDLL, iterations: int, seed: int, ops_per_world: int = 60, c
                 world.apply(op)                           # the model against CPython
                 assert world.last is not None
                 real = world.last[1]
+                if real == ("value", "D-49"):             # neither the model nor CPython did it (World.d49): nor does the header
+                    ops += 1
+                    continue
                 got = answer(lib.bw_apply(cpp, encode(op).encode()))
                 if got != real:
                     raise Mismatch(f"{op}: object.hpp {got!r} != cpython {real!r}\nlog:\n" + "\n".join(map(repr, world.log)))

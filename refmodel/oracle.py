@@ -846,6 +846,30 @@ class World:
         mc, rc = self.classes[cls_i]
         return _outcome(lambda: mc.del_attr(name)), _outcome(lambda: delattr(rc, name))
 
+    def op_finaliser(self, cls_i: int, kind: str, obj_i: int, name: str, tagged: tuple[str, str]) -> tuple[Outcome, Outcome]:
+        """An object of the program's dies; its class, or one of its MRO, gets a finaliser that logs the class's place ("give")
+        or loses its own ("take"); then the object that took its place, given a tagged value, dies too (C-9-17: what a death does
+        is asked of the class as it is then, not as it was at an earlier death)."""
+        mc, rc = self.classes[cls_i]
+        if any(mc in mh.mro and mc not in _reachable_by_bases(mh) for mh, _ in self.classes if mh is not mc):
+            return ("value", "D-49"), ("value", "D-49")      # such a class's objects would die with another finaliser; neither side does it
+        self.op_drop(obj_i)
+        if kind == "take":
+            out = _outcome(lambda: mc.del_attr("__del__")), _outcome(lambda: delattr(rc, "__del__"))
+        else:
+            log_m, log_r = self.heap.deaths, self.real_deaths
+
+            def fin_m(_obj: RefObject) -> None:
+                log_m.append(("gone", cls_i))
+
+            def fin_r(_self: Any) -> None:
+                log_r.append(("gone", cls_i))
+
+            out = _outcome(lambda: mc.set_attr("__del__", fin_m)), _outcome(lambda: setattr(rc, "__del__", fin_r))
+        om, orr = self._store_tagged(obj_i, ((name, tagged),))
+        self.op_drop(obj_i)
+        return ("value", (out[0], om)), ("value", (out[1], orr))
+
     def op_install_descriptor(self, cls_i: int, name: str, data: bool) -> tuple[Outcome, Outcome]:
         mc, rc = self.classes[cls_i]
         _, model, real = self.make_descriptor(data)
@@ -1803,6 +1827,10 @@ class World:
                 return ("ring", classes, rng.choice(NAMES), rng.choice(NAMES), tags, weaks, reviver, hold)
         if rng.random() < 0.10:
             return self.random_class_call_op(rng)
+        if rng.random() < 0.05:
+            obj_i = rng.randrange(n_obj)                # a class of the object's own MRO, so that its death has the answer to show
+            its = [c for c, (mc, _) in enumerate(self.classes) if mc in self.objects[obj_i][0].cls.mro]
+            return ("finaliser", rng.choice(its), rng.choice(("give", "take")), obj_i, rng.choice(NAMES), self.new_tag())
         roll = rng.random()
         if roll < 0.03:
             return ("recreate_class", rng.randrange(RUNTIME_VARIANTS))
