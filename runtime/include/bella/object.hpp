@@ -2205,7 +2205,8 @@ inline CallMethodHook& call_method_hook() {
 }
 inline Obj call_method(Obj fn, Obj self, std::initializer_list<Obj> rest) {
     if (call_method_hook() != nullptr && !(fn.is_object() && fn.object()->kind == Kind::Function))
-        return call_method_hook()(fn, self, std::span<const Obj>(rest.begin(), rest.size()));
+        return call_method_hook()(fn, self, std::span<const Obj>(rest.begin(), rest.size()));   // which holds fn as CPython does
+    Ref hold = Ref::share(fn);
     std::vector<Obj> a{self};
     a.insert(a.end(), rest.begin(), rest.end());
     if (fn.is_object() && fn.object()->kind == Kind::Function) return static_cast<Function*>(fn.object())->fn(a);
@@ -2701,8 +2702,7 @@ inline void setattr_generic(T* obj, const Str* name, Obj value) {
             auto setter = found.object()->cls->lookup(BELLA_NAME("__set__"));
             if (!setter) throw AttributeError("__set__");            // a data descriptor with only __delete__
             Ref desc = Ref::share(found);                            // owned while __set__ runs
-            Ref fn = Ref::share(setter->first);
-            decref(call_method(fn.get(), desc.get(), {Obj::of(obj), value}));
+            decref(call_method(setter->first, desc.get(), {Obj::of(obj), value}));
             return;
         }
     }
@@ -2860,8 +2860,7 @@ inline void delattr(T* obj, const Str* name) {
             auto deleter = found.object()->cls->lookup(BELLA_NAME("__delete__"));
             if (!deleter) throw AttributeError("__delete__");
             Ref desc = Ref::share(found);                            // owned while __delete__ runs
-            Ref fn = Ref::share(deleter->first);
-            decref(call_method(fn.get(), desc.get(), {Obj::of(obj)}));
+            decref(call_method(deleter->first, desc.get(), {Obj::of(obj)}));
             return;
         }
     }
@@ -3262,6 +3261,13 @@ namespace detail {
 // subtype_dealloc's part for an object with a class's attribute storage: the finaliser, the slots
 // of the most-derived class first, then the built-in base's clear function (its fields, the dict
 // at its place); a built-in kind's own data is the caller's to release after (RefObject.dealloc)
+// A finaliser called: the hook holds what the class has under __del__ as long as CPython does (slot_tp_finalize: to the call's
+// end when it is called as it is, until it is bound when it is bound; C-3-113)
+inline void finalizer_called(Obj fn, Obj self) {
+    if (finalizer_hook() != nullptr) return finalizer_hook()(fn, self);
+    Ref hold = Ref::share(fn);
+    decref(call(fn, {self}));
+}
 // The collector's finalize_garbage for one object (RefObject.finalize): alive and named, it runs the
 // finaliser now, and its death will not run it again (PEP 442).
 template <class T>
@@ -3269,11 +3275,7 @@ inline void finalize_once(T* obj) {
     if (obj->flags & FINALIZED) return;
     obj->flags |= FINALIZED;
     static const Str* const del = intern("__del__");
-    if (auto fin = obj->cls->lookup(del)) {
-        Ref fn = Ref::share(fin->first);
-        if (finalizer_hook() != nullptr) finalizer_hook()(fn.get(), Obj::of(obj));
-        else decref(call(fn.get(), {Obj::of(obj)}));
-    }
+    if (auto fin = obj->cls->lookup(del)) finalizer_called(fin->first, Obj::of(obj));
 }
 
 // Returns false when the finaliser left a count: the object lives on, its finaliser spent (PEP 442). `base_weak`: the built-in base
@@ -3285,10 +3287,7 @@ inline bool release_attributes(T* obj, bool base_weak = false) {
     auto fin = (obj->flags & FINALIZED) ? std::nullopt : obj->cls->lookup(del);
     if (fin && obj->cls->dealloc_finalizes) {
         obj->refs = 1;                          // held by the finaliser's call, so it cannot die again
-        Ref fn = Ref::share(fin->first);
-        if (finalizer_hook() != nullptr) finalizer_hook()(fn.get(), Obj::of(obj));
-        else decref(call(fn.get(), {Obj::of(obj)}));
-        fn = Ref{};
+        finalizer_called(fin->first, Obj::of(obj));
         obj->flags |= FINALIZED;                 // PyObject_CallFinalizer: after tp_finalize returns (the collection's pass: before, RL-906)
         if (--obj->refs != 0) {                  // revived: it lives on, and the release left it above nought (a candidate)
             released_above_nought(obj);

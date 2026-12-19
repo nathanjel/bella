@@ -1885,6 +1885,9 @@ bool isinstance(Obj v, ClassObject* c);
 Ref call_special(Obj v, const char* name, std::initializer_list<Obj> args, bool* found = nullptr);
 Ref call_as_method(Obj f, Obj self, std::span<const Obj> rest);   // what a type has under a name, called as a method of self
 Ref descr_get(Obj found, Obj obj, Obj type);                 // type(found).__get__(found, obj, type)
+// The same for what a type has under a special name: held while it is bound and let go of before what came of it is called
+// (lookup_maybe_method, _PyObject_LookupSpecial), as a descriptor that takes itself off its class shows (C-3-113)
+Ref bind_found(Obj found, Obj obj, Obj type);
 // A name CPython has and the runtime lacks yet is refused (bella::NotImplemented), never answered
 // with AttributeError or NameError (runtime/src/cpython_names.inc, tools/cpython_names.py): an
 // attribute of a built-in class in the MRO, of a class's metatype, of sys or builtins; a global.

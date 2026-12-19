@@ -614,17 +614,21 @@ Ref generic_getattr(Obj obj, const Str* name, bool suppress) {
 // method of a built-in type that is not bound, is called with `self` first (and such a method checks that `self` is of its
 // type); anything else is bound by its own __get__, if it has one, and called with the rest alone: a bound built-in, a
 // built-in function, a staticmethod, a classmethod, an object with __call__ (reviews A38 and A39: RL-859, RL-877, RL-878)
+Ref bind_found(Obj found, Obj obj, Obj type) {
+    Ref hold = Ref::share(found);
+    return descr_get(found, obj, type);
+}
 Ref call_as_method(Obj f, Obj self, std::span<const Obj> rest) {
-    Ref hold = Ref::share(f);                    // the method may be replaced while it runs
     bool unbound = (is_kind(f, Kind::PyFunction) && !presents_as_builtin(f)) || is_kind(f, Kind::Function) ||
                    (is_kind(f, Kind::Builtin) && static_cast<Builtin*>(f.object())->self.is_unset() &&
                     static_cast<Builtin*>(f.object())->binding == Binding::Method);
     if (unbound) {
+        Ref hold = Ref::share(f);                // the method may be replaced while it runs
         std::vector<Obj> data{self};
         data.insert(data.end(), rest.begin(), rest.end());
         return invoke(f, Args{data.data(), data.size(), nullptr, 0});
     }
-    Ref bound = descr_get(f, self, Obj::of(type_of(self)));
+    Ref bound = bind_found(f, self, Obj::of(type_of(self)));
     return invoke(bound.get(), Args{rest.data(), rest.size(), nullptr, 0});
 }
 Ref call_special(Obj v, const char* name, std::initializer_list<Obj> args, bool* found) {
@@ -929,7 +933,7 @@ Ref type_call(ClassObject* cls, Args a) {
         } else if (is_kind(init, Kind::PyFunction) && !presents_as_builtin(init)) {
             return enter_init(std::move(obj), init, a);
         } else {
-            Ref bound = descr_get(init, obj.get(), Obj::of(t));
+            Ref bound = bind_found(init, obj.get(), Obj::of(t));
             result = invoke(bound.get(), a);
         }
         if (!is_none(result.get()))

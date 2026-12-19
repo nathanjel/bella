@@ -203,8 +203,7 @@ Ref invoke_other(Obj f, Args a) {
             if (ClassObject* meta = type_of(Obj::of(c)); meta->heap_type) {
                 Obj call = type_lookup(meta, BELLA_NAME("__call__"));
                 if (call != type_lookup(types().type, BELLA_NAME("__call__"))) {
-                    Ref held = Ref::share(call);
-                    Ref bound = descr_get(held.get(), Obj::of(c), Obj::of(meta));
+                    Ref bound = bind_found(call, Obj::of(c), Obj::of(meta));
                     return invoke(bound.get(), a);
                 }
             }
@@ -225,13 +224,13 @@ Ref invoke_other(Obj f, Args a) {
     // __call__ as found on the type and bound through its descriptor, never an instance attribute
     // of that name (review 2026-11-03, A9-10)
     if (Obj call = type_lookup(type_of(f), BELLA_NAME("__call__")); !call.is_unset()) {
-        Ref hold = Ref::share(call);
         if (is_kind(call, Kind::PyFunction) && !presents_as_builtin(call)) {   // a prelude's built-in function has no __get__ (RL-877)
+            Ref hold = Ref::share(call);
             std::vector<Obj> data{f};
             data.insert(data.end(), a.data, a.data + a.npos + a.nkw);
             return invoke(call, Args{data.data(), a.npos + 1, a.kwnames, a.nkw, a.handed});   // tp_call: a starred call's tuple goes on
         }
-        Ref bound = descr_get(call, f, Obj::of(type_of(f)));
+        Ref bound = bind_found(call, f, Obj::of(type_of(f)));
         return invoke(bound.get(), a);
     }
     raise_new("TypeError", "'" + type_of(f)->name + "' object is not callable");
@@ -784,8 +783,7 @@ bool object_recursive_isinstance(Obj inst, Obj cls) {
         return false;
     }
     if (Obj checker = type_lookup(type_of(cls), BELLA_NAME("__instancecheck__")); !checker.is_unset()) {
-        Ref c = Ref::share(checker);
-        Ref bound = descr_get(c.get(), cls, Obj::of(type_of(cls)));
+        Ref bound = bind_found(checker, cls, Obj::of(type_of(cls)));
         Ref r = invoke(bound.get(), {inst});
         return truth(r.get());
     }
@@ -806,8 +804,7 @@ bool object_issubclass(Obj derived, Obj cls) {
         return false;
     }
     if (Obj checker = type_lookup(type_of(cls), BELLA_NAME("__subclasscheck__")); !checker.is_unset()) {
-        Ref c = Ref::share(checker);
-        Ref bound = descr_get(c.get(), cls, Obj::of(type_of(cls)));
+        Ref bound = bind_found(checker, cls, Obj::of(type_of(cls)));
         Ref r = invoke(bound.get(), {derived});
         return truth(r.get());
     }

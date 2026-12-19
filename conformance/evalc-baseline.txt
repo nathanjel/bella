@@ -23,6 +23,7 @@ C-3-10_attribute_hooks_run_once.py
 C-3-110_a_loop_over_range_with_its_builtins_replaced.py
 C-3-111_calls_cpython_specialises_in_a_typed_body.py
 C-3-112_calls_cpython_specialises_in_a_typed_body_with_its_builtins_replaced.py
+C-3-113_a_special_method_whose_descriptor_goes_while_it_is_bound.py
 C-3-11_class_attribute_becomes_descriptor.py
 C-3-12_dead_class_cache_entries.py
 C-3-13_annotations_at_runtime.py

@@ -1869,8 +1869,7 @@ Ref dict_subscript(Obj self, Obj key) {
     if (!v.is_unset()) return Ref::share(v);
     if (is_subclass_instance(self))                  // !PyDict_CheckExact: _PyObject_LookupSpecial(__missing__)
         if (Obj missing = type_lookup(type_of(self), BELLA_NAME("__missing__")); !missing.is_unset()) {
-            Ref m = Ref::share(missing);
-            Ref bound = descr_get(m.get(), self, Obj::of(type_of(self)));
+            Ref bound = bind_found(missing, self, Obj::of(type_of(self)));
             return invoke(bound.get(), {key});
         }
     Ref exc = invoke(Obj::of(exception_class("KeyError")), {key});
