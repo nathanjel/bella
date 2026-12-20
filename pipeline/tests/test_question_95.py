@@ -1,5 +1,6 @@
 """Question 95 (the author, 2026-12-20): D-55, a chain of objects too long for the native stack, and D-04's clause on classes that
-gc.DEBUG_SAVEALL kept. Each holds both sides: what CPython does, what a compiled program does, and what they agree on."""
+gc.DEBUG_SAVEALL kept, each with both sides: what CPython does, what a compiled program does, and what they agree on; and H's count:
+a display's and an append's objects are no candidates of the collector (C-9-19 holds that none is lost by it)."""
 from __future__ import annotations
 
 import os
@@ -76,6 +77,28 @@ print(a.x, b.x)
 '''
 
 
+COUNTS = '''
+import gc
+
+
+def displays(n: int) -> object:
+    return [{"id": i, "tags": ["a", ("b", [i])]} for i in range(n)]
+
+
+def sets(n: int) -> object:
+    return [{1: [i]} for i in range(n)]
+
+
+gc.collect()
+gc.disable()
+for make in (displays, sets):
+    before = gc.get_count()[0]
+    held = make(1000)
+    print(make.__name__, gc.get_count()[0] - before)
+    del held
+'''
+
+
 def _both(source: str) -> tuple[list[str], list[str]]:
     from pipeline.build import build
     with tempfile.TemporaryDirectory() as tmp:
@@ -102,6 +125,15 @@ def test_an_attribute_of_a_class_saveall_kept_d_04() -> None:
         return
     theirs, ours = _both(KEPT)
     assert theirs == ["1", "1", "2 2", "3 2"] and ours == ["1", "1", "2 2", "3 3"]
+
+
+def test_what_a_display_holds_is_no_candidate_of_the_collector() -> None:
+    if not _HAVE_CXX:
+        return
+    _, ours = _both(COUNTS)
+    counts = {line.split()[0]: int(line.split()[1]) for line in ours}
+    assert counts["displays"] < 10                               # 4,000 containers, each a candidate before the step
+    assert counts["sets"] >= 1000                                # a dict display with other keys makes its values ones still
 
 
 if __name__ == "__main__":

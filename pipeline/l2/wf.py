@@ -202,12 +202,37 @@ class _Checker:
     def block(self, code: G.Code, body: tuple[G.Stmt, ...], live: set[int], loops: list[_Loop]) -> set[int] | None:
         """The live set after the block, or None when the block does not fall through."""
         state: set[int] | None = set(live)
+        before: G.Stmt | None = None       # the last statement that is no release
         for s in body:
             if state is None:
                 self.fail(code, f"unreachable statement {type(s).__name__}")
                 return None
+            if not isinstance(s, G.Release):
+                before = s
+            elif s.held:
+                self.held(code, s.t, before, state)
             state = self.stmt(code, s, state, loops)
         return state
+
+    def held(self, code: G.Code, t: G.Temp, before: G.Stmt | None, live: set[int]) -> None:
+        """A release that says a container holds the object: the operation right before put it there, in a list, a tuple or a
+        dict under a key of its own, and the container's own temporary is another and still live. A wrong one would hide a
+        cycle from the collector, which nothing else here would show."""
+        container: G.Atom | None = None
+        items: tuple[G.Atom, ...] = ()
+        match before:
+            case G.Let(made, G.BuildList(given) | G.BuildTuple(given)):
+                container, items = made, given
+            case G.Let(made, G.BuildMap(keys, given)):
+                texts = {k.value for k in keys if isinstance(k, G.Const) and type(k.value) is str}
+                if len(texts) == len(keys):
+                    container, items = made, given
+            case G.Do(G.ListAppend(target, value)):
+                container, items = target, (value,)
+        if not any(isinstance(i, G.Temp) and i.n == t.n for i in items):
+            self.fail(code, f"release t{t.n}: held by no container of the operation before it")
+        elif not isinstance(container, G.Temp) or container.n == t.n or container.n not in live:
+            self.fail(code, f"release t{t.n}: the container that holds it is held by no live temporary of its own")
 
     def merge(self, code: G.Code, what: str, states: list[set[int] | None]) -> set[int] | None:
         reached = [s for s in states if s is not None]

@@ -10,7 +10,10 @@ What a collection does (every collection is a full one; ``gc.collect(generation)
    is held from outside, and so is all it reaches, which gets its counts back (``scan``, ``scan_black``); the rest is
    unreachable: it is taken, from each root in turn, in the order a walk of the references first meets it
    (``collect_white``). A group nothing outside holds always has a candidate: the release that cut it off left the
-   member it was made to with a count above nought. The order is the collector's; CPython's is its list's, and a
+   member it was made to with a count above nought. (The one release that makes none, ``release_held``, cuts nothing off:
+   when it runs, the container that has just taken the object is held by a reference of its own from outside, so the object
+   is reached from outside still. That path ends in a whole release, which makes its candidate, in a death, which lets go
+   of what it held in whole releases, or by a reference moved on, whose new owner is then the path, and so on.) The order is the collector's; CPython's is its list's, and a
    group's order is left open (section 9, D-04).
 2. ``handle_weakref_callbacks``: every weak reference with a callback to an unreachable object is cleared; the callback
    of each that is not itself unreachable runs, in the list's order, the reference held meanwhile. Weak references

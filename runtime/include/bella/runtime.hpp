@@ -1833,6 +1833,11 @@ static_assert(std::is_trivially_destructible_v<IntrinsicSite>);
 Ref intrinsic_call(IntrinsicSite* site, const char* intrinsic, std::initializer_list<Obj> args,
                    std::initializer_list<const Str*> kwnames = {}, std::initializer_list<Obj> kwvalues = {});
 Ref build_slice(Obj start, Obj stop, Obj step);  // BUILD_SLICE, PySlice_New: what `x[a:b:c]` makes, with no call of the type
+// A temporary let go of whose object the container just made or appended to holds (G.Release.held)
+inline void release_held(Ref& t) {
+    Obj v = t.release();
+    if (v.is_object()) release_held(v.object());
+}
 Ref build_list(std::initializer_list<Obj> items);
 Ref build_tuple(std::initializer_list<Obj> items);
 Ref build_map(std::initializer_list<Obj> keys, std::initializer_list<Obj> values);

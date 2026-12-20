@@ -18,6 +18,7 @@ The output satisfies wf2 with `lifetimes=True`.
 """
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass, replace
 
 from pipeline.l2 import grammar as G
@@ -33,7 +34,7 @@ class _Ctx:
     head_live: frozenset[int] = frozenset()        # live at the head of its body
 
 
-def _temps(atoms: list[G.Atom | None]) -> set[int]:
+def _temps(atoms: Iterable[G.Atom | None]) -> set[int]:
     return {a.n for a in atoms if isinstance(a, G.Temp)}
 
 
@@ -97,6 +98,22 @@ def _push_order(s: G.Stmt) -> list[G.Atom]:
     return []
 
 
+def _held(s: G.Stmt) -> set[int]:
+    """The temporaries whose objects the operation put in a container that holds them now, nothing of the program's having run
+    since: a list or tuple display's items, an append's value, the values of a dict display whose keys are distinct exact str
+    constants. Not a set's, nor a dict's with other keys: an equal key keeps the new one out, and a replaced value's finaliser
+    runs before the release. Not a list appended to itself through one temporary: that release is the container's own."""
+    match s:
+        case G.Let(_, G.BuildList(items) | G.BuildTuple(items)):
+            return _temps(items)
+        case G.Let(_, G.BuildMap(keys, values)):
+            names = [k.value for k in keys if isinstance(k, G.Const) and type(k.value) is str]
+            return _temps(values) if len(set(names)) == len(keys) else set()
+        case G.Do(G.ListAppend(target, value)) if value != target:
+            return _temps([value])
+    return set()
+
+
 def _ordered_releases(s: G.Stmt, dying: set[int]) -> list[G.Stmt]:
     """What dies at a statement: its operands, last pushed first (an instruction drops its inputs
     in that order), then what it made and nothing uses (released after the inputs, as POP_TOP
@@ -106,7 +123,8 @@ def _ordered_releases(s: G.Stmt, dying: set[int]) -> list[G.Stmt]:
         if isinstance(a, G.Temp) and a.n in dying and a.n not in order:
             order.append(a.n)
     order += sorted(dying - set(order), reverse=True)
-    return [G.Release(G.Temp(n)) for n in order]
+    held = _held(s)
+    return [G.Release(G.Temp(n), n in held) for n in order]
 
 
 def _moved(call: G.Call | G.CallEx, dying: set[int]) -> tuple[int, ...]:

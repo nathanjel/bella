@@ -401,6 +401,18 @@ def decref(v: Any) -> None:
             v.heap.gc.possible_root(v)    # left above nought: a candidate root of the cycle collector
 
 
+def release_held(v: Any) -> None:
+    """A reference let go of where a container just took one to the same object and is itself held by something else (a display's
+    temporaries, an append's value: Question 95's H). A count left above nought makes no candidate here, since nothing is cut
+    off: the object is still reached from outside, through the container, and whatever ends that is a whole `decref`, of it or
+    of what holds it (refmodel/collector.py, 1). CPython moves such a reference into the container and has no release at all."""
+    if _counted(v):
+        if v.refs > 1:
+            v.refs -= 1
+        else:
+            decref(v)
+
+
 def _dealloc(v: Any) -> None:
     """_Py_Dealloc. An object dies inside the dealloc of what held it, so a chain of objects is a chain of deallocs on
     the native stack, as long as the chain. Where the stack's margin is nearly used (less than 2), the object is put

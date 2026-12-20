@@ -1096,8 +1096,8 @@ class Emitter:
                 self.add(indent, f"{self.tn(t.n)} = {self.op(op)};")
             case G.Do(op):
                 self.add(indent, f"{self.op(op)};")
-            case G.Release(t):
-                self.add(indent, f"{self.tn(t.n)} = Ref{{}};")
+            case G.Release(t, held):
+                self.add(indent, f"rt::release_held({self.tn(t.n)});" if held else f"{self.tn(t.n)} = Ref{{}};")
             case G.Store(ref, value):
                 self.add(indent, self.store(ref, self.take(value)))
             case G.Delete(ref):

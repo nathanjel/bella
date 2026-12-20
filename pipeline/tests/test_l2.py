@@ -254,6 +254,61 @@ def test_wf2_rejects_a_bad_release_discipline() -> None:
             raise AssertionError(f"accepted {bad}")
 
 
+def test_a_release_says_held_only_where_a_container_holds_the_object() -> None:
+    """Question 95's H: the pass marks a display's items, an append's value and the values of a dict display of distinct str
+    constants, and the checker refutes the mark anywhere else, where it would hide a cycle from the collector."""
+    def marked(source: str) -> list[str]:
+        found: list[str] = []
+
+        def walk(body: tuple[G.Stmt, ...]) -> None:
+            before: G.Stmt | None = None
+            for st in body:
+                if isinstance(st, G.Release):
+                    if st.held:
+                        assert isinstance(before, (G.Let, G.Do))
+                        found.append(type(before.op).__name__)
+                else:
+                    before = st
+                if isinstance(st, (G.Let, G.Do)) and isinstance(st.op, (G.CallInlined, G.MakeFunction)):
+                    walk(st.op.code.body)
+                for part in ("body", "orelse", "finalbody"):
+                    walk(getattr(st, part, ()))
+        walk(lifetimes(to_l2(lower(source))).code.body)
+        return found
+
+    assert marked("x = [f(), g()]") == ["BuildList"] * 2 and marked("x = (f(), 1)") == ["BuildTuple"]
+    assert marked("x = {'a': f(), 'b': 1, 'c': g()}") == ["BuildMap"] * 2
+    assert marked("x = [f() for i in y]") == ["ListAppend"]
+    for source in ("x = {'a': f(), 'a': g()}", "x = {1: f()}", "x = {k: f()}", "x = {f(), g()}", "x = {f(): 1}", "x = {i: f() for i in y}",
+                   "x = {f() for i in y}", "x[0] = f()", "x.a = f()", "x = f(g())", "x = [*f()]"):
+        assert marked(source) == [], source
+
+    t1, t2, t3 = G.Temp(1), G.Temp(2), G.Temp(3)
+    made = G.Let(t1, G.Builtin("print"))
+    held = G.Release(t1, True)
+    a, one = G.Const("a"), G.Const(1)
+
+    def refuted(*body: G.Stmt) -> str:
+        try:
+            wf2.check(G.Module(G.Code("<module>", "<module>", "module", (), (), (), (), body)))
+        except wf2.WellFormednessError as exc:
+            return str(exc)
+        return ""
+
+    ok = refuted(made, G.Let(t2, G.BuildList((t1,))), held, G.Release(t2))
+    assert ok == "", ok
+    for body, why in (((made, held), "held by no container"),
+                      ((made, G.Let(t2, G.BuildSet((t1,))), held, G.Release(t2)), "held by no container"),
+                      ((made, G.Let(t2, G.BuildMap((one,), (t1,))), held, G.Release(t2)), "held by no container"),
+                      ((made, G.Let(t2, G.BuildMap((a, a), (t1, one))), held, G.Release(t2)), "held by no container"),
+                      ((made, G.Let(t2, G.BuildMap((t1,), (one,))), held, G.Release(t2)), "held by no container"),
+                      ((made, G.Let(t2, G.BuildList((t1,))), G.Line(2), held, G.Release(t2)), "held by no container"),
+                      ((made, G.Let(t2, G.BuildList((t1,))), G.Release(t2), held), "no live temporary"),
+                      ((G.Let(t1, G.BuildList(())), G.Do(G.ListAppend(t1, t1)), held), "no live temporary"),
+                      ((made, G.Let(t2, G.BuildList(())), G.Let(t3, G.BuildList((t2,))), held, G.Release(t2), G.Release(t3)), "held by no container")):
+        assert why in refuted(*body), (body, refuted(*body))
+
+
 def test_eval2_checks_the_slot_tables_against_the_host() -> None:
     m = l2("def f():\n    x = 1\n    return x\n")
     make = next(s for s in m.code.body if isinstance(s, G.Let) and isinstance(s.op, G.MakeFunction))

@@ -617,11 +617,17 @@ struct World {
             reviver_weaks.push_back(holder);
             if (stored_through(ms[0], reviver, outs)) outs.push_back(outcome([&] { setattr(ms[0], intern(reviver), hold.get()); }));
         }
+        bool held_there = false;
         if (hold_s != "-") {
             Instance* h = objects[static_cast<std::size_t>(std::stoll(hold_s))];
+            const std::uint32_t before = ms[0]->refs;
             outs.push_back(outcome([&] { setattr(h, intern(name), Obj::of(ms[0])); }));
+            held_there = ms[0]->refs == before + 1;   // a store that failed, or put it nowhere, holds nothing
         }
-        for (auto it = ms.rbegin(); it != ms.rend(); ++it) decref(*it);   // CPython lets go of its list last to first
+        for (auto it = ms.rbegin(); it != ms.rend(); ++it) {   // CPython lets go of its list last to first
+            if (held_there && *it == ms[0]) release_held(*it);
+            else decref(*it);
+        }
         std::string out = "('value', [";
         for (std::size_t i = 0; i < outs.size(); ++i) out += (i ? ", " : "") + outs[i];
         return out + "])";

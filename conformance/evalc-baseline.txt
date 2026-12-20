@@ -294,6 +294,7 @@ C-9-15_a_call_hands_its_temporaries_over.py
 C-9-16_a_methods_reads_of_its_instance_hold_no_count.py
 C-9-17_an_instances_death_after_its_class_changes.py
 C-9-18_the_order_of_an_instances_attributes.py
+C-9-19_rings_through_containers.py
 X-4-01_eval_rejected.py
 X-4-02_set_lazy_imports_rejected.py
 X-4-03_second_builtin_module_rejected.py

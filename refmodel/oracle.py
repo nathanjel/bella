@@ -36,7 +36,7 @@ from typing import Any
 
 from refmodel import collector
 from refmodel import objects as O
-from refmodel.objects import UNSET, ModelError, RefClass, RefObject, RefWeak, Runtime, Site, decref, incref, weak_ref, make_descriptor_class
+from refmodel.objects import UNSET, ModelError, RefClass, RefObject, RefWeak, Runtime, Site, decref, incref, make_descriptor_class, release_held, weak_ref
 
 ABSENT = "<absent>"                 # what getattr with a default answers for a name nothing provides (op_optget)
 
@@ -1077,7 +1077,8 @@ class World:
         without), kept by the program; if `reviver` names an attribute, the first object holds there an object whose
         finaliser keeps it and which holds the second object, so that a collection finalises the group and finds it
         resurrected; if `hold` is an object of the program's, that object holds the first through `name`, so that the
-        ring lives until it lets go. Each assignment's outcome, on both sides."""
+        ring lives until it lets go, and the program's own reference to the first is let go of as a display's temporary is
+        (release_held). Each assignment's outcome, on both sides."""
         n = len(classes)
         ms: list[RefObject] = []
         rs: list[Any] = []
@@ -1146,11 +1147,17 @@ class World:
                 both(functools.partial(self.rt.setattr, ms[0], reviver, vm), functools.partial(setattr, rs[0], reviver, vr))
             decref(vm)
             del vm, vr
+        held = False
         if hold is not None:
             hm, hr = self.objects[hold]
+            before = ms[0].refs
             both(functools.partial(self.rt.setattr, hm, name, ms[0]), functools.partial(setattr, hr, name, rs[0]))
+            held = ms[0].refs == before + 1        # a store that failed, or put it nowhere, holds nothing
         for m in reversed(ms):                     # CPython's side lets go of its list last to first (list_dealloc)
-            decref(m)
+            if held and m is ms[0]:
+                release_held(m)
+            else:
+                decref(m)
         del ms, rs
         return ("value", out_m), ("value", out_r)
 

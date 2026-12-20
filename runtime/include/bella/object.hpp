@@ -407,6 +407,14 @@ inline void incref(Obj v) {
 inline void decref(Obj v) {
     if (v.is_object()) decref(v.object());
 }
+// A reference let go of where a container just took one to the same object and is itself held by something else (a display's
+// temporaries, an append's value): nothing is cut off, so it makes no candidate for the collector; whatever lets go of the
+// object next is a whole decref (refmodel release_held, refmodel/collector.py; Question 95's H)
+inline void release_held(Object* o) {
+    if (o->flags & IMMORTAL) return;
+    if (o->refs > 1) [[likely]] --o->refs;
+    else decref(o);
+}
 
 // The two counts with their common paths inline, for the handles of typed bodies (rt::Owned, rt::Param): an immortal object costs
 // a test, one that stays alive and is no new candidate for the collector an add besides, and the last reference goes straight to

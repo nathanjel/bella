@@ -129,8 +129,8 @@ def stmts(body: tuple[G.Stmt, ...], indent: int, codes: list[G.Code]) -> Iterato
                 yield f"{pad}store {ref(r)}, {atom(v)}"
             case G.Delete(r):
                 yield f"{pad}delete {ref(r)}"
-            case G.Release(t):
-                yield f"{pad}release {atom(t)}"
+            case G.Release(t, held):
+                yield f"{pad}release {atom(t)}{' (held)' if held else ''}"
             case G.If(t, body_, orelse):
                 yield f"{pad}if {atom(t)}:"
                 yield from stmts(body_, indent + 1, codes) if body_ else iter([f"{pad}    pass"])

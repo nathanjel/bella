@@ -394,8 +394,11 @@ class Delete(Stmt):
 
 @dataclass(frozen=True)
 class Release(Stmt):
-    """This temporary's reference ends here."""
+    """This temporary's reference ends here. `held`: the operation before it put the object in a container, a list, a tuple or a
+    dict, which holds it now and is held itself, so this release cuts nothing off (the runtime's release_held: no candidate
+    for the collector). Where it ends and what dies there are the same with and without it."""
     t: Temp
+    held: bool = False
 
 
 @dataclass(frozen=True)
