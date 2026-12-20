@@ -1545,7 +1545,9 @@ class Emitter:
             case G.BuildTuple(items):
                 return f"rt::build_tuple({{{', '.join(map(a, items))}}})"
             case G.BuildMap(keys, values):
-                return f"rt::build_map({{{', '.join(map(a, keys))}}}, {{{', '.join(map(a, values))}}})"
+                texts = {k.value for k in keys if isinstance(k, G.Const) and type(k.value) is str}
+                at = "_at(BELLA_DICT_SHAPE(), " if keys and len(texts) == len(keys) else "("   # the table kept at the place
+                return f"rt::build_map{at}{{{', '.join(map(a, keys))}}}, {{{', '.join(map(a, values))}}})"
             case G.BuildSet(items, folded):
                 return f"rt::{'build_folded_set' if folded else 'build_set'}({{{', '.join(map(a, items))}}})"
             case G.SetAdd(t, v):

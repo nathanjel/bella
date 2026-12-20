@@ -2564,6 +2564,34 @@ Ref build_map(std::initializer_list<Obj> keys, std::initializer_list<Obj> values
     for (Obj v : values) dict_set(static_cast<Dict*>(d.get().object()), *k++, v);
     return d;
 }
+Ref build_map_at(DictShape* shape, std::initializer_list<Obj> keys, std::initializer_list<Obj> values) {
+    const DictShape::Table* table = shape->table;
+    if (table == nullptr) [[unlikely]] {
+        Ref d = build_map(keys, values);
+        if (!std::exchange(shape->ran, true)) return d;
+        auto* made = static_cast<Dict*>(d.get().object());
+        auto* kept = new DictShape::Table;
+        for (const auto& e : made->entries) kept->hashes.push_back(e.hash);
+        kept->indices = made->indices;
+        shape->table = kept;
+        return d;
+    }
+    Ref d = dict_new();
+    auto* made = static_cast<Dict*>(d.get().object());
+    const std::size_t n = keys.size();
+    made->entries.reserve(n);
+    made->indices = table->indices;
+    const Obj *k = keys.begin(), *v = values.begin();
+    for (std::size_t i = 0; i < n; ++i) {
+        incref(k[i]);
+        incref(v[i]);
+        made->entries.push_back({table->hashes[i], k[i], v[i]});
+    }
+    made->used = n;
+    ++made->version;
+    ++made->layout;
+    return d;
+}
 namespace {
 // the (key, value) pairs of a mapping: a dict's entries, else keys() and __getitem__
 template <class F>

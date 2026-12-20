@@ -1841,6 +1841,19 @@ inline void release_held(Ref& t) {
 Ref build_list(std::initializer_list<Obj> items);
 Ref build_tuple(std::initializer_list<Obj> items);
 Ref build_map(std::initializer_list<Obj> keys, std::initializer_list<Obj> values);
+// The same for a display whose keys are distinct exact str constants: the table it makes is the same at every run, so its place
+// keeps the hashes and the index slots from the second run on (a display that runs once keeps nothing), and the next runs copy
+// them: no key is hashed, compared or looked for (Question 95's K). The place holds no object; a dict gets slots of its own
+struct DictShape {
+    struct Table {
+        std::vector<std::int64_t> hashes, indices;
+    };
+    const Table* table = nullptr;                // never freed: the place lives as long as the program
+    bool ran = false;
+};
+static_assert(std::is_trivially_destructible_v<DictShape>);
+#define BELLA_DICT_SHAPE() ({ static constinit ::bella::DictShape bella_dict_shape; &bella_dict_shape; })
+Ref build_map_at(DictShape* shape, std::initializer_list<Obj> keys, std::initializer_list<Obj> values);
 Ref build_set(std::initializer_list<Obj> items);
 void dict_update(Obj target, Obj mapping);                   // DICT_UPDATE ({**m})
 void dict_merge(Obj target, Obj mapping, Obj func);          // DICT_MERGE (f(**m)): duplicates fail
