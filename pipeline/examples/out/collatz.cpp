@@ -83,7 +83,7 @@ rt::Ref module_body(rt::Module* m) {
             frame.line = 19;
             t3 = rt::load_module_name(M, GLOBALS, 5, S_s);
             t4 = rt::load_module_name(M, GLOBALS, 1, S_longest);
-            t5 = rt::compare(rt::CmpOp::Gt, t3.get(), t4.get());
+            t5 = rt::order<rt::CmpOp::Gt>(t3.get(), t4.get());
             t4 = Ref{};
             t3 = Ref{};
             t6 = rt::truth_ref(t5.get());
@@ -110,14 +110,14 @@ rt::Ref module_body(rt::Module* m) {
     t2 = rt::invoke_moving(t2.release(), {Obj::small(27)}, 0x0, true);
     t3 = rt::load_module_name(M, GLOBALS, 0, S_steps);
     t3 = rt::invoke_moving(t3.release(), {Obj::small(9)}, 0x0, true);
-    t4 = rt::binary(rt::BinOp::Sub, t2.get(), t3.get());
+    t4 = rt::arith<rt::BinOp::Sub>(t2.get(), t3.get());
     t3 = Ref{};
     t2 = Ref{};
     t5 = rt::load_module_name(M, GLOBALS, 0, S_steps);
     t5 = rt::invoke_moving(t5.release(), {Obj::small(97)}, 0x0, true);
     t6 = rt::load_module_name(M, GLOBALS, 0, S_steps);
     t6 = rt::invoke_moving(t6.release(), {Obj::small(871)}, 0x0, true);
-    t7 = rt::binary(rt::BinOp::Add, t5.get(), t6.get());
+    t7 = rt::arith<rt::BinOp::Add>(t5.get(), t6.get());
     t6 = Ref{};
     t5 = Ref{};
     t1 = rt::invoke_moving(t1.release(), {K_2, t4.release(), t7.release()}, 0x6, true);
@@ -138,7 +138,7 @@ static Ref f_steps_annotate(rt::PyFunction* fn, rt::Args args) {
     Ref t1, t2, t3;
     frame.line = 4;
     t1 = rt::load_fast(_format0, "_format0");
-    t2 = rt::compare(rt::CmpOp::Gt, t1.get(), Obj::small(2));
+    t2 = rt::order<rt::CmpOp::Gt>(t1.get(), Obj::small(2));
     t1 = Ref{};
     t3 = rt::truth_ref(t2.get());
     t2 = Ref{};
@@ -150,12 +150,12 @@ static Ref f_steps_annotate(rt::PyFunction* fn, rt::Args args) {
     _ann1 = std::move(t1);
     t1 = rt::load_global(M, GLOBALS, 7, S_int);
     t2 = rt::load_fast(_ann1, "_ann1");
-    rt::setitem(t2.get(), K_3, t1.get());
+    rt::store_subscript(t2.get(), K_3, t1.get());
     t2 = Ref{};
     t1 = Ref{};
     t1 = rt::load_global(M, GLOBALS, 7, S_int);
     t2 = rt::load_fast(_ann1, "_ann1");
-    rt::setitem(t2.get(), K_4, t1.get());
+    rt::store_subscript(t2.get(), K_4, t1.get());
     t2 = Ref{};
     t1 = Ref{};
     t1 = rt::load_fast(_ann1, "_ann1");
@@ -178,37 +178,37 @@ static Ref f_steps(rt::PyFunction* fn, rt::Args args) {
     for (;; BELLA_LOOK()) {
         frame.line = 6;
         t1 = rt::load_fast(n, "n");
-        t2 = rt::compare(rt::CmpOp::Ne, t1.get(), Obj::small(1));
+        t2 = rt::order<rt::CmpOp::Ne>(t1.get(), Obj::small(1));
         t1 = Ref{};
         t3 = rt::truth_ref(t2.get());
         t2 = Ref{};
         if (rt::test(t3)) {
             frame.line = 7;
             t1 = rt::load_fast(n, "n");
-            t2 = rt::binary(rt::BinOp::Mod, t1.get(), Obj::small(2));
+            t2 = rt::arith<rt::BinOp::Mod>(t1.get(), Obj::small(2));
             t1 = Ref{};
-            t3 = rt::compare(rt::CmpOp::Eq, t2.get(), Obj::small(0));
+            t3 = rt::order<rt::CmpOp::Eq>(t2.get(), Obj::small(0));
             t2 = Ref{};
             t4 = rt::truth_ref(t3.get());
             t3 = Ref{};
             if (rt::test(t4)) {
                 frame.line = 8;
                 t1 = rt::load_fast(n, "n");
-                t2 = rt::inplace(rt::BinOp::FloorDiv, t1.get(), Obj::small(2));
+                t2 = rt::arith<rt::BinOp::FloorDiv, true>(t1.get(), Obj::small(2));
                 t1 = Ref{};
                 n = std::move(t2);
             } else {
                 frame.line = 10;
                 t1 = rt::load_fast(n, "n");
-                t2 = rt::binary(rt::BinOp::Mul, Obj::small(3), t1.get());
+                t2 = rt::arith<rt::BinOp::Mul>(Obj::small(3), t1.get());
                 t1 = Ref{};
-                t3 = rt::binary(rt::BinOp::Add, t2.get(), Obj::small(1));
+                t3 = rt::arith<rt::BinOp::Add>(t2.get(), Obj::small(1));
                 t2 = Ref{};
                 n = std::move(t3);
             }
             frame.line = 11;
             t1 = rt::load_fast(count, "count");
-            t2 = rt::inplace(rt::BinOp::Add, t1.get(), Obj::small(1));
+            t2 = rt::arith<rt::BinOp::Add, true>(t1.get(), Obj::small(1));
             t1 = Ref{};
             count = std::move(t2);
         } else {

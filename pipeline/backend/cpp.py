@@ -77,6 +77,7 @@ _COMPILER_NAME = re.compile(r"^(t\d+|e\d+|h\d+|u\d+|gen1|cur1|fin\d+|ended\d+|ra
 
 _BINARY = {"+": "Add", "-": "Sub", "*": "Mul", "/": "TrueDiv", "//": "FloorDiv", "%": "Mod", "**": "Pow",
            "<<": "LShift", ">>": "RShift", "&": "And", "|": "Or", "^": "Xor", "@": "MatMul"}
+_HERE = frozenset({"Add", "Sub", "Mul", "TrueDiv", "FloorDiv", "Mod"})   # the operations rt::arith makes in place for two plain numbers
 _COMPARE = {"<": "Lt", "<=": "Le", "==": "Eq", "!=": "Ne", ">": "Gt", ">=": "Ge", "in": "In", "not in": "NotIn",
             "is": "Is", "is not": "IsNot", "not-in": "NotIn", "is-not": "IsNot"}
 _UNARY = {"-": "unary_neg", "+": "unary_pos", "~": "unary_invert"}
@@ -1460,8 +1461,12 @@ class Emitter:
             case G.Builtin(name):
                 return f"rt::builtin({c_string(name)})"
             case G.Binary(op, x, y):
+                if _BINARY[op] in _HERE:
+                    return f"rt::arith<rt::BinOp::{_BINARY[op]}>({a(x)}, {a(y)})"
                 return f"rt::binary(rt::BinOp::{_BINARY[op]}, {a(x)}, {a(y)})"
             case G.InPlace(op, x, y):
+                if _BINARY[op.rstrip("=")] in _HERE:
+                    return f"rt::arith<rt::BinOp::{_BINARY[op.rstrip('=')]}, true>({a(x)}, {a(y)})"
                 return f"rt::inplace(rt::BinOp::{_BINARY[op.rstrip('=')]}, {a(x)}, {a(y)})"
             case G.Unary(op, x):
                 return f"rt::{_UNARY[op]}({a(x)})"
@@ -1470,6 +1475,8 @@ class Emitter:
             case G.Truth(x):
                 return f"rt::truth_ref({a(x)})"
             case G.Compare(op, x, y):
+                if op in ("<", "<=", "==", "!=", ">", ">="):
+                    return f"rt::order<rt::CmpOp::{_COMPARE[op]}>({a(x)}, {a(y)})"
                 return f"rt::compare(rt::CmpOp::{_COMPARE[op]}, {a(x)}, {a(y)})"
             case G.GetAttr(obj, name, _, True) if isinstance(obj, G.Temp):
                 # LOAD_ATTR's method form: the object's temporary kept for the call, or emptied (rt::load_method); a prelude's
@@ -1488,9 +1495,9 @@ class Emitter:
             case G.DelAttr(obj, name):
                 return f"rt::{'state_del' if name in self.state else 'delattr'}({a(obj)}, {self.name(name)})"
             case G.GetItem(obj, key):
-                return f"rt::getitem({a(obj)}, {a(key)})"
+                return f"rt::subscript({a(obj)}, {a(key)})"
             case G.SetItem(obj, key, value):
-                return f"rt::setitem({a(obj)}, {a(key)}, {a(value)})"
+                return f"rt::store_subscript({a(obj)}, {a(key)}, {a(value)})"
             case G.DelItem(obj, key):
                 return f"rt::delitem({a(obj)}, {a(key)})"
             case G.Iter(x):
@@ -1565,7 +1572,7 @@ class Emitter:
             case G.DictMerge(t, v, f):
                 return f"rt::dict_merge({a(t)}, {a(v)}, {a(f)})"
             case G.MapAdd(t, k, v):
-                return f"rt::setitem({a(t)}, {a(k)}, {a(v)})"
+                return f"rt::store_subscript({a(t)}, {a(k)}, {a(v)})"
             case G.CallInlined(code, closure, it):
                 fn = self.by_code[id(code)]
                 iterator = f"std::move({self.tn(it.n)})" if isinstance(it, G.Temp) else f"Ref::share({a(it)})"

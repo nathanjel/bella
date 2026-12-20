@@ -29,6 +29,7 @@
 #pragma once
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cstdint>
 #include <cstring>
 #include <functional>
@@ -67,7 +68,18 @@ struct DictObject;
 struct Instance;
 struct Site;
 
-// ---- Obj: a tagged word: a 63-bit integer immediate (value << 1 | 1), an Object*, or Unset (0) ----
+// ---- Obj: a tagged word: a 63-bit integer immediate (value << 1 | 1), an exact float of ordinary size (below), an Object*, or
+// Unset (0) ----
+// A float in the word (phase 2.5; the author, 2026-12-20; off unless a build is given BELLA_FLOAT_WORDS): 0.0, and every float
+// whose exponent's three high bits are 011 or 100, so of about 1e-77 to 1e77 in size. Its bits rotated by three, the two that say
+// which of the two it is are left out (the bit above them tells) and make room for the tag, 10, which no pointer has (an object is
+// aligned to eight) and no int (its low bit is 1). Nothing is lost. Every other float is an object, as before: -0.0, the
+// infinities and the NaNs among them, so a NaN keeps the identity a dict finds it by. An exact float that fits is never an object
+// (float_ref makes each), so two of one value are one object to `is` (D-03)
+#ifndef BELLA_FLOAT_WORDS
+#define BELLA_FLOAT_WORDS 0
+#endif
+[[noreturn]] void float_word_misread();         // the checking mode's (BELLA_CHECK_WORDS): such a word taken for a pointer
 class Obj {
     std::uintptr_t w_ = 0;
     constexpr explicit Obj(std::uintptr_t w) : w_(w) {}
@@ -78,9 +90,30 @@ public:
     static Obj of(const Object* p) { return Obj{reinterpret_cast<std::uintptr_t>(p)}; }
     constexpr bool is_unset() const { return w_ == 0; }
     constexpr bool is_small() const { return (w_ & 1u) != 0; }
-    constexpr bool is_object() const { return w_ != 0 && (w_ & 1u) == 0; }
+    constexpr bool is_object() const { return w_ != 0 && (w_ & (BELLA_FLOAT_WORDS ? 3u : 1u)) == 0; }
     constexpr std::int64_t small_value() const { return static_cast<std::int64_t>(w_) >> 1; }
-    Object* object() const { return reinterpret_cast<Object*>(w_); }
+    Object* object() const {
+#ifdef BELLA_CHECK_WORDS
+        if (is_float_word()) float_word_misread();
+#endif
+        return reinterpret_cast<Object*>(w_);
+    }
+    static constexpr std::uintptr_t FLOAT_ZERO = 0x8000000000000002u;   // 0.0's word, which is also what 0x3000000000000000's would be
+    constexpr bool is_float_word() const { return BELLA_FLOAT_WORDS && (w_ & 3u) == 2; }
+    static constexpr bool float_fits(double v) {
+        const auto bits = std::bit_cast<std::uint64_t>(v);
+        const unsigned high = static_cast<unsigned>(bits >> 60) & 7u;
+        return BELLA_FLOAT_WORDS && (((high == 3 || high == 4) && bits != 0x3000000000000000u) || bits == 0);
+    }
+    static constexpr Obj float_word(double v) {  // of one that fits
+        const auto bits = std::bit_cast<std::uint64_t>(v);
+        return Obj{bits == 0 ? FLOAT_ZERO : (std::rotl(bits, 3) & ~std::uintptr_t{3}) | 2u};
+    }
+    constexpr double word_float() const {
+        if (w_ == FLOAT_ZERO) [[unlikely]] return 0.0;
+        return std::bit_cast<double>(std::rotr((2 - (w_ >> 63)) | (w_ & ~std::uintptr_t{3}), 3));
+    }
+    constexpr std::uintptr_t word() const { return w_; }
     friend constexpr bool operator==(Obj, Obj) = default;
 };
 

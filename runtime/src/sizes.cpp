@@ -60,6 +60,7 @@ std::size_t class_size(const ClassObject* c) {
 }  // namespace
 
 std::size_t own_size(Obj v) {
+    if (v.is_float_word()) return sizeof(Float);     // what one that is an object has
     if (!v.is_object()) return sizeof(Obj);
     const Object* o = v.object();
     switch (o->kind) {

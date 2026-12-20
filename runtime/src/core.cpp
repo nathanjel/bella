@@ -152,9 +152,10 @@ BoolObject* const TRUE = new BoolObject(types().bool_, true);
 BoolObject* const FALSE = new BoolObject(types().bool_, false);
 
 ClassObject* type_of(Obj v) {
+    if (v.is_object()) return v.object()->cls;
     if (v.is_small()) return types().int_;
-    if (v.is_unset()) throw std::logic_error("type_of: an unset value");
-    return v.object()->cls;
+    if (v.is_float_word()) return types().float_;
+    throw std::logic_error("type_of: an unset value");
 }
 
 Tuple::Tuple() : Object(Kind::Tuple) { cls = types().tuple; }
@@ -852,6 +853,7 @@ std::int64_t hash_small(std::int64_t v) {
 // CPython's hash
 std::int64_t full_hash(Obj v) {
     if (v.is_small()) return hash_small(v.small_value());
+    if (v.is_float_word()) return float_hash(v);
     Object* o = v.object();
     switch (o->kind) {
         case Kind::IntInstance:                  // an int subclass: its value's hash, unless it has its own

@@ -164,7 +164,11 @@ STD = os.environ.get("CXXSTD", "c++26")
 # -ffp-contract=off: a*b + c is two operations with two roundings, as the reference computes it. A compiler that
 # may fuse them gives -0.0 + 0.0 another sign and rounds a subnormal differently (the runner's g++ did, in complex
 # division; -mfma reproduces it): the program's numbers must not depend on what the compiler's target has.
-FP_FLAGS = ["-ffp-contract=off"]
+# BELLA_FLOAT_WORDS=on: an exact float of ordinary size in the value's word (phase 2.5; runtime/include/bella/object.hpp, Obj), in
+# every unit of the build, the runtime's included, whose keys these flags are part of; off until it is measured on real programs
+# (the author, 2026-12-20). BELLA_CHECK_WORDS=on: a build that stops where such a word is taken for an object
+FP_FLAGS = ["-ffp-contract=off", *(["-DBELLA_FLOAT_WORDS=1"] if os.environ.get("BELLA_FLOAT_WORDS") == "on" else []),
+            *(["-DBELLA_CHECK_WORDS"] if os.environ.get("BELLA_CHECK_WORDS") == "on" else [])]
 # -g: the runtime's and the prelude's debug information is for a debugger alone. A program's link drops it (--strip-debug,
 # below), and GCC's -g changes no instruction, so a binary is the same without it; with it the library was 1.09 GB and each
 # runtime directory 2.1 GB (review A59's panel). BELLA_KEEP_DEBUG keeps it, in the library and in the program.

@@ -1760,8 +1760,7 @@ Ref object_repr(Obj self, Args a) {
     no_arguments(a, "__repr__");
     ClassObject* c = type_of(self);
     std::string mod = module_text(c);            // object_repr: the type's module, which a static type's tp_name says
-    char buf[32];
-    std::snprintf(buf, sizeof buf, "%p", static_cast<void*>(self.object()));
+    const std::string buf = address_text(self);
     // with no module that is a str, or builtins, the type's tp_name: a class's __name__, not its __qualname__ (RL-1054)
     if (mod.empty() || mod == "builtins") return str_new("<" + c->name + " object at " + buf + ">");
     return str_new("<" + mod + "." + c->qualname + " object at " + buf + ">");

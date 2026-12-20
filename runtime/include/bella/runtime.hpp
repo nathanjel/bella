@@ -519,7 +519,7 @@ inline Obj boolean(bool b) { return Obj::of(b ? TRUE : FALSE); }
 inline Ref none_ref() { return Ref::steal(None()); }     // immortal: no count to take
 
 ClassObject* type_of(Obj v);
-inline bool is_kind(Obj v, Kind k) { return v.is_object() && v.object()->kind == k; }
+inline bool is_kind(Obj v, Kind k) { return (v.is_object() && v.object()->kind == k) || (k == Kind::Float && v.is_float_word()); }
 
 // ---- exceptions ----
 // The exception being propagated, which frame guards record frames into. A thrown or rethrown
@@ -1173,6 +1173,15 @@ bool is_int(Obj v);                              // PyLong_Check
 void int_words(Obj v, bool& negative, std::vector<std::uint64_t>& words);   // an int's sign and magnitude, low word first (bigint.cpp)
 Ref int_from_words(bool negative, std::vector<std::uint64_t> words);         // and an int from them: _decimal's import and export
 Ref object_id(Obj v);                            // id(v) (call.cpp)
+// the number id(v) is, never negative: an int's immediate word, odd; a float in the word its word, two more than a multiple of
+// four; an object's address halved, a multiple of four. A repr that shows an address shows this one, as hex() writes it (D-01:
+// hex(id(o)) is in the repr, as in CPython's)
+inline std::uint64_t id_bits(Obj v) {
+    if (v.is_small()) return (static_cast<std::uint64_t>(v.small_value()) << 1) | 1u;
+    if (v.is_float_word()) return v.word();
+    return reinterpret_cast<std::uintptr_t>(v.object()) >> 1;
+}
+std::string address_text(Obj v);                 // "0x" and id_bits(v) in lower-case hex (ops.cpp)
 Ref int_from_decimal_text(const std::string& t); // PyLong_FromString(t, NULL, 10) of a valid text: the limit of digits (types.cpp)
 bool int_fits_i64(Obj v, std::int64_t& out);     // an int within 64 bits, and its value
 Ref big_from_i64(std::int64_t v);
@@ -1197,7 +1206,7 @@ Ref int_from_double(double v);                   // PyLong_FromDouble
 Ref int_true_divide(Obj a, Obj b);               // long_true_divide, correctly rounded
 // ---- float (runtime/src/float.cpp) ----
 inline bool is_float(Obj v) { return is_kind(v, Kind::Float) || is_kind(v, Kind::FloatInstance); }   // PyFloat_Check
-inline double float_value(Obj v) { return static_cast<const Float*>(v.object())->value; }
+inline double float_value(Obj v) { return v.is_float_word() ? v.word_float() : static_cast<const Float*>(v.object())->value; }
 inline std::int64_t pointer_hash(const void* o) {   // _Py_HashPointer: the address rotated by 4 bits
     auto p = reinterpret_cast<std::uintptr_t>(o);
     return static_cast<std::int64_t>((p >> 4) | (p << 60));
@@ -1325,7 +1334,11 @@ Ref dict_iter(Obj self);                                     // a dict's own ite
 void dict_merge_dict(Dict* target, Dict* other);             // dict_dict_merge, override: update and {**d}
 
 // ---- names (L2 NameRef kinds) ----
-Ref load_fast(const Ref& slot, const char* name);            // UnboundLocalError
+[[noreturn, gnu::cold]] void unbound_local(const char* name);   // UnboundLocalError
+inline Ref load_fast(const Ref& slot, const char* name) {
+    if (slot.get().is_unset()) [[unlikely]] unbound_local(name);
+    return Ref::share(slot.get());
+}
 Ref load_deref(const Ref& cell, const char* name, bool free);
 void store_deref(const Ref& cell, Ref value);
 void delete_deref(const Ref& cell, const char* name, bool free);
@@ -1503,8 +1516,105 @@ Ref unary_pos(Obj a);
 Ref unary_invert(Obj a);
 Ref compare(CmpOp op, Obj a, Obj b);
 bool truth(Obj v);                                           // TO_BOOL
-inline Ref truth_ref(Obj v) { return Ref::steal(boolean(truth(v))); }
 inline bool is_true_obj(Obj b) { return b == Obj::of(TRUE); }          // a bool from truth()
+inline Ref truth_ref(Obj v) {                    // a bool is its own truth (TO_BOOL_BOOL), and nothing runs to say so
+    return Ref::steal(is_true_obj(v) || v == Obj::of(FALSE) ? v : boolean(truth(v)));
+}
+// ---- the general code's arithmetic and comparisons (phase 2.5): two immediate ints, or two floats in the word, here; anything
+// else, and any result that is neither, by the protocol (binary, inplace, compare), from the start: nothing has run yet. An exact
+// int or float has no method of the program's to ask, and no in-place slot. In a unit compiled with no optimisation, where nothing
+// is inlined, the call alone
+#ifdef __OPTIMIZE__
+#define BELLA_INLINE [[gnu::always_inline]] inline
+#else
+#define BELLA_INLINE inline
+#endif
+template <BinOp op, bool augmented = false>
+BELLA_INLINE Ref arith(Obj a, Obj b) {
+#ifdef __OPTIMIZE__
+    if (a.is_small() && b.is_small()) {
+        const std::int64_t x = a.small_value(), y = b.small_value();
+        std::int64_t r = 0;
+        bool here = false;
+        if constexpr (op == BinOp::Add) here = !__builtin_add_overflow(x, y, &r);
+        else if constexpr (op == BinOp::Sub) here = !__builtin_sub_overflow(x, y, &r);
+        else if constexpr (op == BinOp::Mul) here = !__builtin_mul_overflow(x, y, &r);
+        else if constexpr (op == BinOp::Mod) {
+            if (y > 0) {
+                r = py_mod(x, y);
+                here = true;
+            }
+        } else if constexpr (op == BinOp::FloorDiv) {
+            if (y > 0) {
+                r = (x - py_mod(x, y)) / y;
+                here = true;
+            }
+        }
+        if (here && r >= kSmallMin && r <= kSmallMax) [[likely]] return Ref::steal(Obj::small(r));
+    } else if (a.is_float_word() && b.is_float_word()) {
+        const double x = a.word_float(), y = b.word_float();
+        double r = 0.0;
+        bool here = false;
+        if constexpr (op == BinOp::Add) r = x + y, here = true;
+        else if constexpr (op == BinOp::Sub) r = x - y, here = true;
+        else if constexpr (op == BinOp::Mul) r = x * y, here = true;
+        else if constexpr (op == BinOp::TrueDiv) {
+            if (y != 0.0) r = x / y, here = true;
+        }
+        if (here && Obj::float_fits(r)) [[likely]] return Ref::steal(Obj::float_word(r));
+    }
+#endif
+    if constexpr (augmented) return inplace(op, a, b);
+    else return binary(op, a, b);
+}
+Ref getitem(Obj obj, Obj key);
+void setitem(Obj obj, Obj key, Obj value);
+// o[k] and o[k] = v of an exact list (or tuple) and an immediate int within it (BINARY_OP_SUBSCR_LIST_INT, _TUPLE_INT and
+// STORE_SUBSCR_LIST_INT): the item, held, and the one stored over let go of once the new one is there; anything else as getitem
+// and setitem
+BELLA_INLINE Obj* item_here(Obj o, Obj k, bool tuple_too) {
+    if (!k.is_small() || !o.is_object() || has_attributes(o.object())) return nullptr;
+    std::vector<Obj>* items = o.object()->kind == Kind::List                 ? &static_cast<List*>(o.object())->items
+                              : tuple_too && o.object()->kind == Kind::Tuple ? &static_cast<Tuple*>(o.object())->items
+                                                                             : nullptr;
+    if (items == nullptr) return nullptr;
+    const std::int64_t i = k.small_value(), n = static_cast<std::int64_t>(items->size());
+    const std::int64_t at = i < 0 ? i + n : i;
+    return at >= 0 && at < n ? items->data() + at : nullptr;
+}
+BELLA_INLINE Ref subscript(Obj o, Obj k) {
+#ifdef __OPTIMIZE__
+    if (const Obj* item = item_here(o, k, true); item != nullptr) [[likely]] return Ref::share(*item);
+#endif
+    return getitem(o, k);
+}
+BELLA_INLINE void store_subscript(Obj o, Obj k, Obj v) {
+#ifdef __OPTIMIZE__
+    if (Obj* item = item_here(o, k, false); item != nullptr) [[likely]] {
+        incref(v);
+        decref(std::exchange(*item, v));
+        return;
+    }
+#endif
+    setitem(o, k, v);
+}
+template <CmpOp op, class T>
+constexpr bool in_order(T x, T y) {
+    if constexpr (op == CmpOp::Lt) return x < y;
+    else if constexpr (op == CmpOp::Le) return x <= y;
+    else if constexpr (op == CmpOp::Eq) return x == y;
+    else if constexpr (op == CmpOp::Ne) return x != y;
+    else if constexpr (op == CmpOp::Gt) return x > y;
+    else return x >= y;
+}
+template <CmpOp op>
+BELLA_INLINE Ref order(Obj a, Obj b) {
+#ifdef __OPTIMIZE__
+    if (a.is_small() && b.is_small()) return Ref::steal(boolean(in_order<op>(a.small_value(), b.small_value())));
+    if (a.is_float_word() && b.is_float_word()) return Ref::steal(boolean(in_order<op>(a.word_float(), b.word_float())));
+#endif
+    return compare(op, a, b);
+}
 inline bool is_true(const Ref& b) { return is_true_obj(b.get()); }
 inline bool test(Ref& b) {                       // an If consumes its test
     bool v = is_true(b);

@@ -303,8 +303,7 @@ Ref del_m(Obj self, Args a) {                     // tp_finalize's wrapper
 }
 Ref repr_slot(Obj self, Args a) {
     wrapper_args(a, "__repr__", 0);
-    char buf[32];
-    std::snprintf(buf, sizeof buf, "%p", static_cast<void*>(self.object()));
+    const std::string buf = address_text(self);
     return str_new("<generator object " + name_arg(gen_self(self)->qualname.get())->text + " at " + buf + ">");
 }
 Ref get_name(Obj self) { return gen_self(self)->name; }

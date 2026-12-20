@@ -36,8 +36,10 @@ std::unordered_map<ClassObject*, NativeFn>& constructors() {
 bool is_attribute_error(const PyError& e) { return isinstance(e.exc.get(), exception_class("AttributeError")); }
 
 Ref object_id(Obj v) {                           // id(v); PyLong_FromVoidPtr's for json's markers
-    return Ref::steal(Obj::small(static_cast<std::int64_t>(v.is_small() ? (static_cast<std::uint64_t>(v.small_value()) << 1) | 1
-                                                                        : reinterpret_cast<std::uintptr_t>(v.object()) >> 1)));
+    const std::uint64_t id = id_bits(v);
+    if (id <= static_cast<std::uint64_t>(kSmallMax)) return Ref::steal(Obj::small(static_cast<std::int64_t>(id)));
+    return binary(BinOp::Add, binary(BinOp::LShift, Obj::small(static_cast<std::int64_t>(id >> 32)), Obj::small(32)).get(),
+                  Obj::small(static_cast<std::int64_t>(id & 0xffffffffu)));
 }
 Ref positional_only(Args a, const char* name, std::size_t lo, std::size_t hi) {
     if (a.nkw != 0) raise_new("TypeError", std::string(name) + "() takes no keyword arguments");
@@ -152,7 +154,7 @@ Ref invoke_method(Method* m, Args a) {
 }
 
 Ref invoke_other(Obj f, Args a) {
-    if (!f.is_object()) raise_new("TypeError", "'int' object is not callable");
+    if (!f.is_object()) raise_new("TypeError", "'" + type_of(f)->name + "' object is not callable");
     if (f.object()->kind == Kind::Method) return invoke_method(static_cast<Method*>(f.object()), a);
     // what a callable written in C is given stays the caller's (a class, a built-in, an instance's __call__, which CPython
     // calls with a tuple of the arguments): nothing is taken past here, and only a starred call's tuple goes on
@@ -492,11 +494,8 @@ void bind(PyFunction* fn, Args args, std::initializer_list<Ref*> params) {
 }
 
 // ---- names ----
-Ref load_fast(const Ref& slot, const char* name) {
-    if (slot.get().is_unset())
-        raise_new("UnboundLocalError", std::string("cannot access local variable '") + name +
-                                           "' where it is not associated with a value");
-    return Ref::share(slot.get());
+void unbound_local(const char* name) {
+    raise_new("UnboundLocalError", std::string("cannot access local variable '") + name + "' where it is not associated with a value");
 }
 Ref load_deref(const Ref& cell, const char* name, bool free) {
     Obj v = static_cast<Cell*>(cell.get().object())->value;

@@ -495,7 +495,12 @@ Ref number_float(Obj o) {                        // PyNumber_Float
     }
     return float_from_string(o);
 }
+void float_word_misread() {
+    std::fputs("bella: a float in the word was taken for an object\n", stderr);
+    std::abort();
+}
 Ref float_ref(double v) {
+    if (Obj::float_fits(v)) return Ref::steal(Obj::float_word(v));
     auto* f = new Float(v);
     f->cls = types().float_;
     return own(f);
@@ -604,7 +609,7 @@ Ref float_compare(CmpOp op, Obj a, Obj b) {
     return Ref::steal(boolean(ordered_double(op, c, 0)));
 }
 
-std::int64_t float_hash(Obj self) { return double_hash(float_value(self), self.object()); }
+std::int64_t float_hash(Obj self) { return double_hash(float_value(self), self.is_float_word() ? nullptr : self.object()); }   // the address is a NaN's hash, and a NaN is an object
 double string_to_double(const char* s, const char* last, const char*& end) { return parse_double(s, last, end); }
 std::string without_underscores(const std::string& given, const char* what, Obj shown) {
     if (std::strchr(given.c_str(), '_') == nullptr) return given;

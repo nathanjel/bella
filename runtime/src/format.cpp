@@ -875,7 +875,7 @@ struct PercentArg {
 };
 // PyMapping_Check: mp_subscript, which a C type with sq_item alone has not
 bool mapping_check(Obj v) {
-    if (!v.is_object() && !v.is_small()) return false;
+    if (v.is_unset()) return false;
     if (type_lookup(type_of(v), BELLA_NAME("__getitem__")).is_unset()) return false;
     for (ClassObject* c : type_of(v)->mro)
         if (c->attrs.contains(BELLA_NAME("__getitem__"))) return !c->sequence_slots;

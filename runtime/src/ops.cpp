@@ -32,6 +32,11 @@ bool as_int(Obj v, std::int64_t& out) {
     }
     return false;
 }
+std::string address_text(Obj v) {
+    char buf[24];
+    std::snprintf(buf, sizeof buf, "0x%llx", static_cast<unsigned long long>(id_bits(v)));
+    return buf;
+}
 namespace {
 // an int whose type is the runtime's (an immediate or a bool): what may skip the dispatch
 bool as_exact_int(Obj v, std::int64_t& out) { return !is_kind(v, Kind::IntInstance) && as_int(v, out); }
@@ -868,6 +873,7 @@ static bool truth_by_methods(Obj v) {
 }
 bool truth(Obj v) {
     if (v.is_small()) return v.small_value() != 0;
+    if (v.is_float_word()) return v.word_float() != 0.0;
     Object* o = v.object();
     switch (o->kind) {
         case Kind::Bool: return static_cast<BoolObject*>(o)->value;
@@ -1010,11 +1016,7 @@ std::string hex(char32_t c, int digits) {
     for (int i = digits - 1; i >= 0; --i) out += d[(c >> (4 * i)) & 0xF];
     return out;
 }
-std::string address(Obj v) {
-    char buf[32];
-    std::snprintf(buf, sizeof buf, "%p", static_cast<void*>(v.object()));
-    return buf;
-}
+std::string address(Obj v) { return address_text(v); }
 std::string str_repr(const Str* s) {
     // unicode_repr: single quotes unless the text has ' and no "
     if (s->ascii) {                              // the common text: bytes that stand for themselves, but quotes, \\ and controls
@@ -1081,6 +1083,7 @@ Ref repr_unchecked(Obj v) {
         char buf[24];                                           // digits and a sign: ASCII
         return str_ascii({buf, std::to_chars(buf, buf + sizeof buf, v.small_value()).ptr});
     }
+    if (v.is_float_word()) return str_new(float_text(v.word_float()));
     Object* o = v.object();
     switch (o->kind) {
         case Kind::Bool: return str_new(static_cast<BoolObject*>(o)->value ? "True" : "False");
@@ -1237,6 +1240,7 @@ bool overrides(Obj obj, const Str* name) {
 // the built-in a subclass instance is an object of (its kind's class)
 ClassObject* builtin_of(Obj v) {
     if (is_kind(v, Kind::Str)) return types().str;
+    if (v.is_float_word()) return types().float_;
     switch (v.object()->kind) {
         case Kind::Dict: return is_frozendict(v) ? types().frozendict : types().dict;
         case Kind::IntInstance: return types().int_;
@@ -1343,7 +1347,7 @@ Ref getattr_generic_kind(Obj obj, const Str* name, Site* site);
 // object of one (a subclass's object has attribute storage and its own path): int, float, str, bytes, bytearray, list,
 // tuple, dict, set, frozenset. A kind whose CPython type keeps a dict (a function, an exception) is not one of them
 bool dictless_builtin(Obj obj) {
-    if (obj.is_small()) return true;
+    if (obj.is_small() || obj.is_float_word()) return true;
     if (!obj.is_object() || has_attributes(obj.object())) return false;
     switch (obj.object()->kind) {
         case Kind::BigInt: case Kind::Float: case Kind::Str: case Kind::Bytes: case Kind::ByteArray: case Kind::List:

@@ -59,7 +59,7 @@ static Ref f_fib(rt::PyFunction* fn, rt::Args args) {
     Ref t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12, t13;
     frame.line = 5;
     t1 = rt::load_fast(n, "n");
-    t2 = rt::compare(rt::CmpOp::Lt, t1.get(), Obj::small(2));
+    t2 = rt::order<rt::CmpOp::Lt>(t1.get(), Obj::small(2));
     t1 = Ref{};
     t3 = rt::truth_ref(t2.get());
     t2 = Ref{};

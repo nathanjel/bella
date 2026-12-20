@@ -66,7 +66,7 @@ rt::Ref module_body(rt::Module* m) {
     t2 = rt::invoke_moving(t2.release(), {Obj::small(30)}, 0x0, true);
     t3 = rt::load_module_name(M, GLOBALS, 0, S_factorial);
     t3 = rt::invoke_moving(t3.release(), {Obj::small(28)}, 0x0, true);
-    t4 = rt::binary(rt::BinOp::FloorDiv, t2.get(), t3.get());
+    t4 = rt::arith<rt::BinOp::FloorDiv>(t2.get(), t3.get());
     t3 = Ref{};
     t2 = Ref{};
     t1 = rt::invoke_moving(t1.release(), {t4.release()}, 0x1, true);
@@ -87,7 +87,7 @@ static Ref f_factorial_annotate(rt::PyFunction* fn, rt::Args args) {
     Ref t1, t2, t3;
     frame.line = 4;
     t1 = rt::load_fast(_format0, "_format0");
-    t2 = rt::compare(rt::CmpOp::Gt, t1.get(), Obj::small(2));
+    t2 = rt::order<rt::CmpOp::Gt>(t1.get(), Obj::small(2));
     t1 = Ref{};
     t3 = rt::truth_ref(t2.get());
     t2 = Ref{};
@@ -99,12 +99,12 @@ static Ref f_factorial_annotate(rt::PyFunction* fn, rt::Args args) {
     _ann1 = std::move(t1);
     t1 = rt::load_global(M, GLOBALS, 2, S_int);
     t2 = rt::load_fast(_ann1, "_ann1");
-    rt::setitem(t2.get(), K_1, t1.get());
+    rt::store_subscript(t2.get(), K_1, t1.get());
     t2 = Ref{};
     t1 = Ref{};
     t1 = rt::load_global(M, GLOBALS, 2, S_int);
     t2 = rt::load_fast(_ann1, "_ann1");
-    rt::setitem(t2.get(), K_2, t1.get());
+    rt::store_subscript(t2.get(), K_2, t1.get());
     t2 = Ref{};
     t1 = Ref{};
     t1 = rt::load_fast(_ann1, "_ann1");
@@ -127,7 +127,7 @@ static Ref f_factorial(rt::PyFunction* fn, rt::Args args) {
     frame.line = 6;
     t1 = rt::load_global(M, GLOBALS, 3, S_range);
     t2 = rt::load_fast(n, "n");
-    t3 = rt::binary(rt::BinOp::Add, t2.get(), Obj::small(1));
+    t3 = rt::arith<rt::BinOp::Add>(t2.get(), Obj::small(1));
     t2 = Ref{};
     t1 = rt::invoke_moving(t1.release(), {Obj::small(2), t3.release()}, 0x2, true);
     t2 = rt::iter(t1.get());
@@ -143,7 +143,7 @@ static Ref f_factorial(rt::PyFunction* fn, rt::Args args) {
             frame.line = 7;
             t3 = rt::load_fast(result, "result");
             t4 = rt::load_fast(i, "i");
-            t5 = rt::inplace(rt::BinOp::Mul, t3.get(), t4.get());
+            t5 = rt::arith<rt::BinOp::Mul, true>(t3.get(), t4.get());
             t4 = Ref{};
             t3 = Ref{};
             result = std::move(t5);
