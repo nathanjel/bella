@@ -302,12 +302,14 @@ after A; CPython; Nuitka 4.4.3), in ms:
 | `json` | 35.2 | 34.3 | 35.2 | 27.7 | 30.0 | 1.25 |
 
 `loop` and `sort` run the same instructions before and after A, so their change is not the step's work; where the code
-landed is the likely cause. Held by `C-9-18` (the order under stores, deletions, exposure and names from outside), the
-lockstep's run of stores and deletions on one object (`op_attribute_run`, the header built with `BELLA_CHECK_CELLS`) and
-`test_review_2026_12_19_a67.py` (an object on either side of the place limit, a slot declared again); its plan and draft
-validated by codex (review A67). On the way two older defects came out: RL-1243 (a garbage class's cached lookup, met in the
-checking mode) and RL-1244 (the order values die in). codex's review of the step (A68) found no difference of it, and the
-older class of RL-1245 to RL-1248 (walks of an instance's dict).
+landed is the likely cause, as for `dicts`, which moved by 4 per cent between two builds with the same dict code. A second
+run with the commit just before A as a control put `methods` at 64.7 ms before A and 56.8 after it (the least of each). Held
+by `C-9-18` (the order under stores, deletions, exposure and names from outside), the lockstep's run of stores and deletions
+on one object (`op_attribute_run`, the header built with `BELLA_CHECK_CELLS`) and `test_review_2026_12_19_a67.py` (an object
+on either side of the place limit, a slot declared again); its plan and draft validated by codex (review A67). On the way
+two older defects came out: RL-1243 (a garbage class's cached lookup, met in the checking mode) and RL-1244 (the order
+values die in). codex's review of the step (A68) found no difference of it, and the older class of RL-1245 to RL-1248 (walks
+of an instance's dict).
 
 ## 7. Loop regions: `strings` and `dicts` (C3, Question 87's 2 A; the author's B on Question 89, 2026-12-12)
 
