@@ -63,7 +63,7 @@ import typing
 import warnings
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from dataclasses import dataclass
-from functools import cache
+from functools import cache, lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -118,6 +118,7 @@ def bootstrap_frames() -> dict[str, dict[str, dict[str, typing.Any]]]:
     return table
 
 
+@cache
 def bootstrap_class_lines() -> dict[str, dict[str, int]]:
     """Each bootstrap prelude's classes of CPython's import system and the first line CPython's text gives each, its
     `__firstlineno__` (tools/bootstrap_frames.py; review F48, RL-1092)."""
@@ -401,10 +402,16 @@ def _entries_cpp(rows: list[EntryRow]) -> tuple[str, str]:
     return "\n".join(decls) + "\n" + table, f"    ::bella::register_annotate_entries(std::span<const ::bella::AnnotateEntry>(ANNOTATE_ENTRIES, {len(rows)}));\n"
 
 
+@lru_cache(maxsize=4096)
+def _digest(part: bytes) -> bytes:
+    """Each of a build's few hundred keys takes in the same headers and the same compiler's sources: hashed once a process."""
+    return hashlib.sha256(part).digest()
+
+
 def _key(*parts: bytes) -> str:
     h = hashlib.sha256()
     for p in parts:
-        h.update(hashlib.sha256(p).digest())
+        h.update(_digest(p))
     return h.hexdigest()[:16]
 
 
@@ -518,13 +525,17 @@ def _lower_prelude(p: Path) -> Path:
     return kept
 
 
+def _prelude_modules() -> list[Path]:
+    return [*(p for p, _ in PRELUDE), *NATIVE_IN_PYTHON, *RUNTIME_PYTHON]
+
+
 def _library_members(cxx: str, std: str) -> list[tuple[Path, Path, list[str]]]:
     """The runtime library's members in D5's order, the runtime's sources, the vendored C, the allocator, then the prelude's modules: each
     as (source, object, flags), the object under build/compiled/members by the member's key. A member is compiled again
     only when what it is made from changed: an edit of one source compiles that one, and a pipeline edit lowers the
     preludes again but compiles only those whose text it changed."""
     jobs = max(1, int(os.environ.get("BELLA_JOBS") or os.cpu_count() or 1))
-    preludes = [*(p for p, _ in PRELUDE), *NATIVE_IN_PYTHON, *RUNTIME_PYTHON]
+    preludes = _prelude_modules()
     unlowered = [p for p in preludes if not _kept_prelude(p).exists()]
     if len(unlowered) > 1 and jobs > 1:
         with ProcessPoolExecutor(min(jobs, len(unlowered))) as pool:
@@ -541,13 +552,19 @@ def _library_members(cxx: str, std: str) -> list[tuple[Path, Path, list[str]]]:
     return members
 
 
+def _library_path(members: list[tuple[Path, Path, list[str]]]) -> Path:
+    return BUILD / f"runtime-{_key(*(o.name.encode() for _, o, _ in members), b'ar rcsD')}" / "libbella.a"
+
+
 def runtime_library(cxx: str = CXX, std: str = STD) -> Path:
     """The runtime library, keyed by its members' keys in their order: the same members make the same archive (`ar D`, no
-    dates), whether each was compiled now or kept."""
+    dates), whether each was compiled now or kept. One that is there is found without the lock: it comes to its name whole, and
+    the corpus's many builds at once, each with nothing to make, do not wait for one another."""
+    if all(_kept_prelude(p).exists() for p in _prelude_modules()) and (lib := _library_path(_library_members(cxx, std))).exists():
+        return lib
     with _Lock(BUILD / "runtime.lock"):
         members = _library_members(cxx, std)
-        out = BUILD / f"runtime-{_key(*(o.name.encode() for _, o, _ in members), b'ar rcsD')}"
-        lib = out / "libbella.a"
+        lib = _library_path(members)
         if lib.exists():
             return lib
         (BUILD / "members").mkdir(parents=True, exist_ok=True)
@@ -561,7 +578,7 @@ def runtime_library(cxx: str = CXX, std: str = STD) -> Path:
 
         with ThreadPoolExecutor(max(1, int(os.environ.get("BELLA_JOBS") or os.cpu_count() or 1))) as pool:
             list(pool.map(made, missing))
-        out.mkdir(parents=True, exist_ok=True)
+        lib.parent.mkdir(parents=True, exist_ok=True)
         subprocess.run(["ar", "rcsD", str(lib) + ".tmp", *(str(o) for _, o, _ in members)], check=True)
         os.replace(str(lib) + ".tmp", lib)
     return lib
