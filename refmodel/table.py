@@ -7,7 +7,7 @@ A table is a str table (``DICT_KEYS_UNICODE``) until its first key that is no ex
 that shares its class's keys is ``objects.RefDict``'s; where it ends sharing it becomes one of these (``from_split``)."""
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable, Iterator
 from typing import Any
 
 MINSIZE = 8
@@ -36,9 +36,23 @@ def exact(key: Any) -> bool:
     return type(key) is str
 
 
+EMPTY, DUMMY = -1, -2                            # DKIX_EMPTY, DKIX_DUMMY
+
+
+def places(hash_: int, size: int) -> Iterator[int]:
+    """The index slots a lookup of this hash goes through, without end (do_lookup, find_empty_slot: PERTURB_SHIFT 5)."""
+    mask, perturb = size - 1, hash_ & (1 << 64) - 1
+    i = perturb & mask
+    while True:
+        yield i
+        perturb >>= 5
+        i = (i * 5 + perturb + 1) & mask
+
+
 class RefTable:
     """``entries``: [key, value], or None where one was deleted; ``size``: the index slots, 0 for ``Py_EMPTY_KEYS``; ``usable``: the
-    entries it takes before the next resize; ``general``: its kind."""
+    entries it takes before the next resize; ``general``: its kind; ``slots``: the index, each slot an entry's place, EMPTY or DUMMY;
+    ``made``: which table this is, another after every resize."""
 
     def __init__(self) -> None:
         self.entries: list[list[Any] | None] = []
@@ -46,6 +60,8 @@ class RefTable:
         self.usable = 0
         self.used = 0
         self.general = False
+        self.slots: list[int] = []
+        self.made = 0
 
     # ---- how a table is made ----
     @classmethod
@@ -85,41 +101,74 @@ class RefTable:
 
     def _new(self, size: int, general: bool) -> None:
         self.size, self.usable, self.general = size, usable_fraction(size), general
+        self.slots = [EMPTY] * size
+        self.made += 1
 
     def _resize(self, size: int, general: bool) -> None:
         """dictresize: another table, the deleted entries' places gone; a general table stays one."""
         self.entries = [e for e in self.entries if e is not None]
         self._new(size, self.general or general)
         self.usable -= self.used
+        for ix, e in enumerate(self.entries):    # build_indices
+            assert e is not None
+            self.slots[self._free(hash(e[0]))] = ix
+
+    def _free(self, hash_: int) -> int:
+        """find_empty_slot: the first slot on the way that holds no entry, an empty one or a deleted entry's."""
+        return next(i for i in places(hash_, self.size) if self.slots[i] < 0)
 
     # ---- the operations ----
     def find(self, key: Any) -> int:
-        for ix, e in enumerate(self.entries):
-            if e is not None and (e[0] is key or e[0] == key):
+        """_Py_dict_lookup: the entry's place, or -1. Each entry of the key's hash on the way is compared, the table's key first; one
+        whose __eq__ gave the dict another table, or took the entry's key, has the lookup start again (DKIX_KEY_CHANGED)."""
+        if self.size == 0:
+            return EMPTY
+        made, hash_ = self.made, hash(key)
+        for i in places(hash_, self.size):
+            if (ix := self.slots[i]) == EMPTY:
+                return EMPTY
+            if ix == DUMMY:
+                continue
+            entry = self.entries[ix]
+            assert entry is not None
+            start = entry[0]
+            if start is key:
                 return ix
-        return -1
+            if hash(start) != hash_:
+                continue
+            equal = bool(start == key)
+            if self.made != made or self.slots[i] != ix or (now := self.entries[ix]) is None or now[0] is not start:
+                return self.find(key)
+            if equal:
+                return ix
+        raise AssertionError("a lookup ends at an empty slot")
 
     def store(self, key: Any, value: Any) -> None:
-        """insertdict, and dict.setdefault's insert: insert_to_emptydict, insert_combined_dict."""
-        if self.size == 0:
-            self._new(MINSIZE, not exact(key))
-        elif (ix := self.find(key)) >= 0:
+        """insertdict."""
+        if (ix := self.find(key)) >= 0:
             entry = self.entries[ix]
             assert entry is not None
             entry[1] = value
-            return
+        else:
+            self._insert(key, value)
+
+    def _insert(self, key: Any, value: Any) -> None:
+        """insert_to_emptydict, insert_combined_dict: a key the lookup did not find."""
+        if self.size == 0:
+            self._new(MINSIZE, not exact(key))
         else:
             if not self.general and not exact(key):
                 self._resize(keysize(self.used * 3), True)
             if self.usable <= 0:
                 self._resize(keysize(self.used * 3), False)
+        self.slots[self._free(hash(key))] = len(self.entries)   # looked for now: a comparison may have filled a slot, or freed one
         self.entries.append([key, value])
         self.usable -= 1
         self.used += 1
 
     def setdefault(self, key: Any, value: Any) -> Any:
         if (ix := self.find(key)) < 0:
-            self.store(key, value)
+            self._insert(key, value)
             return value
         entry = self.entries[ix]
         assert entry is not None
@@ -128,8 +177,11 @@ class RefTable:
     def delete(self, key: Any) -> Any:
         """delitem_common: the place stays, and its room is not given back."""
         ix = self.find(key)
+        if ix < 0:
+            raise KeyError(key)
         entry = self.entries[ix]
-        assert ix >= 0 and entry is not None
+        assert entry is not None
+        self.slots[self.slots.index(ix)] = DUMMY
         self.entries[ix] = None
         self.used -= 1
         return entry[1]
@@ -138,13 +190,16 @@ class RefTable:
         """dict_popitem: the entries end before the one taken; the room is not given back."""
         while self.entries[-1] is None:
             self.entries.pop()
+        self.slots[self.slots.index(len(self.entries) - 1)] = DUMMY
         entry = self.entries.pop()
         assert entry is not None
         self.used -= 1
         return entry[0], entry[1]
 
     def clear(self) -> None:
+        made = self.made
         self.__init__()  # type: ignore[misc]
+        self.made = made + 1
 
     def copy(self) -> RefTable:
         """copy_lock_held: cloned when at most a third of its entries' places are deleted ones, else merged into a new dict."""
@@ -158,6 +213,8 @@ class RefTable:
     def _clone(self, other: RefTable) -> None:
         self.entries = [None if e is None else list(e) for e in other.entries]
         self.size, self.usable, self.used, self.general = other.size, other.usable, other.used, other.general
+        self.slots = list(other.slots)
+        self.made += 1
 
     def update(self, other: RefTable) -> None:
         """dict_dict_merge: an empty dict takes a clean table as it is; otherwise one resize where the whole would not fit, general
@@ -192,3 +249,33 @@ class RefTable:
 
 
 KEYS_HEADER = 32                                 # sizeof(PyDictKeysObject) without its arrays, checked by the tests
+
+
+class RefShared:
+    """A class's shared keys (DICT_KEYS_SPLIT): exact strs at 64 slots, in the order they came; none is ever deleted."""
+
+    def __init__(self, names: Iterable[str] = ()) -> None:
+        self.names: list[str] = []
+        self.slots = [EMPTY] * SPLIT_SIZE
+        for name in names:
+            self.note(name)
+
+    def note(self, name: str) -> None:
+        self.slots[next(i for i in places(hash(name), SPLIT_SIZE) if self.slots[i] < 0)] = len(self.names)
+        self.names.append(name)
+
+    def find(self, key: Any, shares: Callable[[], bool] = lambda: True) -> int:
+        """unicodekeys_lookup_generic, a key that is no exact str: the class's names are compared at the slots on its way, whether the
+        object has a value under them or not, and the first that is equal is the one, value or none. A slot may come twice before an
+        empty one, and is compared again. -2 (the lookup starts again): after a comparison the dict shares these keys no more."""
+        hash_ = hash(key)
+        for i in places(hash_, SPLIT_SIZE):
+            if (ix := self.slots[i]) == EMPTY:
+                return EMPTY
+            if hash(self.names[ix]) == hash_:
+                equal = bool(self.names[ix] == key)
+                if not shares():
+                    return DUMMY
+                if equal:
+                    return ix
+        raise AssertionError("a lookup ends at an empty slot")

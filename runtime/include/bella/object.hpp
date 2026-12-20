@@ -826,53 +826,70 @@ inline std::size_t find_empty_slot(const DictObject* d, std::int64_t hash) {
     return i;
 }
 
-// A split table asked for a key that is no exact str, whose __eq__ is the program's (compare_unicode_generic; refmodel
-// RefDict.asked; RL-1248). The class's keys stay when an object's values go, so (asked) the comparison with an entry that went
-// while it ran stands, and nothing starts again; and (probe_split) a key of the same hash under which the object has no value is
-// compared too, after which the lookup starts again if the dict took another table. Both off the ways a str's lookup goes
-[[gnu::noinline, gnu::cold]] inline std::pair<std::size_t, std::int64_t> asked(const DictObject* d, Obj name, bool eq, std::int64_t hash) {
-    if (d->indices.empty()) return {0, DKIX_EMPTY};
-    std::int64_t ix = eq ? entry_of(d, name) : DKIX_EMPTY;
-    if (ix == DKIX_EMPTY) return {find_empty_slot(d, hash), ix};
-    return {slot_of_entry(d, static_cast<std::size_t>(ix)), ix};
-}
-[[gnu::noinline, gnu::cold]] inline std::optional<std::pair<std::size_t, std::int64_t>> probe_split(DictObject* d, Obj key, std::int64_t hash) {
+// A split table asked for a key that is no exact str, whose __eq__ is the program's (unicodekeys_lookup_generic; refmodel
+// RefShared.find; RL-1248, RL-1255). The table is the class's, of 64 slots: its names are compared at the slots on the key's way,
+// whether the object has a value under them or not, one perhaps twice, and the first that is equal decides, value or none. Nothing
+// if a comparison had the dict take another table: the lookup starts again. Off the ways a str's lookup goes
+[[gnu::noinline, gnu::cold]] inline std::optional<std::pair<std::size_t, std::int64_t>> probe_shared(DictObject* d, Obj key, std::int64_t hash) {
     const std::shared_ptr<SharedKeys> keys = d->split;
-    for (std::size_t i = 0; i < keys->names.size(); ++i) {
-        Obj name = Obj::of(keys->names[i]);
-        if (key_hash(name) != hash || entry_of(d, name) != DKIX_EMPTY) continue;   // one with a value: compared already
+    constexpr std::size_t mask = SHARED_KEYS_SIZE - 1;
+    std::array<std::int8_t, SHARED_KEYS_SIZE> slots;
+    slots.fill(DKIX_EMPTY);
+    std::size_t placed = 0;
+    auto way = [](std::int64_t of) { return std::pair{static_cast<std::size_t>(of) & mask, static_cast<std::uint64_t>(of)}; };
+    auto on = [](std::pair<std::size_t, std::uint64_t>& at) {
+        at.second >>= PERTURB_SHIFT;
+        at.first = (at.first * 5 + static_cast<std::size_t>(at.second) + 1) & mask;
+    };
+    Obj equal;
+    for (auto at = way(hash);; on(at)) {
+        for (; placed < keys->names.size(); ++placed) {   // a comparison may have given the class another name
+            auto to = way(key_hash(Obj::of(keys->names[placed])));
+            while (slots[to.first] >= 0) on(to);
+            slots[to.first] = static_cast<std::int8_t>(placed);
+        }
+        if (slots[at.first] < 0) break;
+        Obj name = Obj::of(keys->names[static_cast<std::size_t>(slots[at.first])]);
+        if (key_hash(name) != hash) continue;
         bool eq = key_eq(name, key);
         if (d->split != keys) return std::nullopt;
-        if (eq) return asked(d, name, eq, hash);
+        if (eq) {
+            equal = name;
+            break;
+        }
     }
-    return asked(d, Obj{}, false, hash);
+    if (d->indices.empty()) return std::pair{std::size_t{0}, DKIX_EMPTY};
+    std::int64_t ix = equal.is_unset() ? DKIX_EMPTY : entry_of(d, equal);
+    return std::pair{ix == DKIX_EMPTY ? find_empty_slot(d, hash) : slot_of_entry(d, static_cast<std::size_t>(ix)), ix};
 }
 
 // The index slot where `key` is, or where it would go, and its entry index (or DKIX_EMPTY). A
 // comparison that changed the table or the entry starts the lookup again, as CPython does
-// (DKIX_KEY_CHANGED).
+// (DKIX_KEY_CHANGED). After one that did not, the place to go is looked for anew: it may have filled a slot the lookup passed,
+// or freed one (insert_combined_dict's find_empty_slot; refmodel RefTable._insert; RL-1257).
 inline std::pair<std::size_t, std::int64_t> probe(DictObject* d, Obj key, std::int64_t hash) {
 restart:
     std::size_t mask = d->indices.size() - 1;
     auto perturb = static_cast<std::uint64_t>(hash);
     std::size_t i = static_cast<std::size_t>(hash) & mask;
+    constexpr std::size_t anew = SIZE_MAX;       // free_slot's, once a comparison that may run the program's code was made
     std::optional<std::size_t> free_slot;
     for (;;) {
         std::int64_t ix = d->indices[i];
         if (ix == DKIX_EMPTY) {
-            if (d->split && !is_exact_str_key(key)) [[unlikely]] {
-                if (auto found = probe_split(d, key, hash)) return *found;
-                if (d->indices.empty()) return {0, DKIX_EMPTY};
-                goto restart;
-            }
-            return {free_slot.value_or(i), DKIX_EMPTY};
+            if (d->split && !is_exact_str_key(key)) [[unlikely]] goto shared;
+            if (free_slot) return {*free_slot == anew ? find_empty_slot(d, hash) : *free_slot, DKIX_EMPTY};
+            return {i, DKIX_EMPTY};
         }
         if (ix == DKIX_DUMMY) {
             if (!free_slot) free_slot = i;
         } else {
             auto& e = d->entries[static_cast<std::size_t>(ix)];
             if (e.key == key) return {i, ix};
-            if (e.hash == hash) {
+            if (e.hash == hash && is_exact_str_key(key) && is_exact_str_key(e.key)) {   // nothing of the program's runs
+                if (key_eq(e.key, key)) return {i, ix};
+            } else if (e.hash == hash) {
+                if (d->split) [[unlikely]] goto shared;
                 std::uint64_t layout = d->layout;
                 Obj start = e.key;
                 incref_here(start);
@@ -887,22 +904,26 @@ restart:
                             d->entries[static_cast<std::size_t>(ix)].key == start;
                 decref(start);
                 if (!same) {
-                    if (d->split) return asked(d, start, eq, hash);   // its names are the class's, and live on
                     if (d->indices.empty()) return {0, DKIX_EMPTY};
                     goto restart;
                 }
                 if (eq) return {i, ix};
+                free_slot = anew;
             }
         }
         perturb >>= PERTURB_SHIFT;
         i = (i * 5 + static_cast<std::size_t>(perturb) + 1) & mask;
     }
+shared:                                          // nothing is compared yet
+    if (auto found = probe_shared(d, key, hash)) return *found;
+    if (d->indices.empty()) return {0, DKIX_EMPTY};
+    goto restart;
 }
 
 // The same for a dict that has no table yet, or no more: an object with no value, whose class's keys are asked
 [[gnu::noinline, gnu::cold]] inline std::pair<std::size_t, std::int64_t> lookup_empty(DictObject* d, Obj key, std::int64_t hash) {
     if (d->split && !is_exact_str_key(key))
-        if (auto found = probe_split(d, key, hash)) return *found;
+        if (auto found = probe_shared(d, key, hash)) return *found;
     return d->indices.empty() ? std::pair{std::size_t{0}, DKIX_EMPTY} : probe(d, key, hash);
 }
 

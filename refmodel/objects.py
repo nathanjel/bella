@@ -491,7 +491,7 @@ class RefDict(dict[Any, Any]):
     def asked(self, name: str) -> bool:
         """Whether a lookup by a key that is no exact str (a str subclass's object, whose __eq__ is the program's) compares it
         with `name`, the text they both have: a split table compares with the class's keys, whether the object has a value
-        under the name or not (compare_unicode_generic; RL-1248)."""
+        under the name or not (compare_unicode_generic; RL-1248). In which order, and how often: refmodel/table.py, RefShared."""
         return name in (self.split.keys if self.split is not None else self)
 
     def equal_order(self) -> list[Any]:

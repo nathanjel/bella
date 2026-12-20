@@ -142,6 +142,7 @@ C-6-33_a_dict_displays_table.py
 C-6-34_walks_of_an_instances_dict.py
 C-6-35_an_ordinary_dicts_table.py
 C-6-36_a_dict_display_run_again.py
+C-6-37_a_comparison_that_changes_the_dict.py
 C-7-01_hash_and_hmac_surface.py
 C-7-02_traceback_formats_module_not_found.py
 C-7-03_phase1_omissions_observable.py

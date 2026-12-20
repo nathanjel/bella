@@ -362,3 +362,10 @@ status = "decided"
 lint = "no"
 observable = "measured on 3.15.2 (2026-12-19 at `df5eaa5`), a chain of `Link` objects, each with a value whose `__del__` logs its number and the next link, the head let go of: with 10,000 and 40,000 links both run the finalisers head first; with 100,000 and 200,000 the first out of its place is link 67,184 compiled, the same in four runs, and 74,208, 74,214, 74,227 and 74,234 in four runs of CPython"
 note = "the author's decision of 2026-12-20 on Question 95 (3), in the drafted words. RL-1241 (review A65). Both put a death off where the native stack is nearly used (`_Py_Dealloc`'s margin, RL-624) and go on from a list of those put off; which link that is depends on the stack's size, its start address and the frames of the build, so there is no one order of CPython's to match. No lint: the trigger is a chain's length"
+
+[deviations.D-56]
+summary = "a loop over a copy of a class's namespace (`vars(C).copy()`) that deletes keys from the copy and stores keys in it may visit other entries than CPython's, or raise RuntimeError where CPython does not, or the other way. What the copy holds, and in which order, agrees, and so does a loop that does not change it"
+status = "decided"
+lint = "no"
+observable = "measured on 3.15.2 (2026-12-20), `class Body3` with three int attributes, `d = vars(Body3).copy()`, and a loop over `d` that deletes its first key and stores a new one at every step: CPython makes 9 steps and raises RuntimeError, then 5 in a second such loop; compiled, 9 and the error, then 6"
+note = "the author's decision of 2026-12-20 (\"Finding 2 - register\"), on review A71's second finding. RL-1256. CPython's class keeps the table its body filled, with the place of the deleted `__qualname__` and of every name deleted since; the runtime makes a class's dict from its names when it is first asked for, without those places, so a copy of it is rebuilt an insert later. Offered beside it: the exact fix, every store and deletion of a class's making followed, about half a day. No lint: the trigger is a loop's work"

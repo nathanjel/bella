@@ -7,7 +7,7 @@ import sys
 from collections.abc import Callable
 from typing import Any
 
-from refmodel.table import RefTable
+from refmodel.table import RefShared, RefTable
 
 BASE = {}.__sizeof__()
 
@@ -187,6 +187,129 @@ def _stored(t: RefTable, key: Any) -> RefTable:
 def _popped(t: RefTable) -> RefTable:
     t.popitem()
     return t
+
+
+
+class World:
+    """One dict, CPython's or the model's, its keys' comparisons in order, and what the next ones do to it."""
+    def __init__(self, held: dict[Any, Any] | RefTable) -> None:
+        self.held = held
+        self.log: list[Any] = []
+        self.todo: list[tuple[Any, ...]] = []
+
+    def do(self, what: str, label: str = "", hash_: int = 0, value: int = 0) -> Any:
+        key = Key(self, label, hash_)
+        held = self.held
+        if what == "store":
+            if isinstance(held, dict):
+                held[key] = value
+            else:
+                held.store(key, value)
+        elif what == "setdefault":
+            return held.setdefault(key, value)
+        elif what == "del":
+            try:
+                if isinstance(held, dict):
+                    del held[key]
+                else:
+                    held.delete(key)
+            except KeyError:
+                return "KeyError"
+        elif what == "get":
+            if isinstance(held, dict):
+                return held.get(key)
+            ix = held.find(key)
+            entry = held.entries[ix] if ix >= 0 else None
+            return None if entry is None else entry[1]
+        return None
+
+
+class Key:
+    """Equal by label; its __eq__ says who was asked, and then does the next thing on the world's list."""
+    def __init__(self, world: World, label: str, hash_: int) -> None:
+        self.world, self.label, self.hash_ = world, label, hash_
+
+    def __hash__(self) -> int:
+        return self.hash_
+
+    def __eq__(self, other: object) -> bool:
+        assert isinstance(other, Key)
+        self.world.log.append((self.label, other.label))
+        if self.world.todo:
+            what, *args = self.world.todo.pop(0)
+            if what:
+                self.world.log.append((what, self.world.do(what, *args)))
+        return self.label == other.label
+
+
+def test_a_comparison_that_changes_the_dict() -> None:
+    """Review A71, finding 3: an insert looks for its slot after the comparisons, one of which may have stored or deleted a key. Every
+    key of a few hashes, all equal or on one another's way; the comparisons in order, what each operation gives, and that every key
+    the dict holds is found again."""
+    for seed in range(3000):
+        rng = random.Random(seed)
+        hashes = rng.choice(([0], [0, 8], [0, 1, 8, 64], [5, 13, 37]))
+        of = {label: rng.choice(hashes) for label in "abcdefgh"}
+
+        def step(deep: bool, rng: random.Random = rng, of: dict[str, int] = of) -> tuple[Any, ...]:
+            label = rng.choice("abcdefgh")
+            what = rng.choice(("store", "store", "del", "setdefault", "get") + ("",) * (4 if deep else 0))
+            return (what, label, of[label], rng.randrange(100)) if what else ("",)
+
+        ours, theirs = World(RefTable()), World({})
+        for n in range(rng.randrange(3, 14)):
+            op, todo = step(False), [step(True) for _ in range(rng.randrange(4))]
+            for w in (ours, theirs):
+                w.todo = list(todo)
+            got = ours.do(*op), theirs.do(*op)
+            where = (seed, n, op, todo)
+            assert got[0] == got[1] and ours.log == theirs.log, (where, got, ours.log, theirs.log)
+            for w in (ours, theirs):
+                w.todo = []
+            assert isinstance(ours.held, RefTable) and isinstance(theirs.held, dict)
+            held = [(k.label, v) for k, v in theirs.held.items()]
+            assert [(k.label, v) for k, v in ours.held.items()] == held, where
+            found = [theirs.do("get", k, of[k]) for k in of]
+            assert [ours.do("get", k, of[k]) for k in of] == found, where
+            first = dict(reversed(held))             # CPython holds a key twice when its own insert's comparison stored it
+            assert len(first) < len(held) or found == [first.get(k) for k in of], where
+
+
+def test_a_lookup_in_shared_keys_by_a_key_of_another_type() -> None:
+    """Review A71, finding 1: an object's dict, some names of its class with a value and some without, asked by a key whose hash is one
+    of theirs and whose __eq__ says yes at its first, second or third question, or never."""
+    asked: list[int] = []
+
+    class Query:
+        def __init__(self, hash_: int, yes: int) -> None:
+            self.hash_, self.yes, self.n = hash_, yes, 0
+
+        def __hash__(self) -> int:
+            return self.hash_
+
+        def __eq__(self, other: object) -> bool:
+            self.n += 1
+            return self.n == self.yes
+
+    for seed in range(2000):
+        rng = random.Random(seed)
+        names = [f"n{seed}_{i}" for i in range(rng.randrange(1, 28))]
+        cls = type("C", (), {})
+        one, x = cls(), cls()
+        for name in names:
+            setattr(one, name, 0)
+        for name in rng.sample(names, rng.randrange(len(names) + 1)):
+            setattr(x, name, name)
+        d, shared = vars(x), RefShared(names)
+        for name in rng.sample(names, min(len(names), 6)):
+            for yes in range(4):
+                for mask in (-1, 63, 7):             # the name's own hash, or one on the way of others that equals none
+                    q, p = Query(hash(name) & mask, yes), Query(hash(name) & mask, yes)
+                    ix = shared.find(q)
+                    ours = d.get(shared.names[ix]) if ix >= 0 else None
+                    assert (d.get(p), p.n) == (ours, q.n), (seed, name, yes, mask)
+                    asked.append(q.n)
+    assert max(asked) > 1                            # a slot that came twice
 
 
 if __name__ == "__main__":
