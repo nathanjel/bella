@@ -335,6 +335,34 @@ Every row is within CPython's time here; phase 2's bar is judged on the full ben
 instructions in all three builds (130.7M), so its 3 ms are not the steps' work: where the code landed is the likely cause,
 as when it went the other way with A.
 
+**The full bench (2026-12-20, `c5cfa1c`; `tools/bench.py`, the best of five, the least of two runs on a quiet host, load
+1.5; Nuitka 4.4.4 as the reference).** In ms, and of CPython's time; the fifth column is the boxed build's ratio at phase
+1's close:
+
+| Program | CPython | Compiled | Boxed | At phase 1's close | Nuitka |
+| --- | --- | --- | --- | --- | --- |
+| `fib` | 31.9 | 12.8 (0.40) | 91.8 (2.88) | 3.30 | 43.6 (1.37) |
+| `loop` | 154.2 | 13.1 (0.09) | 194.3 (1.26) | 1.36 | 116.7 (0.76) |
+| `methods` | 60.5 | 52.9 (0.87) | 188.9 (3.12) | 13.88 | 109.8 (1.81) |
+| `strings` | 95.7 | 88.2 (0.92) | 126.5 (1.32) | 4.93 | 92.8 (0.97) |
+| `dicts` | 149.4 | 134.3 (0.90) | 179.1 (1.20) | 3.43 | 136.9 (0.92) |
+| `sort` | 85.9 | 56.9 (0.66) | 56.7 (0.66) | 2.51 | 81.0 (0.94) |
+| `json` | 28.0 | 24.2 (0.86) | 24.7 (0.88) | 3.02 | 27.9 (1.00) |
+| `nothing` | 16.6 | 17.9 (1.08) | 18.1 (1.09) | 1.28 | 36.0 (2.17) |
+| `cli_easy_slugs` | 37.6 | 59.5 (1.58) | 59.9 (1.59) | 2.57 | 48.7 (1.29) |
+| `cli_tricky_check` | 49.2 | 123.9 (2.52) | 121.7 (2.47) | 4.00 | 54.0 (1.10) |
+| `data_easy_sales` | 38.4 | 74.8 (1.95) | 74.0 (1.93) | 3.67 | 50.0 (1.30) |
+| `data_tricky_toml` | 57.2 | 107.1 (1.87) | 107.8 (1.88) | 3.08 | 57.9 (1.01) |
+| `service_easy_tokens` | 41.2 | 75.6 (1.84) | 76.0 (1.85) | 2.89 | 49.9 (1.21) |
+| `service_tricky_markdown` | 70.1 | 169.8 (2.42) | 170.9 (2.44) | 4.10 | 70.8 (1.01) |
+
+The gate's clause (ii) is met in both runs: each work row typed within CPython's time, `fib` and `loop` within half of it.
+So is clause (iii): each program built boxed is nearer to CPython's time than at phase 1's close. The gate itself is claimed
+after a full check and the review of the last steps. The whole programs take 1.6 to 2.5 times CPython's time, and Nuitka 1.0
+to 1.3 times: they are short, and by instructions the imports of the standard library's modules are 69 per cent of
+`cli_tricky_check` (its own work 16), 59 of `cli_easy_slugs` (13) and 47 of `service_tricky_markdown` (41 the rendering),
+all of it boxed code, which the typed path does not touch.
+
 ## 7. Loop regions: `strings` and `dicts` (C3, Question 87's 2 A; the author's B on Question 89, 2026-12-12)
 
 ```python
