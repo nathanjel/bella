@@ -855,6 +855,27 @@ void refuse_own_hash_name(Obj v) {
                              type_lookup(type_of(v), BELLA_NAME("__eq__")) != type_lookup(types().str, BELLA_NAME("__eq__"))))
         throw NotImplemented("an attribute name of a subclass of str with a __hash__ or __eq__ of its own (CPython has it; the runtime does not yet)");
 }
+namespace {
+bool own_eq(const ClassObject* c) {              // its __eq__ is from a class statement, not a built-in type's
+    for (const ClassObject* k : c->mro)
+        if (k->attrs.find(BELLA_NAME("__eq__")) != nullptr) return k->heap_type;
+    return false;
+}
+}  // namespace
+// and a name of such a subclass with neither, on an object whose __dict__ has a key with the name's hash and an __eq__ of its
+// own: CPython hands that __eq__ the object given, where the runtime's lookup has intern's str (RL-1253). A key whose __eq__ is
+// a built-in type's (another object of a subclass of str, a member of an enum) is compared by value or by identity, with
+// nothing of the program's run, and the answer is the same for either
+void refuse_name_beside_own_key(Obj obj, Obj name) {
+    if (is_exact_str(name)) return;
+    with_attribute_storage(obj, [&](auto* inst) {
+        if (inst->dict == nullptr || (inst->dict->split && !inst->dict->general)) return;   // shared keys are exact strs
+        const std::int64_t hash = hash_of(name);
+        for (const auto& e : inst->dict->entries)
+            if (!e.key.is_unset() && e.hash == hash && own_eq(type_of(e.key)))
+                throw NotImplemented("an attribute name of a subclass of str, on an object whose __dict__ has a key of the program's own class with its hash (CPython has it; the runtime does not yet)");
+    });
+}
 // what CPython's dict keeps as its key is the object given: a store by a subclass of str's object stops (setattr, object.__setattr__)
 void refuse_subclass_name_store(Obj v) {
     if (as_str(v) != nullptr && !is_exact_str(v))
@@ -865,36 +886,37 @@ Ref b_isinstance(Obj, Args a) {
     clinic(a, "isinstance", "isinstance", 2, 2);
     return Ref::steal(boolean(object_recursive_isinstance(a.pos(0), a.pos(1))));
 }
-Ref attr_name(Obj v) {
+Ref attr_name(Obj of, Obj v) {
     const Str* s = as_str(v);
     if (s == nullptr) raise_new("TypeError", "attribute name must be string, not '" + type_of(v)->name + "'");
     refuse_own_hash_name(v);
+    refuse_name_beside_own_key(of, v);
     return Ref::share(Obj::of(intern(s->text)));
 }
 Ref b_getattr(Obj, Args a) {
     if (a.nkw != 0) raise_new("TypeError", "getattr() takes no keyword arguments");
     if (a.npos < 2 || a.npos > 3) raise_new("TypeError", "getattr expected 2 or 3 arguments, got " + std::to_string(a.npos));
-    Ref n = attr_name(a.pos(1));
+    Ref n = attr_name(a.pos(0), a.pos(1));
     if (a.npos == 2) return getattr(a.pos(0), static_cast<const Str*>(n.get().object()));
     Ref v = optional_getattr(a.pos(0), static_cast<const Str*>(n.get().object()));
     return v.get().is_unset() ? Ref::share(a.pos(2)) : v;
 }
 Ref b_hasattr(Obj, Args a) {
     clinic(a, "hasattr", "hasattr", 2, 2);
-    Ref n = attr_name(a.pos(1));
+    Ref n = attr_name(a.pos(0), a.pos(1));
     Ref v = optional_getattr(a.pos(0), static_cast<const Str*>(n.get().object()));
     return Ref::steal(boolean(!v.get().is_unset()));
 }
 Ref b_setattr(Obj, Args a) {
     clinic(a, "setattr", "setattr", 3, 3);
-    Ref n = attr_name(a.pos(1));
+    Ref n = attr_name(a.pos(0), a.pos(1));
     refuse_subclass_name_store(a.pos(1));
     setattr(a.pos(0), static_cast<const Str*>(n.get().object()), a.pos(2));
     return none_ref();
 }
 Ref b_delattr(Obj, Args a) {
     clinic(a, "delattr", "delattr", 2, 2);
-    Ref n = attr_name(a.pos(1));
+    Ref n = attr_name(a.pos(0), a.pos(1));
     delattr(a.pos(0), static_cast<const Str*>(n.get().object()));
     return none_ref();
 }
@@ -1168,7 +1190,11 @@ Ref dict_get_m(Obj self, Args a) {
 Ref dict_pop_m(Obj self, Args a) {             // pop_lock_held: an empty dict hashes nothing; one lookup
     clinic(a, "pop", "dict.pop", 1, 2);
     Dict* d = dict_self(self);
-    Obj v = d->used == 0 ? Obj{} : dict_pop(d, a.pos(0), dict_key_hash(a.pos(0)));
+    Obj v;
+    if (d->used != 0) {
+        std::int64_t hash = dict_key_hash(a.pos(0));
+        if (d->used != 0) v = dict_pop(d, a.pos(0), hash);   // _PyDict_Pop_KnownHash asks again: the hash may have emptied it
+    }
     if (v.is_unset()) {
         if (a.npos > 1) return Ref::share(a.pos(1));
         Ref exc = invoke(Obj::of(exception_class("KeyError")), {a.pos(0)});
@@ -1378,7 +1404,7 @@ Ref fromkeys_impl(Obj cls, Args a) {
     // hashes, after one resize, read from the live table; anything else is iterated and hashed
     if (is_kind(src, Kind::Dict) && !is_subclass_instance(src)) {
         auto* from = static_cast<Dict*>(src.object());
-        dict_resize_estimate(d, from->used);
+        dict_resize_estimate(d, std::max(from->used, dict_usable(d)), from->general);
         for (std::size_t pos = 0; pos < from->entries.size(); ++pos) {
             if (from->entries[pos].key.is_unset()) continue;
             std::int64_t hash = from->entries[pos].hash;
@@ -1387,9 +1413,9 @@ Ref fromkeys_impl(Obj cls, Args a) {
         }
         return done();
     }
-    if (is_kind(src, Kind::Set)) {
+    if (is_kind(src, Kind::Set) && !is_subclass_instance(src)) {   // PyAnySet_CheckExact
         auto* from = static_cast<SetObject*>(src.object());
-        dict_resize_estimate(d, from->used);
+        dict_resize_estimate(d, std::max(from->used, dict_usable(d)), true);
         for (std::size_t pos = 0; pos < from->table.size(); ++pos) {
             if (from->table[pos].key.is_unset()) continue;
             std::int64_t hash = from->table[pos].hash;

@@ -36,6 +36,7 @@ from typing import Any
 
 from refmodel import collector
 from refmodel import objects as O
+from refmodel.table import KEYS_HEADER, RefTable, usable_fraction
 from refmodel.objects import UNSET, ModelError, RefClass, RefObject, RefWeak, Runtime, Site, decref, incref, make_descriptor_class, release_held, weak_ref
 
 ABSENT = "<absent>"                 # what getattr with a default answers for a name nothing provides (op_optget)
@@ -205,6 +206,46 @@ class Tagged:
 
 
 CURRENT: World | None = None             # the world whose program objects _norm names
+
+
+def _table_of(d: dict[Any, Any]) -> tuple[int, bool]:
+    """The slots and the kind of an ordinary dict's table, by its size (_PyDict_KeysSize)."""
+    extra = d.__sizeof__() - {}.__sizeof__()
+    if extra == 0:
+        return 0, False
+    size = 8
+    while True:
+        width = 1 if size < 1 << 8 else 2
+        for general in (False, True):
+            if extra == KEYS_HEADER + size * width + usable_fraction(size) * (24 if general else 16):
+                return size, general
+        size <<= 1
+
+
+def _walked(t: RefTable, d: dict[Any, Any], step: int, key: Any, new: Any) -> tuple[Any, Any]:
+    """dictiter_iternextkey over both, `key` deleted and `new` stored at `step` if the one is there and the other not."""
+    theirs: list[Any] = []
+    try:
+        for k in d:
+            theirs.append(_norm(k))
+            if len(theirs) == step + 1 and key in d and new not in d:
+                del d[key]
+                d[new] = 3
+    except RuntimeError:
+        theirs.append("changed")
+    ours: list[Any] = []
+    left, pos = t.used, 0
+    while (found := t.next_(pos)) is not None:
+        if left == 0:
+            ours.append("changed")
+            break
+        pos, k, _ = found
+        left -= 1
+        ours.append(_norm(k))
+        if len(ours) == step + 1 and t.find(key) >= 0 and t.find(new) < 0:
+            t.delete(key)
+            t.store(new, 3)
+    return ours, theirs
 
 
 def _norm(v: Any) -> Any:
@@ -545,6 +586,45 @@ class World:
         m, r = self.objects[obj_i]
         om = [_outcome(functools.partial(self.rt.setattr, m, name, v, self.store_sites[name])) for v in values]
         orr = [_outcome(functools.partial(setattr, r, name, v)) for v in values]
+        return ("value", om), ("value", orr)
+
+    def op_table(self, steps: tuple[tuple[Any, ...], ...]) -> tuple[Outcome, Outcome]:
+        """A fresh ordinary dict through a run of steps (refmodel/table.py): its table's slots and kind and its keys after each.
+        CPython's slots and kind are read from its size. A walk ("walk", step, key, new) deletes `key` and stores `new` at its
+        step, if the one is there and the other not, and says what it visited."""
+        t = RefTable()
+        d: dict[Any, Any] = {}
+        om: list[Any] = []
+        orr: list[Any] = []
+        for what, *args in steps:
+            seen: tuple[Any, Any] = (None, None)
+            if what == "store":
+                t.store(self._ns_key(args[0]), 1)
+                d[self._ns_key(args[0])] = 1
+            elif what == "setdefault":
+                t.setdefault(self._ns_key(args[0]), 2)
+                d.setdefault(self._ns_key(args[0]), 2)
+            elif what == "del":
+                if t.find(self._ns_key(args[0])) >= 0:
+                    t.delete(self._ns_key(args[0]))
+                d.pop(self._ns_key(args[0]), None)
+            elif what == "popitem":
+                if d:
+                    t.popitem()
+                    d.popitem()
+            elif what == "clear":
+                t.clear()
+                d.clear()
+            elif what == "clone":
+                if d:
+                    t2 = RefTable()
+                    t2._clone(t)
+                    if len(t.entries) * 2 // 3 <= t.used:       # dict.copy() clones; below, it merges, which is not the header's
+                        t, d = t2, d.copy()
+            else:
+                seen = _walked(t, d, args[0], self._ns_key(args[1]), self._ns_key(args[2]))
+            om.append((what, seen[0], t.size, t.general, [_norm(k) for k, _ in t.items()]))
+            orr.append((what, seen[1], *_table_of(d), [_norm(k) for k in d]))
         return ("value", om), ("value", orr)
 
     def op_attribute_run(self, obj_i: int, fill: int, steps: tuple[tuple[str, Any], ...], then: str) -> tuple[Outcome, Outcome]:
@@ -1582,6 +1662,20 @@ class World:
         decref(vm)
         return out
 
+    def random_table_op(self, rng: random.Random) -> tuple[Any, ...]:
+        other = rng.choice((0.0, 0.05, 0.3))
+
+        def key() -> Any:
+            return f"a{rng.randrange(24)}" if rng.random() >= other else ("S", f"a{rng.randrange(24)}") if rng.random() < 0.4 else rng.randrange(12)
+
+        steps: list[tuple[Any, ...]] = []
+        for _ in range(rng.randrange(4, 40)):
+            pick = rng.random()
+            steps.append(("store", key()) if pick < 0.45 else ("del", key()) if pick < 0.68 else ("popitem",) if pick < 0.74
+                         else ("setdefault", key()) if pick < 0.82 else ("clone",) if pick < 0.86 else ("clear",) if pick < 0.88
+                         else ("walk", rng.randrange(4), key(), key()))
+        return ("table", tuple(steps))
+
     def random_ns_op(self, rng: random.Random) -> tuple[Any, ...]:
         s = rng.randrange(NS_SLOTS)
         if self.ns_slots[s] is None or rng.random() < 0.04:
@@ -1840,6 +1934,8 @@ class World:
             return self.random_buffer_op(rng)
         if self.modules and rng.random() < 0.25:
             return self.random_module_op(rng)
+        if self.namespaces and rng.random() < 0.04:
+            return self.random_table_op(rng)
         if self.namespaces and rng.random() < 0.3:
             return self.random_ns_op(rng)
         if self.cycles:

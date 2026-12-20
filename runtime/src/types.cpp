@@ -15,6 +15,7 @@ namespace bella {
 std::size_t own_size(Obj v);                     // runtime/src/sizes.cpp: the compiled object's own bytes
 void require_utf8(Obj text);                     // runtime/src/bytes.cpp: PyUnicode_AsUTF8AndSize's UnicodeEncodeError
 void refuse_own_hash_name(Obj v);                // runtime/src/call.cpp: a str subclass's name whose hash or equality is its own
+void refuse_name_beside_own_key(Obj obj, Obj name);   // the same file: one the object's __dict__ has a key of a program's class for (RL-1253)
 void refuse_subclass_name_store(Obj v);          // runtime/src/call.cpp: a store by a str subclass's name
 
 Obj type_lookup(ClassObject* c, const Str* name) {
@@ -1800,6 +1801,7 @@ Ref object_delattr(Obj self, Args a) {
     const Str* n = as_str(a.pos(0));
     if (n == nullptr) raise_new("TypeError", "attribute name must be string, not '" + type_of(a.pos(0))->name + "'");
     refuse_own_hash_name(a.pos(0));              // as the builtin delattr's (the str subclass sweep)
+    refuse_name_beside_own_key(self, a.pos(0));
     if (n->text == "__class__") {                // object's data descriptor first, for every object: its setter refuses (RL-1155)
         if (Obj found = type_lookup(type_of(self), BELLA_NAME("__class__")); is_kind(found, Kind::GetSet) && static_cast<GetSet*>(found.object())->deletable) {
             static_cast<GetSet*>(found.object())->set(self, Obj{});

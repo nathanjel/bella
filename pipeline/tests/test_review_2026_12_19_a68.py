@@ -3,7 +3,7 @@
 walk of a dict that can run the program's code, at each of its first three steps each of seven changes of the dict that keep its
 size, on an object's own dict, its copy, the dict of an object that is gone, one with an attribute stored again, and an ordinary
 one. The sweep found two more of the class: a name made at run time (RL-1247) and a str subclass's object as a key (RL-1248);
-and, of an ordinary dict, another sight of D-48's difference (RL-1249)."""
+and, of an ordinary dict, another sight of what was D-48 (RL-1249: 111 rows, until the table got its kind, Question 95)."""
 from __future__ import annotations
 
 import os
@@ -323,10 +323,7 @@ def test_every_walk_of_an_instances_dict_changed_at_a_step() -> None:
         got = subprocess.run([str(build(prog, "prog.py"))], capture_output=True, text=True, check=True, cwd=tmp, env=env)
     theirs, ours = ref.stdout.splitlines(), got.stdout.splitlines()
     assert len(theirs) == len(ours) == 7_360
-    differ = [a.split()[:3] for a, b in zip(theirs, ours, strict=True) if a != b]
-    # all that is left is D-48's: an ordinary dict of exact strs is rebuilt, its deleted entries' places with it, when it gets its
-    # first other key (RL-1203, RL-1249); compiled keeps the places
-    assert [d for d in differ if d[1:] != ["plain", "c_plain"]][:10] == [] and len(differ) == 111
+    assert [(a, b) for a, b in zip(theirs, ours, strict=True) if a != b][:10] == []
     assert (got.stderr, ref.stderr) == ("", "")
     # the sweep reaches what it is for: a walk that skips an entry, one that ends early, one whose keys changed under it
     assert "w_keys own c_again 0 z z a z | None | b a z" in theirs

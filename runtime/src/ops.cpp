@@ -10,6 +10,7 @@
 
 namespace bella {
 void refuse_own_hash_name(Obj v);                // runtime/src/call.cpp: a str subclass's name whose hash or equality is its own
+void refuse_name_beside_own_key(Obj obj, Obj name);   // the same file: one the object's __dict__ has a key of a program's class for (RL-1253)
 
 // an int's value when it is an immediate's size: an immediate, a bool, or an int subclass's instance
 // holding one. A big int answers false here, and is_int true: a path that takes every int asks is_int.
@@ -1541,6 +1542,7 @@ Ref object_getattribute(Obj self, Args a) {
     const Str* n = as_str(a.pos(0));
     if (n == nullptr) raise_new("TypeError", "attribute name must be string, not '" + type_of(a.pos(0))->name + "'");
     refuse_own_hash_name(a.pos(0));              // as the builtin getattr's (the str subclass sweep)
+    refuse_name_beside_own_key(self, a.pos(0));
     if (is_kind(self, Kind::Class)) throw NotImplemented("object.__getattribute__ of a class");
     if (!type_lookup(type_of(self), BELLA_NAME("__getattr__")).is_unset())
         throw NotImplemented("object.__getattribute__ of an object whose class has __getattr__");
@@ -2554,8 +2556,9 @@ Ref build_map(std::initializer_list<Obj> keys, std::initializer_list<Obj> values
     Ref d = dict_new();
     if (const std::size_t n = values.size(); n > 5) {
         auto* made = static_cast<Dict*>(d.get().object());
-        if (n > (std::size_t{1} << 17) * 2 / 3) detail::rebuild(made, std::size_t{1} << 17);
-        else dict_resize_estimate(made, n);
+        const bool general = !std::all_of(keys.begin(), keys.end(), detail::is_exact_str_key);
+        if (n > (std::size_t{1} << 17) * 2 / 3) detail::rebuild(made, std::size_t{1} << 17, general);
+        else dict_resize_estimate(made, n, general);
     }
     auto k = keys.begin();
     for (Obj v : values) dict_set(static_cast<Dict*>(d.get().object()), *k++, v);
@@ -2664,7 +2667,7 @@ void dict_merge_dict(Dict* mp, Dict* other) {
         dict_clone_into(mp, other);                  // mp holds no entry: nothing to release
         return;
     }
-    if (dict_usable(mp) < other->used) dict_resize_estimate(mp, mp->used + other->used);
+    if (dict_usable(mp) < other->used) dict_resize_estimate(mp, mp->used + other->used, other->general);
     std::size_t orig = other->used;
     for (std::size_t pos = 0; pos < other->entries.size(); ++pos) {   // _PyDict_Next over the live table
         const auto& e = other->entries[pos];

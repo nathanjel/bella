@@ -56,12 +56,11 @@ def both(text: str) -> tuple[subprocess.CompletedProcess[str], subprocess.Comple
     return ref, got
 
 
-def test_d48_a_lookup_after_a_dicts_first_non_str_key_compares_as_its_own_table_has_it() -> None:
-    """RL-1203, D-48: CPython's globals, rebuilt at the str subclass key, probe the colliding key twice for `range`; the
-    compiled table, never rebuilt, once."""
+def test_a_lookup_after_a_dicts_first_non_str_key_compares_as_its_own_table_has_it() -> None:
+    """RL-1203: the globals, rebuilt at the str subclass key, probe the colliding key twice for `range`. The compiled table, never
+    rebuilt then, once: D-48, from 2026-12-11 until the table got its kind on 2026-12-20 (Question 95)."""
     runs = both(LOOKUPS)
     if runs is None:
         return
-    ref, got = runs
-    assert (ref.returncode, ref.stdout) == (0, "lookup\nlookup\n3\n"), ref
-    assert (got.returncode, got.stdout) == (0, "lookup\n3\n"), got
+    for side in runs:
+        assert (side.returncode, side.stdout) == (0, "lookup\nlookup\n3\n"), side

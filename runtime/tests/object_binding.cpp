@@ -556,6 +556,69 @@ struct World {
         }
         return true;
     }
+    // refmodel World.op_table: an ordinary dict through a run of steps, its table's slots, kind and keys after each
+    std::string table(std::istringstream& in) {
+        Ref held = Ref::steal(Obj::of(new DictObject()));
+        auto* d = static_cast<DictObject*>(held.get().object());
+        ++d->refs;                                   // made with no count: this function's
+        auto hash = [](Obj k) { return detail::key_hash(k); };
+        std::string out = "('value', [", what;
+        for (bool first = true; in >> what; first = false) {
+            std::string seen = "None", k, k2;
+            if (what == "store" || what == "setdefault" || what == "del") {
+                in >> k;
+                Obj key = ns_key(k);
+                if (what == "store") dict_store(d, key, Obj::small(1));
+                else if (what == "setdefault") dict_setdefault(d, key, hash(key), Obj::small(2));
+                else decref(dict_pop(d, key));
+            } else if (what == "popitem") {
+                if (d->used != 0) {
+                    dict_unsplit(d);
+                    dict_take_last(d);
+                }
+            } else if (what == "clear") {
+                dict_clear(d);
+            } else if (what == "clone") {
+                if (d->used != 0 && d->entries.size() * 2 / 3 <= d->used) {
+                    auto* to = new DictObject();
+                    ++to->refs;
+                    dict_clone_into(to, d);
+                    held = Ref::steal(Obj::of(to));
+                    d = to;
+                }
+            } else {                                 // walk: dictiter_iternextkey
+                std::size_t step, n = 0;
+                in >> step >> k >> k2;
+                Obj key = ns_key(k), fresh = ns_key(k2);
+                seen = "[";
+                std::size_t left = d->used;
+                for (std::size_t pos = 0;;) {
+                    while (pos < d->entries.size() && d->entries[pos].key.is_unset()) ++pos;
+                    if (pos >= d->entries.size()) break;
+                    if (left-- == 0) {
+                        seen += ", 'changed'";
+                        break;
+                    }
+                    seen += (n == 0 ? "" : ", ") + key_lit(d->entries[pos++].key);
+                    if (n++ == step && !dict_find(d, key).is_unset() && dict_find(d, fresh).is_unset()) {
+                        decref(dict_pop(d, key));
+                        dict_store(d, fresh, Obj::small(3));
+                    }
+                }
+                seen += "]";
+            }
+            out += std::string(first ? "" : ", ") + "('" + what + "', " + seen + ", " + std::to_string(d->indices.size()) + ", " + (d->general ? "True" : "False") + ", [";
+            bool one = true;
+            for (const auto& e : d->entries)
+                if (!e.key.is_unset()) {
+                    out += (one ? "" : ", ") + key_lit(e.key);
+                    one = false;
+                }
+            out += "])";
+        }
+        return out + "])";
+    }
+
     std::string ring(std::istringstream& in) {
         std::string classes_s, name, extra, tags_s, weaks_s, reviver, hold_s;
         in >> classes_s >> name >> extra >> tags_s >> weaks_s >> reviver >> hold_s;
@@ -776,6 +839,7 @@ struct World {
                 delattr(objects[i], intern(name));
                 return "('value', None)";
             }
+            if (op == "table") return table(in);
             if (op == "attribute_run") {            // refmodel World.op_attribute_run (C-9-18)
                 std::size_t i; int fill; std::string then, name, v;
                 in >> i >> fill >> then;

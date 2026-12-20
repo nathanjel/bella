@@ -284,12 +284,13 @@ and `test_typed_methods.py`; validated before it was committed by codex (review 
 **One block an instance (2026-12-19; Question 94's A).** An instance such as the row's `Point` was three allocations, the
 object, its cells and the order of its attributes; it is one (`docs/design.md`, "Instances"), so the storage of one whose
 attributes the class keeps in it is got and given back by one call of the allocator each, and the first store of such an
-attribute writes two bytes of order beside it. The methods row: 453.6M -> 408.8M instructions a repetition (402M to 417M
-between runs; CPython 559M), calls 10.8M -> 8.5M (CPython 2.4M), taken branches 49.6M -> 43.4M. `strings` +0.3 and `dicts`
-+0.4 per cent, the others as before. Compiling a typed unit (`rows`) takes 6.8 per cent more instructions and its code is 9
-per cent larger, a boxed one (`pycodestyle`) 1.7 and 1.8; the six targets run as many instructions as before (-0.4 to 0 per
-cent). On a quiet host (the median of seven interleaved rounds, each the best of five; before Question 94, after B1 and C,
-after A; CPython; Nuitka 4.4.3), in ms:
+attribute writes two bytes of order beside it. The methods row: 453.6M -> 408.6M instructions a repetition (the median of 24
+states of the heap at the loop's start, by the hash seed; 405M to 416M but for one at 450M, where the allocator's page for
+such blocks is full at the wrong moment and each birth takes its slow path; CPython 559M), calls 10.8M -> 8.5M (CPython
+2.4M), taken branches 49.6M -> 43.4M. `strings` +0.3 and `dicts` +0.4 per cent, the others as before. Compiling a typed unit
+(`rows`) takes 6.8 per cent more instructions and its code is 9 per cent larger, a boxed one (`pycodestyle`) 1.7 and 1.8;
+the six targets run as many instructions as before (-0.4 to 0 per cent). On a quiet host (the median of seven interleaved
+rounds, each the best of five; before Question 94, after B1 and C, after A; CPython; Nuitka 4.4.3), in ms:
 
 | Row | Before | B1, C | A | CPython | Nuitka | A, least, of CPython's least |
 | --- | --- | --- | --- | --- | --- | --- |

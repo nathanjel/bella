@@ -725,27 +725,22 @@ struct DictObject : Object {
                                                  // dummies, so their room is not usable again (dk_usable, RL-1139)
     std::uint64_t version = 0;                   // changes on every mutation
     std::uint64_t layout = 0;                    // changes when the table is rebuilt: a lookup restarts
+    bool general = false;                        // an ordinary dict's table (refmodel/table.py): a str table until its first key that is
+                                                 // no exact str, for which it is rebuilt, and a general one from then on, until clear()
     std::shared_ptr<SharedKeys> split;           // the class keys it shares, or null: an ordinary dict
     const Object* embedded = nullptr;            // the live object whose values these are (exposure)
     std::int64_t frozen_hash = -1;               // a frozendict's hash once asked (ma_hash); -1: not yet
     std::unique_ptr<Cells> cells;                // a module's namespace: the cells of its module's globals (B2); else null
     DictObject();
-    void unsplit() {                             // an ordinary dict from now on: a table of its own, so a lookup under way starts again
-        split.reset();
-        ++layout;
-    }
     // insert_split_key: a new exact str joins the shared keys, and the entry's key is theirs (for a str made at run time, the
-    // interned one: D-03; RL-1247); with the keys full the dict is an ordinary one. The key the entry takes
+    // interned one: D-03; RL-1247). The key the entry takes, or Unset: the keys are full, and the dict is to be an ordinary one
     Obj note_key(Obj key) {
         const Str* n = static_cast<const Str*>(key.object());
         if (const Str* k = split->equal(n)) return Obj::of(k);
-        if (split->left > 0) {
-            n = intern(n->text);
-            split->note(n);
-            return Obj::of(n);
-        }
-        unsplit();
-        return key;
+        if (split->left == 0) return Obj{};
+        n = intern(n->text);
+        split->note(n);
+        return Obj::of(n);
     }
 };
 
@@ -777,6 +772,7 @@ inline bool key_eq(Obj a, Obj b) {
     return is_str(a) && is_str(b) && static_cast<const Str*>(a.object())->text == static_cast<const Str*>(b.object())->text;
 }
 inline std::size_t usable(const DictObject* d) { return d->indices.size() * 2 / 3; }
+inline constexpr std::size_t SHARED_KEYS_SIZE = 64;   // a class's shared keys' slots (NEXT_LOG2_SHARED_KEYS_MAX_SIZE)
 
 // The cells follow the dict's keys (refmodel RefNamespace._entered, _left): an entry made for a name of the layout is its
 // cell's; a key that is not an exact str makes the namespace general; an entry gone leaves its cell referring to none
@@ -879,7 +875,7 @@ restart:
             if (e.hash == hash) {
                 std::uint64_t layout = d->layout;
                 Obj start = e.key;
-                incref(start);
+                incref_here(start);
                 bool eq;
                 try {
                     eq = key_eq(start, key);
@@ -910,8 +906,10 @@ restart:
     return d->indices.empty() ? std::pair{std::size_t{0}, DKIX_EMPTY} : probe(d, key, hash);
 }
 
-// dictresize to calculate_log2_keysize(minsize): the smallest power of two at least minsize, and 8
-inline void rebuild(DictObject* d, std::size_t minsize) {
+// dictresize to calculate_log2_keysize(minsize): the smallest power of two at least minsize, and 8. `general`: the new table is
+// to be one of any keys (a general table stays one)
+inline void rebuild(DictObject* d, std::size_t minsize, bool general = false) {
+    if (general) d->general = true;
     std::size_t size = 8;
     while (size < minsize) size <<= 1;
     std::vector<DictObject::Entry> live;
@@ -951,12 +949,31 @@ inline void close_up(DictObject* d, std::size_t ix) {
     ++d->taken;
 }
 
+// dictresize of a split table: an ordinary dict from now on, its entries in a combined table of its own; a lookup under way starts
+// again (refmodel RefTable.from_split; RL-1250)
+inline void unsplit(DictObject* d, std::size_t minsize, bool general = false) {
+    d->split.reset();
+    rebuild(d, minsize, general);
+}
+
 // insert_combined_dict: a key the lookup did not find goes at the end, at the slot the lookup
 // found, or after a resize (to three times the entries in use) at the first free one; the key's
 // count is taken here, value's is the caller's. The table is full when dk_usable is spent: every
-// entry made since it was built counts, those popitem gave back too (RL-1139)
+// entry made since it was built counts, those popitem gave back too (RL-1139). A str table's first key that is no exact
+// str has it rebuilt as a general one first (refmodel RefTable.store; RL-1203, RL-1249)
 inline void insert_new(DictObject* d, Obj key, std::int64_t hash, Obj value, std::size_t slot) {
-    if (d->split) key = d->note_key(key);
+    if (d->split) {
+        const bool exact = is_exact_str_key(key);
+        if (Obj shared = exact ? d->note_key(key) : Obj{}; !shared.is_unset()) {
+            key = shared;
+        } else {
+            unsplit(d, d->used * 3, !exact);
+            slot = find_empty_slot(d, hash);
+        }
+    } else if (!d->general && !is_exact_str_key(key)) [[unlikely]] {
+        rebuild(d, d->used * 3, true);
+        slot = find_empty_slot(d, hash);
+    }
     if (d->entries.size() + d->taken >= usable(d)) {
         rebuild(d, d->used * 3);
         slot = find_empty_slot(d, hash);
@@ -982,11 +999,10 @@ inline Obj dict_find(DictObject* d, Obj key) { return dict_find(d, key, detail::
 // ordinary, after the lookup (insert_combined_dict; one the dict has is replaced and it stays split, RL-1232); a new str key
 // joins its shared keys while there is room.
 inline Obj dict_put(DictObject* d, Obj key, std::int64_t hash, Obj value) {
-    if (d->indices.empty()) detail::rebuild(d, 0);
+    if (d->indices.empty()) detail::rebuild(d, 0, !d->split && !detail::is_exact_str_key(key));   // insert_to_emptydict
     auto [slot, ix] = detail::probe(d, key, hash);
     ++d->version;
     if (ix >= 0) return std::exchange(d->entries[static_cast<std::size_t>(ix)].value, value);
-    if (d->split && !detail::is_exact_str_key(key)) d->unsplit();
     detail::insert_new(d, key, hash, value, slot);
     return Obj{};
 }
@@ -1006,18 +1022,22 @@ inline void dict_store(DictObject* d, Obj key, std::int64_t hash, Obj value) {
 // dict.setdefault(key, dflt): one lookup; a missing key is inserted where it was looked for
 // (dict_setdefault_ref_lock_held). Returns the value now under key, borrowed.
 inline Obj dict_setdefault(DictObject* d, Obj key, std::int64_t hash, Obj dflt) {
-    if (d->indices.empty()) detail::rebuild(d, 0);
+    if (d->indices.empty()) detail::rebuild(d, 0, !d->split && !detail::is_exact_str_key(key));
     auto [slot, ix] = detail::probe(d, key, hash);
     if (ix >= 0) return d->entries[static_cast<std::size_t>(ix)].value;
-    if (d->split && !detail::is_exact_str_key(key)) d->unsplit();   // a new key only, after the lookup (RL-1232)
     ++d->version;
     incref(dflt);
     detail::insert_new(d, key, hash, dflt, slot);
     return dflt;
 }
-// dictresize(estimate_log2_keysize(n)), before a bulk insert of n entries (the caller's condition)
-inline void dict_resize_estimate(DictObject* d, std::size_t n) { detail::rebuild(d, (n * 3 + 1) / 2); }
-inline std::size_t dict_usable(const DictObject* d) { return detail::usable(d); }
+// dictresize(estimate_log2_keysize(n)), before a bulk insert of n entries (the caller's condition), the table general when
+// what the entries come from is
+inline void dict_resize_estimate(DictObject* d, std::size_t n, bool general = false) {
+    d->split.reset();
+    detail::rebuild(d, (n * 3 + 1) / 2, general);
+}
+// USABLE_FRACTION(DK_SIZE(keys)): a split table's are its class's, of 64 slots
+inline std::size_t dict_usable(const DictObject* d) { return d->split ? detail::SHARED_KEYS_SIZE * 2 / 3 : detail::usable(d); }
 inline void dict_store(DictObject* d, Obj key, Obj value) { dict_store(d, key, detail::key_hash(key), value); }
 
 // Removes key and releases the key; returns its value with its count, or Unset when absent.
@@ -1061,6 +1081,7 @@ inline std::vector<std::pair<Obj, Obj>> dict_take_all(DictObject* d) {
         if (!e.key.is_unset()) out.emplace_back(e.key, e.value);
     d->entries.clear();
     d->indices.clear();
+    d->general = false;                          // Py_EMPTY_KEYS
     d->used = 0;
     d->taken = 0;
     ++d->version;
@@ -1111,8 +1132,10 @@ inline void dict_clear(DictObject* d) {
     if (d->embedded == nullptr) d->split.reset();
     detail::release_entries(dict_take_all(d), split.get());
 }
-// dict.popitem()'s first step: a split dict becomes ordinary.
-inline void dict_unsplit(DictObject* d) { d->unsplit(); }
+// dict.popitem()'s first step: a split dict becomes ordinary, its table as large as its class's keys'.
+inline void dict_unsplit(DictObject* d) {
+    if (d->split) detail::unsplit(d, detail::SHARED_KEYS_SIZE);
+}
 // clone_combined_dict_keys (and copy_values for a split dict): `to`, empty, takes from's table as
 // it stands, deleted entries and all; no key is compared. A split dict's copy shares its keys.
 inline void dict_clone_into(DictObject* to, const DictObject* from) {   // `to` a new dict: a copy has no cells
@@ -1124,7 +1147,8 @@ inline void dict_clone_into(DictObject* to, const DictObject* from) {   // `to` 
         }
     to->indices = from->indices;
     to->used = from->used;
-    to->taken = from->taken;                     // the keys object is copied whole, dk_usable with it
+    to->taken = from->taken;                     // the keys object is copied whole, dk_usable and its kind with it
+    to->general = from->general;
     to->split = from->split;
     ++to->version;
     ++to->layout;
@@ -2806,7 +2830,7 @@ namespace detail {
 template <class T>
 inline void unshare(T* obj) {
     expose_dict(obj);
-    obj->dict->unsplit();
+    unsplit(obj->dict, obj->dict->used * 3);
     obj->dict->embedded = nullptr;
 }
 }  // namespace detail

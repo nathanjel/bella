@@ -1346,7 +1346,8 @@ Ref i_pop_hashed(Obj, Args a) {                  // (dict, key, hash, default)
     positional_only(a, "_pop_hashed", 4, 4);
     std::int64_t h = 0;
     int_fits_i64(a.pos(2), h);
-    Obj found = dict_pop(static_cast<Dict*>(a.pos(0).object()), a.pos(1), h);
+    auto* d = static_cast<Dict*>(a.pos(0).object());
+    Obj found = d->used == 0 ? Obj{} : dict_pop(d, a.pos(1), h);   // _PyDict_Pop_KnownHash
     if (found.is_unset()) return Ref::share(a.pos(3));
     return Ref::steal(found);
 }
