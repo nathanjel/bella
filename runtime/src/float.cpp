@@ -91,6 +91,7 @@ Ref float_pow(double iv, double iw) {            // float_pow, whose special cas
     return float_ref(ix);
 }
 
+}  // namespace
 bool ordered_double(CmpOp op, double a, double b) {
     switch (op) {
         case CmpOp::Lt: return a < b;
@@ -101,6 +102,7 @@ bool ordered_double(CmpOp op, double a, double b) {
         default: return a >= b;
     }
 }
+namespace {
 
 // PyOS_string_to_double on [s, last), with no error for what it cannot read: `end` says where it stopped
 double parse_double(const char* s, const char* last, const char*& end) {

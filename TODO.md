@@ -768,6 +768,14 @@ enters); typed method bodies over a program's classes back to the author; C3's l
   whose prelude imports a library module only inside a function (`_json`'s `json.decoder`), reach it through their Python
   parent today; a direct import of such a C module that takes that path stops by name.
 
+## Phase 2.5
+
+Decided 2026-12-20 (DECISIONS): wider typed code first, then imports and the general code, then C5, C6, the emitter's port onto L4, G1 and the small steps left of F.
+
+* **The baseline** (2026-12-20, seven programs the typed path has nothing for: escape times, n bodies, a spectral norm, a product of matrices, Collatz lengths, a sieve, a text scan): 1.7 to 7.2 times CPython's time, where Nuitka 4.4.4 takes 0.5 to 1.8.
+* **Two plain numbers go to their arithmetic first** (2026-12-20): exact floats, with each other or a small int, no longer pass the questions for dates, complex numbers and in-place sequences; escape times 310 -> 197 ms (CPython 55), n bodies 185 -> 135, the matrices 42 -> 33; phase 2's rows run the same instructions.
+* **How a float is held**: with the author (floats in the word, then doubles in machine locals; or the second alone). The plan's first draft was reviewed by codex (A72).
+
 ## After Gate 0
 
 * Consolidate the documents (review log D-2): rewrite design sections 3-10 around the final

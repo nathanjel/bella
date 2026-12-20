@@ -9,6 +9,7 @@
 #include <tuple>
 
 namespace bella {
+bool ordered_double(CmpOp op, double a, double b);   // runtime/src/float.cpp: two doubles compared
 void refuse_own_hash_name(Obj v);                // runtime/src/call.cpp: a str subclass's name whose hash or equality is its own
 void refuse_name_beside_own_key(Obj obj, Obj name);   // the same file: one the object's __dict__ has a key of a program's class for (RL-1253)
 
@@ -439,10 +440,14 @@ Ref i_sequence_concat(Obj, Args a) {
     raise_new("TypeError", "'" + type_of(s)->name + "' object can't be concatenated");
 }
 
+// an exact int that is an immediate, or an exact float: no class of the program's and no method of its own to ask
+[[gnu::always_inline]] inline bool plain_number(Obj v) { return v.is_small() || is_kind(v, Kind::Float); }
+
 // binary_op1: the operands' number slots, NotImplemented when both decline
 Ref binary_op1(BinOp op, Obj a, Obj b) {
     std::int64_t x, y;
     if (op != BinOp::MatMul && as_exact_int(a, x) && as_exact_int(b, y)) return int_binary(op, x, y, is_kind(a, Kind::Bool) && is_kind(b, Kind::Bool));
+    if (plain_number(a) && plain_number(b) && op != BinOp::MatMul) return float_binary(op, a, b);   // one is a float: two ints are done
     if (!is_heap_obj(a) && !is_heap_obj(b) && !is_subclass_instance(a) && !is_subclass_instance(b)) return native_binary(op, a, b);
     ClassObject *ta = type_of(a), *tb = type_of(b);
     const char* rname = BIN_NAMES[static_cast<int>(op)][1];
@@ -496,6 +501,9 @@ Ref binary_impl(BinOp op, Obj a, Obj b) {
 Ref inplace_impl(BinOp op, Obj a, Obj b) {
     // two exact strs: str has no __iadd__ and no number slot, so PyNumber_InPlaceAdd comes to PyUnicode_Concat as `+` does
     if (op == BinOp::Add && is_exact_str(a) && is_exact_str(b)) return concat_str(a, b);
+    if (plain_number(a) && plain_number(b)) {        // int and float have no in-place slot: PyNumber_InPlace* is binary_op1's
+        if (Ref r = binary_op1(op, a, b); !not_implemented(r)) return r;
+    }
     const char* iname = BIN_NAMES[static_cast<int>(op)][2];
     bool sequence_inplace = (op == BinOp::Add || op == BinOp::Mul) && a.is_object() && sequence_slot_of(a, bin_name(op, 2));
     if ((is_heap_obj(a) || overridden(a, iname)) && !sequence_inplace) {
@@ -806,6 +814,7 @@ Ref compare(CmpOp op, Obj a, Obj b) {
         case CmpOp::NotIn: return Ref::steal(boolean(!contains(b, a)));
         default: break;
     }
+    if (is_kind(a, Kind::Float) && is_kind(b, Kind::Float)) return Ref::steal(boolean(ordered_double(op, float_value(a), float_value(b))));   // exact floats
     if (set_like_view(a)) {                      // dictview_richcompare: the view's own slot (nothing subclasses a view)
         Ref r = dictview_compare(op, a, b);
         if (!not_implemented(r)) return r;
