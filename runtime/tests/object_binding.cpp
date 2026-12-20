@@ -586,6 +586,21 @@ struct World {
                     held = Ref::steal(Obj::of(to));
                     d = to;
                 }
+            } else if (what == "shared") {           // a fresh object's dict, which `k` ends the sharing of
+                std::size_t n, gone;
+                in >> n >> gone >> k;
+                d = new DictObject();
+                ++d->refs;
+                held = Ref::steal(Obj::of(d));
+                d->split = std::make_shared<SharedKeys>();
+                for (std::size_t i = 0; i < n; ++i) dict_store(d, ns_key("n:a" + std::to_string(i)), Obj::small(1));
+                if (gone < n) decref(dict_pop(d, ns_key("n:a" + std::to_string(gone))));
+                if (k == "popitem") {
+                    dict_unsplit(d);
+                    dict_take_last(d);
+                } else {
+                    dict_store(d, ns_key(k), Obj::small(1));
+                }
             } else {                                 // walk: dictiter_iternextkey
                 std::size_t step, n = 0;
                 in >> step >> k >> k2;

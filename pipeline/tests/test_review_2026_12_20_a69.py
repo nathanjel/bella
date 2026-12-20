@@ -141,6 +141,80 @@ for first in keys:
         print(*row, len(d), [type(k).__name__ for k in d])
 '''
 
+HOLDERS = '''
+import functools
+import io
+import sys
+import types
+import weakref
+from collections.abc import Callable
+from typing import cast
+
+class Plain(str):
+    pass
+
+class Stored(str):
+    def __hash__(self) -> int:
+        return str.__hash__(self)
+
+    def __eq__(self, other: object) -> bool:
+        print("eq", type(other).__name__)
+        return isinstance(other, Plain)
+
+class C: ...
+class Error(ValueError): ...
+class Int(int): ...
+class Float(float): ...
+class Str(str): ...
+class Bytes(bytes): ...
+class List(list[int]): ...
+class Dict(dict[str, int]): ...
+class Tuple(tuple[int, ...]): ...
+class Set(set[int]): ...
+class Text(io.StringIO): ...
+class Slots:
+    __slots__ = ("__dict__",)
+
+def function() -> None: ...
+
+class Methods:
+    def bound(self) -> None: ...
+
+    @staticmethod
+    def static() -> None: ...
+
+    @classmethod
+    def of(cls) -> None: ...
+
+@functools.lru_cache
+def cached() -> None: ...
+
+kept = C()
+
+HOLDERS: dict[str, Callable[[], object]] = {
+    "C": C, "Error": Error, "Int": Int, "Float": Float, "Str": Str, "Bytes": Bytes, "List": List, "Dict": Dict, "Tuple": Tuple, "Set": Set,
+    "Text": Text, "Slots": Slots, "module": lambda: types.ModuleType("m"), "function": lambda: function,
+    "namespace": types.SimpleNamespace, "partial": lambda: functools.partial(print), "error": ValueError,
+    "bound": lambda: Methods().bound, "of": lambda: Methods.of, "static": lambda: Methods.__dict__["static"],
+    "classmethod": lambda: Methods.__dict__["of"], "cached": lambda: cached, "proxy": lambda: weakref.proxy(kept),
+}
+WAYS: dict[str, Callable[[object, str], object]] = {
+    "getattr": lambda x, n: getattr(x, n, 0), "hasattr": hasattr, "delattr": lambda x, n: delattr(x, n),
+    "get": object.__getattribute__, "delete": object.__delattr__,
+}
+for holder in sys.argv[1].split(","):
+    for way in sys.argv[2].split(","):
+        x = HOLDERS[holder]()
+        d = cast(dict[str, int], vars(x))
+        d[Stored("q")] = 17
+        try:
+            print(holder, way, WAYS[way](x, Plain("q")), flush=True)
+        except AttributeError:
+            print(holder, way, "missing", flush=True)
+        print(len(d), flush=True)
+        d.clear()
+'''
+
 
 def _both(source: str) -> tuple[subprocess.CompletedProcess[str], subprocess.CompletedProcess[str]]:
     from pipeline.build import build
@@ -176,6 +250,32 @@ def test_rl_1253_a_key_with_a_built_in_types_eq_does_not_stop() -> None:
     ref, got = _both(BUILT_IN_EQ)
     assert (got.returncode, got.stdout, got.stderr) == (0, ref.stdout, "")
     assert len(ref.stdout.splitlines()) == 64
+
+
+def test_rl_1253_every_kind_of_object_matches_or_stops() -> None:
+    """Each kind of object with a __dict__ and each way to ask by a name: CPython's output, or the stop by name before any of it."""
+    if not _HAVE_CXX:
+        return
+    from pipeline.build import build
+    holders = ["C", "Error", "Int", "Float", "Str", "Bytes", "List", "Dict", "Tuple", "Set", "Text", "Slots", "module", "function", "namespace",
+               "partial", "error", "bound", "of", "static", "classmethod", "cached", "proxy"]
+    ways = ["getattr", "hasattr", "delattr", "get", "delete"]
+    with tempfile.TemporaryDirectory() as tmp:
+        prog = Path(tmp, "prog.py")
+        prog.write_text(HOLDERS, encoding="utf-8")
+        env = {**os.environ, "PYTHONHASHSEED": "0"}
+        exe = str(build(prog, "prog.py"))
+        silent = []
+        for holder in holders:
+            asked = False
+            for way in ways:
+                ref = subprocess.run([sys.executable, str(prog), holder, way], capture_output=True, text=True, check=True, cwd=tmp, env=env)
+                got = subprocess.run([exe, holder, way], capture_output=True, text=True, check=False, cwd=tmp, env=env)
+                asked = asked or "eq Plain" in ref.stdout
+                if not (got.returncode == 70 and "eq" not in got.stdout and "bella: not implemented" in got.stderr) and got.stdout != ref.stdout:
+                    silent.append((holder, way, got.returncode, got.stdout, got.stderr[-200:]))
+            assert asked, holder                                 # CPython hands the key's __eq__ the object given, by one way at least
+    assert silent == []
 
 
 if __name__ == "__main__":

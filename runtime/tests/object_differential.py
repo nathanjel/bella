@@ -90,8 +90,10 @@ def encode(op: tuple[Any, ...]) -> str:
         return f"store_run {args[0]} {args[1]} {','.join(str(v) for v in args[2])}"
     if kind == "attribute_run":
         return f"attribute_run {args[0]} {args[1]} {args[3]} " + " ".join(f"{n} {'-' if v is None else value(v)}" for n, v in args[2])
-    if kind == "table":                       # each step: its name, then a walk's step, then its keys
-        return "table " + " ".join(f"{w} {' '.join(str(a) if w == 'walk' and i == 0 else key(a) for i, a in enumerate(rest))}".strip() for w, *rest in args[0])
+    if kind == "table":                       # each step: its name, then a walk's step or a shared start's two numbers, then its keys
+        plain = {"walk": 1, "shared": 2}
+        return "table " + " ".join(f"{w} {' '.join(str(a) if i < plain.get(w, 0) or a == 'popitem' else key(a) for i, a in enumerate(rest))}".strip()
+                                   for w, *rest in args[0])
     if kind == "construct":
         return f"construct {args[0]} {','.join(str(v) for v in args[1])}"
     if kind in ("set", "set_class_attr"):

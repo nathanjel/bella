@@ -36,7 +36,7 @@ from typing import Any
 
 from refmodel import collector
 from refmodel import objects as O
-from refmodel.table import KEYS_HEADER, RefTable, usable_fraction
+from refmodel.table import KEYS_HEADER, SPLIT_SIZE, RefTable, usable_fraction
 from refmodel.objects import UNSET, ModelError, RefClass, RefObject, RefWeak, Runtime, Site, decref, incref, make_descriptor_class, release_held, weak_ref
 
 ABSENT = "<absent>"                 # what getattr with a default answers for a name nothing provides (op_optget)
@@ -591,7 +591,9 @@ class World:
     def op_table(self, steps: tuple[tuple[Any, ...], ...]) -> tuple[Outcome, Outcome]:
         """A fresh ordinary dict through a run of steps (refmodel/table.py): its table's slots and kind and its keys after each.
         CPython's slots and kind are read from its size. A walk ("walk", step, key, new) deletes `key` and stores `new` at its
-        step, if the one is there and the other not, and says what it visited."""
+        step, if the one is there and the other not, and says what it visited. ("shared", n, gone, last) starts again with the
+        dict of a fresh object of n attributes, less one, which `last` ends the sharing of: popitem, or a key that is no exact
+        str (RL-1250)."""
         t = RefTable()
         d: dict[Any, Any] = {}
         om: list[Any] = []
@@ -612,6 +614,22 @@ class World:
                 if d:
                     t.popitem()
                     d.popitem()
+            elif what == "shared":
+                n, gone, last = args
+                x = type("C", (), {})()
+                for i in range(n):
+                    setattr(x, f"a{i}", 1)
+                d = vars(x)
+                d.pop(f"a{gone}", None)
+                live = [(k, v) for k, v in d.items()]
+                if last == "popitem":
+                    t = RefTable.from_split(live, SPLIT_SIZE)
+                    t.popitem()
+                    d.popitem()
+                else:
+                    t = RefTable.from_split(live, general=True)
+                    t.store(self._ns_key(last), 1)
+                    d[self._ns_key(last)] = 1
             elif what == "clear":
                 t.clear()
                 d.clear()
@@ -1674,6 +1692,10 @@ class World:
             steps.append(("store", key()) if pick < 0.45 else ("del", key()) if pick < 0.68 else ("popitem",) if pick < 0.74
                          else ("setdefault", key()) if pick < 0.82 else ("clone",) if pick < 0.86 else ("clear",) if pick < 0.88
                          else ("walk", rng.randrange(4), key(), key()))
+        if rng.random() < 0.3:
+            n = rng.randrange(2, 24)
+            last = "popitem" if rng.random() < 0.5 else ("S", f"a{rng.randrange(n, 24)}") if rng.random() < 0.5 else rng.randrange(12)
+            steps.insert(rng.randrange(len(steps)), ("shared", n, rng.randrange(n + 4), last))
         return ("table", tuple(steps))
 
     def random_ns_op(self, rng: random.Random) -> tuple[Any, ...]:

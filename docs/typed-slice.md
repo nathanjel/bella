@@ -312,6 +312,29 @@ two older defects came out: RL-1243 (a garbage class's cached lookup, met in the
 values die in). codex's review of the step (A68) found no difference of it, and the older class of RL-1245 to RL-1248 (walks
 of an instance's dict).
 
+**What a container has just taken, and a display run again (2026-12-20; Question 95's H and K).** `json` was the one row
+over CPython's time. H: the release of a display's temporary or an append's value, right after the container took it, notes
+no candidate for the collector (`docs/design.md`, the collector; `C-9-19`): 212.7M -> 177.3M instructions a repetition. K: a
+display whose keys are distinct str constants copies the hashes and index slots its place kept from an earlier run
+(`docs/design.md`, "A display of constant names"; `C-6-36`): 162.7M (CPython 197M). With them went D-48's end, the kind on
+every dict's table (`C-6-35`), which no row's count shows: `dicts` 924.9M -> 925.4M, the others as before. On a quiet host
+(the median of seven interleaved rounds, each the best of five; before H, with H, with all three; CPython; Nuitka 4.4.3), in
+ms:
+
+| Row | Before | H | All three | CPython | Nuitka | All three, least, of CPython's least |
+| --- | --- | --- | --- | --- | --- | --- |
+| `methods` | 53.3 | 53.8 | 54.4 | 61.5 | 110.3 | 0.89 |
+| `fib` | 12.9 | 13.5 | 13.2 | 32.0 | 45.2 | 0.41 |
+| `loop` | 10.5 | 13.4 | 13.5 | 156.0 | 115.7 | 0.08 |
+| `strings` | 88.7 | 87.8 | 86.8 | 97.1 | 91.3 | 0.90 |
+| `dicts` | 133.7 | 134.3 | 132.3 | 149.2 | 138.1 | 0.88 |
+| `sort` | 57.0 | 57.1 | 56.6 | 87.4 | 82.8 | 0.65 |
+| `json` | 34.5 | 26.8 | 25.4 | 28.2 | 28.7 | 0.89 |
+
+Every row is within CPython's time here; phase 2's bar is judged on the full bench, not on this. `loop` runs the same
+instructions in all three builds (130.7M), so its 3 ms are not the steps' work: where the code landed is the likely cause,
+as when it went the other way with A.
+
 ## 7. Loop regions: `strings` and `dicts` (C3, Question 87's 2 A; the author's B on Question 89, 2026-12-12)
 
 ```python

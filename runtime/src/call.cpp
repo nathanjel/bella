@@ -868,13 +868,23 @@ bool own_eq(const ClassObject* c) {              // its __eq__ is from a class s
 // nothing of the program's run, and the answer is the same for either
 void refuse_name_beside_own_key(Obj obj, Obj name) {
     if (is_exact_str(name)) return;
-    with_attribute_storage(obj, [&](auto* inst) {
-        if (inst->dict == nullptr || (inst->dict->split && !inst->dict->general)) return;   // shared keys are exact strs
+    auto refuse = [&](const DictObject* d) {
+        if (d == nullptr || (d->split && !d->general)) return;   // shared keys are exact strs
         const std::int64_t hash = hash_of(name);
-        for (const auto& e : inst->dict->entries)
+        for (const auto& e : d->entries)
             if (!e.key.is_unset() && e.hash == hash && own_eq(type_of(e.key)))
                 throw NotImplemented("an attribute name of a subclass of str, on an object whose __dict__ has a key of the program's own class with its hash (CPython has it; the runtime does not yet)");
-    });
+    };
+    if (obj.is_object() && obj.object()->cls->weak_proxy)                             // proxy_getattr: the object it stands for
+        if (Object* reached = weak_target(weak_record(obj.object())); reached != nullptr) obj = Obj::of(reached);
+    if (is_kind(obj, Kind::Method)) obj = static_cast<Method*>(obj.object())->func;   // method_getattro asks the function
+    if (is_kind(obj, Kind::Module)) {
+        refuse(program_dict(static_cast<Module*>(obj.object())));
+    } else if (is_kind(obj, Kind::PyFunction)) {
+        if (Obj d = static_cast<PyFunction*>(obj.object())->dict.get(); !d.is_unset()) refuse(static_cast<Dict*>(d.object()));
+    } else {
+        with_attribute_storage(obj, [&](auto* inst) { refuse(inst->dict); });
+    }
 }
 // what CPython's dict keeps as its key is the object given: a store by a subclass of str's object stops (setattr, object.__setattr__)
 void refuse_subclass_name_store(Obj v) {
