@@ -1621,6 +1621,19 @@ BELLA_INLINE Ref order(Obj a, Obj b) {
 #endif
     return compare(op, a, b);
 }
+// A comparison whose answer only decides a branch (COMPARE_OP, TO_BOOL, POP_JUMP_IF: the emitter's branch_on_order): two
+// immediate ints or two floats in the word are in order or not here, and that is the branch; their answer would be True or
+// False itself, whose truth nothing is asked for. Never one of each (an int against a float is compared exactly by the
+// protocol, not as two doubles), and anything else is the comparison, the releases, the truth and the test as written, from
+// the start. Review A74's conditions.
+template <CmpOp op>
+BELLA_INLINE bool order_here([[maybe_unused]] Obj a, [[maybe_unused]] Obj b, [[maybe_unused]] bool& answer) {
+#ifdef __OPTIMIZE__
+    if (a.is_small() && b.is_small()) { answer = in_order<op>(a.small_value(), b.small_value()); return true; }
+    if (a.is_float_word() && b.is_float_word()) { answer = in_order<op>(a.word_float(), b.word_float()); return true; }
+#endif
+    return false;
+}
 inline bool is_true(const Ref& b) { return is_true_obj(b.get()); }
 BELLA_HOT_INLINE bool test(Ref& b) {      // an If consumes its test
     bool v = is_true(b);

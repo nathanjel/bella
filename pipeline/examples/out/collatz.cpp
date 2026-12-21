@@ -83,12 +83,19 @@ rt::Ref module_body(rt::Module* m) {
             frame.line = 19;
             t3 = rt::load_module_name(M, GLOBALS, 5, S_s);
             t4 = rt::load_module_name(M, GLOBALS, 1, S_longest);
-            t5 = rt::order<rt::CmpOp::Gt>(t3.get(), t4.get());
-            t4 = Ref{};
-            t3 = Ref{};
-            t6 = rt::truth_ref(t5.get());
-            t5 = Ref{};
-            if (rt::test(t6)) {
+            bool taken1;
+            if (rt::order_here<rt::CmpOp::Gt>(t3.get(), t4.get(), taken1)) {
+                t4 = Ref{};
+                t3 = Ref{};
+            } else {
+                t5 = rt::order<rt::CmpOp::Gt>(t3.get(), t4.get());
+                t4 = Ref{};
+                t3 = Ref{};
+                t6 = rt::truth_ref(t5.get());
+                t5 = Ref{};
+                taken1 = rt::test(t6);
+            }
+            if (taken1) {
                 frame.line = 20;
                 t3 = rt::load_module_name(M, GLOBALS, 5, S_s);
                 rt::store_module_name(M, GLOBALS, 1, S_longest, std::move(t3));
@@ -138,11 +145,17 @@ static Ref f_steps_annotate(rt::PyFunction* fn, rt::Args args) {
     Ref t1, t2, t3;
     frame.line = 4;
     t1 = rt::load_fast(_format0, "_format0");
-    t2 = rt::order<rt::CmpOp::Gt>(t1.get(), Obj::small(2));
-    t1 = Ref{};
-    t3 = rt::truth_ref(t2.get());
-    t2 = Ref{};
-    if (rt::test(t3)) {
+    bool taken1;
+    if (rt::order_here<rt::CmpOp::Gt>(t1.get(), Obj::small(2), taken1)) {
+        t1 = Ref{};
+    } else {
+        t2 = rt::order<rt::CmpOp::Gt>(t1.get(), Obj::small(2));
+        t1 = Ref{};
+        t3 = rt::truth_ref(t2.get());
+        t2 = Ref{};
+        taken1 = rt::test(t3);
+    }
+    if (taken1) {
         t1 = rt::builtin("NotImplementedError");
         rt::raise_type(t1.get(), Obj{}, false);
     }
@@ -178,20 +191,32 @@ static Ref f_steps(rt::PyFunction* fn, rt::Args args) {
     for (;; BELLA_LOOK()) {
         frame.line = 6;
         t1 = rt::load_fast(n, "n");
-        t2 = rt::order<rt::CmpOp::Ne>(t1.get(), Obj::small(1));
-        t1 = Ref{};
-        t3 = rt::truth_ref(t2.get());
-        t2 = Ref{};
-        if (rt::test(t3)) {
+        bool taken1;
+        if (rt::order_here<rt::CmpOp::Ne>(t1.get(), Obj::small(1), taken1)) {
+            t1 = Ref{};
+        } else {
+            t2 = rt::order<rt::CmpOp::Ne>(t1.get(), Obj::small(1));
+            t1 = Ref{};
+            t3 = rt::truth_ref(t2.get());
+            t2 = Ref{};
+            taken1 = rt::test(t3);
+        }
+        if (taken1) {
             frame.line = 7;
             t1 = rt::load_fast(n, "n");
             t2 = rt::arith<rt::BinOp::Mod>(t1.get(), Obj::small(2));
             t1 = Ref{};
-            t3 = rt::order<rt::CmpOp::Eq>(t2.get(), Obj::small(0));
-            t2 = Ref{};
-            t4 = rt::truth_ref(t3.get());
-            t3 = Ref{};
-            if (rt::test(t4)) {
+            bool taken2;
+            if (rt::order_here<rt::CmpOp::Eq>(t2.get(), Obj::small(0), taken2)) {
+                t2 = Ref{};
+            } else {
+                t3 = rt::order<rt::CmpOp::Eq>(t2.get(), Obj::small(0));
+                t2 = Ref{};
+                t4 = rt::truth_ref(t3.get());
+                t3 = Ref{};
+                taken2 = rt::test(t4);
+            }
+            if (taken2) {
                 frame.line = 8;
                 t1 = rt::load_fast(n, "n");
                 t2 = rt::arith<rt::BinOp::FloorDiv, true>(t1.get(), Obj::small(2));

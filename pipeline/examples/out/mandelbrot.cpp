@@ -157,12 +157,19 @@ rt::Ref module_body(rt::Module* m) {
                     frame.line = 34;
                     t5 = rt::load_module_name(M, GLOBALS, 12, S_n);
                     t6 = rt::load_module_name(M, GLOBALS, 3, S_limit);
-                    t7 = rt::order<rt::CmpOp::Eq>(t5.get(), t6.get());
-                    t6 = Ref{};
-                    t5 = Ref{};
-                    t8 = rt::truth_ref(t7.get());
-                    t7 = Ref{};
-                    if (rt::test(t8)) {
+                    bool taken1;
+                    if (rt::order_here<rt::CmpOp::Eq>(t5.get(), t6.get(), taken1)) {
+                        t6 = Ref{};
+                        t5 = Ref{};
+                    } else {
+                        t7 = rt::order<rt::CmpOp::Eq>(t5.get(), t6.get());
+                        t6 = Ref{};
+                        t5 = Ref{};
+                        t8 = rt::truth_ref(t7.get());
+                        t7 = Ref{};
+                        taken1 = rt::test(t8);
+                    }
+                    if (taken1) {
                         frame.line = 35;
                         t5 = rt::load_module_name(M, GLOBALS, 9, S_row);
                         t6 = rt::arith<rt::BinOp::Add, true>(t5.get(), Obj::small(1));
@@ -208,11 +215,17 @@ static Ref f_escape_time_annotate(rt::PyFunction* fn, rt::Args args) {
     Ref t1, t2, t3;
     frame.line = 7;
     t1 = rt::load_fast(_format0, "_format0");
-    t2 = rt::order<rt::CmpOp::Gt>(t1.get(), Obj::small(2));
-    t1 = Ref{};
-    t3 = rt::truth_ref(t2.get());
-    t2 = Ref{};
-    if (rt::test(t3)) {
+    bool taken1;
+    if (rt::order_here<rt::CmpOp::Gt>(t1.get(), Obj::small(2), taken1)) {
+        t1 = Ref{};
+    } else {
+        t2 = rt::order<rt::CmpOp::Gt>(t1.get(), Obj::small(2));
+        t1 = Ref{};
+        t3 = rt::truth_ref(t2.get());
+        t2 = Ref{};
+        taken1 = rt::test(t3);
+    }
+    if (taken1) {
         t1 = rt::builtin("NotImplementedError");
         rt::raise_type(t1.get(), Obj{}, false);
     }
@@ -269,12 +282,19 @@ static Ref f_escape_time(rt::PyFunction* fn, rt::Args args) {
         frame.line = 11;
         t1 = rt::load_fast(n, "n");
         t2 = rt::load_fast(limit, "limit");
-        t3 = rt::order<rt::CmpOp::Lt>(t1.get(), t2.get());
-        t2 = Ref{};
-        t1 = Ref{};
-        t4 = rt::truth_ref(t3.get());
-        t3 = Ref{};
-        if (rt::test(t4)) {
+        bool taken1;
+        if (rt::order_here<rt::CmpOp::Lt>(t1.get(), t2.get(), taken1)) {
+            t2 = Ref{};
+            t1 = Ref{};
+        } else {
+            t3 = rt::order<rt::CmpOp::Lt>(t1.get(), t2.get());
+            t2 = Ref{};
+            t1 = Ref{};
+            t4 = rt::truth_ref(t3.get());
+            t3 = Ref{};
+            taken1 = rt::test(t4);
+        }
+        if (taken1) {
             frame.line = 12;
             t1 = rt::load_fast(zr, "zr");
             t2 = rt::load_fast(zr, "zr");
@@ -299,11 +319,17 @@ static Ref f_escape_time(rt::PyFunction* fn, rt::Args args) {
             t3 = rt::arith<rt::BinOp::Add>(t1.get(), t2.get());
             t2 = Ref{};
             t1 = Ref{};
-            t4 = rt::order<rt::CmpOp::Gt>(t3.get(), Obj::small(16384));
-            t3 = Ref{};
-            t5 = rt::truth_ref(t4.get());
-            t4 = Ref{};
-            if (rt::test(t5)) {
+            bool taken2;
+            if (rt::order_here<rt::CmpOp::Gt>(t3.get(), Obj::small(16384), taken2)) {
+                t3 = Ref{};
+            } else {
+                t4 = rt::order<rt::CmpOp::Gt>(t3.get(), Obj::small(16384));
+                t3 = Ref{};
+                t5 = rt::truth_ref(t4.get());
+                t4 = Ref{};
+                taken2 = rt::test(t5);
+            }
+            if (taken2) {
                 frame.line = 15;
                 t1 = rt::load_fast(n, "n");
                 return std::move(t1);

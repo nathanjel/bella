@@ -72,12 +72,32 @@ BELLA_LEAN BELLA_LOOK BELLA_IS_LEAN
 # it, or that C++ reserves, is escaped.
 # The typed bodies' (pipeline/l4/lower.py): tvN, tvbN, tvaN, ctr_* and the guards' site_, fn_, held_, init_ and list_ (a region's
 # CALL_LIST_APPEND; review A60).
-_COMPILER_NAME = re.compile(r"^(t\d+|e\d+|h\d+|u\d+|gen1|cur1|fin\d+|ended\d+|raised\d+|after\d+|broke\d+|K_\d+|S_\w*|code_\w*|f_\w*|py\w*"
+_COMPILER_NAME = re.compile(r"^(t\d+|e\d+|h\d+|u\d+|gen1|cur1|fin\d+|ended\d+|raised\d+|after\d+|broke\d+|taken\d+|K_\d+|S_\w*|code_\w*|f_\w*|py\w*"
                             r"|tv\d+|tvb\d+|tva\d+|tvp\d+|ctr_\w*|(?:site|fn|held|init|list)_tvb?\d+|hold_tvb?\d+_(?:f|\d+)|closure\d+)$")
 
 _BINARY = {"+": "Add", "-": "Sub", "*": "Mul", "/": "TrueDiv", "//": "FloorDiv", "%": "Mod", "**": "Pow",
            "<<": "LShift", ">>": "RShift", "&": "And", "|": "Or", "^": "Xor", "@": "MatMul"}
 _HERE = frozenset({"Add", "Sub", "Mul", "TrueDiv", "FloorDiv", "Mod"})   # the operations rt::arith makes in place for two plain numbers
+_ORDERINGS = frozenset({"<", "<=", "==", "!=", ">", ">="})
+
+
+def _branch_on_order(body: tuple[G.Stmt, ...], k: int) -> int:
+    """How many statements from `body[k]` are a comparison whose answer only decides a branch, 0 where they are not that: an
+    ordering made into a temporary, the releases of its operands, the temporary's truth, its release, and the `If` on that
+    truth (what a condition's comparison lowers to: COMPARE_OP, TO_BOOL, POP_JUMP_IF)."""
+    first = body[k]
+    if not (isinstance(first, G.Let) and isinstance(first.op, G.Compare) and first.op.op in _ORDERINGS):
+        return 0
+    j = k + 1
+    while j < len(body) and isinstance(r := body[j], G.Release) and r.t != first.t:
+        j += 1
+    if j + 2 >= len(body):
+        return 0
+    truth, release, test = body[j], body[j + 1], body[j + 2]
+    if (isinstance(truth, G.Let) and truth.op == G.Truth(first.t) and release == G.Release(first.t) and isinstance(test, G.If)
+            and test.test == truth.t):
+        return j + 3 - k
+    return 0
 _COMPARE = {"<": "Lt", "<=": "Le", "==": "Eq", "!=": "Ne", ">": "Gt", ">=": "Ge", "in": "In", "not in": "NotIn",
             "is": "Is", "is not": "IsNot", "not-in": "NotIn", "is-not": "IsNot"}
 _UNARY = {"-": "unary_neg", "+": "unary_pos", "~": "unary_invert"}
@@ -1077,8 +1097,42 @@ class Emitter:
         self.exception_copy -= 1
 
     def block(self, body: tuple[G.Stmt, ...], indent: int) -> None:
-        for s in body:
-            self.stmt(s, indent)
+        k = 0
+        while k < len(body):
+            n = _branch_on_order(body, k)
+            if n:
+                self.branch_on_order(body[k:k + n], indent)
+            else:
+                self.stmt(body[k], indent)
+            k += n or 1
+
+    def branch_on_order(self, window: tuple[G.Stmt, ...], indent: int) -> None:
+        """A comparison whose answer only decides a branch (`_branch_on_order`): two plain numbers' order is the branch
+        (rt::order_here: two immediate ints or two floats in the word, whose answer would be True or False itself, with no
+        truth to ask and nothing to let go of); for any other operands the statements as they are, from the start. The
+        operands' releases are written in both arms, where they are, so a temporary is the same after either."""
+        compare, releases, test = window[0], window[1:-3], window[-1]
+        assert isinstance(compare, G.Let) and isinstance(compare.op, G.Compare) and isinstance(test, G.If)
+        taken = self.aux("taken")
+        self.add(indent, f"bool {taken};")
+        self.add(indent, f"if (rt::order_here<rt::CmpOp::{_COMPARE[compare.op.op]}>({self.atom(compare.op.a)}, "
+                         f"{self.atom(compare.op.b)}, {taken})) {{")
+        for r in releases:
+            self.stmt(r, indent + 1)
+        self.add(indent, "} else {")
+        for st in window[:-1]:
+            self.stmt(st, indent + 1)
+        self.add(indent + 1, f"{taken} = rt::test({self.tn(test.test.n)});")
+        self.add(indent, "}")
+        self.branch(taken, test.body, test.orelse, indent)
+
+    def branch(self, test: str, body: tuple[G.Stmt, ...], orelse: tuple[G.Stmt, ...], indent: int) -> None:
+        self.add(indent, f"if ({test}) {{")
+        self.block(body, indent + 1)
+        if orelse:
+            self.add(indent, "} else {")
+            self.block(orelse, indent + 1)
+        self.add(indent, "}")
 
     def stmt(self, s: G.Stmt, indent: int) -> None:
         a = self.atom
@@ -1114,12 +1168,7 @@ class Emitter:
                     self.add(indent + 1, f"{self.tn(t.n)} = std::move({arr}[{i}]);")
                 self.add(indent, "}")
             case G.If(test, body, orelse):
-                self.add(indent, f"if (rt::test({self.tn(test.n)})) {{")
-                self.block(body, indent + 1)
-                if orelse:
-                    self.add(indent, "} else {")
-                    self.block(orelse, indent + 1)
-                self.add(indent, "}")
+                self.branch(f"rt::test({self.tn(test.n)})", body, orelse, indent)
             case G.IfEnd(t, body, orelse):
                 self.add(indent, f"if (rt::is_end({self.tn(t.n)})) {{")
                 self.block(body, indent + 1)

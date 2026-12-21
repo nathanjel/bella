@@ -100,11 +100,17 @@ static Ref f_fib_annotate(rt::PyFunction* fn, rt::Args args) {
     Ref t1, t2, t3;
     frame.line = 4;
     t1 = rt::load_fast(_format0, "_format0");
-    t2 = rt::order<rt::CmpOp::Gt>(t1.get(), Obj::small(2));
-    t1 = Ref{};
-    t3 = rt::truth_ref(t2.get());
-    t2 = Ref{};
-    if (rt::test(t3)) {
+    bool taken1;
+    if (rt::order_here<rt::CmpOp::Gt>(t1.get(), Obj::small(2), taken1)) {
+        t1 = Ref{};
+    } else {
+        t2 = rt::order<rt::CmpOp::Gt>(t1.get(), Obj::small(2));
+        t1 = Ref{};
+        t3 = rt::truth_ref(t2.get());
+        t2 = Ref{};
+        taken1 = rt::test(t3);
+    }
+    if (taken1) {
         t1 = rt::builtin("NotImplementedError");
         rt::raise_type(t1.get(), Obj{}, false);
     }
