@@ -210,7 +210,11 @@ def _more(name: str) -> list[str]:
 # instructions. Padded: fib 13.1 to 10.8 ms, loop 12.8 to 10.6, collatz 20.1 to 17.0, the other rows and the size unchanged; no
 # effect on other processors (the author, 2026-12-21, Question 98).
 BRANCH_PADDING = ["-Wa,-mbranches-within-32B-boundaries"]
-PROGRAM_FLAGS = ["-O1", "-w", "-fno-tree-pta", *STACK_SHARING, *BRANCH_PADDING, *FP_FLAGS, *_more("BELLA_PROGRAM_FLAGS")]
+# -DBELLA_COUNTS_HERE: in a program's own units a handle's counts, a local's load and a condition's test are in place
+# (runtime/include/bella/object.hpp, Ref): 0.4 to 0.9 of the time of phase 2.5's int and float loops for 0.4 per cent more text; in the
+# library's and the preludes' units, which hold a million handles, the same would nearly double the text for no more speed.
+PROGRAM_FLAGS = ["-O1", "-w", "-fno-tree-pta", *STACK_SHARING, *BRANCH_PADDING, "-DBELLA_COUNTS_HERE", *FP_FLAGS,
+                 *_more("BELLA_PROGRAM_FLAGS")]
 PRELUDE_FLAGS = ["-O1", *DEBUG_FLAGS, "-fno-tree-pta", *STACK_SHARING, *BRANCH_PADDING, *FP_FLAGS, *_more("BELLA_PRELUDE_FLAGS")]     # the prelude's units are lowered Python, the program's kind of code: -O2 takes GCC 16
 #                                                               nine minutes on _io.py's unit alone, -O1 under a minute
 # The standard library's units at -O1, as a program's: the level is chosen by run time (the author, 2026-12-21: a unit is compiled

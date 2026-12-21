@@ -1334,8 +1334,14 @@ Ref dict_iter(Obj self);                                     // a dict's own ite
 void dict_merge_dict(Dict* target, Dict* other);             // dict_dict_merge, override: update and {**d}
 
 // ---- names (L2 NameRef kinds) ----
+// a local's load, a truth and an If's test are in place too in a program's units (BELLA_COUNTS_HERE, object.hpp's Ref)
+#ifdef BELLA_COUNTS_HERE
+#define BELLA_HOT_INLINE BELLA_HERE inline
+#else
+#define BELLA_HOT_INLINE inline
+#endif
 [[noreturn, gnu::cold]] void unbound_local(const char* name);   // UnboundLocalError
-inline Ref load_fast(const Ref& slot, const char* name) {
+BELLA_HOT_INLINE Ref load_fast(const Ref& slot, const char* name) {
     if (slot.get().is_unset()) [[unlikely]] unbound_local(name);
     return Ref::share(slot.get());
 }
@@ -1517,7 +1523,7 @@ Ref unary_invert(Obj a);
 Ref compare(CmpOp op, Obj a, Obj b);
 bool truth(Obj v);                                           // TO_BOOL
 inline bool is_true_obj(Obj b) { return b == Obj::of(TRUE); }          // a bool from truth()
-inline Ref truth_ref(Obj v) {                    // a bool is its own truth (TO_BOOL_BOOL), and nothing runs to say so
+BELLA_HOT_INLINE Ref truth_ref(Obj v) {   // a bool is its own truth (TO_BOOL_BOOL), and nothing runs to say so
     return Ref::steal(is_true_obj(v) || v == Obj::of(FALSE) ? v : boolean(truth(v)));
 }
 // ---- the general code's arithmetic and comparisons (phase 2.5): two immediate ints, or two floats in the word, here; anything
@@ -1616,7 +1622,7 @@ BELLA_INLINE Ref order(Obj a, Obj b) {
     return compare(op, a, b);
 }
 inline bool is_true(const Ref& b) { return is_true_obj(b.get()); }
-inline bool test(Ref& b) {                       // an If consumes its test
+BELLA_HOT_INLINE bool test(Ref& b) {      // an If consumes its test
     bool v = is_true(b);
     b = Ref{};
     return v;

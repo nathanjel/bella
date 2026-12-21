@@ -486,16 +486,36 @@ inline void release_held(Object* o) {
 }
 
 // An owning handle for a value: the caller's reference to what an operation returns.
+// In a program's own units (BELLA_COUNTS_HERE, which pipeline/build.py's PROGRAM_FLAGS define; phase 2.5) its two counts are
+// the in-place ones, incref_here and decref_here: the same counts in the same order, as a typed body's handles have had since
+// Question 94. GCC inlines a handle's end at no level (decref is too large for it), so a general body's every load and every
+// temporary's end was a call into a call, most of them for what has no count: an int, a float in the word, a bool, an empty
+// handle at its scope's end. In place, the float and int loops of phase 2.5 took half the time (collatz 18.1 to 7.6 ms, mandel
+// 40.8 to 23.4, sieve 16.9 to 10.2). In every unit they made the text 92 per cent larger (a test and a call alone, 42), for
+// no more speed: the runtime, the preludes and the library hold a million handles, a program few. The three members have
+// names of their own there (abi_tag), so no unit takes one form for the other
+#ifdef BELLA_COUNTS_HERE
+#define BELLA_HERE [[gnu::always_inline, gnu::abi_tag("here")]]
+#endif
 class Ref {
     Obj v_;
 public:
     Ref() = default;
     static Ref steal(Obj v) { Ref r; r.v_ = v; return r; }       // takes a reference already counted
+#ifdef BELLA_COUNTS_HERE
+    BELLA_HERE static Ref share(Obj v) { incref_here(v); return steal(v); }
+    BELLA_HERE Ref(const Ref& o) : v_(o.v_) { incref_here(v_); }
+#else
     static Ref share(Obj v) { incref(v); return steal(v); }
     Ref(const Ref& o) : v_(o.v_) { incref(v_); }
+#endif
     Ref(Ref&& o) noexcept : v_(std::exchange(o.v_, Obj{})) {}
     Ref& operator=(Ref o) noexcept { std::swap(v_, o.v_); return *this; }
+#ifdef BELLA_COUNTS_HERE
+    BELLA_HERE ~Ref() { decref_here(v_); }
+#else
     ~Ref() { if (v_.is_object()) decref(v_); }
+#endif
     Obj get() const { return v_; }
     Obj release() { return std::exchange(v_, Obj{}); }
 };
