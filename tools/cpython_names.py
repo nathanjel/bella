@@ -23,6 +23,8 @@ exit 70). This tool records, from the pinned CPython, which names exist:
   method decides, not the identity fallback. The runtime refuses a handled operation it does
   not implement, rather than raise the TypeError CPython would not.
 * `flags:<name>`, `heapflags:<name>`: a type's tp_flags in the kind column, and those of a class that says nothing on it as its base;
+* `sequence:<name>`: the types with a sequence table (tp_as_sequence), a static type's own or inherited and every heap type's,
+  where a failed store or deletion converts its index first and `*=` tries no other repeat;
 * `itemsize:<name>`, `state:<name>`: the built-in types with items in the object, and those with C fields past what object has, by
   which object.__getstate__ and __reduce_ex__ refuse what they could not bring back;
 * `sizes:<name>`: a type's tp_basicsize and tp_itemsize in the kind column, as "basicsize,itemsize": its `__basicsize__` and
@@ -60,6 +62,7 @@ GLOBALS = sorted(globals())                     # before the probe binds anythin
 import abc, builtins, json, sys, types
 
 FINAL = set()
+SEQUENCE = set()
 WEAKREF = set()
 FLAGS = {}
 HEAPFLAGS = {}
@@ -127,6 +130,8 @@ def type_names():
                 GENERIC_GETATTRO.add(key)
             if "__setattr__" in vars(t) and ctypes.c_void_p.from_address(id(t) + 19 * word).value == ctypes.cast(ctypes.pythonapi.PyObject_GenericSetAttr, ctypes.c_void_p).value:
                 GENERIC_SETATTRO.add(key)
+            if ctypes.c_void_p.from_address(id(t) + 13 * word).value:   # tp_as_sequence, the fourteenth word: what PyObject_SetItem,
+                SEQUENCE.add(key)                # PyObject_DelItem and PyNumber_InPlaceMultiply ask before an index or a repeat (RL-1262)
             if t.__module__ != "builtins" and "." not in key:
                 SHORTNAME.add(t.__module__ + "." + t.__qualname__)
             if t.__weakrefoffset__:              # _PyType_SUPPORTS_WEAKREFS
@@ -309,7 +314,7 @@ def docs():
 SITE = sorted(n for n in dir(builtins) if type(getattr(builtins, n)).__module__ == "_sitebuiltins")
 assert SITE == ["copyright", "credits", "exit", "help", "license", "quit"], SITE
 print(json.dumps({"docs": docs(), "builtins": sorted(set(dir(builtins)) - set(SITE)), "globals": GLOBALS, "sys": sorted(dir(sys)),
-                  "types": type_names(), "member_docs": MEMBER_DOCS, "wrapper_docs": WRAPPER_DOCS, "method_docs": METHOD_DOCS, "final": sorted(FINAL), "solid": sorted(SOLID), "weakref": sorted(WEAKREF), "flags": FLAGS, "heapflags": HEAPFLAGS, "sizes": SIZES, "offsets": OFFSETS, "itemsize": sorted(ITEMSIZE), "state": sorted(STATE), "shortname": sorted(SHORTNAME), "cmethod": sorted(CMETHOD), "generic_getattro": sorted(GENERIC_GETATTRO), "generic_setattro": sorted(GENERIC_SETATTRO), "operators": operators(), "builtin_module": sorted(sys.builtin_module_names), "stdlib": sorted(sys.stdlib_module_names),
+                  "types": type_names(), "member_docs": MEMBER_DOCS, "wrapper_docs": WRAPPER_DOCS, "method_docs": METHOD_DOCS, "final": sorted(FINAL), "sequence": sorted(SEQUENCE), "solid": sorted(SOLID), "weakref": sorted(WEAKREF), "flags": FLAGS, "heapflags": HEAPFLAGS, "sizes": SIZES, "offsets": OFFSETS, "itemsize": sorted(ITEMSIZE), "state": sorted(STATE), "shortname": sorted(SHORTNAME), "cmethod": sorted(CMETHOD), "generic_getattro": sorted(GENERIC_GETATTRO), "generic_setattro": sorted(GENERIC_SETATTRO), "operators": operators(), "builtin_module": sorted(sys.builtin_module_names), "stdlib": sorted(sys.stdlib_module_names),
                   "modules": native_modules(sys.argv[1:]), "bootstrap_classes": bootstrap_classes()}))
 '''
 
@@ -329,7 +334,7 @@ def record() -> tuple[str, list[tuple[str, str]], list[tuple[str, str]], list[tu
         native += ["_frozen_importlib", "_frozen_importlib_external"]
         out = subprocess.run([sys.executable, str(script), *native], capture_output=True, text=True, check=True, cwd=tmp)
     data = json.loads(out.stdout)
-    names = {(f"{scope}:{n}", "") for scope in ("builtins", "globals", "sys", "stdlib", "final", "solid", "weakref", "itemsize", "state", "shortname", "cmethod", "generic_getattro", "generic_setattro", "builtin_module") for n in data[scope]}
+    names = {(f"{scope}:{n}", "") for scope in ("builtins", "globals", "sys", "stdlib", "final", "sequence", "solid", "weakref", "itemsize", "state", "shortname", "cmethod", "generic_getattro", "generic_setattro", "builtin_module") for n in data[scope]}
     names |= {(f"{t}:{n}", kind) for t, ns in data["types"].items() for n, kind in ns.items()}
     names |= {(key, "") for key in data["operators"]}
     names |= {(f"{scope}:{t}", value) for scope in ("flags", "heapflags", "offsets", "sizes") for t, value in data[scope].items()}

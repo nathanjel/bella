@@ -237,11 +237,18 @@ Ref operand_method(Obj self, Obj other, BinOp op, bool reflected, bool& has) {
 // overrides the reflected method, which then goes first; the reflected method last
 bool set_like_view(Obj v) { return is_kind(v, Kind::DictView) && static_cast<DictView*>(v.object())->which != DictView::Values; }
 
+bool is_prelude_class(const ClassObject* c);   // a class the prelude writes for one CPython has in C (call.cpp)
 namespace {
 bool repeatable(Obj v) { return as_str(v) != nullptr || is_kind(v, Kind::List) || is_kind(v, Kind::Tuple) || is_bytes_like(v); }
-bool has_sequence_methods(Obj v) {               // a type with tp_as_sequence (every class has one)
-    return repeatable(v) || ((is_heap_obj(v) || is_subclass_instance(v)) && type_of(v)->heap_type) || is_kind(v, Kind::Dict) || is_kind(v, Kind::Set) || is_kind(v, Kind::Range) ||
-           is_kind(v, Kind::DictView);
+// a type with tp_as_sequence, which PyObject_SetItem, PyObject_DelItem and PyNumber_InPlaceMultiply ask: every class of the
+// program's (a heap type has one), and of CPython's types those the names table lists under sequence: by their tp_name (its heap
+// types, deque, re.Pattern, partial and the like, and the static ones with one, tuple, str, set, range, dict and its views,
+// mappingproxy, a struct sequence; not int, float, a function or an iterator; RL-1262)
+bool has_sequence_methods(Obj v) {
+    const ClassObject* c = type_of(v);
+    if (c->heap_type && !is_prelude_class(c)) return true;
+    if (cpython_type_number("flags", c)) return cpython_has("sequence", c->name);
+    return repeatable(v) || is_kind(v, Kind::Dict) || is_kind(v, Kind::Set) || is_kind(v, Kind::Range) || is_kind(v, Kind::DictView);
 }
 // sequence_repeat: the count through __index__; then str's, tuple's or list's repeat
 Ref repeat(Obj seq, Obj n, bool in_place) {
@@ -1900,11 +1907,12 @@ Ref dict_subscript(Obj self, Obj key) {
 
 // PyObject_GetItem and its kin on a type with sq_item alone: the key must be an index, and an index that does
 // not fit is an IndexError here, where the slot wrapper itself says OverflowError
-static void check_sequence_key(Obj obj, Obj key, const Str* name) {
-    if (!sequence_slot_of(obj, name)) return;
+// The index it made is what the slot is given (PySequence_GetItem's i): the key's __index__ runs once (review A73's sweep)
+static Ref check_sequence_key(Obj obj, Obj key, const Str* name) {
+    if (!sequence_slot_of(obj, name)) return Ref{};
     if (type_lookup(type_of(key), BELLA_NAME("__index__")).is_unset())
         raise_new("TypeError", "sequence index must be integer, not '" + type_of(key)->name + "'");
-    index_value(key, "IndexError");
+    return int_from_i64(index_value(key, "IndexError"));
 }
 bool tuple_contains(Obj container, Obj item) { return tuple_items_contain(container, item); }
 bool list_contains(Obj container, Obj item) {    // list_contains: the items, each held, also when == raises
@@ -1955,8 +1963,9 @@ Ref str_subscript(Obj self, Obj key) {
     for (std::int64_t i = 0, k = start; i < n; ++i, k += step) out += s->at(static_cast<std::size_t>(k));
     return str_from_codepoints(out);
 }
-Ref getitem(Obj obj, Obj key) {
-    check_sequence_key(obj, key, BELLA_NAME("__getitem__"));
+Ref getitem(Obj obj, Obj given) {
+    const Ref index = check_sequence_key(obj, given, BELLA_NAME("__getitem__"));
+    const Obj key = index.get().is_unset() ? given : index.get();
     bool slice = is_kind(key, Kind::Slice);
     if (is_kind(obj, Kind::Tuple) && !overridden(obj, "__getitem__")) return tuple_subscript(obj, key);
     if (is_kind(obj, Kind::List) && !overridden(obj, "__getitem__")) return list_subscript(obj, key);
@@ -2079,8 +2088,9 @@ void list_ass_subscript(Obj obj, Obj key, Obj value) {   // list_ass_subscript: 
     Obj old = std::exchange(items[i], value);
     decref(old);
 }
-void setitem(Obj obj, Obj key, Obj value) {
-    check_sequence_key(obj, key, BELLA_NAME("__setitem__"));
+void setitem(Obj obj, Obj given, Obj value) {
+    const Ref index = check_sequence_key(obj, given, BELLA_NAME("__setitem__"));
+    const Obj key = index.get().is_unset() ? given : index.get();
     if (is_kind(obj, Kind::List) && !overridden(obj, "__setitem__")) {
         list_ass_subscript(obj, key, value);
         return;
@@ -2092,11 +2102,15 @@ void setitem(Obj obj, Obj key, Obj value) {
     bool has = false;
     call_special(obj, "__setitem__", {key, value}, &has);
     if (has) return;
+    // PyObject_SetItem: on a type with a sequence table an index is converted first (its __index__ runs, and one that does not
+    // fit is an IndexError), and PySequence_SetItem then says what follows (review A73, RL-1262)
+    if (has_sequence_methods(obj) && (is_int(key) || has_index_method(key))) index_value(key, "IndexError");
     raise_new("TypeError", "'" + type_of(obj)->name + "' object does not support item assignment");
 }
 
-void delitem(Obj obj, Obj key) {
-    check_sequence_key(obj, key, BELLA_NAME("__delitem__"));
+void delitem(Obj obj, Obj given) {
+    const Ref index = check_sequence_key(obj, given, BELLA_NAME("__delitem__"));
+    const Obj key = index.get().is_unset() ? given : index.get();
     if (is_dict(obj) && !overridden(obj, "__delitem__")) {
         if (!dict_del(static_cast<Dict*>(obj.object()), key)) {
             Ref exc = invoke(Obj::of(exception_class("KeyError")), {key});

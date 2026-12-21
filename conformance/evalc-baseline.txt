@@ -34,6 +34,7 @@ C-3-16_except_star.py
 C-3-17_match.py
 C-3-18_class_assignment.py
 C-3-19_getattribute_override.py
+C-3-114_a_failed_store_converts_its_index.py
 C-3-20_copy_protocol.py
 C-3-21_annotate_formats.py
 C-3-22_forwardref_unbound_name.py

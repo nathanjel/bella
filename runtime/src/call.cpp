@@ -2559,6 +2559,7 @@ void note_prelude_class(const ClassObject* c) {
         if (name_arg(*m)->text == derived) cls->del_attr(module);
     }
 }
+bool is_prelude_class(const ClassObject* c) { return prelude_classes().contains(c); }   // one the prelude writes for C (ops.cpp)
 std::vector<std::string_view> cpython_names_of(std::string_view scope) {   // its rows, in the table's order
     std::string prefix = std::string(scope) + ":";
     std::vector<std::string_view> out;
