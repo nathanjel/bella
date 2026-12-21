@@ -1145,6 +1145,7 @@ Ref str_take(std::string&& utf8);                            // the same of text
 Ref str_take_ascii(std::string&& ascii);                     // the same of an ASCII text: its index made without a scan
 Ref str_ascii(std::string_view ascii);                       // str_new of an ASCII text: made in place, its index without a scan
 Ref str_from_codepoints(std::u32string_view cps);
+Ref str_from_codepoint(char32_t c);              // one code point's str: below 256 the one interned str of it (core.cpp)
 const Str* as_str(Obj v);                                    // nullptr unless a str
 const Str* name_arg(Obj v);                                  // a str, or the program stops by name: for a primitive's own arguments (RL-1033)
 Ref str_of(Obj v);                                           // str(v)
@@ -1621,17 +1622,24 @@ constexpr bool in_order(T x, T y) {
     else if constexpr (op == CmpOp::Gt) return x > y;
     else return x >= y;
 }
+// Two exact strs, `==` or `!=` (COMPARE_OP_STR, unicode_eq): one object, or the same text. A str's own comparison asks
+// nothing of the program, and an exact str's type has no other (E-06). `a` and `b` are exact strs (is_exact_str)
+BELLA_INLINE bool same_text(Obj a, Obj b) {
+    return a == b || static_cast<const Str*>(a.object())->text == static_cast<const Str*>(b.object())->text;
+}
 template <CmpOp op>
 BELLA_INLINE Ref order(Obj a, Obj b) {
 #ifdef __OPTIMIZE__
     if (a.is_small() && b.is_small()) return Ref::steal(boolean(in_order<op>(a.small_value(), b.small_value())));
     if (a.is_float_word() && b.is_float_word()) return Ref::steal(boolean(in_order<op>(a.word_float(), b.word_float())));
+    if constexpr (op == CmpOp::Eq || op == CmpOp::Ne)
+        if (is_exact_str(a) && is_exact_str(b)) return Ref::steal(boolean(same_text(a, b) == (op == CmpOp::Eq)));
 #endif
     return compare(op, a, b);
 }
 // A comparison whose answer only decides a branch (COMPARE_OP, TO_BOOL, POP_JUMP_IF: the emitter's branch_on_order): two
-// immediate ints or two floats in the word are in order or not here, and that is the branch; their answer would be True or
-// False itself, whose truth nothing is asked for. Never one of each (an int against a float is compared exactly by the
+// immediate ints or two floats in the word are in order or not here, and two exact strs equal or not, and that is the branch;
+// their answer would be True or False itself, whose truth nothing is asked for. Never one of each (an int against a float is compared exactly by the
 // protocol, not as two doubles), and anything else is the comparison, the releases, the truth and the test as written, from
 // the start. Review A74's conditions.
 template <CmpOp op>
@@ -1639,6 +1647,8 @@ BELLA_INLINE bool order_here([[maybe_unused]] Obj a, [[maybe_unused]] Obj b, [[m
 #ifdef __OPTIMIZE__
     if (a.is_small() && b.is_small()) { answer = in_order<op>(a.small_value(), b.small_value()); return true; }
     if (a.is_float_word() && b.is_float_word()) { answer = in_order<op>(a.word_float(), b.word_float()); return true; }
+    if constexpr (op == CmpOp::Eq || op == CmpOp::Ne)
+        if (is_exact_str(a) && is_exact_str(b)) { answer = same_text(a, b) == (op == CmpOp::Eq); return true; }
 #endif
     return false;
 }

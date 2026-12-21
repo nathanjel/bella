@@ -656,12 +656,25 @@ Ref str_ascii(std::string_view ascii) {          // str_new of ASCII characters 
     if (ascii.size() <= 2) return str_new(ascii);
     return own(new Str(Str::AsciiText{}, ascii));
 }
-Ref str_from_codepoints(std::u32string_view cps) {
-    if (cps.empty() || (cps.size() == 1 && cps[0] < 0x100)) {
-        std::string utf8;
-        if (!cps.empty()) Str::append_utf8(utf8, cps[0]);
-        return Ref::share(Obj::of(intern(utf8)));
+// unicode_char (PyUnicode_FromOrdinal): the str of one code point. Below 256 it is the one interned str of that character, as
+// CPython's Latin-1 singletons are; a table gives it after its first use, so a str walked character by character, or read by
+// index, hashes nothing (phase 2.5: the step of a `for` over a str was 244 instructions, most of them the interning)
+Ref str_from_codepoint(char32_t c) {
+    if (c < 0x100) {
+        static const Str* table[0x100];
+        const Str*& s = table[c];
+        if (s == nullptr) {
+            std::string utf8;
+            Str::append_utf8(utf8, c);
+            s = intern(utf8);
+        }
+        return Ref::share(Obj::of(s));
     }
+    return own(new Str(std::u32string_view(&c, 1), false));
+}
+Ref str_from_codepoints(std::u32string_view cps) {
+    if (cps.empty()) return Ref::share(Obj::of(intern("")));
+    if (cps.size() == 1) return str_from_codepoint(cps[0]);
     return own(new Str(cps, false));
 }
 const Str* as_str(Obj v) {

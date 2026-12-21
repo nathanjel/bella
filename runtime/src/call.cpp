@@ -1908,7 +1908,7 @@ Ref b_chr(Obj, Args a) {
     Ref value = int_index_of(a.pos(0));          // PyLong_AsLongAndOverflow: an int, a bool, or __index__
     std::int64_t c;
     if (!int_fits_i64(value.get(), c) || c < 0 || c > 0x10FFFF) raise_new("ValueError", "chr() arg not in range(0x110000)");
-    return str_from_codepoints(std::u32string(1, static_cast<char32_t>(c)));
+    return str_from_codepoint(static_cast<char32_t>(c));
 }
 
 // constructors of the C++ types

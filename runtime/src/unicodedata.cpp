@@ -1250,7 +1250,7 @@ Ref lookup_impl(bool old, const std::string& name)   // unicodedata_UCD_lookup_i
     if (IS_ALIAS(code)) {
         code = name_aliases[code-aliases_start];
     }
-    return str_from_codepoints(std::u32string(1, static_cast<char32_t>(code)));   // PyUnicode_FromOrdinal
+    return str_from_codepoint(static_cast<char32_t>(code));   // PyUnicode_FromOrdinal
 }
 
 

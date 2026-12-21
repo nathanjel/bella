@@ -634,6 +634,7 @@ bool str_contains(Obj self, Obj item) {
 namespace {
 bool contains(Obj container, Obj item) {
     auto equal = [&](Obj v) { return v == item || truth(compare(CmpOp::Eq, v, item).get()); };
+    if (is_exact_str(container)) return str_contains(container, item);   // PyUnicode_Contains: an exact str is none of the kinds below, and has no method of the program's
     if (is_kind(container, Kind::DictView)) {    // dictkeys_contains, dictitems_contains; values by iteration
         auto* view = static_cast<DictView*>(container.object());
         auto* d = static_cast<Dict*>(view->dict.object());
@@ -827,6 +828,8 @@ Ref compare(CmpOp op, Obj a, Obj b) {
         default: break;
     }
     if (is_kind(a, Kind::Float) && is_kind(b, Kind::Float)) return Ref::steal(boolean(ordered_double(op, float_value(a), float_value(b))));   // exact floats
+    if (is_exact_str(a) && is_exact_str(b))      // unicode_richcompare of two exact strs: what native_compare answers, with nothing asked on the way
+        return Ref::steal(boolean(ordered(op, std::string_view(static_cast<const Str*>(a.object())->text), std::string_view(static_cast<const Str*>(b.object())->text))));
     if (set_like_view(a)) {                      // dictview_richcompare: the view's own slot (nothing subclasses a view)
         Ref r = dictview_compare(op, a, b);
         if (!not_implemented(r)) return r;
@@ -1955,7 +1958,7 @@ Ref str_subscript(Obj self, Obj key) {
     const Str* s = as_str(self);
     if (!is_kind(key, Kind::Slice)) {
         std::size_t i = index_of(key, s->length, "string");
-        return str_from_codepoints(std::u32string(1, s->at(i)));
+        return str_from_codepoint(s->at(i));
     }
     auto [start, stop, step, n] = slice_indices(key, static_cast<std::int64_t>(s->length));
     if (start == 0 && step == 1 && n == static_cast<std::int64_t>(s->length) && is_exact_str(self)) return Ref::share(self);   // unicode_result_unchanged
@@ -2264,7 +2267,7 @@ Ref iterator_next(Obj itv) {
         case Iterator::StrIt: {
             auto* s = static_cast<Str*>(it->seq.object());
             if (static_cast<std::size_t>(it->pos) >= s->length) return finish();
-            return str_from_codepoints(std::u32string(1, s->at(static_cast<std::size_t>(it->pos++))));
+            return str_from_codepoint(s->at(static_cast<std::size_t>(it->pos++)));
         }
         case Iterator::SetIt: {                  // table order; a change of size fails, and keeps failing (A9-12)
             auto* st = static_cast<SetObject*>(it->seq.object());
