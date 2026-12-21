@@ -1897,7 +1897,9 @@ class _ChainedCompare(ast.NodeTransformer):
                 bound = _copy_loc(ast.NamedExpr(target=ast.Name(id=name, ctx=ast.Store()), value=right), node)
                 parts.append(_copy_loc(ast.Compare(left=left, ops=[op], comparators=[bound]), node))
                 left = ast.Name(id=name, ctx=ast.Load())
-        return ast.fix_missing_locations(_copy_loc(ast.BoolOp(op=ast.And(), values=parts), node))
+        chain = ast.BoolOp(op=ast.And(), values=parts)
+        chain.bella_chain = True                 # type: ignore[attr-defined]   # no `and` of the program's: L.BoolOp.chain
+        return ast.fix_missing_locations(_copy_loc(chain, node))
 
 
 @register(PassSpec(
@@ -2901,9 +2903,10 @@ class _ToL1:
             return L.Compare(ln, _CMPOPS[type(e.ops[0])], self.expr(e.left), self.expr(e.comparators[0]))
         if isinstance(e, ast.BoolOp):
             op = "and" if isinstance(e.op, ast.And) else "or"
+            chain = getattr(e, "bella_chain", False)
             node = self.expr(e.values[-1])
             for v in reversed(e.values[:-1]):
-                node = L.BoolOp(ln, op, self.expr(v), node)
+                node = L.BoolOp(ln, op, self.expr(v), node, chain)
             return node
         if isinstance(e, ast.IfExp):
             return L.IfExp(ln, self.condition(e.test), self.expr(e.body), self.expr(e.orelse))

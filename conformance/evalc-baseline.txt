@@ -3,6 +3,7 @@ C-2-02_chained_comparison_rich_results.py
 C-2-03_ids_in_reprs.py
 C-2-04_a_condition_tests_each_truth_once.py
 C-2-05_a_comparison_decides_a_branch.py
+C-2-06_nested_and_or_as_values.py
 C-3-01_dict_outlives_owner.py
 C-3-02_dict_replacement.py
 C-3-03_dict_sharing.py
@@ -38,6 +39,8 @@ C-3-18_class_assignment.py
 C-3-19_getattribute_override.py
 C-3-114_a_failed_store_converts_its_index.py
 C-3-115_an_attribute_read_at_one_place.py
+C-3-116_a_class_with_one_of_setitem_and_delitem.py
+C-3-117_the_identity_hash_of_a_number.py
 C-3-20_copy_protocol.py
 C-3-21_annotate_formats.py
 C-3-22_forwardref_unbound_name.py

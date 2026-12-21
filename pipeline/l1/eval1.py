@@ -1129,6 +1129,16 @@ class Interpreter:
         finally:
             pending = None  # as in try_stmt
 
+    def gdecided(self, e: L.Expr, scope: Scope) -> Any:
+        """`decided` in a generator's frame."""
+        if isinstance(e, L.BoolOp) and not e.chain:
+            left, yes = yield from self.gdecided(e.left, scope)
+            if yes == (e.op == "and"):
+                return (yield from self.gdecided(e.right, scope))
+            return left, yes
+        value = yield from self.gexpr(e, scope)
+        return value, bool(value)
+
     def gexpr(self, e: L.Expr, scope: Scope) -> Any:
         try:
             if not _has_yield(e):
@@ -1160,10 +1170,10 @@ class Interpreter:
                 left = yield from self.gexpr(e.left, scope)
                 return _CMP[e.op](left, (yield from self.gexpr(e.right, scope)))
             if isinstance(e, L.BoolOp):
-                left = yield from self.gexpr(e.left, scope)
+                left, yes = yield from self.gdecided(e.left, scope)
                 if e.op == "and":
-                    return (yield from self.gexpr(e.right, scope)) if left else left
-                return left if left else (yield from self.gexpr(e.right, scope))
+                    return (yield from self.gexpr(e.right, scope)) if yes else left
+                return left if yes else (yield from self.gexpr(e.right, scope))
             if isinstance(e, L.IfExp):
                 taken = yield from self.gexpr(e.test, scope)
                 return (yield from self.gexpr(e.body if taken else e.orelse, scope))
@@ -1506,6 +1516,18 @@ class Interpreter:
         return args, kwargs
 
     # ---- expressions -----------------------------------------------------------------------
+    def decided(self, e: L.Expr, scope: Scope) -> tuple[Any, bool]:
+        """An `and`'s or `or`'s left operand and its truth, each operand asked once: where the operand is itself an `and` or
+        `or` (no chained comparison's), the one of its operands that decided it has been asked, and its last one is asked here
+        (L.BoolOp; C-2-06)."""
+        if isinstance(e, L.BoolOp) and not e.chain:
+            left, yes = self.decided(e.left, scope)
+            if yes == (e.op == "and"):
+                return self.decided(e.right, scope)
+            return left, yes
+        value = self.expr(e, scope)
+        return value, bool(value)
+
     def expr(self, e: L.Expr, scope: Scope) -> Any:
         if isinstance(e, L.Const):
             return e.value
@@ -1522,10 +1544,10 @@ class Interpreter:
         if isinstance(e, L.Compare):
             return _CMP[e.op](self.expr(e.left, scope), self.expr(e.right, scope))
         if isinstance(e, L.BoolOp):
-            left = self.expr(e.left, scope)
+            left, yes = self.decided(e.left, scope)
             if e.op == "and":
-                return self.expr(e.right, scope) if left else left
-            return left if left else self.expr(e.right, scope)
+                return self.expr(e.right, scope) if yes else left
+            return left if yes else self.expr(e.right, scope)
         if isinstance(e, L.IfExp):
             return self.expr(e.body, scope) if self.expr(e.test, scope) else self.expr(e.orelse, scope)
         if isinstance(e, L.Call):

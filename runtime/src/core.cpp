@@ -894,7 +894,7 @@ std::int64_t full_hash(Obj v) {
         case Kind::Builtin: {
             if (o->kind == Kind::Builtin && !static_cast<Builtin*>(o)->self.is_unset()) {   // meth_hash
                 auto* b = static_cast<Builtin*>(o);
-                auto h = pointer_hash(b->self.is_object() ? b->self.object() : nullptr) ^ pointer_hash(b->written.get().is_object() ? static_cast<const void*>(b->written.get().object()) : reinterpret_cast<const void*>(b->fn));
+                auto h = identity_hash(b->self) ^ pointer_hash(b->written.get().is_object() ? static_cast<const void*>(b->written.get().object()) : reinterpret_cast<const void*>(b->fn));
                 return h == -1 ? -2 : h;
             }
             // object.__hash__: the address rotated by 4 bits (_Py_HashPointer)
@@ -903,7 +903,7 @@ std::int64_t full_hash(Obj v) {
         }
         case Kind::Method: {                     // method_hash: its object's address, and its function's hash
             auto* m = static_cast<Method*>(o);
-            auto h = pointer_hash(m->self.is_object() ? m->self.object() : nullptr) ^ hash_of(m->func);
+            auto h = identity_hash(m->self) ^ hash_of(m->func);
             return h == -1 ? -2 : h;
         }
         case Kind::Set: {                        // frozenset_hash_impl; a set's __hash__ is None, below; a subclass's own, below

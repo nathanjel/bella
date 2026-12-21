@@ -1,0 +1,12 @@
+{
+ "case": "C-3-117_the_identity_hash_of_a_number.py",
+ "clause": "C-3-117",
+ "spec": "section 3",
+ "status": "P1",
+ "source": "Objects/typeobject.c (object_hash: PyObject_GenericHash), Python/pyhash.c (Py_HashPointer), Objects/methodobject.c",
+ "recorded_with": "3.15.2",
+ "authoritative": true,
+ "stdout": "object.__hash__:\n  ints items 31 pairs sharing a hash 0 steady True\n  floats items 30 pairs sharing a hash 0 steady True\n  both items 61 pairs sharing a hash 0 steady True\n  an int's is an int True\n  never -1 True\nkeys that hand it on:\n  hash() gives it True\n  dict 61 set 61 compared 0\n  found True True compared 0\n  pair 1.0 -1.0 same hash False length 2 compared 0\n  pair 1.0 1.0000000000000002 same hash False length 2 compared 0\n  pair 1 2 same hash False length 2 compared 0\n  pair -1 -9 same hash False length 2 compared 0\n  pair -1 0 same hash False length 2 compared 0\n  pair 1 1.5 same hash False length 2 compared 0\n  pair 1180591620717411303424 1180591620717411303425 same hash False length 2 compared 0\nbound methods:\n  int.bit_length items 31 pairs sharing a hash 0 steady True\n  float.hex items 30 pairs sharing a hash 0 steady True\n  method objects items 61 pairs sharing a hash 0 steady True\n  dict of bound methods 31 True\n",
+ "stderr": "",
+ "exit_code": 0
+}

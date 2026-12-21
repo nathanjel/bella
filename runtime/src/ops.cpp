@@ -2102,8 +2102,11 @@ void setitem(Obj obj, Obj given, Obj value) {
     bool has = false;
     call_special(obj, "__setitem__", {key, value}, &has);
     if (has) return;
-    // PyObject_SetItem: on a type with a sequence table an index is converted first (its __index__ runs, and one that does not
-    // fit is an IndexError), and PySequence_SetItem then says what follows (review A73, RL-1262)
+    // A class with __delitem__ and no __setitem__ has the slot both share (mp_ass_subscript), and slot_mp_ass_subscript asks for
+    // the method that is not there: an AttributeError of its name, the key not looked at (review A75, RL-1268)
+    if (!type_lookup(type_of(obj), BELLA_NAME("__delitem__")).is_unset()) raise_new("AttributeError", "__setitem__");
+    // PyObject_SetItem: on a type with a sequence table and no such slot an index is converted first (its __index__ runs, and
+    // one that does not fit is an IndexError), and PySequence_SetItem then says what follows (review A73, RL-1262)
     if (has_sequence_methods(obj) && (is_int(key) || has_index_method(key))) index_value(key, "IndexError");
     raise_new("TypeError", "'" + type_of(obj)->name + "' object does not support item assignment");
 }
@@ -2125,6 +2128,8 @@ void delitem(Obj obj, Obj given) {
     bool has = false;
     call_special(obj, "__delitem__", {key}, &has);
     if (has) return;
+    // as setitem's: a class with __setitem__ alone is asked for its __delitem__ (RL-1268)
+    if (!type_lookup(type_of(obj), BELLA_NAME("__setitem__")).is_unset()) raise_new("AttributeError", "__delitem__");
     // PyObject_DelItem: an index goes to PySequence_DelItem, which words it otherwise
     if (has_sequence_methods(obj) && (is_int(key) || has_index_method(key))) {
         index_value(key, "IndexError");

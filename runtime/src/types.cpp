@@ -1751,10 +1751,12 @@ void no_arguments(Args a, const char* name) {    // wrap_unaryfunc, wrap_hashfun
 }
 Ref object_hash(Obj self, Args a) {
     no_arguments(a, "__hash__");
-    // CPython rotates the address by 4 bits (_Py_HashPointer); the value depends on the address in
-    // both, so only its consistency is observable: the word shifted by 4, which fits a small int (an object's address; an
-    // immediate's or a float in the word's own bits, which has no address: equal ones are one value)
-    return Ref::steal(Obj::small(static_cast<std::int64_t>(self.word() >> 4)));
+    // CPython rotates the address by 4 bits (_Py_HashPointer); the value depends on the address in both, so what a program can
+    // tell is that it stays the same and that two objects never share it: identity_hash, which for an immediate int or a float in
+    // the word is its own word rotated (equal ones are one value, D-03). -1 is no hash; only the int -1's word gives it, and it
+    // gets 0, which no word gives
+    const std::int64_t h = identity_hash(self);
+    return int_from_i64(h == -1 ? 0 : h);
 }
 Ref object_repr(Obj self, Args a) {
     no_arguments(a, "__repr__");

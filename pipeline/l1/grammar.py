@@ -98,10 +98,15 @@ class Compare(Expr):
 
 @dataclass(frozen=True)
 class BoolOp(Expr):
-    """``and``/``or`` with Python's operand-returning semantics; binary (chains are nested)."""
+    """``and``/``or`` with Python's operand-returning semantics; binary (chains are nested). Where `left` is itself an `and` or
+    `or` that is a value, the operand that decided it is not asked for its truth again: CPython's compiler threads that jump
+    (Python/flowgraph.c: a JUMP_IF_FALSE to a JUMP_IF_FALSE goes on to its target, one to a JUMP_IF_TRUE past it). `chain`: a
+    chained comparison's `and`, whose jumps are not of that kind (codegen_compare): as a left operand it is any other value,
+    asked again (C-2-06; review A75)."""
     op: str            # and | or
     left: Expr
     right: Expr
+    chain: bool = False
 
 
 @dataclass(frozen=True)

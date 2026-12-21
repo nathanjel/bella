@@ -1211,6 +1211,14 @@ inline std::int64_t pointer_hash(const void* o) {   // _Py_HashPointer: the addr
     auto p = reinterpret_cast<std::uintptr_t>(o);
     return static_cast<std::int64_t>((p >> 4) | (p << 60));
 }
+// _Py_HashPointer of what `v` is. An object's word is its address, so this is pointer_hash of it. An immediate int and a float in
+// the word have no address, and their word stands for it: rotated, its tag is the top four bits, which an address has clear, so no
+// two different words give one number (review A75, RL-1269: the word shifted gave 1.0 and -1.0, and 1 and 2, one hash, and a dict
+// then asked a key's __eq__ where CPython, whose two objects have two addresses, never does). An empty word gives 0
+inline std::int64_t identity_hash(Obj v) {
+    const std::uint64_t w = v.word();
+    return static_cast<std::int64_t>((w >> 4) | (w << 60));
+}
 Ref float_ref(double v);                         // an exact float
 Obj float_constant(double v);                    // a module's constant: it keeps the count
 std::string float_text(double v);                // float_repr

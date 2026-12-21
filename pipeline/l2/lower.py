@@ -313,6 +313,25 @@ class _Code:
             case _:
                 raise TypeError(f"to-anf: unknown L1 statement {type(st).__name__}")
 
+    def decided(self, e: L.Expr, result: G.Temp, truth: G.Temp) -> None:
+        """An `and`'s or `or`'s left operand into `result` and its truth into `truth`, each operand asked once. Where the
+        operand is itself an `and` or `or` (L.BoolOp, no chained comparison's), the one of its operands that decided it has
+        been asked, and that answer is the truth: CPython's compiler threads the outer jump on it (Python/flowgraph.c,
+        optimize_basic_block: JUMP_IF_FALSE to JUMP_IF_FALSE or JUMP_IF_TRUE). Its last operand, which nothing asked, is
+        asked here, as the outer jump asks it (C-2-06; review A75)."""
+        if not isinstance(e, L.BoolOp) or e.chain:
+            self.into(self.expr(e), result)
+            self.at(self.expr_line)
+            self.emit(G.Let(truth, G.Truth(result)))
+            return
+        a, t = self.temp(), self.temp()
+        self.decided(e.left, a, t)
+        self.capture()
+        self.decided(e.right, result, truth)
+        evaluate_right = self.captured()
+        keep_left = (G.Let(result, G.Copy(a)), G.Let(truth, G.Truth(G.Const(e.op == "or"))))
+        self.emit(G.If(t, evaluate_right, keep_left) if e.op == "and" else G.If(t, keep_left, evaluate_right))
+
     def test(self, e: L.Expr) -> G.Temp:
         a = self.expr(e)
         return a if isinstance(a, G.Temp) else self.let(G.Truth(a))
@@ -489,12 +508,17 @@ class _Code:
             case L.BoolOp(op=op, left=left, right=right):
                 # COPY; TO_BOOL; POP_JUMP: the left operand decides, and is the value when it does
                 result = self.temp()
-                a = self.expr(left)
-                t = self.let(G.Truth(a))
+                decider: G.Atom
+                if isinstance(left, L.BoolOp) and not left.chain:
+                    decider, t = self.temp(), self.temp()
+                    self.decided(left, decider, t)
+                else:
+                    decider = self.expr(left)
+                    t = self.let(G.Truth(decider))
                 self.capture()
                 self.into(self.expr(right), result)
                 evaluate_right = self.captured()
-                keep_left = (G.Let(result, G.Copy(a)),)
+                keep_left = (G.Let(result, G.Copy(decider)),)
                 self.emit(G.If(t, evaluate_right, keep_left) if op == "and" else G.If(t, keep_left, evaluate_right))
                 return result
             case L.IfExp(test=test, body=body, orelse=orelse):
