@@ -71,7 +71,7 @@ from typing import Any
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from pipeline.backend.cpp import c_bytes, c_string, emit_module, header_macros, typed_paths  # noqa: E402
+from pipeline.backend.cpp import c_bytes, c_string, emit_module, header_macros, typed_paths, views_on  # noqa: E402
 from pipeline.closed_world import FROZEN, STDLIB, ProgramModule, find_program_modules, namespace_of, omitted_modules, program_main_stack, read_source, unbuilt_submodules  # noqa: E402
 from pipeline.exclusions import excluded_uses  # noqa: E402
 from pipeline.l1 import grammar as L  # noqa: E402
@@ -82,6 +82,7 @@ from pipeline.l1.staged import features, source_text  # noqa: E402
 from pipeline.l2 import grammar as G  # noqa: E402
 from pipeline.l2 import wf as wf2  # noqa: E402
 from pipeline.l2.lifetimes import lifetimes  # noqa: E402
+from pipeline.l2.views import views  # noqa: E402
 from pipeline.l2.lower import to_l2  # noqa: E402
 from pipeline.l2.pretty import type_facts  # noqa: E402
 from pipeline.staging import annotations as annotation_entries  # noqa: E402
@@ -277,6 +278,8 @@ def to_cpp(source: str, filename: str, namespace: str, prelude: bool = False, mo
     try:
         module: G.Module = lifetimes(to_l2(lower(source, filename, mode=mode, inherit_future=future, tree=tree, frames=frames,
                                                  class_lines=class_lines, typed=typed)))
+        if views_on():
+            module = views(module)
         wf2.check(module, lifetimes=True)
         if facts is not None:
             facts.extend(type_facts(module))
@@ -325,7 +328,8 @@ def lowered_unit(source: str, filename: str, namespace: str, mode: str = "exec",
     program's own (C1), which the passes check (wf2) and the emitter will read."""
     key = _key(source.encode(), filename.encode(), namespace.encode(), mode.encode(), " ".join(sorted(future)).encode(), *_pipeline_bytes(),
                " ".join(sorted(header_macros())).encode(), b"looks" if looks else b"no looks", b"unseen" if unseen else b"seen",
-               repr(refuse).encode(), repr(typed or ()).encode(), _compiler_identity(CXX), b"typed" if typed_paths() else b"boxed")
+               repr(refuse).encode(), repr(typed or ()).encode(), _compiler_identity(CXX), b"typed" if typed_paths() else b"boxed",
+               *([] if views_on() else [b"no views"]))
     kept = BUILD / "lowered" / f"{namespace.replace('::', '_')}-{key}.cpp"
     said = kept.with_suffix(".facts")
     if kept.exists() and (not typed or said.exists()):
@@ -1220,7 +1224,7 @@ def _note_scratch(program: Path, out: Path, fidelity: str, syntax_warnings: bool
     again; the night of 2026-12-05 ran out of the runner's disk. The repository's programs keep theirs (_forget_previous)."""
     notes = os.environ.get("BELLA_BUILD_NOTES")
     if notes and not program.resolve().is_relative_to(ROOT):
-        pointer = _pointer(program, fidelity, syntax_warnings, typed_paths())
+        pointer = _pointer(program, fidelity, syntax_warnings, typed_paths(), views_on())
         with open(notes, "a", encoding="utf-8") as f:
             f.write(f"{out.name}\n{pointer.parent.name}/{pointer.name}\n")
 
@@ -1238,27 +1242,30 @@ def _link_key(objs: list[Path], lib: Path, strip: list[str], fidelity: str) -> s
     build's objects differ from an exact one's already, by their flags; the fidelity is named as well, so that the two
     binaries of one program are two by what this says and not by that reasoning."""
     return _key(*(o.name.encode() for o in objs), lib.parent.name.encode(), " ".join(strip).encode(), fidelity.encode(),
-                " ".join(RUNTIME_FIRST).encode(), b"typed" if typed_paths() else b"boxed")
+                " ".join(RUNTIME_FIRST).encode(), b"typed" if typed_paths() else b"boxed", *([] if views_on() else [b"no views"]))
 
 
-def _pointer(program: Path, fidelity: str, syntax_warnings: bool = True, typed: bool = True) -> Path:
-    """Where a program's current binary is noted, one note per fidelity, per --syntax-warnings and per typed or boxed
-    build (BELLA_TYPED): built each way, a program keeps each binary. The note of an exact, typed build that warns is where
-    it was before there was a choice, so the binary a program had is still replaced."""
+def _pointer(program: Path, fidelity: str, syntax_warnings: bool = True, typed: bool = True, views: bool = True) -> Path:
+    """Where a program's current binary is noted, one note per fidelity, per --syntax-warnings, per typed or boxed
+    build (BELLA_TYPED) and per build with or without views (BELLA_VIEWS): built each way, a program keeps each binary. The
+    note of an exact, typed build that warns is where it was before there was a choice, so the binary a program had is
+    still replaced."""
     return BUILD / "last" / _key(str(program.resolve()).encode(), *([] if fidelity == "exact" else [fidelity.encode()]),
-                                 *([] if syntax_warnings else [b"syntax-warnings=off"]), *([] if typed else [b"boxed"]))
+                                 *([] if syntax_warnings else [b"syntax-warnings=off"]), *([] if typed else [b"boxed"]),
+                                 *([] if views else [b"no views"]))
 
 
 def _forget_previous(program: Path, current: Path, fidelity: str = "exact", syntax_warnings: bool = True) -> None:
     """A program rebuilt replaces its previous binary of the same kind: each change to the runtime would otherwise
     leave one more copy of every program under build/compiled. The previous one stays while another kind's note still
     names it: a program with nothing to warn of is one binary with and without --syntax-warnings (RL-609)."""
-    pointer = _pointer(program, fidelity, syntax_warnings, typed_paths())
+    pointer = _pointer(program, fidelity, syntax_warnings, typed_paths(), views_on())
     pointer.parent.mkdir(parents=True, exist_ok=True)
     previous = pointer.read_text(encoding="utf-8") if pointer.exists() else ""
     pointer.write_text(current.name, encoding="utf-8")
     if previous and previous != current.name:
-        others = (_pointer(program, f, w, t) for f in FIDELITIES for w in (True, False) for t in (True, False))
+        others = (_pointer(program, f, w, t, v) for f in FIDELITIES for w in (True, False) for t in (True, False)
+                  for v in (True, False))
         if not any(other != pointer and other.exists() and other.read_text(encoding="utf-8") == previous for other in others):
             shutil.rmtree(BUILD / previous, ignore_errors=True)
 
@@ -1319,6 +1326,7 @@ def main(argv: list[str]) -> int:
         return 2
     try:                                         # BELLA_TYPED=off: the boxed build (internal; review A59, RL-1211)
         typed_paths()
+        views_on()                               # BELLA_VIEWS=off: every load counted (internal; review A76)
     except ValueError as exc:
         print(f"bella: {exc}", file=sys.stderr)
         return 2

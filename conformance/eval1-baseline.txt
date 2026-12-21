@@ -232,4 +232,6 @@ C-9-10_weakref_objects.py
 C-9-17_an_instances_death_after_its_class_changes.py
 C-9-18_the_order_of_an_instances_attributes.py
 C-9-19_rings_through_containers.py
+C-9-21_operands_read_while_their_local_holds_them.py
+C-9-25_paired_reads_of_locals.py
 X-4-01_eval_rejected.py

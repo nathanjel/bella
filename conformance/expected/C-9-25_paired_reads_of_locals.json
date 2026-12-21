@@ -1,0 +1,12 @@
+{
+ "case": "C-9-25_paired_reads_of_locals.py",
+ "clause": "C-9-25",
+ "spec": "section 9 (lifetimes: an object is finalised when its last reference goes away, as under CPython)",
+ "status": "P1",
+ "source": "Python/flowgraph.c (optimize_load_fast: LOAD_FAST_BORROW where the local outlives the reference on the stack),",
+ "recorded_with": "3.15.2",
+ "authoritative": true,
+ "stdout": "True\nTrue\n4\n7\n8\n10\n1\nmissing\n11 11\n",
+ "stderr": "",
+ "exit_code": 0
+}

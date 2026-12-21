@@ -14,6 +14,10 @@ Both modes check the names: a `local`, `cell` or `free` reference is in its code
 table, `name` is used only in a module or class body, `CellOf` takes a cell or free variable, a
 closure matches the nested code's free variables, `Break` and `Continue` are inside a loop, and
 every type is "object" (phase 1).
+
+And the views (`Load.view`, the pass `views`): a load marked as taking no reference is a fast local's, its temporary is
+used only where an operation reads its operand, and the load, the uses and the release stand in one statement list with
+no statement between them that could store the local, branch or leave (`_Checker.views`).
 """
 from __future__ import annotations
 
@@ -57,6 +61,33 @@ class _Final:
     """A `try` with a `finally` being checked: the live sets of the paths that leave it early."""
     loop_depth: int
     exits: list[set[int]] = field(default_factory=list)
+
+
+# The places of an operation that may hold a view (`Load.view`): an operand the operation reads and takes nothing from. Its
+# own table, not the pass's (pipeline/l2/views.py): a view anywhere else is refused.
+_VIEW_PLACES: dict[type, tuple[str, ...]] = {
+    G.Binary: ("a", "b"), G.InPlace: ("a", "b"), G.Unary: ("a",), G.Not: ("a",), G.Truth: ("a",), G.Compare: ("a", "b"),
+    G.Copy: ("a",), G.GetAttr: ("obj",), G.SetAttr: ("obj", "value"), G.DelAttr: ("obj",), G.GetItem: ("obj", "key"),
+    G.SetItem: ("obj", "key", "value"), G.DelItem: ("obj", "key"),
+}
+_NO_VIEW_SPANS = (G.CallInlined, G.Runtime, G.Locals, G.Yield, G.YieldFrom)
+
+
+def _statement_lists(body: tuple[G.Stmt, ...]) -> list[tuple[G.Stmt, ...]]:
+    """Every statement list of a code object as it is written, the code objects inside left out: the view check goes by
+    list, where the release discipline goes by path (a `try`'s body and its `else` are one path and two lists)."""
+    found = [body]
+    for s in body:
+        match s:
+            case G.If(_, inner, orelse) | G.IfEnd(_, inner, orelse):
+                found += _statement_lists(inner) + _statement_lists(orelse)
+            case G.Loop(inner, _, orelse):
+                found += _statement_lists(inner) + _statement_lists(orelse)
+            case G.Try(inner, handlers, orelse, finalbody):
+                found += _statement_lists(inner) + _statement_lists(orelse) + _statement_lists(finalbody)
+                for handler in handlers:
+                    found += _statement_lists(handler.match) + _statement_lists(handler.body)
+    return found
 
 
 class _Checker:
@@ -196,6 +227,68 @@ class _Checker:
             elif self.lifetimes:
                 live.discard(o.it.n)       # the comprehension takes it over, as its parameter
             self.code(o.code)
+
+    # ---- views (the pass `views`; review A76) ---------------------------------------------------
+
+    def views(self, code: G.Code) -> None:
+        """Each load marked a view keeps the four rules: a fast local of a function's own (by the slot tables, not by the
+        reference's kind alone: a captured parameter is in `varnames` and in `cellvars`, and its value is in the cell); the
+        load, each use and the one release in one statement list, with only plain statements between; each use an operand
+        that is read and nothing taken from; and no other assignment of the temporary."""
+        every = _statement_lists(code.body)
+        assigned: dict[int, int] = {}
+        for body in every:
+            for s in body:
+                if isinstance(s, G.Let):
+                    assigned[s.t.n] = assigned.get(s.t.n, 0) + 1
+                elif isinstance(s, G.Unpack):
+                    for target in s.targets:
+                        assigned[target.n] = assigned.get(target.n, 0) + 1
+        hidden = dict(code.meta).get("hidden", frozenset())
+        for body in every:
+            for i, s in enumerate(body):
+                if isinstance(s, G.Do) and isinstance(s.op, G.Load) and s.op.view:
+                    self.fail(code, f"view of {s.op.ref.id!r}: a load with no temporary is no view")
+                if not (isinstance(s, G.Let) and isinstance(s.op, G.Load) and s.op.view):
+                    continue
+                r, n = s.op.ref, s.t.n
+                what = f"view t{n} of {r.id!r}"
+                if code.kind not in ("function", "lambda"):
+                    self.fail(code, f"{what}: no view in the code of a {code.kind}")
+                if r.kind != "local" or r.id not in code.varnames or r.id in code.cellvars or r.id in code.freevars:
+                    self.fail(code, f"{what}: not a fast local (a {r.kind} reference; in varnames {r.id in code.varnames}, "
+                                    f"cellvars {r.id in code.cellvars}, freevars {r.id in code.freevars})")
+                if isinstance(hidden, frozenset) and r.id in hidden:
+                    self.fail(code, f"{what}: one of the frontend's own names")
+                if assigned.get(n, 0) != 1:
+                    self.fail(code, f"{what}: the temporary is assigned {assigned.get(n, 0)} times")
+                self.view_span(code, what, body, i, n)
+
+    def view_span(self, code: G.Code, what: str, body: tuple[G.Stmt, ...], i: int, n: int) -> None:
+        for later in body[i + 1:]:
+            match later:
+                case G.Release(t, held) if t.n == n:
+                    if held:
+                        self.fail(code, f"{what}: its release says a container holds it")
+                    return
+                case G.Release() | G.Line():
+                    pass
+                case G.Let(_, o) | G.Do(o):
+                    if isinstance(o, _NO_VIEW_SPANS):
+                        self.fail(code, f"{what}: its span holds a {type(o).__name__}")
+                        return
+                    places = _VIEW_PLACES.get(type(o), ())
+                    if isinstance(o, G.GetAttr) and o.method:
+                        places = ()
+                    read = [getattr(o, place) for place in places]
+                    taken = sum(1 for a in _operands(o) if isinstance(a, G.Temp) and a.n == n)
+                    if taken != sum(1 for a in read if isinstance(a, G.Temp) and a.n == n):
+                        self.fail(code, f"{what}: used by {type(o).__name__} in a place that may keep or take it")
+                        return
+                case _:
+                    self.fail(code, f"{what}: its span holds a {type(later).__name__}")
+                    return
+        self.fail(code, f"{what}: no release in the statement list of its load")
 
     # ---- statements --------------------------------------------------------------------------
 
@@ -411,6 +504,7 @@ class _Checker:
             self.types.pop()
         if end is not None and self.lifetimes and end:
             self.fail(code, f"the code ends with t{', t'.join(map(str, sorted(end)))} unreleased")
+        self.views(code)
 
 
 def check(m: G.Module, lifetimes: bool = True) -> None:

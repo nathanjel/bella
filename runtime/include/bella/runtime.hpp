@@ -1354,6 +1354,11 @@ BELLA_HOT_INLINE Ref load_fast(const Ref& slot, const char* name) {
     if (slot.get().is_unset()) [[unlikely]] unbound_local(name);
     return Ref::share(slot.get());
 }
+// LOAD_FAST_BORROW: a local read where it is used, with no count taken, where the local holds the object for as long as it
+// is used (L2's views, pipeline/l2/views.py). What is left of the load is LOAD_FAST_CHECK's test, where the load stood
+BELLA_HOT_INLINE void bound(const Ref& slot, const char* name) {
+    if (slot.get().is_unset()) [[unlikely]] unbound_local(name);
+}
 Ref load_deref(const Ref& cell, const char* name, bool free);
 void store_deref(const Ref& cell, Ref value);
 void delete_deref(const Ref& cell, const char* name, bool free);
@@ -1638,10 +1643,10 @@ BELLA_INLINE Ref order(Obj a, Obj b) {
     return compare(op, a, b);
 }
 // A comparison whose answer only decides a branch (COMPARE_OP, TO_BOOL, POP_JUMP_IF: the emitter's branch_on_order): two
-// immediate ints or two floats in the word are in order or not here, and two exact strs equal or not, and that is the branch;
-// their answer would be True or False itself, whose truth nothing is asked for. Never one of each (an int against a float is compared exactly by the
-// protocol, not as two doubles), and anything else is the comparison, the releases, the truth and the test as written, from
-// the start. Review A74's conditions.
+// immediate ints or two floats in the word are in order or not here, and two exact strs equal or not, and that is the
+// branch; their answer would be True or False itself, whose truth nothing is asked for. Never one of each (an int against
+// a float is compared exactly by the protocol, not as two doubles), and anything else is the comparison, the releases, the
+// truth and the test as written, from the start. Review A74's conditions.
 template <CmpOp op>
 BELLA_INLINE bool order_here([[maybe_unused]] Obj a, [[maybe_unused]] Obj b, [[maybe_unused]] bool& answer) {
 #ifdef __OPTIMIZE__

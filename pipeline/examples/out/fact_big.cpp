@@ -127,14 +127,13 @@ static Ref f_factorial(rt::PyFunction* fn, rt::Args args) {
     rt::bind(fn, args, {&n});
     rt::FrameGuard frame(code_factorial, M, n, result, i);
     BELLA_LOOK();
-    Ref t1, t2, t3, t4, t5;
+    Ref t1, t2, t3, t5;
     frame.line = 5;
     result = Ref::share(Obj::small(1));
     frame.line = 6;
     t1 = rt::load_global(M, GLOBALS, 3, S_range);
-    t2 = rt::load_fast(n, "n");
-    t3 = rt::arith<rt::BinOp::Add>(t2.get(), Obj::small(1));
-    t2 = Ref{};
+    rt::bound(n, "n");
+    t3 = rt::arith<rt::BinOp::Add>(n.get(), Obj::small(1));
     t1 = rt::invoke_moving(t1.release(), {Obj::small(2), t3.release()}, 0x2, true);
     t2 = rt::iter(t1.get());
     t1 = Ref{};
@@ -147,11 +146,9 @@ static Ref f_factorial(rt::PyFunction* fn, rt::Args args) {
         } else {
             i = std::move(t3);
             frame.line = 7;
-            t3 = rt::load_fast(result, "result");
-            t4 = rt::load_fast(i, "i");
-            t5 = rt::arith<rt::BinOp::Mul, true>(t3.get(), t4.get());
-            t4 = Ref{};
-            t3 = Ref{};
+            rt::bound(result, "result");
+            rt::bound(i, "i");
+            t5 = rt::arith<rt::BinOp::Mul, true>(result.get(), i.get());
             result = std::move(t5);
         }
     }

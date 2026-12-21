@@ -42,6 +42,7 @@ from pipeline.l1.grammar import Refused, Unsupported
 from pipeline.l1.staged import flags_of
 from pipeline.l2 import grammar as G
 from pipeline.l2.resolve import moved_on_use
+from pipeline.l2.wf import _operands
 from pipeline.typevocab import admits
 
 # the oracle's types checked (phase 2's C1, the author's 4 A+C): with BELLA_CHECK_TYPES=1 every value a temporary with a type is
@@ -77,6 +78,12 @@ _SHARED_BY_VALUE = (bool, int, float, complex, str, bytes, type(None), type(Elli
 
 class AuditError(AssertionError):
     """The checking mode found the translation holding an object after its Release."""
+
+
+class BrokenView(BaseException):
+    """A temporary marked a view (`Load.view`, the pass `views`) was used when its local no longer held the object the load
+    saw: the mark is wrong, since a reference taken at the load would have kept that object. No Exception, so that no
+    handler of the program's for Exception takes it for one of its own."""
 
 
 # ---- the runtime the generated code calls --------------------------------------------------------
@@ -267,6 +274,9 @@ class _Runtime:
             return sorted(ns.keys()) if fn is builtins.dir else ns
         snapshot = {k: v for k, v in frame_locals.items() if not k.startswith(RESERVED) and k not in hidden}
         return sorted(snapshot) if fn is builtins.dir else snapshot
+
+    def broken_view(self, name: str) -> None:
+        raise BrokenView(f"a view of the local {name!r} is used after the local was given another object")
 
     def audit(self, obj: Any) -> None:
         """The checking mode (docs/l2.md section 5): after a Release, an object that survives may be
@@ -650,6 +660,20 @@ class _Translator:
             self.out.add(indent, "pass", line)
         return line
 
+    def hold_views(self, o: G.Op, indent: int, line: int, sources: dict[int, G.Op]) -> None:
+        """Before an operation that uses a view: the local still holds the object its load saw. Here the temporary holds
+        a reference, as a load that counts does, so this is the test of the mark itself: with it true, the reference
+        changes nothing. It passes a local given the same object again, and says nothing of a path not run; wf2's
+        refusal by the statements is the rule, and this its check where a program runs (review A76)."""
+        seen: set[int] = set()
+        for x in _operands(o):
+            if isinstance(x, G.Temp) and x.n not in seen:
+                seen.add(x.n)
+                source = sources.get(x.n)
+                if isinstance(source, G.Load) and source.view:
+                    name = source.ref.id
+                    self.out.add(indent, f"if {name} is not {self.atom(x)}: {RESERVED}R.broken_view({name!r})", line)
+
     def stmt(self, s: G.Stmt, code: G.Code, indent: int, line: int, sources: dict[int, G.Op],
              loop_flag: str | None) -> int:
         a = self.atom
@@ -677,6 +701,7 @@ class _Translator:
                 # LOAD_ATTR's method form (_PyObject_GetMethod on the host): the object's temporary kept for the call, or
                 # emptied once the attribute is read, as LOAD_ATTR lets go of the owner
                 sources[t.n] = o
+                self.hold_views(o, indent, line, sources)
                 add(indent, f"{a(t)}, {a(owner)} = {RESERVED}R.load_method({a(owner)}, {name!r})", line)
                 self.typed(t, code, indent, line)
             case G.Let(t, o):
@@ -687,6 +712,7 @@ class _Translator:
                     add(indent, f"del {fname}", line)
                 else:
                     sources[t.n] = o
+                    self.hold_views(o, indent, line, sources)
                     add(indent, f"{a(t)} = {self.op(o, code, indent, line, sources)}", line)
                     self.typed(t, code, indent, line)
             case G.Do(G.Yield(G.Temp() as v)):
@@ -694,6 +720,7 @@ class _Translator:
                 add(indent, f"del {a(v)}", line)
                 add(indent, f"(yield {RESERVED}box.pop())", line)
             case G.Do(o):
+                self.hold_views(o, indent, line, sources)
                 add(indent, self.op(o, code, indent, line, sources), line)
             case G.Unpack(targets, value, star):
                 before = len(targets) if star < 0 else star
@@ -1004,7 +1031,8 @@ class Interpreter:
         if cached is None or cached[0] is not m:      # the L1 module is kept, so its id is never reused
             from pipeline.l2.lifetimes import lifetimes
             from pipeline.l2.lower import to_l2
-            cached = (m, lifetimes(to_l2(m)))
+            from pipeline.l2.views import views
+            cached = (m, views(lifetimes(to_l2(m))))
             self.l2[id(m)] = cached
         return cached[1]
 
@@ -1144,10 +1172,11 @@ class Interpreter:
         if self.prelude is None:
             from pipeline.l2.lifetimes import lifetimes
             from pipeline.l2.lower import to_l2
+            from pipeline.l2.views import views
             loaded: dict[str, Any] = {}
             for module in ("build_class", "match"):
                 lowered = E1._lowered(E1._PRELUDE / f"{module}.py")
-                loaded.update(self.run_in(lifetimes(to_l2(lowered)), {"__name__": f"bella.{module}", **E1._PRIMITIVES}))
+                loaded.update(self.run_in(views(lifetimes(to_l2(lowered))), {"__name__": f"bella.{module}", **E1._PRIMITIVES}))
             self.prelude = loaded
         return self.prelude[name]
 

@@ -78,8 +78,14 @@ class Op:
 
 @dataclass(frozen=True)
 class Load(Op):
-    """A new reference to what the name holds (UnboundLocalError, NameError as CPython raises)."""
+    """A new reference to what the name holds (UnboundLocalError, NameError as CPython raises).
+
+    `view` (the pass `views`, pipeline/l2/views.py; CPython's LOAD_FAST_BORROW): the temporary takes no reference of its
+    own. It names what a fast local holds, which is tested for being bound where the load stands and which the local goes
+    on holding until the temporary's `Release`, so a reference taken and let go of there would change nothing a program
+    sees. wf2 refuses a mark that does not keep the rules; an evaluator or emitter may always count instead."""
     ref: NameRef
+    view: bool = False
 
 
 @dataclass(frozen=True)

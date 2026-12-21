@@ -259,19 +259,14 @@ static rt::Owned f_Point_init_body(rt::PyFunction* fn, Obj tva0, Obj tva1, Obj t
     }
     // the boxed body: what runs when a guard of the typed body does not hold
 boxed_0:;
-    Ref t1, t2;
     frame.line = 7;
-    t1 = rt::load_fast(x, "x");
-    t2 = rt::load_fast(self, "self");
-    rt::setattr(t2.get(), S_x, t1.get(), BELLA_SITE());
-    t2 = Ref{};
-    t1 = Ref{};
+    rt::bound(x, "x");
+    rt::bound(self, "self");
+    rt::setattr(self.get(), S_x, x.get(), BELLA_SITE());
     frame.line = 8;
-    t1 = rt::load_fast(y, "y");
-    t2 = rt::load_fast(self, "self");
-    rt::setattr(t2.get(), S_y, t1.get(), BELLA_SITE());
-    t2 = Ref{};
-    t1 = Ref{};
+    rt::bound(y, "y");
+    rt::bound(self, "self");
+    rt::setattr(self.get(), S_y, y.get(), BELLA_SITE());
     frame.returning();
     return Ref::share(rt::None());
 }
@@ -371,22 +366,18 @@ static rt::Owned f_Point_moved_body(rt::PyFunction* fn, Obj tva0, Obj tva1) {
     }
     // the boxed body: what runs when a guard of the typed body does not hold
 boxed_0:;
-    Ref t1, t2, t3, t4, t5, t6, t7, t8, t9;
+    Ref t1, t3, t5, t7, t9;
     frame.line = 11;
     t1 = rt::load_global(M, GLOBALS, 0, S_Point);
-    t2 = rt::load_fast(self, "self");
-    t3 = rt::getattr(t2.get(), S_x, BELLA_SITE());
-    t2 = Ref{};
-    t4 = rt::load_fast(d, "d");
-    t5 = rt::arith<rt::BinOp::Add>(t3.get(), t4.get());
-    t4 = Ref{};
+    rt::bound(self, "self");
+    t3 = rt::getattr(self.get(), S_x, BELLA_SITE());
+    rt::bound(d, "d");
+    t5 = rt::arith<rt::BinOp::Add>(t3.get(), d.get());
     t3 = Ref{};
-    t6 = rt::load_fast(self, "self");
-    t7 = rt::getattr(t6.get(), S_y, BELLA_SITE());
-    t6 = Ref{};
-    t8 = rt::load_fast(d, "d");
-    t9 = rt::arith<rt::BinOp::Sub>(t7.get(), t8.get());
-    t8 = Ref{};
+    rt::bound(self, "self");
+    t7 = rt::getattr(self.get(), S_y, BELLA_SITE());
+    rt::bound(d, "d");
+    t9 = rt::arith<rt::BinOp::Sub>(t7.get(), d.get());
     t7 = Ref{};
     t1 = rt::invoke_moving(t1.release(), {t5.release(), t9.release()}, 0x3, true);
     frame.returning();

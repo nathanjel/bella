@@ -1,0 +1,12 @@
+{
+ "case": "C-9-23_a_generators_locals_across_its_suspensions.py",
+ "clause": "C-9-23",
+ "spec": "section 9 (lifetimes: an object is finalised when its last reference goes away, as under CPython)",
+ "status": "P1",
+ "source": "Python/flowgraph.c (optimize_load_fast: LOAD_FAST_BORROW where the local outlives the reference on the stack),",
+ "recorded_with": "3.15.2",
+ "authoritative": true,
+ "stdout": "send\nadd send value\nsend\nfinish send\nend send\nstop\nthrow\ncaught throw\nadd throw retry\nthrow\nfinish throw\nend throw\nclose\nfinish close\nend close\nabandoned\nfinish abandoned\nend abandoned\ngone\ndelegate\nadd parent back\nparent\nend parent\nswitch\nadd old sent\nend old\nold\nnew sent\nend sent\nover\nadd index caught\nafter index\nend index\n['index']\nadd 0 expr\n0\nend 0\nclosed\n",
+ "stderr": "",
+ "exit_code": 0
+}

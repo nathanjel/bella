@@ -88,6 +88,15 @@ static Ref f_fib(rt::PyFunction* fn, rt::Args args) {
   handler, a `finally` block) in their number order, so C++ unwinding destroys them newest first:
   L2's exception edge (`docs/l2.md` section 8, decision 1). `release t` is `t = Ref{}`; a store
   moves its value in, and the old value is released after the new one is stored.
+* A view (`Load.view`, `docs/l2.md` section 5, "A load that takes no count") has no temporary: its
+  `Let` is written as the test alone, `rt::bound(n, "n");` (an UnboundLocalError where the load
+  stood), each use of it reads the local (`n.get()`), and its `Release` is nothing. So the lines
+  above are written `rt::bound(n, "n"); t2 = rt::order<rt::CmpOp::Lt>(n.get(), Obj::small(2));`
+  since phase 2.5, and `t1` is not declared. The emitter takes the marks as `wf2` checked them
+  (`_views`, `pipeline/backend/cpp.py`) and counts two kinds all the same: a generator's, and a
+  top-level one whose span holds a label of the boxed body (the statements a typed body resumes at,
+  and where a loop region stands, resumes and ends), since a jump to the label has not passed the
+  test. `BELLA_VIEWS=off` builds with every load counted.
 * The frame record and guard of decision 5: `FrameGuard frame(code_f, locals...)` after the
   locals. An exception is recorded where it arrives in the frame (D-12, RL-221): every catch the
   emitter writes starts with `frame.arrived(e)`, which prepends `(code, frame.line)` to the

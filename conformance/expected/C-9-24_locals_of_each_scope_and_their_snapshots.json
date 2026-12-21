@@ -1,0 +1,12 @@
+{
+ "case": "C-9-24_locals_of_each_scope_and_their_snapshots.py",
+ "clause": "C-9-24",
+ "spec": "section 9 (lifetimes: an object is finalised when its last reference goes away, as under CPython)",
+ "status": "P1",
+ "source": "Python/flowgraph.c (optimize_load_fast: LOAD_FAST_BORROW where the local outlives the reference on the stack),",
+ "recorded_with": "3.15.2",
+ "authoritative": true,
+ "stdout": "end modcomp\nmodule ['modcomp']\nend module\nend classcomp\nbody ['classcomp']\nend body\nfast fast fast\nfast\nfast\nfast\nstill fast False\nfast\nend fast\nafter\nend lambda\nlambda\nend inner\n['inner']\nouter\nend outer\n['sharing', 'sharing']\n['asharing', 'bsharing']\nend sharing\n['escaped']\nescaped\n['eescaped', 'fescaped']\nend escaped\nstar\nend star\n",
+ "stderr": "",
+ "exit_code": 0
+}

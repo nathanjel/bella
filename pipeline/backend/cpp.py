@@ -45,6 +45,7 @@ from pipeline.l2 import grammar as G
 from pipeline.l1.constants import constant_key
 from pipeline.l2 import wf as _wf2
 from pipeline.l2.resolve import moved_on_use
+from pipeline.l2.views import lists as _view_lists
 from pipeline.l3 import grammar as L3
 from pipeline.l3.grammar import TypedBody
 from pipeline.l3.lower import loop_regions, typed_body
@@ -114,6 +115,16 @@ def typed_paths() -> bool:
     value = os.environ.get("BELLA_TYPED") or "on"
     if value not in ("on", "off"):
         raise ValueError(f"BELLA_TYPED is {value!r}: it is on or off")
+    return value == "on"
+
+
+def views_on() -> bool:
+    """Whether a build marks the loads that take no reference (the pass `views`). `BELLA_VIEWS=off` builds every load
+    counted, as before the pass: a program built both ways prints the same, which is one of the pass's checks, and a
+    difference a view makes is found by building both. Internal, as BELLA_TYPED is."""
+    value = os.environ.get("BELLA_VIEWS") or "on"
+    if value not in ("on", "off"):
+        raise ValueError(f"BELLA_VIEWS is {value!r}: it is on or off")
     return value == "on"
 
 
@@ -232,6 +243,7 @@ class Emitter:
         self.used: set[str] = set()
         self.live_at: dict[int, dict[int, frozenset[int]]] = {}   # what is live where each temporary is assigned (emit)
         self.tnames: dict[int, int] = {}            # the function's temporaries' slots (_temp_slots)
+        self.views: dict[int, str] = {}             # the function's views, each temporary's local (_views)
 
     # ---- names and constants --------------------------------------------------------------
 
@@ -304,12 +316,15 @@ class Emitter:
 
     def tn(self, n: int) -> str:
         """A temporary's C++ variable: its slot's (_temp_slots), or its own number in a generator."""
+        assert n not in self.views, f"a view's temporary t{n} asked for as a variable in {self.code.qualname}"
         return f"t{self.tnames.get(n, n)}"
 
     def atom(self, a: G.Atom | None) -> str:
         if a is None:
             return "Obj{}"
         if isinstance(a, G.Temp):
+            if a.n in self.views:                # a view: the local itself, which holds the object for the whole span
+                return f"{self.vars[self.views[a.n]]}.get()"
             return f"{self.tn(a.n)}.get()"
         return self.const(a.value)
 
@@ -470,6 +485,7 @@ class Emitter:
         self.flat = False
         self.marked = False                      # the frame is a MarkedFrameGuard: each return is marked (typed bodies)
         self.tnames = {} if c.kind == "generator" else _temp_slots(c, self.live_at.get(id(c), {}))
+        self.views = {}
         # PEP 709: an inlined comprehension runs in its enclosing frame, so its lines are that frame's (a warning's stacklevel, a
         # traceback through the enclosing call); its own record is not on the frame chain (review G15 #2)
         self.inlined = bool(dict(c.meta).get("inlined", False)) and not (self.prelude or self.unseen)
@@ -572,8 +588,11 @@ class Emitter:
         if not self.inlined:                     # PEP 709: an inlined comprehension has no RESUME
             self.look(1)                         # RESUME: the frame is entered and its arguments are bound
         if typed is None:
-            self.region(c.body, 1, self.loops(c))
+            loops = self.loops(c)
+            self.views = _views(c, {p for start, (_, end) in loops.items() for p in (start, start + 1, end + 1)})
+            self.region(c.body, 1, loops)
         else:
+            self.views = _views(c, set(typed[1]))
             self.typed_region(c.body, *typed)
         if G.falls_through(c.body):
             if self.marked:
@@ -883,7 +902,7 @@ class Emitter:
         regions, by the statement each begins at (`loops`): the region's C++ there, which jumps past the boxed loop it stands
         for to `after_<start>`, and the boxed loop labelled after its range load, where the region's guard resumes it; no
         goto crosses a declaration, the temporaries being declared first."""
-        temps = sorted(_assigned(body))
+        temps = sorted(n for n in _assigned(body) if n not in self.views)
         if temps and self.flat and _yields(body):
             for n in temps:
                 self.slot(f"t{n}")
@@ -1073,7 +1092,7 @@ class Emitter:
         the typed body resumes it. A goto may cross no declaration, so the boxed body's temporaries are declared before the
         typed body where a guard resumes inside the boxed body (a loop's), and after the entry's label where none does: then a
         typed return lets go of no empty temporary (each `Ref`'s destructor is a call in the boxed code)."""
-        temps = sorted(_assigned(body))
+        temps = sorted(n for n in _assigned(body) if n not in self.views)
         declare = "Ref " + ", ".join(f"t{s}" for s in sorted({self.tnames.get(n, n) for n in temps})) + ";" if temps else None
         entry_only = resumes <= {0}
         if declare and not entry_only:
@@ -1147,10 +1166,15 @@ class Emitter:
                 self.yield_from(value, f"{self.tn(t.n)} = std::move(gen1->sent);", indent)
             case G.Do(G.YieldFrom(value)) if self.flat:
                 self.yield_from(value, "gen1->sent = Ref{};", indent)
+            case G.Let(t, G.Load(ref)) if t.n in self.views:
+                # LOAD_FAST_BORROW: bound or an UnboundLocalError, where the load stands (LOAD_FAST_CHECK's test), and no count
+                self.add(indent, f"rt::bound({self.vars[ref.id]}, {c_string(ref.id)});")
             case G.Let(t, op):
                 self.add(indent, f"{self.tn(t.n)} = {self.op(op)};")
             case G.Do(op):
                 self.add(indent, f"{self.op(op)};")
+            case G.Release(t, _) if t.n in self.views:
+                pass                             # a view took nothing
             case G.Release(t, held):
                 self.add(indent, f"rt::release_held({self.tn(t.n)});" if held else f"{self.tn(t.n)} = Ref{{}};")
             case G.Store(ref, value):
@@ -1747,6 +1771,26 @@ def _assigned(body: tuple[G.Stmt, ...]) -> set[int]:
         if isinstance(s, (G.If, G.IfEnd, G.Loop)):
             out |= _assigned(s.body) | _assigned(s.orelse)
     return out
+
+
+def _views(code: G.Code, barriers: set[int]) -> dict[int, str]:
+    """Each temporary the pass `views` marked (`Load.view`, pipeline/l2/views.py; wf2 checked), with its local: written as
+    the local itself where it is used. A mark is a leave, not a duty, and two kinds are written as loads that count: one
+    in a code that is no function's or lambda's (a generator's temporaries are the generator's slots; the pass marks none
+    there), and one whose span a label of the boxed body stands in (`barriers`: the statements of the body a typed body
+    resumes at, and where a loop region stands, resumes and ends), since a jump to that label has not passed the load's
+    test."""
+    if code.kind not in ("function", "lambda"):
+        return {}
+    found: dict[int, str] = {}
+    for body in _view_lists(code.body):
+        top = body is code.body
+        for i, s in enumerate(body):
+            if isinstance(s, G.Let) and isinstance(s.op, G.Load) and s.op.view:
+                end = next((j for j in range(i + 1, len(body)) if isinstance(r := body[j], G.Release) and r.t.n == s.t.n), len(body))
+                if not (top and any(i < p <= end for p in barriers)):
+                    found[s.t.n] = s.op.ref.id
+    return found
 
 
 class _LiveAtDefs(_wf2._Checker):

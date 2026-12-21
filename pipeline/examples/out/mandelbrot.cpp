@@ -270,7 +270,7 @@ static Ref f_escape_time(rt::PyFunction* fn, rt::Args args) {
     rt::bind(fn, args, {&cr, &ci, &limit});
     rt::FrameGuard frame(code_escape_time, M, cr, ci, limit, zr, zi, n, zr2, zi2);
     BELLA_LOOK();
-    Ref t1, t2, t3, t4, t5, t6, t7;
+    Ref t1, t2, t3, t4, t5, t7;
     frame.line = 8;
     zr = Ref::share(Obj::small(0));
     frame.line = 9;
@@ -280,45 +280,35 @@ static Ref f_escape_time(rt::PyFunction* fn, rt::Args args) {
     frame.line = 11;
     for (;; BELLA_LOOK()) {
         frame.line = 11;
-        t1 = rt::load_fast(n, "n");
-        t2 = rt::load_fast(limit, "limit");
+        rt::bound(n, "n");
+        rt::bound(limit, "limit");
         bool taken1;
-        if (rt::order_here<rt::CmpOp::Lt>(t1.get(), t2.get(), taken1)) {
-            t2 = Ref{};
-            t1 = Ref{};
+        if (rt::order_here<rt::CmpOp::Lt>(n.get(), limit.get(), taken1)) {
         } else {
-            t3 = rt::order<rt::CmpOp::Lt>(t1.get(), t2.get());
-            t2 = Ref{};
-            t1 = Ref{};
+            t3 = rt::order<rt::CmpOp::Lt>(n.get(), limit.get());
             t4 = rt::truth_ref(t3.get());
             t3 = Ref{};
             taken1 = rt::test(t4);
         }
         if (taken1) {
             frame.line = 12;
-            t1 = rt::load_fast(zr, "zr");
-            t2 = rt::load_fast(zr, "zr");
-            t3 = rt::arith<rt::BinOp::Mul>(t1.get(), t2.get());
-            t2 = Ref{};
-            t1 = Ref{};
+            rt::bound(zr, "zr");
+            rt::bound(zr, "zr");
+            t3 = rt::arith<rt::BinOp::Mul>(zr.get(), zr.get());
             t4 = rt::arith<rt::BinOp::FloorDiv>(t3.get(), Obj::small(4096));
             t3 = Ref{};
             zr2 = std::move(t4);
             frame.line = 13;
-            t1 = rt::load_fast(zi, "zi");
-            t2 = rt::load_fast(zi, "zi");
-            t3 = rt::arith<rt::BinOp::Mul>(t1.get(), t2.get());
-            t2 = Ref{};
-            t1 = Ref{};
+            rt::bound(zi, "zi");
+            rt::bound(zi, "zi");
+            t3 = rt::arith<rt::BinOp::Mul>(zi.get(), zi.get());
             t4 = rt::arith<rt::BinOp::FloorDiv>(t3.get(), Obj::small(4096));
             t3 = Ref{};
             zi2 = std::move(t4);
             frame.line = 14;
-            t1 = rt::load_fast(zr2, "zr2");
-            t2 = rt::load_fast(zi2, "zi2");
-            t3 = rt::arith<rt::BinOp::Add>(t1.get(), t2.get());
-            t2 = Ref{};
-            t1 = Ref{};
+            rt::bound(zr2, "zr2");
+            rt::bound(zi2, "zi2");
+            t3 = rt::arith<rt::BinOp::Add>(zr2.get(), zi2.get());
             bool taken2;
             if (rt::order_here<rt::CmpOp::Gt>(t3.get(), Obj::small(16384), taken2)) {
                 t3 = Ref{};
@@ -335,35 +325,28 @@ static Ref f_escape_time(rt::PyFunction* fn, rt::Args args) {
                 return std::move(t1);
             }
             frame.line = 16;
-            t1 = rt::load_fast(zr, "zr");
-            t2 = rt::arith<rt::BinOp::Mul>(Obj::small(2), t1.get());
-            t1 = Ref{};
-            t3 = rt::load_fast(zi, "zi");
-            t4 = rt::arith<rt::BinOp::Mul>(t2.get(), t3.get());
-            t3 = Ref{};
+            rt::bound(zr, "zr");
+            t2 = rt::arith<rt::BinOp::Mul>(Obj::small(2), zr.get());
+            rt::bound(zi, "zi");
+            t4 = rt::arith<rt::BinOp::Mul>(t2.get(), zi.get());
             t2 = Ref{};
             t5 = rt::arith<rt::BinOp::FloorDiv>(t4.get(), Obj::small(4096));
             t4 = Ref{};
-            t6 = rt::load_fast(ci, "ci");
-            t7 = rt::arith<rt::BinOp::Add>(t5.get(), t6.get());
-            t6 = Ref{};
+            rt::bound(ci, "ci");
+            t7 = rt::arith<rt::BinOp::Add>(t5.get(), ci.get());
             t5 = Ref{};
             zi = std::move(t7);
             frame.line = 17;
-            t1 = rt::load_fast(zr2, "zr2");
-            t2 = rt::load_fast(zi2, "zi2");
-            t3 = rt::arith<rt::BinOp::Sub>(t1.get(), t2.get());
-            t2 = Ref{};
-            t1 = Ref{};
-            t4 = rt::load_fast(cr, "cr");
-            t5 = rt::arith<rt::BinOp::Add>(t3.get(), t4.get());
-            t4 = Ref{};
+            rt::bound(zr2, "zr2");
+            rt::bound(zi2, "zi2");
+            t3 = rt::arith<rt::BinOp::Sub>(zr2.get(), zi2.get());
+            rt::bound(cr, "cr");
+            t5 = rt::arith<rt::BinOp::Add>(t3.get(), cr.get());
             t3 = Ref{};
             zr = std::move(t5);
             frame.line = 18;
-            t1 = rt::load_fast(n, "n");
-            t2 = rt::arith<rt::BinOp::Add, true>(t1.get(), Obj::small(1));
-            t1 = Ref{};
+            rt::bound(n, "n");
+            t2 = rt::arith<rt::BinOp::Add, true>(n.get(), Obj::small(1));
             n = std::move(t2);
         } else {
             break;

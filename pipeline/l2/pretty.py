@@ -30,8 +30,8 @@ def _kw(kw: tuple[tuple[str, G.Atom], ...]) -> list[str]:
 
 def op(o: G.Op) -> str:
     match o:
-        case G.Load(r):
-            return ref(r)
+        case G.Load(r, view):
+            return ("view " if view else "") + ref(r)
         case G.Copy(a):
             return f"copy({atom(a)})"
         case G.Locals():

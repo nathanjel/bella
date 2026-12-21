@@ -1,0 +1,12 @@
+{
+ "case": "C-9-21_operands_read_while_their_local_holds_them.py",
+ "clause": "C-9-21",
+ "spec": "section 9 (lifetimes: an object is finalised when its last reference goes away, as under CPython)",
+ "status": "P1",
+ "source": "Python/flowgraph.c (optimize_load_fast: LOAD_FAST_BORROW where the local outlives the reference on the stack),",
+ "recorded_with": "3.15.2",
+ "authoritative": true,
+ "stdout": "False True saved2\nTrue True\nsaved2\nend saved2\nTrue\nduring del new\nduring weak new True\nafter True True\nend new\ndeleted\ngone\nadd 2\ndeleted\ngone\nget 3\ndeleted\ngone\neq True\ndeleted\nstored field 7\ngone\ndeleted\ngone\nindex 42\n[7, 8] [7]\nTrue [7, 8]\n77\n77 7\nb'7777'\nb'7777' b'77'\n(7, 7)\n(7, 7) (7,)\n[7, 8] 15 777 15\n(1, 3, 2, 4) (1, 3)\n(0, 'a', 1, 'b') (0, 'a')\n('a', 1, 'b', 2) ('a', 1)\n(1, 3, 2, 3) (1, 3)\n",
+ "stderr": "",
+ "exit_code": 0
+}

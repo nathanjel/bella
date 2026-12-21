@@ -1,0 +1,12 @@
+{
+ "case": "C-9-20_a_store_between_a_load_and_its_use.py",
+ "clause": "C-9-20",
+ "spec": "section 9 (lifetimes: an object is finalised when its last reference goes away, as under CPython)",
+ "status": "P1",
+ "source": "Python/flowgraph.c (optimize_load_fast: LOAD_FAST_BORROW where the local outlives the reference on the stack),",
+ "recorded_with": "3.15.2",
+ "authoritative": true,
+ "stdout": "add class\nend class\nclass\nend body\nadd left\nend left\nleft\nget sub\nend sub\nsub\nlt first\nend first\nlt right\nTrue\nlt right\nlt middle\nend middle\nTrue\nadd aug\naug\nend aug\nget target\nadd target\nset target target\nend target\nget key\nadd key\nset key key\nend key\nadd if\nend if\nif\nadd default\nend default\ndefault\nadd shadow\nshadow shadow\nend shadow\ndelete\nend delete\nunbound\nend right\nend for\nfor!\nend for!\nfor!with\nend for!with\nfor!withmatch\nbefore!\ncleared\nend for!withmatch\n3.141592653589793\n2.718281828459045\nadd cell\nadd global\nend cell\nend global\nglobal\nend replacement\nadd comprehension\nend comprehension\ncomprehension inside\nend inside\nadd fast\nfast\nadd fast\nfast\nfast\nend fast\n",
+ "stderr": "",
+ "exit_code": 0
+}

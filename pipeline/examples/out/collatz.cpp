@@ -190,22 +190,19 @@ static Ref f_steps(rt::PyFunction* fn, rt::Args args) {
     frame.line = 6;
     for (;; BELLA_LOOK()) {
         frame.line = 6;
-        t1 = rt::load_fast(n, "n");
+        rt::bound(n, "n");
         bool taken1;
-        if (rt::order_here<rt::CmpOp::Ne>(t1.get(), Obj::small(1), taken1)) {
-            t1 = Ref{};
+        if (rt::order_here<rt::CmpOp::Ne>(n.get(), Obj::small(1), taken1)) {
         } else {
-            t2 = rt::order<rt::CmpOp::Ne>(t1.get(), Obj::small(1));
-            t1 = Ref{};
+            t2 = rt::order<rt::CmpOp::Ne>(n.get(), Obj::small(1));
             t3 = rt::truth_ref(t2.get());
             t2 = Ref{};
             taken1 = rt::test(t3);
         }
         if (taken1) {
             frame.line = 7;
-            t1 = rt::load_fast(n, "n");
-            t2 = rt::arith<rt::BinOp::Mod>(t1.get(), Obj::small(2));
-            t1 = Ref{};
+            rt::bound(n, "n");
+            t2 = rt::arith<rt::BinOp::Mod>(n.get(), Obj::small(2));
             bool taken2;
             if (rt::order_here<rt::CmpOp::Eq>(t2.get(), Obj::small(0), taken2)) {
                 t2 = Ref{};
@@ -218,23 +215,20 @@ static Ref f_steps(rt::PyFunction* fn, rt::Args args) {
             }
             if (taken2) {
                 frame.line = 8;
-                t1 = rt::load_fast(n, "n");
-                t2 = rt::arith<rt::BinOp::FloorDiv, true>(t1.get(), Obj::small(2));
-                t1 = Ref{};
+                rt::bound(n, "n");
+                t2 = rt::arith<rt::BinOp::FloorDiv, true>(n.get(), Obj::small(2));
                 n = std::move(t2);
             } else {
                 frame.line = 10;
-                t1 = rt::load_fast(n, "n");
-                t2 = rt::arith<rt::BinOp::Mul>(Obj::small(3), t1.get());
-                t1 = Ref{};
+                rt::bound(n, "n");
+                t2 = rt::arith<rt::BinOp::Mul>(Obj::small(3), n.get());
                 t3 = rt::arith<rt::BinOp::Add>(t2.get(), Obj::small(1));
                 t2 = Ref{};
                 n = std::move(t3);
             }
             frame.line = 11;
-            t1 = rt::load_fast(count, "count");
-            t2 = rt::arith<rt::BinOp::Add, true>(t1.get(), Obj::small(1));
-            t1 = Ref{};
+            rt::bound(count, "count");
+            t2 = rt::arith<rt::BinOp::Add, true>(count.get(), Obj::small(1));
             count = std::move(t2);
         } else {
             break;

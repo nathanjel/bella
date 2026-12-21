@@ -1,0 +1,12 @@
+{
+ "case": "C-9-22_an_exception_while_locals_are_read.py",
+ "clause": "C-9-22",
+ "spec": "section 9 (lifetimes: an object is finalised when its last reference goes away, as under CPython)",
+ "status": "P1",
+ "source": "Python/flowgraph.c (optimize_load_fast: LOAD_FAST_BORROW where the local outlives the reference on the stack),",
+ "recorded_with": "3.15.2",
+ "authoritative": true,
+ "stdout": "True\nraise c b\ncaught\nend c\nweak c True\nend b\nweak b True\nend a\nweak a True\noutside\nraise local-a local-b\nhandler local-b\ndeleted b\nend local-b\nweak local-b True\nfinally local-a\npast\nend local-a\nweak local-a True\nraise held other\nleaving held\nsaved\nformatted True True True\ndrop\nend held\nweak held True\nend other\nweak other True\ndropped\ncontinue 0\nturn loop0\nend loop0\nweak loop0 True\ncontinue 1\nturn loop1\nend loop1\nweak loop1 True\ncontinue 2\nturn loop2\ndone\nend loop2\nweak loop2 True\nraise temp inner\ninner caught\nend temp\nweak temp True\ninner done\nend inner\nweak inner True\nend outer\nweak outer True\nalive 0\n",
+ "stderr": "",
+ "exit_code": 0
+}

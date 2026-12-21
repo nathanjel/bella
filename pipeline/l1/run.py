@@ -84,8 +84,9 @@ def main(argv: list[str], level: int = 1, startup: list[str] | None = None) -> i
         from pipeline.l2.eval2 import Interpreter as Interpreter2
         from pipeline.l2.lifetimes import lifetimes
         from pipeline.l2.lower import to_l2
+        from pipeline.l2.views import views
         try:
-            lowered = lifetimes(to_l2(program))
+            lowered = views(lifetimes(to_l2(program)))
             wf2.check(lowered, lifetimes=True)
         except (Unsupported, wf2.WellFormednessError, SyntaxError) as exc:
             return _refuse(str(exc), unsupported)
