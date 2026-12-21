@@ -1,0 +1,12 @@
+{
+ "case": "C-2-04_a_condition_tests_each_truth_once.py",
+ "clause": "C-2-04",
+ "spec": "section 2",
+ "status": "P1",
+ "source": "Python/codegen.c (codegen_jump_if: a condition's `and`, `or`, `not`, conditional expression and chained comparison jump",
+ "recorded_with": "3.15.2",
+ "authoritative": true,
+ "stdout": "  first comparison asked 1\nif: skipped\n  first comparison asked 1\nwhile: its else\nwhile: turns 0\n  first comparison asked 1\nconditional expression: skipped\n  first comparison asked 1\nnot in a condition: taken\n  first comparison asked 1\n  first comparison asked 1\ncomprehension: []\n  first comparison asked 1\n  first comparison asked 1\nguard: skipped\n  first comparison asked 1\n  first comparison asked 2\nsaved: Once true\n  first comparison asked 1\n  first comparison asked 2\noperand of and: second operand\n  first comparison asked 1\n  first comparison asked 2\noperand of not: False\n  p asked 1\nand: skipped\n  p asked 1\n  q asked 1\nor: skipped\n  p asked 1\nnot and: taken\n  a asked 1\n  b asked 1\nand or: skipped\n  a asked 1\n  b asked 1\nor and: skipped\n  its test\n  c asked 1\nconditional as a condition: skipped\n  its test\n  e asked 1\nand in an arm: skipped\n  i asked 1\n  j asked 1\n  k asked 1\nelse\n  w asked 1\n  v asked 1\nwhile or: turns 0\n  n asked 1\n  n asked 1\ncomprehension and: []\n  p asked 1\n  p asked 2\nvalue of and: Once true\n  p asked 1\n  p asked 2\nnot of and: False\n  p asked 1\n  q asked 1\nbool of or: False\n",
+ "stderr": "",
+ "exit_code": 0
+}

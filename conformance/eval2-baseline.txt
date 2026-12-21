@@ -1,6 +1,7 @@
 C-2-01_evaluation_order.py
 C-2-02_chained_comparison_rich_results.py
 C-2-03_ids_in_reprs.py
+C-2-04_a_condition_tests_each_truth_once.py
 C-3-01_dict_outlives_owner.py
 C-3-02_dict_replacement.py
 C-3-03_dict_sharing.py

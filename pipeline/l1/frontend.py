@@ -2703,9 +2703,9 @@ class _ToL1:
         if isinstance(s, ast.Return):
             return L.Return(ln, self.expr(s.value) if s.value is not None else None)
         if isinstance(s, ast.If):
-            return L.If(ln, self.truth(s.test), self.block(s.body), self.block(s.orelse))
+            return L.If(ln, self.condition(s.test), self.block(s.body), self.block(s.orelse))
         if isinstance(s, ast.While):
-            return L.While(ln, self.truth(s.test), self.block(s.body), self.block(s.orelse))
+            return L.While(ln, self.condition(s.test), self.block(s.body), self.block(s.orelse))
         if isinstance(s, ast.For):
             iterable = self.expr(s.iter)
             if isinstance(s.iter, ast.Set) and _set_display_is_a_constant(s.iter):
@@ -2733,7 +2733,7 @@ class _ToL1:
         if isinstance(s, ast.Delete):
             return L.Delete(ln, tuple(self.target(t) for t in s.targets))
         if isinstance(s, ast.Assert):
-            return L.Assert(ln, self.truth(s.test), self.expr(s.msg) if s.msg else None)
+            return L.Assert(ln, self.condition(s.test), self.expr(s.msg) if s.msg else None)
         if isinstance(s, (ast.Global, ast.Nonlocal)):
             return L.Pass(ln)   # recorded on the enclosing FunctionDef
         if isinstance(s, (ast.Import, ast.ImportFrom)):
@@ -2854,6 +2854,26 @@ class _ToL1:
     def truth(self, e: ast.expr) -> L.Truth:
         return L.Truth(e.lineno, self.expr(e))
 
+    def condition(self, e: ast.expr) -> L.Truth:
+        """An expression that is a condition: of `if`, `while`, a conditional expression, `assert`, and so of a comprehension's
+        `if` and a `match` guard, which are `if` by now. CPython compiles one by jumps (codegen_jump_if): each operand of its
+        `and`, `or`, `not` and conditional expression has its truth asked once and decides at once, and a chained comparison is
+        an `and` here. The same expression as a value keeps the deciding operand, which a test of the value asks again (C-2-04;
+        review A74, RL-1266). So a condition's operands are truths: the `and` of two truths is one of them, a bool, whose own
+        truth runs nothing."""
+        ln = e.lineno
+        if isinstance(e, ast.UnaryOp) and isinstance(e.op, ast.Not):
+            return L.Truth(ln, L.Not(ln, self.condition(e.operand)))
+        if isinstance(e, ast.BoolOp):
+            op = "and" if isinstance(e.op, ast.And) else "or"
+            node: L.Expr = self.condition(e.values[-1])
+            for v in reversed(e.values[:-1]):
+                node = L.BoolOp(ln, op, self.condition(v), node, type="bool")
+            return L.Truth(ln, node)
+        if isinstance(e, ast.IfExp):
+            return L.Truth(ln, L.IfExp(ln, self.condition(e.test), self.condition(e.body), self.condition(e.orelse), type="bool"))
+        return self.truth(e)
+
     def expr(self, e: ast.expr) -> L.Expr:
         ln = e.lineno
         if isinstance(e, ast.Constant):
@@ -2886,7 +2906,7 @@ class _ToL1:
                 node = L.BoolOp(ln, op, self.expr(v), node)
             return node
         if isinstance(e, ast.IfExp):
-            return L.IfExp(ln, self.truth(e.test), self.expr(e.body), self.expr(e.orelse))
+            return L.IfExp(ln, self.condition(e.test), self.expr(e.body), self.expr(e.orelse))
         if isinstance(e, ast.Call):
             args = tuple(L.Starred(a.lineno, self.expr(a.value)) if isinstance(a, ast.Starred) else self.expr(a)
                          for a in e.args)
