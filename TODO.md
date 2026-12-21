@@ -781,7 +781,7 @@ Decided 2026-12-20 (DECISIONS): wider typed code first, then imports and the gen
 * **Floats in the word** are the default (Question 97, 2026-12-21; `BELLA_FLOAT_WORDS=off` builds without). Doubles in machine locals (design B) is decided after the cheaper steps are measured; if built, it writes through to the slot (review A74).
 * **The steps of 2026-12-21** (design.md, "Two plain numbers where the operation is written" and the paragraphs after it): an attribute read or stored at its site (C-3-115); a program's counts in place (`-DBELLA_COUNTS_HERE`); a comparison that only decides a branch (C-2-05). The seven programs after them, against CPython's time: escape times 0.40, n bodies 1.04, the spectral norm 0.87, the matrices 1.13, Collatz 0.12, the sieve 0.46, the text scan 2.5.
 * **Next in general code**, by the split of instructions per statement taken after the counts step: `==` of two exact strs and a str's iteration step (the text scan); a local's load without a count in a general body (a plan for codex first: which loads, the checks, CPython's LOAD_FAST_BORROW as the oracle); a call's binding and a global's load (the spectral norm); `range(...)` called and a float's `**` (n bodies); a `range` step and `sum` over an exact list in place.
-* **For the author**: RL-1254; RL-1270 (review A75: a key whose `__index__` changes the receiver's class's item methods while the operation runs, as a class; no use found).
+* **Question 99** (2026-12-21): RL-1254 is D-58 and RL-1270 is D-59; nothing open with the author.
 
 ## After Gate 0
 
