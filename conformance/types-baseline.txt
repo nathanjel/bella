@@ -46,13 +46,13 @@ C-3-98_operator_turns.py: <lambda>.<locals>.<lambda>, line 80: a list where the 
 C-6-10_big_ints.py: <module>, line 162: a NotImplementedType where the oracle's type is int
 C-6-11_frozendict_itself.py: <module>, line 184: a str where the oracle's type is int
 C-6-11_frozendict_itself.py: <module>, line 41: a NotImplementedType where the oracle's type is bool
-C-6-12_float_itself.py: <lambda>, line 224: a list where the oracle's type is list[bool]
+C-6-12_float_itself.py: <lambda>, line 225: a list where the oracle's type is list[bool]
 C-6-12_float_itself.py: <module>, line 130: a NotImplementedType where the oracle's type is bool
 C-6-12_float_itself.py: <module>, line 130: a NotImplementedType where the oracle's type is float
 C-6-12_float_itself.py: <module>, line 131: a NotImplementedType where the oracle's type is bool
 C-6-12_float_itself.py: <module>, line 131: a NotImplementedType where the oracle's type is int
 C-6-12_float_itself.py: <module>, line 131: a NotImplementedType where the oracle's type is tuple[int, int]
-C-6-12_float_itself.py: <module>, line 217: a Sub where the oracle's type is str
+C-6-12_float_itself.py: <module>, line 218: a Sub where the oracle's type is str
 C-6-13_set_methods.py: <module>, line 41: a NotImplementedType where the oracle's type is set[int]
 C-6-17_complex.py: <lambda>, line 211: a Slotted where the oracle's type is str
 C-6-17_complex.py: <lambda>, line 269: a list where the oracle's type is list[bool]
@@ -139,7 +139,7 @@ C-7-35_binascii.py: <lambda>, line 55: a str where the oracle's type is bytes
 C-7-35_binascii.py: <module>, line 55: a bytearray where the oracle's type is bytes
 C-7-35_binascii.py: <module>, line 55: a str where the oracle's type is bytes
 C-7-37_time.py: <module>, line 53: a NoneType where the oracle's type is str
-C-7-38_math.py: <lambda>, line 58: a list where the oracle's type is list[float]
+C-7-38_math.py: <lambda>, line 59: a list where the oracle's type is list[float]
 C-7-40_csv.py: <lambda>, line 68: a getset_descriptor where the oracle's type is str
 C-7-40_csv.py: <lambda>, line 68: a member_descriptor where the oracle's type is bool
 C-7-40_csv.py: <module>, line 43: a getset_descriptor where the oracle's type is str
