@@ -495,8 +495,8 @@ Ref number_float(Obj o) {                        // PyNumber_Float
     }
     return float_from_string(o);
 }
-void float_word_misread() {
-    std::fputs("bella: a float in the word was taken for an object\n", stderr);
+void float_word_misread(bool as_int) {
+    std::fputs(as_int ? "bella: what is no immediate was taken for an int\n" : "bella: a float in the word was taken for an object\n", stderr);
     std::abort();
 }
 Ref float_ref(double v) {

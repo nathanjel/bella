@@ -1200,19 +1200,19 @@ an integer.  Raises ValueError if steps is negative."""
         steps = value
     x = _clinic_double(args[0])
     y = _clinic_double(args[1])
-    if _isnan(x):
-        return x
-    if _isnan(y):
-        return y
-    if steps is None:
+    if steps is None:                            # math_nextafter_impl: one step, the C library's, which quiets a signalling NaN
         return _c("nextafter", x, y)
-    usteps = _index(steps)
+    usteps = _index(steps)                       # then the steps, and only then the NaNs (review A73)
     if usteps < 0:
         raise ValueError("steps must be a non-negative integer")
     if usteps >= 2**64 - 1:
         usteps = 2**64 - 1
     if usteps == 0:
         return x
+    if _isnan(x):
+        return x
+    if _isnan(y):
+        return y
     ux = int.from_bytes(_float_pack(x, 8, True), "little")
     uy = int.from_bytes(_float_pack(y, 8, True), "little")
     if ux == uy:

@@ -153,3 +153,5 @@ class Plainly:
 operations()
 places()
 asked()
+# object's own hash of a float, which has an address in CPython and may have none here: the same float, the same hash
+print([object.__hash__(v) == object.__hash__(v) for v in (2.5, 0.0, -0.0, 1e300, 5e-324, math.inf, math.nan, -7.0)])

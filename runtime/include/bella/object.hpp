@@ -79,7 +79,8 @@ struct Site;
 #ifndef BELLA_FLOAT_WORDS
 #define BELLA_FLOAT_WORDS 0
 #endif
-[[noreturn]] void float_word_misread();         // the checking mode's (BELLA_CHECK_WORDS): such a word taken for a pointer
+[[noreturn]] void float_word_misread(bool as_int = false);   // the checking mode's (BELLA_CHECK_WORDS): such a word taken for a
+                                                              // pointer, or anything but an immediate taken for an int
 class Obj {
     std::uintptr_t w_ = 0;
     constexpr explicit Obj(std::uintptr_t w) : w_(w) {}
@@ -91,7 +92,12 @@ public:
     constexpr bool is_unset() const { return w_ == 0; }
     constexpr bool is_small() const { return (w_ & 1u) != 0; }
     constexpr bool is_object() const { return w_ != 0 && (w_ & (BELLA_FLOAT_WORDS ? 3u : 1u)) == 0; }
-    constexpr std::int64_t small_value() const { return static_cast<std::int64_t>(w_) >> 1; }
+    constexpr std::int64_t small_value() const {
+#ifdef BELLA_CHECK_WORDS
+        if (!is_small()) float_word_misread(true);
+#endif
+        return static_cast<std::int64_t>(w_) >> 1;
+    }
     Object* object() const {
 #ifdef BELLA_CHECK_WORDS
         if (is_float_word()) float_word_misread();

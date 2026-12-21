@@ -1476,7 +1476,7 @@ std::unordered_map<const Object*, std::string>& capsule_names() {   // each caps
 Ref capsule_repr(Obj self, Args a) {             // capsule_repr
     dunder_args(self, a, "__repr__", 0);         // a slot wrapper's check (review F48, RL-1055)
     char buf[160];
-    std::snprintf(buf, sizeof buf, "<capsule object \"%s\" at %p>", capsule_names().at(self.object()).c_str(), static_cast<void*>(self.object()));
+    std::snprintf(buf, sizeof buf, "<capsule object \"%s\" at %s>", capsule_names().at(self.object()).c_str(), address_text(self).c_str());
     return str_new(buf);
 }
 }  // namespace

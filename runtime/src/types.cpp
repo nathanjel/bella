@@ -1752,9 +1752,9 @@ void no_arguments(Args a, const char* name) {    // wrap_unaryfunc, wrap_hashfun
 Ref object_hash(Obj self, Args a) {
     no_arguments(a, "__hash__");
     // CPython rotates the address by 4 bits (_Py_HashPointer); the value depends on the address in
-    // both, so only its consistency is observable: the address shifted by 4 fits a small int
-    auto p = reinterpret_cast<std::uintptr_t>(self.object());
-    return Ref::steal(Obj::small(static_cast<std::int64_t>(p >> 4)));
+    // both, so only its consistency is observable: the word shifted by 4, which fits a small int (an object's address; an
+    // immediate's or a float in the word's own bits, which has no address: equal ones are one value)
+    return Ref::steal(Obj::small(static_cast<std::int64_t>(self.word() >> 4)));
 }
 Ref object_repr(Obj self, Args a) {
     no_arguments(a, "__repr__");

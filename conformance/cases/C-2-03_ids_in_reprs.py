@@ -7,6 +7,8 @@
 """An address a default repr shows is the object's id(): hex(id(o)) is in the repr, for an object of the program's, a
 function, a generator, a cell and what it holds, a method bound to a float, an int, a list or a type, and object's own
 repr of a float and an int. Which number it is may differ; that it is the id is what CPython shows."""
+import datetime
+import unicodedata
 import weakref
 from collections.abc import Callable, Iterator
 
@@ -56,4 +58,6 @@ print(shows(x, repr(x.__add__)), shows(y, repr(y.__add__)), shows(n, repr(n.__ad
 print(shows(dict, repr(dict.fromkeys)), shows(c, repr(c.m)), shows(c, repr(r)), shows(r, repr(r)))
 print(shows(x, object.__repr__(x)), shows(y, object.__repr__(y)), shows(n, object.__repr__(n)), shows(c, object.__repr__(c)))
 print(cell is not None and shows(cell, repr(cell)), cell is not None and shows(cell.cell_contents, repr(cell)))
+capsules: list[object] = [getattr(datetime, "datetime_CAPI"), getattr(unicodedata, "_ucnhash_CAPI")]  # noqa: B009
+print([shows(cap, repr(cap)) for cap in capsules], [shows(cap, object.__repr__(cap)) for cap in capsules])
 print(shows(c, repr(f)), shows(x, repr(y.__add__)), repr(c).count("0x"), repr(cell).count("0x"), repr(r).count("0x"))

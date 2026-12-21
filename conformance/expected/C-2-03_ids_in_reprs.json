@@ -6,7 +6,7 @@
  "source": "Objects/typeobject.c (object_repr), Objects/funcobject.c (func_repr), Objects/descrobject.c (wrapper_repr),",
  "recorded_with": "3.15.2",
  "authoritative": true,
- "stdout": "True True True True True\nTrue True True True True\nTrue True True True\nTrue True True True\nTrue True\nFalse False 1 2 2\n",
+ "stdout": "True True True True True\nTrue True True True True\nTrue True True True\nTrue True True True\nTrue True\n[True, True] [True, True]\nFalse False 1 2 2\n",
  "stderr": "",
  "exit_code": 0
 }

@@ -11,6 +11,7 @@ agrees on: asinh and atanh of fractions differ in their last bit between glibc v
 import _pydatetime  # type: ignore[import-not-found]
 import math
 import math.integer
+import struct
 
 
 def m(f):  # type: ignore[no-untyped-def]
@@ -61,3 +62,30 @@ print(math.prod([1, 2, 3]), math.prod([]), math.prod([], start=5), math.prod([1.
 print(math.nextafter(1.0, 2.0), math.nextafter(1.0, 0.0), math.nextafter(0.0, 1.0), math.nextafter(0.0, -1.0), math.nextafter(1.0, 1.0), math.nextafter(float("nan"), 1), math.nextafter(1, float("nan")), math.nextafter(1.0, 2.0, steps=3), math.nextafter(1.0, 2.0, steps=0), math.nextafter(-1.0, 1.0, steps=2**70), math.nextafter(1.0, -1.0, steps=1), math.nextafter(0.0, 1.0, steps=5), math.nextafter(5.0, -5.0, steps=10**19), math.nextafter(1e308, float("inf"), steps=2**60), math.nextafter(1.0, 1.0, steps=5), m(lambda: math.nextafter(1.0, 2.0, steps=-1)), m(lambda: math.nextafter(1.0, 2.0, steps=1.5)), m(lambda: math.nextafter(1.0)), m(lambda: math.nextafter(1.0, 2.0, 3)), m(lambda: math.nextafter(1.0, 2.0, step=1)), math.nextafter(-0.0, 1.0, steps=1), math.nextafter(1e-320, 0.0, steps=3), math.nextafter(float("inf"), 0.0), math.nextafter(float("inf"), 0.0, steps=2))  # type: ignore[arg-type,call-arg,no-untyped-call]
 print(math.ulp(1.0), math.ulp(0.0), math.ulp(-1.0), math.ulp(1e308), math.ulp(float("inf")), math.ulp(float("nan")), math.ulp(1e-320), math.ulp(2**53), math.ulp(5), m(lambda: math.ulp()), m(lambda: math.ulp("1")))  # type: ignore[arg-type,call-arg,no-untyped-call]
 print(_pydatetime.datetime.fromtimestamp(1700000000.123456, _pydatetime.timezone.utc), _pydatetime.timedelta(seconds=1.5) * 2.25)
+
+
+# ---- nextafter with a NaN (review A73): its steps first, then the NaNs; with no steps the C library's, which quiets a
+# signalling NaN; the NaNs by their bits
+
+
+class Steps:
+    def __init__(self, n: int) -> None:
+        self.n = n
+
+    def __index__(self) -> int:
+        print("index", self.n, end=" ")
+        return self.n
+
+
+def bits(x: float) -> str:
+    return struct.pack(">d", x).hex()
+
+
+quiet = float("nan")
+signalling = struct.unpack(">d", bytes.fromhex("7ff0000000000001"))[0]
+for to in (quiet, math.inf, 1.25):
+    for start in (1.25, quiet, signalling):
+        print(bits(math.nextafter(start, to)), end=" ")
+        for steps in (0, 1, 3, Steps(0), Steps(2)):
+            print(bits(math.nextafter(start, to, steps=steps)), end=" ")
+        print(m(lambda: math.nextafter(start, to, steps=-1)), m(lambda: math.nextafter(start, to, steps=1.5)))  # type: ignore[arg-type, no-untyped-call]

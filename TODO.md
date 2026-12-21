@@ -661,6 +661,9 @@ means. Order matters: 1 constrains everything after it; 4 is where the next revi
 
 ## Phase 2
 
+**Closed 2026-12-20: the gate is reached at `864c9a2` (DECISIONS, that day).** What its work list still held is phase 2.5's
+(DECISIONS, 2026-12-20): the typed path widened, imports and the general code, then C5, C6, the emitter's port onto L4 and G1.
+
 The work list, `docs/phase2-work-list.md` (2026-12-03): everything decided for phase 2. The gate (A1) is in design section
 11; the order (A2, the author's A): B1 (done), A3 the benchmark set and baseline, B2 with D1, the batch, C1, C2, C3, C4, C5,
 C6 (DECISIONS, 2026-12-03). Amended 2026-12-09 (DECISIONS, the author's approach refined): after C1 (done), **the integer loop

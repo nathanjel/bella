@@ -1,0 +1,12 @@
+{
+ "case": "C-6-39_floats_seen_by_locals.py",
+ "clause": "C-6-39",
+ "spec": "section 6",
+ "status": "P1",
+ "source": "Objects/frameobject.c (the frame's fast locals), Python/bltinmodule.c (builtin_locals_impl,",
+ "recorded_with": "3.15.2",
+ "authoritative": true,
+ "stdout": "x=0x1.4000000000000p+1 z=-0x0.0p+0 big=0x1.7e43c8800759cp+996 tiny=0x0.0000000000001p-1022 inf=inf nan=nan\nx=0x1.4000000000000p+1 z=-0x0.0p+0 big=0x1.7e43c8800759cp+996 tiny=0x0.0000000000001p-1022 inf=inf nan=nan x=0x1.4000000000000p+1 z=-0x0.0p+0 big=0x1.7e43c8800759cp+996 tiny=0x0.0000000000001p-1022 inf=inf nan=nan\nTrue True True True True True\nx=0x1.e000000000000p+2 z=-0x0.0p+0 big=0x1.7e43c8800759cp+996 tiny=0x0.0000000000001p-1022 inf=inf nan=nan 2.5 True True False\ntotal=0x1.0000000000000p-1 step=0x1.0000000000000p-1 True\ntotal=0x1.c000000000000p+0 step=0x1.4000000000000p+0 True\ntotal=0x1.c000000000000p+0 step=-0x0.0p+0 True\ntotal=0x1.c000000000000p+0 step=0x1.56e1fc2f8f359p-997 True\nv=0x1.8000000000000p-1\nv=0x1.0000000000000p-2 True\n['0x1.8000000000000p-1', '0x1.0000000000000p-2']\nheld=0x1.8000000000000p+1 True\nheld=0x1.8000000000000p+1\n0x1.8000000000000p+1\n",
+ "stderr": "",
+ "exit_code": 0
+}
