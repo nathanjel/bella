@@ -83,7 +83,9 @@ class AuditError(AssertionError):
 class BrokenView(BaseException):
     """A temporary marked a view (`Load.view`, the pass `views`) was used when its local no longer held the object the load
     saw: the mark is wrong, since a reference taken at the load would have kept that object. No Exception, so that no
-    handler of the program's for Exception takes it for one of its own."""
+    handler of the program's for Exception takes it for one of its own; a bare handler, one for BaseException or a context
+    manager can, so the interpreter keeps the first (`Interpreter.broken`) and a module's run ends with it whatever the
+    program did with it (review A77, RL-1276)."""
 
 
 # ---- the runtime the generated code calls --------------------------------------------------------
@@ -276,7 +278,9 @@ class _Runtime:
         return sorted(snapshot) if fn is builtins.dir else snapshot
 
     def broken_view(self, name: str) -> None:
-        raise BrokenView(f"a view of the local {name!r} is used after the local was given another object")
+        broken = BrokenView(f"a view of the local {name!r} is used after the local was given another object")
+        self.interp.broken.append(broken)
+        raise broken
 
     def audit(self, obj: Any) -> None:
         """The checking mode (docs/l2.md section 5): after a Release, an object that survives may be
@@ -986,6 +990,7 @@ class Interpreter:
         self.future: dict[int, frozenset[str]] = {}    # id(a module's globals) -> its __future__ features
         self.l2: dict[int, tuple[Any, G.Module]] = {}  # id(L1 module) -> (it, its L2), lowered once
         self.compiled: dict[tuple[int, tuple[tuple[str, str], ...]], tuple[G.Module, _Compiled]] = {}
+        self.broken: list[BrokenView] = []       # each view found broken: a run that had one ends with the first
 
     def run_module(self, m: G.Module, name: str = "__main__") -> dict[str, Any]:
         return self.run_in(m, {"__name__": name})
@@ -1049,7 +1054,11 @@ class Interpreter:
         rt.frame_ns = ns                         # the module frame's mapping: the locals a text was given, else its globals
         factory = types.FunctionType(compiled.factory, g, f"{RESERVED}factory")
         body = factory(rt, compiled.codes, END, _caller_locals, compiled.consts, builtins.BaseException, *_HOST_STATE)
-        return body(ns)
+        try:
+            return body(ns)
+        finally:
+            if self.broken:                      # whatever the module's code did with it, and however it ended
+                raise self.broken[0]
 
     # staged texts (decision S-1..S-5, pipeline/l1/staged.py) ----------------------------------------
 

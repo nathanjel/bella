@@ -1,9 +1,12 @@
 """views: the loads of a fast local that take no reference (docs/l2.md section 5; CPython's LOAD_FAST_BORROW).
 
-After `lifetimes` every operand is a temporary with a `Release` where CPython drops the reference. Where the operand is a
-fast local's value, read and let go of while the local goes on holding it, the reference taken and given back changes
-nothing a program can see: the object has the local's reference throughout. This pass marks such a load (`Load.view`), and
-an emitter then reads the local where the temporary is used, with no count either way.
+After `lifetimes` an operand that is no constant is a temporary, let go of by a `Release` where CPython drops the reference
+or handed on by the statement that takes it (a store, a return, a call). Where the operand is a fast local's value, read
+and let go of while the local goes on holding it, the reference taken and given back changes nothing a program is
+promised: the object has the local's reference throughout (an exact count read meanwhile is one lower, E-05, and the
+moment of a collection moves, D-04). This pass marks such a load (`Load.view`), and an emitter may then read the local
+where the temporary is used, with no count either way; a mark is a leave, not a duty (the C++ emitter counts a marked
+load whose span holds a label of the boxed body, docs/emitter.md section 2).
 
 A `Let(t, Load(ref))` is marked when all four hold (review A76 of the plan found no program that tells such a load from a
 counted one, and corrected what the plan said of its checks):

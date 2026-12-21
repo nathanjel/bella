@@ -45,6 +45,38 @@ def test_a_preludes_key_holds_the_slot_names_and_not_the_other_preludes(monkeypa
     assert B._prelude_key(B.PRELUDE[1][0]) != key
 
 
+def test_a_preludes_key_holds_each_internal_switch(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A prelude is lowered by the passes a program's module is (to_cpp), so what a switch changes in a module it changes in
+    a prelude: the key of the kept text holds each switch that is off, or the first build to lower a prelude would decide
+    what every later build of the other setting links (review A77, RL-1274). Held for each switch of the table by itself,
+    for the kept file's place, and on a prelude's own text for the two switches whose passes reach a prelude's code."""
+    first = B.PRELUDE[0][0]
+    for name, _ in B.SWITCH_NAMES:
+        monkeypatch.delenv(name, raising=False)
+    key, kept = B._prelude_key(first), B._kept_prelude(first)
+    assert len(B.SWITCH_NAMES) == len(B.SWITCHES)
+    seen = {key}
+    for name, on in B.SWITCH_NAMES:
+        assert on() is True
+        monkeypatch.setenv(name, "off")
+        assert on() is False
+        assert B._prelude_key(first) not in seen, name
+        assert B._kept_prelude(first) != kept and B._kept_prelude(first).name == kept.name, name
+        seen.add(B._prelude_key(first))
+        monkeypatch.delenv(name)
+        assert B._prelude_key(first) == key
+    source = "def f(xs):\n    total = 0\n    for i in range(len(xs)):\n        total = total + xs[i]\n    return total\n"
+    texts: dict[str, str] = {}
+    for name in ("", "BELLA_VIEWS", "BELLA_COUNTED"):
+        if name:
+            monkeypatch.setenv(name, "off")
+        texts[name] = B.to_cpp(source, "<bella prelude sample.py>", "bella::prelude_sample", prelude=True)
+        if name:
+            monkeypatch.delenv(name)
+    assert "rt::bound(" in texts[""] and "rt::bound(" not in texts["BELLA_VIEWS"]
+    assert "rt::range_here(" in texts[""] and "rt::range_here(" not in texts["BELLA_COUNTED"]
+
+
 def test_the_library_has_no_debug_information_unless_asked() -> None:
     if os.environ.get("BELLA_KEEP_DEBUG"):
         assert "-g" in B.RUNTIME_FLAGS and "-g" in B.PRELUDE_FLAGS

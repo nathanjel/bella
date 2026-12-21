@@ -134,12 +134,20 @@ static Ref f_factorial(rt::PyFunction* fn, rt::Args args) {
     t1 = rt::load_global(M, GLOBALS, 3, S_range);
     rt::bound(n, "n");
     t3 = rt::arith<rt::BinOp::Add>(n.get(), Obj::small(1));
-    t1 = rt::invoke_moving(t1.release(), {Obj::small(2), t3.release()}, 0x2, true);
-    t2 = rt::iter(t1.get());
-    t1 = Ref{};
+    bool rng1_on;
+    std::int64_t rng1_at, rng1_step, rng1_left;
+    rng1_on = rt::range_here(t1.get(), {Obj::small(2), t3.get()}, rng1_at, rng1_step, rng1_left);
+    if (rng1_on) {
+        t3 = Ref{};
+        t1 = Ref{};
+    } else {
+        t1 = rt::invoke_moving(t1.release(), {Obj::small(2), t3.release()}, 0x2, true);
+        t2 = rt::iter(t1.get());
+        t1 = Ref{};
+    }
     for (;; BELLA_LOOK()) {
         frame.line = 6;
-        t3 = rt::for_next(t2.get());
+        t3 = (rng1_on ? rt::range_step(rng1_at, rng1_step, rng1_left) : rt::for_next(t2.get()));
         if (rt::is_end(t3)) {
             t2 = Ref{};
             break;

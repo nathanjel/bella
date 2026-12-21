@@ -1,0 +1,12 @@
+{
+ "case": "C-6-43_range_given_another_object_in_the_builtins.py",
+ "clause": "C-6-43",
+ "spec": "section 4 (E-06), section 6 (Builtins, range)",
+ "status": "P1",
+ "source": "Python/bytecodes.c (LOAD_GLOBAL, _LOAD_GLOBAL_BUILTINS and its guard on the builtins' keys version), Python/ceval.c (_PyEval_LoadGlobalStackRef), Objects/rangeobject.c (range_new)",
+ "recorded_with": "3.15.2",
+ "authoritative": true,
+ "stdout": "the builtins' own\n  [0, 1, 2] [(0, 0), (0, 1), (0, 2), (1, 1), (1, 2), (2, 2)]\nanother object in the builtins\n  the other range is called with (3,)\n  ['x', 'y']\n  the other range is called with (2,)\n  the other range is called with ('x', 2)\n  the other range is called with ('y', 2)\n  [('x', 'x'), ('x', 'y'), ('y', 'x'), ('y', 'y')]\n  [0, 1, 2] [(0, 0), (0, 1), (0, 2), (1, 1), (1, 2), (2, 2)]\na generator in the builtins\n  a generator stands for range (3,)\n  [10, 20]\n  [0, 1, 2]\nno such name in the builtins\n  NameError range\n  [0, 1, 2]\ngiven another object while a loop runs\n  the other range is called with (2,)\n  the other range is called with (2,)\n  [0, ('inner', 0), ('inner', 1), 1, ('inner', 'x'), ('inner', 'y'), 2, ('inner', 'x'), ('inner', 'y')]\n  [0, 1, 2]\n  [0, 1]\n  a generator stands for range (3,)\n  [10, 20]\n  [0, 1, 2]\nthe module's own name hides the builtins'\n  the other range is called with (3,)\n  ['x', 'y']\n  a generator stands for range (3,)\n  [10, 20]\n  [0, 1, 2] [(0, 0), (0, 1), (1, 1)]\n",
+ "stderr": "",
+ "exit_code": 0
+}

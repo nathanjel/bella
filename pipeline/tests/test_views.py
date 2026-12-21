@@ -295,6 +295,42 @@ def test_a_planted_mark_of_each_wrong_kind_is_refused() -> None:
             raise AssertionError(f"wf2 took a view of {name!r} in {qualname}")
 
 
+UNREACHED = '''
+def skipped(x: int) -> int:
+    while x:
+        break
+    else:
+        print(x)
+    return x + 1
+'''
+
+
+def test_a_views_temporary_stands_nowhere_but_in_its_span() -> None:
+    """Review A77: the release discipline walks paths, so a use or a second release of a view's temporary in a loop's `else`
+    that no path reaches (the loop's one EndLoop taken out) passed it, and the view check read no further than the span.
+    It counts the temporary's places as they are written."""
+    m = _l2(UNREACHED)
+    code = _function(m, "skipped")
+    loop = next(s for s in code.body if isinstance(s, G.Loop))
+    branch = loop.body[-1]
+    assert isinstance(branch, G.If) and branch.orelse == (G.EndLoop(),)
+    endless = dataclasses.replace(loop, body=(*loop.body[:-1], dataclasses.replace(branch, orelse=())))
+    load = next(s for s in code.body if isinstance(s, G.Let) and isinstance(s.op, G.Load) and s.op.view)
+    for extra in (G.Do(G.Truth(load.t)), G.Release(load.t)):
+        for shape in (loop, endless):
+            altered = dataclasses.replace(shape, orelse=(*loop.orelse, extra))
+            changed = dataclasses.replace(code, body=tuple(altered if s is loop else s for s in code.body))
+            errors = _refusals(changed)
+            assert any("also stands outside the span of its load (1 places)" in e for e in errors), (type(extra).__name__, errors)
+            try:
+                wf.check(dataclasses.replace(m, code=_replace_code(m.code, code, changed)), lifetimes=True)
+            except wf.WellFormednessError as exc:
+                assert "also stands outside the span of its load" in str(exc)
+            else:
+                raise AssertionError(f"wf2 took a {type(extra).__name__} of a view's temporary outside its span")
+    assert _refusals(code) == []
+
+
 def _replace_code(outer: G.Code, old: G.Code, new: G.Code) -> G.Code:
     if outer is old:
         return new
@@ -386,7 +422,71 @@ def test_eval2_stops_at_a_view_whose_local_was_given_another_object() -> None:
         assert "'x'" in str(exc)
     else:
         raise AssertionError("eval2 ran a view of a local that was stored before its use")
-    assert not issubclass(E2.BrokenView, Exception)       # no handler of the program's takes it
+    assert not issubclass(E2.BrokenView, Exception)       # no handler of the program's for Exception takes it
+
+
+SWALLOWED = '''
+def walrus(x: list[int], y: list[int]) -> list[int]:
+    return x + (x := y)
+
+
+def bare() -> str:
+    try:
+        walrus([1], [2])
+    except:  # noqa: E722
+        return "taken by a bare handler"
+    return "ran"
+
+
+def base() -> str:
+    try:
+        walrus([1], [2])
+    except BaseException:
+        return "taken as a BaseException"
+    return "ran"
+
+
+class Quiet:
+    def __enter__(self) -> None:
+        pass
+
+    def __exit__(self, *exc: object) -> bool:
+        return True
+
+
+def manager() -> str:
+    with Quiet():
+        walrus([1], [2])
+        return "ran"
+    return "taken by a manager"
+
+
+print(WHICH())
+'''
+
+
+def test_no_handler_of_the_program_hides_a_broken_view() -> None:
+    """A bare handler, one for BaseException and a context manager that takes every exception each take the evaluator's
+    as any other, and the program goes on: the module's run still ends with it (review A77). With the pass's own marks
+    each program runs and prints that nothing was raised."""
+    import contextlib
+    import io
+    for which in ("bare", "base", "manager"):
+        good = _l2(SWALLOWED.replace("WHICH", which))
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            E2.Interpreter().run_module(good)
+        assert out.getvalue() == "ran\n", (which, out.getvalue())
+        code = _function(good, "walrus")
+        planted = dataclasses.replace(good, code=_replace_code(good.code, code, _planted(code, _load_of(code, "x"))))
+        out = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(out):
+                E2.Interpreter().run_module(planted)
+        except E2.BrokenView as exc:
+            assert "'x'" in str(exc) and out.getvalue().startswith("taken"), (which, out.getvalue())
+        else:
+            raise AssertionError(f"{which}: the program hid a broken view from the run")
 
 
 # ---- the emitter -----------------------------------------------------------------------------------

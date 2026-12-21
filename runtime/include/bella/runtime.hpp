@@ -1540,15 +1540,20 @@ inline bool is_true_obj(Obj b) { return b == Obj::of(TRUE); }          // a bool
 BELLA_HOT_INLINE Ref truth_ref(Obj v) {   // a bool is its own truth (TO_BOOL_BOOL), and nothing runs to say so
     return Ref::steal(is_true_obj(v) || v == Obj::of(FALSE) ? v : boolean(truth(v)));
 }
-// ---- the general code's arithmetic and comparisons (phase 2.5): two immediate ints, or two floats in the word, here; anything
-// else, and any result that is neither, by the protocol (binary, inplace, compare), from the start: nothing has run yet. An exact
-// int or float has no method of the program's to ask, and no in-place slot. In a unit compiled with no optimisation, where nothing
-// is inlined, the call alone
+// ---- the general code's arithmetic and comparisons (phase 2.5): two immediate ints, two floats in the word, or for the
+// arithmetic one of each, here; anything else, and any result that is neither, by the protocol (binary, inplace, compare), from
+// the start: nothing has run yet. An exact int or float has no method of the program's to ask, and no in-place slot. In a unit
+// compiled with no optimisation, where nothing is inlined, the call alone
 #ifdef __OPTIMIZE__
 #define BELLA_INLINE [[gnu::always_inline]] inline
 #else
 #define BELLA_INLINE inline
 #endif
+// C's pow for a `**` answered in place: the C library's function, called where neither operand is known to the compiler.
+// Inlined at a site whose exponent is a literal, `std::pow(x, 2.0)` is written by GCC as `x * x` and `std::pow(x, -1.0)` as
+// `1 / x` (at any level), and the library's pow is not always that in the last bit, nor is `x ** 0.5` the square root.
+// False where the library set errno or the answer is no normal number: float_pow reads those (float.cpp)
+bool pow_plain(double x, double y, double& r);
 template <BinOp op, bool augmented = false>
 BELLA_INLINE Ref arith(Obj a, Obj b) {
 #ifdef __OPTIMIZE__
@@ -1571,21 +1576,81 @@ BELLA_INLINE Ref arith(Obj a, Obj b) {
             }
         }
         if (here && r >= kSmallMin && r <= kSmallMax) [[likely]] return Ref::steal(Obj::small(r));
-    } else if (a.is_float_word() && b.is_float_word()) {
-        const double x = a.word_float(), y = b.word_float();
-        double r = 0.0;
-        bool here = false;
-        if constexpr (op == BinOp::Add) r = x + y, here = true;
-        else if constexpr (op == BinOp::Sub) r = x - y, here = true;
-        else if constexpr (op == BinOp::Mul) r = x * y, here = true;
-        else if constexpr (op == BinOp::TrueDiv) {
-            if (y != 0.0) r = x / y, here = true;
+    } else {
+        // two floats in the word, or one and an immediate int: float_add and the others convert the int (CONVERT_TO_DOUBLE,
+        // PyLong_AsDouble: exact to 2**53, rounded half to even beyond, which is the conversion of a 64-bit integer here),
+        // in the order the operands stand; an exact int's own slot has declined a float before (NotImplemented), with
+        // nothing run. `%` and `//` of floats are float_divmod's
+        double x = 0.0, y = 0.0;
+        bool floats = false;
+        if (a.is_float_word()) {
+            x = a.word_float();
+            if (b.is_float_word()) y = b.word_float(), floats = true;
+            else if (b.is_small()) y = static_cast<double>(b.small_value()), floats = true;
+        } else if (a.is_small() && b.is_float_word()) {
+            x = static_cast<double>(a.small_value()), y = b.word_float(), floats = true;
         }
-        if (here && Obj::float_fits(r)) [[likely]] return Ref::steal(Obj::float_word(r));
+        if (floats) {
+            double r = 0.0;
+            bool here = false;
+            if constexpr (op == BinOp::Add) r = x + y, here = true;
+            else if constexpr (op == BinOp::Sub) r = x - y, here = true;
+            else if constexpr (op == BinOp::Mul) r = x * y, here = true;
+            else if constexpr (op == BinOp::TrueDiv) {
+                if (y != 0.0) r = x / y, here = true;
+            } else if constexpr (op == BinOp::Pow) {
+                // float_pow past its special cases: a finite base above zero and a finite exponent are C's pow, and its
+                // answer where that is a normal number with errno left alone; any other base, exponent or answer is
+                // float_pow's own, from the start (a zero, a negative or an infinite base, a NaN, a result out of range)
+                if (x > 0.0 && std::isfinite(x) && std::isfinite(y)) here = pow_plain(x, y, r);
+            }
+            if (here && Obj::float_fits(r)) [[likely]] return Ref::steal(Obj::float_word(r));
+        }
     }
 #endif
     if constexpr (augmented) return inplace(op, a, b);
     else return binary(op, a, b);
+}
+// A `for` over a call of `range` written in the statement, counted where it stands (the emitter's counted_range; CPython's
+// FOR_ITER_RANGE, without the range object and its iterator, which no program can reach: the one is the call's result on
+// the stack until GET_ITER, the other the loop's own). True when the object the name gave is the built-in type itself and
+// each argument is an immediate int (an exact int: no bool, no subclass, nothing with __index__), the step not zero: then
+// the first value, the step and the number of values, as range_new and compute_range_length give them. The values lie
+// between two immediates, so their distance and count fit 64 bits. False, with nothing done, for anything else: the call,
+// its conversions and errors and the iterator are the statements' as written. In a unit compiled with no optimisation,
+// always the statements
+BELLA_INLINE bool range_here([[maybe_unused]] Obj callable, [[maybe_unused]] std::initializer_list<Obj> args,
+                             [[maybe_unused]] std::int64_t& at, [[maybe_unused]] std::int64_t& step, [[maybe_unused]] std::int64_t& left) {
+#ifdef __OPTIMIZE__
+    if (!is_range_type(callable)) return false;
+    for (Obj x : args)
+        if (!x.is_small()) return false;
+    const Obj* v = args.begin();
+    std::int64_t first = 0, stop = 0, by = 1;
+    if (args.size() == 1) {
+        stop = v[0].small_value();
+    } else {
+        first = v[0].small_value(), stop = v[1].small_value();
+        if (args.size() == 3) by = v[2].small_value();
+    }
+    if (by == 0) return false;                   // validate_step's ValueError is the call's
+    std::int64_t n = 0;
+    if (by > 0 && first < stop) n = (stop - first - 1) / by + 1;
+    else if (by < 0 && first > stop) n = (first - stop - 1) / -by + 1;
+    at = first, step = by, left = n;
+    return true;
+#else
+    return false;
+#endif
+}
+// rangeiter_next of such a loop: the end (is_end) when no value is left, else the value, an immediate, and the counter
+// moved on. After the last value the counter stands outside the immediates and inside 64 bits (below 2**63 in size)
+BELLA_INLINE Ref range_step(std::int64_t& at, std::int64_t step, std::int64_t& left) {
+    if (left == 0) return Ref{};
+    --left;
+    Ref value = Ref::steal(Obj::small(at));
+    at += step;
+    return value;
 }
 Ref getitem(Obj obj, Obj key);
 void setitem(Obj obj, Obj key, Obj value);

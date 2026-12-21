@@ -154,6 +154,9 @@ C-6-37_a_comparison_that_changes_the_dict.py
 C-6-38_floats_in_every_place.py
 C-6-39_floats_seen_by_locals.py
 C-6-40_strs_compared_and_walked.py
+C-6-41_a_for_over_range_where_it_stands.py
+C-6-42_float_power_and_an_int_with_a_float.py
+C-6-43_range_given_another_object_in_the_builtins.py
 C-7-01_hash_and_hmac_surface.py
 C-7-02_traceback_formats_module_not_found.py
 C-7-03_phase1_omissions_observable.py

@@ -92,6 +92,13 @@ Ref float_pow(double iv, double iw) {            // float_pow, whose special cas
 }
 
 }  // namespace
+// arith<BinOp::Pow>'s call of the C library (runtime.hpp): not inline and not specialised, so that both operands are unknown
+// where std::pow is compiled and the call is the library's
+[[gnu::noipa]] bool pow_plain(double x, double y, double& r) {
+    errno = 0;
+    r = std::pow(x, y);
+    return errno == 0 && std::isnormal(r);
+}
 bool ordered_double(CmpOp op, double a, double b) {
     switch (op) {
         case CmpOp::Lt: return a < b;

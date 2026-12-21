@@ -72,13 +72,14 @@ BELLA_LEAN BELLA_LOOK BELLA_IS_LEAN
 # Every name the emitter makes matches this (review 2026-11-03, A9-20); a Python name that matches
 # it, or that C++ reserves, is escaped.
 # The typed bodies' (pipeline/l4/lower.py): tvN, tvbN, tvaN, ctr_* and the guards' site_, fn_, held_, init_ and list_ (a region's
-# CALL_LIST_APPEND; review A60).
+# CALL_LIST_APPEND; review A60). A counted loop's (Emitter.counted_range): rngN_on, rngN_at, rngN_step, rngN_left.
 _COMPILER_NAME = re.compile(r"^(t\d+|e\d+|h\d+|u\d+|gen1|cur1|fin\d+|ended\d+|raised\d+|after\d+|broke\d+|taken\d+|K_\d+|S_\w*|code_\w*|f_\w*|py\w*"
-                            r"|tv\d+|tvb\d+|tva\d+|tvp\d+|ctr_\w*|(?:site|fn|held|init|list)_tvb?\d+|hold_tvb?\d+_(?:f|\d+)|closure\d+)$")
+                            r"|tv\d+|tvb\d+|tva\d+|tvp\d+|ctr_\w*|(?:site|fn|held|init|list)_tvb?\d+|hold_tvb?\d+_(?:f|\d+)|closure\d+"
+                            r"|rng\d+_(?:on|at|step|left))$")
 
 _BINARY = {"+": "Add", "-": "Sub", "*": "Mul", "/": "TrueDiv", "//": "FloorDiv", "%": "Mod", "**": "Pow",
            "<<": "LShift", ">>": "RShift", "&": "And", "|": "Or", "^": "Xor", "@": "MatMul"}
-_HERE = frozenset({"Add", "Sub", "Mul", "TrueDiv", "FloorDiv", "Mod"})   # the operations rt::arith makes in place for two plain numbers
+_HERE = frozenset({"Add", "Sub", "Mul", "TrueDiv", "FloorDiv", "Mod", "Pow"})   # the operations rt::arith makes in place for two plain numbers
 _ORDERINGS = frozenset({"<", "<=", "==", "!=", ">", ">="})
 
 
@@ -99,6 +100,56 @@ def _branch_on_order(body: tuple[G.Stmt, ...], k: int) -> int:
             and test.test == truth.t):
         return j + 3 - k
     return 0
+def _mentions(x: object, n: int) -> int:
+    """How often the temporary `n` stands in `x`: a statement, an operation or a tuple of them (code objects are not entered:
+    a temporary is its code's own)."""
+    if isinstance(x, G.Temp):
+        return int(x.n == n)
+    if isinstance(x, tuple):
+        return sum(_mentions(y, n) for y in x)
+    if dataclasses.is_dataclass(x) and not isinstance(x, (type, G.Code)):
+        return sum(_mentions(getattr(x, f.name), n) for f in dataclasses.fields(x))
+    return 0
+
+
+def _range_loads(code: G.Code) -> frozenset[int]:
+    """The temporaries of `code` that hold what the global name `range` gave: assigned once in the code, by that load."""
+    assigned: dict[int, int] = {}
+    loads: set[int] = set()
+    for body in _view_lists(code.body):
+        for s in body:
+            if isinstance(s, G.Let):
+                assigned[s.t.n] = assigned.get(s.t.n, 0) + 1
+                if isinstance(s.op, G.Load) and s.op.ref.kind == "global" and s.op.ref.id == "range":
+                    loads.add(s.t.n)
+            elif isinstance(s, G.Unpack):
+                for target in s.targets:
+                    assigned[target.n] = assigned.get(target.n, 0) + 1
+    return frozenset(n for n in loads if assigned[n] == 1)
+
+
+def _counted_range(body: tuple[G.Stmt, ...], k: int, loads: frozenset[int]) -> bool:
+    """Whether `body[k:k + 4]` is a `for` over a call of `range` written in the statement, which may run on a counter
+    (Emitter.counted_range): the call of what the global name `range` gave (`loads`; its load stands earlier in this
+    statement list, the arguments' statements between), with one to three positional arguments and nothing else, taking the
+    callable and every argument temporary over (so no release of theirs follows it); the `Iter` of its result; that
+    result's release; and the `Loop` that holds the iterator, which nothing but the loop's one `ForNext` uses."""
+    if k + 3 >= len(body):
+        return False
+    call, it, release, loop = body[k:k + 4]
+    if not (isinstance(call, G.Let) and isinstance(call.op, G.Call) and isinstance(call.op.func, G.Temp)
+            and call.op.func.n in loads and not call.op.kw and not call.op.method and 1 <= len(call.op.args) <= 3
+            and -1 in call.op.moved and all(i in call.op.moved for i, x in enumerate(call.op.args) if isinstance(x, G.Temp))
+            and isinstance(it, G.Let) and it.op == G.Iter(call.t) and release == G.Release(call.t)
+            and isinstance(loop, G.Loop) and loop.holds == (it.t,)):
+        return False
+    func = call.op.func
+    if not any(isinstance(s, G.Let) and s.t == func and isinstance(s.op, G.Load) for s in body[:k]):
+        return False
+    steps = [s for s in loop.body if isinstance(s, G.Let) and s.op == G.ForNext(it.t)]
+    return len(steps) == 1 and _mentions(loop, it.t.n) == 2          # the loop's `holds`, and its ForNext
+
+
 _COMPARE = {"<": "Lt", "<=": "Le", "==": "Eq", "!=": "Ne", ">": "Gt", ">=": "Ge", "in": "In", "not in": "NotIn",
             "is": "Is", "is not": "IsNot", "not-in": "NotIn", "is-not": "IsNot"}
 _UNARY = {"-": "unary_neg", "+": "unary_pos", "~": "unary_invert"}
@@ -125,6 +176,16 @@ def views_on() -> bool:
     value = os.environ.get("BELLA_VIEWS") or "on"
     if value not in ("on", "off"):
         raise ValueError(f"BELLA_VIEWS is {value!r}: it is on or off")
+    return value == "on"
+
+
+def counted_on() -> bool:
+    """Whether a build counts a `for` over `range(...)` where it stands (Emitter.counted_range). `BELLA_COUNTED=off` writes
+    every such loop as the call and the iterator alone, as before: a program built both ways prints the same, and a
+    difference the counter makes is found by building both. Internal, as BELLA_VIEWS is."""
+    value = os.environ.get("BELLA_COUNTED") or "on"
+    if value not in ("on", "off"):
+        raise ValueError(f"BELLA_COUNTED is {value!r}: it is on or off")
     return value == "on"
 
 
@@ -244,6 +305,8 @@ class Emitter:
         self.live_at: dict[int, dict[int, frozenset[int]]] = {}   # what is live where each temporary is assigned (emit)
         self.tnames: dict[int, int] = {}            # the function's temporaries' slots (_temp_slots)
         self.views: dict[int, str] = {}             # the function's views, each temporary's local (_views)
+        self.range_loads: frozenset[int] = frozenset()   # the function's temporaries that hold the global `range` (_range_loads)
+        self.counted: dict[int, tuple[str, str, str, str]] = {}   # a counted loop's iterator: its flag and its counter (counted_range)
 
     # ---- names and constants --------------------------------------------------------------
 
@@ -486,6 +549,7 @@ class Emitter:
         self.marked = False                      # the frame is a MarkedFrameGuard: each return is marked (typed bodies)
         self.tnames = {} if c.kind == "generator" else _temp_slots(c, self.live_at.get(id(c), {}))
         self.views = {}
+        self.range_loads = frozenset()
         # PEP 709: an inlined comprehension runs in its enclosing frame, so its lines are that frame's (a warning's stacklevel, a
         # traceback through the enclosing call); its own record is not on the frame chain (review G15 #2)
         self.inlined = bool(dict(c.meta).get("inlined", False)) and not (self.prelude or self.unseen)
@@ -590,6 +654,8 @@ class Emitter:
         if typed is None:
             loops = self.loops(c)
             self.views = _views(c, {p for start, (_, end) in loops.items() for p in (start, start + 1, end + 1)})
+            if c.kind in ("function", "lambda") and counted_on():   # a generator's counter would live in the generator: later
+                self.range_loads = _range_loads(c)
             self.region(c.body, 1, loops)
         else:
             self.views = _views(c, set(typed[1]))
@@ -912,14 +978,23 @@ class Emitter:
             self.block(body, indent)
             return
         ends = {end: start for start, (_, end) in loops.items()}
-        for k, s in enumerate(body):
+        k = 0
+        while k < len(body):
             if k in loops:
                 self.out.extend(loops[k][0])
             if k - 1 in loops:
                 self.add(0, f"boxed_{k}:;")
-            self.stmt(s, indent)
+            # a counted loop here too, where no label of the boxed body stands inside its statements and no region stands
+            # for it (a jump to such a label would pass the counter's making)
+            if (_counted_range(body, k, self.range_loads) and not any(j in loops or j - 1 in loops for j in range(k + 1, k + 4))
+                    and not any(j in ends for j in range(k, k + 4))):
+                self.counted_range(body[k:k + 4], indent)
+                k += 4
+                continue
+            self.stmt(body[k], indent)
             if k in ends:
                 self.add(0, f"after_{ends[k]}:;")
+            k += 1
 
     # ---- typed bodies (phase 2, the integer-loop slice; docs/typed-slice.md) ----
 
@@ -1121,9 +1196,45 @@ class Emitter:
             n = _branch_on_order(body, k)
             if n:
                 self.branch_on_order(body[k:k + n], indent)
+            elif _counted_range(body, k, self.range_loads):
+                n = 4
+                self.counted_range(body[k:k + n], indent)
             else:
                 self.stmt(body[k], indent)
             k += n or 1
+
+    def counted_range(self, window: tuple[G.Stmt, ...], indent: int) -> None:
+        """A `for` over a call of `range` written in the statement (`_counted_range`): where the object the name gave is the
+        built-in type and each argument an immediate int, the loop runs on a counter (rt::range_here, rt::range_step) and
+        neither the range nor its iterator is made; for anything else the call, the `Iter` and the release as they are
+        written. The loop itself is written once, as it is: only its `ForNext` asks which (`op`), so its exits, its `else`,
+        its looks and the release of the iterator's temporary, empty when counted, are the ones every loop has. What the
+        call would have taken is let go of where it would have been taken, in the hand-over's order: the arguments'
+        temporaries last to first, then the callable (rt::Handed). The counter's variables have no initialiser, so a jump
+        may pass their declaration (a `finally` block's, a loop region's)."""
+        call, it, release, loop = window
+        assert isinstance(call, G.Let) and isinstance(call.op, G.Call) and isinstance(call.op.func, G.Temp)
+        assert isinstance(it, G.Let) and isinstance(loop, G.Loop)
+        number = self.fresh()
+        counted, at, step, left = (f"rng{number}_{part}" for part in ("on", "at", "step", "left"))
+        assert all(_COMPILER_NAME.match(name) for name in (counted, at, step, left))
+        self.add(indent, f"bool {counted};")
+        self.add(indent, f"std::int64_t {at}, {step}, {left};")
+        given = ", ".join(self.atom(x) for x in call.op.args)
+        self.add(indent, f"{counted} = rt::range_here({self.atom(call.op.func)}, {{{given}}}, {at}, {step}, {left});")
+        self.add(indent, f"if ({counted}) {{")
+        for i in sorted((i for i in call.op.moved if i >= 0), reverse=True):
+            x = call.op.args[i]
+            if isinstance(x, G.Temp):
+                self.add(indent + 1, f"{self.tn(x.n)} = Ref{{}};")
+        self.add(indent + 1, f"{self.tn(call.op.func.n)} = Ref{{}};")
+        self.add(indent, "} else {")
+        for s in (call, it, release):
+            self.stmt(s, indent + 1)
+        self.add(indent, "}")
+        self.counted[it.t.n] = (counted, at, step, left)
+        self.stmt(loop, indent)
+        del self.counted[it.t.n]
 
     def branch_on_order(self, window: tuple[G.Stmt, ...], indent: int) -> None:
         """A comparison whose answer only decides a branch (`_branch_on_order`): two plain numbers' order is the branch
@@ -1576,6 +1687,9 @@ class Emitter:
             case G.Iter(x):
                 return f"rt::iter({a(x)})"
             case G.ForNext(it):
+                if isinstance(it, G.Temp) and it.n in self.counted:      # a counted loop's step, or the iterator's
+                    counted, at, step, left = self.counted[it.n]
+                    return f"({counted} ? rt::range_step({at}, {step}, {left}) : rt::for_next({a(it)}))"
                 return f"rt::for_next({a(it)})"
             case G.Call(f, args, kw, moved, method):
                 # a moved argument is handed over (its Ref emptied), the call taking it or letting go of it (Question 30)

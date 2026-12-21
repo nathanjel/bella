@@ -67,14 +67,16 @@ static Ref f_fib(rt::PyFunction* fn, rt::Args args) {
         ...
 ```
 
-* One C++ function per code object, named after its qualified name (`f_T_init` for `T.__init__`:
+* One C++ function per code object (a function with a typed body has two, its entry and the body
+  typed callers enter directly: `docs/typed-slice.md`), named after its qualified name (`f_T_init` for `T.__init__`:
   runs of `_` folded, since C++ reserves `__`; the same on every run); a module body is
   `module_body(Module*)`, and the function object is the parameter `fn`. Python locals keep
   their names. A name C++ reserves, or one that matches the single pattern of the emitter's own
   names (`t3`, `fin2`, `S_x`, `code_f`, `py…`), is escaped injectively: `py`, then the name with
   `_` written `_1` and a non-ASCII character `_2` and its code point (RL-207, RL-219). Runtime
   calls are qualified (`rt::`), so no Python name shadows them.
-* One C++ statement per L2 statement, in L2's order; `frame.line = n` for L2's `line n`.
+* One C++ statement per L2 statement, in L2's order (a view's load is its test alone and its
+  release nothing, below); `frame.line = n` for L2's `line n`.
 * `BELLA_LOOK()` (`bella/runtime.hpp`) where CPython's evaluation loop looks for a pending signal
   (docs/DECISIONS.md, 2026-11-11): at a frame's start once its arguments are bound (RESUME: a
   function, a lambda, a class or module body, a generator's first resume and each resume after a
@@ -92,11 +94,53 @@ static Ref f_fib(rt::PyFunction* fn, rt::Args args) {
   `Let` is written as the test alone, `rt::bound(n, "n");` (an UnboundLocalError where the load
   stood), each use of it reads the local (`n.get()`), and its `Release` is nothing. So the lines
   above are written `rt::bound(n, "n"); t2 = rt::order<rt::CmpOp::Lt>(n.get(), Obj::small(2));`
-  since phase 2.5, and `t1` is not declared. The emitter takes the marks as `wf2` checked them
+  since phase 2.5, and the view takes no slot (a temporary's number may still name one: slots are
+  shared by temporaries that are never live together). The emitter takes the marks as `wf2` checked them
   (`_views`, `pipeline/backend/cpp.py`) and counts two kinds all the same: a generator's, and a
   top-level one whose span holds a label of the boxed body (the statements a typed body resumes at,
   and where a loop region stands, resumes and ends), since a jump to the label has not passed the
-  test. `BELLA_VIEWS=off` builds with every load counted.
+  test. `BELLA_VIEWS=off` builds with every load of a general body counted, in the program, the
+  library and the preludes (the keys of each hold the setting); a typed body's reads and a loop
+  region's are their own lowering's and stay.
+* A `for` over a call of `range` written in the statement, in a function or a lambda, is four
+  statements in a row: the call of what the global name `range` gave (positional arguments only,
+  one to three, the callable and every argument temporary handed over), the `Iter` of its result,
+  that result's release, and the `Loop` that holds the iterator and steps it in one `ForNext`
+  (`_counted_range`). Neither the range nor its iterator can be reached by the program, so where
+  the name gave the built-in type and every argument is an immediate int, the loop runs on a
+  counter and neither is made (CPython's FOR_ITER_RANGE, without the two objects):
+
+  ```cpp
+  t1 = rt::load_global(M, GLOBALS, 4, S_range);
+  bool rng1_on;
+  std::int64_t rng1_at, rng1_step, rng1_left;
+  rng1_on = rt::range_here(t1.get(), {t2.get(), Obj::small(5)}, rng1_at, rng1_step, rng1_left);
+  if (rng1_on) {
+      t2 = Ref{};
+      t1 = Ref{};
+  } else {
+      t1 = rt::invoke_moving(t1.release(), {t2.release(), Obj::small(5)}, 0x1, true);
+      t3 = rt::iter(t1.get());
+      t1 = Ref{};
+  }
+  for (;; BELLA_LOOK()) {
+      t4 = (rng1_on ? rt::range_step(rng1_at, rng1_step, rng1_left) : rt::for_next(t3.get()));
+      if (rt::is_end(t4)) { ... }
+  ```
+
+  The loop is written once, as every loop is: only its `ForNext` asks which it is, so its exits,
+  its `else`, its looks and the release of the iterator's temporary (empty when counted) are the
+  same statements either way. The name is looked up where the statement starts, as it is written,
+  and anything but the built-in type and immediate ints (a bool, an int subclass, an object with
+  `__index__`, an int past 63 bits, a step of zero, another object under the name) takes the
+  statements as they are, from the start: nothing has run. What the call would have taken is let go
+  of where it would have been, in the hand-over's order (the argument temporaries last to first,
+  then the callable). The counter's variables have no initialiser, so a jump may pass their
+  declaration. Not counted: a loop of a generator (its counter would be the generator's state), of
+  an inlined comprehension (its first iterable is `runtime iter`'s), of the module and of a class
+  body (a name load), a function with a typed body, and a loop a loop region stands for or whose
+  statements hold one of its labels (the region is that loop's fast path, and the boxed loop it
+  leaves to keeps its labels). `BELLA_COUNTED=off` builds with none.
 * The frame record and guard of decision 5: `FrameGuard frame(code_f, locals...)` after the
   locals. An exception is recorded where it arrives in the frame (D-12, RL-221): every catch the
   emitter writes starts with `frame.arrived(e)`, which prepends `(code, frame.line)` to the

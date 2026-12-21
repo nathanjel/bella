@@ -21,7 +21,7 @@ no statement between them that could store the local, branch or leave (`_Checker
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, is_dataclass
 
 from pipeline.l2 import grammar as G
 from pipeline.typevocab import parse, subtype, well_formed
@@ -88,6 +88,20 @@ def _statement_lists(body: tuple[G.Stmt, ...]) -> list[tuple[G.Stmt, ...]]:
                 for handler in handlers:
                     found += _statement_lists(handler.match) + _statement_lists(handler.body)
     return found
+
+
+def _mentions(node: object, counts: dict[int, int]) -> None:
+    """How often each temporary stands in statements as they are written, the code objects inside left out. By text, not
+    by path: the release discipline walks the paths, and a place no path reaches (a loop's `else` where nothing ends the
+    loop) is none of its concern, while a view's temporary may stand nowhere but in its span (review A77)."""
+    if isinstance(node, G.Temp):
+        counts[node.n] = counts.get(node.n, 0) + 1
+    elif isinstance(node, tuple):
+        for x in node:
+            _mentions(x, counts)
+    elif is_dataclass(node) and not isinstance(node, (type, G.Code, G.Const)):
+        for name in node.__dataclass_fields__:
+            _mentions(getattr(node, name), counts)
 
 
 class _Checker:
@@ -234,8 +248,10 @@ class _Checker:
         """Each load marked a view keeps the four rules: a fast local of a function's own (by the slot tables, not by the
         reference's kind alone: a captured parameter is in `varnames` and in `cellvars`, and its value is in the cell); the
         load, each use and the one release in one statement list, with only plain statements between; each use an operand
-        that is read and nothing taken from; and no other assignment of the temporary."""
+        that is read and nothing taken from; and no other assignment of the temporary, which stands nowhere in the code
+        but in that span, a place no path reaches included."""
         every = _statement_lists(code.body)
+        written: dict[int, int] | None = None        # each temporary's places in the code, counted when a view asks
         assigned: dict[int, int] = {}
         for body in every:
             for s in body:
@@ -262,21 +278,32 @@ class _Checker:
                     self.fail(code, f"{what}: one of the frontend's own names")
                 if assigned.get(n, 0) != 1:
                     self.fail(code, f"{what}: the temporary is assigned {assigned.get(n, 0)} times")
-                self.view_span(code, what, body, i, n)
+                end = self.view_span(code, what, body, i, n)
+                if end is not None:
+                    if written is None:
+                        written = {}
+                        _mentions(code.body, written)
+                    inside: dict[int, int] = {}
+                    _mentions(body[i:end + 1], inside)
+                    if written.get(n, 0) != inside.get(n, 0):
+                        self.fail(code, f"{what}: the temporary also stands outside the span of its load "
+                                        f"({written.get(n, 0) - inside.get(n, 0)} places)")
 
-    def view_span(self, code: G.Code, what: str, body: tuple[G.Stmt, ...], i: int, n: int) -> None:
-        for later in body[i + 1:]:
+    def view_span(self, code: G.Code, what: str, body: tuple[G.Stmt, ...], i: int, n: int) -> int | None:
+        """The place of the view's release in the list of its load, or None where the span breaks a rule."""
+        for at, later in enumerate(body[i + 1:], i + 1):
             match later:
                 case G.Release(t, held) if t.n == n:
                     if held:
                         self.fail(code, f"{what}: its release says a container holds it")
-                    return
+                        return None
+                    return at
                 case G.Release() | G.Line():
                     pass
                 case G.Let(_, o) | G.Do(o):
                     if isinstance(o, _NO_VIEW_SPANS):
                         self.fail(code, f"{what}: its span holds a {type(o).__name__}")
-                        return
+                        return None
                     places = _VIEW_PLACES.get(type(o), ())
                     if isinstance(o, G.GetAttr) and o.method:
                         places = ()
@@ -284,11 +311,12 @@ class _Checker:
                     taken = sum(1 for a in _operands(o) if isinstance(a, G.Temp) and a.n == n)
                     if taken != sum(1 for a in read if isinstance(a, G.Temp) and a.n == n):
                         self.fail(code, f"{what}: used by {type(o).__name__} in a place that may keep or take it")
-                        return
+                        return None
                 case _:
                     self.fail(code, f"{what}: its span holds a {type(later).__name__}")
-                    return
+                    return None
         self.fail(code, f"{what}: no release in the statement list of its load")
+        return None
 
     # ---- statements --------------------------------------------------------------------------
 

@@ -47,6 +47,7 @@ import builtins
 import fcntl
 import functools
 import io
+import itertools
 import ast
 import hashlib
 import importlib.metadata
@@ -71,7 +72,7 @@ from typing import Any
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from pipeline.backend.cpp import c_bytes, c_string, emit_module, header_macros, typed_paths, views_on  # noqa: E402
+from pipeline.backend.cpp import c_bytes, c_string, counted_on, emit_module, header_macros, typed_paths, views_on  # noqa: E402
 from pipeline.closed_world import FROZEN, STDLIB, ProgramModule, find_program_modules, namespace_of, omitted_modules, program_main_stack, read_source, unbuilt_submodules  # noqa: E402
 from pipeline.exclusions import excluded_uses  # noqa: E402
 from pipeline.l1 import grammar as L  # noqa: E402
@@ -329,7 +330,7 @@ def lowered_unit(source: str, filename: str, namespace: str, mode: str = "exec",
     key = _key(source.encode(), filename.encode(), namespace.encode(), mode.encode(), " ".join(sorted(future)).encode(), *_pipeline_bytes(),
                " ".join(sorted(header_macros())).encode(), b"looks" if looks else b"no looks", b"unseen" if unseen else b"seen",
                repr(refuse).encode(), repr(typed or ()).encode(), _compiler_identity(CXX), b"typed" if typed_paths() else b"boxed",
-               *([] if views_on() else [b"no views"]))
+               *_ways())
     kept = BUILD / "lowered" / f"{namespace.replace('::', '_')}-{key}.cpp"
     said = kept.with_suffix(".facts")
     if kept.exists() and (not typed or said.exists()):
@@ -529,10 +530,12 @@ def _member_key(text: bytes, headers: tuple[bytes, ...], flags: list[str], cxx: 
 def _prelude_key(p: Path) -> str:
     """What decides a prelude module's lowered text: its own, its name, its CPython frames and class lines (bootstrap's two),
     the names every prelude declares as `__slots__` (prelude_state, the set and not the files it is read from), the
-    headers' macros and the pipeline. Another prelude's edit that leaves the set as it was lowers none again."""
+    headers' macros, the pipeline, and the internal switches that are off (`_ways`: a prelude is lowered by the passes a
+    program's module is, so a build with one off has preludes, and with them a library, of its own; review A77, RL-1274).
+    Another prelude's edit that leaves the set as it was lowers none again."""
     return _key(p.read_bytes(), p.name.encode(), json.dumps(bootstrap_frames().get(p.name), sort_keys=True).encode(),
                 json.dumps(bootstrap_class_lines().get(p.name), sort_keys=True).encode(), " ".join(sorted(prelude_state())).encode(),
-                " ".join(sorted(header_macros())).encode(), *_pipeline_bytes())
+                " ".join(sorted(header_macros())).encode(), *_pipeline_bytes(), *_ways())
 
 
 def _kept_prelude(p: Path) -> Path:
@@ -1224,7 +1227,7 @@ def _note_scratch(program: Path, out: Path, fidelity: str, syntax_warnings: bool
     again; the night of 2026-12-05 ran out of the runner's disk. The repository's programs keep theirs (_forget_previous)."""
     notes = os.environ.get("BELLA_BUILD_NOTES")
     if notes and not program.resolve().is_relative_to(ROOT):
-        pointer = _pointer(program, fidelity, syntax_warnings, typed_paths(), views_on())
+        pointer = _pointer(program, fidelity, syntax_warnings, typed_paths(), _switches())
         with open(notes, "a", encoding="utf-8") as f:
             f.write(f"{out.name}\n{pointer.parent.name}/{pointer.name}\n")
 
@@ -1242,30 +1245,49 @@ def _link_key(objs: list[Path], lib: Path, strip: list[str], fidelity: str) -> s
     build's objects differ from an exact one's already, by their flags; the fidelity is named as well, so that the two
     binaries of one program are two by what this says and not by that reasoning."""
     return _key(*(o.name.encode() for o in objs), lib.parent.name.encode(), " ".join(strip).encode(), fidelity.encode(),
-                " ".join(RUNTIME_FIRST).encode(), b"typed" if typed_paths() else b"boxed", *([] if views_on() else [b"no views"]))
+                " ".join(RUNTIME_FIRST).encode(), b"typed" if typed_paths() else b"boxed", *_ways())
 
 
-def _pointer(program: Path, fidelity: str, syntax_warnings: bool = True, typed: bool = True, views: bool = True) -> Path:
+# The internal switches of a build, each on unless its variable says off, and what a key holds where one is off: the key of
+# every text the passes lower (a module's, a library unit's, a prelude's) and of what is linked from them.
+SWITCHES: tuple[tuple[typing.Callable[[], bool], bytes], ...] = ((views_on, b"no views"), (counted_on, b"no counted loops"))
+SWITCH_NAMES: tuple[tuple[str, typing.Callable[[], bool]], ...] = (("BELLA_VIEWS", views_on), ("BELLA_COUNTED", counted_on))
+
+
+def _switches() -> tuple[bool, ...]:
+    """The build's own settings of the internal switches (BELLA_VIEWS, BELLA_COUNTED), in SWITCHES' order."""
+    return tuple(on() for on, _ in SWITCHES)
+
+
+def _ways(settings: tuple[bool, ...] | None = None) -> list[bytes]:
+    """What a key holds for the internal switches that are off: nothing for a build with all of them on, so its keys are
+    what they were before there was a choice. Asked without an argument, the build's own settings."""
+    settings = _switches() if settings is None else settings
+    return [words for (_, words), on in zip(SWITCHES, settings, strict=True) if not on]
+
+
+def _pointer(program: Path, fidelity: str, syntax_warnings: bool = True, typed: bool = True,
+             settings: tuple[bool, ...] = (True,) * len(SWITCHES)) -> Path:
     """Where a program's current binary is noted, one note per fidelity, per --syntax-warnings, per typed or boxed
-    build (BELLA_TYPED) and per build with or without views (BELLA_VIEWS): built each way, a program keeps each binary. The
-    note of an exact, typed build that warns is where it was before there was a choice, so the binary a program had is
-    still replaced."""
+    build (BELLA_TYPED) and per setting of the internal switches (`_ways`): built each way, a program keeps each binary.
+    The note of an exact, typed build that warns, with every switch on, is where it was before there was a choice, so the
+    binary a program had is still replaced."""
     return BUILD / "last" / _key(str(program.resolve()).encode(), *([] if fidelity == "exact" else [fidelity.encode()]),
                                  *([] if syntax_warnings else [b"syntax-warnings=off"]), *([] if typed else [b"boxed"]),
-                                 *([] if views else [b"no views"]))
+                                 *_ways(settings))
 
 
 def _forget_previous(program: Path, current: Path, fidelity: str = "exact", syntax_warnings: bool = True) -> None:
     """A program rebuilt replaces its previous binary of the same kind: each change to the runtime would otherwise
     leave one more copy of every program under build/compiled. The previous one stays while another kind's note still
     names it: a program with nothing to warn of is one binary with and without --syntax-warnings (RL-609)."""
-    pointer = _pointer(program, fidelity, syntax_warnings, typed_paths(), views_on())
+    pointer = _pointer(program, fidelity, syntax_warnings, typed_paths(), _switches())
     pointer.parent.mkdir(parents=True, exist_ok=True)
     previous = pointer.read_text(encoding="utf-8") if pointer.exists() else ""
     pointer.write_text(current.name, encoding="utf-8")
     if previous and previous != current.name:
-        others = (_pointer(program, f, w, t, v) for f in FIDELITIES for w in (True, False) for t in (True, False)
-                  for v in (True, False))
+        others = (_pointer(program, f, w, t, ways) for f in FIDELITIES for w in (True, False) for t in (True, False)
+                  for ways in itertools.product((True, False), repeat=len(SWITCHES)))
         if not any(other != pointer and other.exists() and other.read_text(encoding="utf-8") == previous for other in others):
             shutil.rmtree(BUILD / previous, ignore_errors=True)
 
@@ -1326,7 +1348,8 @@ def main(argv: list[str]) -> int:
         return 2
     try:                                         # BELLA_TYPED=off: the boxed build (internal; review A59, RL-1211)
         typed_paths()
-        views_on()                               # BELLA_VIEWS=off: every load counted (internal; review A76)
+        _switches()                              # BELLA_VIEWS=off: every load counted (internal; review A76); BELLA_COUNTED=off:
+                                                 # no range loop on a counter (review A78)
     except ValueError as exc:
         print(f"bella: {exc}", file=sys.stderr)
         return 2
