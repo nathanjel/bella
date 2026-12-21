@@ -2811,20 +2811,58 @@ inline Ref execute(const LookupPlan& plan, T* obj, const Str* name) {
     return call_attribute(hook.get(), obj, name);
 }
 
+// The read a site's first entry answers with nothing asked of the class (refmodel Runtime._field_at_site; CPython's
+// LOAD_ATTR_INSTANCE_VALUE; phase 2.5, review A74): the entry is the class's version's and the name's, of kind Field, with no
+// object of the class's behind it whose own class could change, the object's storage is not exposed as a dict, and the cell at
+// the entry's place holds a value: that cell, else null. It is plan_cached's Field case for the first entry alone; the runtime's
+// getattr at a site reads through it (bella/runtime.hpp), and plan_at holds it to the generic plan when checking
+template <class T>
+inline const Obj* field_at_site(T* obj, const Str* name, const Site& site) {
+    if (site.entries.empty()) return nullptr;
+    const CacheEntry& e = site.entries.front();
+    if (e.version == NO_VERSION || e.version != obj->cls->version || e.name != name || e.kind != Plan::Field ||
+        e.found_version != NO_VERSION || e.place < 0 || obj->exposed())
+        return nullptr;
+    const Obj* c = &cell(obj, static_cast<std::size_t>(e.place));
+    return c->is_unset() ? nullptr : c;
+}
+// The cell a site's first entry lets a store overwrite with nothing asked of the class (refmodel Runtime._store_field_at_site;
+// STORE_ATTR_INSTANCE_VALUE): the entry the class's version's and the name's, of kind StoreField, with no changeable object
+// behind it, the object's dict neither exposed nor dropped, the cell holding a value already; else null. A first store joins the
+// class's keys and the object's order, and is store_promoted_at's. store_cached holds it to its own answer when checking
+template <class T>
+inline Obj* store_field_at_site(T* obj, const Str* name, const Site& site) {
+    if (site.entries.empty()) return nullptr;
+    const CacheEntry& e = site.entries.front();
+    if (e.version == NO_VERSION || e.version != obj->cls->version || e.name != name || e.kind != Plan::StoreField ||
+        e.found_version != NO_VERSION || e.place < 0 || (obj->flags & (DICT_EXPOSED | DICT_DROPPED)) != 0)
+        return nullptr;
+    Obj* c = &cell(obj, static_cast<std::size_t>(e.place));
+    return c->is_unset() ? nullptr : c;
+}
+
 // The plan of a read at a site (refmodel Runtime._plan_at): the cache's when it has one, which must be the generic one's when
 // checking; the site learns the generic plan on a miss
 template <class T>
 inline LookupPlan plan_at(T* obj, const Str* name, Site* site, bool method = false) {
     if (site != nullptr) {
+        // what the site's first entry would answer alone, read before anything is learned: it must be the generic plan's value
+        const Obj* fast = heap().checking && !method ? field_at_site(obj, name, *site) : nullptr;
+        auto held = [&](const LookupPlan& plan) {
+            if (fast != nullptr && (plan.kind != Plan::Field || !(plan.value == *fast)))
+                throw ModelError("unsound site read: '" + name->text + "' answered at its site differs from the generic plan");
+        };
         if (auto cached = plan_cached(obj, name, *site, method)) {
             ++site->hits;
             if (heap().checking) {
                 auto [plan, _] = plan_generic(obj, name, method);
                 if (!(plan == *cached)) throw ModelError("unsound cache: '" + name->text + "' cached plan differs from the generic plan");
+                held(plan);
             }
             return *cached;
         }
         auto [plan, entry] = plan_generic(obj, name, method);
+        held(plan);
         if (plan.kind != Plan::Raise) {       // a lookup that finds nothing is not a cache event
             ++site->misses;
             if (entry) site->install(*entry);
@@ -3036,13 +3074,21 @@ inline std::optional<CacheEntry> store_entry(T* obj, const Str* name) {
 // checking mode the entry is compared with what the class allows now
 template <class T>
 inline bool store_cached(T* obj, const Str* name, Obj value, Site& site) {
+    // what the site's first entry would overwrite alone (store_field_at_site): where it answers, this store must apply, to that cell
+    Obj* fast = heap().checking ? store_field_at_site(obj, name, site) : nullptr;
+    auto none = [&] {
+        if (fast != nullptr) throw ModelError("unsound site store: '" + name->text + "' stored at its site where no entry's store applies");
+        return false;
+    };
     const CacheEntry* e = site.find(obj->cls->version, name);
-    if (e == nullptr || e->kind != Plan::StoreField) return false;
+    if (e == nullptr || e->kind != Plan::StoreField) return none();
     if (e->found.is_object() && !e->found.object()->alive())
         throw ModelError("a valid store entry for '" + name->text + "' holds a dead borrowed found");
     // found's class is read only now, after the version matched: the class still owns found
-    if (e->found_version != NO_VERSION && e->found.object()->cls->version != e->found_version) return false;
-    if (obj->flags & (DICT_EXPOSED | DICT_DROPPED)) return false;
+    if (e->found_version != NO_VERSION && e->found.object()->cls->version != e->found_version) return none();
+    if (obj->flags & (DICT_EXPOSED | DICT_DROPPED)) return none();
+    if (fast != nullptr && fast != &cell(obj, static_cast<std::size_t>(e->place)))
+        throw ModelError("unsound site store: '" + name->text + "' stored at its site into another cell than the entry's");
     if (heap().checking) {
         auto now = store_entry(obj, name);
         if (!now || !(now->found == e->found) || now->found_version != e->found_version || !obj->has_field(name))

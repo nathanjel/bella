@@ -1,0 +1,12 @@
+{
+ "case": "C-3-115_an_attribute_read_at_one_place.py",
+ "clause": "C-3-115",
+ "spec": "section 3",
+ "status": "P1",
+ "source": "Objects/typeobject.c (the type's version, type_modified), Python/specialize.c and Python/bytecodes.c",
+ "recorded_with": "3.15.2",
+ "authoritative": true,
+ "stdout": "1 3\n3 4\n90 5\n5 6\nmissing/x 7\n7 ('via', 8)\nproperty 222\nblocked\n('via', 8) 10\n10 11\nintercept 12\n333 333\n11 13\n13 14\nabsent 15\n['y', 'x']\n16 17\n18 19\n17 {'x': 19}\nabsent 20\n{'x': 20}\nmeta meta\n1 100\n1 101\n1 102\n1 103\n1 104\n1 105\n1 106\n88 107\n107 108\n106 109\n105 110\n104 111\n103 112\n102 113\n101 114\n100 115\n22 23\nmissing/x 24\nmissing/x 25\nslot property 222\nbase slot 25\n1 200\n('guarded', 1) ('guarded', 201)\n1 202\n('guarded', 201) ('guarded', 203)\n1 204\n{'x': ('guarded', 203), 'y': ('guarded', 2)}\n1 1\n1\n1\nnone\n4\n2 2\n5\n4\n4\n1\ndrop 88\n111 111\n88 44\n45\nprobe x\n71\nprobe x\nprobe x\n72\n88\n89\n",
+ "stderr": "",
+ "exit_code": 0
+}

@@ -1318,7 +1318,7 @@ namespace {
     return out;
 }
 }  // namespace
-Ref getattr(Obj obj, const Str* name, Site* site) {
+Ref getattr_site(Obj obj, const Str* name, Site* site) {
     if (site != nullptr && obj.is_object() && obj.object()->kind == Kind::Module) [[unlikely]]   // the kind first: one load
         return module_attribute(static_cast<Module*>(obj.object()), name, *site);
     try {
@@ -1680,7 +1680,7 @@ void refuse_readonly_member(Obj obj, const Str* name, Obj value) {
 // site's entry names stores into its promoted field with nothing asked of the class (CPython's STORE_ATTR_INSTANCE_VALUE;
 // object.hpp's store_cached): every check below is the class's state, which its version names, and the entry is learnt only
 // after them (store_learning). No other way into the store passes a site (C-3-105)
-void setattr(Obj obj, const Str* name, Obj value, Site* site) {
+void setattr_site(Obj obj, const Str* name, Obj value, Site* site) {
     if (site != nullptr && obj.is_object() && obj.object()->kind == Kind::Instance) [[likely]]
         if (store_cached(static_cast<Instance*>(obj.object()), name, value, *site)) return;
     if (is_kind(obj, Kind::Instance) || is_subclass_instance(obj)) {

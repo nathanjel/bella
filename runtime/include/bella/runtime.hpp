@@ -1666,7 +1666,28 @@ inline Ref on_new_segment_with(F& f) {
 Ref getattr(Obj obj, const Str* name);
 // LOAD_ATTR at a place of the program's: the lookup an instance's attribute takes is kept in the place's inline cache (refmodel
 // Site, CacheEntry; design section 3), valid while the class's version is the same; anything else as getattr (Question 82)
-Ref getattr(Obj obj, const Str* name, Site* site);
+Ref getattr_site(Obj obj, const Str* name, Site* site);       // the read at a site, whatever the object (ops.cpp)
+// A read whose site's first entry answers with the object's own field (LOAD_ATTR_INSTANCE_VALUE; phase 2.5, review A74): for
+// an instance of a program's class, object.hpp's field_at_site, which is plan_cached's Field case and execute's answer with
+// nothing between. The version names the class and its bases' state, __getattr__ among it, and an entry is learned only by the
+// read below, after what that asks of the class first (a class of its own __getattribute__ is [P2+] and never made). The
+// lockstep test holds field_at_site to the generic plan at every hit (plan_at, checking); a compiled program never checks.
+// Anything else: the read below, from the start
+#ifdef __OPTIMIZE__
+#define BELLA_AT_SITE [[gnu::always_inline]] inline
+#else
+#define BELLA_AT_SITE inline
+#endif
+BELLA_AT_SITE Ref getattr(Obj obj, const Str* name, Site* site) {
+#ifdef __OPTIMIZE__
+    if (site != nullptr && obj.is_object() && obj.object()->kind == Kind::Instance) [[likely]]
+        if (const Obj* c = field_at_site(static_cast<Instance*>(obj.object()), name, *site); c != nullptr) [[likely]] {
+            ++site->hits;
+            return Ref::share(*c);
+        }
+#endif
+    return getattr_site(obj, name, site);
+}
 // LOAD_ATTR's method form (_PyObject_GetMethod; phase 2's C4, refmodel Runtime.load_method): the callable, `owner` kept as the
 // object to give it first when it is a function the object's class has (no bound method is made), else let go of once the
 // attribute is read, as LOAD_ATTR lets go of the owner. A type whose tp_getattro is its own (a class, a module, super, a bound
@@ -1704,7 +1725,22 @@ Ref i_held_once(Obj, Args a);                               // (obj, name): noth
 Ref i_tuple_set(Obj, Args a);                               // (tuple, i, value): PyTuple_SET_ITEM and the old item let go
 Ref i_bella_state_get(Obj, Args a);                          // (obj, name), where the name is a value
 Ref i_bella_state_set(Obj, Args a);                          // (obj, name, value)
-void setattr(Obj obj, const Str* name, Obj value, Site* site = nullptr);   // at a site: compiled code's store (C-3-105)
+void setattr_site(Obj obj, const Str* name, Obj value, Site* site);   // the store at a site, or at none (ops.cpp; C-3-105)
+// A store the same way (STORE_ATTR_INSTANCE_VALUE): store_cached's test, for a field that holds a value already. The first
+// store of a name joins the class's keys and the object's order, and is the store's below. The old value is let go of after the
+// new one is in its place, and the entry is not read again: a finaliser may change the class
+BELLA_AT_SITE void setattr(Obj obj, const Str* name, Obj value, Site* site = nullptr) {
+#ifdef __OPTIMIZE__
+    if (site != nullptr && obj.is_object() && obj.object()->kind == Kind::Instance) [[likely]]
+        if (Obj* c = store_field_at_site(static_cast<Instance*>(obj.object()), name, *site); c != nullptr) [[likely]] {
+            ++site->hits;
+            incref(value);
+            decref(std::exchange(*c, value));
+            return;
+        }
+#endif
+    setattr_site(obj, name, value, site);
+}
 void delattr(Obj obj, const Str* name);
 Ref getitem(Obj obj, Obj key);
 void setitem(Obj obj, Obj key, Obj value);

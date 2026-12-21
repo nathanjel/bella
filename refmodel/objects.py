@@ -2243,10 +2243,45 @@ class Runtime:
             decref(hook)
 
     # ---- public operations ---------------------------------------------------------------
+    def _field_at_site(self, obj: RefObject, name: str, site: Site) -> Any:
+        """The read a site's first entry answers with nothing asked of the class (the runtime's getattr at a site, as CPython's
+        LOAD_ATTR_INSTANCE_VALUE; phase 2.5, review A74): the entry is the class's version's and the name's, of kind FIELD, with
+        no object of the class's behind it whose own class could change, the object's storage is not exposed as a dict, and the
+        field holds a value: that value, else UNSET. It is _plan_cached's FIELD case for the first entry alone, and _plan_at
+        holds it to the generic plan."""
+        if not site.entries:
+            return UNSET
+        e = site.entries[0]
+        if (e.version == NO_VERSION or e.version != obj.cls.version or e.name != name or e.kind != FIELD
+                or e.found_version != NO_VERSION or e.place < 0 or obj.exposed):
+            return UNSET
+        if name not in obj.inline or e.place != obj.cls.field_place(name):
+            raise ModelError(f"unsound site read: {name} at place {e.place} of a layout that has it at {obj.cls.field_place(name)}")
+        return obj.inline[name]
+
+    def _store_field_at_site(self, obj: RefObject, name: str, site: Site) -> bool:
+        """Whether a site's first entry lets a store overwrite the object's field with nothing asked of the class
+        (STORE_ATTR_INSTANCE_VALUE): the entry the class's version's and the name's, of kind STORE_FIELD, with no changeable
+        object behind it, the object's dict neither exposed nor dropped, and the field holding a value already (a first
+        store joins the class's keys and the object's order: _store_promoted's). setattr holds it to _store_cached."""
+        if not site.entries:
+            return False
+        e = site.entries[0]
+        if (e.version == NO_VERSION or e.version != obj.cls.version or e.name != name or e.kind != STORE_FIELD
+                or e.found_version != NO_VERSION or e.place < 0 or obj.exposed or obj.dropped):
+            return False
+        if name not in obj.inline or e.place != obj.cls.field_place(name):
+            raise ModelError(f"unsound site store: {name} at place {e.place} of a layout that has it at {obj.cls.field_place(name)}")
+        return obj.inline[name] is not UNSET
+
     def _plan_at(self, obj: RefObject, name: str, site: Site | None, method: bool = False) -> _Plan:
         """The plan of a read at a site: the generic one, which the cache's must equal; the site learns it on a miss. With
         `method`, the method form's (load_method)."""
         plan, entry = self._plan_generic(obj, name, method)
+        if site is not None and not method:
+            fast = self._field_at_site(obj, name, site)
+            if fast is not UNSET and (plan.kind != FIELD or plan.value is not fast):
+                raise ModelError(f"unsound site read: {name} answered {fast!r} but the generic plan is {plan}")
         if site is not None:
             cached = self._plan_cached(obj, name, site, method)
             if cached is not None:
@@ -2395,8 +2430,11 @@ class Runtime:
         if site is None:
             self._setattr_generic(obj, name, value)
             return
+        fast = self._store_field_at_site(obj, name, site)
         if self._store_cached(obj, name, value, site):
             return
+        if fast:
+            raise ModelError(f"unsound site store: {name} would be stored at the site, but no entry's store applies")
         entry = self._store_entry(obj, name)
         self._setattr_generic(obj, name, value)
         site.misses += 1
