@@ -65,7 +65,7 @@ print(_pydatetime.datetime.fromtimestamp(1700000000.123456, _pydatetime.timezone
 
 
 # ---- nextafter with a NaN (review A73): its steps first, then the NaNs; with no steps the C library's, which quiets a
-# signalling NaN; the NaNs by their bits
+# signalling NaN; the NaNs by their bits, but of two NaNs' one step only its kind (which payload: the C library's build, D-57's kind)
 
 
 class Steps:
@@ -77,15 +77,15 @@ class Steps:
         return self.n
 
 
-def bits(x: float) -> str:
-    return struct.pack(">d", x).hex()
+def bits(x: float, payload: bool = True) -> str:
+    return struct.pack(">d", x).hex() if payload else "quiet" if struct.pack(">d", x)[1] & 8 else "signalling"
 
 
 quiet = float("nan")
 signalling = struct.unpack(">d", bytes.fromhex("7ff0000000000001"))[0]
 for to in (quiet, math.inf, 1.25):
     for start in (1.25, quiet, signalling):
-        print(bits(math.nextafter(start, to)), end=" ")
+        print(bits(math.nextafter(start, to), payload=not (math.isnan(start) and math.isnan(to))), end=" ")
         for steps in (0, 1, 3, Steps(0), Steps(2)):
             print(bits(math.nextafter(start, to, steps=steps)), end=" ")
         print(m(lambda: math.nextafter(start, to, steps=-1)), m(lambda: math.nextafter(start, to, steps=1.5)))  # type: ignore[arg-type, no-untyped-call]
