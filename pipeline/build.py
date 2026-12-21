@@ -54,6 +54,7 @@ import importlib.util
 import json
 import marshal
 import os
+import shlex
 import re
 import shutil
 import subprocess
@@ -164,10 +165,11 @@ STD = os.environ.get("CXXSTD", "c++26")
 # -ffp-contract=off: a*b + c is two operations with two roundings, as the reference computes it. A compiler that
 # may fuse them gives -0.0 + 0.0 another sign and rounds a subnormal differently (the runner's g++ did, in complex
 # division; -mfma reproduces it): the program's numbers must not depend on what the compiler's target has.
-# BELLA_FLOAT_WORDS=on: an exact float of ordinary size in the value's word (phase 2.5; runtime/include/bella/object.hpp, Obj), in
-# every unit of the build, the runtime's included, whose keys these flags are part of; off until it is measured on real programs
-# (the author, 2026-12-20). BELLA_CHECK_WORDS=on: a build that stops where such a word is taken for an object
-FP_FLAGS = ["-ffp-contract=off", *(["-DBELLA_FLOAT_WORDS=1"] if os.environ.get("BELLA_FLOAT_WORDS") == "on" else []),
+# An exact float of ordinary size is held in the value's word (phase 2.5; runtime/include/bella/object.hpp, Obj): the default
+# since 2026-12-21 (the author, Question 97). BELLA_FLOAT_WORDS=off builds without it, every float an object as before, for
+# comparison and for bisecting. BELLA_CHECK_WORDS=on: the checking mode, which stops where such a word is taken for an object, or
+# what is no immediate for an int (a development build's, as the model's checking is). Both are part of every unit's key.
+FP_FLAGS = ["-ffp-contract=off", "-DBELLA_FLOAT_WORDS=" + ("0" if os.environ.get("BELLA_FLOAT_WORDS") == "off" else "1"),
             *(["-DBELLA_CHECK_WORDS"] if os.environ.get("BELLA_CHECK_WORDS") == "on" else [])]
 # -g: the runtime's and the prelude's debug information is for a debugger alone. A program's link drops it (--strip-debug,
 # below), and GCC's -g changes no instruction, so a binary is the same without it; with it the library was 1.09 GB and each
@@ -195,10 +197,27 @@ ALLOCATOR_FILES = sorted(f for f in ALLOCATOR.rglob("*") if f.suffix in (".c", "
 # statement (Question 70's cost item; with the emitter's slots, _temp_slots, a function of 80 statements went from 20,240
 # bytes to 320). Stack layout only: no instruction changes what it computes.
 STACK_SHARING = ["--param=min-size-for-stack-sharing=0"]
-PROGRAM_FLAGS = ["-O1", "-w", "-fno-tree-pta", *STACK_SHARING, *FP_FLAGS]
-PRELUDE_FLAGS = ["-O1", *DEBUG_FLAGS, "-fno-tree-pta", *STACK_SHARING, *FP_FLAGS]     # the prelude's units are lowered Python, the program's kind of code: -O2 takes GCC 16
+# BELLA_PROGRAM_FLAGS, BELLA_PRELUDE_FLAGS, BELLA_LIBRARY_FLAGS: flags added after a kind of unit's own (a later -O wins), for
+# measuring what a level or an option gives at run time (phase 2.5; the author, 2026-12-21: the execution speed decides the level,
+# a unit being compiled once and cached). They are part of the unit's key, as every flag is.
+def _more(name: str) -> list[str]:
+    return shlex.split(os.environ.get(name, ""))
+
+
+# -Wa,-mbranches-within-32B-boundaries: no jump crosses or ends at a 32-byte boundary. On Intel's Skylake family, since the
+# microcode for its jump erratum (JCC, 2019), a 32-byte block with such a jump is not served from the decoded-instruction cache,
+# so a tight loop's time depended on where the linker put it: the `loop` row took 10.4 to 15.3 ms across builds of the same
+# instructions. Padded: fib 13.1 to 10.8 ms, loop 12.8 to 10.6, collatz 20.1 to 17.0, the other rows and the size unchanged; no
+# effect on other processors (the author, 2026-12-21, Question 98).
+BRANCH_PADDING = ["-Wa,-mbranches-within-32B-boundaries"]
+PROGRAM_FLAGS = ["-O1", "-w", "-fno-tree-pta", *STACK_SHARING, *BRANCH_PADDING, *FP_FLAGS, *_more("BELLA_PROGRAM_FLAGS")]
+PRELUDE_FLAGS = ["-O1", *DEBUG_FLAGS, "-fno-tree-pta", *STACK_SHARING, *BRANCH_PADDING, *FP_FLAGS, *_more("BELLA_PRELUDE_FLAGS")]     # the prelude's units are lowered Python, the program's kind of code: -O2 takes GCC 16
 #                                                               nine minutes on _io.py's unit alone, -O1 under a minute
-LIBRARY_FLAGS = ["-O0", "-w", *FP_FLAGS]      # the standard library's units: a fifth of the compile time; speed is not a goal yet
+# The standard library's units at -O1, as a program's: the level is chosen by run time (the author, 2026-12-21: a unit is compiled
+# once and cached, so "the execution speed should decide, not compilation speed"; Question 98). Against -O0, five of the six
+# targets ran 6 to 17 per cent faster (service_tricky_markdown 178 to 147 ms) and the binary was smaller (72.7 to 66.8 MB); -O2
+# was no faster and a third slower to build, the preludes at -O2 gained nothing.
+LIBRARY_FLAGS = ["-O1", "-w", "-fno-tree-pta", *STACK_SHARING, *BRANCH_PADDING, *FP_FLAGS, *_more("BELLA_LIBRARY_FLAGS")]
 # A build's fidelity. The whole difference is this define, and only build() gives it: to the units compiled from Python
 # sources that are not the prelude's (the program's, the standard library's, the staged texts) and to the main unit, which
 # hands the runtime BELLA_IS_LEAN. runtime_library() takes no fidelity: the library and the prelude are one for both, so

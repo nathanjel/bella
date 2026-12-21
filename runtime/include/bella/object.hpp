@@ -70,14 +70,15 @@ struct Site;
 
 // ---- Obj: a tagged word: a 63-bit integer immediate (value << 1 | 1), an exact float of ordinary size (below), an Object*, or
 // Unset (0) ----
-// A float in the word (phase 2.5; the author, 2026-12-20; off unless a build is given BELLA_FLOAT_WORDS): 0.0, and every float
+// A float in the word (phase 2.5; the author, 2026-12-20, and the default since Question 97 of 2026-12-21; a build given
+// -DBELLA_FLOAT_WORDS=0 is without, every float an object): 0.0, and every float
 // whose exponent's three high bits are 011 or 100, so of about 1e-77 to 1e77 in size. Its bits rotated by three, the two that say
 // which of the two it is are left out (the bit above them tells) and make room for the tag, 10, which no pointer has (an object is
 // aligned to eight) and no int (its low bit is 1). Nothing is lost. Every other float is an object, as before: -0.0, the
 // infinities and the NaNs among them, so a NaN keeps the identity a dict finds it by. An exact float that fits is never an object
 // (float_ref makes each), so two of one value are one object to `is` (D-03)
 #ifndef BELLA_FLOAT_WORDS
-#define BELLA_FLOAT_WORDS 0
+#define BELLA_FLOAT_WORDS 1
 #endif
 [[noreturn]] void float_word_misread(bool as_int = false);   // the checking mode's (BELLA_CHECK_WORDS): such a word taken for a
                                                               // pointer, or anything but an immediate taken for an int

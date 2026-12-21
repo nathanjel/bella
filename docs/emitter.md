@@ -309,8 +309,8 @@ and an import that never runs costs only its compilation. What the runtime provi
 emitted into a namespace of its own (`bella::mod_cycpkg_0a`), lowered once per content under
 `build/compiled/lowered/` and compiled once under `build/compiled/units/`, keyed by its text, the
 headers and the flags, so a change to the runtime's sources recompiles no unit. The standard
-library's units compile at `-O0`, a fifth of the time, while speed is not a goal; the program's at
-`-O1`. The main unit, generated last, holds `main()` and the registry (`ModuleEntry`) handed to
+library's units compile at `-O1` as the program's do (since 2026-12-21, Question 98: the level by run time; at `-O0`
+before). The main unit, generated last, holds `main()` and the registry (`ModuleEntry`) handed to
 `run_main`. A kept example's C++ is its module's unit, without the main unit's absolute paths.
 Generated names avoid the headers' macros (`ENOENT`, `S_IFMT`, and `BELLA_LEAN`, `BELLA_LOOK`,
 `BELLA_IS_LEAN`, which are reserved whether a compiler is found or not). Links strip debug information
