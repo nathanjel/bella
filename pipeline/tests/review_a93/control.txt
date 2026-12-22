@@ -1,0 +1,588 @@
+
+from collections.abc import Callable
+events: list[str] = []
+mode = ''
+flag = True
+class Recording:
+    def __init__(self, label:str) -> None:
+        self.label = label
+        events.append('+'+label)
+    def __del__(self) -> None:
+        events.append('-'+self.label)
+    def __hash__(self) -> int:
+        return ord(self.label[0])
+    def __setitem__(self,key:object,value:object) -> None:
+        events.append('set')
+    def __bool__(self) -> bool:
+        events.append('?'+self.label)
+        return self.label != 'n'
+    def __lt__(self, other:object) -> bool:
+        label=self.label
+        events.append('<'+label)
+        if mode == 'keep'+label:
+            raise ValueError
+        del self, other
+        if mode == 'drop'+label:
+            raise ValueError
+        return mode != 'false'+label
+    def __gt__(self, other:object) -> bool:
+        return True
+    def __contains__(self, other:object) -> bool:
+        events.append('in'+self.label)
+        if mode == 'keep'+self.label:
+            raise ValueError
+        label=self.label
+        del self, other
+        if mode == 'drop'+label:
+            raise ValueError
+        return mode != 'false'+label
+    def __call__(self,*args:object,**kwargs:object) -> object:
+        events.append('call')
+        return Recording('r')
+    def make(self, value:object) -> Recording:
+        return Recording('b')
+    def __getitem__(self,key:object) -> Recording:
+        events.append('get')
+        del self,key
+        if mode == 'get':
+            raise ValueError
+        return Recording('b')
+    @property
+    def read(self) -> Recording:
+        del self
+        if mode == 'get':
+            raise ValueError
+        return Recording('b')
+    def __add__(self,other:object) -> Recording:
+        return Recording('sum')
+
+def fail() -> object:
+    events.append('!')
+    raise ValueError
+
+def collect(*args:object,**kwargs:object) -> object:
+    events.append('collect')
+    return None
+
+def run(i:int, plan:str, test:Callable[[], object]) -> None:
+    global mode
+    mode = plan
+    events.clear()
+    try:
+        test()
+        events.append('ok')
+    except Exception as error:
+        events.append(type(error).__name__)
+    print(i,plan,' '.join(events))
+
+def test_0() -> object:
+    while (Recording('a') < Recording('b') < Recording('c')):
+        events.append("body")
+        break
+    else: events.append("else")
+    return Recording('r')
+run(0,"ok",test_0)
+def test_1() -> object:
+    while (Recording('a') < Recording('b') < Recording('c')):
+        events.append("body")
+        break
+    else: events.append("else")
+    return Recording('r')
+run(1,"falsea",test_1)
+def test_2() -> object:
+    while (Recording('a') < Recording('b') < Recording('c')):
+        events.append("body")
+        break
+    else: events.append("else")
+    return Recording('r')
+run(2,"falseb",test_2)
+def test_3() -> object:
+    while (Recording('a') < Recording('b') < Recording('c')):
+        events.append("body")
+        break
+    else: events.append("else")
+    return Recording('r')
+run(3,"dropa",test_3)
+def test_4() -> object:
+    while (Recording('a') < Recording('b') < Recording('c')):
+        events.append("body")
+        break
+    else: events.append("else")
+    return Recording('r')
+run(4,"dropb",test_4)
+def test_5() -> object:
+    while (Recording('a') < Recording('b') < Recording('c')):
+        events.append("body")
+        break
+    else: events.append("else")
+    return Recording('r')
+run(5,"keepa",test_5)
+def test_6() -> object:
+    while (Recording('a') < Recording('b') < Recording('c')):
+        events.append("body")
+        break
+    else: events.append("else")
+    return Recording('r')
+run(6,"keepb",test_6)
+def test_7() -> object:
+    go=True
+    while go and (Recording('a') < Recording('b') < Recording('c')):
+        go=False
+        continue
+    else: events.append("else")
+    return Recording('r')
+run(7,"ok",test_7)
+def test_8() -> object:
+    go=True
+    while go and (Recording('a') < Recording('b') < Recording('c')):
+        go=False
+        continue
+    else: events.append("else")
+    return Recording('r')
+run(8,"falsea",test_8)
+def test_9() -> object:
+    go=True
+    while go and (Recording('a') < Recording('b') < Recording('c')):
+        go=False
+        continue
+    else: events.append("else")
+    return Recording('r')
+run(9,"falseb",test_9)
+def test_10() -> object:
+    go=True
+    while go and (Recording('a') < Recording('b') < Recording('c')):
+        go=False
+        continue
+    else: events.append("else")
+    return Recording('r')
+run(10,"dropa",test_10)
+def test_11() -> object:
+    go=True
+    while go and (Recording('a') < Recording('b') < Recording('c')):
+        go=False
+        continue
+    else: events.append("else")
+    return Recording('r')
+run(11,"dropb",test_11)
+def test_12() -> object:
+    go=True
+    while go and (Recording('a') < Recording('b') < Recording('c')):
+        go=False
+        continue
+    else: events.append("else")
+    return Recording('r')
+run(12,"keepa",test_12)
+def test_13() -> object:
+    go=True
+    while go and (Recording('a') < Recording('b') < Recording('c')):
+        go=False
+        continue
+    else: events.append("else")
+    return Recording('r')
+run(13,"keepb",test_13)
+def test_14() -> object:
+    try: return Recording('f')(Recording('p'),(Recording('a') < Recording('b') < Recording('c')),Recording('q'))
+    except Exception: events.append("caught")
+    finally: events.append("finally")
+    return Recording('r')
+run(14,"ok",test_14)
+def test_15() -> object:
+    try: return Recording('f')(Recording('p'),(Recording('a') < Recording('b') < Recording('c')),Recording('q'))
+    except Exception: events.append("caught")
+    finally: events.append("finally")
+    return Recording('r')
+run(15,"falsea",test_15)
+def test_16() -> object:
+    try: return Recording('f')(Recording('p'),(Recording('a') < Recording('b') < Recording('c')),Recording('q'))
+    except Exception: events.append("caught")
+    finally: events.append("finally")
+    return Recording('r')
+run(16,"falseb",test_16)
+def test_17() -> object:
+    try: return Recording('f')(Recording('p'),(Recording('a') < Recording('b') < Recording('c')),Recording('q'))
+    except Exception: events.append("caught")
+    finally: events.append("finally")
+    return Recording('r')
+run(17,"dropa",test_17)
+def test_18() -> object:
+    try: return Recording('f')(Recording('p'),(Recording('a') < Recording('b') < Recording('c')),Recording('q'))
+    except Exception: events.append("caught")
+    finally: events.append("finally")
+    return Recording('r')
+run(18,"dropb",test_18)
+def test_19() -> object:
+    try: return Recording('f')(Recording('p'),(Recording('a') < Recording('b') < Recording('c')),Recording('q'))
+    except Exception: events.append("caught")
+    finally: events.append("finally")
+    return Recording('r')
+run(19,"keepa",test_19)
+def test_20() -> object:
+    try: return Recording('f')(Recording('p'),(Recording('a') < Recording('b') < Recording('c')),Recording('q'))
+    except Exception: events.append("caught")
+    finally: events.append("finally")
+    return Recording('r')
+run(20,"keepb",test_20)
+def test_21() -> object:
+    try: fail()
+    except ValueError: return Recording('f')(Recording('p'),(Recording('a') < Recording('b') < Recording('c')),Recording('q'))
+    finally: events.append("finally")
+    return Recording('r')
+run(21,"ok",test_21)
+def test_22() -> object:
+    try: fail()
+    except ValueError: return Recording('f')(Recording('p'),(Recording('a') < Recording('b') < Recording('c')),Recording('q'))
+    finally: events.append("finally")
+    return Recording('r')
+run(22,"falsea",test_22)
+def test_23() -> object:
+    try: fail()
+    except ValueError: return Recording('f')(Recording('p'),(Recording('a') < Recording('b') < Recording('c')),Recording('q'))
+    finally: events.append("finally")
+    return Recording('r')
+run(23,"falseb",test_23)
+def test_24() -> object:
+    try: fail()
+    except ValueError: return Recording('f')(Recording('p'),(Recording('a') < Recording('b') < Recording('c')),Recording('q'))
+    finally: events.append("finally")
+    return Recording('r')
+run(24,"dropa",test_24)
+def test_25() -> object:
+    try: fail()
+    except ValueError: return Recording('f')(Recording('p'),(Recording('a') < Recording('b') < Recording('c')),Recording('q'))
+    finally: events.append("finally")
+    return Recording('r')
+run(25,"dropb",test_25)
+def test_26() -> object:
+    try: fail()
+    except ValueError: return Recording('f')(Recording('p'),(Recording('a') < Recording('b') < Recording('c')),Recording('q'))
+    finally: events.append("finally")
+    return Recording('r')
+run(26,"keepa",test_26)
+def test_27() -> object:
+    try: fail()
+    except ValueError: return Recording('f')(Recording('p'),(Recording('a') < Recording('b') < Recording('c')),Recording('q'))
+    finally: events.append("finally")
+    return Recording('r')
+run(27,"keepb",test_27)
+def test_28() -> object:
+    try: collect(Recording('x'))
+    except Exception: return None
+    else: return Recording('f')(Recording('p'),(Recording('a') < Recording('b') < Recording('c')),Recording('q'))
+    finally: events.append("finally")
+run(28,"ok",test_28)
+def test_29() -> object:
+    try: collect(Recording('x'))
+    except Exception: return None
+    else: return Recording('f')(Recording('p'),(Recording('a') < Recording('b') < Recording('c')),Recording('q'))
+    finally: events.append("finally")
+run(29,"falsea",test_29)
+def test_30() -> object:
+    try: collect(Recording('x'))
+    except Exception: return None
+    else: return Recording('f')(Recording('p'),(Recording('a') < Recording('b') < Recording('c')),Recording('q'))
+    finally: events.append("finally")
+run(30,"falseb",test_30)
+def test_31() -> object:
+    try: collect(Recording('x'))
+    except Exception: return None
+    else: return Recording('f')(Recording('p'),(Recording('a') < Recording('b') < Recording('c')),Recording('q'))
+    finally: events.append("finally")
+run(31,"dropa",test_31)
+def test_32() -> object:
+    try: collect(Recording('x'))
+    except Exception: return None
+    else: return Recording('f')(Recording('p'),(Recording('a') < Recording('b') < Recording('c')),Recording('q'))
+    finally: events.append("finally")
+run(32,"dropb",test_32)
+def test_33() -> object:
+    try: collect(Recording('x'))
+    except Exception: return None
+    else: return Recording('f')(Recording('p'),(Recording('a') < Recording('b') < Recording('c')),Recording('q'))
+    finally: events.append("finally")
+run(33,"keepa",test_33)
+def test_34() -> object:
+    try: collect(Recording('x'))
+    except Exception: return None
+    else: return Recording('f')(Recording('p'),(Recording('a') < Recording('b') < Recording('c')),Recording('q'))
+    finally: events.append("finally")
+run(34,"keepb",test_34)
+def test_35() -> object:
+    try: return Recording('p')
+    finally: Recording('f')(Recording('g'),(Recording('a') < Recording('b') < Recording('c')),Recording('q'))
+run(35,"ok",test_35)
+def test_36() -> object:
+    try: return Recording('p')
+    finally: Recording('f')(Recording('g'),(Recording('a') < Recording('b') < Recording('c')),Recording('q'))
+run(36,"falsea",test_36)
+def test_37() -> object:
+    try: return Recording('p')
+    finally: Recording('f')(Recording('g'),(Recording('a') < Recording('b') < Recording('c')),Recording('q'))
+run(37,"falseb",test_37)
+def test_38() -> object:
+    try: return Recording('p')
+    finally: Recording('f')(Recording('g'),(Recording('a') < Recording('b') < Recording('c')),Recording('q'))
+run(38,"dropa",test_38)
+def test_39() -> object:
+    try: return Recording('p')
+    finally: Recording('f')(Recording('g'),(Recording('a') < Recording('b') < Recording('c')),Recording('q'))
+run(39,"dropb",test_39)
+def test_40() -> object:
+    try: return Recording('p')
+    finally: Recording('f')(Recording('g'),(Recording('a') < Recording('b') < Recording('c')),Recording('q'))
+run(40,"keepa",test_40)
+def test_41() -> object:
+    try: return Recording('p')
+    finally: Recording('f')(Recording('g'),(Recording('a') < Recording('b') < Recording('c')),Recording('q'))
+run(41,"keepb",test_41)
+def test_42() -> object:
+    try: return fail()
+    finally: Recording('f')(Recording('g'),(Recording('a') < Recording('b') < Recording('c')),Recording('q'))
+run(42,"ok",test_42)
+def test_43() -> object:
+    try: return fail()
+    finally: Recording('f')(Recording('g'),(Recording('a') < Recording('b') < Recording('c')),Recording('q'))
+run(43,"falsea",test_43)
+def test_44() -> object:
+    try: return fail()
+    finally: Recording('f')(Recording('g'),(Recording('a') < Recording('b') < Recording('c')),Recording('q'))
+run(44,"falseb",test_44)
+def test_45() -> object:
+    try: return fail()
+    finally: Recording('f')(Recording('g'),(Recording('a') < Recording('b') < Recording('c')),Recording('q'))
+run(45,"dropa",test_45)
+def test_46() -> object:
+    try: return fail()
+    finally: Recording('f')(Recording('g'),(Recording('a') < Recording('b') < Recording('c')),Recording('q'))
+run(46,"dropb",test_46)
+def test_47() -> object:
+    try: return fail()
+    finally: Recording('f')(Recording('g'),(Recording('a') < Recording('b') < Recording('c')),Recording('q'))
+run(47,"keepa",test_47)
+def test_48() -> object:
+    try: return fail()
+    finally: Recording('f')(Recording('g'),(Recording('a') < Recording('b') < Recording('c')),Recording('q'))
+run(48,"keepb",test_48)
+def test_49() -> object:
+    try: fail()
+    except (ValueError if (Recording('a') < Recording('b') < Recording('c')) else TypeError): return Recording('x')
+    return Recording('y')
+run(49,"ok",test_49)
+def test_50() -> object:
+    try: fail()
+    except (ValueError if (Recording('a') < Recording('b') < Recording('c')) else TypeError): return Recording('x')
+    return Recording('y')
+run(50,"falsea",test_50)
+def test_51() -> object:
+    try: fail()
+    except (ValueError if (Recording('a') < Recording('b') < Recording('c')) else TypeError): return Recording('x')
+    return Recording('y')
+run(51,"falseb",test_51)
+def test_52() -> object:
+    try: fail()
+    except (ValueError if (Recording('a') < Recording('b') < Recording('c')) else TypeError): return Recording('x')
+    return Recording('y')
+run(52,"dropa",test_52)
+def test_53() -> object:
+    try: fail()
+    except (ValueError if (Recording('a') < Recording('b') < Recording('c')) else TypeError): return Recording('x')
+    return Recording('y')
+run(53,"dropb",test_53)
+def test_54() -> object:
+    try: fail()
+    except (ValueError if (Recording('a') < Recording('b') < Recording('c')) else TypeError): return Recording('x')
+    return Recording('y')
+run(54,"keepa",test_54)
+def test_55() -> object:
+    try: fail()
+    except (ValueError if (Recording('a') < Recording('b') < Recording('c')) else TypeError): return Recording('x')
+    return Recording('y')
+run(55,"keepb",test_55)
+def test_56() -> object:
+    return Recording('f')(Recording('p'),[Recording('g') for v in [Recording('i')] if (Recording('a') < Recording('b') < Recording('c'))],Recording('q'))
+run(56,"ok",test_56)
+def test_57() -> object:
+    return Recording('f')(Recording('p'),[Recording('g') for v in [Recording('i')] if (Recording('a') < Recording('b') < Recording('c'))],Recording('q'))
+run(57,"falsea",test_57)
+def test_58() -> object:
+    return Recording('f')(Recording('p'),[Recording('g') for v in [Recording('i')] if (Recording('a') < Recording('b') < Recording('c'))],Recording('q'))
+run(58,"falseb",test_58)
+def test_59() -> object:
+    return Recording('f')(Recording('p'),[Recording('g') for v in [Recording('i')] if (Recording('a') < Recording('b') < Recording('c'))],Recording('q'))
+run(59,"dropa",test_59)
+def test_60() -> object:
+    return Recording('f')(Recording('p'),[Recording('g') for v in [Recording('i')] if (Recording('a') < Recording('b') < Recording('c'))],Recording('q'))
+run(60,"dropb",test_60)
+def test_61() -> object:
+    return Recording('f')(Recording('p'),[Recording('g') for v in [Recording('i')] if (Recording('a') < Recording('b') < Recording('c'))],Recording('q'))
+run(61,"keepa",test_61)
+def test_62() -> object:
+    return Recording('f')(Recording('p'),[Recording('g') for v in [Recording('i')] if (Recording('a') < Recording('b') < Recording('c'))],Recording('q'))
+run(62,"keepb",test_62)
+def test_63() -> object:
+    return Recording('f')(Recording('p'),[Recording('f')(Recording('g'),(Recording('a') < Recording('b') < Recording('c')),Recording('h')) for v in [Recording('i')]],Recording('q'))
+run(63,"ok",test_63)
+def test_64() -> object:
+    return Recording('f')(Recording('p'),[Recording('f')(Recording('g'),(Recording('a') < Recording('b') < Recording('c')),Recording('h')) for v in [Recording('i')]],Recording('q'))
+run(64,"falsea",test_64)
+def test_65() -> object:
+    return Recording('f')(Recording('p'),[Recording('f')(Recording('g'),(Recording('a') < Recording('b') < Recording('c')),Recording('h')) for v in [Recording('i')]],Recording('q'))
+run(65,"falseb",test_65)
+def test_66() -> object:
+    return Recording('f')(Recording('p'),[Recording('f')(Recording('g'),(Recording('a') < Recording('b') < Recording('c')),Recording('h')) for v in [Recording('i')]],Recording('q'))
+run(66,"dropa",test_66)
+def test_67() -> object:
+    return Recording('f')(Recording('p'),[Recording('f')(Recording('g'),(Recording('a') < Recording('b') < Recording('c')),Recording('h')) for v in [Recording('i')]],Recording('q'))
+run(67,"dropb",test_67)
+def test_68() -> object:
+    return Recording('f')(Recording('p'),[Recording('f')(Recording('g'),(Recording('a') < Recording('b') < Recording('c')),Recording('h')) for v in [Recording('i')]],Recording('q'))
+run(68,"keepa",test_68)
+def test_69() -> object:
+    return Recording('f')(Recording('p'),[Recording('f')(Recording('g'),(Recording('a') < Recording('b') < Recording('c')),Recording('h')) for v in [Recording('i')]],Recording('q'))
+run(69,"keepb",test_69)
+def test_70() -> object:
+    return Recording('f')(Recording('p'),{Recording('g'):(Recording('a') < Recording('b') < Recording('c')) for v in [Recording('i')]},Recording('q'))
+run(70,"ok",test_70)
+def test_71() -> object:
+    return Recording('f')(Recording('p'),{Recording('g'):(Recording('a') < Recording('b') < Recording('c')) for v in [Recording('i')]},Recording('q'))
+run(71,"falsea",test_71)
+def test_72() -> object:
+    return Recording('f')(Recording('p'),{Recording('g'):(Recording('a') < Recording('b') < Recording('c')) for v in [Recording('i')]},Recording('q'))
+run(72,"falseb",test_72)
+def test_73() -> object:
+    return Recording('f')(Recording('p'),{Recording('g'):(Recording('a') < Recording('b') < Recording('c')) for v in [Recording('i')]},Recording('q'))
+run(73,"dropa",test_73)
+def test_74() -> object:
+    return Recording('f')(Recording('p'),{Recording('g'):(Recording('a') < Recording('b') < Recording('c')) for v in [Recording('i')]},Recording('q'))
+run(74,"dropb",test_74)
+def test_75() -> object:
+    return Recording('f')(Recording('p'),{Recording('g'):(Recording('a') < Recording('b') < Recording('c')) for v in [Recording('i')]},Recording('q'))
+run(75,"keepa",test_75)
+def test_76() -> object:
+    return Recording('f')(Recording('p'),{Recording('g'):(Recording('a') < Recording('b') < Recording('c')) for v in [Recording('i')]},Recording('q'))
+run(76,"keepb",test_76)
+def test_77() -> object:
+    return Recording('f')(Recording('p'),{Recording('g') for v in [Recording('i')] if (Recording('a') < Recording('b') < Recording('c'))},Recording('q'))
+run(77,"ok",test_77)
+def test_78() -> object:
+    return Recording('f')(Recording('p'),{Recording('g') for v in [Recording('i')] if (Recording('a') < Recording('b') < Recording('c'))},Recording('q'))
+run(78,"falsea",test_78)
+def test_79() -> object:
+    return Recording('f')(Recording('p'),{Recording('g') for v in [Recording('i')] if (Recording('a') < Recording('b') < Recording('c'))},Recording('q'))
+run(79,"falseb",test_79)
+def test_80() -> object:
+    return Recording('f')(Recording('p'),{Recording('g') for v in [Recording('i')] if (Recording('a') < Recording('b') < Recording('c'))},Recording('q'))
+run(80,"dropa",test_80)
+def test_81() -> object:
+    return Recording('f')(Recording('p'),{Recording('g') for v in [Recording('i')] if (Recording('a') < Recording('b') < Recording('c'))},Recording('q'))
+run(81,"dropb",test_81)
+def test_82() -> object:
+    return Recording('f')(Recording('p'),{Recording('g') for v in [Recording('i')] if (Recording('a') < Recording('b') < Recording('c'))},Recording('q'))
+run(82,"keepa",test_82)
+def test_83() -> object:
+    return Recording('f')(Recording('p'),{Recording('g') for v in [Recording('i')] if (Recording('a') < Recording('b') < Recording('c'))},Recording('q'))
+run(83,"keepb",test_83)
+def test_84() -> object:
+    return Recording('f')(Recording('p'),list(Recording('g') for v in [Recording('i')] if (Recording('a') < Recording('b') < Recording('c'))),Recording('q'))
+run(84,"ok",test_84)
+def test_85() -> object:
+    return Recording('f')(Recording('p'),list(Recording('g') for v in [Recording('i')] if (Recording('a') < Recording('b') < Recording('c'))),Recording('q'))
+run(85,"falsea",test_85)
+def test_86() -> object:
+    return Recording('f')(Recording('p'),list(Recording('g') for v in [Recording('i')] if (Recording('a') < Recording('b') < Recording('c'))),Recording('q'))
+run(86,"falseb",test_86)
+def test_87() -> object:
+    return Recording('f')(Recording('p'),list(Recording('g') for v in [Recording('i')] if (Recording('a') < Recording('b') < Recording('c'))),Recording('q'))
+run(87,"dropa",test_87)
+def test_88() -> object:
+    return Recording('f')(Recording('p'),list(Recording('g') for v in [Recording('i')] if (Recording('a') < Recording('b') < Recording('c'))),Recording('q'))
+run(88,"dropb",test_88)
+def test_89() -> object:
+    return Recording('f')(Recording('p'),list(Recording('g') for v in [Recording('i')] if (Recording('a') < Recording('b') < Recording('c'))),Recording('q'))
+run(89,"keepa",test_89)
+def test_90() -> object:
+    return Recording('f')(Recording('p'),list(Recording('g') for v in [Recording('i')] if (Recording('a') < Recording('b') < Recording('c'))),Recording('q'))
+run(90,"keepb",test_90)
+def test_91() -> object:
+    return Recording('f')(Recording('p'),list(Recording('f')(Recording('g'),(Recording('a') < Recording('b') < Recording('c')),Recording('h')) for v in [Recording('i')]),Recording('q'))
+run(91,"ok",test_91)
+def test_92() -> object:
+    return Recording('f')(Recording('p'),list(Recording('f')(Recording('g'),(Recording('a') < Recording('b') < Recording('c')),Recording('h')) for v in [Recording('i')]),Recording('q'))
+run(92,"falsea",test_92)
+def test_93() -> object:
+    return Recording('f')(Recording('p'),list(Recording('f')(Recording('g'),(Recording('a') < Recording('b') < Recording('c')),Recording('h')) for v in [Recording('i')]),Recording('q'))
+run(93,"falseb",test_93)
+def test_94() -> object:
+    return Recording('f')(Recording('p'),list(Recording('f')(Recording('g'),(Recording('a') < Recording('b') < Recording('c')),Recording('h')) for v in [Recording('i')]),Recording('q'))
+run(94,"dropa",test_94)
+def test_95() -> object:
+    return Recording('f')(Recording('p'),list(Recording('f')(Recording('g'),(Recording('a') < Recording('b') < Recording('c')),Recording('h')) for v in [Recording('i')]),Recording('q'))
+run(95,"dropb",test_95)
+def test_96() -> object:
+    return Recording('f')(Recording('p'),list(Recording('f')(Recording('g'),(Recording('a') < Recording('b') < Recording('c')),Recording('h')) for v in [Recording('i')]),Recording('q'))
+run(96,"keepa",test_96)
+def test_97() -> object:
+    return Recording('f')(Recording('p'),list(Recording('f')(Recording('g'),(Recording('a') < Recording('b') < Recording('c')),Recording('h')) for v in [Recording('i')]),Recording('q'))
+run(97,"keepb",test_97)
+def test_98() -> object:
+    return Recording('f')(Recording('p'),[Recording('g') for v in [Recording('i')] for w in [Recording('j')] if (Recording('a') < Recording('b') < Recording('c'))],Recording('q'))
+run(98,"ok",test_98)
+def test_99() -> object:
+    return Recording('f')(Recording('p'),[Recording('g') for v in [Recording('i')] for w in [Recording('j')] if (Recording('a') < Recording('b') < Recording('c'))],Recording('q'))
+run(99,"falsea",test_99)
+def test_100() -> object:
+    return Recording('f')(Recording('p'),[Recording('g') for v in [Recording('i')] for w in [Recording('j')] if (Recording('a') < Recording('b') < Recording('c'))],Recording('q'))
+run(100,"falseb",test_100)
+def test_101() -> object:
+    return Recording('f')(Recording('p'),[Recording('g') for v in [Recording('i')] for w in [Recording('j')] if (Recording('a') < Recording('b') < Recording('c'))],Recording('q'))
+run(101,"dropa",test_101)
+def test_102() -> object:
+    return Recording('f')(Recording('p'),[Recording('g') for v in [Recording('i')] for w in [Recording('j')] if (Recording('a') < Recording('b') < Recording('c'))],Recording('q'))
+run(102,"dropb",test_102)
+def test_103() -> object:
+    return Recording('f')(Recording('p'),[Recording('g') for v in [Recording('i')] for w in [Recording('j')] if (Recording('a') < Recording('b') < Recording('c'))],Recording('q'))
+run(103,"keepa",test_103)
+def test_104() -> object:
+    return Recording('f')(Recording('p'),[Recording('g') for v in [Recording('i')] for w in [Recording('j')] if (Recording('a') < Recording('b') < Recording('c'))],Recording('q'))
+run(104,"keepb",test_104)
+def test_105() -> object:
+    return Recording('f')(Recording('p'),[Recording('g') for v in [Recording('i'),(Recording('a') < Recording('b') < Recording('c')),Recording('j')]],Recording('q'))
+run(105,"ok",test_105)
+def test_106() -> object:
+    return Recording('f')(Recording('p'),[Recording('g') for v in [Recording('i'),(Recording('a') < Recording('b') < Recording('c')),Recording('j')]],Recording('q'))
+run(106,"falsea",test_106)
+def test_107() -> object:
+    return Recording('f')(Recording('p'),[Recording('g') for v in [Recording('i'),(Recording('a') < Recording('b') < Recording('c')),Recording('j')]],Recording('q'))
+run(107,"falseb",test_107)
+def test_108() -> object:
+    return Recording('f')(Recording('p'),[Recording('g') for v in [Recording('i'),(Recording('a') < Recording('b') < Recording('c')),Recording('j')]],Recording('q'))
+run(108,"dropa",test_108)
+def test_109() -> object:
+    return Recording('f')(Recording('p'),[Recording('g') for v in [Recording('i'),(Recording('a') < Recording('b') < Recording('c')),Recording('j')]],Recording('q'))
+run(109,"dropb",test_109)
+def test_110() -> object:
+    return Recording('f')(Recording('p'),[Recording('g') for v in [Recording('i'),(Recording('a') < Recording('b') < Recording('c')),Recording('j')]],Recording('q'))
+run(110,"keepa",test_110)
+def test_111() -> object:
+    return Recording('f')(Recording('p'),[Recording('g') for v in [Recording('i'),(Recording('a') < Recording('b') < Recording('c')),Recording('j')]],Recording('q'))
+run(111,"keepb",test_111)
+def test_112() -> object:
+    return Recording('f')(Recording('p'),Recording('a') < [Recording('b') for v in [Recording('i')]][0] < Recording('c'),Recording('q'))
+run(112,"ok",test_112)
+def test_113() -> object:
+    return Recording('f')(Recording('p'),Recording('a') < [Recording('b') for v in [Recording('i')]][0] < Recording('c'),Recording('q'))
+run(113,"falsea",test_113)
+def test_114() -> object:
+    return Recording('f')(Recording('p'),Recording('a') < [Recording('b') for v in [Recording('i')]][0] < Recording('c'),Recording('q'))
+run(114,"falseb",test_114)
+def test_115() -> object:
+    return Recording('f')(Recording('p'),Recording('a') < [Recording('b') for v in [Recording('i')]][0] < Recording('c'),Recording('q'))
+run(115,"dropa",test_115)
+def test_116() -> object:
+    return Recording('f')(Recording('p'),Recording('a') < [Recording('b') for v in [Recording('i')]][0] < Recording('c'),Recording('q'))
+run(116,"dropb",test_116)
+def test_117() -> object:
+    return Recording('f')(Recording('p'),Recording('a') < [Recording('b') for v in [Recording('i')]][0] < Recording('c'),Recording('q'))
+run(117,"keepa",test_117)
+def test_118() -> object:
+    return Recording('f')(Recording('p'),Recording('a') < [Recording('b') for v in [Recording('i')]][0] < Recording('c'),Recording('q'))
+run(118,"keepb",test_118)

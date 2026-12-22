@@ -1,0 +1,18 @@
+# mypy: ignore-errors
+class Recording:
+    def __init__(self, value):
+        self.value = value
+    def __hash__(self):
+        return 0
+    def __eq__(self, other):
+        target.clear()
+        del self, other
+        raise ValueError
+    def __del__(self):
+        print(self.value)
+
+target = {1}
+try:
+    {Recording(1), Recording(2), Recording(3)}
+except ValueError:
+    print(len(target))

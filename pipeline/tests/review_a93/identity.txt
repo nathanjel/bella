@@ -1,0 +1,12 @@
+# mypy: ignore-errors
+class Counting:
+    count = 0
+    def __hash__(self):
+        self.count += 1
+        target.add(self.count)
+        return self.count * 8
+
+target = set()
+key = Counting()
+frozen = frozenset([key])
+print(key in frozen, len(target))

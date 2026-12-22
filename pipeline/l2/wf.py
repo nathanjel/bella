@@ -394,7 +394,7 @@ class _Checker:
                 self.consume(code, live, value)
                 if star >= len(targets):
                     self.fail(code, f"unpack: star index {star} out of {len(targets)} targets")
-                for t in targets:
+                for t in reversed(targets):      # the first target's value is the uppermost (UNPACK_SEQUENCE): the newest
                     self.define(code, live, t)
                 return live
             case G.Store(r, v):

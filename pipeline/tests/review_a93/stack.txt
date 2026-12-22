@@ -1,0 +1,26 @@
+class Recording:
+    def __init__(self, name: str) -> None:
+        self.name = name
+    def __del__(self) -> None:
+        print(self.name)
+    def __lt__(self, other: object) -> bool:
+        del self, other
+        raise ValueError
+    def __call__(self, arg:object) -> Recording:
+        return self
+
+data: dict[bool, Recording] = {}
+try:
+    for item in (None, Recording("iterator")):
+        data[Recording("left") < Recording("middle") < 0] = other = Recording("value")
+except ValueError:
+    print("caught")
+
+try:
+    for item in (None, Recording("iterator")):
+        @Recording("decorator")
+        @Recording("left")(Recording("a") < Recording("b") < 0)
+        def record() -> None:
+            pass
+except ValueError:
+    print("caught")

@@ -156,7 +156,7 @@ Ref bytes_contains_slot(Obj self, Args a) { wrapper_args(a, "__contains__", 1); 
 Ref bytes_getitem_slot(Obj self, Args a) { wrapper_args(a, "__getitem__", 1); return bytes_getitem(self, a.pos(0)); }
 // bytes' and frozenset's own hash: the object's bytes or elements, whatever a subclass says (super().__hash__() inside a __hash__)
 Ref bytes_hash_slot(Obj self, Args a) { wrapper_args(a, "__hash__", 0); return int_from_i64(bytes_hash(self)); }
-Ref frozenset_hash_slot(Obj self, Args a) { wrapper_args(a, "__hash__", 0); return int_from_i64(frozenset_hash(self)); }
+Ref frozenset_hash_slot(Obj self, Args a) { wrapper_args(a, "__hash__", 0); return int_from_i64(frozenset_hash_kept(self)); }
 // the hash of a type no class can inherit from (range, slice, code): hash() finds no override to run
 Ref own_hash(Obj self, Args a) { wrapper_args(a, "__hash__", 0); return int_from_i64(hash_of(self)); }
 Ref own_bool(Obj self, Args a) { wrapper_args(a, "__bool__", 0); return Ref::steal(boolean(truth(self))); }

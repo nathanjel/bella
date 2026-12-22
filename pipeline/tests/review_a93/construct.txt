@@ -1,0 +1,97 @@
+# mypy: ignore-errors
+events = []
+target = set()
+step = 0
+armed = False
+
+class Recording:
+    def __init__(self, i):
+        self.i = i
+    def __hash__(self):
+        events.append(("h", self.i))
+        if trigger == "hash":
+            change()
+        return self.i % 2
+    def __eq__(self, other):
+        events.append((self.i,label(other)))
+        if trigger == "eq":
+            return change()
+        return False
+    def __del__(self):
+        events.append(("d",self.i))
+
+def label(x):
+    return x.i if isinstance(x, Recording) else x
+
+def change():
+    global armed, step
+    if not armed:
+        return False
+    step += 1
+    if step not in times:
+        return False
+    armed = False
+    if mode == "clear":
+        target.clear()
+    if mode == "drop":
+        target.pop()
+    if mode == "grow":
+        target.update(range(100,115))
+    if mode == "raise":
+        target.clear()
+        raise KeyError
+    if mode == "swap":
+        target.intersection_update([0,1,2])
+    if mode == "copy":
+        events.append([label(i) for i in target.copy()])
+    armed = True
+    return answer
+
+def run(n,op):
+    global target, armed, step
+    armed = False
+    target = set(Recording(i) for i in range(n))
+    if n > 4:
+        target.pop()
+    events.clear()
+    step = 0
+    armed = True
+    try:
+        if op == "set":
+            result = set(iter(target))
+        if op == "copy":
+            result = target.copy()
+        if op == "fresh":
+            result = set(target)
+        if op == "frozen":
+            result = frozenset(iter(target))
+        if op == "star":
+            result = {Recording(50), *target}
+        if op == "display":
+            result = {Recording(50), Recording(52), Recording(51), Recording(54)}
+        if op == "comp":
+            result = {x for x in target}
+        if op == "generate":
+            result = {Recording(x) for x in range(n)}
+        if op == "init":
+            target.__init__([Recording(i) for i in range(n)])
+            result = target
+        if op == "update":
+            target.update(Recording(i) for i in range(4))
+            result = target
+        value = (type(result).__name__,len(result),[label(i) for i in result])
+        del result
+    except Exception as e:
+        value = type(e).__name__
+    armed = False
+    final = [label(i) for i in target]
+    target.clear()
+    print(n,op,mode,times,answer,trigger,value,final,len(final),events)
+
+for n in [0,1,2,3,4,5,6,9,18,19,22]:
+    for op in ["set","copy","fresh","frozen","star","display","comp","generate","init","update"]:
+        for mode in ["clear","drop","grow","raise","swap","copy"]:
+            for times in [[1],[3],[1,2]]:
+                for answer in [False,True]:
+                    for trigger in ["hash","eq"]:
+                        run(n,op)

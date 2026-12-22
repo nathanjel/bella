@@ -923,7 +923,7 @@ std::int64_t full_hash(Obj v) {
             auto* so = static_cast<SetObject*>(o);
             if (!so->frozen) break;
             if (has_attributes(o) && type_lookup(o->cls, BELLA_NAME("__hash__")) != type_lookup(types().frozenset, BELLA_NAME("__hash__"))) break;
-            return frozenset_hash(v);
+            return frozenset_hash_kept(v);
         }
         case Kind::Range: {                      // range_hash: as (len, start, step), None where they do not matter
             Ref n = range_length_big(v), start = range_field(v, 0), step = range_field(v, 2);
@@ -989,6 +989,11 @@ std::int64_t buffer_hash(const unsigned char* data, std::size_t len) {   // Py_H
     if (len == 0) return 0;
     auto h = static_cast<std::int64_t>(siphash13(secret().k0, secret().k1, data, len));
     return h == -1 ? -2 : h;
+}
+std::int64_t frozenset_hash_kept(Obj v) {        // frozenset_hash (tp_hash): computed once and kept in the frozenset
+    auto* so = static_cast<SetObject*>(v.object());
+    if (so->hash == -1) so->hash = frozenset_hash(v);
+    return so->hash;
 }
 std::int64_t frozenset_hash(Obj v) {             // frozenset_hash_impl, whatever a subclass says
     auto* so = static_cast<SetObject*>(v.object());

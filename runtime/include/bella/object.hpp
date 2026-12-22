@@ -2294,11 +2294,12 @@ struct SetObject : Object {
     };
     std::vector<Entry> table;
     std::size_t fill = 0, used = 0;
-    std::size_t finger = 0;                      // where set.pop looks next
+    std::size_t finger = 0;                      // where set.pop looks next; zero in a new set only (a clear keeps it)
     // Which table this is, counted up each time the set takes another one (a resize, a clear, a swapped body). The C knows
     // a table by its address, and a look-up starts again when a comparison left another; an address can come back from the
     // allocator, a number cannot, so a look-up here starts again wherever the set took another table (RL-1327; D-58's class)
     std::uint64_t tables = 0;
+    std::int64_t hash = -1;                      // a frozenset's hash once it was asked for (frozenset_hash); -1: not yet
     bool frozen;
     explicit SetObject(bool frozen_set);
 };
@@ -4180,7 +4181,8 @@ inline void clear_object(Object* o) {            // tp_clear
             auto table = std::move(s->table);
             s->table.assign(8, SetObject::Entry{});
             ++s->tables;
-            s->fill = s->used = s->finger = 0;
+            s->fill = s->used = 0;               // set_clear_internal: the cursor of pop stays (RL-1339)
+            s->hash = -1;
             for (auto& e : table)
                 if (!e.key.is_unset()) decref(e.key);
             break;

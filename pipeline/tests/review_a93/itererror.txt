@@ -1,0 +1,33 @@
+# mypy: ignore-errors
+class Recording:
+    def __hash__(self):
+        return 0
+    def __del__(self):
+        print("key")
+
+class Producing:
+    def __iter__(self):
+        return self
+    def __next__(self):
+        return Recording()
+    def __del__(self):
+        print("iterator")
+
+class Source:
+    def __iter__(self):
+        return Producing()
+
+class Raising:
+    def __hash__(self):
+        return 0
+    def __eq__(self, other):
+        target.clear()
+        del other
+        raise ValueError
+
+for method in ["update", "difference_update", "intersection"]:
+    target = {Raising()}
+    try:
+        getattr(target, method)(Source())
+    except ValueError:
+        print(method)

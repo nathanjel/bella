@@ -1,0 +1,12 @@
+# mypy: ignore-errors
+class Refilling:
+    def __hash__(self):
+        return 2
+    def __eq__(self, other):
+        target.clear()
+        target.update([0, 1])
+        return False
+
+target = {0, Refilling()}
+target.pop()
+print(2 in target, target.pop())

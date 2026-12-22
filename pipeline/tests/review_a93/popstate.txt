@@ -1,0 +1,65 @@
+# mypy: ignore-errors
+events = []
+target = set()
+armed = False
+
+class Refilling:
+    def __hash__(self):
+        return 3072
+    def __eq__(self, other):
+        global target, armed
+        events.append("eq")
+        if armed:
+            armed = False
+            if how == "init":
+                target.__init__(range(m))
+            if how == "clear":
+                target.clear()
+                target.update(range(m))
+            if how == "sub":
+                target -= target
+                target.update(range(m))
+            if how == "xor":
+                target ^= target
+                target.update(range(m))
+            if how == "swap":
+                target.intersection_update([])
+                target.update(range(m))
+            if how == "trim":
+                target.difference_update(list(target))
+                target.update(range(m))
+            if early:
+                events.append(target.pop())
+            return True
+        return False
+
+def run(n,op):
+    global target,armed
+    target = set(range(n))
+    target.add(Refilling())
+    for i in range(count):
+        target.pop()
+    events.clear()
+    armed = True
+    try:
+        if op == "in":
+            result = 3072 in target
+        if op == "add":
+            result = target.add(3072)
+        if op == "remove":
+            result = target.remove(3072)
+        if op == "xor":
+            result = target.symmetric_difference_update([3072])
+    except Exception as e:
+        result = type(e).__name__
+    armed = False
+    popped = target.pop() if target else None
+    print(n, count, m, how, early, op, result, events, popped, len(target), list(target))
+
+for n in [1,2,3,4,5,6,9,17,18,19,21,22,300]:
+    for count in [1,n]:
+        for m in [2,3,4,5,17,19,22]:
+            for how in ["init","clear","sub","xor","swap","trim"]:
+                for early in [False, True]:
+                    for op in ["in","add","remove","xor"]:
+                        run(n,op)

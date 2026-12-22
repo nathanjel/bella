@@ -92,7 +92,9 @@ static Ref f_fib(rt::PyFunction* fn, rt::Args args) {
   L2's exception edge (`docs/l2.md` section 8, decision 1). Two are numbered before one made
   earlier and take the slot below it: a method load's function below its object (RL-1208) and a
   chained comparison's middle operand below the left operand of its comparison (RL-1297;
-  `_chain_middles`, `_temp_slots`). `release t` is `t = Ref{}`; a store
+  `_chain_middles`, `_temp_slots`). An unpacking's temporaries come numbered from the last
+  target's to the first's (RL-1333), and their slots follow with nothing done here: the first
+  target's value is in the uppermost. `release t` is `t = Ref{}`; a store
   moves its value in, and the old value is released after the new one is stored.
 * A view (`Load.view`, `docs/l2.md` section 5, "A load that takes no count") has no temporary: its
   `Let` is written as the test alone, `rt::bound(n, "n");` (an UnboundLocalError where the load

@@ -1278,6 +1278,7 @@ std::int64_t buffer_hash(const unsigned char* data, std::size_t len);   // Py_Ha
 Ref capsule_new(const char* name);                // PyCapsule_New: a capsule of that name (unicodedata.cpp)
 bool capsule_is(Obj v, std::string_view name);    // PyCapsule_IsValid: a capsule, and of that name
 std::int64_t frozenset_hash(Obj v);              // frozenset_hash_impl: the elements, whatever a subclass says
+std::int64_t frozenset_hash_kept(Obj v);         // frozenset_hash: the same, kept in the frozenset once asked for
 std::int64_t double_hash(double v, const void* instance);   // _Py_HashDouble(inst, v)
 double string_to_double(const char* s, const char* last, const char*& end);   // PyOS_string_to_double on [s, last), no error: `end` says where it stopped
 std::string without_underscores(const std::string& given, const char* what, Obj shown);   // _Py_string_to_number_with_underscores's check

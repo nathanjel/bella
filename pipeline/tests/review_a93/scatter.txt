@@ -1,0 +1,101 @@
+# mypy: ignore-errors
+events = []
+target = set()
+step = 0
+seed = 9403152
+
+def draw(m):
+    global seed
+    seed = (seed * 1664525 + 1013904223) % 4294967296
+    return (seed >> 8) % m
+
+def label(x):
+    return x.i if isinstance(x, Recording) else x
+
+class Recording:
+    def __init__(self, i, h):
+        self.i = i
+        self.h = h
+    def __hash__(self):
+        events.append(("h", self.i, self.h))
+        return self.h
+    def __eq__(self, other):
+        global target,step
+        events.append((self.i,label(other)))
+        if label(other) == -100:
+            step += 1
+            if step == when or (twice and step == when + 1):
+                act = draw(12)
+                events.append(("act",act))
+                if act == 0:
+                    target.add(Recording(500,self.h))
+                if act == 1:
+                    target.remove(self)
+                if act == 2:
+                    events.append(("pop", label(target.pop())))
+                if act == 3:
+                    target ^= {self, 4096}
+                if act == 4:
+                    target |= {j for j in range(1000,1017)}
+                if act == 5:
+                    target &= target.copy()
+                if act == 6:
+                    target -= {self}
+                if act == 7:
+                    target.__init__([self,Recording(501,self.h)])
+                if act == 8:
+                    target.clear()
+                if act == 9:
+                    target.difference_update(list(target)[1::2])
+                if act == 10:
+                    target.intersection_update([self])
+                if act == 11:
+                    target.update({self:0, Recording(502,self.h):0})
+                if reply == 2:
+                    raise RuntimeError
+                if reply == 3:
+                    return NotImplemented
+                return bool(reply)
+        return False
+
+def run(row):
+    global step,target,when,twice,reply
+    start = seed
+    n = draw(23) if row % 20 else 210 + draw(100)
+    h = [0,7,23,-2,31,32,63,-7,127,2047,1<<59][draw(11)]
+    when = 1+draw(3)
+    twice = draw(2)
+    reply = draw(4)
+    op = draw(8)
+    target = set()
+    for i in range(n):
+        target.add(Recording(i,h if i<2 or draw(8)==0 else h+8*(i+1)))
+    for i in range(draw(4)):
+        if target:
+            target.pop()
+    events.clear()
+    step = 0
+    q = Recording(-100,h)
+    try:
+        if op == 0:
+            result = q in target
+        if op == 1:
+            result = target.add(q)
+        if op == 2:
+            result = target.discard(q)
+        if op == 3:
+            result = target.remove(q)
+        if op == 4:
+            result = target.symmetric_difference_update([q])
+        if op == 5:
+            result = target.intersection_update([q])
+        if op == 6:
+            result = target.isdisjoint([q])
+        if op == 7:
+            result = target.update({q:0})
+    except Exception as e:
+        result = type(e).__name__
+    print(row,start,n,h,op,reply,when,twice,result,len(target),[label(i) for i in target],events)
+
+for row in range(6000):
+    run(row)

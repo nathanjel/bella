@@ -384,7 +384,10 @@ class _Code:
                 self.emit(G.Do(G.SetItem(o, k, v)))
             case L.TupleTarget(elts=elts):
                 star = next((i for i, x in enumerate(elts) if isinstance(x, L.StarTarget)), -1)
-                temps = tuple(self.temp() for _ in elts)
+                # UNPACK_SEQUENCE and UNPACK_EX leave the first item uppermost, so the first target's temporary is the
+                # newest: when a later part of the assignment raises (a target's key, its object, a store), the exception
+                # edge lets go of the values not yet stored from the first on (review A93, RL-1333)
+                temps = tuple(reversed([self.temp() for _ in elts]))
                 self.at(t.line)                  # UNPACK_SEQUENCE/UNPACK_EX at the target tuple's position (RL-1228)
                 self.emit(G.Unpack(temps, v, star))
                 pairs = list(zip(elts, temps, strict=True))
@@ -841,7 +844,7 @@ def _retyped[X](x: X, types: dict[int, str]) -> X:
     ),
     discharge=Discharge.TESTED, status="tested",
     evidence=("pipeline/tests/test_l2.py", "pipeline/tests/test_l2_resolve.py", "pipeline/tests/test_comprehension_direct_call.py",
-              "pipeline/tests/test_chain_operands.py", "conformance/cases/C-2-08",
+              "pipeline/tests/test_chain_operands.py", "conformance/cases/C-2-08", "conformance/cases/C-2-09",
               "make eval2-corpus", "make targets-eval2", "make compiled-corpus"),
 ))
 def to_l2(m: L.Module) -> G.Module:

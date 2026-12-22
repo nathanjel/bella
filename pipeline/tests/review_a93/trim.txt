@@ -1,0 +1,18 @@
+# mypy: ignore-errors
+class Shrinking:
+    first = True
+    def __hash__(self):
+        return 0
+    def __eq__(self, other):
+        print("eq")
+        if self.first:
+            self.first = False
+            for i in range(2):
+                target.difference_update(range(1,9))
+                target.update(range(1,9))
+            return True
+        return False
+
+target = {Shrinking()}
+target.update(range(1,13))
+print(0 in target)

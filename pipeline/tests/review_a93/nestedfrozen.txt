@@ -1,0 +1,51 @@
+# mypy: ignore-errors
+events = []
+target = set()
+class Clearing:
+    def __hash__(self):
+        return 0
+    def __eq__(self, other):
+        events.append("clear")
+        target.clear()
+        return False
+
+class Counting:
+    def __init__(self):
+        self.h = 0
+    def __hash__(self):
+        self.h += 8
+        events.append(self.h)
+        if self.h == 16:
+            target.update(range(1,21))
+        return self.h
+
+class Searching:
+    first = True
+    def __hash__(self):
+        return 0
+    def __eq__(self, other):
+        events.append("outer")
+        if self.first:
+            self.first = False
+            if test == "identity":
+                events.append(key in b)
+                return False
+            if test == "eq":
+                events.append(a == b)
+            else:
+                events.append(a != b)
+            return True
+        return False
+
+for test in ["eq","ne","identity"]:
+    events.clear()
+    target = {Searching()}
+    if test == "identity":
+        key = Counting()
+        b = frozenset([key])
+    else:
+        a = frozenset([0,1])
+        b = frozenset([Clearing(),2])
+        hash(a)
+        hash(b)
+    print(test,0 in target,len(target),events)

@@ -1,0 +1,35 @@
+class Recording:
+    def __init__(self, name: str) -> None:
+        self.name = name
+    def __del__(self) -> None:
+        print(self.name)
+    def __lt__(self, other: object) -> bool:
+        del self, other
+        raise ValueError
+
+try:
+    try:
+        pass
+    except TypeError:
+        pass
+    else:
+        print(Recording("left") < Recording("middle") < 0)
+    finally:
+        print("finally")
+except ValueError:
+    print("caught")
+
+def returning() -> Recording:
+    try:
+        return Recording("return")
+    finally:
+        print(Recording("left") < Recording("middle") < 0)
+try:
+    returning()
+except ValueError:
+    print("caught")
+
+try:
+    print([1 for item in [Recording("item")] if Recording("left") < Recording("middle") < 0])
+except ValueError:
+    print("caught")

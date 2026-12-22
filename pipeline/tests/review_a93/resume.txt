@@ -1,0 +1,526 @@
+
+from collections.abc import Callable
+events: list[str] = []
+mode = ''
+flag = True
+class Recording:
+    def __init__(self, label:str) -> None:
+        self.label = label
+        events.append('+'+label)
+    def __del__(self) -> None:
+        events.append('-'+self.label)
+    def __hash__(self) -> int:
+        return ord(self.label[0])
+    def __setitem__(self,key:object,value:object) -> None:
+        events.append('set')
+    def __bool__(self) -> bool:
+        events.append('?'+self.label)
+        return self.label != 'n'
+    def __lt__(self, other:object) -> bool:
+        label=self.label
+        events.append('<'+label)
+        if mode == 'keep'+label:
+            raise ValueError
+        del self, other
+        if mode == 'drop'+label:
+            raise ValueError
+        return mode != 'false'+label
+    def __gt__(self, other:object) -> bool:
+        return True
+    def __contains__(self, other:object) -> bool:
+        events.append('in'+self.label)
+        if mode == 'keep'+self.label:
+            raise ValueError
+        label=self.label
+        del self, other
+        if mode == 'drop'+label:
+            raise ValueError
+        return mode != 'false'+label
+    def __call__(self,*args:object,**kwargs:object) -> object:
+        events.append('call')
+        return Recording('r')
+    def make(self, value:object) -> Recording:
+        return Recording('b')
+    def __getitem__(self,key:object) -> Recording:
+        events.append('get')
+        del self,key
+        if mode == 'get':
+            raise ValueError
+        return Recording('b')
+    @property
+    def read(self) -> Recording:
+        del self
+        if mode == 'get':
+            raise ValueError
+        return Recording('b')
+    def __add__(self,other:object) -> Recording:
+        return Recording('sum')
+
+def fail() -> object:
+    events.append('!')
+    raise ValueError
+
+def collect(*args:object,**kwargs:object) -> object:
+    events.append('collect')
+    return None
+
+def run(i:int, plan:str, test:Callable[[], object]) -> None:
+    global mode
+    mode = plan
+    events.clear()
+    try:
+        test()
+        events.append('ok')
+    except Exception as error:
+        events.append(type(error).__name__)
+    print(i,plan,' '.join(events))
+
+from collections.abc import Generator
+def delegate() -> Generator[Recording,Recording,Recording]:
+    return (yield Recording('x'))
+def drive(gen:Generator[object, Recording, object], action:str) -> None:
+    try:
+        next(gen)
+        events.append("suspended")
+        if action=="close":
+            gen.close()
+        elif action=="throw":
+            gen.throw(ArithmeticError)
+        else:
+            gen.send(Recording('b'))
+    except StopIteration:
+        events.append("done")
+    finally:
+        events.append("leaving")
+def suspend_0() -> Generator[object,Recording,object]:
+    return Recording('f')(Recording('p'), Recording('a') < (yield Recording('x')) < Recording('c'), Recording('q'))
+run(0,"ok",lambda: drive(suspend_0(),"close"))
+def suspend_1() -> Generator[object,Recording,object]:
+    return Recording('f')(Recording('p'), Recording('a') < (yield Recording('x')) < Recording('c'), Recording('q'))
+run(1,"ok",lambda: drive(suspend_1(),"throw"))
+def suspend_2() -> Generator[object,Recording,object]:
+    return Recording('f')(Recording('p'), Recording('a') < (yield Recording('x')) < Recording('c'), Recording('q'))
+run(2,"ok",lambda: drive(suspend_2(),"send"))
+def suspend_3() -> Generator[object,Recording,object]:
+    return Recording('f')(Recording('p'), Recording('a') < (yield Recording('x')) < Recording('c'), Recording('q'))
+run(3,"falsea",lambda: drive(suspend_3(),"send"))
+def suspend_4() -> Generator[object,Recording,object]:
+    return Recording('f')(Recording('p'), Recording('a') < (yield Recording('x')) < Recording('c'), Recording('q'))
+run(4,"falseb",lambda: drive(suspend_4(),"send"))
+def suspend_5() -> Generator[object,Recording,object]:
+    return Recording('f')(Recording('p'), Recording('a') < (yield Recording('x')) < Recording('c'), Recording('q'))
+run(5,"dropa",lambda: drive(suspend_5(),"send"))
+def suspend_6() -> Generator[object,Recording,object]:
+    return Recording('f')(Recording('p'), Recording('a') < (yield Recording('x')) < Recording('c'), Recording('q'))
+run(6,"dropb",lambda: drive(suspend_6(),"send"))
+def suspend_7() -> Generator[object,Recording,object]:
+    return Recording('f')(Recording('p'), Recording('a') < (yield Recording('x')) < Recording('c'), Recording('q'))
+run(7,"keepa",lambda: drive(suspend_7(),"send"))
+def suspend_8() -> Generator[object,Recording,object]:
+    return Recording('f')(Recording('p'), Recording('a') < (yield Recording('x')) < Recording('c'), Recording('q'))
+run(8,"keepb",lambda: drive(suspend_8(),"send"))
+def suspend_9() -> Generator[object,Recording,object]:
+    return Recording('f')(Recording('p'), Recording('a') < Recording('b') < (yield Recording('x')), Recording('q'))
+run(9,"ok",lambda: drive(suspend_9(),"close"))
+def suspend_10() -> Generator[object,Recording,object]:
+    return Recording('f')(Recording('p'), Recording('a') < Recording('b') < (yield Recording('x')), Recording('q'))
+run(10,"ok",lambda: drive(suspend_10(),"throw"))
+def suspend_11() -> Generator[object,Recording,object]:
+    return Recording('f')(Recording('p'), Recording('a') < Recording('b') < (yield Recording('x')), Recording('q'))
+run(11,"ok",lambda: drive(suspend_11(),"send"))
+def suspend_12() -> Generator[object,Recording,object]:
+    return Recording('f')(Recording('p'), Recording('a') < Recording('b') < (yield Recording('x')), Recording('q'))
+run(12,"falsea",lambda: drive(suspend_12(),"send"))
+def suspend_13() -> Generator[object,Recording,object]:
+    return Recording('f')(Recording('p'), Recording('a') < Recording('b') < (yield Recording('x')), Recording('q'))
+run(13,"falseb",lambda: drive(suspend_13(),"send"))
+def suspend_14() -> Generator[object,Recording,object]:
+    return Recording('f')(Recording('p'), Recording('a') < Recording('b') < (yield Recording('x')), Recording('q'))
+run(14,"dropa",lambda: drive(suspend_14(),"send"))
+def suspend_15() -> Generator[object,Recording,object]:
+    return Recording('f')(Recording('p'), Recording('a') < Recording('b') < (yield Recording('x')), Recording('q'))
+run(15,"dropb",lambda: drive(suspend_15(),"send"))
+def suspend_16() -> Generator[object,Recording,object]:
+    return Recording('f')(Recording('p'), Recording('a') < Recording('b') < (yield Recording('x')), Recording('q'))
+run(16,"keepa",lambda: drive(suspend_16(),"send"))
+def suspend_17() -> Generator[object,Recording,object]:
+    return Recording('f')(Recording('p'), Recording('a') < Recording('b') < (yield Recording('x')), Recording('q'))
+run(17,"keepb",lambda: drive(suspend_17(),"send"))
+def suspend_18() -> Generator[object,Recording,object]:
+    return Recording('f')(Recording('p'), Recording('a') < (yield from delegate()) < Recording('c'), Recording('q'))
+run(18,"ok",lambda: drive(suspend_18(),"close"))
+def suspend_19() -> Generator[object,Recording,object]:
+    return Recording('f')(Recording('p'), Recording('a') < (yield from delegate()) < Recording('c'), Recording('q'))
+run(19,"ok",lambda: drive(suspend_19(),"throw"))
+def suspend_20() -> Generator[object,Recording,object]:
+    return Recording('f')(Recording('p'), Recording('a') < (yield from delegate()) < Recording('c'), Recording('q'))
+run(20,"ok",lambda: drive(suspend_20(),"send"))
+def suspend_21() -> Generator[object,Recording,object]:
+    return Recording('f')(Recording('p'), Recording('a') < (yield from delegate()) < Recording('c'), Recording('q'))
+run(21,"falsea",lambda: drive(suspend_21(),"send"))
+def suspend_22() -> Generator[object,Recording,object]:
+    return Recording('f')(Recording('p'), Recording('a') < (yield from delegate()) < Recording('c'), Recording('q'))
+run(22,"falseb",lambda: drive(suspend_22(),"send"))
+def suspend_23() -> Generator[object,Recording,object]:
+    return Recording('f')(Recording('p'), Recording('a') < (yield from delegate()) < Recording('c'), Recording('q'))
+run(23,"dropa",lambda: drive(suspend_23(),"send"))
+def suspend_24() -> Generator[object,Recording,object]:
+    return Recording('f')(Recording('p'), Recording('a') < (yield from delegate()) < Recording('c'), Recording('q'))
+run(24,"dropb",lambda: drive(suspend_24(),"send"))
+def suspend_25() -> Generator[object,Recording,object]:
+    return Recording('f')(Recording('p'), Recording('a') < (yield from delegate()) < Recording('c'), Recording('q'))
+run(25,"keepa",lambda: drive(suspend_25(),"send"))
+def suspend_26() -> Generator[object,Recording,object]:
+    return Recording('f')(Recording('p'), Recording('a') < (yield from delegate()) < Recording('c'), Recording('q'))
+run(26,"keepb",lambda: drive(suspend_26(),"send"))
+def suspend_27() -> Generator[object,Recording,object]:
+    return Recording('f')(Recording('p'), Recording('a') < Recording('b') < (yield from delegate()), Recording('q'))
+run(27,"ok",lambda: drive(suspend_27(),"close"))
+def suspend_28() -> Generator[object,Recording,object]:
+    return Recording('f')(Recording('p'), Recording('a') < Recording('b') < (yield from delegate()), Recording('q'))
+run(28,"ok",lambda: drive(suspend_28(),"throw"))
+def suspend_29() -> Generator[object,Recording,object]:
+    return Recording('f')(Recording('p'), Recording('a') < Recording('b') < (yield from delegate()), Recording('q'))
+run(29,"ok",lambda: drive(suspend_29(),"send"))
+def suspend_30() -> Generator[object,Recording,object]:
+    return Recording('f')(Recording('p'), Recording('a') < Recording('b') < (yield from delegate()), Recording('q'))
+run(30,"falsea",lambda: drive(suspend_30(),"send"))
+def suspend_31() -> Generator[object,Recording,object]:
+    return Recording('f')(Recording('p'), Recording('a') < Recording('b') < (yield from delegate()), Recording('q'))
+run(31,"falseb",lambda: drive(suspend_31(),"send"))
+def suspend_32() -> Generator[object,Recording,object]:
+    return Recording('f')(Recording('p'), Recording('a') < Recording('b') < (yield from delegate()), Recording('q'))
+run(32,"dropa",lambda: drive(suspend_32(),"send"))
+def suspend_33() -> Generator[object,Recording,object]:
+    return Recording('f')(Recording('p'), Recording('a') < Recording('b') < (yield from delegate()), Recording('q'))
+run(33,"dropb",lambda: drive(suspend_33(),"send"))
+def suspend_34() -> Generator[object,Recording,object]:
+    return Recording('f')(Recording('p'), Recording('a') < Recording('b') < (yield from delegate()), Recording('q'))
+run(34,"keepa",lambda: drive(suspend_34(),"send"))
+def suspend_35() -> Generator[object,Recording,object]:
+    return Recording('f')(Recording('p'), Recording('a') < Recording('b') < (yield from delegate()), Recording('q'))
+run(35,"keepb",lambda: drive(suspend_35(),"send"))
+def suspend_36() -> Generator[object,Recording,object]:
+    return Recording('f')(Recording('p'), Recording('a') < Recording('x').make((yield Recording('y'))) < Recording('c'), Recording('q'))
+run(36,"ok",lambda: drive(suspend_36(),"close"))
+def suspend_37() -> Generator[object,Recording,object]:
+    return Recording('f')(Recording('p'), Recording('a') < Recording('x').make((yield Recording('y'))) < Recording('c'), Recording('q'))
+run(37,"ok",lambda: drive(suspend_37(),"throw"))
+def suspend_38() -> Generator[object,Recording,object]:
+    return Recording('f')(Recording('p'), Recording('a') < Recording('x').make((yield Recording('y'))) < Recording('c'), Recording('q'))
+run(38,"ok",lambda: drive(suspend_38(),"send"))
+def suspend_39() -> Generator[object,Recording,object]:
+    return Recording('f')(Recording('p'), Recording('a') < Recording('x').make((yield Recording('y'))) < Recording('c'), Recording('q'))
+run(39,"falsea",lambda: drive(suspend_39(),"send"))
+def suspend_40() -> Generator[object,Recording,object]:
+    return Recording('f')(Recording('p'), Recording('a') < Recording('x').make((yield Recording('y'))) < Recording('c'), Recording('q'))
+run(40,"falseb",lambda: drive(suspend_40(),"send"))
+def suspend_41() -> Generator[object,Recording,object]:
+    return Recording('f')(Recording('p'), Recording('a') < Recording('x').make((yield Recording('y'))) < Recording('c'), Recording('q'))
+run(41,"dropa",lambda: drive(suspend_41(),"send"))
+def suspend_42() -> Generator[object,Recording,object]:
+    return Recording('f')(Recording('p'), Recording('a') < Recording('x').make((yield Recording('y'))) < Recording('c'), Recording('q'))
+run(42,"dropb",lambda: drive(suspend_42(),"send"))
+def suspend_43() -> Generator[object,Recording,object]:
+    return Recording('f')(Recording('p'), Recording('a') < Recording('x').make((yield Recording('y'))) < Recording('c'), Recording('q'))
+run(43,"keepa",lambda: drive(suspend_43(),"send"))
+def suspend_44() -> Generator[object,Recording,object]:
+    return Recording('f')(Recording('p'), Recording('a') < Recording('x').make((yield Recording('y'))) < Recording('c'), Recording('q'))
+run(44,"keepb",lambda: drive(suspend_44(),"send"))
+def suspend_45() -> Generator[object,Recording,object]:
+    return Recording('f')(Recording('p'), Recording('a') < ((yield Recording('x')) if flag else Recording('n')) < Recording('c'), Recording('q'))
+run(45,"ok",lambda: drive(suspend_45(),"close"))
+def suspend_46() -> Generator[object,Recording,object]:
+    return Recording('f')(Recording('p'), Recording('a') < ((yield Recording('x')) if flag else Recording('n')) < Recording('c'), Recording('q'))
+run(46,"ok",lambda: drive(suspend_46(),"throw"))
+def suspend_47() -> Generator[object,Recording,object]:
+    return Recording('f')(Recording('p'), Recording('a') < ((yield Recording('x')) if flag else Recording('n')) < Recording('c'), Recording('q'))
+run(47,"ok",lambda: drive(suspend_47(),"send"))
+def suspend_48() -> Generator[object,Recording,object]:
+    return Recording('f')(Recording('p'), Recording('a') < ((yield Recording('x')) if flag else Recording('n')) < Recording('c'), Recording('q'))
+run(48,"falsea",lambda: drive(suspend_48(),"send"))
+def suspend_49() -> Generator[object,Recording,object]:
+    return Recording('f')(Recording('p'), Recording('a') < ((yield Recording('x')) if flag else Recording('n')) < Recording('c'), Recording('q'))
+run(49,"falseb",lambda: drive(suspend_49(),"send"))
+def suspend_50() -> Generator[object,Recording,object]:
+    return Recording('f')(Recording('p'), Recording('a') < ((yield Recording('x')) if flag else Recording('n')) < Recording('c'), Recording('q'))
+run(50,"dropa",lambda: drive(suspend_50(),"send"))
+def suspend_51() -> Generator[object,Recording,object]:
+    return Recording('f')(Recording('p'), Recording('a') < ((yield Recording('x')) if flag else Recording('n')) < Recording('c'), Recording('q'))
+run(51,"dropb",lambda: drive(suspend_51(),"send"))
+def suspend_52() -> Generator[object,Recording,object]:
+    return Recording('f')(Recording('p'), Recording('a') < ((yield Recording('x')) if flag else Recording('n')) < Recording('c'), Recording('q'))
+run(52,"keepa",lambda: drive(suspend_52(),"send"))
+def suspend_53() -> Generator[object,Recording,object]:
+    return Recording('f')(Recording('p'), Recording('a') < ((yield Recording('x')) if flag else Recording('n')) < Recording('c'), Recording('q'))
+run(53,"keepb",lambda: drive(suspend_53(),"send"))
+def suspend_54() -> Generator[object,Recording,object]:
+    return Recording('f')(Recording('p'), Recording('a') < (Recording('t')[(yield Recording('x'))]) < Recording('c'), Recording('q'))
+run(54,"ok",lambda: drive(suspend_54(),"close"))
+def suspend_55() -> Generator[object,Recording,object]:
+    return Recording('f')(Recording('p'), Recording('a') < (Recording('t')[(yield Recording('x'))]) < Recording('c'), Recording('q'))
+run(55,"ok",lambda: drive(suspend_55(),"throw"))
+def suspend_56() -> Generator[object,Recording,object]:
+    return Recording('f')(Recording('p'), Recording('a') < (Recording('t')[(yield Recording('x'))]) < Recording('c'), Recording('q'))
+run(56,"ok",lambda: drive(suspend_56(),"send"))
+def suspend_57() -> Generator[object,Recording,object]:
+    return Recording('f')(Recording('p'), Recording('a') < (Recording('t')[(yield Recording('x'))]) < Recording('c'), Recording('q'))
+run(57,"falsea",lambda: drive(suspend_57(),"send"))
+def suspend_58() -> Generator[object,Recording,object]:
+    return Recording('f')(Recording('p'), Recording('a') < (Recording('t')[(yield Recording('x'))]) < Recording('c'), Recording('q'))
+run(58,"falseb",lambda: drive(suspend_58(),"send"))
+def suspend_59() -> Generator[object,Recording,object]:
+    return Recording('f')(Recording('p'), Recording('a') < (Recording('t')[(yield Recording('x'))]) < Recording('c'), Recording('q'))
+run(59,"dropa",lambda: drive(suspend_59(),"send"))
+def suspend_60() -> Generator[object,Recording,object]:
+    return Recording('f')(Recording('p'), Recording('a') < (Recording('t')[(yield Recording('x'))]) < Recording('c'), Recording('q'))
+run(60,"dropb",lambda: drive(suspend_60(),"send"))
+def suspend_61() -> Generator[object,Recording,object]:
+    return Recording('f')(Recording('p'), Recording('a') < (Recording('t')[(yield Recording('x'))]) < Recording('c'), Recording('q'))
+run(61,"keepa",lambda: drive(suspend_61(),"send"))
+def suspend_62() -> Generator[object,Recording,object]:
+    return Recording('f')(Recording('p'), Recording('a') < (Recording('t')[(yield Recording('x'))]) < Recording('c'), Recording('q'))
+run(62,"keepb",lambda: drive(suspend_62(),"send"))
+def suspend_63() -> Generator[object,Recording,object]:
+    return Recording('f')(Recording('p'), Recording('a') < (yield (Recording('x') < Recording('y') < Recording('z'))) < Recording('c'), Recording('q'))
+run(63,"ok",lambda: drive(suspend_63(),"close"))
+def suspend_64() -> Generator[object,Recording,object]:
+    return Recording('f')(Recording('p'), Recording('a') < (yield (Recording('x') < Recording('y') < Recording('z'))) < Recording('c'), Recording('q'))
+run(64,"ok",lambda: drive(suspend_64(),"throw"))
+def suspend_65() -> Generator[object,Recording,object]:
+    return Recording('f')(Recording('p'), Recording('a') < (yield (Recording('x') < Recording('y') < Recording('z'))) < Recording('c'), Recording('q'))
+run(65,"ok",lambda: drive(suspend_65(),"send"))
+def suspend_66() -> Generator[object,Recording,object]:
+    return Recording('f')(Recording('p'), Recording('a') < (yield (Recording('x') < Recording('y') < Recording('z'))) < Recording('c'), Recording('q'))
+run(66,"falsea",lambda: drive(suspend_66(),"send"))
+def suspend_67() -> Generator[object,Recording,object]:
+    return Recording('f')(Recording('p'), Recording('a') < (yield (Recording('x') < Recording('y') < Recording('z'))) < Recording('c'), Recording('q'))
+run(67,"falseb",lambda: drive(suspend_67(),"send"))
+def suspend_68() -> Generator[object,Recording,object]:
+    return Recording('f')(Recording('p'), Recording('a') < (yield (Recording('x') < Recording('y') < Recording('z'))) < Recording('c'), Recording('q'))
+run(68,"dropa",lambda: drive(suspend_68(),"send"))
+def suspend_69() -> Generator[object,Recording,object]:
+    return Recording('f')(Recording('p'), Recording('a') < (yield (Recording('x') < Recording('y') < Recording('z'))) < Recording('c'), Recording('q'))
+run(69,"dropb",lambda: drive(suspend_69(),"send"))
+def suspend_70() -> Generator[object,Recording,object]:
+    return Recording('f')(Recording('p'), Recording('a') < (yield (Recording('x') < Recording('y') < Recording('z'))) < Recording('c'), Recording('q'))
+run(70,"keepa",lambda: drive(suspend_70(),"send"))
+def suspend_71() -> Generator[object,Recording,object]:
+    return Recording('f')(Recording('p'), Recording('a') < (yield (Recording('x') < Recording('y') < Recording('z'))) < Recording('c'), Recording('q'))
+run(71,"keepb",lambda: drive(suspend_71(),"send"))
+def suspend_72() -> Generator[object,Recording,object]:
+    yield Recording('f')(Recording('p'),Recording('a') < Recording('b') < Recording('c'),Recording('q'))
+    return None
+run(72,"ok",lambda: drive(suspend_72(),"close"))
+def suspend_73() -> Generator[object,Recording,object]:
+    yield Recording('f')(Recording('p'),Recording('a') < Recording('b') < Recording('c'),Recording('q'))
+    return None
+run(73,"ok",lambda: drive(suspend_73(),"throw"))
+def suspend_74() -> Generator[object,Recording,object]:
+    yield Recording('f')(Recording('p'),Recording('a') < Recording('b') < Recording('c'),Recording('q'))
+    return None
+run(74,"ok",lambda: drive(suspend_74(),"send"))
+def suspend_75() -> Generator[object,Recording,object]:
+    yield Recording('f')(Recording('p'),Recording('a') < Recording('b') < Recording('c'),Recording('q'))
+    return None
+run(75,"falsea",lambda: drive(suspend_75(),"send"))
+def suspend_76() -> Generator[object,Recording,object]:
+    yield Recording('f')(Recording('p'),Recording('a') < Recording('b') < Recording('c'),Recording('q'))
+    return None
+run(76,"falseb",lambda: drive(suspend_76(),"send"))
+def suspend_77() -> Generator[object,Recording,object]:
+    yield Recording('f')(Recording('p'),Recording('a') < Recording('b') < Recording('c'),Recording('q'))
+    return None
+run(77,"dropa",lambda: drive(suspend_77(),"send"))
+def suspend_78() -> Generator[object,Recording,object]:
+    yield Recording('f')(Recording('p'),Recording('a') < Recording('b') < Recording('c'),Recording('q'))
+    return None
+run(78,"dropb",lambda: drive(suspend_78(),"send"))
+def suspend_79() -> Generator[object,Recording,object]:
+    yield Recording('f')(Recording('p'),Recording('a') < Recording('b') < Recording('c'),Recording('q'))
+    return None
+run(79,"keepa",lambda: drive(suspend_79(),"send"))
+def suspend_80() -> Generator[object,Recording,object]:
+    yield Recording('f')(Recording('p'),Recording('a') < Recording('b') < Recording('c'),Recording('q'))
+    return None
+run(80,"keepb",lambda: drive(suspend_80(),"send"))
+def suspend_81() -> Generator[object,Recording,object]:
+    yield from (Recording('p'),Recording('a') < Recording('b') < Recording('c'),Recording('q'))
+    return None
+run(81,"ok",lambda: drive(suspend_81(),"close"))
+def suspend_82() -> Generator[object,Recording,object]:
+    yield from (Recording('p'),Recording('a') < Recording('b') < Recording('c'),Recording('q'))
+    return None
+run(82,"ok",lambda: drive(suspend_82(),"throw"))
+def suspend_83() -> Generator[object,Recording,object]:
+    yield from (Recording('p'),Recording('a') < Recording('b') < Recording('c'),Recording('q'))
+    return None
+run(83,"ok",lambda: drive(suspend_83(),"send"))
+def suspend_84() -> Generator[object,Recording,object]:
+    yield from (Recording('p'),Recording('a') < Recording('b') < Recording('c'),Recording('q'))
+    return None
+run(84,"falsea",lambda: drive(suspend_84(),"send"))
+def suspend_85() -> Generator[object,Recording,object]:
+    yield from (Recording('p'),Recording('a') < Recording('b') < Recording('c'),Recording('q'))
+    return None
+run(85,"falseb",lambda: drive(suspend_85(),"send"))
+def suspend_86() -> Generator[object,Recording,object]:
+    yield from (Recording('p'),Recording('a') < Recording('b') < Recording('c'),Recording('q'))
+    return None
+run(86,"dropa",lambda: drive(suspend_86(),"send"))
+def suspend_87() -> Generator[object,Recording,object]:
+    yield from (Recording('p'),Recording('a') < Recording('b') < Recording('c'),Recording('q'))
+    return None
+run(87,"dropb",lambda: drive(suspend_87(),"send"))
+def suspend_88() -> Generator[object,Recording,object]:
+    yield from (Recording('p'),Recording('a') < Recording('b') < Recording('c'),Recording('q'))
+    return None
+run(88,"keepa",lambda: drive(suspend_88(),"send"))
+def suspend_89() -> Generator[object,Recording,object]:
+    yield from (Recording('p'),Recording('a') < Recording('b') < Recording('c'),Recording('q'))
+    return None
+run(89,"keepb",lambda: drive(suspend_89(),"send"))
+def suspend_90() -> Generator[object,Recording,object]:
+    try:
+        return Recording('f')(Recording('p'),Recording('a') < (yield Recording('x')) < Recording('c'),Recording('q'))
+    finally: events.append("finally")
+run(90,"ok",lambda: drive(suspend_90(),"close"))
+def suspend_91() -> Generator[object,Recording,object]:
+    try:
+        return Recording('f')(Recording('p'),Recording('a') < (yield Recording('x')) < Recording('c'),Recording('q'))
+    finally: events.append("finally")
+run(91,"ok",lambda: drive(suspend_91(),"throw"))
+def suspend_92() -> Generator[object,Recording,object]:
+    try:
+        return Recording('f')(Recording('p'),Recording('a') < (yield Recording('x')) < Recording('c'),Recording('q'))
+    finally: events.append("finally")
+run(92,"ok",lambda: drive(suspend_92(),"send"))
+def suspend_93() -> Generator[object,Recording,object]:
+    try:
+        return Recording('f')(Recording('p'),Recording('a') < (yield Recording('x')) < Recording('c'),Recording('q'))
+    finally: events.append("finally")
+run(93,"falsea",lambda: drive(suspend_93(),"send"))
+def suspend_94() -> Generator[object,Recording,object]:
+    try:
+        return Recording('f')(Recording('p'),Recording('a') < (yield Recording('x')) < Recording('c'),Recording('q'))
+    finally: events.append("finally")
+run(94,"falseb",lambda: drive(suspend_94(),"send"))
+def suspend_95() -> Generator[object,Recording,object]:
+    try:
+        return Recording('f')(Recording('p'),Recording('a') < (yield Recording('x')) < Recording('c'),Recording('q'))
+    finally: events.append("finally")
+run(95,"dropa",lambda: drive(suspend_95(),"send"))
+def suspend_96() -> Generator[object,Recording,object]:
+    try:
+        return Recording('f')(Recording('p'),Recording('a') < (yield Recording('x')) < Recording('c'),Recording('q'))
+    finally: events.append("finally")
+run(96,"dropb",lambda: drive(suspend_96(),"send"))
+def suspend_97() -> Generator[object,Recording,object]:
+    try:
+        return Recording('f')(Recording('p'),Recording('a') < (yield Recording('x')) < Recording('c'),Recording('q'))
+    finally: events.append("finally")
+run(97,"keepa",lambda: drive(suspend_97(),"send"))
+def suspend_98() -> Generator[object,Recording,object]:
+    try:
+        return Recording('f')(Recording('p'),Recording('a') < (yield Recording('x')) < Recording('c'),Recording('q'))
+    finally: events.append("finally")
+run(98,"keepb",lambda: drive(suspend_98(),"send"))
+def suspend_99() -> Generator[object,Recording,object]:
+    try:
+        return Recording('f')(Recording('p'),Recording('a') < (yield Recording('x')) < Recording('c'),Recording('q'))
+    except ArithmeticError: events.append("caught")
+    return Recording('r')
+run(99,"ok",lambda: drive(suspend_99(),"close"))
+def suspend_100() -> Generator[object,Recording,object]:
+    try:
+        return Recording('f')(Recording('p'),Recording('a') < (yield Recording('x')) < Recording('c'),Recording('q'))
+    except ArithmeticError: events.append("caught")
+    return Recording('r')
+run(100,"ok",lambda: drive(suspend_100(),"throw"))
+def suspend_101() -> Generator[object,Recording,object]:
+    try:
+        return Recording('f')(Recording('p'),Recording('a') < (yield Recording('x')) < Recording('c'),Recording('q'))
+    except ArithmeticError: events.append("caught")
+    return Recording('r')
+run(101,"ok",lambda: drive(suspend_101(),"send"))
+def suspend_102() -> Generator[object,Recording,object]:
+    try:
+        return Recording('f')(Recording('p'),Recording('a') < (yield Recording('x')) < Recording('c'),Recording('q'))
+    except ArithmeticError: events.append("caught")
+    return Recording('r')
+run(102,"falsea",lambda: drive(suspend_102(),"send"))
+def suspend_103() -> Generator[object,Recording,object]:
+    try:
+        return Recording('f')(Recording('p'),Recording('a') < (yield Recording('x')) < Recording('c'),Recording('q'))
+    except ArithmeticError: events.append("caught")
+    return Recording('r')
+run(103,"falseb",lambda: drive(suspend_103(),"send"))
+def suspend_104() -> Generator[object,Recording,object]:
+    try:
+        return Recording('f')(Recording('p'),Recording('a') < (yield Recording('x')) < Recording('c'),Recording('q'))
+    except ArithmeticError: events.append("caught")
+    return Recording('r')
+run(104,"dropa",lambda: drive(suspend_104(),"send"))
+def suspend_105() -> Generator[object,Recording,object]:
+    try:
+        return Recording('f')(Recording('p'),Recording('a') < (yield Recording('x')) < Recording('c'),Recording('q'))
+    except ArithmeticError: events.append("caught")
+    return Recording('r')
+run(105,"dropb",lambda: drive(suspend_105(),"send"))
+def suspend_106() -> Generator[object,Recording,object]:
+    try:
+        return Recording('f')(Recording('p'),Recording('a') < (yield Recording('x')) < Recording('c'),Recording('q'))
+    except ArithmeticError: events.append("caught")
+    return Recording('r')
+run(106,"keepa",lambda: drive(suspend_106(),"send"))
+def suspend_107() -> Generator[object,Recording,object]:
+    try:
+        return Recording('f')(Recording('p'),Recording('a') < (yield Recording('x')) < Recording('c'),Recording('q'))
+    except ArithmeticError: events.append("caught")
+    return Recording('r')
+run(107,"keepb",lambda: drive(suspend_107(),"send"))
+def suspend_108() -> Generator[object,Recording,object]:
+    for value in (None,Recording('i')):
+        return Recording('f')(Recording('p'),Recording('a') < (yield Recording('x')) < Recording('c'),Recording('q'))
+    return Recording('r')
+run(108,"ok",lambda: drive(suspend_108(),"close"))
+def suspend_109() -> Generator[object,Recording,object]:
+    for value in (None,Recording('i')):
+        return Recording('f')(Recording('p'),Recording('a') < (yield Recording('x')) < Recording('c'),Recording('q'))
+    return Recording('r')
+run(109,"ok",lambda: drive(suspend_109(),"throw"))
+def suspend_110() -> Generator[object,Recording,object]:
+    for value in (None,Recording('i')):
+        return Recording('f')(Recording('p'),Recording('a') < (yield Recording('x')) < Recording('c'),Recording('q'))
+    return Recording('r')
+run(110,"ok",lambda: drive(suspend_110(),"send"))
+def suspend_111() -> Generator[object,Recording,object]:
+    for value in (None,Recording('i')):
+        return Recording('f')(Recording('p'),Recording('a') < (yield Recording('x')) < Recording('c'),Recording('q'))
+    return Recording('r')
+run(111,"falsea",lambda: drive(suspend_111(),"send"))
+def suspend_112() -> Generator[object,Recording,object]:
+    for value in (None,Recording('i')):
+        return Recording('f')(Recording('p'),Recording('a') < (yield Recording('x')) < Recording('c'),Recording('q'))
+    return Recording('r')
+run(112,"falseb",lambda: drive(suspend_112(),"send"))
+def suspend_113() -> Generator[object,Recording,object]:
+    for value in (None,Recording('i')):
+        return Recording('f')(Recording('p'),Recording('a') < (yield Recording('x')) < Recording('c'),Recording('q'))
+    return Recording('r')
+run(113,"dropa",lambda: drive(suspend_113(),"send"))
+def suspend_114() -> Generator[object,Recording,object]:
+    for value in (None,Recording('i')):
+        return Recording('f')(Recording('p'),Recording('a') < (yield Recording('x')) < Recording('c'),Recording('q'))
+    return Recording('r')
+run(114,"dropb",lambda: drive(suspend_114(),"send"))
+def suspend_115() -> Generator[object,Recording,object]:
+    for value in (None,Recording('i')):
+        return Recording('f')(Recording('p'),Recording('a') < (yield Recording('x')) < Recording('c'),Recording('q'))
+    return Recording('r')
+run(115,"keepa",lambda: drive(suspend_115(),"send"))
+def suspend_116() -> Generator[object,Recording,object]:
+    for value in (None,Recording('i')):
+        return Recording('f')(Recording('p'),Recording('a') < (yield Recording('x')) < Recording('c'),Recording('q'))
+    return Recording('r')
+run(116,"keepb",lambda: drive(suspend_116(),"send"))

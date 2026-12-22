@@ -1,0 +1,5209 @@
+# mypy: ignore-errors
+LOG: list[str] = []
+
+
+class Ending:
+    def __init__(self, name: str) -> None:
+        self.name = name
+
+    def __del__(self) -> None:
+        LOG.append(f"-{self.name}")
+
+
+class Holder:
+    refuses: bool
+
+    def __init__(self, refuses: bool = False) -> None:
+        object.__setattr__(self, "refuses", refuses)
+
+    def __setattr__(self, name: str, value: object) -> None:
+        if self.refuses:
+            del value
+            raise ValueError
+        object.__setattr__(self, name, value)
+
+    def __setitem__(self, key: object, value: object) -> None:
+        if self.refuses:
+            del key, value
+            raise ValueError
+
+
+def fails() -> int:
+    raise ValueError
+
+
+def made(count: int) -> list[Ending]:
+    return [Ending(f"v{i}") for i in range(count)]
+
+
+def given(count: int) -> tuple[Ending, ...]:
+    return tuple(made(count))
+
+
+def walked(count: int):
+    for i in range(count):
+        yield Ending(f"v{i}")
+
+
+HOLDERS: list[Holder] = []
+def row1() -> None:
+    data = Holder()
+    kept = Holder()
+    data[fails()], kept.a1 = made(2)
+    del data, kept
+
+
+def row2() -> None:
+    data = Holder()
+    kept = Holder()
+    data[fails()], kept.a1 = given(2)
+    del data, kept
+
+
+def row3() -> None:
+    data = Holder()
+    kept = Holder()
+    data[fails()], kept.a1 = walked(2)
+    del data, kept
+
+
+def row4() -> None:
+    data = Holder()
+    kept = Holder()
+    data[fails()], kept.a1 = [Ending("v0"), Ending("v1")]
+    del data, kept
+
+
+def row5() -> None:
+    data = Holder()
+    kept = Holder()
+    data[fails()], kept.a1 = Ending("v0"), Ending("v1")
+    del data, kept
+
+
+def row6() -> None:
+    data = Holder()
+    kept = Holder()
+    HOLDERS[fails()].name, kept.a1 = made(2)
+    del data, kept
+
+
+def row7() -> None:
+    data = Holder()
+    kept = Holder()
+    HOLDERS[fails()].name, kept.a1 = given(2)
+    del data, kept
+
+
+def row8() -> None:
+    data = Holder()
+    kept = Holder()
+    HOLDERS[fails()].name, kept.a1 = walked(2)
+    del data, kept
+
+
+def row9() -> None:
+    data = Holder()
+    kept = Holder()
+    HOLDERS[fails()].name, kept.a1 = [Ending("v0"), Ending("v1")]
+    del data, kept
+
+
+def row10() -> None:
+    data = Holder()
+    kept = Holder()
+    HOLDERS[fails()].name, kept.a1 = Ending("v0"), Ending("v1")
+    del data, kept
+
+
+def row11() -> None:
+    data = Holder()
+    kept = Holder()
+    Holder(True).name, kept.a1 = made(2)
+    del data, kept
+
+
+def row12() -> None:
+    data = Holder()
+    kept = Holder()
+    Holder(True).name, kept.a1 = given(2)
+    del data, kept
+
+
+def row13() -> None:
+    data = Holder()
+    kept = Holder()
+    Holder(True).name, kept.a1 = walked(2)
+    del data, kept
+
+
+def row14() -> None:
+    data = Holder()
+    kept = Holder()
+    Holder(True).name, kept.a1 = [Ending("v0"), Ending("v1")]
+    del data, kept
+
+
+def row15() -> None:
+    data = Holder()
+    kept = Holder()
+    Holder(True).name, kept.a1 = Ending("v0"), Ending("v1")
+    del data, kept
+
+
+def row16() -> None:
+    data = Holder()
+    kept = Holder()
+    Holder(True)[0], kept.a1 = made(2)
+    del data, kept
+
+
+def row17() -> None:
+    data = Holder()
+    kept = Holder()
+    Holder(True)[0], kept.a1 = given(2)
+    del data, kept
+
+
+def row18() -> None:
+    data = Holder()
+    kept = Holder()
+    Holder(True)[0], kept.a1 = walked(2)
+    del data, kept
+
+
+def row19() -> None:
+    data = Holder()
+    kept = Holder()
+    Holder(True)[0], kept.a1 = [Ending("v0"), Ending("v1")]
+    del data, kept
+
+
+def row20() -> None:
+    data = Holder()
+    kept = Holder()
+    Holder(True)[0], kept.a1 = Ending("v0"), Ending("v1")
+    del data, kept
+
+
+def row21() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, data[fails()] = made(2)
+    del data, kept
+
+
+def row22() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, data[fails()] = given(2)
+    del data, kept
+
+
+def row23() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, data[fails()] = walked(2)
+    del data, kept
+
+
+def row24() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, data[fails()] = [Ending("v0"), Ending("v1")]
+    del data, kept
+
+
+def row25() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, data[fails()] = Ending("v0"), Ending("v1")
+    del data, kept
+
+
+def row26() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, HOLDERS[fails()].name = made(2)
+    del data, kept
+
+
+def row27() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, HOLDERS[fails()].name = given(2)
+    del data, kept
+
+
+def row28() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, HOLDERS[fails()].name = walked(2)
+    del data, kept
+
+
+def row29() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, HOLDERS[fails()].name = [Ending("v0"), Ending("v1")]
+    del data, kept
+
+
+def row30() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, HOLDERS[fails()].name = Ending("v0"), Ending("v1")
+    del data, kept
+
+
+def row31() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, Holder(True).name = made(2)
+    del data, kept
+
+
+def row32() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, Holder(True).name = given(2)
+    del data, kept
+
+
+def row33() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, Holder(True).name = walked(2)
+    del data, kept
+
+
+def row34() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, Holder(True).name = [Ending("v0"), Ending("v1")]
+    del data, kept
+
+
+def row35() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, Holder(True).name = Ending("v0"), Ending("v1")
+    del data, kept
+
+
+def row36() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, Holder(True)[0] = made(2)
+    del data, kept
+
+
+def row37() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, Holder(True)[0] = given(2)
+    del data, kept
+
+
+def row38() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, Holder(True)[0] = walked(2)
+    del data, kept
+
+
+def row39() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, Holder(True)[0] = [Ending("v0"), Ending("v1")]
+    del data, kept
+
+
+def row40() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, Holder(True)[0] = Ending("v0"), Ending("v1")
+    del data, kept
+
+
+def row41() -> None:
+    data = Holder()
+    kept = Holder()
+    *data[fails()], kept.a1 = made(3)
+    del data, kept
+
+
+def row42() -> None:
+    data = Holder()
+    kept = Holder()
+    *data[fails()], kept.a1 = given(3)
+    del data, kept
+
+
+def row43() -> None:
+    data = Holder()
+    kept = Holder()
+    *data[fails()], kept.a1 = walked(3)
+    del data, kept
+
+
+def row44() -> None:
+    data = Holder()
+    kept = Holder()
+    *data[fails()], kept.a1 = [Ending("v0"), Ending("v1"), Ending("v2")]
+    del data, kept
+
+
+def row45() -> None:
+    data = Holder()
+    kept = Holder()
+    *HOLDERS[fails()].name, kept.a1 = made(3)
+    del data, kept
+
+
+def row46() -> None:
+    data = Holder()
+    kept = Holder()
+    *HOLDERS[fails()].name, kept.a1 = given(3)
+    del data, kept
+
+
+def row47() -> None:
+    data = Holder()
+    kept = Holder()
+    *HOLDERS[fails()].name, kept.a1 = walked(3)
+    del data, kept
+
+
+def row48() -> None:
+    data = Holder()
+    kept = Holder()
+    *HOLDERS[fails()].name, kept.a1 = [Ending("v0"), Ending("v1"), Ending("v2")]
+    del data, kept
+
+
+def row49() -> None:
+    data = Holder()
+    kept = Holder()
+    *Holder(True).name, kept.a1 = made(3)
+    del data, kept
+
+
+def row50() -> None:
+    data = Holder()
+    kept = Holder()
+    *Holder(True).name, kept.a1 = given(3)
+    del data, kept
+
+
+def row51() -> None:
+    data = Holder()
+    kept = Holder()
+    *Holder(True).name, kept.a1 = walked(3)
+    del data, kept
+
+
+def row52() -> None:
+    data = Holder()
+    kept = Holder()
+    *Holder(True).name, kept.a1 = [Ending("v0"), Ending("v1"), Ending("v2")]
+    del data, kept
+
+
+def row53() -> None:
+    data = Holder()
+    kept = Holder()
+    *Holder(True)[0], kept.a1 = made(3)
+    del data, kept
+
+
+def row54() -> None:
+    data = Holder()
+    kept = Holder()
+    *Holder(True)[0], kept.a1 = given(3)
+    del data, kept
+
+
+def row55() -> None:
+    data = Holder()
+    kept = Holder()
+    *Holder(True)[0], kept.a1 = walked(3)
+    del data, kept
+
+
+def row56() -> None:
+    data = Holder()
+    kept = Holder()
+    *Holder(True)[0], kept.a1 = [Ending("v0"), Ending("v1"), Ending("v2")]
+    del data, kept
+
+
+def row57() -> None:
+    data = Holder()
+    kept = Holder()
+    *kept.a0, data[fails()] = made(3)
+    del data, kept
+
+
+def row58() -> None:
+    data = Holder()
+    kept = Holder()
+    *kept.a0, data[fails()] = given(3)
+    del data, kept
+
+
+def row59() -> None:
+    data = Holder()
+    kept = Holder()
+    *kept.a0, data[fails()] = walked(3)
+    del data, kept
+
+
+def row60() -> None:
+    data = Holder()
+    kept = Holder()
+    *kept.a0, data[fails()] = [Ending("v0"), Ending("v1"), Ending("v2")]
+    del data, kept
+
+
+def row61() -> None:
+    data = Holder()
+    kept = Holder()
+    *kept.a0, HOLDERS[fails()].name = made(3)
+    del data, kept
+
+
+def row62() -> None:
+    data = Holder()
+    kept = Holder()
+    *kept.a0, HOLDERS[fails()].name = given(3)
+    del data, kept
+
+
+def row63() -> None:
+    data = Holder()
+    kept = Holder()
+    *kept.a0, HOLDERS[fails()].name = walked(3)
+    del data, kept
+
+
+def row64() -> None:
+    data = Holder()
+    kept = Holder()
+    *kept.a0, HOLDERS[fails()].name = [Ending("v0"), Ending("v1"), Ending("v2")]
+    del data, kept
+
+
+def row65() -> None:
+    data = Holder()
+    kept = Holder()
+    *kept.a0, Holder(True).name = made(3)
+    del data, kept
+
+
+def row66() -> None:
+    data = Holder()
+    kept = Holder()
+    *kept.a0, Holder(True).name = given(3)
+    del data, kept
+
+
+def row67() -> None:
+    data = Holder()
+    kept = Holder()
+    *kept.a0, Holder(True).name = walked(3)
+    del data, kept
+
+
+def row68() -> None:
+    data = Holder()
+    kept = Holder()
+    *kept.a0, Holder(True).name = [Ending("v0"), Ending("v1"), Ending("v2")]
+    del data, kept
+
+
+def row69() -> None:
+    data = Holder()
+    kept = Holder()
+    *kept.a0, Holder(True)[0] = made(3)
+    del data, kept
+
+
+def row70() -> None:
+    data = Holder()
+    kept = Holder()
+    *kept.a0, Holder(True)[0] = given(3)
+    del data, kept
+
+
+def row71() -> None:
+    data = Holder()
+    kept = Holder()
+    *kept.a0, Holder(True)[0] = walked(3)
+    del data, kept
+
+
+def row72() -> None:
+    data = Holder()
+    kept = Holder()
+    *kept.a0, Holder(True)[0] = [Ending("v0"), Ending("v1"), Ending("v2")]
+    del data, kept
+
+
+def row73() -> None:
+    data = Holder()
+    kept = Holder()
+    data[fails()], *kept.a1 = made(3)
+    del data, kept
+
+
+def row74() -> None:
+    data = Holder()
+    kept = Holder()
+    data[fails()], *kept.a1 = given(3)
+    del data, kept
+
+
+def row75() -> None:
+    data = Holder()
+    kept = Holder()
+    data[fails()], *kept.a1 = walked(3)
+    del data, kept
+
+
+def row76() -> None:
+    data = Holder()
+    kept = Holder()
+    data[fails()], *kept.a1 = [Ending("v0"), Ending("v1"), Ending("v2")]
+    del data, kept
+
+
+def row77() -> None:
+    data = Holder()
+    kept = Holder()
+    HOLDERS[fails()].name, *kept.a1 = made(3)
+    del data, kept
+
+
+def row78() -> None:
+    data = Holder()
+    kept = Holder()
+    HOLDERS[fails()].name, *kept.a1 = given(3)
+    del data, kept
+
+
+def row79() -> None:
+    data = Holder()
+    kept = Holder()
+    HOLDERS[fails()].name, *kept.a1 = walked(3)
+    del data, kept
+
+
+def row80() -> None:
+    data = Holder()
+    kept = Holder()
+    HOLDERS[fails()].name, *kept.a1 = [Ending("v0"), Ending("v1"), Ending("v2")]
+    del data, kept
+
+
+def row81() -> None:
+    data = Holder()
+    kept = Holder()
+    Holder(True).name, *kept.a1 = made(3)
+    del data, kept
+
+
+def row82() -> None:
+    data = Holder()
+    kept = Holder()
+    Holder(True).name, *kept.a1 = given(3)
+    del data, kept
+
+
+def row83() -> None:
+    data = Holder()
+    kept = Holder()
+    Holder(True).name, *kept.a1 = walked(3)
+    del data, kept
+
+
+def row84() -> None:
+    data = Holder()
+    kept = Holder()
+    Holder(True).name, *kept.a1 = [Ending("v0"), Ending("v1"), Ending("v2")]
+    del data, kept
+
+
+def row85() -> None:
+    data = Holder()
+    kept = Holder()
+    Holder(True)[0], *kept.a1 = made(3)
+    del data, kept
+
+
+def row86() -> None:
+    data = Holder()
+    kept = Holder()
+    Holder(True)[0], *kept.a1 = given(3)
+    del data, kept
+
+
+def row87() -> None:
+    data = Holder()
+    kept = Holder()
+    Holder(True)[0], *kept.a1 = walked(3)
+    del data, kept
+
+
+def row88() -> None:
+    data = Holder()
+    kept = Holder()
+    Holder(True)[0], *kept.a1 = [Ending("v0"), Ending("v1"), Ending("v2")]
+    del data, kept
+
+
+def row89() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, *data[fails()] = made(3)
+    del data, kept
+
+
+def row90() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, *data[fails()] = given(3)
+    del data, kept
+
+
+def row91() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, *data[fails()] = walked(3)
+    del data, kept
+
+
+def row92() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, *data[fails()] = [Ending("v0"), Ending("v1"), Ending("v2")]
+    del data, kept
+
+
+def row93() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, *HOLDERS[fails()].name = made(3)
+    del data, kept
+
+
+def row94() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, *HOLDERS[fails()].name = given(3)
+    del data, kept
+
+
+def row95() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, *HOLDERS[fails()].name = walked(3)
+    del data, kept
+
+
+def row96() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, *HOLDERS[fails()].name = [Ending("v0"), Ending("v1"), Ending("v2")]
+    del data, kept
+
+
+def row97() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, *Holder(True).name = made(3)
+    del data, kept
+
+
+def row98() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, *Holder(True).name = given(3)
+    del data, kept
+
+
+def row99() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, *Holder(True).name = walked(3)
+    del data, kept
+
+
+def row100() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, *Holder(True).name = [Ending("v0"), Ending("v1"), Ending("v2")]
+    del data, kept
+
+
+def row101() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, *Holder(True)[0] = made(3)
+    del data, kept
+
+
+def row102() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, *Holder(True)[0] = given(3)
+    del data, kept
+
+
+def row103() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, *Holder(True)[0] = walked(3)
+    del data, kept
+
+
+def row104() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, *Holder(True)[0] = [Ending("v0"), Ending("v1"), Ending("v2")]
+    del data, kept
+
+
+def row105() -> None:
+    data = Holder()
+    kept = Holder()
+    data[fails()], kept.a1, kept.a2 = made(3)
+    del data, kept
+
+
+def row106() -> None:
+    data = Holder()
+    kept = Holder()
+    data[fails()], kept.a1, kept.a2 = given(3)
+    del data, kept
+
+
+def row107() -> None:
+    data = Holder()
+    kept = Holder()
+    data[fails()], kept.a1, kept.a2 = walked(3)
+    del data, kept
+
+
+def row108() -> None:
+    data = Holder()
+    kept = Holder()
+    data[fails()], kept.a1, kept.a2 = [Ending("v0"), Ending("v1"), Ending("v2")]
+    del data, kept
+
+
+def row109() -> None:
+    data = Holder()
+    kept = Holder()
+    data[fails()], kept.a1, kept.a2 = Ending("v0"), Ending("v1"), Ending("v2")
+    del data, kept
+
+
+def row110() -> None:
+    data = Holder()
+    kept = Holder()
+    HOLDERS[fails()].name, kept.a1, kept.a2 = made(3)
+    del data, kept
+
+
+def row111() -> None:
+    data = Holder()
+    kept = Holder()
+    HOLDERS[fails()].name, kept.a1, kept.a2 = given(3)
+    del data, kept
+
+
+def row112() -> None:
+    data = Holder()
+    kept = Holder()
+    HOLDERS[fails()].name, kept.a1, kept.a2 = walked(3)
+    del data, kept
+
+
+def row113() -> None:
+    data = Holder()
+    kept = Holder()
+    HOLDERS[fails()].name, kept.a1, kept.a2 = [Ending("v0"), Ending("v1"), Ending("v2")]
+    del data, kept
+
+
+def row114() -> None:
+    data = Holder()
+    kept = Holder()
+    HOLDERS[fails()].name, kept.a1, kept.a2 = Ending("v0"), Ending("v1"), Ending("v2")
+    del data, kept
+
+
+def row115() -> None:
+    data = Holder()
+    kept = Holder()
+    Holder(True).name, kept.a1, kept.a2 = made(3)
+    del data, kept
+
+
+def row116() -> None:
+    data = Holder()
+    kept = Holder()
+    Holder(True).name, kept.a1, kept.a2 = given(3)
+    del data, kept
+
+
+def row117() -> None:
+    data = Holder()
+    kept = Holder()
+    Holder(True).name, kept.a1, kept.a2 = walked(3)
+    del data, kept
+
+
+def row118() -> None:
+    data = Holder()
+    kept = Holder()
+    Holder(True).name, kept.a1, kept.a2 = [Ending("v0"), Ending("v1"), Ending("v2")]
+    del data, kept
+
+
+def row119() -> None:
+    data = Holder()
+    kept = Holder()
+    Holder(True).name, kept.a1, kept.a2 = Ending("v0"), Ending("v1"), Ending("v2")
+    del data, kept
+
+
+def row120() -> None:
+    data = Holder()
+    kept = Holder()
+    Holder(True)[0], kept.a1, kept.a2 = made(3)
+    del data, kept
+
+
+def row121() -> None:
+    data = Holder()
+    kept = Holder()
+    Holder(True)[0], kept.a1, kept.a2 = given(3)
+    del data, kept
+
+
+def row122() -> None:
+    data = Holder()
+    kept = Holder()
+    Holder(True)[0], kept.a1, kept.a2 = walked(3)
+    del data, kept
+
+
+def row123() -> None:
+    data = Holder()
+    kept = Holder()
+    Holder(True)[0], kept.a1, kept.a2 = [Ending("v0"), Ending("v1"), Ending("v2")]
+    del data, kept
+
+
+def row124() -> None:
+    data = Holder()
+    kept = Holder()
+    Holder(True)[0], kept.a1, kept.a2 = Ending("v0"), Ending("v1"), Ending("v2")
+    del data, kept
+
+
+def row125() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, data[fails()], kept.a2 = made(3)
+    del data, kept
+
+
+def row126() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, data[fails()], kept.a2 = given(3)
+    del data, kept
+
+
+def row127() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, data[fails()], kept.a2 = walked(3)
+    del data, kept
+
+
+def row128() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, data[fails()], kept.a2 = [Ending("v0"), Ending("v1"), Ending("v2")]
+    del data, kept
+
+
+def row129() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, data[fails()], kept.a2 = Ending("v0"), Ending("v1"), Ending("v2")
+    del data, kept
+
+
+def row130() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, HOLDERS[fails()].name, kept.a2 = made(3)
+    del data, kept
+
+
+def row131() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, HOLDERS[fails()].name, kept.a2 = given(3)
+    del data, kept
+
+
+def row132() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, HOLDERS[fails()].name, kept.a2 = walked(3)
+    del data, kept
+
+
+def row133() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, HOLDERS[fails()].name, kept.a2 = [Ending("v0"), Ending("v1"), Ending("v2")]
+    del data, kept
+
+
+def row134() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, HOLDERS[fails()].name, kept.a2 = Ending("v0"), Ending("v1"), Ending("v2")
+    del data, kept
+
+
+def row135() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, Holder(True).name, kept.a2 = made(3)
+    del data, kept
+
+
+def row136() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, Holder(True).name, kept.a2 = given(3)
+    del data, kept
+
+
+def row137() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, Holder(True).name, kept.a2 = walked(3)
+    del data, kept
+
+
+def row138() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, Holder(True).name, kept.a2 = [Ending("v0"), Ending("v1"), Ending("v2")]
+    del data, kept
+
+
+def row139() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, Holder(True).name, kept.a2 = Ending("v0"), Ending("v1"), Ending("v2")
+    del data, kept
+
+
+def row140() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, Holder(True)[0], kept.a2 = made(3)
+    del data, kept
+
+
+def row141() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, Holder(True)[0], kept.a2 = given(3)
+    del data, kept
+
+
+def row142() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, Holder(True)[0], kept.a2 = walked(3)
+    del data, kept
+
+
+def row143() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, Holder(True)[0], kept.a2 = [Ending("v0"), Ending("v1"), Ending("v2")]
+    del data, kept
+
+
+def row144() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, Holder(True)[0], kept.a2 = Ending("v0"), Ending("v1"), Ending("v2")
+    del data, kept
+
+
+def row145() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, data[fails()] = made(3)
+    del data, kept
+
+
+def row146() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, data[fails()] = given(3)
+    del data, kept
+
+
+def row147() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, data[fails()] = walked(3)
+    del data, kept
+
+
+def row148() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, data[fails()] = [Ending("v0"), Ending("v1"), Ending("v2")]
+    del data, kept
+
+
+def row149() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, data[fails()] = Ending("v0"), Ending("v1"), Ending("v2")
+    del data, kept
+
+
+def row150() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, HOLDERS[fails()].name = made(3)
+    del data, kept
+
+
+def row151() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, HOLDERS[fails()].name = given(3)
+    del data, kept
+
+
+def row152() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, HOLDERS[fails()].name = walked(3)
+    del data, kept
+
+
+def row153() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, HOLDERS[fails()].name = [Ending("v0"), Ending("v1"), Ending("v2")]
+    del data, kept
+
+
+def row154() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, HOLDERS[fails()].name = Ending("v0"), Ending("v1"), Ending("v2")
+    del data, kept
+
+
+def row155() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, Holder(True).name = made(3)
+    del data, kept
+
+
+def row156() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, Holder(True).name = given(3)
+    del data, kept
+
+
+def row157() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, Holder(True).name = walked(3)
+    del data, kept
+
+
+def row158() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, Holder(True).name = [Ending("v0"), Ending("v1"), Ending("v2")]
+    del data, kept
+
+
+def row159() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, Holder(True).name = Ending("v0"), Ending("v1"), Ending("v2")
+    del data, kept
+
+
+def row160() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, Holder(True)[0] = made(3)
+    del data, kept
+
+
+def row161() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, Holder(True)[0] = given(3)
+    del data, kept
+
+
+def row162() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, Holder(True)[0] = walked(3)
+    del data, kept
+
+
+def row163() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, Holder(True)[0] = [Ending("v0"), Ending("v1"), Ending("v2")]
+    del data, kept
+
+
+def row164() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, Holder(True)[0] = Ending("v0"), Ending("v1"), Ending("v2")
+    del data, kept
+
+
+def row165() -> None:
+    data = Holder()
+    kept = Holder()
+    *data[fails()], kept.a1, kept.a2 = made(4)
+    del data, kept
+
+
+def row166() -> None:
+    data = Holder()
+    kept = Holder()
+    *data[fails()], kept.a1, kept.a2 = given(4)
+    del data, kept
+
+
+def row167() -> None:
+    data = Holder()
+    kept = Holder()
+    *data[fails()], kept.a1, kept.a2 = walked(4)
+    del data, kept
+
+
+def row168() -> None:
+    data = Holder()
+    kept = Holder()
+    *data[fails()], kept.a1, kept.a2 = [Ending("v0"), Ending("v1"), Ending("v2"), Ending("v3")]
+    del data, kept
+
+
+def row169() -> None:
+    data = Holder()
+    kept = Holder()
+    *HOLDERS[fails()].name, kept.a1, kept.a2 = made(4)
+    del data, kept
+
+
+def row170() -> None:
+    data = Holder()
+    kept = Holder()
+    *HOLDERS[fails()].name, kept.a1, kept.a2 = given(4)
+    del data, kept
+
+
+def row171() -> None:
+    data = Holder()
+    kept = Holder()
+    *HOLDERS[fails()].name, kept.a1, kept.a2 = walked(4)
+    del data, kept
+
+
+def row172() -> None:
+    data = Holder()
+    kept = Holder()
+    *HOLDERS[fails()].name, kept.a1, kept.a2 = [Ending("v0"), Ending("v1"), Ending("v2"), Ending("v3")]
+    del data, kept
+
+
+def row173() -> None:
+    data = Holder()
+    kept = Holder()
+    *Holder(True).name, kept.a1, kept.a2 = made(4)
+    del data, kept
+
+
+def row174() -> None:
+    data = Holder()
+    kept = Holder()
+    *Holder(True).name, kept.a1, kept.a2 = given(4)
+    del data, kept
+
+
+def row175() -> None:
+    data = Holder()
+    kept = Holder()
+    *Holder(True).name, kept.a1, kept.a2 = walked(4)
+    del data, kept
+
+
+def row176() -> None:
+    data = Holder()
+    kept = Holder()
+    *Holder(True).name, kept.a1, kept.a2 = [Ending("v0"), Ending("v1"), Ending("v2"), Ending("v3")]
+    del data, kept
+
+
+def row177() -> None:
+    data = Holder()
+    kept = Holder()
+    *Holder(True)[0], kept.a1, kept.a2 = made(4)
+    del data, kept
+
+
+def row178() -> None:
+    data = Holder()
+    kept = Holder()
+    *Holder(True)[0], kept.a1, kept.a2 = given(4)
+    del data, kept
+
+
+def row179() -> None:
+    data = Holder()
+    kept = Holder()
+    *Holder(True)[0], kept.a1, kept.a2 = walked(4)
+    del data, kept
+
+
+def row180() -> None:
+    data = Holder()
+    kept = Holder()
+    *Holder(True)[0], kept.a1, kept.a2 = [Ending("v0"), Ending("v1"), Ending("v2"), Ending("v3")]
+    del data, kept
+
+
+def row181() -> None:
+    data = Holder()
+    kept = Holder()
+    *kept.a0, data[fails()], kept.a2 = made(4)
+    del data, kept
+
+
+def row182() -> None:
+    data = Holder()
+    kept = Holder()
+    *kept.a0, data[fails()], kept.a2 = given(4)
+    del data, kept
+
+
+def row183() -> None:
+    data = Holder()
+    kept = Holder()
+    *kept.a0, data[fails()], kept.a2 = walked(4)
+    del data, kept
+
+
+def row184() -> None:
+    data = Holder()
+    kept = Holder()
+    *kept.a0, data[fails()], kept.a2 = [Ending("v0"), Ending("v1"), Ending("v2"), Ending("v3")]
+    del data, kept
+
+
+def row185() -> None:
+    data = Holder()
+    kept = Holder()
+    *kept.a0, HOLDERS[fails()].name, kept.a2 = made(4)
+    del data, kept
+
+
+def row186() -> None:
+    data = Holder()
+    kept = Holder()
+    *kept.a0, HOLDERS[fails()].name, kept.a2 = given(4)
+    del data, kept
+
+
+def row187() -> None:
+    data = Holder()
+    kept = Holder()
+    *kept.a0, HOLDERS[fails()].name, kept.a2 = walked(4)
+    del data, kept
+
+
+def row188() -> None:
+    data = Holder()
+    kept = Holder()
+    *kept.a0, HOLDERS[fails()].name, kept.a2 = [Ending("v0"), Ending("v1"), Ending("v2"), Ending("v3")]
+    del data, kept
+
+
+def row189() -> None:
+    data = Holder()
+    kept = Holder()
+    *kept.a0, Holder(True).name, kept.a2 = made(4)
+    del data, kept
+
+
+def row190() -> None:
+    data = Holder()
+    kept = Holder()
+    *kept.a0, Holder(True).name, kept.a2 = given(4)
+    del data, kept
+
+
+def row191() -> None:
+    data = Holder()
+    kept = Holder()
+    *kept.a0, Holder(True).name, kept.a2 = walked(4)
+    del data, kept
+
+
+def row192() -> None:
+    data = Holder()
+    kept = Holder()
+    *kept.a0, Holder(True).name, kept.a2 = [Ending("v0"), Ending("v1"), Ending("v2"), Ending("v3")]
+    del data, kept
+
+
+def row193() -> None:
+    data = Holder()
+    kept = Holder()
+    *kept.a0, Holder(True)[0], kept.a2 = made(4)
+    del data, kept
+
+
+def row194() -> None:
+    data = Holder()
+    kept = Holder()
+    *kept.a0, Holder(True)[0], kept.a2 = given(4)
+    del data, kept
+
+
+def row195() -> None:
+    data = Holder()
+    kept = Holder()
+    *kept.a0, Holder(True)[0], kept.a2 = walked(4)
+    del data, kept
+
+
+def row196() -> None:
+    data = Holder()
+    kept = Holder()
+    *kept.a0, Holder(True)[0], kept.a2 = [Ending("v0"), Ending("v1"), Ending("v2"), Ending("v3")]
+    del data, kept
+
+
+def row197() -> None:
+    data = Holder()
+    kept = Holder()
+    *kept.a0, kept.a1, data[fails()] = made(4)
+    del data, kept
+
+
+def row198() -> None:
+    data = Holder()
+    kept = Holder()
+    *kept.a0, kept.a1, data[fails()] = given(4)
+    del data, kept
+
+
+def row199() -> None:
+    data = Holder()
+    kept = Holder()
+    *kept.a0, kept.a1, data[fails()] = walked(4)
+    del data, kept
+
+
+def row200() -> None:
+    data = Holder()
+    kept = Holder()
+    *kept.a0, kept.a1, data[fails()] = [Ending("v0"), Ending("v1"), Ending("v2"), Ending("v3")]
+    del data, kept
+
+
+def row201() -> None:
+    data = Holder()
+    kept = Holder()
+    *kept.a0, kept.a1, HOLDERS[fails()].name = made(4)
+    del data, kept
+
+
+def row202() -> None:
+    data = Holder()
+    kept = Holder()
+    *kept.a0, kept.a1, HOLDERS[fails()].name = given(4)
+    del data, kept
+
+
+def row203() -> None:
+    data = Holder()
+    kept = Holder()
+    *kept.a0, kept.a1, HOLDERS[fails()].name = walked(4)
+    del data, kept
+
+
+def row204() -> None:
+    data = Holder()
+    kept = Holder()
+    *kept.a0, kept.a1, HOLDERS[fails()].name = [Ending("v0"), Ending("v1"), Ending("v2"), Ending("v3")]
+    del data, kept
+
+
+def row205() -> None:
+    data = Holder()
+    kept = Holder()
+    *kept.a0, kept.a1, Holder(True).name = made(4)
+    del data, kept
+
+
+def row206() -> None:
+    data = Holder()
+    kept = Holder()
+    *kept.a0, kept.a1, Holder(True).name = given(4)
+    del data, kept
+
+
+def row207() -> None:
+    data = Holder()
+    kept = Holder()
+    *kept.a0, kept.a1, Holder(True).name = walked(4)
+    del data, kept
+
+
+def row208() -> None:
+    data = Holder()
+    kept = Holder()
+    *kept.a0, kept.a1, Holder(True).name = [Ending("v0"), Ending("v1"), Ending("v2"), Ending("v3")]
+    del data, kept
+
+
+def row209() -> None:
+    data = Holder()
+    kept = Holder()
+    *kept.a0, kept.a1, Holder(True)[0] = made(4)
+    del data, kept
+
+
+def row210() -> None:
+    data = Holder()
+    kept = Holder()
+    *kept.a0, kept.a1, Holder(True)[0] = given(4)
+    del data, kept
+
+
+def row211() -> None:
+    data = Holder()
+    kept = Holder()
+    *kept.a0, kept.a1, Holder(True)[0] = walked(4)
+    del data, kept
+
+
+def row212() -> None:
+    data = Holder()
+    kept = Holder()
+    *kept.a0, kept.a1, Holder(True)[0] = [Ending("v0"), Ending("v1"), Ending("v2"), Ending("v3")]
+    del data, kept
+
+
+def row213() -> None:
+    data = Holder()
+    kept = Holder()
+    data[fails()], *kept.a1, kept.a2 = made(4)
+    del data, kept
+
+
+def row214() -> None:
+    data = Holder()
+    kept = Holder()
+    data[fails()], *kept.a1, kept.a2 = given(4)
+    del data, kept
+
+
+def row215() -> None:
+    data = Holder()
+    kept = Holder()
+    data[fails()], *kept.a1, kept.a2 = walked(4)
+    del data, kept
+
+
+def row216() -> None:
+    data = Holder()
+    kept = Holder()
+    data[fails()], *kept.a1, kept.a2 = [Ending("v0"), Ending("v1"), Ending("v2"), Ending("v3")]
+    del data, kept
+
+
+def row217() -> None:
+    data = Holder()
+    kept = Holder()
+    HOLDERS[fails()].name, *kept.a1, kept.a2 = made(4)
+    del data, kept
+
+
+def row218() -> None:
+    data = Holder()
+    kept = Holder()
+    HOLDERS[fails()].name, *kept.a1, kept.a2 = given(4)
+    del data, kept
+
+
+def row219() -> None:
+    data = Holder()
+    kept = Holder()
+    HOLDERS[fails()].name, *kept.a1, kept.a2 = walked(4)
+    del data, kept
+
+
+def row220() -> None:
+    data = Holder()
+    kept = Holder()
+    HOLDERS[fails()].name, *kept.a1, kept.a2 = [Ending("v0"), Ending("v1"), Ending("v2"), Ending("v3")]
+    del data, kept
+
+
+def row221() -> None:
+    data = Holder()
+    kept = Holder()
+    Holder(True).name, *kept.a1, kept.a2 = made(4)
+    del data, kept
+
+
+def row222() -> None:
+    data = Holder()
+    kept = Holder()
+    Holder(True).name, *kept.a1, kept.a2 = given(4)
+    del data, kept
+
+
+def row223() -> None:
+    data = Holder()
+    kept = Holder()
+    Holder(True).name, *kept.a1, kept.a2 = walked(4)
+    del data, kept
+
+
+def row224() -> None:
+    data = Holder()
+    kept = Holder()
+    Holder(True).name, *kept.a1, kept.a2 = [Ending("v0"), Ending("v1"), Ending("v2"), Ending("v3")]
+    del data, kept
+
+
+def row225() -> None:
+    data = Holder()
+    kept = Holder()
+    Holder(True)[0], *kept.a1, kept.a2 = made(4)
+    del data, kept
+
+
+def row226() -> None:
+    data = Holder()
+    kept = Holder()
+    Holder(True)[0], *kept.a1, kept.a2 = given(4)
+    del data, kept
+
+
+def row227() -> None:
+    data = Holder()
+    kept = Holder()
+    Holder(True)[0], *kept.a1, kept.a2 = walked(4)
+    del data, kept
+
+
+def row228() -> None:
+    data = Holder()
+    kept = Holder()
+    Holder(True)[0], *kept.a1, kept.a2 = [Ending("v0"), Ending("v1"), Ending("v2"), Ending("v3")]
+    del data, kept
+
+
+def row229() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, *data[fails()], kept.a2 = made(4)
+    del data, kept
+
+
+def row230() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, *data[fails()], kept.a2 = given(4)
+    del data, kept
+
+
+def row231() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, *data[fails()], kept.a2 = walked(4)
+    del data, kept
+
+
+def row232() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, *data[fails()], kept.a2 = [Ending("v0"), Ending("v1"), Ending("v2"), Ending("v3")]
+    del data, kept
+
+
+def row233() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, *HOLDERS[fails()].name, kept.a2 = made(4)
+    del data, kept
+
+
+def row234() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, *HOLDERS[fails()].name, kept.a2 = given(4)
+    del data, kept
+
+
+def row235() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, *HOLDERS[fails()].name, kept.a2 = walked(4)
+    del data, kept
+
+
+def row236() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, *HOLDERS[fails()].name, kept.a2 = [Ending("v0"), Ending("v1"), Ending("v2"), Ending("v3")]
+    del data, kept
+
+
+def row237() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, *Holder(True).name, kept.a2 = made(4)
+    del data, kept
+
+
+def row238() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, *Holder(True).name, kept.a2 = given(4)
+    del data, kept
+
+
+def row239() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, *Holder(True).name, kept.a2 = walked(4)
+    del data, kept
+
+
+def row240() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, *Holder(True).name, kept.a2 = [Ending("v0"), Ending("v1"), Ending("v2"), Ending("v3")]
+    del data, kept
+
+
+def row241() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, *Holder(True)[0], kept.a2 = made(4)
+    del data, kept
+
+
+def row242() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, *Holder(True)[0], kept.a2 = given(4)
+    del data, kept
+
+
+def row243() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, *Holder(True)[0], kept.a2 = walked(4)
+    del data, kept
+
+
+def row244() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, *Holder(True)[0], kept.a2 = [Ending("v0"), Ending("v1"), Ending("v2"), Ending("v3")]
+    del data, kept
+
+
+def row245() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, *kept.a1, data[fails()] = made(4)
+    del data, kept
+
+
+def row246() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, *kept.a1, data[fails()] = given(4)
+    del data, kept
+
+
+def row247() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, *kept.a1, data[fails()] = walked(4)
+    del data, kept
+
+
+def row248() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, *kept.a1, data[fails()] = [Ending("v0"), Ending("v1"), Ending("v2"), Ending("v3")]
+    del data, kept
+
+
+def row249() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, *kept.a1, HOLDERS[fails()].name = made(4)
+    del data, kept
+
+
+def row250() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, *kept.a1, HOLDERS[fails()].name = given(4)
+    del data, kept
+
+
+def row251() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, *kept.a1, HOLDERS[fails()].name = walked(4)
+    del data, kept
+
+
+def row252() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, *kept.a1, HOLDERS[fails()].name = [Ending("v0"), Ending("v1"), Ending("v2"), Ending("v3")]
+    del data, kept
+
+
+def row253() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, *kept.a1, Holder(True).name = made(4)
+    del data, kept
+
+
+def row254() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, *kept.a1, Holder(True).name = given(4)
+    del data, kept
+
+
+def row255() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, *kept.a1, Holder(True).name = walked(4)
+    del data, kept
+
+
+def row256() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, *kept.a1, Holder(True).name = [Ending("v0"), Ending("v1"), Ending("v2"), Ending("v3")]
+    del data, kept
+
+
+def row257() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, *kept.a1, Holder(True)[0] = made(4)
+    del data, kept
+
+
+def row258() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, *kept.a1, Holder(True)[0] = given(4)
+    del data, kept
+
+
+def row259() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, *kept.a1, Holder(True)[0] = walked(4)
+    del data, kept
+
+
+def row260() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, *kept.a1, Holder(True)[0] = [Ending("v0"), Ending("v1"), Ending("v2"), Ending("v3")]
+    del data, kept
+
+
+def row261() -> None:
+    data = Holder()
+    kept = Holder()
+    data[fails()], kept.a1, *kept.a2 = made(4)
+    del data, kept
+
+
+def row262() -> None:
+    data = Holder()
+    kept = Holder()
+    data[fails()], kept.a1, *kept.a2 = given(4)
+    del data, kept
+
+
+def row263() -> None:
+    data = Holder()
+    kept = Holder()
+    data[fails()], kept.a1, *kept.a2 = walked(4)
+    del data, kept
+
+
+def row264() -> None:
+    data = Holder()
+    kept = Holder()
+    data[fails()], kept.a1, *kept.a2 = [Ending("v0"), Ending("v1"), Ending("v2"), Ending("v3")]
+    del data, kept
+
+
+def row265() -> None:
+    data = Holder()
+    kept = Holder()
+    HOLDERS[fails()].name, kept.a1, *kept.a2 = made(4)
+    del data, kept
+
+
+def row266() -> None:
+    data = Holder()
+    kept = Holder()
+    HOLDERS[fails()].name, kept.a1, *kept.a2 = given(4)
+    del data, kept
+
+
+def row267() -> None:
+    data = Holder()
+    kept = Holder()
+    HOLDERS[fails()].name, kept.a1, *kept.a2 = walked(4)
+    del data, kept
+
+
+def row268() -> None:
+    data = Holder()
+    kept = Holder()
+    HOLDERS[fails()].name, kept.a1, *kept.a2 = [Ending("v0"), Ending("v1"), Ending("v2"), Ending("v3")]
+    del data, kept
+
+
+def row269() -> None:
+    data = Holder()
+    kept = Holder()
+    Holder(True).name, kept.a1, *kept.a2 = made(4)
+    del data, kept
+
+
+def row270() -> None:
+    data = Holder()
+    kept = Holder()
+    Holder(True).name, kept.a1, *kept.a2 = given(4)
+    del data, kept
+
+
+def row271() -> None:
+    data = Holder()
+    kept = Holder()
+    Holder(True).name, kept.a1, *kept.a2 = walked(4)
+    del data, kept
+
+
+def row272() -> None:
+    data = Holder()
+    kept = Holder()
+    Holder(True).name, kept.a1, *kept.a2 = [Ending("v0"), Ending("v1"), Ending("v2"), Ending("v3")]
+    del data, kept
+
+
+def row273() -> None:
+    data = Holder()
+    kept = Holder()
+    Holder(True)[0], kept.a1, *kept.a2 = made(4)
+    del data, kept
+
+
+def row274() -> None:
+    data = Holder()
+    kept = Holder()
+    Holder(True)[0], kept.a1, *kept.a2 = given(4)
+    del data, kept
+
+
+def row275() -> None:
+    data = Holder()
+    kept = Holder()
+    Holder(True)[0], kept.a1, *kept.a2 = walked(4)
+    del data, kept
+
+
+def row276() -> None:
+    data = Holder()
+    kept = Holder()
+    Holder(True)[0], kept.a1, *kept.a2 = [Ending("v0"), Ending("v1"), Ending("v2"), Ending("v3")]
+    del data, kept
+
+
+def row277() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, data[fails()], *kept.a2 = made(4)
+    del data, kept
+
+
+def row278() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, data[fails()], *kept.a2 = given(4)
+    del data, kept
+
+
+def row279() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, data[fails()], *kept.a2 = walked(4)
+    del data, kept
+
+
+def row280() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, data[fails()], *kept.a2 = [Ending("v0"), Ending("v1"), Ending("v2"), Ending("v3")]
+    del data, kept
+
+
+def row281() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, HOLDERS[fails()].name, *kept.a2 = made(4)
+    del data, kept
+
+
+def row282() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, HOLDERS[fails()].name, *kept.a2 = given(4)
+    del data, kept
+
+
+def row283() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, HOLDERS[fails()].name, *kept.a2 = walked(4)
+    del data, kept
+
+
+def row284() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, HOLDERS[fails()].name, *kept.a2 = [Ending("v0"), Ending("v1"), Ending("v2"), Ending("v3")]
+    del data, kept
+
+
+def row285() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, Holder(True).name, *kept.a2 = made(4)
+    del data, kept
+
+
+def row286() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, Holder(True).name, *kept.a2 = given(4)
+    del data, kept
+
+
+def row287() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, Holder(True).name, *kept.a2 = walked(4)
+    del data, kept
+
+
+def row288() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, Holder(True).name, *kept.a2 = [Ending("v0"), Ending("v1"), Ending("v2"), Ending("v3")]
+    del data, kept
+
+
+def row289() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, Holder(True)[0], *kept.a2 = made(4)
+    del data, kept
+
+
+def row290() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, Holder(True)[0], *kept.a2 = given(4)
+    del data, kept
+
+
+def row291() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, Holder(True)[0], *kept.a2 = walked(4)
+    del data, kept
+
+
+def row292() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, Holder(True)[0], *kept.a2 = [Ending("v0"), Ending("v1"), Ending("v2"), Ending("v3")]
+    del data, kept
+
+
+def row293() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, *data[fails()] = made(4)
+    del data, kept
+
+
+def row294() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, *data[fails()] = given(4)
+    del data, kept
+
+
+def row295() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, *data[fails()] = walked(4)
+    del data, kept
+
+
+def row296() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, *data[fails()] = [Ending("v0"), Ending("v1"), Ending("v2"), Ending("v3")]
+    del data, kept
+
+
+def row297() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, *HOLDERS[fails()].name = made(4)
+    del data, kept
+
+
+def row298() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, *HOLDERS[fails()].name = given(4)
+    del data, kept
+
+
+def row299() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, *HOLDERS[fails()].name = walked(4)
+    del data, kept
+
+
+def row300() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, *HOLDERS[fails()].name = [Ending("v0"), Ending("v1"), Ending("v2"), Ending("v3")]
+    del data, kept
+
+
+def row301() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, *Holder(True).name = made(4)
+    del data, kept
+
+
+def row302() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, *Holder(True).name = given(4)
+    del data, kept
+
+
+def row303() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, *Holder(True).name = walked(4)
+    del data, kept
+
+
+def row304() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, *Holder(True).name = [Ending("v0"), Ending("v1"), Ending("v2"), Ending("v3")]
+    del data, kept
+
+
+def row305() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, *Holder(True)[0] = made(4)
+    del data, kept
+
+
+def row306() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, *Holder(True)[0] = given(4)
+    del data, kept
+
+
+def row307() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, *Holder(True)[0] = walked(4)
+    del data, kept
+
+
+def row308() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, *Holder(True)[0] = [Ending("v0"), Ending("v1"), Ending("v2"), Ending("v3")]
+    del data, kept
+
+
+def row309() -> None:
+    data = Holder()
+    kept = Holder()
+    data[fails()], kept.a1, kept.a2, kept.a3 = made(4)
+    del data, kept
+
+
+def row310() -> None:
+    data = Holder()
+    kept = Holder()
+    data[fails()], kept.a1, kept.a2, kept.a3 = given(4)
+    del data, kept
+
+
+def row311() -> None:
+    data = Holder()
+    kept = Holder()
+    data[fails()], kept.a1, kept.a2, kept.a3 = walked(4)
+    del data, kept
+
+
+def row312() -> None:
+    data = Holder()
+    kept = Holder()
+    data[fails()], kept.a1, kept.a2, kept.a3 = [Ending("v0"), Ending("v1"), Ending("v2"), Ending("v3")]
+    del data, kept
+
+
+def row313() -> None:
+    data = Holder()
+    kept = Holder()
+    data[fails()], kept.a1, kept.a2, kept.a3 = Ending("v0"), Ending("v1"), Ending("v2"), Ending("v3")
+    del data, kept
+
+
+def row314() -> None:
+    data = Holder()
+    kept = Holder()
+    HOLDERS[fails()].name, kept.a1, kept.a2, kept.a3 = made(4)
+    del data, kept
+
+
+def row315() -> None:
+    data = Holder()
+    kept = Holder()
+    HOLDERS[fails()].name, kept.a1, kept.a2, kept.a3 = given(4)
+    del data, kept
+
+
+def row316() -> None:
+    data = Holder()
+    kept = Holder()
+    HOLDERS[fails()].name, kept.a1, kept.a2, kept.a3 = walked(4)
+    del data, kept
+
+
+def row317() -> None:
+    data = Holder()
+    kept = Holder()
+    HOLDERS[fails()].name, kept.a1, kept.a2, kept.a3 = [Ending("v0"), Ending("v1"), Ending("v2"), Ending("v3")]
+    del data, kept
+
+
+def row318() -> None:
+    data = Holder()
+    kept = Holder()
+    HOLDERS[fails()].name, kept.a1, kept.a2, kept.a3 = Ending("v0"), Ending("v1"), Ending("v2"), Ending("v3")
+    del data, kept
+
+
+def row319() -> None:
+    data = Holder()
+    kept = Holder()
+    Holder(True).name, kept.a1, kept.a2, kept.a3 = made(4)
+    del data, kept
+
+
+def row320() -> None:
+    data = Holder()
+    kept = Holder()
+    Holder(True).name, kept.a1, kept.a2, kept.a3 = given(4)
+    del data, kept
+
+
+def row321() -> None:
+    data = Holder()
+    kept = Holder()
+    Holder(True).name, kept.a1, kept.a2, kept.a3 = walked(4)
+    del data, kept
+
+
+def row322() -> None:
+    data = Holder()
+    kept = Holder()
+    Holder(True).name, kept.a1, kept.a2, kept.a3 = [Ending("v0"), Ending("v1"), Ending("v2"), Ending("v3")]
+    del data, kept
+
+
+def row323() -> None:
+    data = Holder()
+    kept = Holder()
+    Holder(True).name, kept.a1, kept.a2, kept.a3 = Ending("v0"), Ending("v1"), Ending("v2"), Ending("v3")
+    del data, kept
+
+
+def row324() -> None:
+    data = Holder()
+    kept = Holder()
+    Holder(True)[0], kept.a1, kept.a2, kept.a3 = made(4)
+    del data, kept
+
+
+def row325() -> None:
+    data = Holder()
+    kept = Holder()
+    Holder(True)[0], kept.a1, kept.a2, kept.a3 = given(4)
+    del data, kept
+
+
+def row326() -> None:
+    data = Holder()
+    kept = Holder()
+    Holder(True)[0], kept.a1, kept.a2, kept.a3 = walked(4)
+    del data, kept
+
+
+def row327() -> None:
+    data = Holder()
+    kept = Holder()
+    Holder(True)[0], kept.a1, kept.a2, kept.a3 = [Ending("v0"), Ending("v1"), Ending("v2"), Ending("v3")]
+    del data, kept
+
+
+def row328() -> None:
+    data = Holder()
+    kept = Holder()
+    Holder(True)[0], kept.a1, kept.a2, kept.a3 = Ending("v0"), Ending("v1"), Ending("v2"), Ending("v3")
+    del data, kept
+
+
+def row329() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, data[fails()], kept.a2, kept.a3 = made(4)
+    del data, kept
+
+
+def row330() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, data[fails()], kept.a2, kept.a3 = given(4)
+    del data, kept
+
+
+def row331() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, data[fails()], kept.a2, kept.a3 = walked(4)
+    del data, kept
+
+
+def row332() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, data[fails()], kept.a2, kept.a3 = [Ending("v0"), Ending("v1"), Ending("v2"), Ending("v3")]
+    del data, kept
+
+
+def row333() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, data[fails()], kept.a2, kept.a3 = Ending("v0"), Ending("v1"), Ending("v2"), Ending("v3")
+    del data, kept
+
+
+def row334() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, HOLDERS[fails()].name, kept.a2, kept.a3 = made(4)
+    del data, kept
+
+
+def row335() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, HOLDERS[fails()].name, kept.a2, kept.a3 = given(4)
+    del data, kept
+
+
+def row336() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, HOLDERS[fails()].name, kept.a2, kept.a3 = walked(4)
+    del data, kept
+
+
+def row337() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, HOLDERS[fails()].name, kept.a2, kept.a3 = [Ending("v0"), Ending("v1"), Ending("v2"), Ending("v3")]
+    del data, kept
+
+
+def row338() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, HOLDERS[fails()].name, kept.a2, kept.a3 = Ending("v0"), Ending("v1"), Ending("v2"), Ending("v3")
+    del data, kept
+
+
+def row339() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, Holder(True).name, kept.a2, kept.a3 = made(4)
+    del data, kept
+
+
+def row340() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, Holder(True).name, kept.a2, kept.a3 = given(4)
+    del data, kept
+
+
+def row341() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, Holder(True).name, kept.a2, kept.a3 = walked(4)
+    del data, kept
+
+
+def row342() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, Holder(True).name, kept.a2, kept.a3 = [Ending("v0"), Ending("v1"), Ending("v2"), Ending("v3")]
+    del data, kept
+
+
+def row343() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, Holder(True).name, kept.a2, kept.a3 = Ending("v0"), Ending("v1"), Ending("v2"), Ending("v3")
+    del data, kept
+
+
+def row344() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, Holder(True)[0], kept.a2, kept.a3 = made(4)
+    del data, kept
+
+
+def row345() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, Holder(True)[0], kept.a2, kept.a3 = given(4)
+    del data, kept
+
+
+def row346() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, Holder(True)[0], kept.a2, kept.a3 = walked(4)
+    del data, kept
+
+
+def row347() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, Holder(True)[0], kept.a2, kept.a3 = [Ending("v0"), Ending("v1"), Ending("v2"), Ending("v3")]
+    del data, kept
+
+
+def row348() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, Holder(True)[0], kept.a2, kept.a3 = Ending("v0"), Ending("v1"), Ending("v2"), Ending("v3")
+    del data, kept
+
+
+def row349() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, data[fails()], kept.a3 = made(4)
+    del data, kept
+
+
+def row350() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, data[fails()], kept.a3 = given(4)
+    del data, kept
+
+
+def row351() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, data[fails()], kept.a3 = walked(4)
+    del data, kept
+
+
+def row352() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, data[fails()], kept.a3 = [Ending("v0"), Ending("v1"), Ending("v2"), Ending("v3")]
+    del data, kept
+
+
+def row353() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, data[fails()], kept.a3 = Ending("v0"), Ending("v1"), Ending("v2"), Ending("v3")
+    del data, kept
+
+
+def row354() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, HOLDERS[fails()].name, kept.a3 = made(4)
+    del data, kept
+
+
+def row355() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, HOLDERS[fails()].name, kept.a3 = given(4)
+    del data, kept
+
+
+def row356() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, HOLDERS[fails()].name, kept.a3 = walked(4)
+    del data, kept
+
+
+def row357() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, HOLDERS[fails()].name, kept.a3 = [Ending("v0"), Ending("v1"), Ending("v2"), Ending("v3")]
+    del data, kept
+
+
+def row358() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, HOLDERS[fails()].name, kept.a3 = Ending("v0"), Ending("v1"), Ending("v2"), Ending("v3")
+    del data, kept
+
+
+def row359() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, Holder(True).name, kept.a3 = made(4)
+    del data, kept
+
+
+def row360() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, Holder(True).name, kept.a3 = given(4)
+    del data, kept
+
+
+def row361() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, Holder(True).name, kept.a3 = walked(4)
+    del data, kept
+
+
+def row362() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, Holder(True).name, kept.a3 = [Ending("v0"), Ending("v1"), Ending("v2"), Ending("v3")]
+    del data, kept
+
+
+def row363() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, Holder(True).name, kept.a3 = Ending("v0"), Ending("v1"), Ending("v2"), Ending("v3")
+    del data, kept
+
+
+def row364() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, Holder(True)[0], kept.a3 = made(4)
+    del data, kept
+
+
+def row365() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, Holder(True)[0], kept.a3 = given(4)
+    del data, kept
+
+
+def row366() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, Holder(True)[0], kept.a3 = walked(4)
+    del data, kept
+
+
+def row367() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, Holder(True)[0], kept.a3 = [Ending("v0"), Ending("v1"), Ending("v2"), Ending("v3")]
+    del data, kept
+
+
+def row368() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, Holder(True)[0], kept.a3 = Ending("v0"), Ending("v1"), Ending("v2"), Ending("v3")
+    del data, kept
+
+
+def row369() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, kept.a2, data[fails()] = made(4)
+    del data, kept
+
+
+def row370() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, kept.a2, data[fails()] = given(4)
+    del data, kept
+
+
+def row371() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, kept.a2, data[fails()] = walked(4)
+    del data, kept
+
+
+def row372() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, kept.a2, data[fails()] = [Ending("v0"), Ending("v1"), Ending("v2"), Ending("v3")]
+    del data, kept
+
+
+def row373() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, kept.a2, data[fails()] = Ending("v0"), Ending("v1"), Ending("v2"), Ending("v3")
+    del data, kept
+
+
+def row374() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, kept.a2, HOLDERS[fails()].name = made(4)
+    del data, kept
+
+
+def row375() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, kept.a2, HOLDERS[fails()].name = given(4)
+    del data, kept
+
+
+def row376() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, kept.a2, HOLDERS[fails()].name = walked(4)
+    del data, kept
+
+
+def row377() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, kept.a2, HOLDERS[fails()].name = [Ending("v0"), Ending("v1"), Ending("v2"), Ending("v3")]
+    del data, kept
+
+
+def row378() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, kept.a2, HOLDERS[fails()].name = Ending("v0"), Ending("v1"), Ending("v2"), Ending("v3")
+    del data, kept
+
+
+def row379() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, kept.a2, Holder(True).name = made(4)
+    del data, kept
+
+
+def row380() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, kept.a2, Holder(True).name = given(4)
+    del data, kept
+
+
+def row381() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, kept.a2, Holder(True).name = walked(4)
+    del data, kept
+
+
+def row382() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, kept.a2, Holder(True).name = [Ending("v0"), Ending("v1"), Ending("v2"), Ending("v3")]
+    del data, kept
+
+
+def row383() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, kept.a2, Holder(True).name = Ending("v0"), Ending("v1"), Ending("v2"), Ending("v3")
+    del data, kept
+
+
+def row384() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, kept.a2, Holder(True)[0] = made(4)
+    del data, kept
+
+
+def row385() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, kept.a2, Holder(True)[0] = given(4)
+    del data, kept
+
+
+def row386() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, kept.a2, Holder(True)[0] = walked(4)
+    del data, kept
+
+
+def row387() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, kept.a2, Holder(True)[0] = [Ending("v0"), Ending("v1"), Ending("v2"), Ending("v3")]
+    del data, kept
+
+
+def row388() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, kept.a2, Holder(True)[0] = Ending("v0"), Ending("v1"), Ending("v2"), Ending("v3")
+    del data, kept
+
+
+def row389() -> None:
+    data = Holder()
+    kept = Holder()
+    *data[fails()], kept.a1, kept.a2, kept.a3 = made(5)
+    del data, kept
+
+
+def row390() -> None:
+    data = Holder()
+    kept = Holder()
+    *data[fails()], kept.a1, kept.a2, kept.a3 = given(5)
+    del data, kept
+
+
+def row391() -> None:
+    data = Holder()
+    kept = Holder()
+    *data[fails()], kept.a1, kept.a2, kept.a3 = walked(5)
+    del data, kept
+
+
+def row392() -> None:
+    data = Holder()
+    kept = Holder()
+    *data[fails()], kept.a1, kept.a2, kept.a3 = [Ending("v0"), Ending("v1"), Ending("v2"), Ending("v3"), Ending("v4")]
+    del data, kept
+
+
+def row393() -> None:
+    data = Holder()
+    kept = Holder()
+    *HOLDERS[fails()].name, kept.a1, kept.a2, kept.a3 = made(5)
+    del data, kept
+
+
+def row394() -> None:
+    data = Holder()
+    kept = Holder()
+    *HOLDERS[fails()].name, kept.a1, kept.a2, kept.a3 = given(5)
+    del data, kept
+
+
+def row395() -> None:
+    data = Holder()
+    kept = Holder()
+    *HOLDERS[fails()].name, kept.a1, kept.a2, kept.a3 = walked(5)
+    del data, kept
+
+
+def row396() -> None:
+    data = Holder()
+    kept = Holder()
+    *HOLDERS[fails()].name, kept.a1, kept.a2, kept.a3 = [Ending("v0"), Ending("v1"), Ending("v2"), Ending("v3"), Ending("v4")]
+    del data, kept
+
+
+def row397() -> None:
+    data = Holder()
+    kept = Holder()
+    *Holder(True).name, kept.a1, kept.a2, kept.a3 = made(5)
+    del data, kept
+
+
+def row398() -> None:
+    data = Holder()
+    kept = Holder()
+    *Holder(True).name, kept.a1, kept.a2, kept.a3 = given(5)
+    del data, kept
+
+
+def row399() -> None:
+    data = Holder()
+    kept = Holder()
+    *Holder(True).name, kept.a1, kept.a2, kept.a3 = walked(5)
+    del data, kept
+
+
+def row400() -> None:
+    data = Holder()
+    kept = Holder()
+    *Holder(True).name, kept.a1, kept.a2, kept.a3 = [Ending("v0"), Ending("v1"), Ending("v2"), Ending("v3"), Ending("v4")]
+    del data, kept
+
+
+def row401() -> None:
+    data = Holder()
+    kept = Holder()
+    *Holder(True)[0], kept.a1, kept.a2, kept.a3 = made(5)
+    del data, kept
+
+
+def row402() -> None:
+    data = Holder()
+    kept = Holder()
+    *Holder(True)[0], kept.a1, kept.a2, kept.a3 = given(5)
+    del data, kept
+
+
+def row403() -> None:
+    data = Holder()
+    kept = Holder()
+    *Holder(True)[0], kept.a1, kept.a2, kept.a3 = walked(5)
+    del data, kept
+
+
+def row404() -> None:
+    data = Holder()
+    kept = Holder()
+    *Holder(True)[0], kept.a1, kept.a2, kept.a3 = [Ending("v0"), Ending("v1"), Ending("v2"), Ending("v3"), Ending("v4")]
+    del data, kept
+
+
+def row405() -> None:
+    data = Holder()
+    kept = Holder()
+    *kept.a0, data[fails()], kept.a2, kept.a3 = made(5)
+    del data, kept
+
+
+def row406() -> None:
+    data = Holder()
+    kept = Holder()
+    *kept.a0, data[fails()], kept.a2, kept.a3 = given(5)
+    del data, kept
+
+
+def row407() -> None:
+    data = Holder()
+    kept = Holder()
+    *kept.a0, data[fails()], kept.a2, kept.a3 = walked(5)
+    del data, kept
+
+
+def row408() -> None:
+    data = Holder()
+    kept = Holder()
+    *kept.a0, data[fails()], kept.a2, kept.a3 = [Ending("v0"), Ending("v1"), Ending("v2"), Ending("v3"), Ending("v4")]
+    del data, kept
+
+
+def row409() -> None:
+    data = Holder()
+    kept = Holder()
+    *kept.a0, HOLDERS[fails()].name, kept.a2, kept.a3 = made(5)
+    del data, kept
+
+
+def row410() -> None:
+    data = Holder()
+    kept = Holder()
+    *kept.a0, HOLDERS[fails()].name, kept.a2, kept.a3 = given(5)
+    del data, kept
+
+
+def row411() -> None:
+    data = Holder()
+    kept = Holder()
+    *kept.a0, HOLDERS[fails()].name, kept.a2, kept.a3 = walked(5)
+    del data, kept
+
+
+def row412() -> None:
+    data = Holder()
+    kept = Holder()
+    *kept.a0, HOLDERS[fails()].name, kept.a2, kept.a3 = [Ending("v0"), Ending("v1"), Ending("v2"), Ending("v3"), Ending("v4")]
+    del data, kept
+
+
+def row413() -> None:
+    data = Holder()
+    kept = Holder()
+    *kept.a0, Holder(True).name, kept.a2, kept.a3 = made(5)
+    del data, kept
+
+
+def row414() -> None:
+    data = Holder()
+    kept = Holder()
+    *kept.a0, Holder(True).name, kept.a2, kept.a3 = given(5)
+    del data, kept
+
+
+def row415() -> None:
+    data = Holder()
+    kept = Holder()
+    *kept.a0, Holder(True).name, kept.a2, kept.a3 = walked(5)
+    del data, kept
+
+
+def row416() -> None:
+    data = Holder()
+    kept = Holder()
+    *kept.a0, Holder(True).name, kept.a2, kept.a3 = [Ending("v0"), Ending("v1"), Ending("v2"), Ending("v3"), Ending("v4")]
+    del data, kept
+
+
+def row417() -> None:
+    data = Holder()
+    kept = Holder()
+    *kept.a0, Holder(True)[0], kept.a2, kept.a3 = made(5)
+    del data, kept
+
+
+def row418() -> None:
+    data = Holder()
+    kept = Holder()
+    *kept.a0, Holder(True)[0], kept.a2, kept.a3 = given(5)
+    del data, kept
+
+
+def row419() -> None:
+    data = Holder()
+    kept = Holder()
+    *kept.a0, Holder(True)[0], kept.a2, kept.a3 = walked(5)
+    del data, kept
+
+
+def row420() -> None:
+    data = Holder()
+    kept = Holder()
+    *kept.a0, Holder(True)[0], kept.a2, kept.a3 = [Ending("v0"), Ending("v1"), Ending("v2"), Ending("v3"), Ending("v4")]
+    del data, kept
+
+
+def row421() -> None:
+    data = Holder()
+    kept = Holder()
+    *kept.a0, kept.a1, data[fails()], kept.a3 = made(5)
+    del data, kept
+
+
+def row422() -> None:
+    data = Holder()
+    kept = Holder()
+    *kept.a0, kept.a1, data[fails()], kept.a3 = given(5)
+    del data, kept
+
+
+def row423() -> None:
+    data = Holder()
+    kept = Holder()
+    *kept.a0, kept.a1, data[fails()], kept.a3 = walked(5)
+    del data, kept
+
+
+def row424() -> None:
+    data = Holder()
+    kept = Holder()
+    *kept.a0, kept.a1, data[fails()], kept.a3 = [Ending("v0"), Ending("v1"), Ending("v2"), Ending("v3"), Ending("v4")]
+    del data, kept
+
+
+def row425() -> None:
+    data = Holder()
+    kept = Holder()
+    *kept.a0, kept.a1, HOLDERS[fails()].name, kept.a3 = made(5)
+    del data, kept
+
+
+def row426() -> None:
+    data = Holder()
+    kept = Holder()
+    *kept.a0, kept.a1, HOLDERS[fails()].name, kept.a3 = given(5)
+    del data, kept
+
+
+def row427() -> None:
+    data = Holder()
+    kept = Holder()
+    *kept.a0, kept.a1, HOLDERS[fails()].name, kept.a3 = walked(5)
+    del data, kept
+
+
+def row428() -> None:
+    data = Holder()
+    kept = Holder()
+    *kept.a0, kept.a1, HOLDERS[fails()].name, kept.a3 = [Ending("v0"), Ending("v1"), Ending("v2"), Ending("v3"), Ending("v4")]
+    del data, kept
+
+
+def row429() -> None:
+    data = Holder()
+    kept = Holder()
+    *kept.a0, kept.a1, Holder(True).name, kept.a3 = made(5)
+    del data, kept
+
+
+def row430() -> None:
+    data = Holder()
+    kept = Holder()
+    *kept.a0, kept.a1, Holder(True).name, kept.a3 = given(5)
+    del data, kept
+
+
+def row431() -> None:
+    data = Holder()
+    kept = Holder()
+    *kept.a0, kept.a1, Holder(True).name, kept.a3 = walked(5)
+    del data, kept
+
+
+def row432() -> None:
+    data = Holder()
+    kept = Holder()
+    *kept.a0, kept.a1, Holder(True).name, kept.a3 = [Ending("v0"), Ending("v1"), Ending("v2"), Ending("v3"), Ending("v4")]
+    del data, kept
+
+
+def row433() -> None:
+    data = Holder()
+    kept = Holder()
+    *kept.a0, kept.a1, Holder(True)[0], kept.a3 = made(5)
+    del data, kept
+
+
+def row434() -> None:
+    data = Holder()
+    kept = Holder()
+    *kept.a0, kept.a1, Holder(True)[0], kept.a3 = given(5)
+    del data, kept
+
+
+def row435() -> None:
+    data = Holder()
+    kept = Holder()
+    *kept.a0, kept.a1, Holder(True)[0], kept.a3 = walked(5)
+    del data, kept
+
+
+def row436() -> None:
+    data = Holder()
+    kept = Holder()
+    *kept.a0, kept.a1, Holder(True)[0], kept.a3 = [Ending("v0"), Ending("v1"), Ending("v2"), Ending("v3"), Ending("v4")]
+    del data, kept
+
+
+def row437() -> None:
+    data = Holder()
+    kept = Holder()
+    *kept.a0, kept.a1, kept.a2, data[fails()] = made(5)
+    del data, kept
+
+
+def row438() -> None:
+    data = Holder()
+    kept = Holder()
+    *kept.a0, kept.a1, kept.a2, data[fails()] = given(5)
+    del data, kept
+
+
+def row439() -> None:
+    data = Holder()
+    kept = Holder()
+    *kept.a0, kept.a1, kept.a2, data[fails()] = walked(5)
+    del data, kept
+
+
+def row440() -> None:
+    data = Holder()
+    kept = Holder()
+    *kept.a0, kept.a1, kept.a2, data[fails()] = [Ending("v0"), Ending("v1"), Ending("v2"), Ending("v3"), Ending("v4")]
+    del data, kept
+
+
+def row441() -> None:
+    data = Holder()
+    kept = Holder()
+    *kept.a0, kept.a1, kept.a2, HOLDERS[fails()].name = made(5)
+    del data, kept
+
+
+def row442() -> None:
+    data = Holder()
+    kept = Holder()
+    *kept.a0, kept.a1, kept.a2, HOLDERS[fails()].name = given(5)
+    del data, kept
+
+
+def row443() -> None:
+    data = Holder()
+    kept = Holder()
+    *kept.a0, kept.a1, kept.a2, HOLDERS[fails()].name = walked(5)
+    del data, kept
+
+
+def row444() -> None:
+    data = Holder()
+    kept = Holder()
+    *kept.a0, kept.a1, kept.a2, HOLDERS[fails()].name = [Ending("v0"), Ending("v1"), Ending("v2"), Ending("v3"), Ending("v4")]
+    del data, kept
+
+
+def row445() -> None:
+    data = Holder()
+    kept = Holder()
+    *kept.a0, kept.a1, kept.a2, Holder(True).name = made(5)
+    del data, kept
+
+
+def row446() -> None:
+    data = Holder()
+    kept = Holder()
+    *kept.a0, kept.a1, kept.a2, Holder(True).name = given(5)
+    del data, kept
+
+
+def row447() -> None:
+    data = Holder()
+    kept = Holder()
+    *kept.a0, kept.a1, kept.a2, Holder(True).name = walked(5)
+    del data, kept
+
+
+def row448() -> None:
+    data = Holder()
+    kept = Holder()
+    *kept.a0, kept.a1, kept.a2, Holder(True).name = [Ending("v0"), Ending("v1"), Ending("v2"), Ending("v3"), Ending("v4")]
+    del data, kept
+
+
+def row449() -> None:
+    data = Holder()
+    kept = Holder()
+    *kept.a0, kept.a1, kept.a2, Holder(True)[0] = made(5)
+    del data, kept
+
+
+def row450() -> None:
+    data = Holder()
+    kept = Holder()
+    *kept.a0, kept.a1, kept.a2, Holder(True)[0] = given(5)
+    del data, kept
+
+
+def row451() -> None:
+    data = Holder()
+    kept = Holder()
+    *kept.a0, kept.a1, kept.a2, Holder(True)[0] = walked(5)
+    del data, kept
+
+
+def row452() -> None:
+    data = Holder()
+    kept = Holder()
+    *kept.a0, kept.a1, kept.a2, Holder(True)[0] = [Ending("v0"), Ending("v1"), Ending("v2"), Ending("v3"), Ending("v4")]
+    del data, kept
+
+
+def row453() -> None:
+    data = Holder()
+    kept = Holder()
+    data[fails()], *kept.a1, kept.a2, kept.a3 = made(5)
+    del data, kept
+
+
+def row454() -> None:
+    data = Holder()
+    kept = Holder()
+    data[fails()], *kept.a1, kept.a2, kept.a3 = given(5)
+    del data, kept
+
+
+def row455() -> None:
+    data = Holder()
+    kept = Holder()
+    data[fails()], *kept.a1, kept.a2, kept.a3 = walked(5)
+    del data, kept
+
+
+def row456() -> None:
+    data = Holder()
+    kept = Holder()
+    data[fails()], *kept.a1, kept.a2, kept.a3 = [Ending("v0"), Ending("v1"), Ending("v2"), Ending("v3"), Ending("v4")]
+    del data, kept
+
+
+def row457() -> None:
+    data = Holder()
+    kept = Holder()
+    HOLDERS[fails()].name, *kept.a1, kept.a2, kept.a3 = made(5)
+    del data, kept
+
+
+def row458() -> None:
+    data = Holder()
+    kept = Holder()
+    HOLDERS[fails()].name, *kept.a1, kept.a2, kept.a3 = given(5)
+    del data, kept
+
+
+def row459() -> None:
+    data = Holder()
+    kept = Holder()
+    HOLDERS[fails()].name, *kept.a1, kept.a2, kept.a3 = walked(5)
+    del data, kept
+
+
+def row460() -> None:
+    data = Holder()
+    kept = Holder()
+    HOLDERS[fails()].name, *kept.a1, kept.a2, kept.a3 = [Ending("v0"), Ending("v1"), Ending("v2"), Ending("v3"), Ending("v4")]
+    del data, kept
+
+
+def row461() -> None:
+    data = Holder()
+    kept = Holder()
+    Holder(True).name, *kept.a1, kept.a2, kept.a3 = made(5)
+    del data, kept
+
+
+def row462() -> None:
+    data = Holder()
+    kept = Holder()
+    Holder(True).name, *kept.a1, kept.a2, kept.a3 = given(5)
+    del data, kept
+
+
+def row463() -> None:
+    data = Holder()
+    kept = Holder()
+    Holder(True).name, *kept.a1, kept.a2, kept.a3 = walked(5)
+    del data, kept
+
+
+def row464() -> None:
+    data = Holder()
+    kept = Holder()
+    Holder(True).name, *kept.a1, kept.a2, kept.a3 = [Ending("v0"), Ending("v1"), Ending("v2"), Ending("v3"), Ending("v4")]
+    del data, kept
+
+
+def row465() -> None:
+    data = Holder()
+    kept = Holder()
+    Holder(True)[0], *kept.a1, kept.a2, kept.a3 = made(5)
+    del data, kept
+
+
+def row466() -> None:
+    data = Holder()
+    kept = Holder()
+    Holder(True)[0], *kept.a1, kept.a2, kept.a3 = given(5)
+    del data, kept
+
+
+def row467() -> None:
+    data = Holder()
+    kept = Holder()
+    Holder(True)[0], *kept.a1, kept.a2, kept.a3 = walked(5)
+    del data, kept
+
+
+def row468() -> None:
+    data = Holder()
+    kept = Holder()
+    Holder(True)[0], *kept.a1, kept.a2, kept.a3 = [Ending("v0"), Ending("v1"), Ending("v2"), Ending("v3"), Ending("v4")]
+    del data, kept
+
+
+def row469() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, *data[fails()], kept.a2, kept.a3 = made(5)
+    del data, kept
+
+
+def row470() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, *data[fails()], kept.a2, kept.a3 = given(5)
+    del data, kept
+
+
+def row471() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, *data[fails()], kept.a2, kept.a3 = walked(5)
+    del data, kept
+
+
+def row472() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, *data[fails()], kept.a2, kept.a3 = [Ending("v0"), Ending("v1"), Ending("v2"), Ending("v3"), Ending("v4")]
+    del data, kept
+
+
+def row473() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, *HOLDERS[fails()].name, kept.a2, kept.a3 = made(5)
+    del data, kept
+
+
+def row474() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, *HOLDERS[fails()].name, kept.a2, kept.a3 = given(5)
+    del data, kept
+
+
+def row475() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, *HOLDERS[fails()].name, kept.a2, kept.a3 = walked(5)
+    del data, kept
+
+
+def row476() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, *HOLDERS[fails()].name, kept.a2, kept.a3 = [Ending("v0"), Ending("v1"), Ending("v2"), Ending("v3"), Ending("v4")]
+    del data, kept
+
+
+def row477() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, *Holder(True).name, kept.a2, kept.a3 = made(5)
+    del data, kept
+
+
+def row478() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, *Holder(True).name, kept.a2, kept.a3 = given(5)
+    del data, kept
+
+
+def row479() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, *Holder(True).name, kept.a2, kept.a3 = walked(5)
+    del data, kept
+
+
+def row480() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, *Holder(True).name, kept.a2, kept.a3 = [Ending("v0"), Ending("v1"), Ending("v2"), Ending("v3"), Ending("v4")]
+    del data, kept
+
+
+def row481() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, *Holder(True)[0], kept.a2, kept.a3 = made(5)
+    del data, kept
+
+
+def row482() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, *Holder(True)[0], kept.a2, kept.a3 = given(5)
+    del data, kept
+
+
+def row483() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, *Holder(True)[0], kept.a2, kept.a3 = walked(5)
+    del data, kept
+
+
+def row484() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, *Holder(True)[0], kept.a2, kept.a3 = [Ending("v0"), Ending("v1"), Ending("v2"), Ending("v3"), Ending("v4")]
+    del data, kept
+
+
+def row485() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, *kept.a1, data[fails()], kept.a3 = made(5)
+    del data, kept
+
+
+def row486() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, *kept.a1, data[fails()], kept.a3 = given(5)
+    del data, kept
+
+
+def row487() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, *kept.a1, data[fails()], kept.a3 = walked(5)
+    del data, kept
+
+
+def row488() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, *kept.a1, data[fails()], kept.a3 = [Ending("v0"), Ending("v1"), Ending("v2"), Ending("v3"), Ending("v4")]
+    del data, kept
+
+
+def row489() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, *kept.a1, HOLDERS[fails()].name, kept.a3 = made(5)
+    del data, kept
+
+
+def row490() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, *kept.a1, HOLDERS[fails()].name, kept.a3 = given(5)
+    del data, kept
+
+
+def row491() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, *kept.a1, HOLDERS[fails()].name, kept.a3 = walked(5)
+    del data, kept
+
+
+def row492() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, *kept.a1, HOLDERS[fails()].name, kept.a3 = [Ending("v0"), Ending("v1"), Ending("v2"), Ending("v3"), Ending("v4")]
+    del data, kept
+
+
+def row493() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, *kept.a1, Holder(True).name, kept.a3 = made(5)
+    del data, kept
+
+
+def row494() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, *kept.a1, Holder(True).name, kept.a3 = given(5)
+    del data, kept
+
+
+def row495() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, *kept.a1, Holder(True).name, kept.a3 = walked(5)
+    del data, kept
+
+
+def row496() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, *kept.a1, Holder(True).name, kept.a3 = [Ending("v0"), Ending("v1"), Ending("v2"), Ending("v3"), Ending("v4")]
+    del data, kept
+
+
+def row497() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, *kept.a1, Holder(True)[0], kept.a3 = made(5)
+    del data, kept
+
+
+def row498() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, *kept.a1, Holder(True)[0], kept.a3 = given(5)
+    del data, kept
+
+
+def row499() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, *kept.a1, Holder(True)[0], kept.a3 = walked(5)
+    del data, kept
+
+
+def row500() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, *kept.a1, Holder(True)[0], kept.a3 = [Ending("v0"), Ending("v1"), Ending("v2"), Ending("v3"), Ending("v4")]
+    del data, kept
+
+
+def row501() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, *kept.a1, kept.a2, data[fails()] = made(5)
+    del data, kept
+
+
+def row502() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, *kept.a1, kept.a2, data[fails()] = given(5)
+    del data, kept
+
+
+def row503() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, *kept.a1, kept.a2, data[fails()] = walked(5)
+    del data, kept
+
+
+def row504() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, *kept.a1, kept.a2, data[fails()] = [Ending("v0"), Ending("v1"), Ending("v2"), Ending("v3"), Ending("v4")]
+    del data, kept
+
+
+def row505() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, *kept.a1, kept.a2, HOLDERS[fails()].name = made(5)
+    del data, kept
+
+
+def row506() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, *kept.a1, kept.a2, HOLDERS[fails()].name = given(5)
+    del data, kept
+
+
+def row507() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, *kept.a1, kept.a2, HOLDERS[fails()].name = walked(5)
+    del data, kept
+
+
+def row508() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, *kept.a1, kept.a2, HOLDERS[fails()].name = [Ending("v0"), Ending("v1"), Ending("v2"), Ending("v3"), Ending("v4")]
+    del data, kept
+
+
+def row509() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, *kept.a1, kept.a2, Holder(True).name = made(5)
+    del data, kept
+
+
+def row510() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, *kept.a1, kept.a2, Holder(True).name = given(5)
+    del data, kept
+
+
+def row511() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, *kept.a1, kept.a2, Holder(True).name = walked(5)
+    del data, kept
+
+
+def row512() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, *kept.a1, kept.a2, Holder(True).name = [Ending("v0"), Ending("v1"), Ending("v2"), Ending("v3"), Ending("v4")]
+    del data, kept
+
+
+def row513() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, *kept.a1, kept.a2, Holder(True)[0] = made(5)
+    del data, kept
+
+
+def row514() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, *kept.a1, kept.a2, Holder(True)[0] = given(5)
+    del data, kept
+
+
+def row515() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, *kept.a1, kept.a2, Holder(True)[0] = walked(5)
+    del data, kept
+
+
+def row516() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, *kept.a1, kept.a2, Holder(True)[0] = [Ending("v0"), Ending("v1"), Ending("v2"), Ending("v3"), Ending("v4")]
+    del data, kept
+
+
+def row517() -> None:
+    data = Holder()
+    kept = Holder()
+    data[fails()], kept.a1, *kept.a2, kept.a3 = made(5)
+    del data, kept
+
+
+def row518() -> None:
+    data = Holder()
+    kept = Holder()
+    data[fails()], kept.a1, *kept.a2, kept.a3 = given(5)
+    del data, kept
+
+
+def row519() -> None:
+    data = Holder()
+    kept = Holder()
+    data[fails()], kept.a1, *kept.a2, kept.a3 = walked(5)
+    del data, kept
+
+
+def row520() -> None:
+    data = Holder()
+    kept = Holder()
+    data[fails()], kept.a1, *kept.a2, kept.a3 = [Ending("v0"), Ending("v1"), Ending("v2"), Ending("v3"), Ending("v4")]
+    del data, kept
+
+
+def row521() -> None:
+    data = Holder()
+    kept = Holder()
+    HOLDERS[fails()].name, kept.a1, *kept.a2, kept.a3 = made(5)
+    del data, kept
+
+
+def row522() -> None:
+    data = Holder()
+    kept = Holder()
+    HOLDERS[fails()].name, kept.a1, *kept.a2, kept.a3 = given(5)
+    del data, kept
+
+
+def row523() -> None:
+    data = Holder()
+    kept = Holder()
+    HOLDERS[fails()].name, kept.a1, *kept.a2, kept.a3 = walked(5)
+    del data, kept
+
+
+def row524() -> None:
+    data = Holder()
+    kept = Holder()
+    HOLDERS[fails()].name, kept.a1, *kept.a2, kept.a3 = [Ending("v0"), Ending("v1"), Ending("v2"), Ending("v3"), Ending("v4")]
+    del data, kept
+
+
+def row525() -> None:
+    data = Holder()
+    kept = Holder()
+    Holder(True).name, kept.a1, *kept.a2, kept.a3 = made(5)
+    del data, kept
+
+
+def row526() -> None:
+    data = Holder()
+    kept = Holder()
+    Holder(True).name, kept.a1, *kept.a2, kept.a3 = given(5)
+    del data, kept
+
+
+def row527() -> None:
+    data = Holder()
+    kept = Holder()
+    Holder(True).name, kept.a1, *kept.a2, kept.a3 = walked(5)
+    del data, kept
+
+
+def row528() -> None:
+    data = Holder()
+    kept = Holder()
+    Holder(True).name, kept.a1, *kept.a2, kept.a3 = [Ending("v0"), Ending("v1"), Ending("v2"), Ending("v3"), Ending("v4")]
+    del data, kept
+
+
+def row529() -> None:
+    data = Holder()
+    kept = Holder()
+    Holder(True)[0], kept.a1, *kept.a2, kept.a3 = made(5)
+    del data, kept
+
+
+def row530() -> None:
+    data = Holder()
+    kept = Holder()
+    Holder(True)[0], kept.a1, *kept.a2, kept.a3 = given(5)
+    del data, kept
+
+
+def row531() -> None:
+    data = Holder()
+    kept = Holder()
+    Holder(True)[0], kept.a1, *kept.a2, kept.a3 = walked(5)
+    del data, kept
+
+
+def row532() -> None:
+    data = Holder()
+    kept = Holder()
+    Holder(True)[0], kept.a1, *kept.a2, kept.a3 = [Ending("v0"), Ending("v1"), Ending("v2"), Ending("v3"), Ending("v4")]
+    del data, kept
+
+
+def row533() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, data[fails()], *kept.a2, kept.a3 = made(5)
+    del data, kept
+
+
+def row534() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, data[fails()], *kept.a2, kept.a3 = given(5)
+    del data, kept
+
+
+def row535() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, data[fails()], *kept.a2, kept.a3 = walked(5)
+    del data, kept
+
+
+def row536() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, data[fails()], *kept.a2, kept.a3 = [Ending("v0"), Ending("v1"), Ending("v2"), Ending("v3"), Ending("v4")]
+    del data, kept
+
+
+def row537() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, HOLDERS[fails()].name, *kept.a2, kept.a3 = made(5)
+    del data, kept
+
+
+def row538() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, HOLDERS[fails()].name, *kept.a2, kept.a3 = given(5)
+    del data, kept
+
+
+def row539() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, HOLDERS[fails()].name, *kept.a2, kept.a3 = walked(5)
+    del data, kept
+
+
+def row540() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, HOLDERS[fails()].name, *kept.a2, kept.a3 = [Ending("v0"), Ending("v1"), Ending("v2"), Ending("v3"), Ending("v4")]
+    del data, kept
+
+
+def row541() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, Holder(True).name, *kept.a2, kept.a3 = made(5)
+    del data, kept
+
+
+def row542() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, Holder(True).name, *kept.a2, kept.a3 = given(5)
+    del data, kept
+
+
+def row543() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, Holder(True).name, *kept.a2, kept.a3 = walked(5)
+    del data, kept
+
+
+def row544() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, Holder(True).name, *kept.a2, kept.a3 = [Ending("v0"), Ending("v1"), Ending("v2"), Ending("v3"), Ending("v4")]
+    del data, kept
+
+
+def row545() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, Holder(True)[0], *kept.a2, kept.a3 = made(5)
+    del data, kept
+
+
+def row546() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, Holder(True)[0], *kept.a2, kept.a3 = given(5)
+    del data, kept
+
+
+def row547() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, Holder(True)[0], *kept.a2, kept.a3 = walked(5)
+    del data, kept
+
+
+def row548() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, Holder(True)[0], *kept.a2, kept.a3 = [Ending("v0"), Ending("v1"), Ending("v2"), Ending("v3"), Ending("v4")]
+    del data, kept
+
+
+def row549() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, *data[fails()], kept.a3 = made(5)
+    del data, kept
+
+
+def row550() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, *data[fails()], kept.a3 = given(5)
+    del data, kept
+
+
+def row551() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, *data[fails()], kept.a3 = walked(5)
+    del data, kept
+
+
+def row552() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, *data[fails()], kept.a3 = [Ending("v0"), Ending("v1"), Ending("v2"), Ending("v3"), Ending("v4")]
+    del data, kept
+
+
+def row553() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, *HOLDERS[fails()].name, kept.a3 = made(5)
+    del data, kept
+
+
+def row554() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, *HOLDERS[fails()].name, kept.a3 = given(5)
+    del data, kept
+
+
+def row555() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, *HOLDERS[fails()].name, kept.a3 = walked(5)
+    del data, kept
+
+
+def row556() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, *HOLDERS[fails()].name, kept.a3 = [Ending("v0"), Ending("v1"), Ending("v2"), Ending("v3"), Ending("v4")]
+    del data, kept
+
+
+def row557() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, *Holder(True).name, kept.a3 = made(5)
+    del data, kept
+
+
+def row558() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, *Holder(True).name, kept.a3 = given(5)
+    del data, kept
+
+
+def row559() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, *Holder(True).name, kept.a3 = walked(5)
+    del data, kept
+
+
+def row560() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, *Holder(True).name, kept.a3 = [Ending("v0"), Ending("v1"), Ending("v2"), Ending("v3"), Ending("v4")]
+    del data, kept
+
+
+def row561() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, *Holder(True)[0], kept.a3 = made(5)
+    del data, kept
+
+
+def row562() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, *Holder(True)[0], kept.a3 = given(5)
+    del data, kept
+
+
+def row563() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, *Holder(True)[0], kept.a3 = walked(5)
+    del data, kept
+
+
+def row564() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, *Holder(True)[0], kept.a3 = [Ending("v0"), Ending("v1"), Ending("v2"), Ending("v3"), Ending("v4")]
+    del data, kept
+
+
+def row565() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, *kept.a2, data[fails()] = made(5)
+    del data, kept
+
+
+def row566() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, *kept.a2, data[fails()] = given(5)
+    del data, kept
+
+
+def row567() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, *kept.a2, data[fails()] = walked(5)
+    del data, kept
+
+
+def row568() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, *kept.a2, data[fails()] = [Ending("v0"), Ending("v1"), Ending("v2"), Ending("v3"), Ending("v4")]
+    del data, kept
+
+
+def row569() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, *kept.a2, HOLDERS[fails()].name = made(5)
+    del data, kept
+
+
+def row570() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, *kept.a2, HOLDERS[fails()].name = given(5)
+    del data, kept
+
+
+def row571() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, *kept.a2, HOLDERS[fails()].name = walked(5)
+    del data, kept
+
+
+def row572() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, *kept.a2, HOLDERS[fails()].name = [Ending("v0"), Ending("v1"), Ending("v2"), Ending("v3"), Ending("v4")]
+    del data, kept
+
+
+def row573() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, *kept.a2, Holder(True).name = made(5)
+    del data, kept
+
+
+def row574() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, *kept.a2, Holder(True).name = given(5)
+    del data, kept
+
+
+def row575() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, *kept.a2, Holder(True).name = walked(5)
+    del data, kept
+
+
+def row576() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, *kept.a2, Holder(True).name = [Ending("v0"), Ending("v1"), Ending("v2"), Ending("v3"), Ending("v4")]
+    del data, kept
+
+
+def row577() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, *kept.a2, Holder(True)[0] = made(5)
+    del data, kept
+
+
+def row578() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, *kept.a2, Holder(True)[0] = given(5)
+    del data, kept
+
+
+def row579() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, *kept.a2, Holder(True)[0] = walked(5)
+    del data, kept
+
+
+def row580() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, *kept.a2, Holder(True)[0] = [Ending("v0"), Ending("v1"), Ending("v2"), Ending("v3"), Ending("v4")]
+    del data, kept
+
+
+def row581() -> None:
+    data = Holder()
+    kept = Holder()
+    data[fails()], kept.a1, kept.a2, *kept.a3 = made(5)
+    del data, kept
+
+
+def row582() -> None:
+    data = Holder()
+    kept = Holder()
+    data[fails()], kept.a1, kept.a2, *kept.a3 = given(5)
+    del data, kept
+
+
+def row583() -> None:
+    data = Holder()
+    kept = Holder()
+    data[fails()], kept.a1, kept.a2, *kept.a3 = walked(5)
+    del data, kept
+
+
+def row584() -> None:
+    data = Holder()
+    kept = Holder()
+    data[fails()], kept.a1, kept.a2, *kept.a3 = [Ending("v0"), Ending("v1"), Ending("v2"), Ending("v3"), Ending("v4")]
+    del data, kept
+
+
+def row585() -> None:
+    data = Holder()
+    kept = Holder()
+    HOLDERS[fails()].name, kept.a1, kept.a2, *kept.a3 = made(5)
+    del data, kept
+
+
+def row586() -> None:
+    data = Holder()
+    kept = Holder()
+    HOLDERS[fails()].name, kept.a1, kept.a2, *kept.a3 = given(5)
+    del data, kept
+
+
+def row587() -> None:
+    data = Holder()
+    kept = Holder()
+    HOLDERS[fails()].name, kept.a1, kept.a2, *kept.a3 = walked(5)
+    del data, kept
+
+
+def row588() -> None:
+    data = Holder()
+    kept = Holder()
+    HOLDERS[fails()].name, kept.a1, kept.a2, *kept.a3 = [Ending("v0"), Ending("v1"), Ending("v2"), Ending("v3"), Ending("v4")]
+    del data, kept
+
+
+def row589() -> None:
+    data = Holder()
+    kept = Holder()
+    Holder(True).name, kept.a1, kept.a2, *kept.a3 = made(5)
+    del data, kept
+
+
+def row590() -> None:
+    data = Holder()
+    kept = Holder()
+    Holder(True).name, kept.a1, kept.a2, *kept.a3 = given(5)
+    del data, kept
+
+
+def row591() -> None:
+    data = Holder()
+    kept = Holder()
+    Holder(True).name, kept.a1, kept.a2, *kept.a3 = walked(5)
+    del data, kept
+
+
+def row592() -> None:
+    data = Holder()
+    kept = Holder()
+    Holder(True).name, kept.a1, kept.a2, *kept.a3 = [Ending("v0"), Ending("v1"), Ending("v2"), Ending("v3"), Ending("v4")]
+    del data, kept
+
+
+def row593() -> None:
+    data = Holder()
+    kept = Holder()
+    Holder(True)[0], kept.a1, kept.a2, *kept.a3 = made(5)
+    del data, kept
+
+
+def row594() -> None:
+    data = Holder()
+    kept = Holder()
+    Holder(True)[0], kept.a1, kept.a2, *kept.a3 = given(5)
+    del data, kept
+
+
+def row595() -> None:
+    data = Holder()
+    kept = Holder()
+    Holder(True)[0], kept.a1, kept.a2, *kept.a3 = walked(5)
+    del data, kept
+
+
+def row596() -> None:
+    data = Holder()
+    kept = Holder()
+    Holder(True)[0], kept.a1, kept.a2, *kept.a3 = [Ending("v0"), Ending("v1"), Ending("v2"), Ending("v3"), Ending("v4")]
+    del data, kept
+
+
+def row597() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, data[fails()], kept.a2, *kept.a3 = made(5)
+    del data, kept
+
+
+def row598() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, data[fails()], kept.a2, *kept.a3 = given(5)
+    del data, kept
+
+
+def row599() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, data[fails()], kept.a2, *kept.a3 = walked(5)
+    del data, kept
+
+
+def row600() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, data[fails()], kept.a2, *kept.a3 = [Ending("v0"), Ending("v1"), Ending("v2"), Ending("v3"), Ending("v4")]
+    del data, kept
+
+
+def row601() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, HOLDERS[fails()].name, kept.a2, *kept.a3 = made(5)
+    del data, kept
+
+
+def row602() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, HOLDERS[fails()].name, kept.a2, *kept.a3 = given(5)
+    del data, kept
+
+
+def row603() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, HOLDERS[fails()].name, kept.a2, *kept.a3 = walked(5)
+    del data, kept
+
+
+def row604() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, HOLDERS[fails()].name, kept.a2, *kept.a3 = [Ending("v0"), Ending("v1"), Ending("v2"), Ending("v3"), Ending("v4")]
+    del data, kept
+
+
+def row605() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, Holder(True).name, kept.a2, *kept.a3 = made(5)
+    del data, kept
+
+
+def row606() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, Holder(True).name, kept.a2, *kept.a3 = given(5)
+    del data, kept
+
+
+def row607() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, Holder(True).name, kept.a2, *kept.a3 = walked(5)
+    del data, kept
+
+
+def row608() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, Holder(True).name, kept.a2, *kept.a3 = [Ending("v0"), Ending("v1"), Ending("v2"), Ending("v3"), Ending("v4")]
+    del data, kept
+
+
+def row609() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, Holder(True)[0], kept.a2, *kept.a3 = made(5)
+    del data, kept
+
+
+def row610() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, Holder(True)[0], kept.a2, *kept.a3 = given(5)
+    del data, kept
+
+
+def row611() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, Holder(True)[0], kept.a2, *kept.a3 = walked(5)
+    del data, kept
+
+
+def row612() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, Holder(True)[0], kept.a2, *kept.a3 = [Ending("v0"), Ending("v1"), Ending("v2"), Ending("v3"), Ending("v4")]
+    del data, kept
+
+
+def row613() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, data[fails()], *kept.a3 = made(5)
+    del data, kept
+
+
+def row614() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, data[fails()], *kept.a3 = given(5)
+    del data, kept
+
+
+def row615() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, data[fails()], *kept.a3 = walked(5)
+    del data, kept
+
+
+def row616() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, data[fails()], *kept.a3 = [Ending("v0"), Ending("v1"), Ending("v2"), Ending("v3"), Ending("v4")]
+    del data, kept
+
+
+def row617() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, HOLDERS[fails()].name, *kept.a3 = made(5)
+    del data, kept
+
+
+def row618() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, HOLDERS[fails()].name, *kept.a3 = given(5)
+    del data, kept
+
+
+def row619() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, HOLDERS[fails()].name, *kept.a3 = walked(5)
+    del data, kept
+
+
+def row620() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, HOLDERS[fails()].name, *kept.a3 = [Ending("v0"), Ending("v1"), Ending("v2"), Ending("v3"), Ending("v4")]
+    del data, kept
+
+
+def row621() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, Holder(True).name, *kept.a3 = made(5)
+    del data, kept
+
+
+def row622() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, Holder(True).name, *kept.a3 = given(5)
+    del data, kept
+
+
+def row623() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, Holder(True).name, *kept.a3 = walked(5)
+    del data, kept
+
+
+def row624() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, Holder(True).name, *kept.a3 = [Ending("v0"), Ending("v1"), Ending("v2"), Ending("v3"), Ending("v4")]
+    del data, kept
+
+
+def row625() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, Holder(True)[0], *kept.a3 = made(5)
+    del data, kept
+
+
+def row626() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, Holder(True)[0], *kept.a3 = given(5)
+    del data, kept
+
+
+def row627() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, Holder(True)[0], *kept.a3 = walked(5)
+    del data, kept
+
+
+def row628() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, Holder(True)[0], *kept.a3 = [Ending("v0"), Ending("v1"), Ending("v2"), Ending("v3"), Ending("v4")]
+    del data, kept
+
+
+def row629() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, kept.a2, *data[fails()] = made(5)
+    del data, kept
+
+
+def row630() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, kept.a2, *data[fails()] = given(5)
+    del data, kept
+
+
+def row631() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, kept.a2, *data[fails()] = walked(5)
+    del data, kept
+
+
+def row632() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, kept.a2, *data[fails()] = [Ending("v0"), Ending("v1"), Ending("v2"), Ending("v3"), Ending("v4")]
+    del data, kept
+
+
+def row633() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, kept.a2, *HOLDERS[fails()].name = made(5)
+    del data, kept
+
+
+def row634() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, kept.a2, *HOLDERS[fails()].name = given(5)
+    del data, kept
+
+
+def row635() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, kept.a2, *HOLDERS[fails()].name = walked(5)
+    del data, kept
+
+
+def row636() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, kept.a2, *HOLDERS[fails()].name = [Ending("v0"), Ending("v1"), Ending("v2"), Ending("v3"), Ending("v4")]
+    del data, kept
+
+
+def row637() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, kept.a2, *Holder(True).name = made(5)
+    del data, kept
+
+
+def row638() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, kept.a2, *Holder(True).name = given(5)
+    del data, kept
+
+
+def row639() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, kept.a2, *Holder(True).name = walked(5)
+    del data, kept
+
+
+def row640() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, kept.a2, *Holder(True).name = [Ending("v0"), Ending("v1"), Ending("v2"), Ending("v3"), Ending("v4")]
+    del data, kept
+
+
+def row641() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, kept.a2, *Holder(True)[0] = made(5)
+    del data, kept
+
+
+def row642() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, kept.a2, *Holder(True)[0] = given(5)
+    del data, kept
+
+
+def row643() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, kept.a2, *Holder(True)[0] = walked(5)
+    del data, kept
+
+
+def row644() -> None:
+    data = Holder()
+    kept = Holder()
+    kept.a0, kept.a1, kept.a2, *Holder(True)[0] = [Ending("v0"), Ending("v1"), Ending("v2"), Ending("v3"), Ending("v4")]
+    del data, kept
+
+
+ROWS = [
+    ('1 2 -1 0 key list', row1),
+    ('2 2 -1 0 key tuple', row2),
+    ('3 2 -1 0 key iterator', row3),
+    ('4 2 -1 0 key display', row4),
+    ('5 2 -1 0 key bare', row5),
+    ('6 2 -1 0 object list', row6),
+    ('7 2 -1 0 object tuple', row7),
+    ('8 2 -1 0 object iterator', row8),
+    ('9 2 -1 0 object display', row9),
+    ('10 2 -1 0 object bare', row10),
+    ('11 2 -1 0 attribute list', row11),
+    ('12 2 -1 0 attribute tuple', row12),
+    ('13 2 -1 0 attribute iterator', row13),
+    ('14 2 -1 0 attribute display', row14),
+    ('15 2 -1 0 attribute bare', row15),
+    ('16 2 -1 0 item list', row16),
+    ('17 2 -1 0 item tuple', row17),
+    ('18 2 -1 0 item iterator', row18),
+    ('19 2 -1 0 item display', row19),
+    ('20 2 -1 0 item bare', row20),
+    ('21 2 -1 1 key list', row21),
+    ('22 2 -1 1 key tuple', row22),
+    ('23 2 -1 1 key iterator', row23),
+    ('24 2 -1 1 key display', row24),
+    ('25 2 -1 1 key bare', row25),
+    ('26 2 -1 1 object list', row26),
+    ('27 2 -1 1 object tuple', row27),
+    ('28 2 -1 1 object iterator', row28),
+    ('29 2 -1 1 object display', row29),
+    ('30 2 -1 1 object bare', row30),
+    ('31 2 -1 1 attribute list', row31),
+    ('32 2 -1 1 attribute tuple', row32),
+    ('33 2 -1 1 attribute iterator', row33),
+    ('34 2 -1 1 attribute display', row34),
+    ('35 2 -1 1 attribute bare', row35),
+    ('36 2 -1 1 item list', row36),
+    ('37 2 -1 1 item tuple', row37),
+    ('38 2 -1 1 item iterator', row38),
+    ('39 2 -1 1 item display', row39),
+    ('40 2 -1 1 item bare', row40),
+    ('41 2 0 0 key list', row41),
+    ('42 2 0 0 key tuple', row42),
+    ('43 2 0 0 key iterator', row43),
+    ('44 2 0 0 key display', row44),
+    ('45 2 0 0 object list', row45),
+    ('46 2 0 0 object tuple', row46),
+    ('47 2 0 0 object iterator', row47),
+    ('48 2 0 0 object display', row48),
+    ('49 2 0 0 attribute list', row49),
+    ('50 2 0 0 attribute tuple', row50),
+    ('51 2 0 0 attribute iterator', row51),
+    ('52 2 0 0 attribute display', row52),
+    ('53 2 0 0 item list', row53),
+    ('54 2 0 0 item tuple', row54),
+    ('55 2 0 0 item iterator', row55),
+    ('56 2 0 0 item display', row56),
+    ('57 2 0 1 key list', row57),
+    ('58 2 0 1 key tuple', row58),
+    ('59 2 0 1 key iterator', row59),
+    ('60 2 0 1 key display', row60),
+    ('61 2 0 1 object list', row61),
+    ('62 2 0 1 object tuple', row62),
+    ('63 2 0 1 object iterator', row63),
+    ('64 2 0 1 object display', row64),
+    ('65 2 0 1 attribute list', row65),
+    ('66 2 0 1 attribute tuple', row66),
+    ('67 2 0 1 attribute iterator', row67),
+    ('68 2 0 1 attribute display', row68),
+    ('69 2 0 1 item list', row69),
+    ('70 2 0 1 item tuple', row70),
+    ('71 2 0 1 item iterator', row71),
+    ('72 2 0 1 item display', row72),
+    ('73 2 1 0 key list', row73),
+    ('74 2 1 0 key tuple', row74),
+    ('75 2 1 0 key iterator', row75),
+    ('76 2 1 0 key display', row76),
+    ('77 2 1 0 object list', row77),
+    ('78 2 1 0 object tuple', row78),
+    ('79 2 1 0 object iterator', row79),
+    ('80 2 1 0 object display', row80),
+    ('81 2 1 0 attribute list', row81),
+    ('82 2 1 0 attribute tuple', row82),
+    ('83 2 1 0 attribute iterator', row83),
+    ('84 2 1 0 attribute display', row84),
+    ('85 2 1 0 item list', row85),
+    ('86 2 1 0 item tuple', row86),
+    ('87 2 1 0 item iterator', row87),
+    ('88 2 1 0 item display', row88),
+    ('89 2 1 1 key list', row89),
+    ('90 2 1 1 key tuple', row90),
+    ('91 2 1 1 key iterator', row91),
+    ('92 2 1 1 key display', row92),
+    ('93 2 1 1 object list', row93),
+    ('94 2 1 1 object tuple', row94),
+    ('95 2 1 1 object iterator', row95),
+    ('96 2 1 1 object display', row96),
+    ('97 2 1 1 attribute list', row97),
+    ('98 2 1 1 attribute tuple', row98),
+    ('99 2 1 1 attribute iterator', row99),
+    ('100 2 1 1 attribute display', row100),
+    ('101 2 1 1 item list', row101),
+    ('102 2 1 1 item tuple', row102),
+    ('103 2 1 1 item iterator', row103),
+    ('104 2 1 1 item display', row104),
+    ('105 3 -1 0 key list', row105),
+    ('106 3 -1 0 key tuple', row106),
+    ('107 3 -1 0 key iterator', row107),
+    ('108 3 -1 0 key display', row108),
+    ('109 3 -1 0 key bare', row109),
+    ('110 3 -1 0 object list', row110),
+    ('111 3 -1 0 object tuple', row111),
+    ('112 3 -1 0 object iterator', row112),
+    ('113 3 -1 0 object display', row113),
+    ('114 3 -1 0 object bare', row114),
+    ('115 3 -1 0 attribute list', row115),
+    ('116 3 -1 0 attribute tuple', row116),
+    ('117 3 -1 0 attribute iterator', row117),
+    ('118 3 -1 0 attribute display', row118),
+    ('119 3 -1 0 attribute bare', row119),
+    ('120 3 -1 0 item list', row120),
+    ('121 3 -1 0 item tuple', row121),
+    ('122 3 -1 0 item iterator', row122),
+    ('123 3 -1 0 item display', row123),
+    ('124 3 -1 0 item bare', row124),
+    ('125 3 -1 1 key list', row125),
+    ('126 3 -1 1 key tuple', row126),
+    ('127 3 -1 1 key iterator', row127),
+    ('128 3 -1 1 key display', row128),
+    ('129 3 -1 1 key bare', row129),
+    ('130 3 -1 1 object list', row130),
+    ('131 3 -1 1 object tuple', row131),
+    ('132 3 -1 1 object iterator', row132),
+    ('133 3 -1 1 object display', row133),
+    ('134 3 -1 1 object bare', row134),
+    ('135 3 -1 1 attribute list', row135),
+    ('136 3 -1 1 attribute tuple', row136),
+    ('137 3 -1 1 attribute iterator', row137),
+    ('138 3 -1 1 attribute display', row138),
+    ('139 3 -1 1 attribute bare', row139),
+    ('140 3 -1 1 item list', row140),
+    ('141 3 -1 1 item tuple', row141),
+    ('142 3 -1 1 item iterator', row142),
+    ('143 3 -1 1 item display', row143),
+    ('144 3 -1 1 item bare', row144),
+    ('145 3 -1 2 key list', row145),
+    ('146 3 -1 2 key tuple', row146),
+    ('147 3 -1 2 key iterator', row147),
+    ('148 3 -1 2 key display', row148),
+    ('149 3 -1 2 key bare', row149),
+    ('150 3 -1 2 object list', row150),
+    ('151 3 -1 2 object tuple', row151),
+    ('152 3 -1 2 object iterator', row152),
+    ('153 3 -1 2 object display', row153),
+    ('154 3 -1 2 object bare', row154),
+    ('155 3 -1 2 attribute list', row155),
+    ('156 3 -1 2 attribute tuple', row156),
+    ('157 3 -1 2 attribute iterator', row157),
+    ('158 3 -1 2 attribute display', row158),
+    ('159 3 -1 2 attribute bare', row159),
+    ('160 3 -1 2 item list', row160),
+    ('161 3 -1 2 item tuple', row161),
+    ('162 3 -1 2 item iterator', row162),
+    ('163 3 -1 2 item display', row163),
+    ('164 3 -1 2 item bare', row164),
+    ('165 3 0 0 key list', row165),
+    ('166 3 0 0 key tuple', row166),
+    ('167 3 0 0 key iterator', row167),
+    ('168 3 0 0 key display', row168),
+    ('169 3 0 0 object list', row169),
+    ('170 3 0 0 object tuple', row170),
+    ('171 3 0 0 object iterator', row171),
+    ('172 3 0 0 object display', row172),
+    ('173 3 0 0 attribute list', row173),
+    ('174 3 0 0 attribute tuple', row174),
+    ('175 3 0 0 attribute iterator', row175),
+    ('176 3 0 0 attribute display', row176),
+    ('177 3 0 0 item list', row177),
+    ('178 3 0 0 item tuple', row178),
+    ('179 3 0 0 item iterator', row179),
+    ('180 3 0 0 item display', row180),
+    ('181 3 0 1 key list', row181),
+    ('182 3 0 1 key tuple', row182),
+    ('183 3 0 1 key iterator', row183),
+    ('184 3 0 1 key display', row184),
+    ('185 3 0 1 object list', row185),
+    ('186 3 0 1 object tuple', row186),
+    ('187 3 0 1 object iterator', row187),
+    ('188 3 0 1 object display', row188),
+    ('189 3 0 1 attribute list', row189),
+    ('190 3 0 1 attribute tuple', row190),
+    ('191 3 0 1 attribute iterator', row191),
+    ('192 3 0 1 attribute display', row192),
+    ('193 3 0 1 item list', row193),
+    ('194 3 0 1 item tuple', row194),
+    ('195 3 0 1 item iterator', row195),
+    ('196 3 0 1 item display', row196),
+    ('197 3 0 2 key list', row197),
+    ('198 3 0 2 key tuple', row198),
+    ('199 3 0 2 key iterator', row199),
+    ('200 3 0 2 key display', row200),
+    ('201 3 0 2 object list', row201),
+    ('202 3 0 2 object tuple', row202),
+    ('203 3 0 2 object iterator', row203),
+    ('204 3 0 2 object display', row204),
+    ('205 3 0 2 attribute list', row205),
+    ('206 3 0 2 attribute tuple', row206),
+    ('207 3 0 2 attribute iterator', row207),
+    ('208 3 0 2 attribute display', row208),
+    ('209 3 0 2 item list', row209),
+    ('210 3 0 2 item tuple', row210),
+    ('211 3 0 2 item iterator', row211),
+    ('212 3 0 2 item display', row212),
+    ('213 3 1 0 key list', row213),
+    ('214 3 1 0 key tuple', row214),
+    ('215 3 1 0 key iterator', row215),
+    ('216 3 1 0 key display', row216),
+    ('217 3 1 0 object list', row217),
+    ('218 3 1 0 object tuple', row218),
+    ('219 3 1 0 object iterator', row219),
+    ('220 3 1 0 object display', row220),
+    ('221 3 1 0 attribute list', row221),
+    ('222 3 1 0 attribute tuple', row222),
+    ('223 3 1 0 attribute iterator', row223),
+    ('224 3 1 0 attribute display', row224),
+    ('225 3 1 0 item list', row225),
+    ('226 3 1 0 item tuple', row226),
+    ('227 3 1 0 item iterator', row227),
+    ('228 3 1 0 item display', row228),
+    ('229 3 1 1 key list', row229),
+    ('230 3 1 1 key tuple', row230),
+    ('231 3 1 1 key iterator', row231),
+    ('232 3 1 1 key display', row232),
+    ('233 3 1 1 object list', row233),
+    ('234 3 1 1 object tuple', row234),
+    ('235 3 1 1 object iterator', row235),
+    ('236 3 1 1 object display', row236),
+    ('237 3 1 1 attribute list', row237),
+    ('238 3 1 1 attribute tuple', row238),
+    ('239 3 1 1 attribute iterator', row239),
+    ('240 3 1 1 attribute display', row240),
+    ('241 3 1 1 item list', row241),
+    ('242 3 1 1 item tuple', row242),
+    ('243 3 1 1 item iterator', row243),
+    ('244 3 1 1 item display', row244),
+    ('245 3 1 2 key list', row245),
+    ('246 3 1 2 key tuple', row246),
+    ('247 3 1 2 key iterator', row247),
+    ('248 3 1 2 key display', row248),
+    ('249 3 1 2 object list', row249),
+    ('250 3 1 2 object tuple', row250),
+    ('251 3 1 2 object iterator', row251),
+    ('252 3 1 2 object display', row252),
+    ('253 3 1 2 attribute list', row253),
+    ('254 3 1 2 attribute tuple', row254),
+    ('255 3 1 2 attribute iterator', row255),
+    ('256 3 1 2 attribute display', row256),
+    ('257 3 1 2 item list', row257),
+    ('258 3 1 2 item tuple', row258),
+    ('259 3 1 2 item iterator', row259),
+    ('260 3 1 2 item display', row260),
+    ('261 3 2 0 key list', row261),
+    ('262 3 2 0 key tuple', row262),
+    ('263 3 2 0 key iterator', row263),
+    ('264 3 2 0 key display', row264),
+    ('265 3 2 0 object list', row265),
+    ('266 3 2 0 object tuple', row266),
+    ('267 3 2 0 object iterator', row267),
+    ('268 3 2 0 object display', row268),
+    ('269 3 2 0 attribute list', row269),
+    ('270 3 2 0 attribute tuple', row270),
+    ('271 3 2 0 attribute iterator', row271),
+    ('272 3 2 0 attribute display', row272),
+    ('273 3 2 0 item list', row273),
+    ('274 3 2 0 item tuple', row274),
+    ('275 3 2 0 item iterator', row275),
+    ('276 3 2 0 item display', row276),
+    ('277 3 2 1 key list', row277),
+    ('278 3 2 1 key tuple', row278),
+    ('279 3 2 1 key iterator', row279),
+    ('280 3 2 1 key display', row280),
+    ('281 3 2 1 object list', row281),
+    ('282 3 2 1 object tuple', row282),
+    ('283 3 2 1 object iterator', row283),
+    ('284 3 2 1 object display', row284),
+    ('285 3 2 1 attribute list', row285),
+    ('286 3 2 1 attribute tuple', row286),
+    ('287 3 2 1 attribute iterator', row287),
+    ('288 3 2 1 attribute display', row288),
+    ('289 3 2 1 item list', row289),
+    ('290 3 2 1 item tuple', row290),
+    ('291 3 2 1 item iterator', row291),
+    ('292 3 2 1 item display', row292),
+    ('293 3 2 2 key list', row293),
+    ('294 3 2 2 key tuple', row294),
+    ('295 3 2 2 key iterator', row295),
+    ('296 3 2 2 key display', row296),
+    ('297 3 2 2 object list', row297),
+    ('298 3 2 2 object tuple', row298),
+    ('299 3 2 2 object iterator', row299),
+    ('300 3 2 2 object display', row300),
+    ('301 3 2 2 attribute list', row301),
+    ('302 3 2 2 attribute tuple', row302),
+    ('303 3 2 2 attribute iterator', row303),
+    ('304 3 2 2 attribute display', row304),
+    ('305 3 2 2 item list', row305),
+    ('306 3 2 2 item tuple', row306),
+    ('307 3 2 2 item iterator', row307),
+    ('308 3 2 2 item display', row308),
+    ('309 4 -1 0 key list', row309),
+    ('310 4 -1 0 key tuple', row310),
+    ('311 4 -1 0 key iterator', row311),
+    ('312 4 -1 0 key display', row312),
+    ('313 4 -1 0 key bare', row313),
+    ('314 4 -1 0 object list', row314),
+    ('315 4 -1 0 object tuple', row315),
+    ('316 4 -1 0 object iterator', row316),
+    ('317 4 -1 0 object display', row317),
+    ('318 4 -1 0 object bare', row318),
+    ('319 4 -1 0 attribute list', row319),
+    ('320 4 -1 0 attribute tuple', row320),
+    ('321 4 -1 0 attribute iterator', row321),
+    ('322 4 -1 0 attribute display', row322),
+    ('323 4 -1 0 attribute bare', row323),
+    ('324 4 -1 0 item list', row324),
+    ('325 4 -1 0 item tuple', row325),
+    ('326 4 -1 0 item iterator', row326),
+    ('327 4 -1 0 item display', row327),
+    ('328 4 -1 0 item bare', row328),
+    ('329 4 -1 1 key list', row329),
+    ('330 4 -1 1 key tuple', row330),
+    ('331 4 -1 1 key iterator', row331),
+    ('332 4 -1 1 key display', row332),
+    ('333 4 -1 1 key bare', row333),
+    ('334 4 -1 1 object list', row334),
+    ('335 4 -1 1 object tuple', row335),
+    ('336 4 -1 1 object iterator', row336),
+    ('337 4 -1 1 object display', row337),
+    ('338 4 -1 1 object bare', row338),
+    ('339 4 -1 1 attribute list', row339),
+    ('340 4 -1 1 attribute tuple', row340),
+    ('341 4 -1 1 attribute iterator', row341),
+    ('342 4 -1 1 attribute display', row342),
+    ('343 4 -1 1 attribute bare', row343),
+    ('344 4 -1 1 item list', row344),
+    ('345 4 -1 1 item tuple', row345),
+    ('346 4 -1 1 item iterator', row346),
+    ('347 4 -1 1 item display', row347),
+    ('348 4 -1 1 item bare', row348),
+    ('349 4 -1 2 key list', row349),
+    ('350 4 -1 2 key tuple', row350),
+    ('351 4 -1 2 key iterator', row351),
+    ('352 4 -1 2 key display', row352),
+    ('353 4 -1 2 key bare', row353),
+    ('354 4 -1 2 object list', row354),
+    ('355 4 -1 2 object tuple', row355),
+    ('356 4 -1 2 object iterator', row356),
+    ('357 4 -1 2 object display', row357),
+    ('358 4 -1 2 object bare', row358),
+    ('359 4 -1 2 attribute list', row359),
+    ('360 4 -1 2 attribute tuple', row360),
+    ('361 4 -1 2 attribute iterator', row361),
+    ('362 4 -1 2 attribute display', row362),
+    ('363 4 -1 2 attribute bare', row363),
+    ('364 4 -1 2 item list', row364),
+    ('365 4 -1 2 item tuple', row365),
+    ('366 4 -1 2 item iterator', row366),
+    ('367 4 -1 2 item display', row367),
+    ('368 4 -1 2 item bare', row368),
+    ('369 4 -1 3 key list', row369),
+    ('370 4 -1 3 key tuple', row370),
+    ('371 4 -1 3 key iterator', row371),
+    ('372 4 -1 3 key display', row372),
+    ('373 4 -1 3 key bare', row373),
+    ('374 4 -1 3 object list', row374),
+    ('375 4 -1 3 object tuple', row375),
+    ('376 4 -1 3 object iterator', row376),
+    ('377 4 -1 3 object display', row377),
+    ('378 4 -1 3 object bare', row378),
+    ('379 4 -1 3 attribute list', row379),
+    ('380 4 -1 3 attribute tuple', row380),
+    ('381 4 -1 3 attribute iterator', row381),
+    ('382 4 -1 3 attribute display', row382),
+    ('383 4 -1 3 attribute bare', row383),
+    ('384 4 -1 3 item list', row384),
+    ('385 4 -1 3 item tuple', row385),
+    ('386 4 -1 3 item iterator', row386),
+    ('387 4 -1 3 item display', row387),
+    ('388 4 -1 3 item bare', row388),
+    ('389 4 0 0 key list', row389),
+    ('390 4 0 0 key tuple', row390),
+    ('391 4 0 0 key iterator', row391),
+    ('392 4 0 0 key display', row392),
+    ('393 4 0 0 object list', row393),
+    ('394 4 0 0 object tuple', row394),
+    ('395 4 0 0 object iterator', row395),
+    ('396 4 0 0 object display', row396),
+    ('397 4 0 0 attribute list', row397),
+    ('398 4 0 0 attribute tuple', row398),
+    ('399 4 0 0 attribute iterator', row399),
+    ('400 4 0 0 attribute display', row400),
+    ('401 4 0 0 item list', row401),
+    ('402 4 0 0 item tuple', row402),
+    ('403 4 0 0 item iterator', row403),
+    ('404 4 0 0 item display', row404),
+    ('405 4 0 1 key list', row405),
+    ('406 4 0 1 key tuple', row406),
+    ('407 4 0 1 key iterator', row407),
+    ('408 4 0 1 key display', row408),
+    ('409 4 0 1 object list', row409),
+    ('410 4 0 1 object tuple', row410),
+    ('411 4 0 1 object iterator', row411),
+    ('412 4 0 1 object display', row412),
+    ('413 4 0 1 attribute list', row413),
+    ('414 4 0 1 attribute tuple', row414),
+    ('415 4 0 1 attribute iterator', row415),
+    ('416 4 0 1 attribute display', row416),
+    ('417 4 0 1 item list', row417),
+    ('418 4 0 1 item tuple', row418),
+    ('419 4 0 1 item iterator', row419),
+    ('420 4 0 1 item display', row420),
+    ('421 4 0 2 key list', row421),
+    ('422 4 0 2 key tuple', row422),
+    ('423 4 0 2 key iterator', row423),
+    ('424 4 0 2 key display', row424),
+    ('425 4 0 2 object list', row425),
+    ('426 4 0 2 object tuple', row426),
+    ('427 4 0 2 object iterator', row427),
+    ('428 4 0 2 object display', row428),
+    ('429 4 0 2 attribute list', row429),
+    ('430 4 0 2 attribute tuple', row430),
+    ('431 4 0 2 attribute iterator', row431),
+    ('432 4 0 2 attribute display', row432),
+    ('433 4 0 2 item list', row433),
+    ('434 4 0 2 item tuple', row434),
+    ('435 4 0 2 item iterator', row435),
+    ('436 4 0 2 item display', row436),
+    ('437 4 0 3 key list', row437),
+    ('438 4 0 3 key tuple', row438),
+    ('439 4 0 3 key iterator', row439),
+    ('440 4 0 3 key display', row440),
+    ('441 4 0 3 object list', row441),
+    ('442 4 0 3 object tuple', row442),
+    ('443 4 0 3 object iterator', row443),
+    ('444 4 0 3 object display', row444),
+    ('445 4 0 3 attribute list', row445),
+    ('446 4 0 3 attribute tuple', row446),
+    ('447 4 0 3 attribute iterator', row447),
+    ('448 4 0 3 attribute display', row448),
+    ('449 4 0 3 item list', row449),
+    ('450 4 0 3 item tuple', row450),
+    ('451 4 0 3 item iterator', row451),
+    ('452 4 0 3 item display', row452),
+    ('453 4 1 0 key list', row453),
+    ('454 4 1 0 key tuple', row454),
+    ('455 4 1 0 key iterator', row455),
+    ('456 4 1 0 key display', row456),
+    ('457 4 1 0 object list', row457),
+    ('458 4 1 0 object tuple', row458),
+    ('459 4 1 0 object iterator', row459),
+    ('460 4 1 0 object display', row460),
+    ('461 4 1 0 attribute list', row461),
+    ('462 4 1 0 attribute tuple', row462),
+    ('463 4 1 0 attribute iterator', row463),
+    ('464 4 1 0 attribute display', row464),
+    ('465 4 1 0 item list', row465),
+    ('466 4 1 0 item tuple', row466),
+    ('467 4 1 0 item iterator', row467),
+    ('468 4 1 0 item display', row468),
+    ('469 4 1 1 key list', row469),
+    ('470 4 1 1 key tuple', row470),
+    ('471 4 1 1 key iterator', row471),
+    ('472 4 1 1 key display', row472),
+    ('473 4 1 1 object list', row473),
+    ('474 4 1 1 object tuple', row474),
+    ('475 4 1 1 object iterator', row475),
+    ('476 4 1 1 object display', row476),
+    ('477 4 1 1 attribute list', row477),
+    ('478 4 1 1 attribute tuple', row478),
+    ('479 4 1 1 attribute iterator', row479),
+    ('480 4 1 1 attribute display', row480),
+    ('481 4 1 1 item list', row481),
+    ('482 4 1 1 item tuple', row482),
+    ('483 4 1 1 item iterator', row483),
+    ('484 4 1 1 item display', row484),
+    ('485 4 1 2 key list', row485),
+    ('486 4 1 2 key tuple', row486),
+    ('487 4 1 2 key iterator', row487),
+    ('488 4 1 2 key display', row488),
+    ('489 4 1 2 object list', row489),
+    ('490 4 1 2 object tuple', row490),
+    ('491 4 1 2 object iterator', row491),
+    ('492 4 1 2 object display', row492),
+    ('493 4 1 2 attribute list', row493),
+    ('494 4 1 2 attribute tuple', row494),
+    ('495 4 1 2 attribute iterator', row495),
+    ('496 4 1 2 attribute display', row496),
+    ('497 4 1 2 item list', row497),
+    ('498 4 1 2 item tuple', row498),
+    ('499 4 1 2 item iterator', row499),
+    ('500 4 1 2 item display', row500),
+    ('501 4 1 3 key list', row501),
+    ('502 4 1 3 key tuple', row502),
+    ('503 4 1 3 key iterator', row503),
+    ('504 4 1 3 key display', row504),
+    ('505 4 1 3 object list', row505),
+    ('506 4 1 3 object tuple', row506),
+    ('507 4 1 3 object iterator', row507),
+    ('508 4 1 3 object display', row508),
+    ('509 4 1 3 attribute list', row509),
+    ('510 4 1 3 attribute tuple', row510),
+    ('511 4 1 3 attribute iterator', row511),
+    ('512 4 1 3 attribute display', row512),
+    ('513 4 1 3 item list', row513),
+    ('514 4 1 3 item tuple', row514),
+    ('515 4 1 3 item iterator', row515),
+    ('516 4 1 3 item display', row516),
+    ('517 4 2 0 key list', row517),
+    ('518 4 2 0 key tuple', row518),
+    ('519 4 2 0 key iterator', row519),
+    ('520 4 2 0 key display', row520),
+    ('521 4 2 0 object list', row521),
+    ('522 4 2 0 object tuple', row522),
+    ('523 4 2 0 object iterator', row523),
+    ('524 4 2 0 object display', row524),
+    ('525 4 2 0 attribute list', row525),
+    ('526 4 2 0 attribute tuple', row526),
+    ('527 4 2 0 attribute iterator', row527),
+    ('528 4 2 0 attribute display', row528),
+    ('529 4 2 0 item list', row529),
+    ('530 4 2 0 item tuple', row530),
+    ('531 4 2 0 item iterator', row531),
+    ('532 4 2 0 item display', row532),
+    ('533 4 2 1 key list', row533),
+    ('534 4 2 1 key tuple', row534),
+    ('535 4 2 1 key iterator', row535),
+    ('536 4 2 1 key display', row536),
+    ('537 4 2 1 object list', row537),
+    ('538 4 2 1 object tuple', row538),
+    ('539 4 2 1 object iterator', row539),
+    ('540 4 2 1 object display', row540),
+    ('541 4 2 1 attribute list', row541),
+    ('542 4 2 1 attribute tuple', row542),
+    ('543 4 2 1 attribute iterator', row543),
+    ('544 4 2 1 attribute display', row544),
+    ('545 4 2 1 item list', row545),
+    ('546 4 2 1 item tuple', row546),
+    ('547 4 2 1 item iterator', row547),
+    ('548 4 2 1 item display', row548),
+    ('549 4 2 2 key list', row549),
+    ('550 4 2 2 key tuple', row550),
+    ('551 4 2 2 key iterator', row551),
+    ('552 4 2 2 key display', row552),
+    ('553 4 2 2 object list', row553),
+    ('554 4 2 2 object tuple', row554),
+    ('555 4 2 2 object iterator', row555),
+    ('556 4 2 2 object display', row556),
+    ('557 4 2 2 attribute list', row557),
+    ('558 4 2 2 attribute tuple', row558),
+    ('559 4 2 2 attribute iterator', row559),
+    ('560 4 2 2 attribute display', row560),
+    ('561 4 2 2 item list', row561),
+    ('562 4 2 2 item tuple', row562),
+    ('563 4 2 2 item iterator', row563),
+    ('564 4 2 2 item display', row564),
+    ('565 4 2 3 key list', row565),
+    ('566 4 2 3 key tuple', row566),
+    ('567 4 2 3 key iterator', row567),
+    ('568 4 2 3 key display', row568),
+    ('569 4 2 3 object list', row569),
+    ('570 4 2 3 object tuple', row570),
+    ('571 4 2 3 object iterator', row571),
+    ('572 4 2 3 object display', row572),
+    ('573 4 2 3 attribute list', row573),
+    ('574 4 2 3 attribute tuple', row574),
+    ('575 4 2 3 attribute iterator', row575),
+    ('576 4 2 3 attribute display', row576),
+    ('577 4 2 3 item list', row577),
+    ('578 4 2 3 item tuple', row578),
+    ('579 4 2 3 item iterator', row579),
+    ('580 4 2 3 item display', row580),
+    ('581 4 3 0 key list', row581),
+    ('582 4 3 0 key tuple', row582),
+    ('583 4 3 0 key iterator', row583),
+    ('584 4 3 0 key display', row584),
+    ('585 4 3 0 object list', row585),
+    ('586 4 3 0 object tuple', row586),
+    ('587 4 3 0 object iterator', row587),
+    ('588 4 3 0 object display', row588),
+    ('589 4 3 0 attribute list', row589),
+    ('590 4 3 0 attribute tuple', row590),
+    ('591 4 3 0 attribute iterator', row591),
+    ('592 4 3 0 attribute display', row592),
+    ('593 4 3 0 item list', row593),
+    ('594 4 3 0 item tuple', row594),
+    ('595 4 3 0 item iterator', row595),
+    ('596 4 3 0 item display', row596),
+    ('597 4 3 1 key list', row597),
+    ('598 4 3 1 key tuple', row598),
+    ('599 4 3 1 key iterator', row599),
+    ('600 4 3 1 key display', row600),
+    ('601 4 3 1 object list', row601),
+    ('602 4 3 1 object tuple', row602),
+    ('603 4 3 1 object iterator', row603),
+    ('604 4 3 1 object display', row604),
+    ('605 4 3 1 attribute list', row605),
+    ('606 4 3 1 attribute tuple', row606),
+    ('607 4 3 1 attribute iterator', row607),
+    ('608 4 3 1 attribute display', row608),
+    ('609 4 3 1 item list', row609),
+    ('610 4 3 1 item tuple', row610),
+    ('611 4 3 1 item iterator', row611),
+    ('612 4 3 1 item display', row612),
+    ('613 4 3 2 key list', row613),
+    ('614 4 3 2 key tuple', row614),
+    ('615 4 3 2 key iterator', row615),
+    ('616 4 3 2 key display', row616),
+    ('617 4 3 2 object list', row617),
+    ('618 4 3 2 object tuple', row618),
+    ('619 4 3 2 object iterator', row619),
+    ('620 4 3 2 object display', row620),
+    ('621 4 3 2 attribute list', row621),
+    ('622 4 3 2 attribute tuple', row622),
+    ('623 4 3 2 attribute iterator', row623),
+    ('624 4 3 2 attribute display', row624),
+    ('625 4 3 2 item list', row625),
+    ('626 4 3 2 item tuple', row626),
+    ('627 4 3 2 item iterator', row627),
+    ('628 4 3 2 item display', row628),
+    ('629 4 3 3 key list', row629),
+    ('630 4 3 3 key tuple', row630),
+    ('631 4 3 3 key iterator', row631),
+    ('632 4 3 3 key display', row632),
+    ('633 4 3 3 object list', row633),
+    ('634 4 3 3 object tuple', row634),
+    ('635 4 3 3 object iterator', row635),
+    ('636 4 3 3 object display', row636),
+    ('637 4 3 3 attribute list', row637),
+    ('638 4 3 3 attribute tuple', row638),
+    ('639 4 3 3 attribute iterator', row639),
+    ('640 4 3 3 attribute display', row640),
+    ('641 4 3 3 item list', row641),
+    ('642 4 3 3 item tuple', row642),
+    ('643 4 3 3 item iterator', row643),
+    ('644 4 3 3 item display', row644),
+]
+for label, row in ROWS:
+    LOG.clear()
+    try:
+        row()
+    except ValueError:
+        LOG.append('caught')
+    print(label, '|', ' '.join(LOG))

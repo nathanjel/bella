@@ -1,0 +1,17 @@
+# mypy: ignore-errors
+class Swapping:
+    first = True
+    def __hash__(self):
+        return 0
+    def __eq__(self, other):
+        print("eq")
+        if self.first:
+            self.first = False
+            target.intersection_update(other_set)
+            target.intersection_update(other_set)
+            return True
+        return False
+
+target = {Swapping(), 1, 2, 3, 4}
+other_set = set(target)
+print(0 in target)

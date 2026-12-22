@@ -1,0 +1,18 @@
+class Recording:
+    def __init__(self, name: str) -> None:
+        self.name = name
+    def __del__(self) -> None:
+        print(self.name)
+    def __lt__(self, other: object) -> bool:
+        del self, other
+        raise ValueError
+
+try:
+    for item in [None, Recording("iterator")]:
+        print(Recording("left") < Recording("middle") < 0)
+except ValueError:
+    print("caught")
+
+match (Recording("first"), 1 < 2 < 3, Recording("last")):
+    case (_, True, _):
+        print("matched")

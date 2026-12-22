@@ -1,0 +1,26 @@
+# mypy: ignore-errors
+class Recording:
+    def __init__(self, value):
+        self.value = value
+    def __hash__(self):
+        return self.value
+    def __eq__(self, other):
+        return self.value == other
+    def __del__(self):
+        print(self.value)
+
+class Raising:
+    def __hash__(self):
+        return 2
+    def __eq__(self, other):
+        left.clear()
+        right.clear()
+        del other
+        raise ValueError
+
+left = {Raising()}
+right = {Recording(1), Recording(2)}
+try:
+    right - left
+except ValueError:
+    print("caught")

@@ -606,6 +606,14 @@ class _Translator:
         hidden = _hidden(code)
         arguments: set[str] = {p.name for p in code.params if code.kind != "generator" or moved_on_use(p.name, hidden)}
         self.unwind_synthetic((_synthetic_stored(code.body, hidden) | arguments) & hidden, body_indent + 1, first)
+        if dict(code.meta).get("inlined", False):
+            # an inlined comprehension's variables are let go of before the exception leaves it (CPython restores what
+            # they shadowed, then raises again; the C++ of its code unwinds its frame): the host's function would keep
+            # them in the traceback until a handler has run (review A93, RL-1332). The last of the code's variables first
+            own = [v for v in code.varnames if v not in hidden and v not in code.cellvars and v not in code.freevars
+                   and v not in {p.name for p in code.params}]
+            for v in reversed(own):
+                self.out.add(body_indent + 1, f"{v} = None", first)
         self.out.add(body_indent + 1, "raise", first)
         return name
 
@@ -765,14 +773,22 @@ class _Translator:
                 if flag:
                     add(indent, f"{flag} = False", line)
                 inner = indent
+                left = self.fresh("left") if holds else ""
                 if holds:
+                    add(indent, f"{left} = True", line)
                     add(indent, "try:", line)
                     inner = indent + 1
                 add(inner, "while True:", line)
                 self.block(body, code, inner + 1, line, sources, flag or "")
                 if holds:
+                    # left by Break, EndLoop or Return the loop lets go of what it holds; on an exception they die by the
+                    # unwinding rule, like any temporary: after what the body made, which is newer (review A93, RL-1328)
+                    add(indent, f"except {RESERVED}BE:", line)
+                    add(indent + 1, f"{left} = False", line)
+                    add(indent + 1, "raise", line)
                     add(indent, "finally:", line)
-                    add(indent + 1, " = ".join(a(h) for h in holds) + " = None", line)
+                    add(indent + 1, f"if {left}:", line)
+                    add(indent + 2, " = ".join(a(h) for h in holds) + " = None", line)
                 if flag:
                     add(indent, f"if {flag}:", line)
                     line = self.block(orelse, code, indent + 1, line, sources, loop_flag)
@@ -786,10 +802,13 @@ class _Translator:
                 add(indent, "break", line)
             case G.Return(v):
                 if isinstance(v, G.Temp):
-                    # Return consumes its value: a `finally` that runs on the way out cannot use it
+                    # Return consumes its value: a `finally` that runs on the way out cannot use it. Nor does a variable
+                    # of the frame keep it: the host holds the value it returns on its own stack while the `finally` blocks
+                    # run, and lets go of it when one of them raises, before any handler (review A93, RL-1331's half that
+                    # was the evaluator's: the traceback's frame kept it past the caller's handler)
                     add(indent, f"{RESERVED}ret = {a(v)}", line)
                     add(indent, f"del {a(v)}", line)
-                    add(indent, f"return {RESERVED}ret", line)
+                    add(indent, f"return ({RESERVED}ret, ({RESERVED}ret := None))[0]", line)
                 else:
                     add(indent, f"return {a(v)}", line)
             case G.Raise(exc, cause, has_cause):
@@ -805,22 +824,32 @@ class _Translator:
                 raise Unsupported(f"eval2: statement {type(s).__name__}")
         return line
 
+    def region(self, body: tuple[G.Stmt, ...], code: G.Code, indent: int, line: int, sources: dict[int, G.Op],
+               loop_flag: str | None) -> int:
+        """A block that is a region of its own (a `try` statement's body, a handler's test and its body, the `else` block,
+        the `finally` block; docs/l2.md section 8): an exception that leaves it lets go of the temporaries it assigned,
+        newest first, then of the synthetic variables it stored, before anything outside it runs: the `finally` block, a
+        handler around (review A93, RL-1330: only the body was one, and what a handler or an `else` block had made lived
+        through the `finally` block)."""
+        add = self.out.add
+        temps = sorted(_assigned(body))
+        synthetic = _synthetic_stored(body, _hidden(code))
+        if not temps and not synthetic:
+            return self.block(body, code, indent, line, sources, loop_flag)
+        add(indent, "try:", line)
+        line = self.block(body, code, indent + 1, line, sources, loop_flag)
+        add(indent, f"except {RESERVED}BE as {RESERVED}u:", line)
+        add(indent + 1, f"{RESERVED}R.strip({RESERVED}u)", line)
+        self.unwind(temps, indent + 1, line)
+        self.unwind_synthetic(synthetic, indent + 1, line)
+        add(indent + 1, "raise", line)
+        return line
+
     def try_(self, s: G.Try, code: G.Code, indent: int, line: int, sources: dict[int, G.Op],
              loop_flag: str | None) -> int:
         add = self.out.add
-        temps = sorted(_assigned(s.body))
-        synthetic = _synthetic_stored(s.body, _hidden(code))
         add(indent, "try:", line)
-        if temps or synthetic:
-            add(indent + 1, "try:", line)
-            self.block(s.body, code, indent + 2, line, sources, loop_flag)
-            add(indent + 1, f"except {RESERVED}BE as {RESERVED}u:", line)
-            add(indent + 2, f"{RESERVED}R.strip({RESERVED}u)", line)
-            self.unwind(temps, indent + 2, line)
-            self.unwind_synthetic(synthetic, indent + 2, line)
-            add(indent + 2, "raise", line)
-        else:
-            self.block(s.body, code, indent + 1, line, sources, loop_flag)
+        self.region(s.body, code, indent + 1, line, sources, loop_flag)
         if s.handlers:
             exc = self.fresh("x")
             add(indent, f"except {RESERVED}BE as {exc}:", line)
@@ -829,7 +858,7 @@ class _Translator:
             for h in s.handlers:
                 # a clause's type is evaluated only when the clauses before it did not match
                 if h.match:
-                    self.block(h.match, code, inner, line, sources, loop_flag)
+                    self.region(h.match, code, inner, line, sources, loop_flag)
                 test = "True" if h.type is None else f"{RESERVED}R.match({exc}, {self.atom(h.type)})"
                 add(inner, f"if {test}:", line)
                 body_indent = inner + 1
@@ -838,12 +867,12 @@ class _Translator:
                 if h.name is not None:
                     add(body_indent, self.store(h.name, exc), line)
                     add(body_indent, "try:", line)
-                    self.block(h.body, code, body_indent + 1, line, sources, loop_flag)
+                    self.region(h.body, code, body_indent + 1, line, sources, loop_flag)
                     add(body_indent, "finally:", line)
                     add(body_indent + 1, self.store(h.name, "None"), line)
                     add(body_indent + 1, self.delete(h.name), line)
                 else:
-                    self.block(h.body, code, body_indent, line, sources, loop_flag)
+                    self.region(h.body, code, body_indent, line, sources, loop_flag)
                 add(inner, "else:", line)
                 if h.type is not None:
                     add(inner + 1, f"del {self.atom(h.type)}", line)
@@ -853,10 +882,10 @@ class _Translator:
             if not s.handlers:
                 raise Unsupported("eval2: try/else without handlers")
             add(indent, "else:", line)
-            line = self.block(s.orelse, code, indent + 1, line, sources, loop_flag)
+            line = self.region(s.orelse, code, indent + 1, line, sources, loop_flag)
         if s.finalbody:
             add(indent, "finally:", line)
-            line = self.block(s.finalbody, code, indent + 1, line, sources, loop_flag)
+            line = self.region(s.finalbody, code, indent + 1, line, sources, loop_flag)
         if not s.handlers and not s.finalbody:
             add(indent, "finally:", line)
             add(indent + 1, "pass", line)

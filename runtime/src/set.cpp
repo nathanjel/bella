@@ -63,8 +63,13 @@ bool table_changed(const SetObject* s, std::uint64_t tables, std::size_t size, s
     return s->table.size() != size || (size != MINSIZE && s->tables != tables) || s->table[k].key != startkey;
 }
 
-// the entry holding key, or the end of the table
-std::size_t lookkey(SetObject* s, Obj key, std::int64_t hash) {
+// PyFrozenSet_CheckExact
+bool exact_frozenset(const SetObject* s) { return s->frozen && s->cls == types().frozenset; }
+
+// the entry holding key, or the end of the table. `same_first` is set_compare_frozenset, which set_lookkey chooses for an
+// exact frozenset and frozenset.__contains__ for any: an entry that is the key itself is found before the hashes are
+// compared, so under whatever hash it was stored (review A94, RL-1340); a set compares the hashes first
+std::size_t lookkey(SetObject* s, Obj key, std::int64_t hash, bool same_first) {
 restart:
     std::size_t mask = s->table.size() - 1;
     std::size_t i = static_cast<std::size_t>(hash) & mask;
@@ -74,7 +79,7 @@ restart:
         for (std::size_t k = i;; ++k) {
             auto& e = s->table[k];
             if (empty(e)) return s->table.size();
-            if (active(e) && e.hash == hash) {
+            if (active(e) && (e.hash == hash || (same_first && e.key == key))) {
                 Obj startkey = e.key;
                 std::uint64_t tables = s->tables;
                 std::size_t size = s->table.size();
@@ -88,6 +93,7 @@ restart:
         i = (i * 5 + 1 + perturb) & mask;
     }
 }
+std::size_t lookkey(SetObject* s, Obj key, std::int64_t hash) { return lookkey(s, key, hash, exact_frozenset(s)); }
 }  // namespace
 
 SetObject::SetObject(bool frozen_set) : Object(Kind::Set), table(MINSIZE), frozen(frozen_set) {
@@ -205,7 +211,9 @@ bool set_contains(SetObject* s, Obj key) {
         frozen_hash = true;                      // PyErr_Clear: the error is gone before the items are hashed
     }
     if (frozen_hash) hash = frozenset_hash(key);
-    return lookkey(s, key, hash) < s->table.size();
+    // membership in a frozenset is frozenset___contains___impl's whatever its class: a subclass's `in` is its __contains__
+    // (the method is no slot's wrapper, so the slot calls it)
+    return lookkey(s, key, hash, s->frozen) < s->table.size();
 }
 
 // set_remove_impl and set_discard_impl: set_discard_key first (the key's own hash, its error worded as a set element's,
@@ -273,8 +281,9 @@ void set_update(Obj setv, Obj iterable) {
         }
         return;
     }
+    Ref v;                                       // set_update_iterable_lock_held: on an error the iterator goes first, then the key
     Ref it = iter(iterable);
-    for (Ref v = for_next(it.get()); !is_end(v); v = next_after(v, it.get())) set_add(setv, v.get());
+    for (v = for_next(it.get()); !is_end(v); v = next_after(v, it.get())) set_add(setv, v.get());
 }
 
 // ---- set algebra and comparisons, as Objects/setobject.c computes them: the order keys go in
@@ -294,24 +303,34 @@ void clear_set(SetObject* s) {                   // set_clear_internal: emptied 
     s->table.assign(MINSIZE, SetObject::Entry{});
     ++s->tables;
     s->fill = s->used = 0;
-    s->finger = 0;
+    s->hash = -1;                                // set_empty_to_minsize; the cursor of pop stays where it was (RL-1339)
     for (auto& e : old) if (active(e)) decref(e.key);
 }
-// set_next over a live table: each key held while user code may run
+// set_next over a live table: each key held while user code may run. `key` is the caller's where the C, when a comparison
+// raises, lets go of something else before the key in hand (the result it was making, a set it made for the walk): the
+// caller declares it before that, so unwinding comes to it last (review A94, RL-1335)
 template <class F>
-void each_entry(SetObject* s, F f) {
+void each_entry(SetObject* s, Ref& key, F f) {
     for (std::size_t pos = 0; pos < s->table.size(); ++pos) {
         if (!active(s->table[pos])) continue;
-        Ref key = Ref::share(s->table[pos].key);
-        if (!f(key.get(), s->table[pos].hash)) return;
+        key = Ref::share(s->table[pos].key);
+        bool more = f(key.get(), s->table[pos].hash);
+        key = Ref{};
+        if (!more) return;
     }
+}
+template <class F>
+void each_entry(SetObject* s, F f) {
+    Ref key;
+    each_entry(s, key, f);
 }
 Ref intersection(Obj sov, Obj otherv) {
     if (sov == otherv) return copy_set(sov);
+    Ref held;                                    // on an error the result goes first, then the key
     Ref result = new_set_like(sov);
     SetObject *so = as_set(sov), *other = as_set(otherv);
     if (other->used > so->used) std::swap(so, other);
-    each_entry(other, [&](Obj key, std::int64_t hash) {
+    each_entry(other, held, [&](Obj key, std::int64_t hash) {
         if (contains_entry(so, key, hash)) set_add_hashed(result.get(), key, hash);
         return true;
     });
@@ -320,10 +339,11 @@ Ref intersection(Obj sov, Obj otherv) {
 // the iterable's side of set_intersection: stops once the result is as large as so
 Ref intersection_any(Obj sov, Obj otherv) {
     if (sov == otherv || is_kind(otherv, Kind::Set)) return intersection(sov, otherv);
+    Ref v;                                       // on an error the iterator goes first, then the result, then the key
     Ref result = new_set_like(sov);
     SetObject* so = as_set(sov);
     Ref it = iter(otherv);
-    for (Ref v = for_next(it.get()); !is_end(v); v = next_after(v, it.get())) {
+    for (v = for_next(it.get()); !is_end(v); v = next_after(v, it.get())) {
         std::int64_t hash = hash_of(v.get());    // PyObject_Hash, in its plain words
         if (contains_entry(so, v.get(), hash)) {
             set_add_hashed(result.get(), v.get(), hash);
@@ -338,14 +358,16 @@ void difference_update(Obj sov, Obj otherv) {    // set_difference_update_intern
     if (sov == otherv) return clear_set(as_set(sov));
     SetObject* so = as_set(sov);
     if (is_kind(otherv, Kind::Set)) {
+        Ref held;                                // on an error the set walked goes first, then the key
         Ref other = (as_set(otherv)->used >> 3) > so->used ? intersection(sov, otherv) : Ref::share(otherv);
-        each_entry(as_set(other.get()), [&](Obj key, std::int64_t hash) {
+        each_entry(as_set(other.get()), held, [&](Obj key, std::int64_t hash) {
             discard_entry(so, key, hash);
             return true;
         });
     } else {
+        Ref v;                                   // on an error the iterator goes first, then the key
         Ref it = iter(otherv);
-        for (Ref v = for_next(it.get()); !is_end(v); v = next_after(v, it.get())) discard_entry(so, v.get(), set_key_hash(v.get()));
+        for (v = for_next(it.get()); !is_end(v); v = next_after(v, it.get())) discard_entry(so, v.get(), set_key_hash(v.get()));
     }
     if (so->fill - so->used <= (so->table.size() - 1) / 4) return;    // more than a quarter are dummies: resized away
     resize(so, so->used > 50000 ? so->used * 2 : so->used * 4);
@@ -363,8 +385,9 @@ Ref difference(Obj sov, Obj otherv) {            // set_difference_untracked
     else if (plain_dict(otherv)) other_size = static_cast<Dict*>(otherv.object())->used;
     else return copy_and_difference(sov, otherv);
     if ((so->used >> 2) > other_size) return copy_and_difference(sov, otherv);
+    Ref held;                                    // on an error the result goes first, then the key
     Ref result = new_set_like(sov);
-    each_entry(so, [&](Obj key, std::int64_t hash) {
+    each_entry(so, held, [&](Obj key, std::int64_t hash) {
         bool found = is_kind(otherv, Kind::Set) ? contains_entry(as_set(otherv), key, hash)
                                                 : !dict_find(static_cast<Dict*>(otherv.object()), key, hash).is_unset();
         if (!found) set_add_hashed(result.get(), key, hash);
@@ -407,12 +430,15 @@ bool issubset(SetObject* so, SetObject* other) {
     each_entry(so, [&](Obj key, std::int64_t hash) { return all = contains_entry(other, key, hash); });
     return all;
 }
+bool kept_hashes_differ(const SetObject* a, const SetObject* b) { return a->hash != -1 && b->hash != -1 && a->hash != b->hash; }
 void swap_bodies(SetObject* a, SetObject* b) {   // set_swap_bodies; a finger stays where it is
     std::swap(a->table, b->table);
     ++a->tables;
     ++b->tables;
     std::swap(a->fill, b->fill);
     std::swap(a->used, b->used);
+    if (a->frozen && b->frozen) std::swap(a->hash, b->hash);
+    else a->hash = b->hash = -1;
 }
 }  // namespace
 
@@ -451,8 +477,9 @@ Ref set_compare(CmpOp op, Obj v, Obj w) {         // set_richcompare
     if (!is_kind(v, Kind::Set) || !is_kind(w, Kind::Set)) return Ref::steal(Obj::of(NOTIMPLEMENTED));
     SetObject *a = as_set(v), *b = as_set(w);
     switch (op) {
-        case CmpOp::Eq: return Ref::steal(boolean(a->used == b->used && issubset(a, b)));
-        case CmpOp::Ne: return Ref::steal(boolean(!(a->used == b->used && issubset(a, b))));
+        // two frozensets whose hashes were asked for and differ are unequal without an element compared (RL-1336)
+        case CmpOp::Eq: return Ref::steal(boolean(a->used == b->used && !kept_hashes_differ(a, b) && issubset(a, b)));
+        case CmpOp::Ne: return Ref::steal(boolean(!(a->used == b->used && !kept_hashes_differ(a, b) && issubset(a, b))));
         case CmpOp::Le: return Ref::steal(boolean(issubset(a, b)));
         case CmpOp::Ge: return Ref::steal(boolean(issubset(b, a)));
         case CmpOp::Lt: return Ref::steal(boolean(a->used < b->used && issubset(a, b)));

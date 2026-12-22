@@ -1,0 +1,191 @@
+
+from collections.abc import Callable
+events: list[str] = []
+mode = ''
+flag = True
+class Recording:
+    def __init__(self, label:str) -> None:
+        self.label = label
+        events.append('+'+label)
+    def __del__(self) -> None:
+        events.append('-'+self.label)
+    def __hash__(self) -> int:
+        return ord(self.label[0])
+    def __setitem__(self,key:object,value:object) -> None:
+        events.append('set')
+    def __bool__(self) -> bool:
+        events.append('?'+self.label)
+        return self.label != 'n'
+    def __lt__(self, other:object) -> bool:
+        label=self.label
+        events.append('<'+label)
+        if mode == 'keep'+label:
+            raise ValueError
+        del self, other
+        if mode == 'drop'+label:
+            raise ValueError
+        return mode != 'false'+label
+    def __gt__(self, other:object) -> bool:
+        return True
+    def __contains__(self, other:object) -> bool:
+        events.append('in'+self.label)
+        if mode == 'keep'+self.label:
+            raise ValueError
+        label=self.label
+        del self, other
+        if mode == 'drop'+label:
+            raise ValueError
+        return mode != 'false'+label
+    def __call__(self,*args:object,**kwargs:object) -> object:
+        events.append('call')
+        return Recording('r')
+    def make(self, value:object) -> Recording:
+        return Recording('b')
+    def __getitem__(self,key:object) -> Recording:
+        events.append('get')
+        del self,key
+        if mode == 'get':
+            raise ValueError
+        return Recording('b')
+    @property
+    def read(self) -> Recording:
+        del self
+        if mode == 'get':
+            raise ValueError
+        return Recording('b')
+    def __add__(self,other:object) -> Recording:
+        return Recording('sum')
+
+def fail() -> object:
+    events.append('!')
+    raise ValueError
+
+def collect(*args:object,**kwargs:object) -> object:
+    events.append('collect')
+    return None
+
+def run(i:int, plan:str, test:Callable[[], object]) -> None:
+    global mode
+    mode = plan
+    events.clear()
+    try:
+        test()
+        events.append('ok')
+    except Exception as error:
+        events.append(type(error).__name__)
+    print(i,plan,' '.join(events))
+
+run(0,"ok",lambda: Recording('f')(Recording('p'), [Recording('g') for v in (None,Recording('i')) if v is None and (Recording('a') < Recording('b') < Recording('c'))], Recording('q')))
+run(1,"falsea",lambda: Recording('f')(Recording('p'), [Recording('g') for v in (None,Recording('i')) if v is None and (Recording('a') < Recording('b') < Recording('c'))], Recording('q')))
+run(2,"falseb",lambda: Recording('f')(Recording('p'), [Recording('g') for v in (None,Recording('i')) if v is None and (Recording('a') < Recording('b') < Recording('c'))], Recording('q')))
+run(3,"dropa",lambda: Recording('f')(Recording('p'), [Recording('g') for v in (None,Recording('i')) if v is None and (Recording('a') < Recording('b') < Recording('c'))], Recording('q')))
+run(4,"dropb",lambda: Recording('f')(Recording('p'), [Recording('g') for v in (None,Recording('i')) if v is None and (Recording('a') < Recording('b') < Recording('c'))], Recording('q')))
+run(5,"keepa",lambda: Recording('f')(Recording('p'), [Recording('g') for v in (None,Recording('i')) if v is None and (Recording('a') < Recording('b') < Recording('c'))], Recording('q')))
+run(6,"keepb",lambda: Recording('f')(Recording('p'), [Recording('g') for v in (None,Recording('i')) if v is None and (Recording('a') < Recording('b') < Recording('c'))], Recording('q')))
+run(7,"ok",lambda: Recording('f')(Recording('p'), [Recording('g') for v in (None,Recording('i')) if v is not None and (Recording('a') < Recording('b') < Recording('c'))], Recording('q')))
+run(8,"falsea",lambda: Recording('f')(Recording('p'), [Recording('g') for v in (None,Recording('i')) if v is not None and (Recording('a') < Recording('b') < Recording('c'))], Recording('q')))
+run(9,"falseb",lambda: Recording('f')(Recording('p'), [Recording('g') for v in (None,Recording('i')) if v is not None and (Recording('a') < Recording('b') < Recording('c'))], Recording('q')))
+run(10,"dropa",lambda: Recording('f')(Recording('p'), [Recording('g') for v in (None,Recording('i')) if v is not None and (Recording('a') < Recording('b') < Recording('c'))], Recording('q')))
+run(11,"dropb",lambda: Recording('f')(Recording('p'), [Recording('g') for v in (None,Recording('i')) if v is not None and (Recording('a') < Recording('b') < Recording('c'))], Recording('q')))
+run(12,"keepa",lambda: Recording('f')(Recording('p'), [Recording('g') for v in (None,Recording('i')) if v is not None and (Recording('a') < Recording('b') < Recording('c'))], Recording('q')))
+run(13,"keepb",lambda: Recording('f')(Recording('p'), [Recording('g') for v in (None,Recording('i')) if v is not None and (Recording('a') < Recording('b') < Recording('c'))], Recording('q')))
+run(14,"ok",lambda: Recording('f')(Recording('p'), [Recording('g') for v in (None,Recording('i')) if v is None or (Recording('a') < Recording('b') < Recording('c'))], Recording('q')))
+run(15,"falsea",lambda: Recording('f')(Recording('p'), [Recording('g') for v in (None,Recording('i')) if v is None or (Recording('a') < Recording('b') < Recording('c'))], Recording('q')))
+run(16,"falseb",lambda: Recording('f')(Recording('p'), [Recording('g') for v in (None,Recording('i')) if v is None or (Recording('a') < Recording('b') < Recording('c'))], Recording('q')))
+run(17,"dropa",lambda: Recording('f')(Recording('p'), [Recording('g') for v in (None,Recording('i')) if v is None or (Recording('a') < Recording('b') < Recording('c'))], Recording('q')))
+run(18,"dropb",lambda: Recording('f')(Recording('p'), [Recording('g') for v in (None,Recording('i')) if v is None or (Recording('a') < Recording('b') < Recording('c'))], Recording('q')))
+run(19,"keepa",lambda: Recording('f')(Recording('p'), [Recording('g') for v in (None,Recording('i')) if v is None or (Recording('a') < Recording('b') < Recording('c'))], Recording('q')))
+run(20,"keepb",lambda: Recording('f')(Recording('p'), [Recording('g') for v in (None,Recording('i')) if v is None or (Recording('a') < Recording('b') < Recording('c'))], Recording('q')))
+run(21,"ok",lambda: Recording('f')(Recording('p'), [Recording('g') if v is None else (Recording('a') < Recording('b') < Recording('c')) for v in (None,1,Recording('j')) if v == 1], Recording('q')))
+run(22,"falsea",lambda: Recording('f')(Recording('p'), [Recording('g') if v is None else (Recording('a') < Recording('b') < Recording('c')) for v in (None,1,Recording('j')) if v == 1], Recording('q')))
+run(23,"falseb",lambda: Recording('f')(Recording('p'), [Recording('g') if v is None else (Recording('a') < Recording('b') < Recording('c')) for v in (None,1,Recording('j')) if v == 1], Recording('q')))
+run(24,"dropa",lambda: Recording('f')(Recording('p'), [Recording('g') if v is None else (Recording('a') < Recording('b') < Recording('c')) for v in (None,1,Recording('j')) if v == 1], Recording('q')))
+run(25,"dropb",lambda: Recording('f')(Recording('p'), [Recording('g') if v is None else (Recording('a') < Recording('b') < Recording('c')) for v in (None,1,Recording('j')) if v == 1], Recording('q')))
+run(26,"keepa",lambda: Recording('f')(Recording('p'), [Recording('g') if v is None else (Recording('a') < Recording('b') < Recording('c')) for v in (None,1,Recording('j')) if v == 1], Recording('q')))
+run(27,"keepb",lambda: Recording('f')(Recording('p'), [Recording('g') if v is None else (Recording('a') < Recording('b') < Recording('c')) for v in (None,1,Recording('j')) if v == 1], Recording('q')))
+run(28,"ok",lambda: Recording('f')(Recording('p'), [Recording('g') if v is None else (Recording('a') < Recording('b') < Recording('c')) for v in (None,1)], Recording('q')))
+run(29,"falsea",lambda: Recording('f')(Recording('p'), [Recording('g') if v is None else (Recording('a') < Recording('b') < Recording('c')) for v in (None,1)], Recording('q')))
+run(30,"falseb",lambda: Recording('f')(Recording('p'), [Recording('g') if v is None else (Recording('a') < Recording('b') < Recording('c')) for v in (None,1)], Recording('q')))
+run(31,"dropa",lambda: Recording('f')(Recording('p'), [Recording('g') if v is None else (Recording('a') < Recording('b') < Recording('c')) for v in (None,1)], Recording('q')))
+run(32,"dropb",lambda: Recording('f')(Recording('p'), [Recording('g') if v is None else (Recording('a') < Recording('b') < Recording('c')) for v in (None,1)], Recording('q')))
+run(33,"keepa",lambda: Recording('f')(Recording('p'), [Recording('g') if v is None else (Recording('a') < Recording('b') < Recording('c')) for v in (None,1)], Recording('q')))
+run(34,"keepb",lambda: Recording('f')(Recording('p'), [Recording('g') if v is None else (Recording('a') < Recording('b') < Recording('c')) for v in (None,1)], Recording('q')))
+run(35,"ok",lambda: Recording('f')(Recording('p'), [Recording('g') if v is None else Recording('f')(Recording('h'),(Recording('a') < Recording('b') < Recording('c')),Recording('q')) for v in (None,1,Recording('i')) if v is None or v==1], Recording('q')))
+run(36,"falsea",lambda: Recording('f')(Recording('p'), [Recording('g') if v is None else Recording('f')(Recording('h'),(Recording('a') < Recording('b') < Recording('c')),Recording('q')) for v in (None,1,Recording('i')) if v is None or v==1], Recording('q')))
+run(37,"falseb",lambda: Recording('f')(Recording('p'), [Recording('g') if v is None else Recording('f')(Recording('h'),(Recording('a') < Recording('b') < Recording('c')),Recording('q')) for v in (None,1,Recording('i')) if v is None or v==1], Recording('q')))
+run(38,"dropa",lambda: Recording('f')(Recording('p'), [Recording('g') if v is None else Recording('f')(Recording('h'),(Recording('a') < Recording('b') < Recording('c')),Recording('q')) for v in (None,1,Recording('i')) if v is None or v==1], Recording('q')))
+run(39,"dropb",lambda: Recording('f')(Recording('p'), [Recording('g') if v is None else Recording('f')(Recording('h'),(Recording('a') < Recording('b') < Recording('c')),Recording('q')) for v in (None,1,Recording('i')) if v is None or v==1], Recording('q')))
+run(40,"keepa",lambda: Recording('f')(Recording('p'), [Recording('g') if v is None else Recording('f')(Recording('h'),(Recording('a') < Recording('b') < Recording('c')),Recording('q')) for v in (None,1,Recording('i')) if v is None or v==1], Recording('q')))
+run(41,"keepb",lambda: Recording('f')(Recording('p'), [Recording('g') if v is None else Recording('f')(Recording('h'),(Recording('a') < Recording('b') < Recording('c')),Recording('q')) for v in (None,1,Recording('i')) if v is None or v==1], Recording('q')))
+run(42,"ok",lambda: Recording('f')(Recording('p'), [Recording('g') for v in (None,1) if v is None or (Recording('a') < Recording('b') < Recording('c'))], Recording('q')))
+run(43,"falsea",lambda: Recording('f')(Recording('p'), [Recording('g') for v in (None,1) if v is None or (Recording('a') < Recording('b') < Recording('c'))], Recording('q')))
+run(44,"falseb",lambda: Recording('f')(Recording('p'), [Recording('g') for v in (None,1) if v is None or (Recording('a') < Recording('b') < Recording('c'))], Recording('q')))
+run(45,"dropa",lambda: Recording('f')(Recording('p'), [Recording('g') for v in (None,1) if v is None or (Recording('a') < Recording('b') < Recording('c'))], Recording('q')))
+run(46,"dropb",lambda: Recording('f')(Recording('p'), [Recording('g') for v in (None,1) if v is None or (Recording('a') < Recording('b') < Recording('c'))], Recording('q')))
+run(47,"keepa",lambda: Recording('f')(Recording('p'), [Recording('g') for v in (None,1) if v is None or (Recording('a') < Recording('b') < Recording('c'))], Recording('q')))
+run(48,"keepb",lambda: Recording('f')(Recording('p'), [Recording('g') for v in (None,1) if v is None or (Recording('a') < Recording('b') < Recording('c'))], Recording('q')))
+run(49,"ok",lambda: Recording('f')(Recording('p'), {Recording('g'):(Recording('a') < Recording('b') < Recording('c')) for v in (None,Recording('i')) if v is None}, Recording('q')))
+run(50,"falsea",lambda: Recording('f')(Recording('p'), {Recording('g'):(Recording('a') < Recording('b') < Recording('c')) for v in (None,Recording('i')) if v is None}, Recording('q')))
+run(51,"falseb",lambda: Recording('f')(Recording('p'), {Recording('g'):(Recording('a') < Recording('b') < Recording('c')) for v in (None,Recording('i')) if v is None}, Recording('q')))
+run(52,"dropa",lambda: Recording('f')(Recording('p'), {Recording('g'):(Recording('a') < Recording('b') < Recording('c')) for v in (None,Recording('i')) if v is None}, Recording('q')))
+run(53,"dropb",lambda: Recording('f')(Recording('p'), {Recording('g'):(Recording('a') < Recording('b') < Recording('c')) for v in (None,Recording('i')) if v is None}, Recording('q')))
+run(54,"keepa",lambda: Recording('f')(Recording('p'), {Recording('g'):(Recording('a') < Recording('b') < Recording('c')) for v in (None,Recording('i')) if v is None}, Recording('q')))
+run(55,"keepb",lambda: Recording('f')(Recording('p'), {Recording('g'):(Recording('a') < Recording('b') < Recording('c')) for v in (None,Recording('i')) if v is None}, Recording('q')))
+run(56,"ok",lambda: Recording('f')(Recording('p'), {Recording('g') for v in (None,Recording('i')) if v is None and (Recording('a') < Recording('b') < Recording('c'))}, Recording('q')))
+run(57,"falsea",lambda: Recording('f')(Recording('p'), {Recording('g') for v in (None,Recording('i')) if v is None and (Recording('a') < Recording('b') < Recording('c'))}, Recording('q')))
+run(58,"falseb",lambda: Recording('f')(Recording('p'), {Recording('g') for v in (None,Recording('i')) if v is None and (Recording('a') < Recording('b') < Recording('c'))}, Recording('q')))
+run(59,"dropa",lambda: Recording('f')(Recording('p'), {Recording('g') for v in (None,Recording('i')) if v is None and (Recording('a') < Recording('b') < Recording('c'))}, Recording('q')))
+run(60,"dropb",lambda: Recording('f')(Recording('p'), {Recording('g') for v in (None,Recording('i')) if v is None and (Recording('a') < Recording('b') < Recording('c'))}, Recording('q')))
+run(61,"keepa",lambda: Recording('f')(Recording('p'), {Recording('g') for v in (None,Recording('i')) if v is None and (Recording('a') < Recording('b') < Recording('c'))}, Recording('q')))
+run(62,"keepb",lambda: Recording('f')(Recording('p'), {Recording('g') for v in (None,Recording('i')) if v is None and (Recording('a') < Recording('b') < Recording('c'))}, Recording('q')))
+run(63,"ok",lambda: Recording('f')(Recording('p'), [Recording('f')(Recording('h'),(Recording('a') < Recording('b') < Recording('c')),Recording('k')) for v in (None,Recording('i')) for w in (None,Recording('j')) if v is None and w is None and flag], Recording('q')))
+run(64,"falsea",lambda: Recording('f')(Recording('p'), [Recording('f')(Recording('h'),(Recording('a') < Recording('b') < Recording('c')),Recording('k')) for v in (None,Recording('i')) for w in (None,Recording('j')) if v is None and w is None and flag], Recording('q')))
+run(65,"falseb",lambda: Recording('f')(Recording('p'), [Recording('f')(Recording('h'),(Recording('a') < Recording('b') < Recording('c')),Recording('k')) for v in (None,Recording('i')) for w in (None,Recording('j')) if v is None and w is None and flag], Recording('q')))
+run(66,"dropa",lambda: Recording('f')(Recording('p'), [Recording('f')(Recording('h'),(Recording('a') < Recording('b') < Recording('c')),Recording('k')) for v in (None,Recording('i')) for w in (None,Recording('j')) if v is None and w is None and flag], Recording('q')))
+run(67,"dropb",lambda: Recording('f')(Recording('p'), [Recording('f')(Recording('h'),(Recording('a') < Recording('b') < Recording('c')),Recording('k')) for v in (None,Recording('i')) for w in (None,Recording('j')) if v is None and w is None and flag], Recording('q')))
+run(68,"keepa",lambda: Recording('f')(Recording('p'), [Recording('f')(Recording('h'),(Recording('a') < Recording('b') < Recording('c')),Recording('k')) for v in (None,Recording('i')) for w in (None,Recording('j')) if v is None and w is None and flag], Recording('q')))
+run(69,"keepb",lambda: Recording('f')(Recording('p'), [Recording('f')(Recording('h'),(Recording('a') < Recording('b') < Recording('c')),Recording('k')) for v in (None,Recording('i')) for w in (None,Recording('j')) if v is None and w is None and flag], Recording('q')))
+run(70,"ok",lambda: Recording('f')(Recording('p'), [Recording('f')(Recording('h'),(Recording('a') < Recording('b') < Recording('c')),Recording('k')) for v in (None,Recording('i')) for w in (None,Recording('j')) if w is None and v is None], Recording('q')))
+run(71,"falsea",lambda: Recording('f')(Recording('p'), [Recording('f')(Recording('h'),(Recording('a') < Recording('b') < Recording('c')),Recording('k')) for v in (None,Recording('i')) for w in (None,Recording('j')) if w is None and v is None], Recording('q')))
+run(72,"falseb",lambda: Recording('f')(Recording('p'), [Recording('f')(Recording('h'),(Recording('a') < Recording('b') < Recording('c')),Recording('k')) for v in (None,Recording('i')) for w in (None,Recording('j')) if w is None and v is None], Recording('q')))
+run(73,"dropa",lambda: Recording('f')(Recording('p'), [Recording('f')(Recording('h'),(Recording('a') < Recording('b') < Recording('c')),Recording('k')) for v in (None,Recording('i')) for w in (None,Recording('j')) if w is None and v is None], Recording('q')))
+run(74,"dropb",lambda: Recording('f')(Recording('p'), [Recording('f')(Recording('h'),(Recording('a') < Recording('b') < Recording('c')),Recording('k')) for v in (None,Recording('i')) for w in (None,Recording('j')) if w is None and v is None], Recording('q')))
+run(75,"keepa",lambda: Recording('f')(Recording('p'), [Recording('f')(Recording('h'),(Recording('a') < Recording('b') < Recording('c')),Recording('k')) for v in (None,Recording('i')) for w in (None,Recording('j')) if w is None and v is None], Recording('q')))
+run(76,"keepb",lambda: Recording('f')(Recording('p'), [Recording('f')(Recording('h'),(Recording('a') < Recording('b') < Recording('c')),Recording('k')) for v in (None,Recording('i')) for w in (None,Recording('j')) if w is None and v is None], Recording('q')))
+run(77,"ok",lambda: Recording('f')(Recording('p'), [Recording('g') for v in (None,Recording('i')) for w in [Recording('j')] if v is None and (Recording('a') < Recording('b') < Recording('c'))], Recording('q')))
+run(78,"falsea",lambda: Recording('f')(Recording('p'), [Recording('g') for v in (None,Recording('i')) for w in [Recording('j')] if v is None and (Recording('a') < Recording('b') < Recording('c'))], Recording('q')))
+run(79,"falseb",lambda: Recording('f')(Recording('p'), [Recording('g') for v in (None,Recording('i')) for w in [Recording('j')] if v is None and (Recording('a') < Recording('b') < Recording('c'))], Recording('q')))
+run(80,"dropa",lambda: Recording('f')(Recording('p'), [Recording('g') for v in (None,Recording('i')) for w in [Recording('j')] if v is None and (Recording('a') < Recording('b') < Recording('c'))], Recording('q')))
+run(81,"dropb",lambda: Recording('f')(Recording('p'), [Recording('g') for v in (None,Recording('i')) for w in [Recording('j')] if v is None and (Recording('a') < Recording('b') < Recording('c'))], Recording('q')))
+run(82,"keepa",lambda: Recording('f')(Recording('p'), [Recording('g') for v in (None,Recording('i')) for w in [Recording('j')] if v is None and (Recording('a') < Recording('b') < Recording('c'))], Recording('q')))
+run(83,"keepb",lambda: Recording('f')(Recording('p'), [Recording('g') for v in (None,Recording('i')) for w in [Recording('j')] if v is None and (Recording('a') < Recording('b') < Recording('c'))], Recording('q')))
+run(84,"ok",lambda: Recording('f')(Recording('p'), list(Recording('g') for v in (None,Recording('i')) if v is None and (Recording('a') < Recording('b') < Recording('c'))), Recording('q')))
+run(85,"falsea",lambda: Recording('f')(Recording('p'), list(Recording('g') for v in (None,Recording('i')) if v is None and (Recording('a') < Recording('b') < Recording('c'))), Recording('q')))
+run(86,"falseb",lambda: Recording('f')(Recording('p'), list(Recording('g') for v in (None,Recording('i')) if v is None and (Recording('a') < Recording('b') < Recording('c'))), Recording('q')))
+run(87,"dropa",lambda: Recording('f')(Recording('p'), list(Recording('g') for v in (None,Recording('i')) if v is None and (Recording('a') < Recording('b') < Recording('c'))), Recording('q')))
+run(88,"dropb",lambda: Recording('f')(Recording('p'), list(Recording('g') for v in (None,Recording('i')) if v is None and (Recording('a') < Recording('b') < Recording('c'))), Recording('q')))
+run(89,"keepa",lambda: Recording('f')(Recording('p'), list(Recording('g') for v in (None,Recording('i')) if v is None and (Recording('a') < Recording('b') < Recording('c'))), Recording('q')))
+run(90,"keepb",lambda: Recording('f')(Recording('p'), list(Recording('g') for v in (None,Recording('i')) if v is None and (Recording('a') < Recording('b') < Recording('c'))), Recording('q')))
+run(91,"ok",lambda: Recording('f')(Recording('p'), list(Recording('f')(Recording('g'),(Recording('a') < Recording('b') < Recording('c')),Recording('h')) for v in (None,Recording('i')) if v is None), Recording('q')))
+run(92,"falsea",lambda: Recording('f')(Recording('p'), list(Recording('f')(Recording('g'),(Recording('a') < Recording('b') < Recording('c')),Recording('h')) for v in (None,Recording('i')) if v is None), Recording('q')))
+run(93,"falseb",lambda: Recording('f')(Recording('p'), list(Recording('f')(Recording('g'),(Recording('a') < Recording('b') < Recording('c')),Recording('h')) for v in (None,Recording('i')) if v is None), Recording('q')))
+run(94,"dropa",lambda: Recording('f')(Recording('p'), list(Recording('f')(Recording('g'),(Recording('a') < Recording('b') < Recording('c')),Recording('h')) for v in (None,Recording('i')) if v is None), Recording('q')))
+run(95,"dropb",lambda: Recording('f')(Recording('p'), list(Recording('f')(Recording('g'),(Recording('a') < Recording('b') < Recording('c')),Recording('h')) for v in (None,Recording('i')) if v is None), Recording('q')))
+run(96,"keepa",lambda: Recording('f')(Recording('p'), list(Recording('f')(Recording('g'),(Recording('a') < Recording('b') < Recording('c')),Recording('h')) for v in (None,Recording('i')) if v is None), Recording('q')))
+run(97,"keepb",lambda: Recording('f')(Recording('p'), list(Recording('f')(Recording('g'),(Recording('a') < Recording('b') < Recording('c')),Recording('h')) for v in (None,Recording('i')) if v is None), Recording('q')))
+run(98,"ok",lambda: Recording('f')(Recording('p'), Recording('a') < [Recording('b') for item in (None,Recording('i')) if item is None and Recording('x') < Recording('y') < Recording('z')][0] < Recording('c'), Recording('q')))
+run(99,"falsea",lambda: Recording('f')(Recording('p'), Recording('a') < [Recording('b') for item in (None,Recording('i')) if item is None and Recording('x') < Recording('y') < Recording('z')][0] < Recording('c'), Recording('q')))
+run(100,"falseb",lambda: Recording('f')(Recording('p'), Recording('a') < [Recording('b') for item in (None,Recording('i')) if item is None and Recording('x') < Recording('y') < Recording('z')][0] < Recording('c'), Recording('q')))
+run(101,"dropa",lambda: Recording('f')(Recording('p'), Recording('a') < [Recording('b') for item in (None,Recording('i')) if item is None and Recording('x') < Recording('y') < Recording('z')][0] < Recording('c'), Recording('q')))
+run(102,"dropb",lambda: Recording('f')(Recording('p'), Recording('a') < [Recording('b') for item in (None,Recording('i')) if item is None and Recording('x') < Recording('y') < Recording('z')][0] < Recording('c'), Recording('q')))
+run(103,"keepa",lambda: Recording('f')(Recording('p'), Recording('a') < [Recording('b') for item in (None,Recording('i')) if item is None and Recording('x') < Recording('y') < Recording('z')][0] < Recording('c'), Recording('q')))
+run(104,"keepb",lambda: Recording('f')(Recording('p'), Recording('a') < [Recording('b') for item in (None,Recording('i')) if item is None and Recording('x') < Recording('y') < Recording('z')][0] < Recording('c'), Recording('q')))
+run(105,"dropx",lambda: Recording('f')(Recording('p'), Recording('a') < [Recording('b') for item in (None,Recording('i')) if item is None and Recording('x') < Recording('y') < Recording('z')][0] < Recording('c'), Recording('q')))
+run(106,"keepx",lambda: Recording('f')(Recording('p'), Recording('a') < [Recording('b') for item in (None,Recording('i')) if item is None and Recording('x') < Recording('y') < Recording('z')][0] < Recording('c'), Recording('q')))
+run(107,"ok",lambda: Recording('f')(Recording('p'), [Recording('g') for v in [Recording('i')] if [Recording('h') for w in [Recording('j')] if (Recording('a') < Recording('b') < Recording('c'))]], Recording('q')))
+run(108,"falsea",lambda: Recording('f')(Recording('p'), [Recording('g') for v in [Recording('i')] if [Recording('h') for w in [Recording('j')] if (Recording('a') < Recording('b') < Recording('c'))]], Recording('q')))
+run(109,"falseb",lambda: Recording('f')(Recording('p'), [Recording('g') for v in [Recording('i')] if [Recording('h') for w in [Recording('j')] if (Recording('a') < Recording('b') < Recording('c'))]], Recording('q')))
+run(110,"dropa",lambda: Recording('f')(Recording('p'), [Recording('g') for v in [Recording('i')] if [Recording('h') for w in [Recording('j')] if (Recording('a') < Recording('b') < Recording('c'))]], Recording('q')))
+run(111,"dropb",lambda: Recording('f')(Recording('p'), [Recording('g') for v in [Recording('i')] if [Recording('h') for w in [Recording('j')] if (Recording('a') < Recording('b') < Recording('c'))]], Recording('q')))
+run(112,"keepa",lambda: Recording('f')(Recording('p'), [Recording('g') for v in [Recording('i')] if [Recording('h') for w in [Recording('j')] if (Recording('a') < Recording('b') < Recording('c'))]], Recording('q')))
+run(113,"keepb",lambda: Recording('f')(Recording('p'), [Recording('g') for v in [Recording('i')] if [Recording('h') for w in [Recording('j')] if (Recording('a') < Recording('b') < Recording('c'))]], Recording('q')))

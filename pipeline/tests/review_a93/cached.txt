@@ -1,0 +1,14 @@
+# mypy: ignore-errors
+class Clearing:
+    def __hash__(self):
+        return 0
+    def __eq__(self, other):
+        target.clear()
+        return False
+
+a = frozenset([0, 1])
+b = frozenset([Clearing(), 2])
+hash(a)
+hash(b)
+target = {1}
+print(a == b, len(target))
