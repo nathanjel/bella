@@ -52,6 +52,7 @@ rt::Ref module_body(rt::Module* m) {
     Obj ns = Obj::of(m->locals != nullptr ? m->locals : m->dict);
     rt::FrameGuard frame(code_module, M);
     BELLA_LOOK();
+    bool truth6;
     Ref t1, t2, t3, t4, t5, t6, t7;
     frame.line = 4;
     t1 = rt::make_function(code_steps_annotate, f_steps_annotate, M, Obj{}, Obj{}, {}, Obj{});
@@ -83,19 +84,17 @@ rt::Ref module_body(rt::Module* m) {
             frame.line = 19;
             t3 = rt::load_module_name(M, GLOBALS, 5, S_s);
             t4 = rt::load_module_name(M, GLOBALS, 1, S_longest);
-            bool taken1;
-            if (rt::order_here<rt::CmpOp::Gt>(t3.get(), t4.get(), taken1)) {
+            if (rt::order_here<rt::CmpOp::Gt>(t3.get(), t4.get(), truth6)) {
                 t4 = Ref{};
                 t3 = Ref{};
             } else {
                 t5 = rt::order<rt::CmpOp::Gt>(t3.get(), t4.get());
                 t4 = Ref{};
                 t3 = Ref{};
-                t6 = rt::truth_ref(t5.get());
+                truth6 = rt::truth_here(t5.get());
                 t5 = Ref{};
-                taken1 = rt::test(t6);
             }
-            if (taken1) {
+            if (truth6) {
                 frame.line = 20;
                 t3 = rt::load_module_name(M, GLOBALS, 5, S_s);
                 rt::store_module_name(M, GLOBALS, 1, S_longest, std::move(t3));
@@ -142,20 +141,19 @@ static Ref f_steps_annotate(rt::PyFunction* fn, rt::Args args) {
     rt::FrameGuard frame(code_steps_annotate, M, _format0, _ann1);
     rt::StackValues stack_values(_ann1, _format0);
     BELLA_LOOK();
-    Ref t1, t2, t3;
+    bool truth3;
+    Ref t1, t2;
     frame.line = 4;
     t1 = rt::load_fast(_format0, "_format0");
-    bool taken1;
-    if (rt::order_here<rt::CmpOp::Gt>(t1.get(), Obj::small(2), taken1)) {
+    if (rt::order_here<rt::CmpOp::Gt>(t1.get(), Obj::small(2), truth3)) {
         t1 = Ref{};
     } else {
         t2 = rt::order<rt::CmpOp::Gt>(t1.get(), Obj::small(2));
         t1 = Ref{};
-        t3 = rt::truth_ref(t2.get());
+        truth3 = rt::truth_here(t2.get());
         t2 = Ref{};
-        taken1 = rt::test(t3);
     }
-    if (taken1) {
+    if (truth3) {
         t1 = rt::builtin("NotImplementedError");
         rt::raise_type(t1.get(), Obj{}, false);
     }
@@ -184,36 +182,32 @@ static Ref f_steps(rt::PyFunction* fn, rt::Args args) {
     rt::bind_here(fn, args, {&n});
     rt::MarkedFrameGuard frame(code_steps, M, n, count);
     BELLA_LOOK();
-    Ref t1, t2, t3, t4;
+    bool truth3, truth4;
+    Ref t1, t2, t3;
     frame.line = 5;
     count = Ref::share(Obj::small(0));
     frame.line = 6;
     for (;; BELLA_LOOK()) {
         frame.line = 6;
         rt::bound(n, "n");
-        bool taken1;
-        if (rt::order_here<rt::CmpOp::Ne>(n.get(), Obj::small(1), taken1)) {
-        } else {
+        if (!rt::order_here<rt::CmpOp::Ne>(n.get(), Obj::small(1), truth3)) {
             t2 = rt::order<rt::CmpOp::Ne>(n.get(), Obj::small(1));
-            t3 = rt::truth_ref(t2.get());
+            truth3 = rt::truth_here(t2.get());
             t2 = Ref{};
-            taken1 = rt::test(t3);
         }
-        if (taken1) {
+        if (truth3) {
             frame.line = 7;
             rt::bound(n, "n");
             t2 = rt::arith<rt::BinOp::Mod>(n.get(), Obj::small(2));
-            bool taken2;
-            if (rt::order_here<rt::CmpOp::Eq>(t2.get(), Obj::small(0), taken2)) {
+            if (rt::order_here<rt::CmpOp::Eq>(t2.get(), Obj::small(0), truth4)) {
                 t2 = Ref{};
             } else {
                 t3 = rt::order<rt::CmpOp::Eq>(t2.get(), Obj::small(0));
                 t2 = Ref{};
-                t4 = rt::truth_ref(t3.get());
+                truth4 = rt::truth_here(t3.get());
                 t3 = Ref{};
-                taken2 = rt::test(t4);
             }
-            if (taken2) {
+            if (truth4) {
                 frame.line = 8;
                 rt::bound(n, "n");
                 t2 = rt::arith<rt::BinOp::FloorDiv, true>(n.get(), Obj::small(2));

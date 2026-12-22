@@ -478,7 +478,18 @@ class _Checker:
                 final = _Final(len(loops))
                 if finalbody:
                     self.finals.append(final)
-                ends = [self.block(code, (*body, *orelse), entry, loops)]
+                # the body and its `else` are one path and two regions, each of which an emitter gives its own temporaries:
+                # none lives from the body's end into the `else` (review A80; the lowering makes none, and the two were
+                # walked here as one list, which passed one)
+                tried = self.block(code, body, entry, loops)
+                if tried is None:
+                    if orelse:
+                        self.fail(code, f"unreachable statement {type(orelse[0]).__name__}")
+                    ends: list[set[int] | None] = [None]
+                else:
+                    if self.lifetimes and tried != entry:
+                        self.fail(code, f"try: its body ends with {sorted(tried)} live, it began with {sorted(entry)}")
+                    ends = [self.block(code, orelse, tried, loops)]
                 for handler in handlers:
                     matched = self.block(code, handler.match, entry, loops)
                     if matched is None:

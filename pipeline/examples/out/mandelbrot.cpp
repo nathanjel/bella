@@ -68,6 +68,7 @@ rt::Ref module_body(rt::Module* m) {
     Obj ns = Obj::of(m->locals != nullptr ? m->locals : m->dict);
     rt::FrameGuard frame(code_module, M);
     BELLA_LOOK();
+    bool truth8;
     Ref t1, t2, t3, t4, t5, t6, t7, t8, t9, t10;
     frame.line = 7;
     t1 = rt::make_function(code_escape_time_annotate, f_escape_time_annotate, M, Obj{}, Obj{}, {}, Obj{});
@@ -157,19 +158,17 @@ rt::Ref module_body(rt::Module* m) {
                     frame.line = 34;
                     t5 = rt::load_module_name(M, GLOBALS, 12, S_n);
                     t6 = rt::load_module_name(M, GLOBALS, 3, S_limit);
-                    bool taken1;
-                    if (rt::order_here<rt::CmpOp::Eq>(t5.get(), t6.get(), taken1)) {
+                    if (rt::order_here<rt::CmpOp::Eq>(t5.get(), t6.get(), truth8)) {
                         t6 = Ref{};
                         t5 = Ref{};
                     } else {
                         t7 = rt::order<rt::CmpOp::Eq>(t5.get(), t6.get());
                         t6 = Ref{};
                         t5 = Ref{};
-                        t8 = rt::truth_ref(t7.get());
+                        truth8 = rt::truth_here(t7.get());
                         t7 = Ref{};
-                        taken1 = rt::test(t8);
                     }
-                    if (taken1) {
+                    if (truth8) {
                         frame.line = 35;
                         t5 = rt::load_module_name(M, GLOBALS, 9, S_row);
                         t6 = rt::arith<rt::BinOp::Add, true>(t5.get(), Obj::small(1));
@@ -212,20 +211,19 @@ static Ref f_escape_time_annotate(rt::PyFunction* fn, rt::Args args) {
     rt::FrameGuard frame(code_escape_time_annotate, M, _format0, _ann1);
     rt::StackValues stack_values(_ann1, _format0);
     BELLA_LOOK();
-    Ref t1, t2, t3;
+    bool truth3;
+    Ref t1, t2;
     frame.line = 7;
     t1 = rt::load_fast(_format0, "_format0");
-    bool taken1;
-    if (rt::order_here<rt::CmpOp::Gt>(t1.get(), Obj::small(2), taken1)) {
+    if (rt::order_here<rt::CmpOp::Gt>(t1.get(), Obj::small(2), truth3)) {
         t1 = Ref{};
     } else {
         t2 = rt::order<rt::CmpOp::Gt>(t1.get(), Obj::small(2));
         t1 = Ref{};
-        t3 = rt::truth_ref(t2.get());
+        truth3 = rt::truth_here(t2.get());
         t2 = Ref{};
-        taken1 = rt::test(t3);
     }
-    if (taken1) {
+    if (truth3) {
         t1 = rt::builtin("NotImplementedError");
         rt::raise_type(t1.get(), Obj{}, false);
     }
@@ -270,6 +268,7 @@ static Ref f_escape_time(rt::PyFunction* fn, rt::Args args) {
     rt::bind_here(fn, args, {&cr, &ci, &limit});
     rt::MarkedFrameGuard frame(code_escape_time, M, cr, ci, limit, zr, zi, n, zr2, zi2);
     BELLA_LOOK();
+    bool truth4, truth5;
     Ref t1, t2, t3, t4, t5, t7;
     frame.line = 8;
     zr = Ref::share(Obj::small(0));
@@ -282,15 +281,12 @@ static Ref f_escape_time(rt::PyFunction* fn, rt::Args args) {
         frame.line = 11;
         rt::bound(n, "n");
         rt::bound(limit, "limit");
-        bool taken1;
-        if (rt::order_here<rt::CmpOp::Lt>(n.get(), limit.get(), taken1)) {
-        } else {
+        if (!rt::order_here<rt::CmpOp::Lt>(n.get(), limit.get(), truth4)) {
             t3 = rt::order<rt::CmpOp::Lt>(n.get(), limit.get());
-            t4 = rt::truth_ref(t3.get());
+            truth4 = rt::truth_here(t3.get());
             t3 = Ref{};
-            taken1 = rt::test(t4);
         }
-        if (taken1) {
+        if (truth4) {
             frame.line = 12;
             rt::bound(zr, "zr");
             rt::bound(zr, "zr");
@@ -309,17 +305,15 @@ static Ref f_escape_time(rt::PyFunction* fn, rt::Args args) {
             rt::bound(zr2, "zr2");
             rt::bound(zi2, "zi2");
             t3 = rt::arith<rt::BinOp::Add>(zr2.get(), zi2.get());
-            bool taken2;
-            if (rt::order_here<rt::CmpOp::Gt>(t3.get(), Obj::small(16384), taken2)) {
+            if (rt::order_here<rt::CmpOp::Gt>(t3.get(), Obj::small(16384), truth5)) {
                 t3 = Ref{};
             } else {
                 t4 = rt::order<rt::CmpOp::Gt>(t3.get(), Obj::small(16384));
                 t3 = Ref{};
-                t5 = rt::truth_ref(t4.get());
+                truth5 = rt::truth_here(t4.get());
                 t4 = Ref{};
-                taken2 = rt::test(t5);
             }
-            if (taken2) {
+            if (truth5) {
                 frame.line = 15;
                 t1 = rt::load_fast(n, "n");
                 frame.returning();

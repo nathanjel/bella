@@ -84,20 +84,19 @@ static Ref f_factorial_annotate(rt::PyFunction* fn, rt::Args args) {
     rt::FrameGuard frame(code_factorial_annotate, M, _format0, _ann1);
     rt::StackValues stack_values(_ann1, _format0);
     BELLA_LOOK();
-    Ref t1, t2, t3;
+    bool truth3;
+    Ref t1, t2;
     frame.line = 4;
     t1 = rt::load_fast(_format0, "_format0");
-    bool taken1;
-    if (rt::order_here<rt::CmpOp::Gt>(t1.get(), Obj::small(2), taken1)) {
+    if (rt::order_here<rt::CmpOp::Gt>(t1.get(), Obj::small(2), truth3)) {
         t1 = Ref{};
     } else {
         t2 = rt::order<rt::CmpOp::Gt>(t1.get(), Obj::small(2));
         t1 = Ref{};
-        t3 = rt::truth_ref(t2.get());
+        truth3 = rt::truth_here(t2.get());
         t2 = Ref{};
-        taken1 = rt::test(t3);
     }
-    if (taken1) {
+    if (truth3) {
         t1 = rt::builtin("NotImplementedError");
         rt::raise_type(t1.get(), Obj{}, false);
     }

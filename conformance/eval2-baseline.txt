@@ -4,6 +4,7 @@ C-2-03_ids_in_reprs.py
 C-2-04_a_condition_tests_each_truth_once.py
 C-2-05_a_comparison_decides_a_branch.py
 C-2-06_nested_and_or_as_values.py
+C-2-07_a_truth_that_only_branches_read.py
 C-3-01_dict_outlives_owner.py
 C-3-02_dict_replacement.py
 C-3-03_dict_sharing.py

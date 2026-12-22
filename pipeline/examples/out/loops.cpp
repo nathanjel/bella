@@ -62,7 +62,8 @@ rt::Ref module_body(rt::Module* m) {
     Obj ns = Obj::of(m->locals != nullptr ? m->locals : m->dict);
     rt::FrameGuard frame(code_module, M);
     BELLA_LOOK();
-    Ref t1, t2, t3, t4, t5, t6, t7, t8;
+    bool truth2, truth3, truth4, truth5, truth6, truth8;
+    Ref t1, t2, t3, t4, t5, t6, t7;
     frame.line = 4;
     t1 = rt::make_function(code_gcd_annotate, f_gcd_annotate, M, Obj{}, Obj{}, {}, Obj{});
     t2 = rt::make_function(code_gcd, f_gcd, M, Obj{}, Obj{}, {}, t1.get());
@@ -94,33 +95,29 @@ rt::Ref module_body(rt::Module* m) {
             t3 = rt::load_module_name(M, GLOBALS, 4, S_n);
             t4 = rt::arith<rt::BinOp::Mod>(t3.get(), Obj::small(7));
             t3 = Ref{};
-            bool taken2;
-            if (rt::order_here<rt::CmpOp::Eq>(t4.get(), Obj::small(0), taken2)) {
+            if (rt::order_here<rt::CmpOp::Eq>(t4.get(), Obj::small(0), truth6)) {
                 t4 = Ref{};
             } else {
                 t5 = rt::order<rt::CmpOp::Eq>(t4.get(), Obj::small(0));
                 t4 = Ref{};
-                t6 = rt::truth_ref(t5.get());
+                truth6 = rt::truth_here(t5.get());
                 t5 = Ref{};
-                taken2 = rt::test(t6);
             }
-            if (taken2) {
+            if (truth6) {
                 frame.line = 20;
                 continue;
             }
             frame.line = 21;
             t3 = rt::load_module_name(M, GLOBALS, 4, S_n);
-            bool taken3;
-            if (rt::order_here<rt::CmpOp::Gt>(t3.get(), Obj::small(40), taken3)) {
+            if (rt::order_here<rt::CmpOp::Gt>(t3.get(), Obj::small(40), truth5)) {
                 t3 = Ref{};
             } else {
                 t4 = rt::order<rt::CmpOp::Gt>(t3.get(), Obj::small(40));
                 t3 = Ref{};
-                t5 = rt::truth_ref(t4.get());
+                truth5 = rt::truth_here(t4.get());
                 t4 = Ref{};
-                taken3 = rt::test(t5);
             }
-            if (taken3) {
+            if (truth5) {
                 frame.line = 22;
                 t2 = Ref{};
                 break;
@@ -152,32 +149,30 @@ rt::Ref module_body(rt::Module* m) {
     frame.line = 28;
     rt::store_module_name(M, GLOBALS, 6, S_k, Ref::share(Obj::small(0)));
     frame.line = 29;
-    bool ended4 = false;
+    bool ended2 = false;
     for (;; BELLA_LOOK()) {
         frame.line = 29;
         t1 = rt::load_module_name(M, GLOBALS, 6, S_k);
-        bool taken5;
-        if (rt::order_here<rt::CmpOp::Lt>(t1.get(), Obj::small(10), taken5)) {
+        if (rt::order_here<rt::CmpOp::Lt>(t1.get(), Obj::small(10), truth3)) {
             t1 = Ref{};
         } else {
             t2 = rt::order<rt::CmpOp::Lt>(t1.get(), Obj::small(10));
             t1 = Ref{};
-            t3 = rt::truth_ref(t2.get());
+            truth3 = rt::truth_here(t2.get());
             t2 = Ref{};
-            taken5 = rt::test(t3);
         }
-        if (taken5) {
+        if (truth3) {
             frame.line = 30;
             t1 = rt::load_module_name(M, GLOBALS, 6, S_k);
             t2 = rt::arith<rt::BinOp::Add, true>(t1.get(), Obj::small(3));
             t1 = Ref{};
             rt::store_module_name(M, GLOBALS, 6, S_k, std::move(t2));
         } else {
-            ended4 = true;
+            ended2 = true;
             break;
         }
     }
-    if (ended4) {
+    if (ended2) {
         frame.line = 32;
         t1 = rt::load_module_name(M, GLOBALS, 5, S_print);
         t2 = rt::load_module_name(M, GLOBALS, 6, S_k);
@@ -196,26 +191,26 @@ rt::Ref module_body(rt::Module* m) {
     t1 = Ref{};
     frame.line = 35;
     t1 = rt::load_module_name(M, GLOBALS, 5, S_print);
-    t2 = rt::truth_ref(Obj::small(0));
-    if (rt::test(t2)) {
+    truth2 = rt::truth_here(Obj::small(0));
+    if (truth2) {
         t2 = Ref::share(Obj::small(0));
     } else {
         t2 = Ref::share(Obj::small(5));
     }
-    t3 = rt::truth_ref(Obj::small(3));
-    if (rt::test(t3)) {
+    truth3 = rt::truth_here(Obj::small(3));
+    if (truth3) {
         t3 = Ref::share(Obj::small(0));
     } else {
         t3 = Ref::share(Obj::small(3));
     }
-    t4 = rt::truth_ref(Obj::small(2));
-    if (rt::test(t4)) {
+    truth4 = rt::truth_here(Obj::small(2));
+    if (truth4) {
         t4 = Ref::share(Obj::small(4));
     } else {
         t4 = Ref::share(Obj::small(2));
     }
-    t5 = rt::truth_ref(Obj::small(0));
-    if (rt::test(t5)) {
+    truth5 = rt::truth_here(Obj::small(0));
+    if (truth5) {
         t5 = Ref::share(Obj::small(0));
     } else {
         t5 = Ref::share(Obj::small(0));
@@ -225,28 +220,26 @@ rt::Ref module_body(rt::Module* m) {
     frame.line = 36;
     t1 = rt::load_module_name(M, GLOBALS, 5, S_print);
     t2 = rt::order<rt::CmpOp::Lt>(Obj::small(1), Obj::small(2));
-    t3 = rt::truth_ref(t2.get());
-    if (rt::test(t3)) {
+    truth3 = rt::truth_here(t2.get());
+    if (truth3) {
         t2 = Ref{};
         t3 = rt::order<rt::CmpOp::Gt>(Obj::small(3), Obj::small(2));
     } else {
         t3 = Ref::share(t2.get());
         t2 = Ref{};
     }
-    t4 = rt::order<rt::CmpOp::Lt>(Obj::small(1), Obj::small(2));
-    t5 = rt::truth_ref(t4.get());
-    t4 = Ref{};
-    t6 = Ref::steal(rt::boolean(!rt::is_true_obj(t5.get())));
-    t5 = Ref{};
-    bool taken6;
-    if (rt::order_here<rt::CmpOp::Gt>(Obj::small(2), Obj::small(1), taken6)) {
-    } else {
-        t7 = rt::order<rt::CmpOp::Gt>(Obj::small(2), Obj::small(1));
-        t8 = rt::truth_ref(t7.get());
-        t7 = Ref{};
-        taken6 = rt::test(t8);
+    if (!rt::order_here<rt::CmpOp::Lt>(Obj::small(1), Obj::small(2), truth5)) {
+        t4 = rt::order<rt::CmpOp::Lt>(Obj::small(1), Obj::small(2));
+        truth5 = rt::truth_here(t4.get());
+        t4 = Ref{};
     }
-    if (taken6) {
+    t6 = Ref::steal(rt::boolean(!truth5));
+    if (!rt::order_here<rt::CmpOp::Gt>(Obj::small(2), Obj::small(1), truth8)) {
+        t7 = rt::order<rt::CmpOp::Gt>(Obj::small(2), Obj::small(1));
+        truth8 = rt::truth_here(t7.get());
+        t7 = Ref{};
+    }
+    if (truth8) {
         t7 = Ref::share(Obj::small(5));
     } else {
         t7 = Ref::share(Obj::small(6));
@@ -270,20 +263,19 @@ static Ref f_gcd_annotate(rt::PyFunction* fn, rt::Args args) {
     rt::FrameGuard frame(code_gcd_annotate, M, _format0, _ann1);
     rt::StackValues stack_values(_ann1, _format0);
     BELLA_LOOK();
-    Ref t1, t2, t3;
+    bool truth3;
+    Ref t1, t2;
     frame.line = 4;
     t1 = rt::load_fast(_format0, "_format0");
-    bool taken1;
-    if (rt::order_here<rt::CmpOp::Gt>(t1.get(), Obj::small(2), taken1)) {
+    if (rt::order_here<rt::CmpOp::Gt>(t1.get(), Obj::small(2), truth3)) {
         t1 = Ref{};
     } else {
         t2 = rt::order<rt::CmpOp::Gt>(t1.get(), Obj::small(2));
         t1 = Ref{};
-        t3 = rt::truth_ref(t2.get());
+        truth3 = rt::truth_here(t2.get());
         t2 = Ref{};
-        taken1 = rt::test(t3);
     }
-    if (taken1) {
+    if (truth3) {
         t1 = rt::builtin("NotImplementedError");
         rt::raise_type(t1.get(), Obj{}, false);
     }
@@ -318,20 +310,18 @@ static Ref f_gcd(rt::PyFunction* fn, rt::Args args) {
     rt::bind_here(fn, args, {&a, &b});
     rt::MarkedFrameGuard frame(code_gcd, M, a, b, r);
     BELLA_LOOK();
+    bool truth3;
     Ref t1, t2, t3;
     frame.line = 5;
     for (;; BELLA_LOOK()) {
         frame.line = 5;
         rt::bound(b, "b");
-        bool taken1;
-        if (rt::order_here<rt::CmpOp::Ne>(b.get(), Obj::small(0), taken1)) {
-        } else {
+        if (!rt::order_here<rt::CmpOp::Ne>(b.get(), Obj::small(0), truth3)) {
             t2 = rt::order<rt::CmpOp::Ne>(b.get(), Obj::small(0));
-            t3 = rt::truth_ref(t2.get());
+            truth3 = rt::truth_here(t2.get());
             t2 = Ref{};
-            taken1 = rt::test(t3);
         }
-        if (taken1) {
+        if (truth3) {
             frame.line = 6;
             rt::bound(a, "a");
             rt::bound(b, "b");
@@ -363,20 +353,19 @@ static Ref f_signs_annotate(rt::PyFunction* fn, rt::Args args) {
     rt::FrameGuard frame(code_signs_annotate, M, _format3, _ann4);
     rt::StackValues stack_values(_ann4, _format3);
     BELLA_LOOK();
-    Ref t1, t2, t3;
+    bool truth3;
+    Ref t1, t2;
     frame.line = 12;
     t1 = rt::load_fast(_format3, "_format3");
-    bool taken1;
-    if (rt::order_here<rt::CmpOp::Gt>(t1.get(), Obj::small(2), taken1)) {
+    if (rt::order_here<rt::CmpOp::Gt>(t1.get(), Obj::small(2), truth3)) {
         t1 = Ref{};
     } else {
         t2 = rt::order<rt::CmpOp::Gt>(t1.get(), Obj::small(2));
         t1 = Ref{};
-        t3 = rt::truth_ref(t2.get());
+        truth3 = rt::truth_here(t2.get());
         t2 = Ref{};
-        taken1 = rt::test(t3);
     }
-    if (taken1) {
+    if (truth3) {
         t1 = rt::builtin("NotImplementedError");
         rt::raise_type(t1.get(), Obj{}, false);
     }

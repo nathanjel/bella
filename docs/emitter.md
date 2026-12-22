@@ -153,6 +153,35 @@ static Ref f_fib(rt::PyFunction* fn, rt::Args args) {
   it was left by an exception (a function with a typed body has had this guard since phase 2). A
   function with a `try` keeps `FrameGuard`, which asks `std::uncaught_exceptions()` at its start
   and its end. `BELLA_ENTRIES=off` writes `rt::bind` and `rt::FrameGuard` as before.
+* A truth that only branches read (phase 2.5; `docs/design.md`, the paragraph of that name).
+  `_truths` names the temporaries of a code object whose every assignment is a `Truth`, a `Not` or
+  the `Copy` of another it names, and whose every use is an `If`'s test, the operand of a `Truth`
+  or a `Not`, the source of such a copy, or a release; none in a generator, and none whose span
+  holds a label of the boxed body (a loop region's, a typed body's). Each is a C++ bool,
+  `truth<slot>`, declared with its region's temporaries and with no initialiser:
+
+  ```cpp
+      bool truth2, truth3, truth4;               // if a and b:
+      rt::bound(a, "a");
+      truth2 = rt::truth_here(a.get());          // Truth: a bool is its own truth, else TO_BOOL
+      truth3 = truth2;                           // Copy; a Not is `truth3 = !truth2;`
+      if (truth3) {
+          rt::bound(b, "b");
+          truth3 = rt::truth_here(b.get());
+      } else {
+          truth3 = truth2;
+      }
+      truth4 = truth3;
+      if (truth4) {
+  ```
+
+  The release of such a temporary writes nothing, and a statement that keeps the answer makes the
+  object there (`Ref::steal(rt::boolean(!truth5))`). An ordering whose truth is named answers it
+  in place, with no `If` needed after it: `if (!rt::order_here<rt::CmpOp::Lt>(a, b, truth4)) {`
+  followed by the comparison, its truth and the release as they are written, or, where an operand
+  is let go of, `if (rt::order_here<...>(...)) {` the releases `} else {` the same. `truth<n>` is
+  one of the emitter's own names (`_COMPILER_NAME`), so a program's `truth2` is written
+  `pytruth2`. `BELLA_TRUTHS=off` names none.
 * The frame record and guard of decision 5: `FrameGuard frame(code_f, locals...)` after the
   locals. An exception is recorded where it arrives in the frame (D-12, RL-221): every catch the
   emitter writes starts with `frame.arrived(e)`, which prepends `(code, frame.line)` to the

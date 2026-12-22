@@ -1544,6 +1544,9 @@ inline bool is_true_obj(Obj b) { return b == Obj::of(TRUE); }          // a bool
 BELLA_HOT_INLINE Ref truth_ref(Obj v) {   // a bool is its own truth (TO_BOOL_BOOL), and nothing runs to say so
     return Ref::steal(is_true_obj(v) || v == Obj::of(FALSE) ? v : boolean(truth(v)));
 }
+// TO_BOOL whose answer only branches read (the emitter's truths, `_truths` in pipeline/backend/cpp.py): the same question,
+// the answer a machine bool and no bool object held for it
+BELLA_HOT_INLINE bool truth_here(Obj v) { return is_true_obj(v) || (v != Obj::of(FALSE) && truth(v)); }
 // ---- the general code's arithmetic and comparisons (phase 2.5): two immediate ints, two floats in the word, or for the
 // arithmetic one of each, here; anything else, and any result that is neither, by the protocol (binary, inplace, compare), from
 // the start: nothing has run yet. An exact int or float has no method of the program's to ask, and no in-place slot. In a unit

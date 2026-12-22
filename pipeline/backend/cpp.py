@@ -72,10 +72,11 @@ BELLA_LEAN BELLA_LOOK BELLA_IS_LEAN
 # Every name the emitter makes matches this (review 2026-11-03, A9-20); a Python name that matches
 # it, or that C++ reserves, is escaped.
 # The typed bodies' (pipeline/l4/lower.py): tvN, tvbN, tvaN, ctr_* and the guards' site_, fn_, held_, init_ and list_ (a region's
-# CALL_LIST_APPEND; review A60). A counted loop's (Emitter.counted_range): rngN_on, rngN_at, rngN_step, rngN_left.
+# CALL_LIST_APPEND; review A60). A counted loop's (Emitter.counted_range): rngN_on, rngN_at, rngN_step, rngN_left. A truth
+# held as a machine bool (Emitter.cn): truthN (review A80: a program's own local may well be called c2).
 _COMPILER_NAME = re.compile(r"^(t\d+|e\d+|h\d+|u\d+|gen1|cur1|fin\d+|ended\d+|raised\d+|after\d+|broke\d+|taken\d+|K_\d+|S_\w*|code_\w*|f_\w*|py\w*"
                             r"|tv\d+|tvb\d+|tva\d+|tvp\d+|ctr_\w*|(?:site|fn|held|init|list)_tvb?\d+|hold_tvb?\d+_(?:f|\d+)|closure\d+"
-                            r"|rng\d+_(?:on|at|step|left))$")
+                            r"|rng\d+_(?:on|at|step|left)|truth\d+)$")
 
 _BINARY = {"+": "Add", "-": "Sub", "*": "Mul", "/": "TrueDiv", "//": "FloorDiv", "%": "Mod", "**": "Pow",
            "<<": "LShift", ">>": "RShift", "&": "And", "|": "Or", "^": "Xor", "@": "MatMul"}
@@ -83,21 +84,26 @@ _HERE = frozenset({"Add", "Sub", "Mul", "TrueDiv", "FloorDiv", "Mod", "Pow"})   
 _ORDERINGS = frozenset({"<", "<=", "==", "!=", ">", ">="})
 
 
-def _branch_on_order(body: tuple[G.Stmt, ...], k: int) -> int:
+def _branch_on_order(body: tuple[G.Stmt, ...], k: int, truths: frozenset[int] = frozenset()) -> int:
     """How many statements from `body[k]` are a comparison whose answer only decides a branch, 0 where they are not that: an
     ordering made into a temporary, the releases of its operands, the temporary's truth, its release, and the `If` on that
-    truth (what a condition's comparison lowers to: COMPARE_OP, TO_BOOL, POP_JUMP_IF)."""
+    truth (what a condition's comparison lowers to: COMPARE_OP, TO_BOOL, POP_JUMP_IF). Where the truth is one of `truths`
+    (a machine bool, `_truths`) the window ends with the release: what tests the bool comes after it, an `If` or the next
+    operand of an `and` or `or`."""
     first = body[k]
     if not (isinstance(first, G.Let) and isinstance(first.op, G.Compare) and first.op.op in _ORDERINGS):
         return 0
     j = k + 1
     while j < len(body) and isinstance(r := body[j], G.Release) and r.t != first.t:
         j += 1
-    if j + 2 >= len(body):
+    if j + 1 >= len(body):
         return 0
-    truth, release, test = body[j], body[j + 1], body[j + 2]
-    if (isinstance(truth, G.Let) and truth.op == G.Truth(first.t) and release == G.Release(first.t) and isinstance(test, G.If)
-            and test.test == truth.t):
+    truth, release = body[j], body[j + 1]
+    if not (isinstance(truth, G.Let) and truth.op == G.Truth(first.t) and release == G.Release(first.t)):
+        return 0
+    if truth.t.n in truths:
+        return j + 2 - k
+    if j + 2 < len(body) and isinstance(test := body[j + 2], G.If) and test.test == truth.t:
         return j + 3 - k
     return 0
 def _mentions(x: object, n: int) -> int:
@@ -197,6 +203,15 @@ def entries_on() -> bool:
     value = os.environ.get("BELLA_ENTRIES") or "on"
     if value not in ("on", "off"):
         raise ValueError(f"BELLA_ENTRIES is {value!r}: it is on or off")
+    return value == "on"
+
+
+def truths_on() -> bool:
+    """Whether a build holds a truth that only decides branches in a machine bool (`_truths`). `BELLA_TRUTHS=off` writes
+    every truth as the bool object, as before: a program built both ways prints the same. Internal, as BELLA_VIEWS is."""
+    value = os.environ.get("BELLA_TRUTHS") or "on"
+    if value not in ("on", "off"):
+        raise ValueError(f"BELLA_TRUTHS is {value!r}: it is on or off")
     return value == "on"
 
 
@@ -316,6 +331,7 @@ class Emitter:
         self.live_at: dict[int, dict[int, frozenset[int]]] = {}   # what is live where each temporary is assigned (emit)
         self.tnames: dict[int, int] = {}            # the function's temporaries' slots (_temp_slots)
         self.views: dict[int, str] = {}             # the function's views, each temporary's local (_views)
+        self.truths: frozenset[int] = frozenset()   # the function's temporaries held as machine bools (_truths)
         self.range_loads: frozenset[int] = frozenset()   # the function's temporaries that hold the global `range` (_range_loads)
         self.counted: dict[int, tuple[str, str, str, str]] = {}   # a counted loop's iterator: its flag and its counter (counted_range)
 
@@ -391,7 +407,31 @@ class Emitter:
     def tn(self, n: int) -> str:
         """A temporary's C++ variable: its slot's (_temp_slots), or its own number in a generator."""
         assert n not in self.views, f"a view's temporary t{n} asked for as a variable in {self.code.qualname}"
+        assert n not in self.truths, f"a truth's temporary t{n} asked for as an object in {self.code.qualname}"
         return f"t{self.tnames.get(n, n)}"
+
+    def cn(self, n: int) -> str:
+        """A truth's C++ variable (`_truths`): a bool named by the temporary's slot, a name of the emitter's own."""
+        assert n in self.truths
+        name = f"truth{self.tnames.get(n, n)}"
+        assert _COMPILER_NAME.match(name), name
+        return name
+
+    def truth(self, o: G.Op) -> str:
+        """The machine bool an operation gives a truth's temporary: a truth asked (rt::truth_here: TO_BOOL, a bool its own),
+        a `not` of a bool, or the copy of another truth."""
+        match o:
+            case G.Truth(G.Temp(n)) | G.Copy(G.Temp(n)) if n in self.truths:
+                return self.cn(n)
+            case G.Truth(G.Const(value)) if isinstance(value, bool):
+                return "true" if value else "false"
+            case G.Truth(x):
+                return f"rt::truth_here({self.atom(x)})"
+            case G.Not(G.Temp(n)) if n in self.truths:
+                return f"!{self.cn(n)}"
+            case G.Not(x):
+                return f"!rt::is_true_obj({self.atom(x)})"
+        raise AssertionError(f"no truth: {o}")
 
     def atom(self, a: G.Atom | None) -> str:
         if a is None:
@@ -568,6 +608,7 @@ class Emitter:
         self.marked = False                      # the frame is a MarkedFrameGuard: each return is marked (typed bodies)
         self.tnames = {} if c.kind == "generator" else _temp_slots(c, self.live_at.get(id(c), {}))
         self.views = {}
+        self.truths = frozenset()
         self.range_loads = frozenset()
         # PEP 709: an inlined comprehension runs in its enclosing frame, so its lines are that frame's (a warning's stacklevel, a
         # traceback through the enclosing call); its own record is not on the frame chain (review G15 #2)
@@ -675,11 +716,13 @@ class Emitter:
         if typed is None:
             loops = self.loops(c)
             self.views = _views(c, {p for start, (_, end) in loops.items() for p in (start, start + 1, end + 1)})
+            self.truths = _truths(c, {p for start, (_, end) in loops.items() for p in (start, start + 1, end + 1)})
             if c.kind in ("function", "lambda") and counted_on():   # a generator's counter would live in the generator: later
                 self.range_loads = _range_loads(c)
             self.region(c.body, 1, loops)
         else:
             self.views = _views(c, set(typed[1]))
+            self.truths = _truths(c, set(typed[1]))
             self.typed_region(c.body, *typed)
         if G.falls_through(c.body):
             if self.marked:
@@ -989,7 +1032,8 @@ class Emitter:
         regions, by the statement each begins at (`loops`): the region's C++ there, which jumps past the boxed loop it stands
         for to `after_<start>`, and the boxed loop labelled after its range load, where the region's guard resumes it; no
         goto crosses a declaration, the temporaries being declared first."""
-        temps = sorted(n for n in _assigned(body) if n not in self.views)
+        temps = sorted(n for n in _assigned(body) if n not in self.views and n not in self.truths)
+        self.bools(body, indent)
         if temps and self.flat and _yields(body):
             for n in temps:
                 self.slot(f"t{n}")
@@ -1183,12 +1227,19 @@ class Emitter:
                         inits[st.ref.id] = code
         return methods, inits
 
+    def bools(self, body: tuple[G.Stmt, ...], indent: int) -> None:
+        """A region's truths (`_truths`), declared where its temporaries are: machine bools, each assigned before it is read."""
+        names = sorted({self.tnames.get(n, n) for n in _assigned(body) if n in self.truths})
+        if names:
+            self.add(indent, "bool " + ", ".join(f"truth{s}" for s in names) + ";")
+
     def typed_region(self, body: tuple[G.Stmt, ...], typed: list[str], resumes: frozenset[int]) -> None:
         """The function's body with a typed body: the typed body (which returns), then the boxed body, labelled where a guard of
         the typed body resumes it. A goto may cross no declaration, so the boxed body's temporaries are declared before the
         typed body where a guard resumes inside the boxed body (a loop's), and after the entry's label where none does: then a
         typed return lets go of no empty temporary (each `Ref`'s destructor is a call in the boxed code)."""
-        temps = sorted(n for n in _assigned(body) if n not in self.views)
+        temps = sorted(n for n in _assigned(body) if n not in self.views and n not in self.truths)
+        self.bools(body, 1)                      # no initialiser: a goto may cross them
         declare = "Ref " + ", ".join(f"t{s}" for s in sorted({self.tnames.get(n, n) for n in temps})) + ";" if temps else None
         entry_only = resumes <= {0}
         if declare and not entry_only:
@@ -1214,7 +1265,7 @@ class Emitter:
     def block(self, body: tuple[G.Stmt, ...], indent: int) -> None:
         k = 0
         while k < len(body):
-            n = _branch_on_order(body, k)
+            n = _branch_on_order(body, k, self.truths)
             if n:
                 self.branch_on_order(body[k:k + n], indent)
             elif _counted_range(body, k, self.range_loads):
@@ -1262,6 +1313,22 @@ class Emitter:
         (rt::order_here: two immediate ints or two floats in the word, whose answer would be True or False itself, with no
         truth to ask and nothing to let go of); for any other operands the statements as they are, from the start. The
         operands' releases are written in both arms, where they are, so a temporary is the same after either."""
+        if not isinstance(window[-1], G.If):     # the truth is a machine bool, which the comparison answers itself
+            compare, releases, truth = window[0], window[1:-2], window[-2]
+            assert isinstance(compare, G.Let) and isinstance(compare.op, G.Compare) and isinstance(truth, G.Let)
+            here = (f"rt::order_here<rt::CmpOp::{_COMPARE[compare.op.op]}>({self.atom(compare.op.a)}, "
+                    f"{self.atom(compare.op.b)}, {self.cn(truth.t.n)})")
+            if any(not (isinstance(r, G.Release) and r.t.n in self.views) for r in releases):
+                self.add(indent, f"if ({here}) {{")
+                for r in releases:
+                    self.stmt(r, indent + 1)
+                self.add(indent, "} else {")
+            else:                                # nothing to let go of where the comparison answered
+                self.add(indent, f"if (!{here}) {{")
+            for st in window:
+                self.stmt(st, indent + 1)
+            self.add(indent, "}")
+            return
         compare, releases, test = window[0], window[1:-3], window[-1]
         assert isinstance(compare, G.Let) and isinstance(compare.op, G.Compare) and isinstance(test, G.If)
         taken = self.aux("taken")
@@ -1301,12 +1368,14 @@ class Emitter:
             case G.Let(t, G.Load(ref)) if t.n in self.views:
                 # LOAD_FAST_BORROW: bound or an UnboundLocalError, where the load stands (LOAD_FAST_CHECK's test), and no count
                 self.add(indent, f"rt::bound({self.vars[ref.id]}, {c_string(ref.id)});")
+            case G.Let(t, op) if t.n in self.truths:
+                self.add(indent, f"{self.cn(t.n)} = {self.truth(op)};")
             case G.Let(t, op):
                 self.add(indent, f"{self.tn(t.n)} = {self.op(op)};")
             case G.Do(op):
                 self.add(indent, f"{self.op(op)};")
-            case G.Release(t, _) if t.n in self.views:
-                pass                             # a view took nothing
+            case G.Release(t, _) if t.n in self.views or t.n in self.truths:
+                pass                             # a view took nothing, and a truth holds nothing
             case G.Release(t, held):
                 self.add(indent, f"rt::release_held({self.tn(t.n)});" if held else f"{self.tn(t.n)} = Ref{{}};")
             case G.Store(ref, value):
@@ -1323,6 +1392,8 @@ class Emitter:
                 for i, t in enumerate(targets):
                     self.add(indent + 1, f"{self.tn(t.n)} = std::move({arr}[{i}]);")
                 self.add(indent, "}")
+            case G.If(test, body, orelse) if test.n in self.truths:
+                self.branch(self.cn(test.n), body, orelse, indent)
             case G.If(test, body, orelse):
                 self.branch(f"rt::test({self.tn(test.n)})", body, orelse, indent)
             case G.IfEnd(t, body, orelse):
@@ -1678,6 +1749,10 @@ class Emitter:
                 return f"rt::inplace(rt::BinOp::{_BINARY[op.rstrip('=')]}, {a(x)}, {a(y)})"
             case G.Unary(op, x):
                 return f"rt::{_UNARY[op]}({a(x)})"
+            case G.Not(G.Temp(n)) if n in self.truths:
+                return f"Ref::steal(rt::boolean(!{self.cn(n)}))"
+            case G.Truth(G.Temp(n)) if n in self.truths:
+                return f"Ref::steal(rt::boolean({self.cn(n)}))"
             case G.Not(x):
                 return f"Ref::steal(rt::boolean(!rt::is_true_obj({a(x)})))"
             case G.Truth(x):
@@ -1929,6 +2004,79 @@ def _views(code: G.Code, barriers: set[int]) -> dict[int, str]:
                 if not (top and any(i < p <= end for p in barriers)):
                     found[s.t.n] = s.op.ref.id
     return found
+
+
+def _truths(code: G.Code, barriers: set[int]) -> frozenset[int]:
+    """The temporaries of `code` that are a truth and nothing else, each held in a machine bool: every assignment of one is
+    a truth asked (`Truth`), a `not` (`Not`) or a copy of another such temporary (`Copy`: the operand that decided an `and`
+    or `or` of a condition), and every use is an `If`'s test, a `Truth` or `Not` operand, such a copy's source, or its
+    release. Such a temporary holds True or False and only branches read it: the bool object's truth is itself and runs
+    nothing, and letting go of it lets go of nothing. None in a generator (its temporaries are the generator's slots), and
+    none whose span a label of the boxed body stands in (`barriers`, as for `_views`): a jump to that label would not have
+    passed its assignment."""
+    if code.kind == "generator" or not truths_on():
+        return frozenset()
+    made: set[int] = set()
+    spoiled: set[int] = set()                    # assigned or used as an object
+    copies: list[tuple[int, int]] = []           # (the copy, its source)
+    where: dict[int, list[int]] = {}             # the statements of the body, by index, in which each temporary stands
+
+    def objects(x: object) -> None:
+        if isinstance(x, G.Temp):
+            spoiled.add(x.n)
+        elif isinstance(x, tuple):
+            for y in x:
+                objects(y)
+        elif dataclasses.is_dataclass(x) and not isinstance(x, (type, G.Code)):
+            for f in dataclasses.fields(x):
+                objects(getattr(x, f.name))
+
+    def walk(body: tuple[G.Stmt, ...], top: int | None) -> None:
+        for i, s in enumerate(body):
+            at = i if top is None else top
+            mentioned: list[int] = []
+            match s:
+                case G.Let(t, G.Truth(a)) | G.Let(t, G.Not(a)):
+                    made.add(t.n)
+                    mentioned = [t.n] + ([a.n] if isinstance(a, G.Temp) else [])
+                case G.Let(t, G.Copy(a)) if isinstance(a, G.Temp):
+                    made.add(t.n)
+                    copies.append((t.n, a.n))
+                    mentioned = [t.n, a.n]
+                case G.Release(t, _):
+                    mentioned = [t.n]
+                case G.If(test, inner, orelse):
+                    mentioned = [test.n]
+                    walk(inner, at)
+                    walk(orelse, at)
+                case G.IfEnd(t, inner, orelse):
+                    spoiled.add(t.n)
+                    walk(inner, at)
+                    walk(orelse, at)
+                case G.Loop(inner, holds, orelse):
+                    objects(holds)
+                    walk(inner, at)
+                    walk(orelse, at)
+                case G.Try(inner, handlers, orelse, finalbody):
+                    for part in (inner, orelse, finalbody):
+                        walk(part, at)
+                    for h in handlers:
+                        walk(h.match, at)
+                        walk(h.body, at)
+                        objects(h.type)
+                case _:                          # a Let of anything else and every other statement: objects
+                    objects(s)
+            for n in mentioned:
+                where.setdefault(n, []).append(at)
+
+    walk(code.body, None)
+    found = {n for n in made - spoiled if not any(min(where[n]) < p <= max(where[n]) for p in barriers)}
+    while True:                                  # a copy is a truth where its source is one, and a source copied into an
+        gone = ({c for c, a in copies if c in found and a not in found}       # object's temporary is an object too
+                | {a for c, a in copies if a in found and c not in found})
+        if not gone:
+            return frozenset(found)
+        found -= gone
 
 
 class _LiveAtDefs(_wf2._Checker):
