@@ -1,0 +1,187 @@
+"""One row per call, with the callee's observations between last releases."""
+import functools
+import traceback
+from collections.abc import Callable, Iterator
+
+log: list[str] = []
+
+
+class Item:
+    def __init__(self, name: str) -> None:
+        self.name = name
+
+    def __del__(self) -> None:
+        log.append("-" + self.name)
+
+    def method(self, x: Item) -> str:
+        value = self.name + x.name
+        del self
+        log.append("receiver")
+        del x
+        log.append("argument")
+        return value
+
+    def __call__(self, x: Item) -> str:
+        value = self.name + x.name
+        del self, x
+        log.append("call")
+        return value
+
+    @staticmethod
+    def static(x: Item) -> str:
+        value = x.name
+        del x
+        log.append("static")
+        return value
+
+    @classmethod
+    def factory(cls, x: Item) -> str:
+        value = cls.__name__ + x.name
+        del x
+        log.append("class")
+        return value
+
+
+def pair(a: Item, b: Item) -> str:
+    value = a.name + "/" + b.name
+    del b
+    log.append("b")
+    del a
+    log.append("a")
+    return value
+
+
+def overwrite(x: Item, /, y: Item | None = None) -> str:
+    x = Item("new")
+    log.append("rebound")
+    return x.name + (y.name if y else "empty")
+
+
+def nested(x: Item) -> str:
+    def read(y: Item) -> str:
+        nonlocal x
+        value = x.name + y.name
+        del x
+        log.append("cell")
+        del y
+        log.append("inner")
+        return value
+    return read(Item("c"))
+
+
+def down(n: int, x: Item) -> str:
+    value = x.name
+    del x
+    log.append("at" + value)
+    if n:
+        return down(n - 1, Item(str(n - 1))) + value
+    return value
+
+
+def incoming() -> Iterator[Item]:
+    for c in "ba":
+        yield Item(c)
+
+
+def key(x: Item) -> str:
+    value = x.name
+    del x
+    log.append("key" + value)
+    return value
+
+
+class Descriptor:
+    def __get__(self, obj: object, owner: type[object]) -> Callable[[Item, Item], str]:
+        log.append("get")
+        return pair
+
+
+class Box:
+    call = Descriptor()
+
+
+def saved() -> str:
+    f = Item("r").method
+    value = f(Item("x"))
+    log.append("after")
+    del f
+    return value
+
+
+def mixed() -> str:
+    a = Item("a")
+    value = pair(a, Item("b"))
+    log.append("outside")
+    del a
+    return value
+
+
+def shared() -> str:
+    t = (Item("a"), Item("b"))
+    value = pair(*t)
+    log.append("outside")
+    del t
+    return value
+
+
+def kwonly(x: Item, *, y: Item) -> str:
+    return x.name + y.name
+
+
+def variadic(x: Item, *rest: Item, **kw: Item) -> str:
+    return x.name + str(len(rest)) + str(len(kw))
+
+
+def attempt(label: str, f: Callable[[], object]) -> None:
+    log.clear()
+    try:
+        log.append("=" + str(f()))
+    except TypeError as exc:
+        log.append(type(exc).__name__)
+        log.extend(t.name + "@" + str(t.lineno) for t in traceback.extract_tb(exc.__traceback__))
+    print(label, " ".join(log))
+
+
+attempt("direct", lambda: pair(Item("a"), Item("b")))
+attempt("mixed", mixed)
+attempt("lambda", lambda: (lambda x, y: x.name + y.name)(Item("a"), Item("b")))
+attempt("cell", lambda: nested(Item("a")))
+attempt("recursive", lambda: down(3, Item("3")))
+attempt("default", lambda: overwrite(Item("a")))
+attempt("replace", lambda: overwrite(Item("a"), Item("b")))
+attempt("method", lambda: Item("r").method(Item("x")))
+attempt("saved", saved)
+attempt("method-star", lambda: Item("r").method(*(Item("x"),)))
+attempt("static", lambda: Item.static(Item("x")))
+attempt("class", lambda: Item.factory(Item("x")))
+attempt("instance", lambda: Item("r")(Item("x")))
+attempt("descriptor", lambda: Box().call(Item("a"), Item("b")))
+attempt("partial", lambda: functools.partial(pair, Item("a"))(Item("b")))
+attempt("empty-partial", lambda: functools.partial(pair)(Item("a"), Item("b")))
+attempt("map", lambda: list(map(key, incoming())))
+attempt("sorted", lambda: [x.name for x in sorted(incoming(), key=key)])
+attempt("tuple", lambda: pair(*(Item("a"), Item("b"))))
+attempt("held", shared)
+attempt("list", lambda: pair(Item("a"), *[Item("b")]))
+attempt("empty-dict", lambda: pair(Item("a"), Item("b"), **{}))
+attempt("dict", lambda: pair(**{"b": Item("b"), "a": Item("a")}))
+attempt("both", lambda: pair(*(Item("a"),), **{"b": Item("b")}))
+attempt("keyword", lambda: pair(b=Item("b"), a=Item("a")))
+attempt("short", lambda: pair(Item("a")))  # type: ignore[call-arg]
+attempt("long", lambda: pair(Item("a"), Item("b"), Item("c"), Item("d")))  # type: ignore[call-arg]
+attempt("duplicate", lambda: pair(Item("a"), Item("b"), a=Item("c")))  # type: ignore[misc]
+attempt("unknown", lambda: pair(Item("a"), Item("b"), c=Item("c")))  # type: ignore[call-arg]
+attempt("posonly", lambda: overwrite(x=Item("a")))  # type: ignore[call-arg]
+attempt("star-long", lambda: pair(*[Item("a"), Item("b"), Item("c")]))
+attempt("star-duplicate", lambda: pair(*(Item("a"), Item("b")), **{"a": Item("c")}))
+attempt("required", lambda: kwonly(Item("a")))  # type: ignore[call-arg]
+attempt("rest", lambda: variadic(Item("a"), Item("b"), c=Item("c")))
+overwrite.__defaults__ = (Item("skip"), Item("d"), Item("e"))
+attempt("long-default-exact", lambda: overwrite(Item("a"), Item("b")))
+attempt("long-default-used", lambda: overwrite(Item("a")))
+attempt("all-default", lambda: overwrite())  # type: ignore[call-arg]
+log.clear()
+overwrite.__defaults__ = None
+print("clear", " ".join(log))
+attempt("missing-now", lambda: overwrite(Item("a")))
+attempt("exact-now", lambda: overwrite(Item("a"), Item("b")))

@@ -1,0 +1,61 @@
+"""A79 controls for reducer ownership, aliasing and cleanup sites."""
+import functools
+import traceback
+import warnings
+from collections.abc import Iterator
+
+
+class Token:
+    def __init__(self, label: str) -> None:
+        self.label = label
+
+    def __del__(self) -> None:
+        print("drop", self.label)
+        if self.label.startswith("warn"):
+            snap = traceback.extract_stack()[-2]
+            print("under", snap.name, snap.lineno)
+            warnings.warn(self.label, stacklevel=2)
+
+
+def merge(a: Token, b: Token) -> Token:
+    name = a.label + b.label
+    print("merge", name, a is b)
+    del b
+    print("between")
+    del a
+    print("done")
+    return Token(name)
+
+
+def fresh() -> Iterator[Token]:
+    for c in "abc":
+        yield Token(c)
+
+
+def alias() -> None:
+    x = Token("x")
+    merge(x, x)
+    print("outside")
+    del x
+
+
+def local() -> int:
+    held = Token("warn local")
+    return len(held.label)
+
+
+def temporary() -> int:
+    return (Token("warn temp"), 7)[1]
+
+
+print("direct")
+merge(Token("a"), Token("b"))
+print("same")
+alias()
+print("reduce")
+functools.reduce(merge, fresh())
+with warnings.catch_warnings(record=True) as caught:
+    warnings.simplefilter("always")
+    print("local", local())
+    print("temporary", temporary())
+print("warnings", [w.lineno for w in caught])

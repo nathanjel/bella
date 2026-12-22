@@ -13,11 +13,14 @@ of int and float run their own methods, the reflected one first where the right 
 in-place one where there is one.
 
 A power's last bit is the C library's on the machine that runs the program, and differs between machines (the same
-CPython gives `(2**53 - 1) ** -1.0` two ways with and without fused multiplication), so a power that is neither a zero,
-an infinity, a NaN nor a one is printed as `=` where its bits are those of `math.pow` for the same operands, which is that
-library's `pow` asked directly, and with its digits only where they are not, or where the power is exact (a whole
-exponent, and a result a double holds: any `pow` gives that one). The sums, differences, products and quotients are
-IEEE 754's and printed in full; a NaN with its sign and payload."""
+CPython gives `(2**53 - 1) ** -1.0` two ways with and without fused multiplication), so a power that C's `pow` answers
+(the operands say which: no zero exponent, NaN, infinity, zero base, or base of one or minus one, which are `float_pow`'s
+own) is printed as `=` where its bits are those of `math.pow` for the same operands, which is that library's `pow` asked
+directly, and with its digits only where they are not, or where the power is exact (a whole exponent of modest size, and
+a result a double holds: any `pow` gives that one). What is printed never depends on the answer alone: one that rounds
+to one or to zero here may round the other way under another library. The sums, differences, products and quotients are
+IEEE 754's and printed in full; a NaN an operand was with its sign and payload, and a NaN the operation made
+(`inf - inf`, `inf * 0`) as `nan` alone, since its sign is the machine's."""
 import math
 import struct
 from collections.abc import Callable
@@ -53,6 +56,28 @@ def shown(v: object) -> str:
     return type(v).__name__ + " " + repr(v)
 
 
+def is_nan(v: object) -> bool:
+    return isinstance(v, float) and math.isnan(v)
+
+
+def made(v: object, *operands: object) -> str:
+    """A result as it is printed: a NaN that no operand was is the machine's own (its sign is set on x86-64 and clear on
+    AArch64), so only that it is one is printed; a NaN that an operand was comes through with its sign and payload."""
+    if is_nan(v) and not any(is_nan(o) for o in operands):
+        return "nan"
+    return shown(v)
+
+
+def its_own(x: object, y: object) -> bool:
+    """Whether `float_pow` answers `x ** y` itself, before it asks C's `pow`: a zero exponent, a NaN, an infinity, a zero
+    base, a base of one or of minus one. Told by the operands, never by the answer."""
+    try:
+        a, b = math.fabs(x), math.fabs(y)  # type: ignore[arg-type]
+    except FAILS:
+        return False
+    return b == 0.0 or a != a or b != b or a == INF or b == INF or a == 0.0 or a == 1.0
+
+
 def exactly(x: object, y: object) -> tuple[int, int] | None:
     """`x ** y` as a ratio in lowest terms, where `y` is a whole number of modest size and `x` a finite number: what any
     `pow` that is less than one unit in the last place off must return when a double holds it."""
@@ -75,8 +100,8 @@ def exactly(x: object, y: object) -> tuple[int, int] | None:
 
 def a_power(got: object, x: object, y: object) -> str:
     """How a power is printed: in full where it is no float, one of `float_pow`'s own answers or exact; else against `pow`."""
-    if type(got) is not float or got != got or got in (0.0, 1.0, -1.0, INF, -INF) or got.as_integer_ratio() == exactly(x, y):
-        return shown(got)
+    if type(got) is not float or got != got or abs(got) == INF or its_own(x, y) or got.as_integer_ratio() == exactly(x, y):
+        return made(got, x, y)
     try:
         asked = math.pow(x, y)  # type: ignore[arg-type]
     except FAILS:
@@ -102,60 +127,64 @@ def power_in_place(x: object, y: object) -> str:
 
 def add(x: object, y: object) -> str:
     try:
-        return shown(x + y)  # type: ignore[operator]
+        return made(x + y, x, y)  # type: ignore[operator]
     except FAILS as exc:
         return type(exc).__name__
 
 
 def sub(x: object, y: object) -> str:
     try:
-        return shown(x - y)  # type: ignore[operator]
+        return made(x - y, x, y)  # type: ignore[operator]
     except FAILS as exc:
         return type(exc).__name__
 
 
 def mul(x: object, y: object) -> str:
     try:
-        return shown(x * y)  # type: ignore[operator]
+        return made(x * y, x, y)  # type: ignore[operator]
     except FAILS as exc:
         return type(exc).__name__
 
 
 def div(x: object, y: object) -> str:
     try:
-        return shown(x / y)  # type: ignore[operator]
+        return made(x / y, x, y)  # type: ignore[operator]
     except FAILS as exc:
         return type(exc).__name__
 
 
 def add_in_place(x: object, y: object) -> str:
+    first = x
     try:
         x += y  # type: ignore[operator]
-        return shown(x)
+        return made(x, first, y)
     except FAILS as exc:
         return type(exc).__name__
 
 
 def sub_in_place(x: object, y: object) -> str:
+    first = x
     try:
         x -= y  # type: ignore[operator]
-        return shown(x)
+        return made(x, first, y)
     except FAILS as exc:
         return type(exc).__name__
 
 
 def mul_in_place(x: object, y: object) -> str:
+    first = x
     try:
         x *= y  # type: ignore[operator]
-        return shown(x)
+        return made(x, first, y)
     except FAILS as exc:
         return type(exc).__name__
 
 
 def div_in_place(x: object, y: object) -> str:
+    first = x
     try:
         x /= y  # type: ignore[operator]
-        return shown(x)
+        return made(x, first, y)
     except FAILS as exc:
         return type(exc).__name__
 
@@ -193,7 +222,7 @@ def mixed(x: float, n: int) -> str:
         lambda: x * 0, lambda: 0 * x, lambda: 0 / x, lambda: x * -1, lambda: x + 0, lambda: 0 - x)
     for f in written:
         try:
-            out.append(shown(f()))
+            out.append(made(f(), x))
         except FAILS as exc:
             out.append(type(exc).__name__)
     return " ".join(out)

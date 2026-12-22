@@ -1,0 +1,201 @@
+"""The direct-call boundary and the independent bind_here boundary."""
+from collections.abc import Iterator
+
+
+class Tag:
+    def __init__(self, value: int) -> None:
+        self.value = value
+
+    def __del__(self) -> None:
+        print("drop", self.value)
+
+
+def singles(n: int) -> Iterator[Tag]:
+    yield Tag(n)
+
+
+def f1(p0: Tag) -> bool:
+    valid = (p0.value == 0)
+    del p0
+    print("first")
+    return valid
+
+
+def f30(p0: Tag, p1: int, p2: int, p3: int, p4: int, p5: int,
+        p6: int, p7: int, p8: int, p9: int, p10: int, p11: int,
+        p12: int, p13: int, p14: int, p15: int, p16: int, p17: int,
+        p18: int, p19: int, p20: int, p21: int, p22: int, p23: int,
+        p24: int, p25: int, p26: int, p27: int, p28: int, p29: Tag) -> bool:
+    valid = (p0.value == 0 and p1 == 1 and p2 == 2 and p3 == 3 and p4 == 4 and
+             p5 == 5 and p6 == 6 and p7 == 7 and p8 == 8 and p9 == 9 and
+             p10 == 10 and p11 == 11 and p12 == 12 and p13 == 13 and p14 == 14 and
+             p15 == 15 and p16 == 16 and p17 == 17 and p18 == 18 and p19 == 19 and
+             p20 == 20 and p21 == 21 and p22 == 22 and p23 == 23 and p24 == 24 and
+             p25 == 25 and p26 == 26 and p27 == 27 and p28 == 28 and p29.value == 29)
+    del p29
+    print("last")
+    del p0
+    print("first")
+    return valid
+
+
+def f31(p0: Tag, p1: int, p2: int, p3: int, p4: int, p5: int,
+        p6: int, p7: int, p8: int, p9: int, p10: int, p11: int,
+        p12: int, p13: int, p14: int, p15: int, p16: int, p17: int,
+        p18: int, p19: int, p20: int, p21: int, p22: int, p23: int,
+        p24: int, p25: int, p26: int, p27: int, p28: int, p29: int,
+        p30: Tag) -> bool:
+    valid = (p0.value == 0 and p1 == 1 and p2 == 2 and p3 == 3 and p4 == 4 and
+             p5 == 5 and p6 == 6 and p7 == 7 and p8 == 8 and p9 == 9 and
+             p10 == 10 and p11 == 11 and p12 == 12 and p13 == 13 and p14 == 14 and
+             p15 == 15 and p16 == 16 and p17 == 17 and p18 == 18 and p19 == 19 and
+             p20 == 20 and p21 == 21 and p22 == 22 and p23 == 23 and p24 == 24 and
+             p25 == 25 and p26 == 26 and p27 == 27 and p28 == 28 and p29 == 29 and
+             p30.value == 30)
+    del p30
+    print("last")
+    del p0
+    print("first")
+    return valid
+
+
+def f64(p0: Tag, p1: int, p2: int, p3: int, p4: int, p5: int,
+        p6: int, p7: int, p8: int, p9: int, p10: int, p11: int,
+        p12: int, p13: int, p14: int, p15: int, p16: int, p17: int,
+        p18: int, p19: int, p20: int, p21: int, p22: int, p23: int,
+        p24: int, p25: int, p26: int, p27: int, p28: int, p29: int,
+        p30: int, p31: int, p32: int, p33: int, p34: int, p35: int,
+        p36: int, p37: int, p38: int, p39: int, p40: int, p41: int,
+        p42: int, p43: int, p44: int, p45: int, p46: int, p47: int,
+        p48: int, p49: int, p50: int, p51: int, p52: int, p53: int,
+        p54: int, p55: int, p56: int, p57: int, p58: int, p59: int,
+        p60: int, p61: int, p62: int, p63: Tag) -> bool:
+    valid = (p0.value == 0 and p1 == 1 and p2 == 2 and p3 == 3 and p4 == 4 and
+             p5 == 5 and p6 == 6 and p7 == 7 and p8 == 8 and p9 == 9 and
+             p10 == 10 and p11 == 11 and p12 == 12 and p13 == 13 and p14 == 14 and
+             p15 == 15 and p16 == 16 and p17 == 17 and p18 == 18 and p19 == 19 and
+             p20 == 20 and p21 == 21 and p22 == 22 and p23 == 23 and p24 == 24 and
+             p25 == 25 and p26 == 26 and p27 == 27 and p28 == 28 and p29 == 29 and
+             p30 == 30 and p31 == 31 and p32 == 32 and p33 == 33 and p34 == 34 and
+             p35 == 35 and p36 == 36 and p37 == 37 and p38 == 38 and p39 == 39 and
+             p40 == 40 and p41 == 41 and p42 == 42 and p43 == 43 and p44 == 44 and
+             p45 == 45 and p46 == 46 and p47 == 47 and p48 == 48 and p49 == 49 and
+             p50 == 50 and p51 == 51 and p52 == 52 and p53 == 53 and p54 == 54 and
+             p55 == 55 and p56 == 56 and p57 == 57 and p58 == 58 and p59 == 59 and
+             p60 == 60 and p61 == 61 and p62 == 62 and p63.value == 63)
+    del p63
+    print("last")
+    del p0
+    print("first")
+    return valid
+
+
+def f65(p0: Tag, p1: int, p2: int, p3: int, p4: int, p5: int,
+        p6: int, p7: int, p8: int, p9: int, p10: int, p11: int,
+        p12: int, p13: int, p14: int, p15: int, p16: int, p17: int,
+        p18: int, p19: int, p20: int, p21: int, p22: int, p23: int,
+        p24: int, p25: int, p26: int, p27: int, p28: int, p29: int,
+        p30: int, p31: int, p32: int, p33: int, p34: int, p35: int,
+        p36: int, p37: int, p38: int, p39: int, p40: int, p41: int,
+        p42: int, p43: int, p44: int, p45: int, p46: int, p47: int,
+        p48: int, p49: int, p50: int, p51: int, p52: int, p53: int,
+        p54: int, p55: int, p56: int, p57: int, p58: int, p59: int,
+        p60: int, p61: int, p62: int, p63: int, p64: Tag) -> bool:
+    valid = (p0.value == 0 and p1 == 1 and p2 == 2 and p3 == 3 and p4 == 4 and
+             p5 == 5 and p6 == 6 and p7 == 7 and p8 == 8 and p9 == 9 and
+             p10 == 10 and p11 == 11 and p12 == 12 and p13 == 13 and p14 == 14 and
+             p15 == 15 and p16 == 16 and p17 == 17 and p18 == 18 and p19 == 19 and
+             p20 == 20 and p21 == 21 and p22 == 22 and p23 == 23 and p24 == 24 and
+             p25 == 25 and p26 == 26 and p27 == 27 and p28 == 28 and p29 == 29 and
+             p30 == 30 and p31 == 31 and p32 == 32 and p33 == 33 and p34 == 34 and
+             p35 == 35 and p36 == 36 and p37 == 37 and p38 == 38 and p39 == 39 and
+             p40 == 40 and p41 == 41 and p42 == 42 and p43 == 43 and p44 == 44 and
+             p45 == 45 and p46 == 46 and p47 == 47 and p48 == 48 and p49 == 49 and
+             p50 == 50 and p51 == 51 and p52 == 52 and p53 == 53 and p54 == 54 and
+             p55 == 55 and p56 == 56 and p57 == 57 and p58 == 58 and p59 == 59 and
+             p60 == 60 and p61 == 61 and p62 == 62 and p63 == 63 and p64.value == 64)
+    del p64
+    print("last")
+    del p0
+    print("first")
+    return valid
+
+
+print("call 1")
+print(f1(Tag(0)))
+print("map 1")
+print(list(map(f1, singles(0))))
+print("call 30")
+print(f30(Tag(0), 1, 2, 3, 4, 5,
+          6, 7, 8, 9, 10, 11,
+          12, 13, 14, 15, 16, 17,
+          18, 19, 20, 21, 22, 23,
+          24, 25, 26, 27, 28, Tag(29)))
+print("map 30")
+print(list(map(f30, singles(0), [1], [2], [3], [4], [5],
+                    [6], [7], [8], [9], [10], [11],
+                    [12], [13], [14], [15], [16], [17],
+                    [18], [19], [20], [21], [22], [23],
+                    [24], [25], [26], [27], [28], singles(29))))
+print("call 31")
+print(f31(Tag(0), 1, 2, 3, 4, 5,
+          6, 7, 8, 9, 10, 11,
+          12, 13, 14, 15, 16, 17,
+          18, 19, 20, 21, 22, 23,
+          24, 25, 26, 27, 28, 29,
+          Tag(30)))
+print("map 31")
+print(list(map(f31, singles(0), [1], [2], [3], [4], [5],
+                    [6], [7], [8], [9], [10], [11],
+                    [12], [13], [14], [15], [16], [17],
+                    [18], [19], [20], [21], [22], [23],
+                    [24], [25], [26], [27], [28], [29],
+                    singles(30))))
+print("call 64")
+print(f64(Tag(0), 1, 2, 3, 4, 5,
+          6, 7, 8, 9, 10, 11,
+          12, 13, 14, 15, 16, 17,
+          18, 19, 20, 21, 22, 23,
+          24, 25, 26, 27, 28, 29,
+          30, 31, 32, 33, 34, 35,
+          36, 37, 38, 39, 40, 41,
+          42, 43, 44, 45, 46, 47,
+          48, 49, 50, 51, 52, 53,
+          54, 55, 56, 57, 58, 59,
+          60, 61, 62, Tag(63)))
+print("map 64")
+print(list(map(f64, singles(0), [1], [2], [3], [4], [5],
+                    [6], [7], [8], [9], [10], [11],
+                    [12], [13], [14], [15], [16], [17],
+                    [18], [19], [20], [21], [22], [23],
+                    [24], [25], [26], [27], [28], [29],
+                    [30], [31], [32], [33], [34], [35],
+                    [36], [37], [38], [39], [40], [41],
+                    [42], [43], [44], [45], [46], [47],
+                    [48], [49], [50], [51], [52], [53],
+                    [54], [55], [56], [57], [58], [59],
+                    [60], [61], [62], singles(63))))
+print("call 65")
+print(f65(Tag(0), 1, 2, 3, 4, 5,
+          6, 7, 8, 9, 10, 11,
+          12, 13, 14, 15, 16, 17,
+          18, 19, 20, 21, 22, 23,
+          24, 25, 26, 27, 28, 29,
+          30, 31, 32, 33, 34, 35,
+          36, 37, 38, 39, 40, 41,
+          42, 43, 44, 45, 46, 47,
+          48, 49, 50, 51, 52, 53,
+          54, 55, 56, 57, 58, 59,
+          60, 61, 62, 63, Tag(64)))
+print("map 65")
+print(list(map(f65, singles(0), [1], [2], [3], [4], [5],
+                    [6], [7], [8], [9], [10], [11],
+                    [12], [13], [14], [15], [16], [17],
+                    [18], [19], [20], [21], [22], [23],
+                    [24], [25], [26], [27], [28], [29],
+                    [30], [31], [32], [33], [34], [35],
+                    [36], [37], [38], [39], [40], [41],
+                    [42], [43], [44], [45], [46], [47],
+                    [48], [49], [50], [51], [52], [53],
+                    [54], [55], [56], [57], [58], [59],
+                    [60], [61], [62], [63], singles(64))))

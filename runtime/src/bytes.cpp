@@ -1910,11 +1910,18 @@ void bytes_iadd(Obj a, Obj b) {
 }
 Ref bytes_repeat(Obj self, std::int64_t count, bool in_place) {
     const std::string& s = bytes_data(self);
+    // the size checked by division before it is multiplied (review A83, RL-1284: the product had wrapped for a count near
+    // 2**62): bytes_repeat says OverflowError, bytearray_repeat and bytearray_irepeat MemoryError
+    if (count > 0 && s.size() > static_cast<std::size_t>(PTRDIFF_MAX) / static_cast<std::size_t>(count)) {
+        if (is_kind(self, Kind::ByteArray)) raise_no_memory();
+        raise_new("OverflowError", "repeated bytes are too long");
+    }
     if (exact_bytes(self) && (count == 1 || s.empty())) return count <= 0 ? bytes_new("") : Ref::share(self);
     std::string out;
-    if (count > 0) {
-        if (s.size() * static_cast<std::size_t>(count) > (std::size_t{1} << 32)) throw NotImplemented("a bytes object of over 4 GB");
-        out.reserve(s.size() * static_cast<std::size_t>(count));
+    if (count > 0 && !s.empty()) {                   // nothing to copy from an empty one, whatever the count
+        std::size_t total = s.size() * static_cast<std::size_t>(count);
+        out.reserve(total);                          // MemoryError where the host has no such memory (D-37)
+        if (total > (std::size_t{1} << 32)) throw NotImplemented("a bytes object of over 4 GB");   // and where it has
         for (std::int64_t i = 0; i < count; ++i) out += s;
     }
     if (in_place) {

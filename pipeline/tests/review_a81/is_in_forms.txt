@@ -1,0 +1,116 @@
+from collections.abc import Callable, Iterator
+from types import TracebackType
+
+left = object()
+right = object()
+if left is not right:
+    print("module", left is right)
+
+
+class Scope:
+    if left is not right:
+        ok = left is left
+
+    def __enter__(self) -> object:
+        return left
+
+    def __exit__(self, kind: type[BaseException] | None, exc: BaseException | None,
+                 tb: TracebackType | None) -> None:
+        print("exit", kind is None)
+
+
+def places(a: object, b: object, c: object) -> None:
+    if a is b:
+        print("if")
+    elif a is not c:
+        print("elif")
+    while b is not a:
+        print("while")
+        break
+    print("expr", 1 if a is b else 2, [x is c for x in (a, b) if x is not c])
+    assert b is not c
+    match a:
+        case None:
+            print("none")
+        case _ if a is not b:
+            print("guard")
+    if (a is b and b is not c) or not (a is c):
+        print("logic")
+    print("values", a is b and b is c, a is c or b is not c, not (a is b))
+    print("chain", a is b is c, a is not b is not c)
+    if a is b is not c:
+        print("branch chain")
+    check: Callable[[object], bool] = lambda v: v is a
+    def inner() -> bool:
+        return b is not c if check(a) is True else a is c
+    print("nested", check(b), inner())
+    try:
+        if a is b:
+            raise ValueError
+    except (ValueError if b is not c else KeyError) as error:
+        if error is not None:
+            print("caught")
+    else:
+        if a is not b:
+            print("else")
+    finally:
+        if c is not b:
+            print("finally")
+    with Scope() as value:
+        if value is a:
+            print("with")
+    if object() is not object():
+        print("temps")
+
+
+def mixed(a: str, b: str, c: str) -> None:
+    if a < b is c:
+        print("mixed")
+    print(a < b is not c)
+    if a in b is c:
+        print("contains")
+    if a is not b not in c:
+        print("negative")
+
+
+def stream(a: object, b: object, s: str) -> Iterator[bool]:
+    yield a is b
+    if a is not b:
+        yield b is None
+    if s.upper() not in s.lower():
+        yield a is not None
+    if (yield a is not b) is None:
+        yield b is a
+
+
+def regions(n: int, x: object, s: str) -> None:
+    if x is None:
+        print("start")
+    acc = 0
+    for i in range(n):
+        if i < 3:
+            acc += i
+    if x is not left:
+        print("between", acc)
+    if "z" in s:
+        print("z")
+    for j in range(2):
+        acc += j
+    if object() is not x and s.upper() not in s.lower():
+        print("end", acc)
+
+
+def counted(n: int, x: object) -> int:
+    total = 0
+    for i in range(n):
+        if x is not None:
+            total += i
+    return total
+
+
+places(left, left, right)
+places(None, left, right)
+places(right, left, None)
+mixed("a", "ba", "c")
+print(Scope.ok, list(stream(left, right, "z")), counted(4, left))
+regions(5, None, "z")

@@ -321,6 +321,34 @@ def test_every_return_of_a_marked_frame_is_marked() -> None:
     assert marked >= 400 and returns >= marked, (marked, returns)
 
 
+def test_the_slots_are_the_parameters_in_their_order_and_a_mark_is_a_returns() -> None:
+    """Review A82 (two faults the counts above let through: the slots given to the binding in another order, and a mark
+    with something other than a `return` after it, which would tell of a normal exit before a statement that can raise).
+    In each unit of the sample, the committed examples and the step's two cases, with the typed paths and without: the
+    slots a binding is given are the first of the frame's variables, in the frame's order, which is the parameters'; and
+    what follows each `frame.returning();` is a `return`."""
+    sources = [SAMPLE, *(p.read_text(encoding="utf-8") for p in sorted((ROOT / "pipeline" / "examples").glob("*.py"))),
+               *(next((ROOT / "conformance" / "cases").glob(f"{case}_*.py")).read_text(encoding="utf-8")
+                 for case in ("C-3-118", "C-7-107"))]
+    bound = marks = 0
+    for source in sources:
+        for typed in ("on", "off"):
+            for name, unit in _occurrences(_cpp(source, "on", typed)):
+                code = "\n".join(line.split("//")[0].rstrip() for line in unit.splitlines())
+                for m in re.finditer(r"rt::bind(?:_here)?\(fn, args, \{([^{}]*)\}\);\n\s*rt::(?:Marked)?FrameGuard frame\(\w+, M((?:, \w+)*)\);",
+                                     code):
+                    slots = [x.strip().removeprefix("&") for x in m.group(1).split(",") if x.strip()]
+                    variables = [x.strip() for x in m.group(2).split(",") if x.strip()]
+                    assert variables[:len(slots)] == slots, (name, typed, slots, variables)
+                    bound += 1
+                for m in re.finditer(r"frame\.returning\(\);\s*(\w+)", code):
+                    assert m.group(1) == "return", (name, typed, code[m.start():m.start() + 120])
+                    marks += 1
+    assert bound >= 400 and marks >= 400, (bound, marks)
+    two = _units(_cpp(SAMPLE, "on"))
+    assert "rt::bind_here(fn, args, {&a, &b});" in two["two"] and "rt::bind_here(fn, args, {&a, &b});" in two["positional_only"]
+
+
 def test_the_import_systems_functions_with_frames_are_plain_entries_too() -> None:
     """The functions of the two bootstrap preludes that have CPython's frames are Python in CPython (shown): they bind in
     place and their frames are marked as a program's are, so the switch changes a prelude's text, and the prelude's key

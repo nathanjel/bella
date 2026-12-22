@@ -2191,10 +2191,17 @@ Module* make_sys(int argc, char** argv) {
     put(d, "__doc__", cpython_doc("sys"));
     for (const char* n : {"__package__", "__loader__", "__spec__"}) put(d, n, None());
     // stdin, stdout and stderr come when _io has: create_stdio, at the start
+    // The arguments are the system's bytes, text as a file's name is (Py_DecodeLocale under D-15: UTF-8 with
+    // surrogateescape, so a byte that is no UTF-8 is one lone surrogate and os.fsencode gives the bytes back). They were
+    // taken as UTF-8 unread, and a byte that starts a sequence swallowed the character after it (review A85, RL-1293;
+    // C-8-32). Decoded from the bytes where they lie: the types are not yet set up here, so no bytes object is made
     Ref args = list_new({});
-    for (int i = 0; i < argc; ++i) {
-        Ref s = str_new(argv[i]);
-        list_append(args.get(), s.get());
+    {
+        static const std::string utf8 = "utf-8", escape = "surrogateescape";
+        for (int i = 0; i < argc; ++i) {
+            Ref s = unicode_decode(std::string_view(argv[i]), &utf8, &escape);
+            list_append(args.get(), s.get());
+        }
     }
     put(d, "argv", args.get());
     {

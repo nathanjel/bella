@@ -4,10 +4,10 @@
 # source: Python/bltinmodule.c (builtin_sum_impl), Objects/listobject.c (listiter_next, listiter_setstate, list_repeat), Objects/tupleobject.c (tupleiter_next)
 """`sum` over a list, a tuple and their iterators, and a list made by repeating one: the totals where the items change
 kind on the way (immediate ints, bools, ints past a machine word, floats, objects with `__radd__`), where a total leaves
-the machine word and comes back, and what `sum` leaves behind: the iterator it was given stands after the item that
-failed, an exhausted one stays exhausted, and an item whose `__radd__` changes the list or steps the iterator is seen at
-the next step, since `sum` asks the iterator each time and keeps no index of its own. A compiled program may add the
-plain items of a list where they lie (phase 2.5), and every row here is a way to tell that from CPython's loop."""
+the machine word and comes back, and what `sum` leaves behind: the iterator it was given stands past the item that
+failed unless that item's own code moved it, an exhausted one stays exhausted, and what an item's `__radd__` does to the
+list or to the iterator is what the next fetch finds, since `sum` asks the iterator each time. A compiled program may add
+the plain items of a list where they lie (phase 2.5); the rows are the results that must not change, not proof it did."""
 # ruff: noqa: RUF005  # a start given as a list is what the row is about
 from collections.abc import Callable, Iterable, Iterator, Sequence
 
@@ -62,7 +62,7 @@ line(sum([1.5, 2.5j]), sum([1, 2.5j, 0.5]), sum([0.5, 1, True], 1j), kind(sum([1
 
 
 class Whole(int):
-    """An int subclass: `sum` adds it as an int, and the total of ints alone is an int."""
+    """An int subclass that inherits its arithmetic: the total with it is int's own answer, an int."""
 
 
 class Part(float):

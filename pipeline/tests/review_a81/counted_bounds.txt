@@ -1,0 +1,80 @@
+from typing import SupportsIndex
+
+events: list[str] = []
+
+
+class Index:
+    def __init__(self, mark: str, value: int) -> None:
+        self.mark = mark
+        self.value = value
+        events.append("+" + mark)
+
+    def __index__(self) -> int:
+        events.append("=" + self.mark)
+        if self.mark == "X":
+            raise LookupError
+        return self.value
+
+    def __del__(self) -> None:
+        events.append("-" + self.mark)
+
+
+class Int(int):
+    def __index__(self) -> int:
+        events.append("bad")
+        return 17
+
+
+def indices(a: str, by: int) -> None:
+    events.clear()
+    i = 99
+    try:
+        for i in range(Index(a, 1), Index("b", 4), Index("c", by)):
+            events.append(str(i))
+        else:
+            events.append("end")
+    except Exception as e:
+        events.append(type(e).__name__)
+    print("index", i, *events)
+
+
+def row(label: str, start: SupportsIndex, stop: SupportsIndex, step: SupportsIndex) -> None:
+    seen: list[int] = []
+    x = 99
+    try:
+        for x in range(start, stop, step):
+            assert type(x) is int
+            seen.append(x)
+            if len(seen) == 4:
+                break
+        else:
+            print(label, seen, "end", x)
+            return
+        print(label, seen, "break", x)
+    except Exception as e:
+        print(label, type(e).__name__, x)
+
+
+lo = -(1 << 62)
+hi = -lo - 1
+row("up", lo, hi, hi)
+row("down", hi, lo, lo)
+row("up-tail", hi - 1, hi, hi)
+row("down-tail", lo + 1, lo, lo)
+row("wide", lo, hi, 1)
+row("reverse", hi, lo, -1)
+row("empty", lo, hi, lo)
+row("equal", hi, hi, 1)
+row("long", lo, hi + 1, 1)
+row("huge", 1 << 100, lo, -(1 << 99))
+row("past", 1 << 62, 1 << 63, 1 << 62)
+row("bool", False, True, True)
+row("zero", 1, 2, False)
+row("sub", Int(3), Int(-3), Int(-2))
+print("unexpected hooks", events)
+indices("a", 2)
+indices("X", 2)
+indices("a", 0)
+row("count32", 0, 1 << 32, 1)
+row("count32-down", 0, -(1 << 32), -1)
+row("int-zero", 0, 2, 0)

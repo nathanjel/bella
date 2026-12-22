@@ -1,0 +1,59 @@
+log: list[str] = []
+
+
+class Reply:
+    def __bool__(self) -> bool:
+        log.append("bool")
+        return False
+
+    def __del__(self) -> None:
+        log.append("-reply")
+
+
+class Needle(str):
+    def __del__(self) -> None:
+        log.append("-needle")
+
+
+class Hay(str):
+    def __contains__(self, value: object) -> bool:
+        log.append("contains")
+        return bool(Reply())
+
+    def __del__(self) -> None:
+        log.append("-hay")
+
+
+class Box:
+    def __contains__(self, value: object) -> Reply:
+        log.append("box")
+        return Reply()
+
+    def __del__(self) -> None:
+        log.append("-box")
+
+
+def made(text: str) -> str:
+    log.append(text)
+    return "".join([text, "!"])
+
+
+def check(a: str, b: str) -> None:
+    if a in b:
+        log.append("hit")
+    if a not in b:
+        log.append("miss")
+    if made("b") in made("ab"):
+        log.append("exact")
+    if Needle("b") not in Hay("abc"):
+        log.append("override")
+    if Needle("b") in Box():
+        log.append("wrong")
+    else:
+        log.append("fallback")
+    print(log)
+    log.clear()
+
+
+check("b", "abc")
+check("x", "abc")

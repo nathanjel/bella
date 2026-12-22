@@ -1,0 +1,74 @@
+"""Repetition in blocks: contents, identity and the moment each item dies, for lists and tuples of one to four items."""
+import weakref
+
+
+class Thing:
+    def __init__(self, name: str) -> None:
+        self.name = name
+
+    def __repr__(self) -> str:
+        return "<" + self.name + ">"
+
+
+DEAD: list[str] = []
+
+
+def watch(thing: Thing) -> None:
+    weakref.finalize(thing, DEAD.append, thing.name)
+
+
+def fresh(size: int, tag: str) -> list[object]:
+    items: list[object] = []
+    for k in range(size):
+        thing = Thing(tag + str(k))
+        watch(thing)
+        items.append(thing if k % 2 == 0 else [thing, 10 ** 30 + k, "s" + str(k), 1.5 + k, None])
+    return items
+
+
+def shown(sequence: list[object] | tuple[object, ...]) -> str:
+    return str(len(sequence)) + " " + repr(sequence[:5]) + " " + repr(sequence[-2:])
+
+
+def main() -> None:
+    for size in (1, 2, 3, 4):
+        for count in (-1, 0, 1, 2, 3, 7, 100):
+            tag = "L" + str(size) + "x" + str(count) + "."
+            base = fresh(size, tag)
+            made = base * count
+            other = count * base
+            print(tag, "list", shown(made), made == other, all(a is b for a, b in zip(made, other)), len(DEAD))
+            del base
+            print(tag, "base gone", len(DEAD), shown(made))
+            del made
+            print(tag, "one gone", len(DEAD))
+            del other
+            print(tag, "both gone", sorted(DEAD))
+            DEAD.clear()
+            base = fresh(size, tag)
+            same = base
+            base *= count
+            print(tag, "in place", base is same, shown(base), len(DEAD))
+            del same
+            base.clear()
+            print(tag, "cleared", sorted(DEAD))
+            DEAD.clear()
+            pack = tuple(fresh(size, tag))
+            twice = pack * count
+            again = count * pack
+            print(tag, "tuple", shown(twice), twice == again, (twice is pack, again is pack), len(DEAD))
+            del pack, twice
+            print(tag, "tuple left", len(DEAD), len(again))
+            del again
+            print(tag, "tuple gone", sorted(DEAD))
+            DEAD.clear()
+    doubled = [[0] * 3] * 4
+    doubled[0][1] = 9
+    print(doubled, [None] * 5, [1.5] * 3, ["ab"] * 2, [10 ** 40] * 2, ((), ) * 3, [True, False] * 3)
+    grow: list[object] = [1, "a"]
+    for _ in range(10):
+        grow *= 2
+    print(len(grow), grow[:4], grow[-2:])
+
+
+main()

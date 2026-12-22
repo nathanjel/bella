@@ -1,0 +1,136 @@
+import math
+
+
+def show(x: object) -> str:
+    if isinstance(x, complex):
+        return "complex:" + str(abs(x - 2j) < 1e-12)
+    if type(x) is float:
+        if math.isnan(x):
+            return "nan"
+        return repr(x)
+    return type(x).__name__ + ":" + repr(x)
+
+
+def powers(label: str, a: float, exps: tuple[float, ...]) -> None:
+    seen: list[str] = []
+    for b in exps:
+        try:
+            p: object = a ** b
+            seen.append(show(p))
+        except Exception as exc:
+            seen.append(type(exc).__name__)
+        try:
+            t = a
+            t **= b
+            aug = show(t)
+        except Exception as exc:
+            aug = type(exc).__name__
+        if seen[-1] != aug:
+            seen[-1] += "/aug=" + aug
+    print(label, *seen)
+
+
+def mixed(label: str, a: float, b: float) -> None:
+    values: list[str] = []
+    for op in ("+", "-", "*", "/"):
+        try:
+            if op == "+":
+                result = a + b
+            elif op == "-":
+                result = a - b
+            elif op == "*":
+                result = a * b
+            else:
+                result = a / b
+            values.append(show(result))
+        except Exception as exc:
+            values.append(type(exc).__name__)
+        try:
+            t = a
+            if op == "+":
+                t += b
+            elif op == "-":
+                t -= b
+            elif op == "*":
+                t *= b
+            else:
+                t /= b
+            aug = show(t)
+        except Exception as exc:
+            aug = type(exc).__name__
+        if values[-1] != aug:
+            values[-1] += "/aug=" + aug
+    print(label, *values)
+
+
+def literals(x: float) -> None:
+    print("libm", x ** 0.5 == math.pow(x, 0.5), x ** 2 == math.pow(x, 2),
+          x ** 2.0 == math.pow(x, 2), x ** -1 == math.pow(x, -1),
+          x ** -1.0 == math.pow(x, -1))
+
+
+trace: list[str] = []
+
+
+def arg(label: str, x: float, fail: bool) -> float:
+    trace.append(label)
+    if fail:
+        raise LookupError
+    return x
+
+
+def order(a: bool, b: bool) -> None:
+    trace.clear()
+    try:
+        print(arg("a", 0.0, a) ** arg("b", -1, b))
+    except Exception as exc:
+        print(*trace, type(exc).__name__)
+
+
+inf = math.inf
+nan = math.nan
+special = (-3, -2, -0.5, 0, 0.5, 2, 3, inf, -inf, nan)
+powers("zero", 0.0, special)
+powers("minus zero", -0.0, special)
+powers("inf", inf, special)
+powers("-inf", -inf, special)
+powers("nan", nan, special)
+powers("one", 1.0, special)
+powers("unit", -1.0, (inf, -inf, nan, 2 ** 53 + 1))
+powers("negative", -4.0, (-3, 0.5, 2, 3.0))
+powers("int base", -4, (0.5, 2.0, 3.0))
+powers("int zero", 0, (-1.0, 0.0, 3.0))
+powers("boundary", 2.0, (-1075, -1074, -1022, -256, -255, -254, 0, 8, 256, 257, 1023, 1024))
+powers("int left", 2, (3.0, 0.0, -3.0, 1024.0))
+powers("float pair", 1.5, (2.0, -0.0, 0.0, -inf, inf, nan))
+powers("bool", True, (2.0, nan))
+powers("bool exp", 2.0, (False, True))
+powers("tie base", 2 ** 53 + 3, (1.0,))
+big = 1 << 1100
+powers("too large", big, (0.0, 1.0, nan))
+powers("huge exp", 1.0, (big,))
+mixed("left", 2.5, -2)
+mixed("right", -2, 2.5)
+mixed("zero left", 0, -2.0)
+mixed("zero right", -2.0, 0)
+mixed("negzero", 1, -0.0)
+mixed("negzero left", -0.0, -1)
+mixed("tie down", 2 ** 53 + 1, 1.0)
+mixed("tie up", 1.0, 2 ** 53 + 3)
+mixed("negative tie", -(2 ** 53 + 3), 1.0)
+mixed("high", (1 << 62) - 1, 1.0)
+mixed("low", 1.0, -(1 << 62))
+mixed("boxed", 1 << 62, 1.0)
+mixed("huge", big, 0.0)
+mixed("huge right", nan, big)
+mixed("infinite", inf, 0)
+mixed("infinite right", -2, inf)
+mixed("bool left", False, -3.0)
+mixed("bool right", 2.5, False)
+mixed("tiny", 5e-324, 2)
+mixed("large", 1e308, 2)
+for value in (1.8311241649897032, 9007199254740991.0, 1.0000000000000002):
+    literals(value)
+order(True, False)
+order(False, True)
+order(False, False)

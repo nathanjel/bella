@@ -603,8 +603,7 @@ Ref slot_nb_power3(Obj self, Obj other, Obj mod) {
     bool do_other = type_of(self) != type_of(other) && pow_slot(other).kind == PowSlot::Generic;
     if (pow_slot(self).kind == PowSlot::Generic) {
         if (do_other && is_subclass(type_of(other), type_of(self))) {
-            Obj b = type_lookup(type_of(other), BELLA_NAME("__rpow__"));
-            if (!b.is_unset() && type_lookup(type_of(self), BELLA_NAME("__rpow__")) != b) {
+            if (reflected_is_overloaded(type_of(self), type_of(other), BELLA_NAME("__rpow__"))) {   // RL-1281
                 Ref r = call_maybe(other, "__rpow__", self, mod);
                 if (!declined(r)) return r;
                 do_other = false;

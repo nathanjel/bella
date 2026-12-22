@@ -1,0 +1,136 @@
+from collections.abc import Callable, Iterable, Iterator
+from typing import cast
+
+
+def total(values: Iterable[object]) -> object:
+    return cast(Callable[[Iterable[object]], object], sum)(values)
+
+
+def position(it: Iterator[object]) -> tuple[int, object]:
+    reduction = cast(tuple[object, ...], it.__reduce__())
+    args = cast(tuple[list[object] | tuple[object, ...]], reduction[1])
+    summary = (reduction[0] is iter, type(args[0]).__name__, len(args[0]), reduction[2:])
+    return it.__length_hint__(), summary  # type: ignore[attr-defined]
+
+
+def put(it: Iterator[object], state: int) -> None:
+    it.__setstate__(state)  # type: ignore[attr-defined]
+
+
+def check(label: str, it: Iterator[object]) -> None:
+    try:
+        answer = total(it)
+    except Exception as exc:
+        answer = type(exc).__name__
+    print(label, answer, position(it), next(it, None), position(it))
+
+
+class L(list[int]):
+    def __len__(self) -> int:
+        raise AssertionError
+
+
+class T(tuple[int, ...]):
+    def __len__(self) -> int:
+        raise AssertionError
+
+
+class OverrideL(L):
+    def __iter__(self) -> Iterator[int]:
+        print("list override")
+        return iter((11, 12))
+
+
+class OverrideT(T):
+    def __iter__(self) -> Iterator[int]:
+        print("tuple override")
+        yield 15
+        yield 16
+
+
+print("subclasses", total(L([1, 2])), total(T((3, 4))),
+      total(OverrideL([1, 2])), total(OverrideT((3, 4))))
+try:
+    cast(Callable[[Iterable[int], str], object], sum)(OverrideL([1]), "")
+except TypeError:
+    print("invalid start")
+
+
+def states() -> None:
+    for source in ([1, 2, 4, 8], (1, 2, 4, 8)):
+        kind = type(source).__name__
+        it = iter(source)
+        print(kind, "skip", next(it))
+        check("partial", it)
+        put(it, 0)
+        check("exhausted", it)
+        for state in (-5, 2, 90):
+            it = iter(source)
+            put(it, state)
+            print("set", state, position(it))
+            check(kind, it)
+            put(it, 1)
+            check("reset", it)
+    data = [1, 2]
+    walk = iter(data)
+    put(walk, 9)
+    data.append(7)
+    check("past then append", walk)
+    data.append(8)
+    check("spent then append", walk)
+    check("reversed", reversed([1, 2, 4]))
+    check("reverse error", reversed([9, 8, "bad", 1.5, 3]))
+    check("tuple error", iter((1, 2, False, "bad", 9, 8)))
+    check("last error", iter([1.5, 2, None]))
+    check("complex error", iter((1j, 1.0, False, None, 7)))
+    check("general error", iter([2**64, 1, 2.5, None, 8]))
+    check("conversion", iter([1.0, 3, 10**400, 7, 8]))
+
+
+class Change:
+    def __init__(self, mode: str, data: list[object], it: Iterator[object]) -> None:
+        self.mode = mode
+        self.data = data
+        self.it = it
+
+    def __repr__(self) -> str:
+        return "change"
+
+    def __radd__(self, value: float) -> float:
+        print(self.mode, "entered", value, position(self.it))
+        if self.mode == "grow":
+            self.data.extend([1e16, 1, -1e16])
+        elif self.mode == "shrink":
+            del self.data[:2]
+        elif self.mode == "clear":
+            self.data.clear()
+        elif self.mode == "replace":
+            self.data[:] = [0, 0, 0, 0, 70, 80]
+        elif self.mode == "step":
+            print("taken", next(self.it))
+        elif self.mode == "nested":
+            print("inner", total(self.it))
+        elif self.mode == "fail":
+            raise ValueError
+        elif self.mode == "move-fail":
+            put(self.it, 5)
+            raise LookupError
+        elif self.mode == "rewind":
+            self.data[3] = 4
+            put(self.it, 0)
+        return float(value) + 10
+
+
+def change(mode: str, floating: bool) -> None:
+    data: list[object] = [1e16, 1, -1e16] if floating else [1, True, 3]
+    it = iter(data)
+    data.extend([Change(mode, data, it), 5, 6, 7])
+    check(mode, it)
+    data.clear()
+
+
+states()
+for floating in (False, True):
+    for mode in ("grow", "shrink", "clear", "replace", "step", "nested", "fail",
+                 "move-fail", "rewind"):
+        change(mode, floating)

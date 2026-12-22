@@ -1,0 +1,118 @@
+from collections.abc import Callable, Iterable
+from typing import cast
+
+
+def row(label: str, items: Iterable[object], *starts: object) -> None:
+    try:
+        if starts:
+            value = cast(Callable[[Iterable[object], object], object], sum)(items, starts[0])
+        else:
+            value = cast(Callable[[Iterable[object]], object], sum)(items)
+        print(label, type(value).__name__, value)
+    except Exception as exc:
+        print(label, type(exc).__name__)
+
+
+class I(int):
+    def __add__(self, value: object) -> int:
+        print("I.add", value)
+        return 40
+
+    def __radd__(self, value: object) -> int:
+        print("I.right", value)
+        return 50
+
+    def __float__(self) -> float:
+        print("I.float")
+        return 60.0
+
+
+class F(float):
+    def __add__(self, value: object) -> float:
+        print("F.add", value)
+        return 70.0
+
+    def __radd__(self, value: object) -> float:
+        print("F.right", value)
+        return 80.0
+
+    def __float__(self) -> float:
+        print("F.float")
+        return 90.0
+
+
+class C(complex):
+    def __radd__(self, value: object) -> complex:
+        print("C.right", value)
+        return 100j
+
+
+class Bridge:
+    def __radd__(self, value: object) -> float:
+        print("bridge", type(value).__name__, value)
+        return 1e16
+
+
+a = 1 << 62
+w = 1 << 63
+p = 1 << 53
+row("empty", [])
+row("int", [False, 1, True, 2], 7)
+row("bool-empty", (), True)
+row("bool", (1, 2, False), True)
+row("float", (1, True, 2.5), 1.25)
+row("I", [2, 3], I(1))
+row("F", [2, 3], F(1))
+row("str", [], "")
+row("bytes", [b"x"], b"")
+row("bytearray", [], bytearray())
+start: list[int] = [9]
+row("list", [[1], [2, 3]], start)
+print("start", start)
+row("small+", [a-1, True, 2])
+row("small-", (-a, -1, -2))
+row("word+", [a-1, a-1, 1, True, 4])
+row("word-", (-a, -a, -1, -4))
+row("word-back+", [1, -1, 1-w], w-1)
+row("word-back-", [-1, 1, w-1], -w)
+row("big-item", (3, w+1, -w, 4))
+row("big-start", [1, -w, -1], w+1)
+row("big-float", [1.0, 10**400])
+row("big-complex", (1j, 10**400))
+row("I-item", [3, I(5), 4])
+row("F-item", [1.0, F(5), 4])
+row("I-in-float", [1.0, I(5), 4])
+row("odd+", [p+1, 1.0, -p], 0.0)
+row("odd-", (-p-3, 1.0, p), 0.0)
+row("rounded-box", [w+1025, -w], 0.0)
+row("halfway", [1, 1.0, 1], float(p))
+print("plain", ((float(p) + 1) + 1.0) + 1)
+row("int-float", [2, True, 0.0, 1e16, -1e16])
+row("bool-float", (1e16, True, False, -1e16))
+row("tiny", [1.0, 2.0**-300, -1.0])
+row("negative-zero", [-0.0, -0.0], -0.0)
+row("positive-zero", [-0.0])
+row("infinity", [1.0, float("inf"), 1])
+row("opposite", (float("inf"), -float("inf")))
+row("nan", [1, float("nan"), 2.0])
+row("complex", [1+1j, -1e16-1e16j], 1e16+1e16j)
+row("to-complex", [1, 0.0, 1e16, -1e16, 1j, 1e16j, -1e16j])
+row("complex-mix", (1j, I(4), F(3), True, 0.5))
+row("C-item", (1j, C(3), 1))
+row("from-int", [2, True, Bridge(), 1, -1e16])
+row("from-float", [1e16, 1, -1e16, Bridge(), 1, -1e16])
+row("from-complex", [3j, Bridge(), 1, -1e16])
+row("from-overflow", [1, 1e16, 1, -1e16], w-1)
+row("one-ulp", [1, 0.5, 1], float(p))
+print("one-ulp-plain", ((float(p) + 1) + 0.5) + 1)
+row("overflow-then-cancel", [1, -w, 1e16, 1, -1e16], w-1)
+row("fits-then-cancel", [1, 1-w, 1e16, 1, -1e16], w-2)
+row("bool-start-cancel", [1e16, 1, -1e16], False)
+row("big-start-cancel", [-w, 1e16, 1, -1e16], w)
+row("float-boundary", [1.0, 2.0**-255, -1.0], 0.0)
+row("keyword", [sum([1e16, -1e16], start=1.0)])
+row("negative-word-fits", [-1, w-1, 1, 1e16, 1, -1e16], 1-w)
+row("negative-word-overflow", [-1, w-1, 2, 1e16, 1, -1e16], -w)
+row("int-after-float", [1.0, p, 1, -p], 0.0)
+row("negative-boundary", (1.0, -(2.0**-255), -1.0), 0.0)
+row("upper-boundary", [2.0**257, 1, -(2.0**257)], 0.0)

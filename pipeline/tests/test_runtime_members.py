@@ -5,6 +5,7 @@ unless BELLA_KEEP_DEBUG asks for it."""
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -75,6 +76,80 @@ def test_a_preludes_key_holds_each_internal_switch(monkeypatch: pytest.MonkeyPat
             monkeypatch.delenv(name)
     assert "rt::bound(" in texts[""] and "rt::bound(" not in texts["BELLA_VIEWS"]
     assert "rt::range_here(" in texts[""] and "rt::range_here(" not in texts["BELLA_COUNTED"]
+
+
+def test_an_annotate_units_key_holds_each_internal_switch(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """The entry points of a module's annotate functions are lowered by the passes the module is (to_cpp) and kept under
+    build/compiled/entries: the kept text's key holds each switch that is off and whether the typed paths are, or the first
+    build to lower them decides what a build of the other setting links (review A82, RL-1282: lowered with the entries on
+    and asked again with them off, the kept text came back, and the other way round). Held for each switch by the kept
+    file, and for the entries' switch by the text, in both orders."""
+    source = "def f(a: int, b: 'list[int]') -> int:\n    return a\n"
+    for name, _ in B.SWITCH_NAMES:
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.delenv("BELLA_TYPED", raising=False)
+
+    def unit() -> str:
+        _, cpp = B.annotate_entries(source, "prog.py", "bella::annotate_m_prog")
+        assert cpp is not None
+        return cpp
+
+    def kept(folder: Path) -> set[str]:
+        return {p.name for p in (folder / "entries").iterdir()}
+
+    for first in ("on", "off"):
+        folder = tmp_path / first
+        monkeypatch.setattr(B, "BUILD", folder)
+        texts: dict[str, str] = {}
+        for way in (first, "off" if first == "on" else "on", first):
+            if way == "off":
+                monkeypatch.setenv("BELLA_ENTRIES", "off")
+            texts.setdefault(way, unit())
+            assert unit() == texts[way]                       # warm: what this setting lowered, not the other's
+            monkeypatch.delenv("BELLA_ENTRIES", raising=False)
+        assert "rt::bind_here(" in texts["on"] and "rt::bind_here(" not in texts["off"], first
+        assert len(kept(folder)) == 2, first
+    folder = tmp_path / "each"
+    monkeypatch.setattr(B, "BUILD", folder)
+    unit()
+    for count, name in enumerate([name for name, _ in B.SWITCH_NAMES] + ["BELLA_TYPED"], start=2):
+        monkeypatch.setenv(name, "off")
+        unit()
+        monkeypatch.delenv(name)
+        assert len(kept(folder)) == count, name
+
+
+def test_a_modules_kept_text_and_a_binarys_key_hold_each_internal_switch(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """The other two readers of the switches (`_ways`): the key of a module's kept text (lowered_unit) and the key of
+    what is linked (_link_key). A test of the table and of `_ways` alone passes with a reader that left them out (review
+    A84), so each is asked: for each switch by itself, the same objects and library have another link key, and a module
+    lowered with the switch on and asked for with it off is lowered again and kept beside the first, each setting's text
+    returned warm in either order; and for the views' switch the two texts differ where its pass writes."""
+    if shutil.which("g++") is None:
+        return                                   # a kept text's key holds the compiler's identity
+    for name, _ in B.SWITCH_NAMES:
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(B, "BUILD", tmp_path)
+    source = "def f(xs: list[int]) -> int:\n    total = 0\n    for x in xs:\n        total = total + x\n    return total\n"
+    objs, lib = [tmp_path / "a-1.o", tmp_path / "b-2.o"], tmp_path / "lib-3" / "libbella.a"
+
+    def unit() -> str:
+        return B.lowered_unit(source, "prog.py", "m_prog")
+
+    def kept() -> int:
+        return sum(1 for p in (tmp_path / "lowered").iterdir() if p.suffix == ".cpp")
+
+    link, text = B._link_key(objs, lib, [], "exact"), unit()
+    assert kept() == 1 and unit() == text
+    for count, (name, _) in enumerate(B.SWITCH_NAMES, start=2):
+        monkeypatch.setenv(name, "off")
+        assert B._link_key(objs, lib, [], "exact") != link, name
+        off = unit()
+        assert kept() == count and unit() == off, name
+        if name == "BELLA_VIEWS":
+            assert "rt::bound(" in text and "rt::bound(" not in off
+        monkeypatch.delenv(name)
+        assert B._link_key(objs, lib, [], "exact") == link and unit() == text and kept() == count, name
 
 
 def test_the_library_has_no_debug_information_unless_asked() -> None:

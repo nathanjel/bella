@@ -1,0 +1,100 @@
+from collections.abc import Callable
+
+log: list[str] = []
+
+
+def same(other: object) -> float:
+    return 99.0
+
+
+class Reflect:
+    def __init__(self, label: str) -> None:
+        self.label = label
+
+    def __get__(self, obj: object, owner: type[object]) -> Callable[[object], float]:
+        log.append(self.label + ("-class" if obj is None else "-value"))
+        return same if obj is None else self.call
+
+    def call(self, other: object) -> float:
+        log.append(self.label)
+        return 81.0
+
+
+class Left(float):
+    def __pow__(self, x: object, mod: object = None) -> float:
+        log.append("pow")
+        return 11.0
+
+    def __add__(self, x: object) -> float:
+        log.append("add")
+        return 12.0
+
+
+class Right(Left):
+    pass
+
+
+class Whole(int):
+    def __rpow__(self, x: object, mod: object = None) -> float:
+        log.append("whole-right")
+        return 44.0
+
+    def __mul__(self, x: object) -> int:
+        log.append("whole-left")
+        return 55
+
+
+class Plain(int):
+    pass
+
+
+class Quiet(float):
+    pass
+
+
+def left(x: float) -> float:
+    log.append("left")
+    return x
+
+
+def right(y: float) -> float:
+    log.append("right")
+    return y
+
+
+def pair(label: str, a: float, b: float) -> None:
+    log.clear()
+    p: object = left(a) ** right(b)
+    s = left(a) + right(b)
+    m = left(a) * right(b)
+    v = left(a)
+    v **= right(b)
+    w = left(a)
+    w += right(b)
+    print(label, type(p).__name__, p, s, m, v, w, *log)
+
+
+def augment(x: float, y: float) -> None:
+    log.clear()
+    x **= right(y)
+    print("aug", x, *log)
+
+
+def inplace(self: Left, other: object) -> float:
+    log.append("ipow")
+    return 17.0
+
+
+pair("quiet", Quiet(2), Plain(3))
+pair("int first", Whole(2), 3.0)
+pair("int second", 2.0, Whole(3))
+pair("inherited", Left(2), Right(3))
+setattr(Right, "__rpow__", Reflect("rp"))
+setattr(Right, "__radd__", Reflect("ra"))
+pair("exact", 2.0, Right(3))
+pair("subclass", Left(2), Right(3))
+setattr(Left, "__ipow__", inplace)
+augment(Left(2), Right(3))
+setattr(Left, "__rpow__", Reflect("lp"))
+setattr(Left, "__radd__", Reflect("la"))
+pair("same descriptor result", Left(2), Right(3))

@@ -1,0 +1,25 @@
+import math
+
+
+def check(xs: list[float]) -> None:
+    failures = [0, 0, 0, 0, 0]
+    for x in xs:
+        answers = (x ** 0.5, x ** 2, x ** 2.0, x ** -1, x ** -1.0)
+        refs = (math.pow(x, 0.5), math.pow(x, 2), math.pow(x, 2.0),
+                math.pow(x, -1), math.pow(x, -1.0))
+        for i in range(5):
+            if answers[i] != refs[i]:
+                failures[i] += 1
+    print(len(xs), failures)
+
+
+def middle(x: float, y: float) -> None:
+    p = x ** y
+    print("unit boundary", p == math.pow(x, y), p == 1.0 or p == x or p == 1.0 / x)
+
+
+sample = [1.0 + ((i * 1234567890123457) % (1 << 52)) / (1 << 52) for i in range(8192)]
+check(sample)
+check([1.8311241649897032, 0.9999999999999999, 9007199254740991.0])
+middle(0.9999999999999999, 0.5)
+middle(0.9999999999999999, -1.0)

@@ -1,0 +1,127 @@
+import builtins
+import signal
+from collections.abc import Callable, Iterator
+
+real = range
+events: list[object] = []
+
+
+def alternate(n: int) -> list[int]:
+    events.append(("alt", n))
+    return [77]
+
+
+def once(n: int) -> Iterator[int]:
+    events.append(("gen", n))
+    yield 66
+
+
+def inspect_site() -> list[int]:
+    seen: list[int] = []
+    try:
+        for i in range(2):
+            seen.append(i)
+    except Exception as exc:
+        events.append(type(exc).__name__)
+    return seen
+
+
+def notify(number: int, unused: object) -> None:
+    events.append(("signal", current))
+    globals()["range"] = alternate
+    setattr(builtins, "range", once)
+
+
+def argument() -> int:
+    signal.raise_signal(signal.SIGUSR1)
+    events.append("arg")
+    return 3
+
+
+current = -1
+
+
+def signals() -> None:
+    global current
+    for current in range(argument()):
+        if current == 1:
+            signal.raise_signal(signal.SIGUSR1)
+        events.append((current, inspect_site()))
+        if current == 0:
+            del globals()["range"]
+        elif current == 1:
+            del globals()["range"]
+    else:
+        events.append("end")
+
+
+class Last:
+    def __init__(self, read: Callable[[], object]) -> None:
+        self.read = read
+
+    def __del__(self) -> None:
+        events.append(("drop", self.read()))
+        globals()["range"] = alternate
+
+
+def final() -> None:
+    def read() -> object:
+        return i
+
+    i: object = Last(read)
+    for i in range(2):
+        events.append((i, inspect_site()))
+
+
+class Saved:
+    def __call__(self, n: int) -> Iterator[int]:
+        events.append(("call", n))
+        return shared
+
+    def __del__(self) -> None:
+        events.append("drop callable")
+
+
+def remove() -> int:
+    del globals()["range"]
+    return 5
+
+
+def saving() -> None:
+    globals()["range"] = Saved()
+    for x in range(remove()):
+        events.append(x)
+        break
+    events.append(next(shared))
+    events.append(inspect_site())
+
+
+previous = signal.signal(signal.SIGUSR1, notify)
+try:
+    signals()
+finally:
+    signal.signal(signal.SIGUSR1, previous)
+    setattr(builtins, "range", real)
+    globals().pop("range", None)
+print("signals", events)
+events.clear()
+try:
+    final()
+finally:
+    globals().pop("range", None)
+print("final", events)
+events.clear()
+shared = iter([7, 8])
+saving()
+print("saved", events)
+events.clear()
+try:
+    del builtins.range
+    events.append(inspect_site())
+    for value in (None, 42, str, alternate, real):
+        globals()["range"] = value
+        events.append(inspect_site())
+finally:
+    setattr(builtins, "range", real)
+    globals().pop("range", None)
+print("lookup", events, inspect_site())

@@ -1,0 +1,738 @@
+"""Which line a statement's own action stands at after a value written over several lines (review A82, section 3: the class).
+
+Every hook of `Seen` and every finaliser prints the function that was running and its line. Each row is a function whose
+statement spans lines, so that the line of the last thing evaluated differs from the line CPython gives the action."""
+import traceback
+import warnings
+from collections.abc import Iterator
+from types import TracebackType
+
+
+def caller() -> str:
+    e = traceback.extract_stack()[-3]
+    return f"{e.name}@{e.lineno}"
+
+
+def one() -> int:
+    return 1
+
+
+class Drop:
+    def __init__(self, name: str) -> None:
+        self.name = name
+
+    def __del__(self) -> None:
+        e = traceback.extract_stack()[-2]
+        print("  drop", self.name, f"{e.name}@{e.lineno}")
+
+
+class Once:
+    def __init__(self, name: str) -> None:
+        self.name = name
+        self.left = True
+
+    def __iter__(self) -> "Once":
+        return self
+
+    def __next__(self) -> int:
+        if self.left:
+            self.left = False
+            return 2
+        raise StopIteration
+
+    def __del__(self) -> None:
+        e = traceback.extract_stack()[-2]
+        print("  iterator", self.name, f"{e.name}@{e.lineno}")
+
+
+class Seen:
+    """Every hook says the line its caller stands at."""
+
+    def __init__(self, name: str) -> None:
+        object.__setattr__(self, "name", name)
+        object.__setattr__(self, "turns", 0)
+
+    def __setattr__(self, name: str, value: object) -> None:
+        print("  setattr", name, caller())
+        object.__setattr__(self, name, value)
+
+    def __getattr__(self, name: str) -> int:
+        print("  getattr", name, caller())
+        return 5
+
+    def __delattr__(self, name: str) -> None:
+        print("  delattr", name, caller())
+
+    def __setitem__(self, key: object, value: object) -> None:
+        print("  setitem", caller())
+
+    def __getitem__(self, key: object) -> int:
+        print("  getitem", caller())
+        return 7
+
+    def __delitem__(self, key: object) -> None:
+        print("  delitem", caller())
+
+    def __call__(self, *args: object, **kwargs: object) -> int:
+        print("  call", caller())
+        return 3
+
+    def method(self, *args: object) -> "Seen":
+        print("  method", caller())
+        return self
+
+    def __add__(self, other: object) -> int:
+        print("  add", caller())
+        return 11
+
+    def __radd__(self, other: object) -> int:
+        print("  radd", caller())
+        return 12
+
+    def __iadd__(self, other: object) -> "Seen":
+        print("  iadd", caller())
+        return self
+
+    def __neg__(self) -> int:
+        print("  neg", caller())
+        return -1
+
+    def __lt__(self, other: object) -> bool:
+        print("  lt", caller())
+        return True
+
+    def __gt__(self, other: object) -> bool:
+        print("  gt", caller())
+        return True
+
+    def __eq__(self, other: object) -> bool:
+        print("  eq", caller())
+        return True
+
+    def __hash__(self) -> int:
+        print("  hash", caller())
+        return 1
+
+    def __contains__(self, item: object) -> bool:
+        print("  contains", caller())
+        return True
+
+    def __bool__(self) -> bool:
+        print("  bool", caller())
+        return True
+
+    def __len__(self) -> int:
+        print("  len", caller())
+        return 2
+
+    def __index__(self) -> int:
+        print("  index", caller())
+        return 1
+
+    def __format__(self, spec: str) -> str:
+        print("  format", caller())
+        return "seen"
+
+    def __str__(self) -> str:
+        print("  str", caller())
+        return "seen"
+
+    def __iter__(self) -> Iterator[int]:
+        print("  iter", caller())
+        return iter((1, 2))
+
+    def __enter__(self) -> "Seen":
+        print("  enter", caller())
+        return self
+
+    def __exit__(self, kind: type[BaseException] | None, value: BaseException | None, tb: TracebackType | None) -> None:
+        print("  exit", caller())
+
+
+class Walk:
+    """An iterator whose every step says where its loop stands."""
+
+    def __init__(self) -> None:
+        self.left = 2
+
+    def __iter__(self) -> "Walk":
+        print("  iter", caller())
+        return self
+
+    def __next__(self) -> int:
+        print("  next", caller())
+        self.left -= 1
+        if self.left < 0:
+            raise StopIteration
+        return self.left
+
+
+class Holder:
+    def __init__(self) -> None:
+        self.seen = Seen("held")
+        self.old: object = None
+
+
+KEPT: object = None
+
+
+def return_from_a_loop() -> int:
+    for x in Once("one loop"):
+        return (
+            one()
+            + x
+        )
+    return 0
+
+
+def return_from_two_loops() -> int:
+    for x in Once("outer"):
+        for y in Once("inner"):
+            return (
+                one()
+                + x + y
+            )
+    return 0
+
+
+def return_in_a_with(s: Seen) -> int:
+    with s:
+        return (
+            one()
+            + one()
+        )
+
+
+def return_in_a_with_in_a_loop(s: Seen) -> int:
+    for x in Once("around the with"):
+        with s:
+            return (
+                one()
+                + x
+            )
+    return 0
+
+
+def break_after_lines(s: Seen) -> int:
+    total = 0
+    for x in Once("broken"):
+        total = (
+            one()
+            + x
+        )
+        break
+    return total
+
+
+def continue_in_a_with(s: Seen) -> int:
+    total = 0
+    for x in Once("continued"):
+        with s:
+            total += (
+                one()
+                + x
+            )
+            continue
+    return total
+
+
+def a_local_replaced() -> None:
+    x: object = Drop("the old local")
+    x = (
+        one()
+        + one()
+    )
+    print("  stored", x)
+
+
+def a_local_replaced_by_a_call() -> None:
+    x: object = Drop("the old local, a call")
+    x = max(
+        one(),
+        one(),
+    )
+    print("  stored", x)
+
+
+def a_global_replaced() -> None:
+    global KEPT
+    KEPT = Drop("the old global")
+    KEPT = (
+        one()
+        + one()
+    )
+
+
+def a_cell_replaced() -> int:
+    x: object = Drop("the old cell")
+
+    def read() -> object:
+        return x
+
+    x = (
+        one()
+        + one()
+    )
+    return 1 if read() == 2 else 0
+
+
+def a_local_deleted_after_lines() -> None:
+    x: object = Drop("deleted")
+    y = (
+        one()
+        + one()
+    )
+    del x
+    print("  deleted", y)
+
+
+def an_attribute_stored(s: Seen) -> None:
+    s.value = (
+        one()
+        + one()
+    )
+
+
+def an_attribute_stored_far(s: Seen) -> None:
+    (s
+     .value) = (
+        one()
+        + one()
+    )
+
+
+def an_item_stored(s: Seen) -> None:
+    s[
+        one()
+    ] = (
+        one()
+        + one()
+    )
+
+
+def two_targets(s: Seen) -> None:
+    s.first = s[
+        one()
+    ] = (
+        one()
+        + one()
+    )
+
+
+def unpacked_targets(s: Seen, t: Seen) -> None:
+    (s.first,
+     t.second) = (
+        one(),
+        one(),
+    )
+
+
+def unpacked_from_an_iterable(s: Seen) -> None:
+    (a,
+     b) = (
+        s
+    )
+    print("  unpacked", a, b)
+
+
+def an_attribute_added_to(h: Holder) -> None:
+    h.seen += (
+        one()
+        + one()
+    )
+
+
+def an_item_added_to(s: Seen) -> None:
+    s[
+        one()
+    ] += (
+        one()
+        + one()
+    )
+
+
+def a_local_added_to(s: Seen) -> None:
+    t = s
+    t += (
+        one()
+        + one()
+    )
+
+
+def an_item_deleted(s: Seen) -> None:
+    del s[
+        one()
+    ]
+
+
+def an_attribute_deleted(s: Seen) -> None:
+    del (s
+         .gone)
+
+
+def called(s: Seen) -> None:
+    s(
+        one(),
+        one(),
+    )
+
+
+def called_with_keywords(s: Seen) -> None:
+    s(
+        one(),
+        key=one(),
+    )
+
+
+def called_with_stars(s: Seen) -> None:
+    s(
+        *(one(), one()),
+        **{"key": one()},
+    )
+
+
+def a_method_called(s: Seen) -> None:
+    s.method(
+        one(),
+        one(),
+    )
+
+
+def a_method_called_far(s: Seen) -> None:
+    (s
+     .method(
+         one(),
+         one(),
+     )
+     .method(
+         one(),
+     ))
+
+
+def a_call_inside_a_call(s: Seen, t: Seen) -> None:
+    s(
+        t(
+            one(),
+        ),
+        one(),
+    )
+
+
+def added(s: Seen) -> None:
+    print("  sum", s + (
+        one()
+        + one()
+    ))
+
+
+def added_on_the_right(s: Seen) -> None:
+    print("  sum", (
+        one()
+        + one()
+    ) + s)
+
+
+def negated(s: Seen) -> None:
+    print("  minus", -(
+        s
+    ))
+
+
+def compared(s: Seen) -> None:
+    print("  less", s < (
+        one()
+        + one()
+    ))
+
+
+def compared_in_a_chain(s: Seen) -> None:
+    print("  chain", one() < s < (
+        one()
+        + one()
+    ))
+
+
+def contained(s: Seen) -> None:
+    print("  in", (
+        one()
+        + one()
+    ) in s)
+
+
+def subscripted(s: Seen) -> None:
+    print("  item", s[
+        one()
+    ])
+
+
+def sliced(s: Seen) -> None:
+    print("  slice", s[
+        one():
+        one()
+    ])
+
+
+def an_attribute_read_far(s: Seen) -> None:
+    print("  attribute", (s
+                          .missing))
+
+
+def tested_by_an_if(s: Seen) -> None:
+    if (
+        s
+    ):
+        print("  true")
+
+
+def tested_by_and(s: Seen) -> None:
+    if (s
+            and one()
+            and s):
+        print("  true")
+
+
+def tested_by_not(s: Seen) -> None:
+    print("  not", not (
+        s
+    ))
+
+
+def tested_by_a_conditional(s: Seen) -> None:
+    print("  either", one() if (
+        s
+    ) else 2)
+
+
+def tested_by_a_while(s: Seen) -> None:
+    turns = 0
+    while (
+        s
+        and turns < 1
+    ):
+        turns += (
+            one()
+        )
+
+
+def tested_by_an_assert(s: Seen) -> None:
+    assert (
+        s
+    ), (
+        "never"
+    )
+
+
+def entered(s: Seen) -> None:
+    with (
+        s
+    ) as held:
+        print("  inside", held is s)
+        other = (
+            one()
+            + one()
+        )
+    print("  left", other)
+
+
+def entered_twice(s: Seen, t: Seen) -> None:
+    with (
+        s as first,
+        t as second,
+    ):
+        print("  inside", first is s, second is t)
+
+
+def looped_over() -> None:
+    for item in (
+        Walk()
+    ):
+        print("  turn", item + (
+            one()
+        ))
+
+
+def looped_over_a_call(s: Seen) -> None:
+    for item in s.method(
+        one(),
+    ):
+        print("  turn", item)
+
+
+def in_a_list(s: Seen) -> None:
+    print("  list", [
+        one(),
+        *s,
+        one(),
+    ])
+
+
+def in_a_set(s: Seen) -> None:
+    print("  set", len({
+        s,
+        one(),
+    }))
+
+
+def in_a_dict(s: Seen) -> None:
+    print("  dict", len({
+        s: one(),
+        one(): one(),
+    }))
+
+
+def in_a_comprehension(s: Seen) -> None:
+    print("  comprehension", [
+        item + one()
+        for item in (
+            s
+        )
+        if (
+            s
+        )
+    ])
+
+
+def formatted(s: Seen) -> None:
+    print("  text", f"{
+        s
+    }")
+
+
+def formatted_with_a_width(s: Seen) -> None:
+    print("  text", "{:{}}".format(
+        s,
+        one(),
+    ))
+
+
+def printed(s: Seen) -> None:
+    print(
+        "  printed",
+        s,
+        one(),
+    )
+
+
+def measured(s: Seen) -> None:
+    print("  length", len(
+        s
+    ) + (
+        one()
+    ))
+
+
+def a_temporary_dropped_by_a_call() -> None:
+    print("  kept", max(
+        len(Drop("a temporary argument").name),
+        one(),
+    ))
+
+
+def a_temporary_dropped_by_an_expression() -> None:
+    print("  kept", (
+        Drop("a temporary operand").name
+        + str(one())
+    ))
+
+
+def raised() -> None:
+    raise LookupError(
+        one(),
+        one(),
+    )
+
+
+def raised_from() -> None:
+    raise LookupError(
+        one(),
+    ) from (
+        ValueError(
+            one(),
+        )
+    )
+
+
+def raised_by_an_operation() -> None:
+    print("  never", (
+        one()
+        + one()
+    ) // (
+        one()
+        - one()
+    ))
+
+
+def raised_by_a_call() -> None:
+    print("  never", int(
+        "x"
+        + str(one()),
+    ))
+
+
+def raised_by_an_item() -> None:
+    print("  never", [one()][
+        one()
+        + one()
+    ])
+
+
+def raised_by_a_store(s: Seen) -> None:
+    row: list[int] = []
+    row[
+        one()
+    ] = (
+        one()
+        + one()
+    )
+
+
+def warned() -> None:
+    warnings.warn(
+        "a warning",
+        stacklevel=1,
+    )
+
+
+def shows(tb: TracebackType | None) -> str:
+    return " ".join(f"{e.name}@{e.lineno}" for e in traceback.extract_tb(tb))
+
+
+def main() -> None:
+    s = Seen("s")
+    t = Seen("t")
+    for run in (return_from_a_loop, return_from_two_loops, a_local_replaced, a_local_replaced_by_a_call, a_global_replaced,
+                a_cell_replaced, a_local_deleted_after_lines, looped_over, a_temporary_dropped_by_a_call,
+                a_temporary_dropped_by_an_expression):
+        print(run.__name__)
+        print("  ->", run())
+    for use in (return_in_a_with, return_in_a_with_in_a_loop, break_after_lines, continue_in_a_with, an_attribute_stored,
+                an_attribute_stored_far, an_item_stored, two_targets, unpacked_from_an_iterable, an_item_added_to,
+                a_local_added_to, an_item_deleted, an_attribute_deleted, called, called_with_keywords, called_with_stars,
+                a_method_called, a_method_called_far, added, added_on_the_right, negated, compared, compared_in_a_chain,
+                contained, subscripted, sliced, an_attribute_read_far, tested_by_an_if, tested_by_and, tested_by_not,
+                tested_by_a_conditional, tested_by_a_while, tested_by_an_assert, entered, looped_over_a_call, in_a_list,
+                in_a_set, in_a_dict, in_a_comprehension, formatted, formatted_with_a_width, printed, measured,
+                raised_by_a_store):
+        print(use.__name__)
+        try:
+            print("  ->", use(s))
+        except Exception as e:
+            print("  raised", type(e).__name__, shows(e.__traceback__))
+    for both in (unpacked_targets, a_call_inside_a_call, entered_twice):
+        print(both.__name__)
+        print("  ->", both(s, t))
+    print("an_attribute_added_to")
+    an_attribute_added_to(Holder())
+    for fails in (raised, raised_from, raised_by_an_operation, raised_by_a_call, raised_by_an_item):
+        print(fails.__name__)
+        try:
+            fails()
+        except Exception as e:
+            print("  raised", type(e).__name__, shows(e.__traceback__))
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        warned()
+    print("warned", [w.lineno for w in caught])
+
+
+main()

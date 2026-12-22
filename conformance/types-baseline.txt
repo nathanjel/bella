@@ -41,6 +41,11 @@ C-3-115_an_attribute_read_at_one_place.py: store, line 162: a Sub where the orac
 C-3-115_an_attribute_read_at_one_place.py: write, line 30: a H where the oracle's type is __main__.Base
 C-3-115_an_attribute_read_at_one_place.py: write, line 30: a T where the oracle's type is __main__.Base
 C-3-11_class_attribute_becomes_descriptor.py: <module>, line 27: a int where the oracle's type is __main__.D
+C-3-120_a_reflected_method_that_is_no_function.py: built_in_bases, line 246: a str where the oracle's type is int
+C-3-120_a_reflected_method_that_is_no_function.py: built_in_bases, line 247: a str where the oracle's type is float
+C-3-120_a_reflected_method_that_is_no_function.py: functions, line 86: a str where the oracle's type is __main__.Base
+C-3-120_a_reflected_method_that_is_no_function.py: functions, line 88: a str where the oracle's type is __main__.Base
+C-3-120_a_reflected_method_that_is_no_function.py: functions, line 89: a str where the oracle's type is __main__.Base
 C-3-13_annotations_at_runtime.py: Item, line 45: a Field where the oracle's type is list[str]
 C-3-18_class_assignment.py: <module>, line 25: a B where the oracle's type is __main__.A
 C-3-18_class_assignment.py: <module>, line 28: a B where the oracle's type is __main__.A
@@ -219,3 +224,13 @@ C-8-29_a_modules_globals.py: <module>, line 122: a dict where the oracle's type 
 C-8-29_a_modules_globals.py: <module>, line 125: a dict where the oracle's type is dict[str, object]
 C-8-29_a_modules_globals.py: <module>, line 135: a dict where the oracle's type is dict[str, object]
 C-8-29_a_modules_globals.py: _comp27, line 125: a int where the oracle's type is str
+C-8-31_a_sequence_repeated_to_a_size_no_host_has.py: <lambda>, line 64: a bytearray where the oracle's type is int
+C-8-31_a_sequence_repeated_to_a_size_no_host_has.py: <lambda>, line 64: a bytes where the oracle's type is int
+C-8-31_a_sequence_repeated_to_a_size_no_host_has.py: <lambda>, line 64: a list where the oracle's type is int
+C-8-31_a_sequence_repeated_to_a_size_no_host_has.py: <lambda>, line 64: a str where the oracle's type is int
+C-8-31_a_sequence_repeated_to_a_size_no_host_has.py: <lambda>, line 64: a tuple where the oracle's type is int
+C-8-31_a_sequence_repeated_to_a_size_no_host_has.py: <lambda>, line 65: a bytearray where the oracle's type is int
+C-8-31_a_sequence_repeated_to_a_size_no_host_has.py: <lambda>, line 65: a bytes where the oracle's type is int
+C-8-31_a_sequence_repeated_to_a_size_no_host_has.py: <lambda>, line 65: a list where the oracle's type is int
+C-8-31_a_sequence_repeated_to_a_size_no_host_has.py: <lambda>, line 65: a str where the oracle's type is int
+C-8-31_a_sequence_repeated_to_a_size_no_host_has.py: <lambda>, line 65: a tuple where the oracle's type is int

@@ -368,6 +368,56 @@ def test_a_range_temporary_is_one_assigned_once_by_the_global_load() -> None:
     assert not cpp._range_loads(module.code)                                                 # a name load, not a global's
 
 
+_GUARD = re.compile(
+    r"^(?P<pad> *)rng(?P<n>\d+)_on = rt::range_here\((?P<f>\w+)\.get\(\), \{(?P<args>[^{}]*)\}, "
+    r"rng(?P<a>\d+)_at, rng(?P<s>\d+)_step, rng(?P<l>\d+)_left\);\n"
+    r"(?P=pad)if \(rng(?P<c>\d+)_on\) \{\n(?P<gone>(?:(?P=pad)    \w+ = Ref\{\};\n)+)"
+    r"(?P=pad)\} else \{\n"
+    r"(?P<call>(?P=pad)    (?P<r>\w+) = rt::invoke_moving\((?P<f2>\w+)\.release\(\), \{(?P<args2>[^{}]*)\}, 0x(?P<mask>[0-9a-f]+), true\);)\n"
+    r"(?P=pad)    (?P<it>\w+) = rt::iter\((?P<r2>\w+)\.get\(\)\);\n"
+    r"(?P=pad)    (?P<r3>\w+) = Ref\{\};\n"
+    r"(?P=pad)\}\n"
+    r"(?:(?P=pad)bool (?:ended|broke)\d+ = false;\n)*"       # a loop with an `else`, and one a backward `break` leaves
+    r"(?P=pad)for \(;; BELLA_LOOK\(\)\) \{\n"
+    r"(?:(?P=pad)    frame\.line = \d+;(?: rt::detail::enclosing_line\(frame, frame\.line\);)?\n)?"
+    r"(?P=pad)    \w+ = \(rng(?P<o>\d+)_on \? rt::range_step\(rng(?P<a2>\d+)_at, rng(?P<s2>\d+)_step, rng(?P<l2>\d+)_left\) : "
+    r"rt::for_next\((?P<it2>\w+)\.get\(\)\)\);\n", re.M)
+
+
+def _counters_whole(on: str, off: str) -> int:
+    """How many counted loops `on` holds, each read whole (review A81: a step that reads another loop's counter, bounds
+    given to the guard in another order than to the call, and a temporary not let go of each passed the counts above):
+    one number in the guard, its test and its step; the guard's arguments those of the call it stands for, which is a
+    line of the build without counters; what the call would have taken let go of last to first and then the callable;
+    the mask naming just the temporaries; and the step, the loop's first statement, reading the iterator the other arm
+    made."""
+    found = 0
+    for m in _GUARD.finditer(on):
+        found += 1
+        assert len({m[k] for k in ("n", "a", "s", "l", "c", "o", "a2", "s2", "l2")}) == 1, m[0]
+        assert m["f"] == m["f2"] and m["r"] == m["r2"] == m["r3"] and m["it"] == m["it2"], m[0]
+        args = [a.strip() for a in m["args"].split(",")]
+        assert [a.replace(".get()", ".release()") for a in args] == [a.strip() for a in m["args2"].split(",")], m[0]
+        temporaries = [(i, a.removesuffix(".get()")) for i, a in enumerate(args) if a.endswith(".get()")]
+        assert int(m["mask"], 16) == sum(1 << i for i, _ in temporaries), m[0]
+        gone = re.findall(r"(\w+) = Ref\{\};", m["gone"])
+        assert gone == [t for _, t in reversed(temporaries)] + [m["f"]], m[0]
+        assert m["call"].strip() in {line.strip() for line in off.split("\n")}, m["call"]
+    assert found == on.count("rt::range_here(") == on.count("rt::range_step(") == len(re.findall(r"\bbool rng\d+_on;", on))
+    return found
+
+
+def test_each_counter_is_read_whole() -> None:
+    cases = sorted((ROOT / "conformance" / "cases").glob("C-6-4[123]_*.py"))
+    assert len(cases) == 3
+    sources = [SAMPLE, RUN, *(case.read_text(encoding="utf-8") for case in cases)]
+    total = sum(_counters_whole(_cpp(source, "on", typed), _cpp(source, "off", typed)) for source in sources
+                for typed in ("off", "on"))
+    assert total > 80, total
+    three = _body(_cpp(SAMPLE, "on"), "three")                      # three temporaries and the callable: four let go of
+    assert len(re.findall(r"^        \w+ = Ref\{\};$", three[:three.index("} else {")], re.M)) == 4
+
+
 def test_the_switch_is_on_or_off() -> None:
     for value, expected in (("on", True), ("off", False), ("", True)):
         with _switch(value):

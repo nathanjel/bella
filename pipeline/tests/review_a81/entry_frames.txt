@@ -1,0 +1,222 @@
+"""Normal and exceptional exits, including re-entry during temporary cleanup."""
+import signal
+import sys
+import traceback
+import warnings
+from collections.abc import Callable, Iterator
+from types import TracebackType
+
+
+def show(tb: TracebackType | None) -> str:
+    return " ".join(f"{e.name}@{e.lineno}" for e in traceback.extract_tb(tb))
+
+
+def report(args: sys.UnraisableHookArgs) -> None:
+    print("ignored", type(args.exc_value).__name__, show(args.exc_traceback))
+
+
+def probe(label: str, run: Callable[[], object]) -> None:
+    kept: list[BaseException] = []
+    print("--", label)
+    try:
+        print("returned", run())
+    except BaseException as e:
+        kept.append(e)
+        print("caught", type(e).__name__, show(e.__traceback__))
+        if e.__context__ is not None:
+            print("context", type(e.__context__).__name__, show(e.__context__.__traceback__))
+    kept.clear()
+    print("after")
+
+
+def active() -> str:
+    return type(sys.exception()).__name__
+
+
+def handler(number: int, unused: object) -> None:
+    print("handler", active())
+    raise LookupError
+
+
+def send() -> None:
+    return signal.raise_signal(signal.SIGUSR1)
+
+
+def noisy() -> None:
+    raise ArithmeticError
+
+
+class Noise:
+    def __init__(self, name: str) -> None:
+        self.name = name
+
+    def __del__(self) -> None:
+        parent = traceback.extract_stack()[-2]
+        print("drop", self.name, parent.name, parent.lineno, active())
+        if self.name == "signal":
+            send()
+        if self.name != "quiet":
+            noisy()
+
+
+class Once:
+    def __init__(self, name: str) -> None:
+        self.name = name
+        self.left = True
+
+    def __iter__(self) -> "Once":
+        return self
+
+    def __next__(self) -> int:
+        if self.left:
+            self.left = False
+            return 2
+        raise StopIteration
+
+    def __del__(self) -> None:
+        parent = traceback.extract_stack()[-2]
+        print("iterator", self.name, parent.name, parent.lineno, active())
+        if parent.name == "multiline":
+            warnings.warn(self.name, stacklevel=2)
+        if self.name == "inner":
+            noisy()
+
+
+def compute(n: int) -> int:
+    print("compute", n)
+    return 12 // n
+
+
+def loops(n: int) -> int:
+    for x in Once("outer"):
+        for y in Once("inner"):
+            if n < 0:
+                return 42
+            if n < 3:
+                return compute(n) + x + y
+    return -1
+
+
+def multiline(n: int) -> int:
+    for x in Once("outer"):
+        for y in Once("inner"):
+            return (
+                compute(n)
+                + x + y
+            )
+    return 0
+
+
+def local(name: str, n: int) -> int:
+    value = Noise(name)
+    return len(value.name) + compute(n)
+
+
+def temporary(n: int) -> int:
+    return (Noise("temporary"), compute(n))[1]
+
+
+def fall(n: int) -> None:
+    compute(n)
+
+
+def deleted(n: int) -> int:
+    if n == 0:
+        del n
+    return n
+
+
+def explicit() -> int:
+    raise ValueError
+
+
+def again() -> int:
+    raise
+
+
+def handling(which: int) -> object:
+    try:
+        explicit()
+    except ValueError:
+        print("inside", active(), local("handled", 2))
+        if which == 0:
+            return again()
+        if which == 1:
+            return temporary(0)
+        return active()
+    return None
+
+
+def comp(n: int) -> list[int]:
+    return [compute(x) for x in (2, n)]
+
+
+def eager(n: int) -> list[int]:
+    return list(compute(x) for x in (2, n))
+
+
+def delayed(n: int) -> Iterator[int]:
+    return (compute(x) for x in (2, n))
+
+
+def chain(n: int) -> int:
+    return local("chain", n)
+
+
+def constant() -> tuple[int, bytes, float]:
+    return (123456789012345678901234, b"abc", 1.5)
+
+
+def descend(n: int) -> int:
+    deepest[0] = n
+    return descend(n + 1)
+
+
+def limit(n: int) -> None:
+    old = sys.getrecursionlimit()
+    try:
+        sys.setrecursionlimit(n)
+        descend(0)
+    except RecursionError as exc:
+        sys.setrecursionlimit(old)
+        print("limit", n, deepest[0], type(exc).__name__, show(exc.__traceback__))
+    finally:
+        sys.setrecursionlimit(old)
+
+
+deepest = [0]
+oldhook = sys.unraisablehook
+sys.unraisablehook = report
+previous = signal.signal(signal.SIGUSR1, handler)
+probe("constant", constant)
+probe("loop-literal", lambda: loops(-1))
+probe("loop-result", lambda: loops(2))
+probe("loop-error", lambda: loops(0))
+probe("loop-end", lambda: loops(3))
+with warnings.catch_warnings(record=True) as caught:
+    warnings.simplefilter("always")
+    probe("multiline", lambda: multiline(2))
+    probe("multi-error", lambda: multiline(0))
+print("multiline warnings", [w.lineno for w in caught])
+probe("fall", lambda: fall(2))
+probe("fall-error", lambda: fall(0))
+probe("load", lambda: deleted(0))
+probe("explicit", explicit)
+probe("bare-outside", again)
+probe("local", lambda: local("loud", 2))
+probe("temp", lambda: temporary(2))
+probe("pass", lambda: chain(0))
+probe("unwinding", lambda: temporary(0))
+probe("handled", lambda: handling(2))
+probe("reraise", lambda: handling(0))
+probe("replace", lambda: handling(1))
+probe("comp", lambda: comp(0))
+probe("eager", lambda: eager(0))
+probe("deferred", lambda: list(delayed(0)))
+probe("signal", send)
+probe("signal-local", lambda: local("signal", 2))
+signal.signal(signal.SIGUSR1, previous)
+limit(24)
+limit(24)
+probe("recovered", lambda: chain(2))
+sys.unraisablehook = oldhook

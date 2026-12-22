@@ -222,7 +222,9 @@ class _Code:
             case L.AugAssign(target=target, op=op, value=value):
                 self.aug_assign(target, op, value)
             case L.Return(value=value):
-                self.emit(G.Return(self.expr(value) if value is not None else G.Const(None)))
+                result = self.expr(value) if value is not None else G.Const(None)
+                self.at(st.line)                 # the loops' iterators are let go of at the statement's line (LOC(s);
+                self.emit(G.Return(result))      # review A82, RL-1283), which a value on later lines has left
             case L.If(test=test, body=body, orelse=orelse):
                 t = self.test(test)
                 self.emit(G.If(t, self.sub(body), self.sub(orelse)))
@@ -639,6 +641,7 @@ class _Code:
             if kwargs is None:
                 kwargs = sub
             else:
+                self.at(self.expr_line)
                 self.emit(G.Do(G.DictMerge(kwargs, sub, fn)))
         for kw_name, kw_value in e.kwargs:
             if kw_name is not None:
@@ -647,7 +650,9 @@ class _Code:
             flush()
             if kwargs is None:
                 kwargs = self.let(G.BuildMap((), ()))
-            self.emit(G.Do(G.DictMerge(kwargs, self.expr(kw_value), fn)))
+            merged = self.expr(kw_value)
+            self.at(self.expr_line)                  # DICT_MERGE at the call's line, which the mapping's own may have left
+            self.emit(G.Do(G.DictMerge(kwargs, merged, fn)))
         flush()
         if star is not None:
             positional = self.let(G.Runtime("call_args_tuple", (star,)))   # _MAKE_CALLARGS_A_TUPLE
@@ -693,12 +698,14 @@ class _Code:
                 if built is None:
                     built = self.let(G.BuildSet(tuple(pending), folded) if kind == "set" else G.BuildList(tuple(pending)))
                 value = self.expr(x.value)
-                self.emit(G.Do(G.SetUpdate(built, value) if kind == "set" else G.ListExtend(built, value)))
+                self.at(self.expr_line)          # LIST_EXTEND, SET_UPDATE at the display's line (starunpack_helper's loc;
+                self.emit(G.Do(G.SetUpdate(built, value) if kind == "set" else G.ListExtend(built, value)))   # RL-1283)
             else:
                 value = self.expr(x)
                 if built is None:
                     pending.append(value)
                 else:
+                    self.at(self.expr_line)
                     self.emit(G.Do(G.SetAdd(built, value) if kind == "set" else G.ListAppend(built, value)))
         assert built is not None
         return self.let(G.ListToTuple(built)) if kind == "tuple" else built
@@ -717,7 +724,9 @@ class _Code:
                 sub = self.let(G.BuildMap((), ()))
                 for k, v in run:
                     key = self.expr(k)
-                    self.emit(G.Do(G.MapAdd(sub, key, self.expr(v))))
+                    added = self.expr(v)
+                    self.at(self.expr_line)          # MAP_ADD at the display's line (the key's hash is asked there)
+                    self.emit(G.Do(G.MapAdd(sub, key, added)))
             else:
                 keys: list[G.Atom] = []
                 values: list[G.Atom] = []
@@ -729,6 +738,7 @@ class _Code:
             if result is None:
                 result = sub
             else:
+                self.at(self.expr_line)
                 self.emit(G.Do(G.DictUpdate(result, sub)))
 
         for k, v in zip(e.keys, e.values, strict=True):
@@ -736,7 +746,9 @@ class _Code:
                 flush()
                 if result is None:
                     result = self.let(G.BuildMap((), ()))
-                self.emit(G.Do(G.DictUpdate(result, self.expr(v))))
+                updating = self.expr(v)
+                self.at(self.expr_line)              # DICT_UPDATE at the display's line (RL-1283)
+                self.emit(G.Do(G.DictUpdate(result, updating)))
             else:
                 run.append((k, v))
                 if len(run) * 2 > STACK_USE_GUIDELINE + 2:

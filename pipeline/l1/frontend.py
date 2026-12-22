@@ -2895,7 +2895,9 @@ class _ToL1:
             return L.BinOp(ln, _BINOPS[type(e.op)], self.expr(e.left), self.expr(e.right))
         if isinstance(e, ast.UnaryOp):
             if isinstance(e.op, ast.Not):
-                return L.Not(ln, self.truth(e.operand))
+                # as a value, the operand's truth is asked at the `not` (TO_BOOL and UNARY_NOT carry the expression's
+                # location); as a condition it is asked at the operand, which is `condition`'s (review A82, RL-1283)
+                return L.Not(ln, L.Truth(ln, self.expr(e.operand)))
             return L.UnaryOp(ln, _UNOPS[type(e.op)], self.expr(e.operand))
         if isinstance(e, ast.Compare):
             if len(e.ops) != 1:

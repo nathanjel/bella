@@ -83,9 +83,10 @@ static Ref f_fib(rt::PyFunction* fn, rt::Args args) {
   plain `yield`, never into `yield from`, by `throw()` or by `close()`), at a loop's turn
   (JUMP_BACKWARD: `for (;; BELLA_LOOK())`, which C++ runs after the body and at `continue`), and
   after a loop that a `break` CPython compiles backward has left (`if (brokeN) BELLA_LOOK();`,
-  L2's `Break(looks)`). Not in an inlined comprehension, nor in prelude units, which stand for
-  CPython's C, nor in `_pydecimal` and `_pydatetime`, which stand for its C accelerators
-  (`LOOK_FREE`). The macro tests one word and is nothing at all in a lean build (D-24).
+  L2's `Break(looks)`). Not at an inlined comprehension's entry (its loops' turns look), nor in
+  prelude units, which stand for CPython's C, nor in `_pydecimal` and `_pydatetime`, which stand
+  for its C accelerators (`LOOK_FREE`). The macro tests one word and is nothing at all in a lean
+  build (D-24).
 * Temporaries are `Ref`s declared at the top of their region (the function, a `try` body, a
   handler, a `finally` block) in their number order, so C++ unwinding destroys them newest first:
   L2's exception edge (`docs/l2.md` section 8, decision 1). `release t` is `t = Ref{}`; a store
@@ -107,11 +108,13 @@ static Ref f_fib(rt::PyFunction* fn, rt::Args args) {
   one to three, the callable and every argument temporary handed over), the `Iter` of its result,
   that result's release, and the `Loop` that holds the iterator and steps it in one `ForNext`
   (`_counted_range`). Neither the range nor its iterator can be reached by the program, so where
-  the name gave the built-in type and every argument is an immediate int, the loop runs on a
-  counter and neither is made (CPython's FOR_ITER_RANGE, without the two objects):
+  the name gave the built-in type, every argument is an immediate int, the step is not zero and the
+  unit is compiled with optimisation, the loop runs on a counter and neither is made (CPython's
+  FOR_ITER_RANGE, without the two objects):
 
   ```cpp
   t1 = rt::load_global(M, GLOBALS, 4, S_range);
+  t2 = ...;                                        // the first argument, as it is written
   bool rng1_on;
   std::int64_t rng1_at, rng1_step, rng1_left;
   rng1_on = rt::range_here(t1.get(), {t2.get(), Obj::small(5)}, rng1_at, rng1_step, rng1_left);
@@ -133,26 +136,30 @@ static Ref f_fib(rt::PyFunction* fn, rt::Args args) {
   same statements either way. The name is looked up where the statement starts, as it is written,
   and anything but the built-in type and immediate ints (a bool, an int subclass, an object with
   `__index__`, an int past 63 bits, a step of zero, another object under the name) takes the
-  statements as they are, from the start: nothing has run. What the call would have taken is let go
-  of where it would have been, in the hand-over's order (the argument temporaries last to first,
-  then the callable). The counter's variables have no initialiser, so a jump may pass their
-  declaration. Not counted: a loop of a generator (its counter would be the generator's state), of
-  an inlined comprehension (its first iterable is `runtime iter`'s), of the module and of a class
-  body (a name load), a function with a typed body, and a loop a loop region stands for or whose
-  statements hold one of its labels (the region is that loop's fast path, and the boxed loop it
-  leaves to keeps its labels). `BELLA_COUNTED=off` builds with none.
+  statements as they are, from the start: of the four nothing has run. What the call would have
+  taken is let go of where it would have been, in the hand-over's order (the argument temporaries
+  last to first, then the callable). The counter's variables have no initialiser, so a jump may
+  pass their declaration. Not counted: a loop of a generator (its counter would be the generator's
+  state; a coroutine's and an async generator's bodies are not lowered yet), the first clause of
+  an inlined comprehension (its iterable is `runtime iter`'s; its later clauses are counted), of
+  the module and of a class body (a name load), a function with a typed body, and a loop a loop
+  region stands for or whose statements hold one of its labels (the region is that loop's fast
+  path, and the boxed loop it leaves to keeps its labels). `BELLA_COUNTED=off` builds with none.
 * A function's entry (phase 2.5; `docs/design.md`, "A function's entry for the plain call"). Where
   every parameter of a shown function or lambda is positional (none starred, none keyword-only, at
   most 64) the binding is `rt::bind_here(fn, args, {&a, &b})` (`Emitter.binding`): a call that gives
   exactly those parameters, with no keyword and no starred call's tuple or dict to let go of, binds
-  where the function starts, and any other call is `rt::bind`'s from the start. Where such a code
-  object has no `Try` in its L2 form (a `with` lowers to one) and none of the frontend's stack
-  values, its guard is `rt::MarkedFrameGuard`, and `frame.returning();` stands before each `return`
-  written inside the frame, after the loops' held iterators are released, the value being a
-  temporary moved or a constant shared: the mark is the normal exit, and a frame that ends without
-  it was left by an exception (a function with a typed body has had this guard since phase 2). A
-  function with a `try` keeps `FrameGuard`, which asks `std::uncaught_exceptions()` at its start
-  and its end. `BELLA_ENTRIES=off` writes `rt::bind` and `rt::FrameGuard` as before.
+  where the function starts, and any other call is `rt::bind`'s from the start (as is every call in
+  a unit compiled without optimisation). Independently of its binding, where a shown function or
+  lambda has no `Try` in its L2 form (a `with` lowers to one) and none of the frontend's stack
+  values, its guard is `rt::MarkedFrameGuard`, and `frame.returning();` stands before each normal
+  `return` written inside the frame (not before the stop of a constant no build can make), after
+  the loops' held iterators are released, the value being a temporary moved or a constant shared:
+  the mark is the normal exit, and a frame that ends without it was left by an exception (a
+  function with a typed body has had this guard since phase 2). A function with a `try` keeps
+  `FrameGuard`, which asks `std::uncaught_exceptions()` at its start and its end.
+  `BELLA_ENTRIES=off` writes `rt::bind` and `rt::FrameGuard` as before (a typed body keeps its
+  marked guard).
 * A truth that only branches read (phase 2.5; `docs/design.md`, the paragraph of that name).
   `_truths` names the temporaries of a code object whose every assignment is a `Truth`, a `Not` or
   the `Copy` of another it names, and whose every use is an `If`'s test, the operand of a `Truth`
@@ -182,6 +189,38 @@ static Ref f_fib(rt::PyFunction* fn, rt::Args args) {
   is let go of, `if (rt::order_here<...>(...)) {` the releases `} else {` the same. `truth<n>` is
   one of the emitter's own names (`_COMPILER_NAME`), so a program's `truth2` is written
   `pytruth2`. `BELLA_TRUTHS=off` names none.
+* `is`, `is not`, and `in` of two strs (phase 2.5; `docs/design.md`, the paragraph "`is` and `in`
+  where they stand"). An identity is the two words compared, `rt::is_here(a, b)`, in one of three
+  forms by what reads the answer; a membership that only decides a branch asks `rt::in_here`
+  first, which answers for two exact strs in a unit compiled with optimisation and declines for
+  every other pair:
+
+  ```cpp
+      truth3 = rt::is_here(x.get(), rt::None());               // if x is None: a machine truth
+      taken1 = rt::is_here(x.get(), rt::None());               // the same in a generator: a flag
+      t3 = Ref::steal(rt::boolean(!rt::is_here(x.get(), y.get())));   // return x is not y
+      if (!rt::in_here<false>(s.get(), t.get(), truth4)) {     // if s in t: nothing to let go of
+          t3 = rt::compare(rt::CmpOp::In, s.get(), t.get());
+          truth4 = rt::truth_here(t3.get());
+          t3 = Ref{};
+      }
+      if (rt::in_here<true>(t1.get(), t2.get(), truth4)) {     // if a() not in b():
+          t2 = Ref{};
+          t1 = Ref{};
+      } else {
+          t3 = rt::compare(rt::CmpOp::NotIn, t1.get(), t2.get());
+          t2 = Ref{};
+          t1 = Ref{};
+          truth4 = rt::truth_here(t3.get());
+          t3 = Ref{};
+      }
+  ```
+
+  The window is an ordering's (`_branch_on_order`): the comparison into a temporary, the
+  operands' releases, that temporary's truth and its release, and the `If` where the truth is no
+  machine bool. A membership whose value is kept is `rt::compare`. In a function with loop
+  regions the forms are written at the top level too, wherever no label stands among the
+  window's statements. `BELLA_IS_IN=off` writes `rt::compare` for all four operators.
 * The frame record and guard of decision 5: `FrameGuard frame(code_f, locals...)` after the
   locals. An exception is recorded where it arrives in the frame (D-12, RL-221): every catch the
   emitter writes starts with `frame.arrived(e)`, which prepends `(code, frame.line)` to the

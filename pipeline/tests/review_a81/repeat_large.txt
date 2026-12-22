@@ -1,0 +1,9 @@
+# Keep this separate. Bella's current size guard can stop the process.
+def large(count: int) -> None:
+    try:
+        print("large", count, len([7] * count))
+    except Exception as exc:
+        print("large", count, type(exc).__name__)
+
+
+large(1 << 62)

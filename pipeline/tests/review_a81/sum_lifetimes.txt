@@ -1,0 +1,130 @@
+from collections.abc import Callable, Iterable, Iterator
+from typing import cast
+
+
+def total(values: Iterable[object]) -> object:
+    return cast(Callable[[Iterable[object]], object], sum)(values)
+
+
+class Source(list[object]):
+    def __del__(self) -> None:
+        print("drop list", len(self))
+
+
+class Number(int):
+    def __del__(self) -> None:
+        print("drop number", int(self))
+
+
+class Drop:
+    def __radd__(self, value: float) -> float:
+        print("release owner", value)
+        owner.clear()
+        print("owner gone")
+        return float(value)
+
+    def __del__(self) -> None:
+        print("drop item")
+
+
+owner: list[Source] = []
+
+
+def release(direct: bool, failure: bool) -> None:
+    print("release", direct, failure)
+    owner.append(Source([1, 2, Drop(), 0.5, 1, Number(9), Number(10)]))
+    if failure:
+        owner[0].append(None)
+    try:
+        if direct:
+            print("returned", total(owner[0]))
+        else:
+            print("returned", total(iter(owner[0])))
+    except TypeError:
+        print("caught")
+    print("done")
+
+
+class Running:
+    def __init__(self, n: int) -> None:
+        self.n = n
+
+    def __add__(self, item: object) -> "Running":
+        print("add", self.n, item)
+        if item is None:
+            return NotImplemented
+        return Running(self.n + 1)
+
+    def __del__(self) -> None:
+        print("drop total", self.n)
+
+
+class First:
+    def __radd__(self, value: float) -> Running:
+        print("first", value)
+        return Running(0)
+
+    def __del__(self) -> None:
+        print("drop first")
+
+
+class Token:
+    def __repr__(self) -> str:
+        return "token"
+
+    def __del__(self) -> None:
+        print("drop token")
+
+
+def fresh() -> Iterator[object]:
+    yield 1
+    yield First()
+    yield Token()
+    yield Token()
+
+
+def intermediate(values: Iterable[object]) -> None:
+    try:
+        result = total(values)
+        print("returned", type(result).__name__)
+        del result
+    except TypeError:
+        print("caught")
+    print("done")
+
+
+class Remove:
+    def __radd__(self, value: float) -> float:
+        print("remove", value)
+        data[3] = 0
+        print("removed")
+        return float(value)
+
+    def __del__(self) -> None:
+        print("drop removed", next(walk, None))
+        data.append(100)
+
+
+for direct in (False, True):
+    for failure in (False, True):
+        release(direct, failure)
+print("temporary items")
+intermediate(fresh())
+print("list items")
+intermediate(iter(Source([1.5, 2, First(), Token(), 4])))
+print("failed addition")
+intermediate(iter(Source([1, First(), Token(), None, 4])))
+for floating in (False, True):
+    data: list[object] = [1e16, 1, -1e16] if floating else [1, 2, 3]
+    data.extend([Remove(), 30, 40])
+    walk = iter(data)
+    print("after drop", total(walk), len(data), next(walk, None))
+
+
+class Factory:
+    def __iter__(self) -> Iterator[object]:
+        return iter(Source([1, 2, First(), Token(), None]))
+
+
+print("private iterator")
+intermediate(Factory())

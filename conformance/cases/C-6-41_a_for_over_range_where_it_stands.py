@@ -8,8 +8,8 @@ statement starts and the object found is called, whatever it is: another object 
 parameter or in a closure is called instead, and one put there by an argument's evaluation or by the body is not (the
 builtins' own name given another object is C-6-43). The arguments are converted in order by `__index__` once each; a bool, an int subclass and an int past 62 bits count as
 ints. The loop's values come from the iterator and not from the variable, so a store to the variable, its deletion and a
-nested loop over the same name change nothing. A compiled program may count such a loop in a register (phase 2.5), and
-every row here is a way to tell that from CPython's range object and its iterator."""
+nested loop over the same name change nothing. A compiled program may count such a loop of a function or a lambda in a
+register (phase 2.5); a generator's, the module's and a loop with a typed path of its own are stepped as before."""
 from collections.abc import Callable, Generator, Iterator
 
 

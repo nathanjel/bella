@@ -250,18 +250,38 @@ bool has_sequence_methods(Obj v) {
     if (cpython_type_number("flags", c)) return cpython_has("sequence", c->name);
     return repeatable(v) || is_kind(v, Kind::Dict) || is_kind(v, Kind::Set) || is_kind(v, Kind::Range) || is_kind(v, Kind::DictView);
 }
-// sequence_repeat: the count through __index__; then str's, tuple's or list's repeat
+// Whether `size` items `count` times (count > 0) are more than `most`: by division, since the product may not fit a word
+bool repeats_past(std::size_t size, std::int64_t count, std::size_t most) { return size > most / static_cast<std::size_t>(count); }
+// the most items a list or a tuple can be asked for: past it CPython's repeat (the product past PY_SSIZE_T_MAX) or its
+// allocation (the pointers' bytes past it) says MemoryError before anything is allocated
+constexpr std::size_t MOST_ITEMS = static_cast<std::size_t>(PTRDIFF_MAX) / sizeof(Obj);
+// `times` references to one object, taken at once: what so many increfs come to (a dead object's error with the first)
+inline void incref_times(Obj v, std::size_t times) {
+    if (times == 0 || !v.is_object()) return;
+    Object* o = v.object();
+    if (o->flags & IMMORTAL) return;
+    incref(o);
+    o->refs += static_cast<std::uint32_t>(times - 1);
+}
+// sequence_repeat: the count through __index__; then str's, tuple's or list's repeat. Each checks its size by division
+// before it multiplies, as CPython's do, an empty sequence is done at once whatever the count, and the whole size is
+// reserved before an item is copied: an allocation the host cannot give is MemoryError (D-37) with nothing changed
+// (review A83, RL-1284: the product of a size and a count near 2**62 had wrapped, and an empty list was walked count times)
 Ref repeat(Obj seq, Obj n, bool in_place) {
     if (!is_int(n) && !has_index_method(n))
         raise_new("TypeError", "can't multiply sequence by non-int of type '" + type_of(n)->name + "'");
     std::int64_t count = index_value(n);
     if (is_bytes_like(seq)) return bytes_repeat(seq, count, in_place);
-    if (const Str* s = as_str(seq)) {
+    if (const Str* s = as_str(seq)) {                // unicode_repeat
         if (count <= 0) return str_new("");
         if (count == 1) return is_exact_str(seq) ? Ref::share(seq) : str_new(s->text);   // unicode_result_unchanged
-        if (s->text.size() * static_cast<std::size_t>(count) > (std::size_t{1} << 32)) throw NotImplemented("a str of more than 2**32 bytes");
+        if (s->text.empty()) return str_new("");
+        if (repeats_past(s->length, count, PTRDIFF_MAX)) raise_new("OverflowError", "repeated string is too long");   // its characters
+        if (repeats_past(s->text.size(), count, PTRDIFF_MAX)) raise_no_memory();          // PyUnicode_New: what they take
+        std::size_t total = s->text.size() * static_cast<std::size_t>(count);
         std::string out;
-        out.reserve(s->text.size() * static_cast<std::size_t>(count));
+        out.reserve(total);                          // MemoryError where the host has no such memory, as PyUnicode_New's
+        if (total > (std::size_t{1} << 32)) throw NotImplemented("a str of more than 2**32 bytes");   // and where it has
         for (std::int64_t i = 0; i < count; ++i) out += s->text;
         return str_new(out);
     }
@@ -269,29 +289,38 @@ Ref repeat(Obj seq, Obj n, bool in_place) {
         auto& items = static_cast<Tuple*>(seq.object())->items;
         if ((items.empty() || count == 1) && is_exact_tuple(seq)) return Ref::share(seq);
         if (items.empty() || count <= 0) return tuple_steal({});
-        if (items.size() * static_cast<std::size_t>(count) > (std::size_t{1} << 28)) throw NotImplemented("a tuple of more than 2**28 items");
+        if (repeats_past(items.size(), count, MOST_ITEMS)) raise_no_memory();
         std::vector<Obj> out;
-        for (std::int64_t i = 0; i < count; ++i) for (Obj v : items) { incref(v); out.push_back(v); }
+        out.reserve(items.size() * static_cast<std::size_t>(count));                     // tuple_alloc: the whole size at once
+        for (Obj v : items) incref_times(v, static_cast<std::size_t>(count));          // each item's references, then the copies
+        for (std::int64_t i = 0; i < count; ++i) out.insert(out.end(), items.begin(), items.end());
         return tuple_steal(std::move(out));
     }
     auto& items = static_cast<List*>(seq.object())->items;
-    if (count > 0 && items.size() * static_cast<std::size_t>(count) > (std::size_t{1} << 28))
-        throw NotImplemented("a list of more than 2**28 items");
     if (in_place) {                                  // list_inplace_repeat
+        if (items.empty() || count == 1) return Ref::share(seq);
         if (count < 1) {
             std::vector<Obj> old = std::move(items);
             items.clear();
             for (auto it = old.rbegin(); it != old.rend(); ++it) decref(*it);
-        } else if (count > 1) {
-            std::vector<Obj> once = items;
-            for (std::int64_t i = 1; i < count; ++i) for (Obj v : once) { incref(v); items.push_back(v); }
+            return Ref::share(seq);
         }
+        if (repeats_past(items.size(), count, MOST_ITEMS)) raise_no_memory();
+        std::size_t once = items.size();
+        items.reserve(once * static_cast<std::size_t>(count));                           // list_resize: the list as it was where it fails
+        for (std::size_t k = 0; k < once; ++k) incref_times(items[k], static_cast<std::size_t>(count) - 1);
+        items.resize(once * static_cast<std::size_t>(count));                            // within what was reserved
+        for (std::int64_t i = 1; i < count; ++i) std::copy_n(items.data(), once, items.data() + static_cast<std::size_t>(i) * once);
         return Ref::share(seq);
     }
     auto* l = new List;
     Ref r = own(l);
-    if (count > 0) l->items.reserve(items.size() * static_cast<std::size_t>(count));   // list_repeat: the whole size at once
-    for (std::int64_t i = 0; i < count; ++i) for (Obj v : items) { incref(v); l->items.push_back(v); }
+    if (items.empty() || count <= 0) return r;       // list_repeat: an empty list at once
+    if (repeats_past(items.size(), count, MOST_ITEMS)) raise_no_memory();
+    l->items.reserve(items.size() * static_cast<std::size_t>(count));                    // list_new_prealloc: the whole size at once
+    for (Obj v : items) incref_times(v, static_cast<std::size_t>(count));              // each item's references, then the copies
+    if (items.size() == 1) l->items.assign(static_cast<std::size_t>(count), items[0]);  // `[x] * n`: one fill
+    else for (std::int64_t i = 0; i < count; ++i) l->items.insert(l->items.end(), items.begin(), items.end());
     return r;
 }
 // A built-in sequence's slots, which a subclass keeps while no class of its own defines the method: update_one_slot finds a
@@ -456,6 +485,54 @@ Ref i_sequence_concat(Obj, Args a) {
 // an exact int that is an immediate, or an exact float: no class of the program's and no method of its own to ask
 [[gnu::always_inline]] inline bool plain_number(Obj v) { return v.is_small() || is_kind(v, Kind::Float); }
 
+namespace {
+// A class's attribute as `type` gives it, for a name no class of the metaclass's has but as `type` has it: the metaclass
+// is `type`, or it reads attributes as `type` does (its own __getattribute__, no __getattr__) and adds nothing under the name
+bool reads_as_type(const ClassObject* c, const Str* name) {
+    ClassObject* meta = c->cls;
+    if (meta == types().type) return true;
+    return type_lookup(meta, name) == type_lookup(types().type, name)
+        && type_lookup(meta, BELLA_NAME("__getattribute__")) == type_lookup(types().type, BELLA_NAME("__getattribute__"))
+        && type_lookup(meta, BELLA_NAME("__getattr__")).is_unset();
+}
+// The generic slot of an operator (slot_nb_*; update_one_slot): the first class of the type's bases to have the method,
+// or the reflected one, is a class of the program's. A built-in's own, and a class the prelude writes for a C type, have
+// the C function there
+bool generic_slot(const ClassObject* t, const Str* method, const Str* reflected) {
+    for (const Str* name : {method, reflected})
+        for (const ClassObject* c : t->mro) {
+            if (c->heap_type && !is_prelude_class(c)) {
+                if (c->attrs.contains(name)) return true;
+            } else if (c->attrs.contains(name) || cpython_has(c->name, name->text)) {
+                break;
+            }
+        }
+    return false;
+}
+}  // namespace
+// method_is_overloaded (Objects/typeobject.c), which SLOT1BINFULL asks where the left operand's class has the generic
+// slot and the right's is its subclass: getattr(type(right), name), getattr(type(left), name), and `!=` of the two
+// answers. A function is what its class gives for it and is unequal to every other object, and so is the one method a
+// built-in type has under the name; so where each entry is a function, a built-in's own (two of those only when they
+// are one object) or absent, and both classes give their attributes as `type` does, the entries are compared as they
+// stand and nothing runs. Any other entry is asked for as CPython asks: a classmethod is bound to the class that is
+// asked (one entry, two unequal answers), a staticmethod gives its function (two entries, one answer), an object with
+// __get__ is called with no instance, a metaclass may answer for the class, and the answers' own __ne__ runs where they
+// are not one object (review A81, RL-1281: the entries were compared as they stand whatever they were; C-3-120)
+bool reflected_is_overloaded(ClassObject* left, ClassObject* right, const Str* name) {
+    Obj rb = type_lookup(right, name), ra = type_lookup(left, name);
+    auto function_or_none = [](Obj e) { return e.is_unset() || (e.is_object() && e.object()->kind == Kind::PyFunction); };
+    auto runtimes_own = [](Obj e) { return e.is_object() && (e.object()->kind == Kind::Builtin || e.object()->kind == Kind::Function); };
+    if ((function_or_none(ra) || runtimes_own(ra)) && (function_or_none(rb) || runtimes_own(rb))
+        && !(runtimes_own(ra) && runtimes_own(rb) && ra != rb) && reads_as_type(left, name) && reads_as_type(right, name))
+        return !rb.is_unset() && rb != ra;
+    Ref b = optional_getattr(Obj::of(right), name);
+    if (b.get().is_unset()) return false;            // the right operand's class has none
+    Ref a = optional_getattr(Obj::of(left), name);
+    if (a.get().is_unset()) return true;             // it has one and the left's has none
+    return a.get() != b.get() && truth(compare(CmpOp::Ne, a.get(), b.get()).get());   // PyObject_RichCompareBool(a, b, Py_NE)
+}
+
 // binary_op1: the operands' number slots, NotImplemented when both decline
 Ref binary_op1(BinOp op, Obj a, Obj b) {
     std::int64_t x, y;
@@ -468,13 +545,20 @@ Ref binary_op1(BinOp op, Obj a, Obj b) {
     // a built-in sequence's subclass has a number slot for + or * only when a class of its own defines the pair (operand_method)
     bool sequence_without_slot = (op == BinOp::Add || op == BinOp::Mul) && repeatable(b) && is_subclass_instance(b) && !generic_number_slot(b, op);
     if (ta != tb && (is_heap_obj(b) || is_subclass_instance(b)) && is_subclass(tb, ta) && !sequence_without_slot) {   // a subclass's reflected method first
-        Obj rb = type_lookup(tb, intern(rname));
-        // method_is_overloaded: the right class's reflected method against the left's, whatever the left derives from (RL-1132)
-        Obj ra = is_heap_obj(a) || is_subclass_instance(a) ? type_lookup(ta, intern(rname)) : Obj{};
-        if (!rb.is_unset() && rb != ra) {
+        const Str* reflected = bin_name(op, 1);
+        Obj rb = type_lookup(tb, reflected);
+        // method_is_overloaded: the right class's reflected method against the left's, whatever the left derives from
+        // (RL-1132), asked of the classes where the left's slot is the generic one (RL-1281); a left operand whose slot
+        // is a built-in's, or that has none, is not asked, and the right's reflected method goes first where it has one
+        Obj ra = is_heap_obj(a) || is_subclass_instance(a) ? type_lookup(ta, reflected) : Obj{};
+        bool asked = (is_heap_obj(a) || is_subclass_instance(a)) && generic_slot(ta, bin_name(op, 0), reflected);
+        bool overloaded = asked ? reflected_is_overloaded(ta, tb, reflected) : (!rb.is_unset() && rb != ra);
+        if (overloaded) {
             tried_reflected = true;
-            Ref r = call_special(b, rname, {a});
-            if (!not_implemented(r)) return r;
+            if (!rb.is_unset()) {                    // vectorcall_maybe: NotImplemented where the type has no such method
+                Ref r = call_special(b, rname, {a});
+                if (!not_implemented(r)) return r;
+            }
         }
     }
     Ref r = operand_method(a, b, op, false, has);

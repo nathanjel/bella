@@ -617,6 +617,7 @@ bool list_contains(Obj container, Obj item);      // list's own __contains__
 // such an object's class overrides `name`: what its MRO finds is not the built-in's own (CPython
 // then gives the subclass a slot that calls the override: slot_mp_subscript and the others)
 bool overrides_builtin(Obj v, const char* name);
+bool reflected_is_overloaded(ClassObject* left, ClassObject* right, const Str* name);   // method_is_overloaded (ops.cpp)
 std::vector<ClassObject*> exception_classes();
 ClassObject* new_wrapper_class(Args a, const ClassObject* type);   // tp_new_wrapper's checks
 void refuse_shadowed(const std::vector<ClassObject*>& mro, std::size_t from, const Str* name);
@@ -1651,7 +1652,7 @@ BELLA_INLINE bool range_here([[maybe_unused]] Obj callable, [[maybe_unused]] std
 #endif
 }
 // rangeiter_next of such a loop: the end (is_end) when no value is left, else the value, an immediate, and the counter
-// moved on. After the last value the counter stands outside the immediates and inside 64 bits (below 2**63 in size)
+// moved on. After the last value the counter may stand outside the immediates, and stands inside 64 bits (below 2**63)
 BELLA_INLINE Ref range_step(std::int64_t& at, std::int64_t step, std::int64_t& left) {
     if (left == 0) return Ref{};
     --left;
@@ -1726,6 +1727,21 @@ BELLA_INLINE bool order_here([[maybe_unused]] Obj a, [[maybe_unused]] Obj b, [[m
     if (a.is_float_word() && b.is_float_word()) { answer = in_order<op>(a.word_float(), b.word_float()); return true; }
     if constexpr (op == CmpOp::Eq || op == CmpOp::Ne)
         if (is_exact_str(a) && is_exact_str(b)) { answer = same_text(a, b) == (op == CmpOp::Eq); return true; }
+#endif
+    return false;
+}
+// IS_OP where it stands (the emitter's branch_on_order, and an identity's value): the two words, which is what compare()
+// answers for CmpOp::Is after a look at the native stack that IS_OP does not take; nothing is asked of either object
+BELLA_INLINE bool is_here(Obj a, Obj b) { return a == b; }
+// CONTAINS_OP of two exact strs where it stands: PyUnicode_Contains, here a search of the UTF-8 text (str_contains), which
+// runs nothing of the program's, makes no object and raises nothing (an exact str's type has no __contains__ but its own,
+// E-06; a subclass's instance is no exact str, whatever its class has). `negate`: `not in`. Anything else, and every pair
+// in a unit compiled with no optimisation, is the comparison, the releases, the truth and the test as written, from the
+// start
+template <bool negate>
+BELLA_INLINE bool in_here([[maybe_unused]] Obj item, [[maybe_unused]] Obj container, [[maybe_unused]] bool& answer) {
+#ifdef __OPTIMIZE__
+    if (is_exact_str(item) && is_exact_str(container)) { answer = str_contains(container, item) != negate; return true; }
 #endif
     return false;
 }

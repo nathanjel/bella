@@ -1,0 +1,39 @@
+"""A sequence repeated to a size no machine has: which exception, for each type, count and form.
+`s_sizes.py N` prints row N alone (one process a row: a row that never ends hides no other); with no argument, the number of rows."""
+import sys
+from collections.abc import Callable
+
+
+def outcome(run: Callable[[], object]) -> str:
+    try:
+        value = run()
+    except (MemoryError, OverflowError, TypeError, ValueError) as e:
+        return type(e).__name__
+    return f"{type(value).__name__}:{len(value)}"   # type: ignore[arg-type]
+
+
+def in_place(seq: object, count: int) -> object:
+    seq *= count   # type: ignore[operator]
+    return seq
+
+
+COUNTS: list[tuple[str, int]] = [("2**60", 2**60), ("2**61", 2**61), ("2**62", 2**62), ("2**62+1", 2**62 + 1), ("maxsize", sys.maxsize),
+                                 ("maxsize//2", sys.maxsize // 2), ("maxsize//4+1", sys.maxsize // 4 + 1), ("maxsize//8+1", sys.maxsize // 8 + 1)]
+SOURCES: list[tuple[str, Callable[[], object]]] = [
+    ("list0", lambda: []), ("list1", lambda: [7]), ("list4", lambda: [1, 2, 3, 4]), ("list8", lambda: [0] * 8),
+    ("tuple0", lambda: ()), ("tuple1", lambda: (7,)), ("tuple4", lambda: (1, 2, 3, 4)),
+    ("str0", lambda: ""), ("str1", lambda: "a"), ("str4", lambda: "abcd"), ("str1w", lambda: "\u0105"), ("str1x", lambda: "\U0001f600"),
+    ("bytes0", lambda: b""), ("bytes1", lambda: b"a"), ("bytes4", lambda: b"abcd"),
+    ("bytearray0", lambda: bytearray()), ("bytearray1", lambda: bytearray(b"a")), ("bytearray4", lambda: bytearray(b"abcd")),
+]
+FORMS: list[tuple[str, Callable[[Callable[[], object], int], object]]] = [
+    ("left", lambda make, count: make() * count),   # type: ignore[operator]
+    ("right", lambda make, count: count * make()),   # type: ignore[operator]
+    ("in place", lambda make, count: in_place(make(), count)),
+]
+ROWS = [(name, make, label, count, form, run) for name, make in SOURCES for label, count in COUNTS for form, run in FORMS]
+if len(sys.argv) < 2:
+    print(len(ROWS))
+else:
+    name, make, label, count, form, run = ROWS[int(sys.argv[1])]
+    print(name, label, form, outcome(lambda: run(make, count)))

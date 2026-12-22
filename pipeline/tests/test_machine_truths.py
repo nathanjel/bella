@@ -185,6 +185,8 @@ _ALLOWED = (re.compile(r"^bool truth\d+(, truth\d+)*;$"),                       
             re.compile(r"^truth\d+ = (!?truth\d+|true|false|rt::truth_here\((?!.*\btruth\d).+\)|!rt::is_true_obj\((?!.*\btruth\d).+\));$"),
             re.compile(r"^(\} else )?if \(truth\d+\) \{$"),                                  # tested
             re.compile(r"^if \(!?rt::order_here<rt::CmpOp::\w+>\((?!.*\btruth\d.*\btruth\d).+, truth\d+\)\) \{$"),   # answered by an ordering
+            re.compile(r"^if \(!?rt::in_here<(true|false)>\((?!.*\btruth\d.*\btruth\d).+, truth\d+\)\) \{$"),    # by two strs' membership
+            re.compile(r"^truth\d+ = !?rt::is_here\((?!.*\btruth\d).+\);$"),                 # by an identity
             re.compile(r"^t\d+ = Ref::steal\(rt::boolean\(!?truth\d+\)\);$"))                # made into the object a program keeps
 
 

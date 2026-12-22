@@ -1,0 +1,95 @@
+import sys
+
+events: list[str] = []
+
+
+class Plain(str):
+    pass
+
+
+class Slotted(str):
+    __slots__ = ()
+
+
+class Watch(str):
+    __slots__ = ()
+
+    def __eq__(self, value: object) -> bool:
+        events.append("eq")
+        return False
+
+    def __hash__(self) -> int:
+        events.append("hash")
+        return 2
+
+
+class Answer(Slotted):
+    __slots__ = ()
+
+    def __contains__(self, item: object) -> bool:
+        events.append("answer")
+        return False
+
+
+class Fail(str):
+    def __contains__(self, item: object) -> bool:
+        events.append("fail")
+        raise LookupError
+
+
+class Late(str):
+    pass
+
+
+def added(self: Late, item: object) -> bool:
+    events.append("late")
+    return True
+
+
+def ask(label: str, a: str, b: str) -> None:
+    events.clear()
+    try:
+        if a in b:
+            yes = 1
+        else:
+            yes = 0
+        if a not in b:
+            no = 1
+        else:
+            no = 0
+        answer = str(yes) + str(no)
+    except Exception as exc:
+        answer = type(exc).__name__
+    print(label, type(a).__name__, type(b).__name__, ascii(a), ascii(b), answer, events)
+
+
+pair = "\ud83d\ude00"
+face = "\U0001f600"
+joined = "".join(["a", "\0", "b", face])
+escaped = b"x\x80\xffy".decode("utf-8", "surrogateescape")
+word = sys.intern("alphabet")
+modified = "a#b!".translate({35: 0, 33: face})
+rows: list[tuple[str, str, str]] = [
+    ("empty", "", ""), ("empty-wide", "", face), ("long", "ab", "b"),
+    ("nul", "\0b", joined), ("past-nul", "a\0z", joined),
+    ("high", pair[0], pair), ("low", pair[1], pair),
+    ("pair", pair, face), ("astral", face, pair), ("high-astral", pair[0], face),
+    ("pair-longer", pair, face * 2), ("both", pair, face + pair),
+    ("slice", joined[1:3], modified), ("join", joined, modified),
+    ("translate", modified[2:], joined), ("decode", escaped[1:3], "x\udc80\udcffy"),
+    ("escape", "\udcff", escaped), ("bad-byte", "\xff", escaped),
+    ("intern", word, "".join(["al", "phabet"])), ("built", "".join(["ph", "a"]), word),
+    ("widen", "ab", face + "ab"), ("widen-miss", "ac", face + "ab"),
+]
+for name, needle, container in rows:
+    ask(name, needle, container)
+for sub in (Plain, Slotted, Watch, Answer, Fail, Late):
+    ask("needle", sub("a"), "abc")
+    ask("container", "a", sub("abc"))
+    ask("both", Watch("a"), sub("abc"))
+
+saved = Late("abc")
+ask("before", "z", saved)
+setattr(Late, "__contains__", added)
+ask("after", "z", saved)
+ask("other-side", saved, "abcd")

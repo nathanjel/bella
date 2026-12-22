@@ -82,16 +82,19 @@ _BINARY = {"+": "Add", "-": "Sub", "*": "Mul", "/": "TrueDiv", "//": "FloorDiv",
            "<<": "LShift", ">>": "RShift", "&": "And", "|": "Or", "^": "Xor", "@": "MatMul"}
 _HERE = frozenset({"Add", "Sub", "Mul", "TrueDiv", "FloorDiv", "Mod", "Pow"})   # the operations rt::arith makes in place for two plain numbers
 _ORDERINGS = frozenset({"<", "<=", "==", "!=", ">", ">="})
+_IDENTITY = {"is": "", "is-not": "!"}            # IS_OP: the two words, and nothing asked of either object
+_MEMBERSHIP = {"in": "false", "not-in": "true"}  # CONTAINS_OP: two exact strs first (rt::in_here), else the protocol
 
 
 def _branch_on_order(body: tuple[G.Stmt, ...], k: int, truths: frozenset[int] = frozenset()) -> int:
     """How many statements from `body[k]` are a comparison whose answer only decides a branch, 0 where they are not that: an
-    ordering made into a temporary, the releases of its operands, the temporary's truth, its release, and the `If` on that
+    ordering (or, with `is_in_on`, an identity or a membership test) made into a temporary, the releases of its operands, the temporary's truth, its release, and the `If` on that
     truth (what a condition's comparison lowers to: COMPARE_OP, TO_BOOL, POP_JUMP_IF). Where the truth is one of `truths`
     (a machine bool, `_truths`) the window ends with the release: what tests the bool comes after it, an `If` or the next
     operand of an `and` or `or`."""
     first = body[k]
-    if not (isinstance(first, G.Let) and isinstance(first.op, G.Compare) and first.op.op in _ORDERINGS):
+    if not (isinstance(first, G.Let) and isinstance(first.op, G.Compare)
+            and (first.op.op in _ORDERINGS or (is_in_on() and (first.op.op in _IDENTITY or first.op.op in _MEMBERSHIP)))):
         return 0
     j = k + 1
     while j < len(body) and isinstance(r := body[j], G.Release) and r.t != first.t:
@@ -212,6 +215,18 @@ def truths_on() -> bool:
     value = os.environ.get("BELLA_TRUTHS") or "on"
     if value not in ("on", "off"):
         raise ValueError(f"BELLA_TRUTHS is {value!r}: it is on or off")
+    return value == "on"
+
+
+def is_in_on() -> bool:
+    """Whether a build answers `is` and `is not` where they stand (the two words compared, `rt::is_here`) and asks two
+    exact strs' `in` and `not in` before the protocol (`rt::in_here`). `BELLA_IS_IN=off` writes `rt::compare` for all four,
+    as before: a program built both ways prints the same, but where the call's look at the native stack raised
+    RecursionError at an identity or at two strs' membership, which CPython's IS_OP and CONTAINS_OP do not (the depth a
+    compiled program reaches is D-17's; review A84). Internal, as BELLA_VIEWS is."""
+    value = os.environ.get("BELLA_IS_IN") or "on"
+    if value not in ("on", "off"):
+        raise ValueError(f"BELLA_IS_IN is {value!r}: it is on or off")
     return value == "on"
 
 
@@ -1056,6 +1071,16 @@ class Emitter:
                 self.counted_range(body[k:k + 4], indent)
                 k += 4
                 continue
+            # an identity or a membership test here too, where no label of the boxed body stands inside its statements (a
+            # truth whose span a label stands in is no machine bool, `_truths`' barriers; a `bool taken` has no
+            # initialiser, so a jump to a later label may pass its declaration, as it passes a counter's)
+            n = _branch_on_order(body, k, self.truths)
+            first = body[k]
+            if (n and isinstance(first, G.Let) and isinstance(first.op, G.Compare) and first.op.op not in _ORDERINGS
+                    and not any(j in loops or j - 1 in loops for j in range(k + 1, k + n)) and not any(j in ends for j in range(k, k + n))):
+                self.branch_on_order(body[k:k + n], indent)
+                k += n
+                continue
             self.stmt(body[k], indent)
             if k in ends:
                 self.add(0, f"after_{ends[k]}:;")
@@ -1313,11 +1338,31 @@ class Emitter:
         (rt::order_here: two immediate ints or two floats in the word, whose answer would be True or False itself, with no
         truth to ask and nothing to let go of); for any other operands the statements as they are, from the start. The
         operands' releases are written in both arms, where they are, so a temporary is the same after either."""
+        first = window[0]
+        assert isinstance(first, G.Let) and isinstance(first.op, G.Compare)
+        if first.op.op in _IDENTITY:             # IS_OP: the answer is the two words compared, and the operands' releases
+            same = f"{_IDENTITY[first.op.op]}rt::is_here({self.atom(first.op.a)}, {self.atom(first.op.b)})"
+            if not isinstance(window[-1], G.If):
+                truth = window[-2]
+                assert isinstance(truth, G.Let)
+                self.add(indent, f"{self.cn(truth.t.n)} = {same};")
+                for r in window[1:-2]:
+                    self.stmt(r, indent)
+                return
+            test = window[-1]
+            taken = self.aux("taken")
+            self.add(indent, f"bool {taken};")   # no initialiser, as an ordering's: a goto to a label below may cross it
+            self.add(indent, f"{taken} = {same};")
+            for r in window[1:-3]:
+                self.stmt(r, indent)
+            self.branch(taken, test.body, test.orelse, indent)
+            return
+        asked = (f"rt::in_here<{_MEMBERSHIP[first.op.op]}>" if first.op.op in _MEMBERSHIP
+                 else f"rt::order_here<rt::CmpOp::{_COMPARE[first.op.op]}>")
         if not isinstance(window[-1], G.If):     # the truth is a machine bool, which the comparison answers itself
             compare, releases, truth = window[0], window[1:-2], window[-2]
             assert isinstance(compare, G.Let) and isinstance(compare.op, G.Compare) and isinstance(truth, G.Let)
-            here = (f"rt::order_here<rt::CmpOp::{_COMPARE[compare.op.op]}>({self.atom(compare.op.a)}, "
-                    f"{self.atom(compare.op.b)}, {self.cn(truth.t.n)})")
+            here = f"{asked}({self.atom(compare.op.a)}, {self.atom(compare.op.b)}, {self.cn(truth.t.n)})"
             if any(not (isinstance(r, G.Release) and r.t.n in self.views) for r in releases):
                 self.add(indent, f"if ({here}) {{")
                 for r in releases:
@@ -1333,8 +1378,7 @@ class Emitter:
         assert isinstance(compare, G.Let) and isinstance(compare.op, G.Compare) and isinstance(test, G.If)
         taken = self.aux("taken")
         self.add(indent, f"bool {taken};")
-        self.add(indent, f"if (rt::order_here<rt::CmpOp::{_COMPARE[compare.op.op]}>({self.atom(compare.op.a)}, "
-                         f"{self.atom(compare.op.b)}, {taken})) {{")
+        self.add(indent, f"if ({asked}({self.atom(compare.op.a)}, {self.atom(compare.op.b)}, {taken})) {{")
         for r in releases:
             self.stmt(r, indent + 1)
         self.add(indent, "} else {")
@@ -1760,6 +1804,8 @@ class Emitter:
             case G.Compare(op, x, y):
                 if op in ("<", "<=", "==", "!=", ">", ">="):
                     return f"rt::order<rt::CmpOp::{_COMPARE[op]}>({a(x)}, {a(y)})"
+                if op in _IDENTITY and is_in_on():
+                    return f"Ref::steal(rt::boolean({_IDENTITY[op]}rt::is_here({a(x)}, {a(y)})))"
                 return f"rt::compare(rt::CmpOp::{_COMPARE[op]}, {a(x)}, {a(y)})"
             case G.GetAttr(obj, name, _, True) if isinstance(obj, G.Temp):
                 # LOAD_ATTR's method form: the object's temporary kept for the call, or emptied (rt::load_method); a prelude's

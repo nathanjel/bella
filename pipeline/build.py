@@ -73,7 +73,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from pipeline.backend.cpp import (  # noqa: E402
-    c_bytes, c_string, counted_on, emit_module, entries_on, header_macros, truths_on, typed_paths, views_on)
+    c_bytes, c_string, counted_on, emit_module, entries_on, header_macros, is_in_on, truths_on, typed_paths, views_on)
 from pipeline.closed_world import FROZEN, STDLIB, ProgramModule, find_program_modules, namespace_of, omitted_modules, program_main_stack, read_source, unbuilt_submodules  # noqa: E402
 from pipeline.exclusions import excluded_uses  # noqa: E402
 from pipeline.l1 import grammar as L  # noqa: E402
@@ -386,7 +386,8 @@ def annotate_entries(source: str, filename: str, namespace: str) -> tuple[list[E
     finds its entry point by its code's file, qualified name and first line, which CPython's positions disambiguate and this
     key does not: an evaluator whose key another code object of the module has is declined. Kept under build/compiled/entries
     by what decides it, as a lowered unit is."""
-    key = _key(source.encode(), filename.encode(), namespace.encode(), *_pipeline_bytes(), " ".join(sorted(header_macros())).encode())
+    key = _key(source.encode(), filename.encode(), namespace.encode(), *_pipeline_bytes(), " ".join(sorted(header_macros())).encode(),
+               b"typed" if typed_paths() else b"boxed", *_ways())      # the switches that decide a unit's text (review A82)
     kept = BUILD / "entries" / f"{namespace.replace('::', '_')}-{key}.json"
     if kept.exists():
         data = json.loads(kept.read_text(encoding="utf-8"))
@@ -1252,13 +1253,15 @@ def _link_key(objs: list[Path], lib: Path, strip: list[str], fidelity: str) -> s
 # The internal switches of a build, each on unless its variable says off, and what a key holds where one is off: the key of
 # every text the passes lower (a module's, a library unit's, a prelude's) and of what is linked from them.
 SWITCHES: tuple[tuple[typing.Callable[[], bool], bytes], ...] = ((views_on, b"no views"), (counted_on, b"no counted loops"),
-                                                                 (entries_on, b"no plain entries"), (truths_on, b"no machine truths"))
+                                                                 (entries_on, b"no plain entries"), (truths_on, b"no machine truths"),
+                                                                 (is_in_on, b"no is and in here"))
 SWITCH_NAMES: tuple[tuple[str, typing.Callable[[], bool]], ...] = (("BELLA_VIEWS", views_on), ("BELLA_COUNTED", counted_on),
-                                                                   ("BELLA_ENTRIES", entries_on), ("BELLA_TRUTHS", truths_on))
+                                                                   ("BELLA_ENTRIES", entries_on), ("BELLA_TRUTHS", truths_on),
+                                                                   ("BELLA_IS_IN", is_in_on))
 
 
 def _switches() -> tuple[bool, ...]:
-    """The build's own settings of the internal switches (BELLA_VIEWS, BELLA_COUNTED, BELLA_ENTRIES, BELLA_TRUTHS), in
+    """The build's own settings of the internal switches (BELLA_VIEWS, BELLA_COUNTED, BELLA_ENTRIES, BELLA_TRUTHS, BELLA_IS_IN), in
     SWITCHES' order."""
     return tuple(on() for on, _ in SWITCHES)
 
