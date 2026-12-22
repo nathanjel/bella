@@ -2156,6 +2156,7 @@ def _temp_slots(code: G.Code, live_at: dict[int, frozenset[int]]) -> dict[int, i
     shares their storage."""
     slots: dict[int, int] = {}
     method_pairs = _method_pairs(code.body)
+    middles = _chain_middles(code.body)
 
     def region(body: tuple[G.Stmt, ...], base: int) -> int:
         own = _assigned(body)
@@ -2172,6 +2173,17 @@ def _temp_slots(code: G.Code, live_at: dict[int, frozenset[int]]) -> dict[int, i
             if m in before and o in before[m]:
                 before[m] = before[m] - {o}
                 before[o] = before[o] | {m}
+        # a chain's middle operand below the left operand of its comparison, which is made first (to-anf numbers the middle
+        # one's temporary before it: RL-1297), so unwinding lets go of the left one first, as CPython does of the value above
+        # (SWAP 2, COPY 2). It takes its slot above the older temporaries live where it is assigned and below the newer ones:
+        # the left operand, and the operands of the operation that makes it, which are let go of as it is assigned and
+        # stand above the left one already
+        for m in middles:
+            if m in before:
+                newer = {p for p in before[m] if p > m}
+                before[m] = before[m] - newer
+                for p in newer:
+                    before[p] = before[p] | {m}
         # each after every temporary live where it is assigned (the lowest number first among those ready); a temporary
         # assigned in two branches may come after one made later than its number says
         local: dict[int, int] = {}
@@ -2215,6 +2227,25 @@ def _method_pairs(body: object) -> dict[int, int]:
     elif dataclasses.is_dataclass(body) and not isinstance(body, type):
         for f in dataclasses.fields(body):
             out.update(_method_pairs(getattr(body, f.name)))
+    return out
+
+
+def _chain_middles(body: object) -> set[int]:
+    """The temporaries of chained comparisons' middle operands, in a body and the blocks inside it: the right operand of a
+    comparison whose number is below its left operand's, which only to-anf's numbering of a chain gives (number_chain; any
+    other comparison's right operand is made, and numbered, after its left one). Code objects inside are not entered."""
+    out: set[int] = set()
+    if isinstance(body, G.Code):
+        return out
+    if isinstance(body, G.Let) and isinstance(body.op, G.Compare) and isinstance(body.op.a, G.Temp) \
+            and isinstance(body.op.b, G.Temp) and body.op.b.n < body.op.a.n:
+        out.add(body.op.b.n)
+    if isinstance(body, tuple):
+        for x in body:
+            out |= _chain_middles(x)
+    elif dataclasses.is_dataclass(body) and not isinstance(body, type):
+        for f in dataclasses.fields(body):
+            out |= _chain_middles(getattr(body, f.name))
     return out
 
 

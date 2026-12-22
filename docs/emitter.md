@@ -89,7 +89,10 @@ static Ref f_fib(rt::PyFunction* fn, rt::Args args) {
   build (D-24).
 * Temporaries are `Ref`s declared at the top of their region (the function, a `try` body, a
   handler, a `finally` block) in their number order, so C++ unwinding destroys them newest first:
-  L2's exception edge (`docs/l2.md` section 8, decision 1). `release t` is `t = Ref{}`; a store
+  L2's exception edge (`docs/l2.md` section 8, decision 1). Two are numbered before one made
+  earlier and take the slot below it: a method load's function below its object (RL-1208) and a
+  chained comparison's middle operand below the left operand of its comparison (RL-1297;
+  `_chain_middles`, `_temp_slots`). `release t` is `t = Ref{}`; a store
   moves its value in, and the old value is released after the new one is stored.
 * A view (`Load.view`, `docs/l2.md` section 5, "A load that takes no count") has no temporary: its
   `Let` is written as the test alone, `rt::bound(n, "n");` (an UnboundLocalError where the load

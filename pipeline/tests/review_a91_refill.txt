@@ -1,0 +1,59 @@
+"""A set emptied and filled again with the same elements by an element's __eq__ during a look-up: does the look-up start
+again? (CPython: when the table's address or the entry's key changed.)"""
+events = []
+target = set()
+H = hash(frozenset())
+
+
+class Refilling:
+    def __init__(self, answer, how):
+        self.first = True
+        self.answer = answer
+        self.how = how
+
+    def __hash__(self):
+        return H
+
+    def __eq__(self, other):
+        events.append("eq")
+        if self.first:
+            self.first = False
+            items = list(target)
+            if self.how == "clear":
+                target.clear()
+                target.update(items)
+            elif self.how == "copy":
+                target.intersection_update(set(items))
+            elif self.how == "pop":
+                for item in items:
+                    target.discard(item)
+                target.update(items)
+            return self.answer
+        return False
+
+
+def run():
+    global target
+    for size in [0, 3, 5, 21, 80, 300, 2000]:
+        for how in ["clear", "copy", "pop"]:
+            for answer in [True, False]:
+                for name in ["in", "discard", "add", "remove"]:
+                    target = set(range(size))
+                    target.add(Refilling(answer, how))
+                    events.clear()
+                    key = set()
+                    try:
+                        if name == "in":
+                            result = key in target
+                        elif name == "discard":
+                            result = target.discard(key)
+                        elif name == "add":
+                            result = target.add(frozenset())
+                        else:
+                            result = target.remove(key)
+                    except Exception as e:
+                        result = type(e).__name__
+                    print(size, how, answer, name, result, len(target), events)
+
+
+run()

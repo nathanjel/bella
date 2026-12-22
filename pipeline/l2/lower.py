@@ -49,6 +49,8 @@ class _Code:
         self.line = 0
         self.expr_line = 0                       # the line of the expression being lowered: each operation says it (G15 #2)
         self.expression_temps: dict[str, G.Atom] = {}       # chained-comparison operands: temporaries
+        # the temporaries of a chain's middle operands not yet evaluated, numbered when the chain is entered (number_chain)
+        self.chain_temps: dict[str, G.Temp] = {}
         # an inlined comprehension's helper (PEP 709), by the name the frontend stores it under: its definition makes nothing,
         # and its one call runs its code directly (D12's B), so the name is no variable of this code
         self.inlined: dict[str, L.FunctionDef] = {}
@@ -326,6 +328,7 @@ class _Code:
             self.at(self.expr_line)
             self.emit(G.Let(truth, G.Truth(result)))
             return
+        self.number_chain(e)
         a, t = self.temp(), self.temp()
         self.decided(e.left, a, t)
         self.capture()
@@ -508,6 +511,7 @@ class _Code:
                 a = self.expr(left)
                 return self.let(G.Compare(op, a, self.expr(right)))
             case L.BoolOp(op=op, left=left, right=right):
+                self.number_chain(e)
                 # COPY; TO_BOOL; POP_JUMP: the left operand decides, and is the value when it does
                 result = self.temp()
                 decider: G.Atom
@@ -556,6 +560,42 @@ class _Code:
                 raise TypeError("to-anf: a starred expression outside a call or display")
         raise TypeError(f"to-anf: unknown L1 expression {type(e).__name__}")
 
+    def number_chain(self, e: L.BoolOp) -> None:
+        """The temporaries of a chained comparison's middle operands, numbered before its first operand is evaluated, the
+        last one first; nothing for an `and` or `or` that is no chain. CPython keeps a middle operand for the next
+        comparison below the left operand of this one (codegen_compare: SWAP 2, COPY 2), so a comparison that raises lets
+        go of its left operand and then of the middle one, and the same at every comparison but the last, whose left
+        operand is the middle one before it: in `a < b < c < d` the values are held c below b below a. The exception edge
+        lets go of the newest temporary first, so each middle operand's is numbered before the one of the operand to its
+        left, though it is made after it; the emitter gives it the lower slot (`_temp_slots`), as for a method load's
+        function (RL-1208). The last comparison holds its two operands as any comparison does. A chain is known by what
+        its comparisons bind (`_cmp*`, desugar-chained-compare): as a value its `and` is marked (L.BoolOp.chain), as a
+        condition it is an `and` of truths like any other (RL-1297; Question 103, the author's A)."""
+        names: list[str] = []
+        link: L.Expr = e
+        while isinstance(link, L.BoolOp):
+            name = self.chain_name(link.left)
+            if name is None:
+                break
+            names.append(name)
+            link = link.right
+            while isinstance(link, L.Truth):
+                link = link.operand
+        for name in reversed(names):
+            if name not in self.chain_temps and name not in self.expression_temps:
+                self.chain_temps[name] = self.temp()
+
+    def chain_name(self, link: L.Expr) -> str | None:
+        """The name a chain's comparison binds its right operand to, or None for an operand that is no such comparison."""
+        while isinstance(link, L.Truth):
+            link = link.operand
+        if isinstance(link, L.Compare) and isinstance(link.right, L.Call) and isinstance(link.right.func, L.Name) \
+                and link.right.func.id == "__bind__":
+            name = link.right.args[0]
+            if isinstance(name, L.Const) and isinstance(name.value, str) and expression_temporary(name.value, self.scope.synthetic):
+                return name.value
+        return None
+
     def intrinsic(self, name: str) -> G.Temp:
         if name == "classcell":
             return self.let(G.CellOf(G.NameRef("cell" if self.scope.kind == "class" else "free", "__class__")))
@@ -569,6 +609,16 @@ class _Code:
             assert isinstance(name, L.Const) and isinstance(name.value, str)
             v = self.expr(e.args[1])
             if expression_temporary(name.value, self.scope.synthetic):
+                if name.value not in self.chain_temps:
+                    raise TypeError("to-anf: a chain's middle operand whose temporary was not numbered")
+                numbered = self.chain_temps.pop(name.value)
+                if isinstance(v, G.Temp):
+                    # a chain's middle operand, in the temporary numbered for it before its comparison's left operand was
+                    # evaluated (number_chain); a constant has no temporary and nothing to let go of
+                    self.into(v, numbered)
+                    if v.n in self.types:
+                        self.types.setdefault(numbered.n, self.types[v.n])
+                    v = numbered
                 self.expression_temps[name.value] = v       # a stack value: no variable at all
                 return v
             stored = self.let(G.Copy(v))                    # COPY; STORE: the value stays the result
@@ -791,6 +841,7 @@ def _retyped[X](x: X, types: dict[int, str]) -> X:
     ),
     discharge=Discharge.TESTED, status="tested",
     evidence=("pipeline/tests/test_l2.py", "pipeline/tests/test_l2_resolve.py", "pipeline/tests/test_comprehension_direct_call.py",
+              "pipeline/tests/test_chain_operands.py", "conformance/cases/C-2-08",
               "make eval2-corpus", "make targets-eval2", "make compiled-corpus"),
 ))
 def to_l2(m: L.Module) -> G.Module:

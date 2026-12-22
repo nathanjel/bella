@@ -22,6 +22,13 @@ The programs are held to CPython's answers of the day they run: none prints an a
 * hints (A91; RL-1307): a hint of 2**60 and more from an iterator that gives three items, at sixteen places a list, a
   tuple, bytes or a bytearray takes an iterable, one process a row: 112 rows, of which six are D-37's (a bytes object
   within 33 bytes of a ssize_t's end) and are held as such.
+* refill (RL-1327, the session's; D-58's class): a set that an element's `__eq__` empties and fills again with the same
+  elements while it is searched, three ways of refilling, seven sizes, four operations: 168 rows. A compiled program
+  starts the look-up again wherever the set took another table (a count of them, SetObject::tables); CPython knows a
+  table by its address, which its allocator may give again, and then goes on. The 40 rows where a set of more than four
+  elements is cleared and filled again are held to that: the compiled program started again (but `add`, which a true
+  answer ends before the table is looked at, in the C as here), and CPython's row is the same or the one that went on.
+  The other 128 rows agree.
 * arguments, validation, integers, sources, longnames (A92; RL-1319 to RL-1323): the arguments of the codec functions,
   `bytes.decode`, `str.encode`, `bytes()`, `bytearray()`, `int.from_bytes` and `int.to_bytes`: wrong types, None, names
   given twice, too many, a null or a lone surrogate in a name, the order the errors come in, type names past the
@@ -47,6 +54,7 @@ from pipeline.build import build
 
 HERE = Path(__file__).resolve().parent / "review_a91"
 HINTS = Path(__file__).resolve().parent / "review_a91_hints.txt"
+REFILL = Path(__file__).resolve().parent / "review_a91_refill.txt"
 PROGRAMS = sorted(p.stem for p in HERE.glob("*.txt"))
 ROWS = {"arguments": 4572, "byte_sources": 280, "changing": 372, "construction": 49, "finish": 528, "integers": 276,
         "keyword_names": 436, "longnames": 672, "mutation": 2304, "reductions": 71, "reinit": 211, "sources": 114,
@@ -114,6 +122,35 @@ def test_a_hint_no_host_has_room_for() -> None:
         shutil.rmtree(folder, ignore_errors=True)
 
 
+def test_a_set_refilled_while_it_is_searched() -> None:
+    if shutil.which("g++") is None:
+        return
+    folder = Path(tempfile.mkdtemp(prefix="bella-a91-refill-"))
+    try:
+        program = folder / "prog.py"
+        program.write_text(REFILL.read_text(encoding="utf-8"), encoding="utf-8")
+        binary = str(build(program, "prog.py", notes=False))
+        want = _run([sys.executable, str(program)], folder)
+        got = _run([binary], folder)
+        assert want[0] == got[0] == 0 and got == _run([binary], folder), (want[0], got[0])
+        rows = list(zip(want[1].splitlines(), got[1].splitlines(), strict=True))
+        assert len(rows) == 168, len(rows)
+        another_table = [(w, g) for w, g in rows if g.split()[1] == "clear" and int(g.split()[0]) >= 5]
+        assert len(another_table) == 40, len(another_table)
+        for w, g in rows:
+            if (w, g) not in another_table:
+                assert w == g, (w, g)
+        for w, g in another_table:
+            size, how, answer, operation = g.split()[:4]
+            if operation == "add" and answer == "True":
+                assert w == g and g.endswith("['eq']"), (w, g)       # found: set_add_entry looks at no table then
+                continue
+            assert g.endswith("['eq', 'eq']"), g                     # compiled: started again
+            assert w == g or w.endswith(" ['eq']"), (w, g)           # CPython: the same, or it went on (D-58's class)
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+
+
 def test_there_are_sixteen() -> None:
     assert PROGRAMS == sorted(ROWS), PROGRAMS
 
@@ -122,5 +159,6 @@ if __name__ == "__main__":
     for program_name in PROGRAMS:
         test_the_program_agrees(program_name)
     test_a_hint_no_host_has_room_for()
+    test_a_set_refilled_while_it_is_searched()
     test_there_are_sixteen()
     print("ok")

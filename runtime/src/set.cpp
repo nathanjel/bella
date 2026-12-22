@@ -35,6 +35,7 @@ void resize(SetObject* s, std::size_t minused) {
     while (newsize <= minused) newsize <<= 1;
     std::vector<SetObject::Entry> old = std::move(s->table);
     s->table.assign(newsize, SetObject::Entry{});
+    ++s->tables;
     s->fill = s->used;
     for (auto& e : old)
         if (active(e)) insert_clean(s->table, e.key, e.hash);
@@ -56,9 +57,10 @@ bool equal(Obj stored, Obj key) {
 // set_compare_entry_lock_held, set_add_entry_takeref: a look-up starts again when the comparison left another table or
 // another key at the entry. The C knows a table by its address, so another table of the same size counts (a body swapped
 // in by intersection_update: review A91, RL-1311), but for the eight slots a set holds in itself, which stay the same
-// table whatever was put in them
-bool table_changed(const SetObject* s, const SetObject::Entry* table, std::size_t size, std::size_t k, Obj startkey) {
-    return s->table.size() != size || (size != MINSIZE && s->table.data() != table) || s->table[k].key != startkey;
+// table whatever was put in them. Here a table is known by the set's count of them (SetObject::tables): the C's answer
+// where its allocator gives a new table an address no earlier one had, and the same at every run (RL-1327)
+bool table_changed(const SetObject* s, std::uint64_t tables, std::size_t size, std::size_t k, Obj startkey) {
+    return s->table.size() != size || (size != MINSIZE && s->tables != tables) || s->table[k].key != startkey;
 }
 
 // the entry holding key, or the end of the table
@@ -74,10 +76,10 @@ restart:
             if (empty(e)) return s->table.size();
             if (active(e) && e.hash == hash) {
                 Obj startkey = e.key;
-                const SetObject::Entry* table = s->table.data();
+                std::uint64_t tables = s->tables;
                 std::size_t size = s->table.size();
                 bool eq = equal(startkey, key);
-                if (table_changed(s, table, size, k, startkey)) goto restart;
+                if (table_changed(s, tables, size, k, startkey)) goto restart;
                 if (eq) return k;
             }
             if (probes-- == 0) break;
@@ -127,11 +129,11 @@ restart:
             }
             if (active(e) && e.hash == hash) {
                 Obj startkey = e.key;
-                const SetObject::Entry* table = s->table.data();
+                std::uint64_t tables = s->tables;
                 std::size_t size = s->table.size();
                 bool eq = equal(startkey, key);
                 if (eq) return;
-                if (table_changed(s, table, size, k, startkey)) goto restart;
+                if (table_changed(s, tables, size, k, startkey)) goto restart;
             } else if (dummy(e)) {
                 freeslot = k;
             }
@@ -172,14 +174,14 @@ restart:
             if (empty(e)) return false;
             if (active(e) && e.hash == hash) {
                 Obj startkey = e.key;
-                const SetObject::Entry* table = s->table.data();
+                std::uint64_t tables = s->tables;
                 std::size_t size = s->table.size();
                 bool same;
                 {
                     Ref hold = Ref::share(startkey);
                     same = eq(startkey);
                 }
-                if (table_changed(s, table, size, k, startkey)) goto restart;
+                if (table_changed(s, tables, size, k, startkey)) goto restart;
                 if (same) return true;
             }
             if (probes-- == 0) break;
@@ -290,6 +292,7 @@ bool discard_entry(SetObject* s, Obj key, std::int64_t hash) { return discard_at
 void clear_set(SetObject* s) {                   // set_clear_internal: emptied first, then released in table order
     std::vector<SetObject::Entry> old = std::move(s->table);
     s->table.assign(MINSIZE, SetObject::Entry{});
+    ++s->tables;
     s->fill = s->used = 0;
     s->finger = 0;
     for (auto& e : old) if (active(e)) decref(e.key);
@@ -406,6 +409,8 @@ bool issubset(SetObject* so, SetObject* other) {
 }
 void swap_bodies(SetObject* a, SetObject* b) {   // set_swap_bodies; a finger stays where it is
     std::swap(a->table, b->table);
+    ++a->tables;
+    ++b->tables;
     std::swap(a->fill, b->fill);
     std::swap(a->used, b->used);
 }

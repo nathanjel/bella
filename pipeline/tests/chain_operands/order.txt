@@ -1,0 +1,17 @@
+from typing import cast
+from collections.abc import Container
+
+class Recording:
+    def __init__(self, label: str) -> None:
+        self.label = label
+    def __del__(self) -> None:
+        print(self.label)
+
+def check() -> None:
+    if Recording("left") in cast(Container[object], Recording("middle")) is None:
+        print("hit")
+
+try:
+    check()
+except TypeError:
+    print("caught")

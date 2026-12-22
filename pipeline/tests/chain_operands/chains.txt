@@ -1,0 +1,95 @@
+from typing import cast
+
+events: list[str] = []
+
+class Decision:
+    def __init__(self, mode: int) -> None:
+        self.mode = mode
+    def __bool__(self) -> bool:
+        events.append("?")
+        if self.mode == 2:
+            raise ValueError
+        if self.mode == 3:
+            return cast(bool, 1)
+        self.mode = 1 - self.mode
+        return self.mode == 0
+    def __del__(self) -> None:
+        events.append("!")
+
+class Comparing:
+    def __init__(self, name: str, mode: int) -> None:
+        self.name = name
+        self.mode = mode
+        events.append(name)
+    def __lt__(self, other: object) -> Decision:
+        events.append("<")
+        if self.mode == 4:
+            raise LookupError
+        return Decision(self.mode)
+    def __eq__(self, other: object) -> bool:
+        events.append("=")
+        if self.mode == 4:
+            raise ArithmeticError
+        return cast(bool, Decision(self.mode))
+    def __contains__(self, other: object) -> bool:
+        events.append("@")
+        return cast(bool, Decision(self.mode))
+    def __del__(self) -> None:
+        events.append(self.name.lower())
+
+def make(name: str, mode: int) -> Comparing:
+    if mode == 5:
+        events.append("X")
+        raise IndexError
+    return Comparing(name, mode)
+
+def test(i: int, a: int, b: int, c: int) -> object:
+    if i == 0:
+        if make("A", a) < make("B", b) < make("C", c):
+            return 1
+    elif i == 1:
+        return make("A", a) == make("B", b) == make("C", c)
+    elif i == 2:
+        return not (make("A", a) < make("B", b) == make("C", c))
+    elif i == 3:
+        if make("A", a) == make("B", b) is not make("C", c):
+            return 1
+    elif i == 4:
+        return make("A", a) is not make("B", b) in make("C", c)
+    elif i == 5:
+        if make("A", a) not in make("B", b) < make("C", c):
+            return 1
+    elif i == 6:
+        if (make("A", a) == make("B", b) < make("C", c)) or make("D", 1) == make("E", 1):
+            return 1
+    elif i == 7:
+        return not (make("A", a) == make("B", b) and make("C", c) < make("D", a))
+    elif i == 8:
+        return [v for v in range(2) if make("A", a) < make("B", b) in make("C", c)]
+    elif i == 9:
+        return 1 if make("A", a) < make("B", b) else 0
+    elif i == 10:
+        assert make("A", a) == make("B", b) == make("C", c)
+    else:
+        while make("A", a) < make("B", b) < make("C", c) < make("D", b):
+            return 1
+    return 0
+
+def run(i: int, a: int, b: int, c: int) -> None:
+    events.clear()
+    try:
+        answer = test(i, a, b, c)
+        events.append("R")
+        result = "Decision" if isinstance(answer, Decision) else str(answer)
+        del answer
+    except Exception as exc:
+        result = type(exc).__name__
+        events.append("H")
+    events.append("F")
+    print(i, a, b, c, result, "".join(events))
+
+for i in range(12):
+    for a in range(6):
+        for b in range(6):
+            for c in range(6):
+                run(i, a, b, c)

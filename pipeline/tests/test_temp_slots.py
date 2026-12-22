@@ -6,9 +6,12 @@ Two things make that safe, and both are held here over every code object of the 
 examples and the standard library's modules the closure compiles, each checked where it happens rather than from what the
 emitter recorded: wherever a temporary is assigned (each place, for one assigned in two branches), its slot is above the slot
 of every temporary live there, but a method load's: its object, made before it, has the slot above it, so that unwinding
-lets go of the object first, as CPython's method form does (RL-1208). So two temporaries live together never share a slot,
+lets go of the object first, as CPython's method form does (RL-1208); and but a chained comparison's middle operand's, which
+to-anf numbers before the comparison's left operand: its slot is above the older temporaries live there and below the newer
+ones, the left operand among them, so that unwinding lets go of the left operand first, as CPython does of the value it
+keeps above (RL-1297). So two temporaries live together never share a slot,
 and, a region declaring its slots in order, unwinding still lets go of the newest first, a method call's object before its
-function. A generator keeps a slot for each temporary (its slots are the
+function and a chain's left operand before its middle one. A generator keeps a slot for each temporary (its slots are the
 generator's, and its rows clear them by number). And the frame's size: a function of eighty statements of the same shape has
 the slots of one.
 
@@ -36,16 +39,22 @@ SOME_LIBRARY = ("json/encoder.py", "json/decoder.py", "re/_parser.py", "re/_comp
                 "_pydecimal.py", "dataclasses.py", "enum.py", "collections/__init__.py", "traceback.py", "pathlib/_local.py")
 
 
+CHAINS = 100                                     # of 165 on 2026-12-22
+
+
 class _Check(wf2._Checker):
     """wf2's walk with its lifetimes; at each assignment, the slot against what is live right there."""
 
-    def __init__(self, slots: dict[int, dict[int, int]], pairs: dict[int, dict[int, int]]) -> None:
+    def __init__(self, slots: dict[int, dict[int, int]], pairs: dict[int, dict[int, int]],
+                 middles: dict[int, set[int]]) -> None:
         super().__init__(lifetimes=True)
         self.slots = slots
         self.pairs = pairs                       # each code's method loads: the load's temporary, its object's
+        self.middles = middles                   # each code's chained comparisons' middle operands' temporaries
         self.wrong: list[str] = []
         self.counted = 0
         self.methods = 0
+        self.chains = 0
 
     def define(self, code: G.Code, live: set[int], t: G.Temp) -> None:
         names = self.slots.get(id(code))
@@ -58,7 +67,11 @@ class _Check(wf2._Checker):
                 if names[owner] <= mine:
                     self.wrong.append(f"{code.qualname}: method load t{t.n} (slot {mine}) not below its object t{owner} "
                                       f"(slot {names[owner]})")
-            clash = sorted(a for a in live if names[a] >= mine and not (a == owner and names[a] > mine))
+            if t.n in self.middles[id(code)]:    # above the older ones, below the newer ones: the newest goes first
+                self.chains += any(a > t.n for a in live)
+                clash = sorted(a for a in live if (names[a] >= mine if a < t.n else names[a] <= mine))
+            else:
+                clash = sorted(a for a in live if names[a] >= mine and not (a == owner and names[a] > mine))
             if clash:
                 self.wrong.append(f"{code.qualname}: t{t.n} takes slot {mine} where "
                                   + ", ".join(f"t{a} (slot {names[a]})" for a in clash) + " is live")
@@ -80,9 +93,10 @@ def _l2(source: str, filename: str) -> G.Module:
     return module
 
 
-def check_module(source: str, filename: str) -> tuple[list[str], int, int, int, int] | None:
-    """(what is wrong, assignments checked, temporaries, slots, method loads below their objects) of one module; None for a
-    text the compiler refuses (a case of a later milestone), which no build compiles."""
+def check_module(source: str, filename: str) -> tuple[list[str], int, int, int, int, int] | None:
+    """(what is wrong, assignments checked, temporaries, slots, method loads below their objects, chains' middle operands
+    below their left ones) of one module; None for a text the compiler refuses (a case of a later milestone), which no
+    build compiles."""
     try:
         module = _l2(source, filename)
     except (L.Unsupported, L.DialectError, SyntaxError):
@@ -92,18 +106,20 @@ def check_module(source: str, filename: str) -> tuple[list[str], int, int, int, 
     assert not walk.errors, walk.errors
     slots: dict[int, dict[int, int]] = {}
     pairs: dict[int, dict[int, int]] = {}
+    middles: dict[int, set[int]] = {}
     temps = used = 0
     for code in _codes(module.code):
         pairs[id(code)] = cpp._method_pairs(code.body)
+        middles[id(code)] = cpp._chain_middles(code.body)
         if code.kind == "generator":
             continue
         names = cpp._temp_slots(code, walk.at.get(id(code), {}))
         slots[id(code)] = names
         temps += len(names)
         used += len(set(names.values()))
-    check = _Check(slots, pairs)
+    check = _Check(slots, pairs, middles)
     check.code(module.code)
-    return [f"{filename}: {w}" for w in check.wrong], check.counted, temps, used, check.methods
+    return [f"{filename}: {w}" for w in check.wrong], check.counted, temps, used, check.methods, check.chains
 
 
 def sources(everything: bool = False) -> list[Path]:
@@ -121,15 +137,17 @@ def sources(everything: bool = False) -> list[Path]:
 
 def test_a_slot_is_free_and_above_the_live_ones_wherever_a_temporary_is_assigned() -> None:
     wrong: list[str] = []
-    counted = methods = 0
+    counted = methods = chains = 0
     for path in sources():
         result = check_module(path.read_text(encoding="utf-8"), path.name)
         if result is not None:
             wrong += result[0]
             counted += result[1]
             methods += result[4]
+            chains += result[5]
     assert counted > 100_000, counted                # the walk saw the assignments
     assert methods > 5_000, methods                  # and the method loads, each below its object (RL-1208)
+    assert chains > CHAINS, chains                   # and the chains' middle operands, each below its left one (RL-1297)
     assert not wrong, "\n".join(wrong[:30])
 
 
