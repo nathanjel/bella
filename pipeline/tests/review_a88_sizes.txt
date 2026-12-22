@@ -1,0 +1,86 @@
+"""An object of a size no machine has: which exception, at each place that makes one from a count or a width.
+`prog.py N` prints row N alone (one process a row: a row that never ends hides no other); with no argument, the number of rows."""
+import io
+import sys
+from collections.abc import Callable
+
+WANTED = int(sys.argv[1]) if len(sys.argv) > 1 else 0
+COUNT = 0
+
+
+def row(label: str, run: Callable[[], object]) -> None:
+    global COUNT
+    COUNT += 1
+    if COUNT != WANTED:
+        return
+    try:
+        value = run()
+        print(label, type(value).__name__, len(value) if hasattr(value, "__len__") else value)   # type: ignore[arg-type]
+    except (MemoryError, OverflowError, ValueError, TypeError) as e:
+        print(label, type(e).__name__)
+
+
+def shifted(n: int) -> int:
+    value = 5
+    value <<= n
+    return value
+
+
+SIZES: list[tuple[str, int]] = [("2**60", 2**60), ("2**61", 2**61), ("2**62-1", 2**62 - 1), ("2**62", 2**62), ("2**62+1", 2**62 + 1),
+                                ("2**63-101", sys.maxsize - 100), ("2**63-1", sys.maxsize)]
+FILLS: list[tuple[str, str]] = [("ascii", "-"), ("latin", "\xe9"), ("bmp", "\u0142"), ("astral", "\U0001F600")]
+TEXTS: list[tuple[str, str]] = [("a", "a"), ("empty", ""), ("bmp text", "\u0142\u0142"), ("astral text", "\U0001F600")]
+
+for tag, n in SIZES:
+    for fill_name, fill in FILLS:
+        for text_name, text in TEXTS:
+            row(f"ljust {tag} {fill_name} {text_name}", lambda: text.ljust(n, fill))
+            row(f"rjust {tag} {fill_name} {text_name}", lambda: text.rjust(n, fill))
+            row(f"center {tag} {fill_name} {text_name}", lambda: text.center(n, fill))
+    row(f"str.zfill {tag}", lambda: "a".zfill(n))
+    row(f"str.zfill bmp {tag}", lambda: "\u0142".zfill(n))
+    row(f"str.expandtabs {tag}", lambda: "\t".expandtabs(n))
+    row(f"format str {tag}", lambda: format("a", ">" + str(n)))
+    row(f"format int {tag}", lambda: format(1, str(n)))
+    row(f"format float {tag}", lambda: format(1.5, str(n)))
+    row(f"format complex {tag}", lambda: format(1j, str(n)))
+    row(f"str.format {tag}", lambda: "{:>{w}}".format("a", w=n))
+    row(f"f-string {tag}", lambda: f"{'a':>{n}}")
+    row(f"str % *s {tag}", lambda: "%*s" % (n, "a"))
+    row(f"str % -*s {tag}", lambda: "%*s" % (-n, "a"))
+    row(f"str % *d {tag}", lambda: "%*d" % (n, 1))
+    row(f"bytes % *s {tag}", lambda: b"%*s" % (n, b"a"))
+    row(f"bytes % -*s {tag}", lambda: b"%*s" % (-n, b"a"))
+    row(f"bytes % *d {tag}", lambda: b"%*d" % (n, 1))
+    row(f"bytearray % *s {tag}", lambda: bytearray(b"%*s") % (n, b"a"))
+    row(f"bytes.ljust {tag}", lambda: b"a".ljust(n))
+    row(f"bytes.rjust {tag}", lambda: b"a".rjust(n))
+    row(f"bytes.center {tag}", lambda: b"a".center(n))
+    row(f"bytes.zfill {tag}", lambda: b"a".zfill(n))
+    row(f"bytearray.ljust {tag}", lambda: bytearray(b"a").ljust(n))
+    row(f"bytearray.center {tag}", lambda: bytearray(b"a").center(n))
+    row(f"bytearray.zfill {tag}", lambda: bytearray(b"a").zfill(n))
+    row(f"bytes {tag}", lambda: bytes(n))
+    row(f"bytearray {tag}", lambda: bytearray(n))
+    row(f"BytesIO.read {tag}", lambda: io.BytesIO(b"abc").read(n))
+    row(f"StringIO.read {tag}", lambda: io.StringIO("abc").read(n))
+    row(f"to_bytes {tag}", lambda: (1).to_bytes(n, "big"))
+    row(f"list of a range {tag}", lambda: list(range(n)))
+    row(f"1 << {tag}", lambda: 1 << n)
+    row(f"-1 << {tag}", lambda: -1 << n)
+    row(f"3 << {tag}", lambda: 3 << n)
+    row(f"2**70 << {tag}", lambda: 2**70 << n)
+    row(f"0 << {tag}", lambda: 0 << n)
+    row(f"True << {tag}", lambda: True << n)
+    row(f"shift in place {tag}", lambda: shifted(n))
+
+
+for tag, n in (("2**63", 2**63), ("2**64", 2**64), ("2**65+7", 2**65 + 7), ("2**200", 2**200)):
+    row(f"1 << {tag}", lambda: 1 << n)
+    row(f"0 << {tag}", lambda: 0 << n)
+    row(f"ljust {tag}", lambda: "a".ljust(n))
+    row(f"str % *s {tag}", lambda: "%*s" % (n, "a"))
+    row(f"bytes % *s {tag}", lambda: b"%*s" % (n, b"a"))
+    row(f"bytes % -*s {tag}", lambda: b"%*s" % (-n, b"a"))
+if WANTED == 0:
+    print(COUNT)

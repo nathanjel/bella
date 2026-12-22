@@ -394,8 +394,8 @@ Ref format_long_field(Obj value, const FormatSpec& f) {   // format_long_interna
         if (f.sign != 0) raise_new("ValueError", "Sign not allowed with integer format specifier 'c'");
         if (f.alternate) raise_new("ValueError", "Alternate form (#) not allowed with integer format specifier 'c'");
         std::int64_t x = 0;
-        if (!as_int(value, x) || x < 0 || x > 0x10ffff) {
-            if (!as_int(value, x)) raise_new("OverflowError", "Python int too large to convert to C long");
+        if (!int_fits_i64(value, x) || x < 0 || x > 0x10ffff) {   // PyLong_AsLong: a C long's range, and then the character's
+            if (!int_fits_i64(value, x)) raise_new("OverflowError", "Python int too large to convert to C long");
             raise_new("OverflowError", "%c arg not in range(0x110000)");
         }
         return number_field(f, 0, "", "", false, "", Cps(1, static_cast<char32_t>(x)), false);
@@ -1353,7 +1353,7 @@ struct BytesPercent {
                 if (arglen < -1) raise_new("ValueError", "* cannot be used with a parenthesised mapping key at position " + position(fmtstart));
                 Obj v = next_arg(false);
                 if (!is_int(v)) error("TypeError", "* requires int, not " + fully_qualified_name(type_of(v)));
-                if (!as_int(v, width) || width == INT64_MIN) error("OverflowError", "too big for width");   // PyLong_AsSsize_t
+                if (!int_fits_i64(v, width) || width == INT64_MIN) error("OverflowError", "too big for width");   // PyLong_AsSsize_t
                 if (width < 0) {
                     flags |= F_LJUST;
                     width = -width;

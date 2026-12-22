@@ -1,0 +1,27 @@
+"""The name table's capsule is fetched at the first `\\N{...}` and kept: replacing or deleting the attribute after that
+changes nothing, and before it, what is no capsule of that name gives no table at each use until one is there."""
+import _codecs
+import datetime
+import unicodedata
+
+real = unicodedata._ucnhash_CAPI   # type: ignore[attr-defined]
+
+
+def attempt(label: str) -> None:
+    try:
+        print(label, _codecs.unicode_escape_decode(b"\\N{DIGIT ONE}"))
+    except Exception as e:
+        print(label, type(e).__name__, e)
+
+
+for label, value in (("an int", 5), ("None", None), ("another capsule", datetime.datetime_CAPI)):
+    unicodedata._ucnhash_CAPI = value   # type: ignore[attr-defined]
+    attempt(label)
+del unicodedata._ucnhash_CAPI   # type: ignore[attr-defined]
+attempt("deleted")
+unicodedata._ucnhash_CAPI = real   # type: ignore[attr-defined]
+attempt("the real one")
+unicodedata._ucnhash_CAPI = datetime.datetime_CAPI   # type: ignore[attr-defined]
+attempt("replaced after the first use")
+del unicodedata._ucnhash_CAPI   # type: ignore[attr-defined]
+attempt("deleted after the first use")

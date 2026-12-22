@@ -1,0 +1,99 @@
+"""A codec's error after an earlier one in the same call: what the exception's `args` hold beside its attributes. The C
+codecs make one exception a call, at the first error that goes to the handler's function, and move only its start, end
+and reason later: each codec by each handler by inputs put together from good and bad pieces."""
+import codecs
+import itertools
+
+HANDLERS = ["strict", "ignore", "replace", "surrogateescape", "surrogatepass", "backslashreplace", "xmlcharrefreplace", "namereplace"]
+
+
+def shown(error: UnicodeError) -> str:
+    args = error.args
+    return (f"{type(error).__name__} args {args[2]!r} {args[3]!r} {args[4]!r} | now {error.start!r} {error.end!r} {error.reason!r}"   # type: ignore[attr-defined]
+            f" | {len(args)} {args[0]!r} {type(args[1]).__name__}")
+
+
+def decode_rows() -> None:
+    pieces: dict[str, list[bytes]] = {
+        "utf-8": [b"a", b"\xff", b"\xed\xa0\x80", b"\xed\xb0\x80", b"\xc3", b"\xe2\x82", b"\xf0\x9f", b"\xc0\x80", b"\xc3\xa9"],
+        "utf-16-le": [b"a\x00", b"\x00\xd8", b"\x00\xdc", b"\x80\xd8", b"\x80\xdc", b"\xff", b"\x00\xd8a\x00", b"\x3d\xd8\x00\xde"],
+        "utf-16-be": [b"\x00a", b"\xd8\x00", b"\xdc\x00", b"\xd8\x80", b"\xdc\x80", b"\xff", b"\xd8\x00\x00a", b"\xd8\x3d\xde\x00"],
+        "utf-16": [b"a\x00", b"\x00\xd8", b"\x00\xdc", b"\x80\xdc", b"\xff"],
+        "utf-32-le": [b"a\x00\x00\x00", b"\x00\xd8\x00\x00", b"\x00\xdc\x00\x00", b"\x00\x00\x11\x00", b"\xff\xff\xff\xff", b"\xff", b"\x80\xdc\x00\x00"],
+        "utf-32-be": [b"\x00\x00\x00a", b"\x00\x00\xd8\x00", b"\x00\x00\xdc\x00", b"\x00\x11\x00\x00", b"\xff\xff\xff\xff", b"\xff", b"\x00\x00\xdc\x80"],
+        "utf-32": [b"a\x00\x00\x00", b"\x00\xd8\x00\x00", b"\x00\x00\x11\x00", b"\xff\xff\xff\xff"],
+        "utf-7": [b"a", b"\xff", b"\x80", b"+", b"+-", b"+AGE-", b"+AG", b"~", b"\\", b"+2AA-", b"+3AA-", b"+\xff-"],
+        "ascii": [b"a", b"\xff", b"\x80"],
+        "cp1252": [b"a", b"\x81", b"\x8d", b"\x80", b"\xe9"],
+        "cp437": [b"a", b"\x81"],
+        "cp1255": [b"a", b"\x81", b"\xd9", b"\xff", b"\xe0"],
+        "iso8859_3": [b"a", b"\xa5", b"\xc3", b"\xe6"],
+        "unicode_escape": [b"a", b"\\x4", b"\\N{NO SUCH}", b"\\u12", b"\xff", b"\\U00110000"],
+        "raw_unicode_escape": [b"a", b"\\u12", b"\xff", b"\\U00110000"],
+    }
+    for codec, parts in pieces.items():
+        for handler in HANDLERS:
+            for count in (1, 2, 3):
+                for combo in itertools.product(range(len(parts)), repeat=count):
+                    if count == 3 and len(parts) > 6 and len(set(combo)) < 2:
+                        continue
+                    data = b"".join(parts[i] for i in combo)
+                    try:
+                        result = ascii(data.decode(codec, handler))
+                    except UnicodeError as e:
+                        result = shown(e)
+                    except Exception as e:
+                        result = type(e).__name__
+                    print(f"decode {codec} {handler} {data!r} | {result}")
+    mapping: dict[int, object] = {0x61: "a", 0x62: None, 0x80: None, 0x81: "\ufffe", 0x63: 0x263A, 0x82: "xy"}
+    table = "a\ufffeb" + "\ufffe" * 125 + "\xe9\ufffe"
+    datas = [b"a", b"b", b"\x80", b"\x81", b"c", b"\x82", b"z", b"\xff"]
+    for handler in HANDLERS:
+        for count in (1, 2, 3):
+            for combo in itertools.product(datas, repeat=count):
+                data = b"".join(combo)
+                for name, how in (("dict", mapping), ("str", table)):
+                    try:
+                        result = ascii(codecs.charmap_decode(data, handler, how))   # type: ignore[arg-type]
+                    except UnicodeError as e:
+                        result = shown(e)
+                    except Exception as e:
+                        result = type(e).__name__
+                    print(f"charmap_decode {name} {handler} {data!r} | {result}")
+
+
+def encode_rows() -> None:
+    parts = ["a", "\udc80", "\udcff", "\ud800", "\udc00", "\u0100", "\u20ac", "\xe9", "\U0001F600", "\udc81\u0100"]
+    for codec in ("ascii", "latin-1", "utf-8", "utf-16-le", "utf-32-be", "utf-7", "cp1252", "cp437", "cp1255", "iso8859_15", "charmap"):
+        for handler in HANDLERS:
+            for count in (1, 2, 3):
+                for combo in itertools.product(range(len(parts)), repeat=count):
+                    if count == 3 and len(set(combo)) < 2:
+                        continue
+                    text = "".join(parts[i] for i in combo)
+                    try:
+                        result = repr(text.encode(codec, handler))
+                    except UnicodeError as e:
+                        result = shown(e)
+                    except Exception as e:
+                        result = type(e).__name__
+                    print(f"encode {codec} {handler} {ascii(text)} | {result}")
+    mapping: dict[int, object] = {0x61: 0x41, 0x62: None, 0x5C: 0x5C, 0x78: 0x78, 0x3F: None, 0x31: b"one", 0x64: 0x64, 0x63: 0x63}
+    built = codecs.charmap_build("a\\x" + "\ufffe" * 60 + "?" + "\ufffe" * 192)
+    texts = ["a", "b", "z", "\udc80", "\udc41", "\u0100", "1", "\\", "\xe9"]
+    for handler in HANDLERS:
+        for count in (1, 2, 3):
+            for combo in itertools.product(texts, repeat=count):
+                text = "".join(combo)
+                for name, how in (("dict", mapping), ("built", built)):
+                    try:
+                        result = repr(codecs.charmap_encode(text, handler, how))   # type: ignore[arg-type]
+                    except UnicodeError as e:
+                        result = shown(e)
+                    except Exception as e:
+                        result = type(e).__name__
+                    print(f"charmap_encode {name} {handler} {ascii(text)} | {result}")
+
+
+decode_rows()
+encode_rows()

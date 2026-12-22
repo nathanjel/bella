@@ -137,14 +137,18 @@ def _errors(function: str, position: int, args: tuple[object, ...]) -> str | Non
     if value is None:
         return None
     if not issubclass(type(value), str):
-        raise TypeError(function + "() argument " + str(position) + " must be str or None, not " + _tp_name(value))
+        raise TypeError(function + "() argument " + str(position) + " must be str or None, not " + _arg_type(value))
     return _c_string(value)
 
 
 def _text(function: str, value: object) -> str:  # unicode
     if not issubclass(type(value), str):
-        raise TypeError(function + "() argument 1 must be str, not " + _tp_name(value))
+        raise TypeError(function + "() argument 1 must be str, not " + _arg_type(value))
     return value
+
+
+def _arg_type(value: object) -> str:             # _PyArg_BadArgument's "not %.50s": None by its name, and of a type's 50 bytes of UTF-8 the whole characters
+    return "None" if value is None else bytes.decode(str.encode(_tp_name(value), "utf-8")[:50], "utf-8", "ignore")
 
 
 def _cut(text: str) -> str:                      # %.400s
@@ -308,7 +312,7 @@ def unregister(*args: object, **kwds: object) -> None:
 def lookup(*args: object, **kwds: object) -> object:
     encoding = _one("lookup", args, kwds)
     if not issubclass(type(encoding), str):
-        raise TypeError("lookup() argument must be str, not " + _tp_name(encoding))
+        raise TypeError("lookup() argument must be str, not " + _arg_type(encoding))
     return _lookup(_c_string(encoding))
 
 
@@ -316,11 +320,11 @@ def _coding_args(name: str, args: tuple[object, ...], kwds: dict[str, object]) -
     obj, encoding, errors = _unpack(name, args, kwds, ("obj", "encoding", "errors"), 1, 3)
     if encoding is not _ABSENT:
         if not issubclass(type(encoding), str):
-            raise TypeError(name + "() argument 'encoding' must be str, not " + _tp_name(encoding))
+            raise TypeError(name + "() argument 'encoding' must be str, not " + _arg_type(encoding))
         encoding = _c_string(encoding)           # a C string from here on: its characters, as a plain str (RL-708)
     if errors is not _ABSENT:
         if not issubclass(type(errors), str):
-            raise TypeError(name + "() argument 'errors' must be str, not " + _tp_name(errors))
+            raise TypeError(name + "() argument 'errors' must be str, not " + _arg_type(errors))
         errors = _c_string(errors)
     return obj, ("utf-8" if encoding is _ABSENT else encoding), (None if errors is _ABSENT else errors)  # type: ignore[return-value]
 
@@ -340,7 +344,7 @@ def _normalize_encoding(*args: object, **kwds: object) -> str:
     none at either end, and a null ends the name as it ends a C string."""
     (encoding,) = _unpack("_normalize_encoding", args, kwds, ("encoding",), 1, 1)
     if not issubclass(type(encoding), str):
-        raise TypeError("_normalize_encoding() argument 'encoding' must be str, not " + _tp_name(encoding))
+        raise TypeError("_normalize_encoding() argument 'encoding' must be str, not " + _arg_type(encoding))
     str.encode(encoding, "utf-8")
     out: list[str] = []
     punct = False
@@ -363,7 +367,7 @@ def register_error(*args: object, **kwds: object) -> None:
     _positional("register_error", args, kwds, 2, 2)
     errors = args[0]
     if not issubclass(type(errors), str):
-        raise TypeError("register_error() argument 1 must be str, not " + _tp_name(errors))
+        raise TypeError("register_error() argument 1 must be str, not " + _arg_type(errors))
     name = _c_string(errors)
     handler = args[1]
     if not callable(handler):
@@ -376,7 +380,7 @@ def register_error(*args: object, **kwds: object) -> None:
 def _unregister_error(*args: object, **kwds: object) -> bool:
     errors = _one("_unregister_error", args, kwds)
     if not issubclass(type(errors), str):
-        raise TypeError("_unregister_error() argument must be str, not " + _tp_name(errors))
+        raise TypeError("_unregister_error() argument must be str, not " + _arg_type(errors))
     name = str.__str__(_c_string(errors))
     if name in _BUILTIN_HANDLERS:
         raise ValueError("cannot un-register built-in error handler '" + name + "'")
@@ -389,7 +393,7 @@ def _unregister_error(*args: object, **kwds: object) -> bool:
 def lookup_error(*args: object, **kwds: object) -> object:
     name = _one("lookup_error", args, kwds)
     if not issubclass(type(name), str):
-        raise TypeError("lookup_error() argument must be str, not " + _tp_name(name))
+        raise TypeError("lookup_error() argument must be str, not " + _arg_type(name))
     handler = dict.get(_error_registry, str.__str__(_c_string(name)))
     if handler is None:
         raise LookupError("unknown error handler name '" + _cut(name) + "'")
@@ -779,7 +783,7 @@ def escape_encode(*args: object, **kwds: object) -> tuple[bytes, int]:   # (data
     _positional("escape_encode", args, kwds, 1, 2)
     data = args[0]
     if not issubclass(type(data), bytes):
-        raise TypeError("escape_encode() argument 1 must be bytes, not " + _tp_name(data))
+        raise TypeError("escape_encode() argument 1 must be bytes, not " + _arg_type(data))
     _errors("escape_encode", 2, args)
     return _codecs_call("escape_encode", data), bytes.__len__(data)  # type: ignore[arg-type]
 
@@ -802,7 +806,7 @@ class EncodingMap:                               # Objects/unicodeobject.c's Enc
 def charmap_build(*args: object, **kwds: object) -> object:   # (map: unicode, /): PyUnicode_BuildEncodingMap
     table = _one("charmap_build", args, kwds)
     if not issubclass(type(table), str):
-        raise TypeError("charmap_build() argument must be str, not " + _tp_name(table))
+        raise TypeError("charmap_build() argument must be str, not " + _arg_type(table))
     if str.__len__(table) == 0:  # type: ignore[arg-type]
         raise TypeError("bad argument type for built-in operation")   # PyErr_BadArgument
     made = _codecs_call("charmap_build", table)

@@ -1,0 +1,129 @@
+"""An iterable's length hint where a list, bytes or a bytearray is made of it: who asks for it, in which order with the
+iterator, and what a hint no host has memory for comes to. CPython makes the room before it reads: MemoryError at once,
+nothing read, whether the hint is true (a range) or not."""
+import collections
+from collections.abc import Callable, Iterator
+
+LOG: list[str] = []
+
+
+class Hinted:
+    def __init__(self, hint: object, items: list[int]) -> None:
+        self.hint = hint
+        self.items = items
+
+    def __iter__(self) -> Iterator[int]:
+        LOG.append("iter")
+        return Items(self.items)
+
+    def __length_hint__(self) -> object:
+        LOG.append("hint")
+        if isinstance(self.hint, BaseException):
+            raise self.hint
+        return self.hint
+
+
+class Sized(Hinted):
+    def __len__(self) -> int:
+        LOG.append("len")
+        if isinstance(self.hint, BaseException):
+            raise self.hint
+        return self.hint   # type: ignore[return-value]
+
+
+class Items:
+    def __init__(self, items: list[int]) -> None:
+        self.items = list(items)
+
+    def __iter__(self) -> "Items":
+        return self
+
+    def __next__(self) -> int:
+        LOG.append("next")
+        if not self.items:
+            raise StopIteration
+        return self.items.pop(0)
+
+
+def unpacked(source: object) -> object:
+    first, *rest = source   # type: ignore[misc]
+    return rest
+
+
+def extended(target: list[int], source: object) -> list[int]:
+    target.extend(source)   # type: ignore[arg-type]
+    return target
+
+
+def added(target: list[int], source: object) -> list[int]:
+    target += source   # type: ignore[arg-type]
+    return target
+
+
+def forms() -> list[tuple[str, Callable[[object], object]]]:
+    return [
+        ("list", lambda s: list(s)),   # type: ignore[call-overload]
+        ("extend an empty list", lambda s: extended([], s)),
+        ("extend a list", lambda s: extended([7, 8], s)),
+        ("list +=", lambda s: added([7], s)),
+        ("display", lambda s: [*s]),   # type: ignore[misc]
+        ("display after one", lambda s: [9, *s]),   # type: ignore[misc]
+        ("tuple display", lambda s: (*s,)),   # type: ignore[misc]
+        ("unpack", unpacked),
+        ("sorted", lambda s: sorted(s)),   # type: ignore[call-overload]
+        ("tuple", lambda s: tuple(s)),   # type: ignore[arg-type]
+        ("bytes", lambda s: bytes(s)),   # type: ignore[call-overload]
+        ("bytearray", lambda s: bytearray(s)),   # type: ignore[call-overload]
+        ("bytearray.extend", lambda s: bytearray(b"a").extend(s)),   # type: ignore[arg-type]
+        ("set", lambda s: set(s)),   # type: ignore[call-overload]
+        ("frozenset", lambda s: frozenset(s)),   # type: ignore[call-overload]
+        ("deque", lambda s: collections.deque(s)),   # type: ignore[call-overload]
+        ("dict.fromkeys", lambda s: dict.fromkeys(s)),   # type: ignore[call-overload]
+        ("list of a map", lambda s: list(map(abs, s))),   # type: ignore[arg-type]
+        ("list of its iterator", lambda s: list(iter(s))),   # type: ignore[call-overload]
+        ("slice store", lambda s: stored(s)),
+        ("any", lambda s: any(s)),   # type: ignore[arg-type]
+        ("sum", lambda s: sum(s)),   # type: ignore[arg-type]
+        ("join", lambda s: b"".join(bytes([i]) for i in s)),   # type: ignore[attr-defined]
+    ]
+
+
+def stored(source: object) -> list[int]:
+    target = [1, 2, 3]
+    target[1:2] = source   # type: ignore[call-overload]
+    return target
+
+
+def main() -> None:
+    hints: list[tuple[str, object]] = [
+        ("0", 0), ("2", 2), ("3", 3), ("100", 100), ("10**6", 10**6), ("2**60", 2**60), ("2**62", 2**62), ("2**63-9", 2**63 - 9),
+        ("2**63-1", 2**63 - 1), ("2**63", 2**63), ("-1", -1), ("NotImplemented", NotImplemented), ("'3'", "3"), ("3.0", 3.0), ("True", True),
+        ("TypeError", TypeError("no")), ("ValueError", ValueError("no")),
+    ]
+    for form_name, form in forms():
+        for hint_name, hint in hints:
+            for kind_name, kind in (("hinted", Hinted), ("sized", Sized)):
+                if kind is Sized and not isinstance(hint, (int, BaseException)):
+                    continue
+                LOG.clear()
+                try:
+                    value = form(kind(hint, [1, 2, 3]))
+                    result = repr(value) if not isinstance(value, (list, tuple, bytes, bytearray)) or len(value) < 9 else f"{type(value).__name__} of {len(value)}"
+                except Exception as e:
+                    result = type(e).__name__
+                if result == "OverflowError" and hint_name in ("2**63-9", "2**63-1") and form_name.startswith("byte"):
+                    result = "MemoryError"   # D-37: the size's own check, which a compiled program words as its allocation's
+                print(f"{form_name} | {kind_name} {hint_name} | {result} | {' '.join(LOG)}")
+    for n in (2**60, 2**62, 2**63 - 1):
+        for name, run in (("list of a range", lambda: list(range(n))), ("list of a range's iterator", lambda: list(iter(range(n)))),
+                          ("list of a range from one", lambda: list(range(1, n))), ("display of a range", lambda: [*range(n)]),
+                          ("unpack of a range", lambda: unpacked(range(n))), ("sorted range", lambda: sorted(range(n))),
+                          ("extend with a range", lambda: extended([1], range(n - 9))), ("bytes of a range", lambda: bytes(range(n - 40)))):
+            try:
+                answer = type(run()).__name__
+            except Exception as e:
+                answer = type(e).__name__
+            print(f"{name} {n} | {answer}")
+
+
+main()

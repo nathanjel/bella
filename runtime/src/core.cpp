@@ -1318,17 +1318,30 @@ std::string fully_qualified_name(const ClassObject* c) {
     return c->qualname;
 }
 namespace {
+// set_unhashable_type and dict_unhashable_type: an exact TypeError is said again with what the key was to be, its
+// message asked for; any other error stands as it is
+[[noreturn]] void unhashable_type(Obj key, const PyError& e, const char* as) {
+    if (type_of(e.exc.get()) != exception_class("TypeError")) rethrow(e);
+    Ref text = str_of(e.exc.get());
+    raise_new("TypeError", "cannot use '" + fully_qualified_name(type_of(key)) + "' as a " + as + " (" +
+                               name_arg(text.get())->text + ")");
+}
 std::int64_t container_hash(Obj key, const char* as) {
     try {
         return hash_of(key);
     } catch (const PyError& e) {
-        if (type_of(e.exc.get()) != exception_class("TypeError")) rethrow(e);
-        Ref text = str_of(e.exc.get());
-        raise_new("TypeError", "cannot use '" + fully_qualified_name(type_of(key)) + "' as a " + as + " (" +
-                                   name_arg(text.get())->text + ")");
+        unhashable_type(key, e, as);
     }
 }
 }  // namespace
+void set_unhashable_type(Obj key, const PyError& e) { unhashable_type(key, e, "set element"); }
+std::string name_cut(const std::string& name, std::size_t limit) {
+    if (name.size() <= limit) return name;
+    std::size_t end = limit;                     // a character the cut would split is left out
+    while (end > 0 && (static_cast<unsigned char>(name[end]) & 0xC0) == 0x80) --end;
+    return name.substr(0, end);
+}
+std::string bad_argument_type(Obj v) { return v == None() ? std::string("None") : name_cut(type_of(v)->name, 50); }
 std::int64_t dict_key_hash(Obj key, const Dict* into) {
     return container_hash(key, into != nullptr && (into->flags & FROZEN_DICT) != 0 ? "frozendict key" : "dict key");
 }
@@ -1523,6 +1536,15 @@ Obj str_constant_cps(std::initializer_list<char32_t> cps) {
 void raise_no_memory() {
     Ref exc = new_exception(exception_class("MemoryError"), tuple_new({}));
     raise(exc.get());
+}
+// The host is asked for the bytes and gives them back untouched: a mapping, as an allocator's own request of that size
+// is, so that the answer is the kernel's and no compiler takes the request for one it may drop (RL-1295)
+void no_memory_or_stop(std::size_t bytes, const char* what) {
+    if (bytes > static_cast<std::size_t>(PTRDIFF_MAX)) raise_no_memory();
+    void* p = ::mmap(nullptr, bytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (p == MAP_FAILED) raise_no_memory();
+    ::munmap(p, bytes);
+    throw NotImplemented(what);
 }
 void raise_new(const char* type, const std::string& message) {
     Ref msg = str_new(message);

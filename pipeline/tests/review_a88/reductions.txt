@@ -1,0 +1,228 @@
+"""The reductions of reviews A88, A89 and A90 that the runtime answers as CPython does since: each as the reviewer wrote it,
+in the order of the reports, the one that replaces unicodedata's capsule last."""
+import _codecs
+import codecs
+import sys
+import warnings
+
+
+def a88_1():
+    data = bytearray(b'a')
+
+    class Modifying:
+        def __bool__(self):
+            data[0] = 90
+            return True
+    print(_codecs.unicode_escape_decode(data, None, Modifying()))
+    data2 = bytearray(b'a')
+
+    class Modifying2:
+        def __bool__(self):
+            data2[0] = 90
+            return True
+    print(_codecs.utf_7_decode(data2, None, Modifying2()))
+
+
+def a88_2():
+    data = bytearray(b'a')
+
+    class Growing:
+        def __bool__(self):
+            data.append(90)
+            return True
+    try:
+        print(_codecs.utf_7_decode(data, None, Growing()))
+    except BufferError as e:
+        print("BufferError", e)
+    print(data)
+
+
+def a88_2b():
+    data = bytearray(b'\\q')
+
+    def grow(*args):
+        data.append(90)
+    warnings.simplefilter('always')
+    warnings.showwarning = grow
+    try:
+        print(_codecs.escape_decode(data))
+    except BufferError:
+        print('held')
+
+
+def a88_3():
+    try:
+        _codecs.utf_7_decode(b'\xff+!', 'surrogateescape')
+    except UnicodeDecodeError as e:
+        print(e.args[2:4], e.start, e.end, e.args[4], "|", e.reason)
+
+
+def a88_4():
+    import datetime
+    import unicodedata
+    unicodedata._ucnhash_CAPI = datetime.datetime_CAPI
+    try:
+        print(_codecs.unicode_escape_decode(b'\\N{SPACE}'))
+    except UnicodeError:
+        print('unavailable')
+
+
+def a88_5():
+    view = memoryview(bytearray(b'a'))
+
+    class Releasing:
+        def __bool__(self):
+            view.release()
+            return True
+    try:
+        print(_codecs.raw_unicode_escape_decode(view, None, Releasing()))
+    except BufferError:
+        print('held')
+
+
+def a89_1():
+    data = bytearray(b'AB')
+
+    class Changing:
+        def __getitem__(self, key):
+            data[1] = 67
+            return key
+    print(codecs.charmap_decode(data, 'strict', Changing()), data)
+    data2 = bytearray(b'AB')
+
+    class Appending:
+        def __getitem__(self, key):
+            if key == 65:
+                data2.append(67)
+            return key
+    try:
+        print(codecs.charmap_decode(data2, 'strict', Appending()), data2)
+    except BufferError as e:
+        print(type(e).__name__, str(e), data2)
+
+
+def a89_2():
+    for f in (codecs.charmap_encode, codecs.lookup, codecs.charmap_build):
+        try:
+            f(None)
+        except TypeError as e:
+            print(e)
+
+
+def a89_3():
+    def recording(data, *args):
+        return type(data).__name__, len(data)
+    codecs.charmap_decode = recording
+    print(b'A'.decode('cp1252'))
+
+
+def a89_4():
+    value = type('X' * 130, (), {})()
+    for f in (codecs.charmap_build, codecs.charmap_decode):
+        try:
+            f(value)
+        except TypeError as e:
+            print(str(e).count('X'))
+
+
+def a89_5():
+    try:
+        codecs.charmap_decode(b'\x80A', 'surrogateescape', {})
+    except UnicodeDecodeError as e:
+        print(e.args[2:4], e.start, e.end)
+
+
+def a89_6():
+    try:
+        codecs.charmap_encode('\udc80Ax', 'surrogateescape', {65: 65})
+    except UnicodeEncodeError as e:
+        print(e.args[2:4], e.start, e.end)
+
+
+def a89_7():
+    try:
+        (b'9' * 18 + b'a').decode('punycode')
+    except OverflowError as e:
+        print(e)
+
+
+def a89_8():
+    try:
+        (b'9' * 17 + b'a').decode('punycode')
+    except UnicodeDecodeError as e:
+        print(e)
+
+
+def a90_1():
+    class Recording:
+        def __init__(self, label):
+            self.label = label
+
+        def __del__(self):
+            print(self.label)
+
+    def check():
+        if Recording("left") in Recording("middle") is None:
+            print("hit")
+    try:
+        check()
+    except TypeError:
+        print("caught")
+
+
+def a90_2():
+    class Recording:
+        def __hash__(self):
+            return hash(frozenset())
+
+        def __eq__(self, other):
+            print(type(other).__name__)
+            return isinstance(other, set)
+    empty = set()
+    if empty in {Recording()}:
+        print("hit")
+
+
+def a90_3():
+    class RaisingHash(frozenset):
+        def __hash__(self):
+            raise TypeError
+    try:
+        print(RaisingHash() in {frozenset()})
+    except TypeError:
+        print("hash error")
+
+
+def a90_4():
+    class RaisingEquality:
+        def __hash__(self):
+            return hash(frozenset())
+
+        def __eq__(self, other):
+            print("compare")
+            raise TypeError
+    try:
+        print(frozenset() in {RaisingEquality()})
+    except TypeError:
+        print("comparison error")
+
+
+def a90_5():
+    class RecordingMessage:
+        def __str__(self):
+            print("message")
+            return "error"
+
+    class Raising(set):
+        pass
+
+    def raising_hash(self):
+        raise TypeError(RecordingMessage())
+    setattr(Raising, "__hash__", raising_hash)
+    container = {frozenset()}
+    print(Raising() in container)
+
+
+for name in ['a88_3', 'a89_2', 'a89_4', 'a89_5', 'a89_6', 'a89_7', 'a89_8', 'a90_2', 'a90_3', 'a90_4', 'a90_5', 'a88_4']:
+    print(name)
+    globals()[name]()

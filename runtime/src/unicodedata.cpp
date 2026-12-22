@@ -1481,6 +1481,11 @@ Ref capsule_repr(Obj self, Args a) {             // capsule_repr
     return str_new(buf);
 }
 }  // namespace
+bool capsule_is(Obj v, std::string_view name) {
+    if (!v.is_object() || type_of(v) != capsule_class()) return false;
+    auto found = capsule_names().find(v.object());
+    return found != capsule_names().end() && found->second == name;
+}
 // PyCapsule_New(pointer, name, NULL): a capsule no Python code can open, kept for the program's life as the C module's is
 Ref capsule_new(const char* name) {
     static bool presented = false;

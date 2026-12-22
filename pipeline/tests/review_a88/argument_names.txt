@@ -1,0 +1,89 @@
+"""The codec functions' argument errors: None is named `None`, a type by the first 50 bytes of its name, and the first
+100 where a buffer was asked for; a character the cut would split is left out."""
+import codecs
+from collections.abc import Callable
+
+
+class MyBytes(bytes):
+    pass
+
+
+class MyByteArray(bytearray):
+    pass
+
+
+def added(left: bytearray, right: object) -> bytearray:
+    left += right   # type: ignore[arg-type]
+    return left
+
+
+def named(length: int, tail: str = "") -> object:
+    return type("X" * length + tail, (), {})()
+
+
+def values() -> list[tuple[str, object]]:
+    return [("None", None), ("int", 5), ("48+l", named(48, "\u0142YY")), ("49+l", named(49, "\u0142YY")), ("50+l", named(50, "\u0142YY")),
+            ("98+l", named(98, "\u0142YY")), ("99+l", named(99, "\u0142YY")), ("130", named(130)), ("47+astral", named(47, "\U0001F600Y")),
+            ("97+astral", named(97, "\U0001F600Y"))]
+
+
+def calls() -> list[tuple[str, Callable[[object], object]]]:
+    return [
+        ("lookup", lambda v: codecs.lookup(v)),   # type: ignore[arg-type]
+        ("lookup_error", lambda v: codecs.lookup_error(v)),   # type: ignore[arg-type]
+        ("register_error", lambda v: codecs.register_error(v, lambda e: ("", 0))),   # type: ignore[arg-type]
+        ("encode encoding", lambda v: codecs.encode("a", v)),   # type: ignore[arg-type]
+        ("encode errors", lambda v: codecs.encode("a", "ascii", v)),   # type: ignore[arg-type]
+        ("decode encoding", lambda v: codecs.decode(b"a", v)),   # type: ignore[arg-type]
+        ("decode errors", lambda v: codecs.decode(b"a", "ascii", v)),   # type: ignore[arg-type]
+        ("charmap_build", lambda v: codecs.charmap_build(v)),   # type: ignore[arg-type]
+        ("charmap_encode text", lambda v: codecs.charmap_encode(v)),   # type: ignore[arg-type]
+        ("charmap_encode errors", lambda v: codecs.charmap_encode("a", v)),   # type: ignore[arg-type]
+        ("charmap_decode data", lambda v: codecs.charmap_decode(v)),   # type: ignore[arg-type]
+        ("charmap_decode errors", lambda v: codecs.charmap_decode(b"a", v)),   # type: ignore[arg-type]
+        ("escape_encode", lambda v: codecs.escape_encode(v)),   # type: ignore[arg-type]
+        ("escape_decode", lambda v: codecs.escape_decode(v)),   # type: ignore[arg-type]
+        ("utf_8_decode", lambda v: codecs.utf_8_decode(v)),   # type: ignore[arg-type]
+        ("utf_8_encode", lambda v: codecs.utf_8_encode(v)),   # type: ignore[arg-type]
+        ("utf_7_decode", lambda v: codecs.utf_7_decode(v)),   # type: ignore[arg-type]
+        ("latin_1_encode errors", lambda v: codecs.latin_1_encode("a", v)),   # type: ignore[arg-type]
+        ("unicode_escape_decode", lambda v: codecs.unicode_escape_decode(v)),   # type: ignore[arg-type]
+        ("bytes.decode encoding", lambda v: b"a".decode(v)),   # type: ignore[arg-type]
+        ("str.encode errors", lambda v: "a".encode("ascii", v)),   # type: ignore[arg-type]
+        ("UnicodeDecodeError object", lambda v: UnicodeDecodeError("c", v, 0, 1, "why")),   # type: ignore[arg-type]
+        ("str encoding", lambda v: str(b"a", v)),   # type: ignore[arg-type]
+        ("str errors", lambda v: str(b"a", "ascii", v)),   # type: ignore[arg-type]
+        ("bytes encoding", lambda v: bytes("a", v)),   # type: ignore[arg-type]
+        ("bytes errors", lambda v: bytes("a", "ascii", v)),   # type: ignore[arg-type]
+        ("bytearray encoding", lambda v: bytearray("a", v)),   # type: ignore[arg-type]
+        ("str.encode encoding", lambda v: "a".encode(v)),   # type: ignore[arg-type]
+        ("bytes.decode errors", lambda v: b"a".decode("ascii", v)),   # type: ignore[arg-type]
+        ("bytearray.decode encoding", lambda v: bytearray(b"a").decode(v)),   # type: ignore[arg-type]
+        ("from_bytes byteorder", lambda v: int.from_bytes(b"a", v)),   # type: ignore[arg-type]
+        ("to_bytes byteorder", lambda v: (1).to_bytes(1, v)),   # type: ignore[arg-type]
+        ("bytes subclass + ", lambda v: MyBytes(b"a") + v),   # type: ignore[operator]
+        ("bytearray subclass + ", lambda v: MyByteArray(b"a") + v),   # type: ignore[operator]
+        ("bytearray += ", lambda v: added(bytearray(b"a"), v)),
+        ("bytearray subclass += ", lambda v: added(MyByteArray(b"a"), v)),
+        ("long bytes subclass + ", lambda v: type("B" * 120, (bytes,), {})(b"a") + v),
+        ("bytes join", lambda v: b"".join([v])),   # type: ignore[list-item]
+        ("bytes + ", lambda v: b"a" + v),   # type: ignore[operator]
+        ("bytes find", lambda v: b"abc".find(v)),   # type: ignore[arg-type]
+        ("bytes startswith", lambda v: b"abc".startswith(v)),   # type: ignore[arg-type]
+        ("bytearray extend", lambda v: bytearray().extend(v)),   # type: ignore[arg-type]
+        ("memoryview", lambda v: memoryview(v)),   # type: ignore[arg-type]
+    ]
+
+
+def main() -> None:
+    for call_name, call in calls():
+        for value_name, value in values():
+            try:
+                result = "value " + type(call(value)).__name__
+            except Exception as e:
+                text = str(e)
+                result = f"{type(e).__name__}: {ascii(text.replace('X' * 40, '<40>'))} ({text.count('X')} X, {text.count('B')} B)"
+            print(f"{call_name} | {value_name} | {result}")
+
+
+main()

@@ -1068,6 +1068,22 @@ std::int64_t clipped_index(Obj v) {
 }
 
 // slot_sq_length: a __len__ result converted as an index, never negative
+// The room a list makes before it reads an iterable whose hint is `hint` (list_extend_iter_lock_held:
+// list_preallocate_exact, list_resize): a hint no host has memory for is MemoryError at once and nothing is read, whether
+// the hint is true (`list(range(2**60))`, which had filled the host item by item) or not; a sum past a ssize_t is no
+// hint to the C either (RL-1304)
+template <class Items> static void make_room(Items& items, std::int64_t hint) {
+    if (hint <= 0 || items.size() > static_cast<std::size_t>(PTRDIFF_MAX) - static_cast<std::size_t>(hint)) return;
+    const std::size_t room = items.size() + static_cast<std::size_t>(hint);
+    if (room > static_cast<std::size_t>(PTRDIFF_MAX) / sizeof(Obj)) raise_no_memory();
+    try {
+        items.reserve(room);
+    } catch (const std::bad_alloc&) {
+        raise_no_memory();
+    } catch (const std::length_error&) {
+        raise_no_memory();
+    }
+}
 std::int64_t length_value(Obj v) {
     Ref i = int_index_of(v);
     if (int_is_negative(i.get())) raise_new("ValueError", "__len__() should return >= 0");
@@ -2628,7 +2644,7 @@ void unpack(Obj value, std::span<Ref> targets, int star) {
             // the starred target's list is PySequence_List(it): the iterator is asked for an iterator again, then for its
             // hint, and the items come from what it gave (RL-815); that one goes first when a __next__ raises
             Ref second = iter(it.get());
-            length_hint(it.get());
+            make_room(items, length_hint(it.get()));
             for (;;) {
                 Ref v = for_next(second.get());
                 if (is_end(v)) break;
@@ -2862,38 +2878,40 @@ void list_append(Obj list, Obj value) {
 // passes the question on to one: iter_len (Objects/iterobject.c), the old protocol's iterator over a
 // sequence it has not yet exhausted, asks the sequence's length when its type has one (the starred
 // rest of an unpacking is the list the iterator extends)
-void length_hint(Obj v) {
+std::int64_t length_hint(Obj v) {
     // A range too long for a Py_ssize_t has no len(), and that OverflowError is the hint's (range_length, and
     // longrangeiter_len through PyLong_AsSsize_t): list(range(2**63)) fails at once and does not start (RL-470)
     auto too_long = [](Obj length) {
         std::int64_t n;
         if (!int_fits_i64(length, n)) raise_new("OverflowError", "Python int too large to convert to C ssize_t");
+        return n;
     };
     if (is_kind(v, Kind::Range)) {
         Ref length = range_length_big(v);
-        too_long(length.get());
-        return;
+        return too_long(length.get());
     }
     if (is_kind(v, Kind::Iterator)) {
         auto* it = static_cast<Iterator*>(v.object());
-        if (it->of == Iterator::LongRangeIt && !it->seq.is_unset()) too_long(static_cast<List*>(it->seq.object())->items[2]);
-        if (it->of != Iterator::SeqIt || it->seq.is_unset()) return;
+        if (it->of == Iterator::LongRangeIt && !it->seq.is_unset()) return too_long(static_cast<List*>(it->seq.object())->items[2]);
+        if (it->of == Iterator::RangeIt && !it->seq.is_unset())    // rangeiter_len: what is left of it
+            return std::max<std::int64_t>(0, static_cast<Range*>(it->seq.object())->length - it->pos);
+        if (it->of != Iterator::SeqIt || it->seq.is_unset()) return -1;   // what is left of an object in memory: no more than it
+        const std::int64_t pos = it->pos;
         v = it->seq;                              // the sequence's own length: PySequence_Size, whose TypeError is no hint
-        if ((!is_heap_obj(v) && !is_subclass_instance(v)) || type_lookup(type_of(v), BELLA_NAME("__len__")).is_unset()) return;
+        if ((!is_heap_obj(v) && !is_subclass_instance(v)) || type_lookup(type_of(v), BELLA_NAME("__len__")).is_unset()) return -1;
         try {
             Ref r = call_special(v, "__len__", {});
-            length_value(r.get());
+            return std::max<std::int64_t>(0, length_value(r.get()) - pos);   // iter_len
         } catch (const PyError& e) {
             if (!isinstance(e.exc.get(), exception_class("TypeError"))) rethrow(e);
         }
-        return;
+        return -1;
     }
-    if (!is_heap_obj(v) && !is_subclass_instance(v)) return;
+    if (!is_heap_obj(v) && !is_subclass_instance(v)) return -1;
     if (!type_lookup(type_of(v), BELLA_NAME("__len__")).is_unset()) {
         try {
             Ref r = call_special(v, "__len__", {});
-            length_value(r.get());
-            return;
+            return length_value(r.get());
         } catch (const PyError& e) {
             if (!isinstance(e.exc.get(), exception_class("TypeError"))) rethrow(e);
         }
@@ -2904,15 +2922,16 @@ void length_hint(Obj v) {
         r = call_special(v, "__length_hint__", {}, &has);
     } catch (const PyError& e) {
         if (!isinstance(e.exc.get(), exception_class("TypeError"))) rethrow(e);
-        return;
+        return -1;
     }
-    if (!has || r.get() == Obj::of(NOTIMPLEMENTED)) return;
+    if (!has || r.get() == Obj::of(NOTIMPLEMENTED)) return -1;
     std::int64_t n;
     if (is_int(r.get()) && !int_fits_i64(r.get(), n)) raise_new("OverflowError", "Python int too large to convert to C ssize_t");
     if (!int_fits_i64(r.get(), n))
         raise_new("TypeError", fully_qualified_name(type_of(v)) + ".__length_hint__() must return an int, not " +
                                    fully_qualified_name(type_of(r.get())));
     if (n < 0) raise_new("ValueError", fully_qualified_name(type_of(v)) + ".__length_hint__() must return a non-negative int");
+    return n;
 }
 
 // LIST_EXTEND ([*x], (*x,)): iter()'s TypeError is reworded for an object with neither __iter__ nor
@@ -2970,9 +2989,11 @@ void list_extend(Obj list, Obj value) {
         return;
     }
     Ref it = iter(value);
-    length_hint(value);                           // list_extend_iter: the iterator first, then the hint
-    for (Ref v = for_next(it.get()); !is_end(v); v = next_after(v, it.get()))
-        static_cast<List*>(list.object())->items.push_back(v.release());
+    const std::int64_t hint = length_hint(value);    // list_extend_iter: the iterator first, then the hint
+    auto& items = static_cast<List*>(list.object())->items;
+    make_room(items, hint);                          // before an item is taken
+    for (Ref v = for_next(it.get()); !is_end(v); v = next_after(v, it.get())) items.push_back(v.release());
+    if (hint > 0 && items.capacity() > items.size() + 16 && items.capacity() > 2 * items.size()) items.shrink_to_fit();   // a hint that said too much
 }
 Ref list_to_tuple(Obj list) {
     std::vector<Obj> items;

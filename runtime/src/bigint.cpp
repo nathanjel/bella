@@ -191,7 +191,8 @@ Ref left_shift(Obj a, Obj b) {                   // long_lshift
     constexpr u128 MAX_LONG_DIGITS = (INT64_MAX - 1) / 30;
     u128 digits = (static_cast<u128>(bit_length_of(x.mag)) + 29) / 30 + n.mag[0] / 30 + (n.mag[0] % 30 != 0 ? 1 : 0);
     if (n.mag.size() > 1 || digits > MAX_LONG_DIGITS) raise_new("OverflowError", "too many digits in integer");
-    if (n.mag[0] > (std::uint64_t{1} << 40)) throw NotImplemented("a left shift of over 2**40 bits");
+    if (n.mag[0] > (std::uint64_t{1} << 40))         // _PyLong_New(digits): the int's head and its 30-bit digits, four bytes each
+        no_memory_or_stop(static_cast<std::size_t>(24 + digits * 4), "a left shift of over 2**40 bits");   // below 2**61
     return make_int(x.neg, bn::shl(x.mag, static_cast<std::size_t>(n.mag[0])));
 }
 Ref right_shift(Obj a, Obj b) {                  // long_rshift: toward minus infinity
@@ -716,7 +717,7 @@ Ref getnewargs_m(Obj self, Args a) {
 bool little_order(Obj order, const char* name) {
     if (order.is_unset()) return false;          // byteorder="big"
     const Str* t = as_str(order);
-    if (t == nullptr) raise_new("TypeError", std::string(name) + "() argument 'byteorder' must be str, not " + type_of(order)->name);
+    if (t == nullptr) raise_new("TypeError", std::string(name) + "() argument 'byteorder' must be str, not " + bad_argument_type(order));
     if (t->text == "little") return true;
     if (t->text == "big") return false;
     raise_new("ValueError", "byteorder must be either 'little' or 'big'");

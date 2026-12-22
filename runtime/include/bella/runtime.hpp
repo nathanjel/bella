@@ -565,6 +565,9 @@ struct PyError {
 [[noreturn]] void raise(Obj exc);                // raise exc (an instance); the caller keeps its count
 [[noreturn]] void raise_new(const char* type, const std::string& message);
 [[noreturn]] void raise_no_memory();             // PyErr_NoMemory: a MemoryError with no arguments
+// An object larger than this runtime makes, for which CPython would ask its allocator for `bytes`: MemoryError where
+// the host cannot give them, as CPython says there, and the stop by name where it can (core.cpp)
+[[noreturn]] void no_memory_or_stop(std::size_t bytes, const char* what);
 // An allocation the host cannot give (std::bad_alloc, std::length_error past a container's max_size) is PyErr_NoMemory's
 // MemoryError, where the runtime calls a built-in, a type's own constructor or an operator (RL-1136; the author, 2026-12-03,
 // A): no cost until it is thrown. Where CPython's own size checks say OverflowError first, this says MemoryError (D-37)
@@ -890,7 +893,8 @@ void add_note(Obj exc, const std::string& text); // _PyErr_FormatNote
 [[noreturn]] void unexpected_keyword(const std::string& who, const Str* name, std::initializer_list<const char*> known);
 Ref type_repr_of(Obj v);                         // type.__repr__ itself
 void list_extend_star(Obj list, Obj value);      // LIST_EXTEND
-void length_hint(Obj v);                         // PyObject_LengthHint, where a program's class can tell it was asked
+std::int64_t length_hint(Obj v);                 // PyObject_LengthHint, where a program's class can tell it was asked or the answer
+                                                 // has no bound in memory (a range): the hint, or -1 for none
 Ref iterator_length_hint(Obj self, Args a);      // a built-in iterator's __length_hint__, __reduce__ and __setstate__ (ops.cpp)
 Ref iterator_reduce(Obj self, Args a);
 Ref iterator_setstate(Obj self, Args a);
@@ -1268,6 +1272,7 @@ inline Ref on_new_segment(Ref (*resume)(Generator*), Generator* g) {
 std::int64_t bytes_hash(Obj v);                  // bytes_hash: the bytes, whatever a subclass says
 std::int64_t buffer_hash(const unsigned char* data, std::size_t len);   // Py_HashBuffer (core.cpp)
 Ref capsule_new(const char* name);                // PyCapsule_New: a capsule of that name (unicodedata.cpp)
+bool capsule_is(Obj v, std::string_view name);    // PyCapsule_IsValid: a capsule, and of that name
 std::int64_t frozenset_hash(Obj v);              // frozenset_hash_impl: the elements, whatever a subclass says
 std::int64_t double_hash(double v, const void* instance);   // _Py_HashDouble(inst, v)
 double string_to_double(const char* s, const char* last, const char*& end);   // PyOS_string_to_double on [s, last), no error: `end` says where it stopped
@@ -1335,6 +1340,9 @@ Ref frozendict_copy(Obj v);                      // anydict_copy: an exact froze
 std::int64_t frozendict_hash(Obj v);
 Ref dict_reversed(Obj d, int which);             // dictiter_new(PyDictRevIter*_Type): 0 keys, 1 values, 2 items
 std::int64_t set_key_hash(Obj key);
+[[noreturn]] void set_unhashable_type(Obj key, const PyError& e);   // a key's failing hash, as a set says it (core.cpp)
+std::string name_cut(const std::string& name, std::size_t limit);   // "%.{limit}s" of a name: so many bytes, of those the whole characters
+std::string bad_argument_type(Obj v);            // _PyArg_BadArgument's "not %.50s": None by its name, a type's name cut
 std::string fully_qualified_name(const ClassObject* c);     // %T: module.qualname, bare for builtins and __main__
 Obj dict_get(Dict* d, Obj key);                              // borrowed, Unset if absent
 void dict_set(Dict* d, Obj key, Obj value);                  // takes new counts

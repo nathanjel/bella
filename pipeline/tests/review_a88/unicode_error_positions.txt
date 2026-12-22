@@ -1,0 +1,61 @@
+"""A UnicodeError's two positions: C integers in the exception, whatever was given, read back as ints, and the words
+its message makes of them, with values up to the ends of a ssize_t and past them."""
+VALUES: list[tuple[str, object]] = [
+    ("0", 0), ("1", 1), ("2", 2), ("3", 3), ("-1", -1), ("2**62-1", 2**62 - 1), ("2**62", 2**62), ("2**62+1", 2**62 + 1),
+    ("2**63-1", 2**63 - 1), ("2**63", 2**63), ("-2**62", -2**62), ("-2**62-1", -2**62 - 1), ("-2**63+1", -2**63 + 1),
+    ("-2**63-1", -2**63 - 1), ("2**64", 2**64), ("True", True), ("1.5", 1.5), ("'1'", "1"), ("None", None),
+]
+
+
+class Index:
+    def __init__(self, value: int) -> None:
+        self.value = value
+
+    def __index__(self) -> int:
+        return self.value
+
+
+def describe(error: UnicodeError) -> str:
+    return f"{error.start!r} {error.end!r} {type(error.start).__name__} | {error}"   # type: ignore[attr-defined]
+
+
+def main() -> None:
+    for start_name, start in VALUES:
+        for end_name, end in VALUES[:11]:
+            for kind in ("decode", "encode", "translate"):
+                try:
+                    if kind == "decode":
+                        error: UnicodeError = UnicodeDecodeError("codec", b"abc", start, end, "why")   # type: ignore[arg-type]
+                    elif kind == "encode":
+                        error = UnicodeEncodeError("codec", "abc", start, end, "why")   # type: ignore[arg-type]
+                    else:
+                        error = UnicodeTranslateError("abc", start, end, "why")   # type: ignore[arg-type]
+                    result = describe(error)
+                except Exception as e:
+                    result = type(e).__name__ + ": " + str(e)
+                print(f"{kind} {start_name} {end_name} | {result}")
+    for name, value in VALUES:
+        for kind in ("decode", "encode", "translate"):
+            error = (UnicodeDecodeError("codec", b"abc", 0, 1, "why") if kind == "decode"
+                     else UnicodeEncodeError("codec", "abc", 0, 1, "why") if kind == "encode"
+                     else UnicodeTranslateError("abc", 0, 1, "why"))
+            for field in ("start", "end"):
+                try:
+                    setattr(error, field, value)
+                    result = describe(error)
+                except Exception as e:
+                    result = type(e).__name__ + ": " + str(e)
+                print(f"{kind}.{field} = {name} | {result}")
+    for value in (2**62, 2**63 - 1, 2**63):
+        try:
+            print("index", describe(UnicodeDecodeError("codec", b"abc", Index(value), Index(value), "why")))   # type: ignore[arg-type]
+        except Exception as e:
+            print("index", type(e).__name__ + ": " + str(e))
+    for nines in (9, 16, 17, 18, 19, 30):
+        try:
+            print(nines, (b"9" * nines + b"a").decode("punycode"))
+        except Exception as e:
+            print(nines, type(e).__name__, e, getattr(e, "start", None), getattr(e, "end", None))
+
+
+main()

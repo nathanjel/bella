@@ -133,17 +133,16 @@ restart:
 }
 
 namespace {
-// set_contains, set_remove, set_discard: a set as the key is looked for as a frozenset of its items
-template <class F>
-auto with_set_key(Obj key, F f) {
-    try {
-        return f(key, set_key_hash(key));
-    } catch (const PyError& e) {
-        if (!is_kind(key, Kind::Set) || !isinstance(e.exc.get(), exception_class("TypeError"))) rethrow(e);
-    }
-    Ref tmp = own(new SetObject(true));
-    set_update(tmp.get(), key);
-    return f(tmp.get(), set_key_hash(tmp.get()));
+// PySet_Check: a set, or an instance of a subclass of set; a frozenset is not
+bool set_instance(Obj key) { return is_kind(key, Kind::Set) && !static_cast<SetObject*>(key.object())->frozen; }
+bool discard_at(SetObject* s, Obj key, std::int64_t hash) {   // set_discard_entry
+    std::size_t k = lookkey(s, key, hash);
+    if (k >= s->table.size()) return false;
+    Obj old = s->table[k].key;
+    s->table[k] = {Obj{}, -1};
+    --s->used;
+    decref(old);
+    return true;
 }
 }  // namespace
 
@@ -178,20 +177,34 @@ restart:
         i = (i * 5 + 1 + perturb) & mask;
     }
 }
+// _PySet_Contains and frozenset___contains___impl: a set has no hash and is looked for all the same. Where the key's hash
+// raises a TypeError and the key is a set, the error goes unread (no message is asked of it) and the key itself is looked
+// for under the hash its items would have frozen: the stored elements are compared with the set, once. Any other key's
+// failing hash is set_unhashable_type's error (review A90, RL-1298: a frozenset had been made of the key and looked for,
+// after any TypeError, of a frozenset too, and the error's message asked first)
 bool set_contains(SetObject* s, Obj key) {
-    return with_set_key(key, [s](Obj k, std::int64_t hash) { return lookkey(s, k, hash) < s->table.size(); });
+    std::int64_t hash = 0;
+    bool frozen_hash = false;
+    try {
+        hash = hash_of(key);                     // _PyObject_HashFast
+    } catch (const PyError& e) {
+        if (!set_instance(key) || !isinstance(e.exc.get(), exception_class("TypeError"))) set_unhashable_type(key, e);
+        frozen_hash = true;                      // PyErr_Clear: the error is gone before the items are hashed
+    }
+    if (frozen_hash) hash = frozenset_hash(key);
+    return lookkey(s, key, hash) < s->table.size();
 }
 
+// set_remove_impl and set_discard_impl: set_discard_key first (the key's own hash, its error worded as a set element's,
+// which asks the error for its message), and where that ends in a TypeError, of the hash or of a comparison, and the key
+// is a set, the key once more under the frozen hash
 bool set_discard(SetObject* s, Obj key) {
-    return with_set_key(key, [s](Obj kv, std::int64_t hash) {
-    std::size_t k = lookkey(s, kv, hash);
-    if (k >= s->table.size()) return false;
-    Obj old = s->table[k].key;
-    s->table[k] = {Obj{}, -1};
-    --s->used;
-    decref(old);
-    return true;
-    });
+    try {
+        return discard_at(s, key, set_key_hash(key));
+    } catch (const PyError& e) {
+        if (!set_instance(key) || !isinstance(e.exc.get(), exception_class("TypeError"))) rethrow(e);
+    }
+    return discard_at(s, key, frozenset_hash(key));
 }
 
 namespace {
@@ -262,15 +275,7 @@ Ref copy_set(Obj so) {
     return r;
 }
 bool contains_entry(SetObject* s, Obj key, std::int64_t hash) { return lookkey(s, key, hash) < s->table.size(); }
-bool discard_entry(SetObject* s, Obj key, std::int64_t hash) {
-    std::size_t k = lookkey(s, key, hash);
-    if (k >= s->table.size()) return false;
-    Obj old = s->table[k].key;
-    s->table[k] = {Obj{}, -1};
-    --s->used;
-    decref(old);
-    return true;
-}
+bool discard_entry(SetObject* s, Obj key, std::int64_t hash) { return discard_at(s, key, hash); }
 void clear_set(SetObject* s) {                   // set_clear_internal: emptied first, then released in table order
     std::vector<SetObject::Entry> old = std::move(s->table);
     s->table.assign(MINSIZE, SetObject::Entry{});

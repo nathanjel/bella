@@ -1,0 +1,78 @@
+"""An int where CPython's C reads a C integer: the values around 2**62 (where this runtime's immediates end), 2**63 and
+2**64, of either sign, at each place of the kind: which exception, and its words."""
+from collections.abc import Callable
+
+VALUES: list[tuple[str, int]] = [
+    ("2**62-1", 2**62 - 1), ("2**62", 2**62), ("2**62+1", 2**62 + 1), ("2**63-1", 2**63 - 1), ("2**63", 2**63), ("2**64", 2**64),
+    ("-2**62", -2**62), ("-2**62-1", -2**62 - 1), ("-2**63", -2**63), ("-2**63-1", -2**63 - 1), ("-2**64", -2**64),
+    ("0x110000", 0x110000), ("-1", -1), ("2**31", 2**31), ("-2**31-1", -2**31 - 1),
+]
+
+
+class Index:
+    def __init__(self, value: int) -> None:
+        self.value = value
+
+    def __index__(self) -> int:
+        return self.value
+
+
+class MyInt(int):
+    pass
+
+
+def places() -> list[tuple[str, Callable[[int], object]]]:
+    return [
+        ("format c", lambda v: format(v, "c")),
+        ("str % c", lambda v: "%c" % v),
+        ("str % c index", lambda v: "%c" % Index(v)),
+        ("bytes % c", lambda v: b"%c" % v),
+        ("str % .*f", lambda v: len("%.*f" % (v, 1.0)) if abs(v) < 2**31 else "%.*f" % (v, 1.0)),
+        ("bytes % .*f", lambda v: len(b"%.*f" % (v, 1.0)) if abs(v) < 2**31 else b"%.*f" % (v, 1.0)),
+        ("str % *d negative", lambda v: "%*d" % (v, 1) if v < 0 and v < -2**62 else None),
+        ("bytes % *d negative", lambda v: b"%*d" % (v, 1) if v < 0 and v < -2**62 else None),
+        ("str % *d subclass", lambda v: "%*d" % (MyInt(v), 1) if v > 2**62 else None),
+        ("translate", lambda v: "abc".translate({97: v})),
+        ("translate subclass", lambda v: "abc".translate({97: MyInt(v)})),
+        ("chr", chr),
+        ("bytes of one", lambda v: bytes([v])),
+        ("bytearray append", lambda v: bytearray().append(v)),
+        ("list index", lambda v: [1, 2, 3][v]),
+        ("str index", lambda v: "abc"[v]),
+        ("bytes index", lambda v: b"abc"[v]),
+        ("tuple index", lambda v: (1, 2, 3)[v]),
+        ("list index of an index", lambda v: [1, 2, 3][Index(v)]),
+        ("slice", lambda v: [1, 2, 3][v:]),
+        ("slice of an index", lambda v: "abc"[: Index(v)]),
+        ("range item", lambda v: range(5)[v]),
+        ("round digits", lambda v: round(1.5, v)),
+        ("int to_bytes", lambda v: (1).to_bytes(v) if v < 0 or 2**62 <= v < 2**63 - 1 or v > 2**63 else None),   # 2**63-1: D-37
+        ("list pop", lambda v: [1, 2, 3].pop(v)),
+        ("list insert", lambda v: [1, 2, 3].insert(v, 0)),
+        ("str find from", lambda v: "abc".find("c", v)),
+        ("str count to", lambda v: "abc".count("c", 0, v)),
+        ("bytes find from", lambda v: b"abc".find(b"c", v)),
+        ("split maxsplit", lambda v: "a b c".split(None, v)),
+        ("replace count", lambda v: "aaa".replace("a", "b", v)),
+        ("str center small", lambda v: "abc".center(v) if v < 100 else None),
+        ("zfill small", lambda v: "abc".zfill(v) if v < 100 else None),
+        ("expandtabs", lambda v: "a\tb".expandtabs(v) if v < 100 else None),
+        ("pow mod", lambda v: pow(3, 5, v)),
+        ("shift right", lambda v: 1 >> v if v >= 0 else None),
+        ("divmod", lambda v: divmod(v, 7)),
+        ("hash", lambda v: hash(v) == hash(MyInt(v))),
+        ("float", lambda v: float(v) == float(MyInt(v))),
+    ]
+
+
+def main() -> None:
+    for place, run in places():
+        for name, value in VALUES:
+            try:
+                result = repr(run(value))
+            except Exception as e:
+                result = type(e).__name__ + ": " + str(e)
+            print(f"{place} | {name} | {result}")
+
+
+main()

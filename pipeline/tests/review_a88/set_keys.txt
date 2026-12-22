@@ -1,0 +1,140 @@
+"""A key that is a set, a frozenset or an instance of a subclass of either, looked for in, discarded and removed from a
+set or a frozenset: every key by every container by every stored element by every operation, with what each comparison
+saw and whether an error's message was asked for."""
+from collections.abc import Callable
+
+LOG: list[str] = []
+
+
+class Message:
+    def __str__(self) -> str:
+        LOG.append("message")
+        return "no hash"
+
+
+class Narrower(TypeError):
+    pass
+
+
+class Equal:
+    def __init__(self, answer: object) -> None:
+        self.answer = answer
+
+    def __hash__(self) -> int:
+        return hash(frozenset())
+
+    def __eq__(self, other: object) -> bool:
+        LOG.append("eq:" + type(other).__name__)
+        if isinstance(self.answer, BaseException):
+            raise self.answer
+        return bool(self.answer)
+
+
+class RaisingSet(set[int]):
+    error: BaseException = TypeError(Message())
+
+    def __hash__(self) -> int:   # type: ignore[override]
+        LOG.append("hash")
+        raise self.error
+
+
+class HashedSet(set[int]):
+    def __hash__(self) -> int:   # type: ignore[override]
+        LOG.append("hash")
+        return hash(frozenset())
+
+
+class RaisingFrozen(frozenset[int]):
+    error: BaseException = TypeError(Message())
+
+    def __hash__(self) -> int:
+        LOG.append("hash")
+        raise self.error
+
+
+class HashedFrozen(frozenset[int]):
+    def __hash__(self) -> int:
+        LOG.append("hash")
+        return 12345
+
+
+class SetChild(set[object]):
+    pass
+
+
+class FrozenChild(frozenset[object]):
+    pass
+
+
+def keys() -> list[tuple[str, Callable[[], object]]]:
+    def raising_set(error: BaseException) -> Callable[[], object]:
+        def make() -> object:
+            RaisingSet.error = error
+            return RaisingSet()
+        return make
+
+    def raising_frozen(error: BaseException) -> Callable[[], object]:
+        def make() -> object:
+            RaisingFrozen.error = error
+            return RaisingFrozen()
+        return make
+
+    return [
+        ("set()", set), ("{1}", lambda: {1}), ("frozenset()", frozenset), ("frozenset({1})", lambda: frozenset({1})),
+        ("set child", SetChild), ("frozen child", FrozenChild), ("hashed set", HashedSet), ("hashed frozen", HashedFrozen),
+        ("set/TypeError", raising_set(TypeError(Message()))), ("set/Narrower", raising_set(Narrower(Message()))),
+        ("set/ValueError", raising_set(ValueError(Message()))), ("set/KeyError", raising_set(KeyError(Message()))),
+        ("frozen/TypeError", raising_frozen(TypeError(Message()))), ("frozen/Narrower", raising_frozen(Narrower(Message()))),
+        ("frozen/ValueError", raising_frozen(ValueError(Message()))),
+        ("list", list), ("dict", dict), ("tuple of a set", lambda: (set(),)), ("int", lambda: 7),
+    ]
+
+
+def stored() -> list[tuple[str, Callable[[], list[object]]]]:
+    return [
+        ("frozensets", lambda: [frozenset(), frozenset({1}), 7]),
+        ("equal", lambda: [Equal(True)]), ("unequal", lambda: [Equal(False)]),
+        ("eq TypeError", lambda: [Equal(TypeError("no"))]), ("eq Narrower", lambda: [Equal(Narrower("no"))]),
+        ("eq ValueError", lambda: [Equal(ValueError("no"))]),
+        ("nothing", list),
+    ]
+
+
+def containers() -> list[tuple[str, Callable[[list[object]], object]]]:
+    return [("set", set), ("frozenset", frozenset), ("set child", SetChild), ("frozen child", FrozenChild)]
+
+
+def operations() -> list[tuple[str, Callable[[object, object], object]]]:
+    return [
+        ("in", lambda c, k: k in c),   # type: ignore[operator]
+        ("not in", lambda c, k: k not in c),   # type: ignore[operator]
+        ("__contains__", lambda c, k: c.__contains__(k)),   # type: ignore[attr-defined]
+        ("type.__contains__", lambda c, k: (set if isinstance(c, set) else frozenset).__contains__(c, k)),   # type: ignore[arg-type]
+        ("discard", lambda c, k: c.discard(k)),   # type: ignore[attr-defined]
+        ("remove", lambda c, k: c.remove(k)),   # type: ignore[attr-defined]
+    ]
+
+
+def main() -> None:
+    rows = 0
+    for key_name, make_key in keys():
+        for stored_name, make_stored in stored():
+            for container_name, make_container in containers():
+                for operation_name, run in operations():
+                    if operation_name in ("discard", "remove") and "frozen" in container_name:
+                        continue
+                    container = make_container(make_stored())
+                    key = make_key()
+                    LOG.clear()
+                    try:
+                        result = repr(run(container, key))
+                    except KeyError as e:
+                        result = "KeyError " + str(e.args[0] is key)
+                    except Exception as e:
+                        result = type(e).__name__ + " " + str(e)
+                    rows += 1
+                    print(f"{key_name} | {stored_name} | {container_name} | {operation_name} | {result} | {' '.join(LOG) or '-'} | {len(container)}")   # type: ignore[arg-type]
+    print("rows", rows)
+
+
+main()

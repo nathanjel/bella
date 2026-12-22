@@ -1,0 +1,17 @@
+"""`\\N{...}` in a unicode-escape decode takes the name table from unicodedata's capsule, by its name: with another
+module's capsule in its place there is no table (review A88: any capsule had been taken)."""
+import _codecs
+import datetime
+import unicodedata
+
+print(type(unicodedata._ucnhash_CAPI).__name__, type(datetime.datetime_CAPI).__name__)   # type: ignore[attr-defined]
+unicodedata._ucnhash_CAPI = datetime.datetime_CAPI   # type: ignore[attr-defined]
+for data in (b"\\N{SPACE}", b"a\\N{LATIN SMALL LETTER A}", b"plain"):
+    try:
+        print(_codecs.unicode_escape_decode(data))
+    except UnicodeError as e:
+        print(type(e).__name__, e)
+try:
+    print(ascii(b"\\N{SPACE}".decode("unicode_escape", "replace")))
+except UnicodeError as e:
+    print(type(e).__name__, e)

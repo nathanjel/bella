@@ -177,11 +177,12 @@ Ref piece_of(Obj self, std::string_view p) {
     return exact_bytes(self) && p.size() == bytes_data(self).size() ? Ref::share(self) : make_like(self, p);
 }
 
+std::string tp_name_100(Obj v) { return name_cut(type_of(v)->name, 100); }   // '%.100s' of the type's name
 std::string_view buffer_of(Obj arg) {             // PyObject_GetBuffer
     if (is_bytes_like(arg)) return bytes_data(arg);
     if (is_memoryview(arg)) return simple_view(arg);
     if (!type_lookup(type_of(arg), BELLA_NAME("__buffer__")).is_unset()) throw NotImplemented("[P2+] the buffer protocol (__buffer__)");
-    raise_new("TypeError", "a bytes-like object is required, not '" + type_of(arg)->name + "'");
+    raise_new("TypeError", "a bytes-like object is required, not '" + tp_name_100(arg) + "'");
 }
 bool has_index(Obj v) {                           // _PyIndex_Check
     return is_int(v) || !type_lookup(type_of(v), BELLA_NAME("__index__")).is_unset();
@@ -522,7 +523,7 @@ Ref join_m(Obj self, Args a) {                    // stringlib_bytes_join
     for (std::size_t i = 0; i < items.size(); ++i) {
         if ((!is_bytes_like(items[i]) && !is_memoryview(items[i]) && type_lookup(type_of(items[i]), BELLA_NAME("__buffer__")).is_unset()) ||
             (is_memoryview(items[i]) && !view_simple_ok(items[i])))
-            raise_new("TypeError", "sequence item " + std::to_string(i) + ": expected a bytes-like object, " + type_of(items[i])->name + " found");
+            raise_new("TypeError", "sequence item " + std::to_string(i) + ": expected a bytes-like object, " + name_cut(type_of(items[i])->name, 80) + " found");
         if (i != 0) out += sep;
         out += buffer_of(items[i]);
     }
@@ -823,20 +824,46 @@ std::string backslashed(char32_t c) {
     if (c <= 0xFFFF) return "\\u" + hex_text(c, 4);
     return "\\U" + hex_text(c, 8);
 }
-[[noreturn]] void raise_encode_error(const char* encoding, Obj text, std::size_t start, std::size_t end, const char* reason) {
+// One exception a call. A C codec makes its UnicodeError at the first error that goes to the handler's function
+// (make_decode_exception, make_encode_exception) and at each later one only moves its start, end and reason: what is
+// raised after an error the handler took holds the first error in its args and the last in its attributes (reviews A88
+// and A89, RL-1301). The handlers the C applies in the codec's own loop make none
+struct FirstError {
+    bool seen = false;
+    std::size_t start = 0, end = 0;
+    const char* reason = "";
+    void note(std::size_t from, std::size_t to, const char* why) {
+        if (seen) return;
+        seen = true;
+        start = from;
+        end = to;
+        reason = why;
+    }
+};
+[[noreturn]] void raise_unicode_error(const char* type, const char* encoding, Obj object, std::size_t start, std::size_t end, const char* reason,
+                                      const FirstError* first) {
+    const bool earlier = first != nullptr && first->seen;
     Ref enc = str_new(encoding);
-    Ref why = str_new(reason);
-    Ref exc = invoke(Obj::of(exception_class("UnicodeEncodeError")),
-                     {enc.get(), text, Obj::small(static_cast<std::int64_t>(start)), Obj::small(static_cast<std::int64_t>(end)), why.get()});
+    Ref why = str_new(earlier ? first->reason : reason);
+    Ref exc = invoke(Obj::of(exception_class(type)),
+                     {enc.get(), object, Obj::small(static_cast<std::int64_t>(earlier ? first->start : start)),
+                      Obj::small(static_cast<std::int64_t>(earlier ? first->end : end)), why.get()});
+    if (earlier) {                               // PyUnicode*Error_SetStart, _SetEnd, _SetReason
+        Ref now = str_new(reason);
+        set_exception_field(exc.get(), "start", Obj::small(static_cast<std::int64_t>(start)));
+        set_exception_field(exc.get(), "end", Obj::small(static_cast<std::int64_t>(end)));
+        set_exception_field(exc.get(), "reason", now.get());
+    }
     raise(exc.get());
 }
-[[noreturn]] void raise_decode_error(const char* encoding, std::string_view input, std::size_t start, std::size_t end, const char* reason) {
-    Ref enc = str_new(encoding);
-    Ref why = str_new(reason);
+[[noreturn]] void raise_encode_error(const char* encoding, Obj text, std::size_t start, std::size_t end, const char* reason,
+                                     const FirstError* first = nullptr) {
+    raise_unicode_error("UnicodeEncodeError", encoding, text, start, end, reason, first);
+}
+[[noreturn]] void raise_decode_error(const char* encoding, std::string_view input, std::size_t start, std::size_t end, const char* reason,
+                                     const FirstError* first = nullptr) {
     Ref object = bytes_new(input);
-    Ref exc = invoke(Obj::of(exception_class("UnicodeDecodeError")),
-                     {enc.get(), object.get(), Obj::small(static_cast<std::int64_t>(start)), Obj::small(static_cast<std::int64_t>(end)), why.get()});
-    raise(exc.get());
+    raise_unicode_error("UnicodeDecodeError", encoding, object.get(), start, end, reason, first);
 }
 
 // _PyUnicode_GetNameCAPI: the name C API is unicodedata's capsule, which PyCapsule_Import("unicodedata._ucnhash_CAPI") fetches at
@@ -853,7 +880,7 @@ void unicode_name_capi() {
         raise_new("ImportError", "PyCapsule_Import could not import module \"unicodedata\"");
     }
     Ref capsule = getattr(module.get(), BELLA_NAME("_ucnhash_CAPI"));
-    if (type_of(capsule.get())->name != "PyCapsule" || has_python_type(capsule.get()))   // PyCapsule_IsValid: the runtime makes this one capsule
+    if (!capsule_is(capsule.get(), "unicodedata._ucnhash_CAPI"))   // PyCapsule_IsValid: a capsule, and of this name (review A88, RL-1303)
         raise_new("AttributeError", "PyCapsule_Import \"unicodedata._ucnhash_CAPI\" is not valid");
     kept = true;
 }
@@ -968,13 +995,15 @@ Utf8Step utf8_step(std::string_view s, std::size_t at) {
 }
 // what a handler makes of [start, end) of a decode; the position to go on from
 std::size_t decode_fallback(std::u32string& out, std::string_view s, std::size_t start, std::size_t end, const std::string& errors,
-                            const char* encoding, const char* reason) {
+                            const char* encoding, const char* reason, FirstError* first = nullptr) {
     if (errors == "ignore") return end;
     if (errors == "replace") { out += U'\xFFFD'; return end; }
     if (errors == "surrogateescape") {           // PyCodec_SurrogateEscapeErrors: at most four bytes, each 0x80 or more
         std::size_t k = start;
         for (; k < end && k - start < 4 && u(s[k]) >= 0x80; ++k) out += static_cast<char32_t>(0xDC00 + u(s[k]));
-        if (k == start) raise_decode_error(encoding, s, start, end, reason);
+        if (k == start) raise_decode_error(encoding, s, start, end, reason, first);
+        // the UTF-8 and the ASCII decoder escape in their own loops; the others call the handler, with the exception
+        if (first != nullptr && std::string_view(encoding) != "utf-8" && std::string_view(encoding) != "ascii") first->note(start, end, reason);
         return k;
     }
     if (errors == "backslashreplace") {
@@ -985,6 +1014,7 @@ std::size_t decode_fallback(std::u32string& out, std::string_view s, std::size_t
     if (errors == "surrogatepass" && std::string_view(encoding) == "utf-8" && s.size() - start >= 3 && u(s[start]) == 0xED &&
         u(s[start + 1]) >= 0xA0 && u(s[start + 1]) <= 0xBF && u(s[start + 2]) >= 0x80 && u(s[start + 2]) <= 0xBF) {
         out += static_cast<char32_t>(((u(s[start]) & 0x0F) << 12) | ((u(s[start + 1]) & 0x3F) << 6) | (u(s[start + 2]) & 0x3F));
+        if (first != nullptr) first->note(start, end, reason);
         return start + 3;
     }
     if (errors == "surrogatepass") {             // PyCodec_SurrogatePassErrors: one surrogate, in the order the codec's name gives
@@ -996,15 +1026,17 @@ std::size_t decode_fallback(std::u32string& out, std::string_view s, std::size_t
             for (std::size_t k = 0; k < width; ++k) ch |= static_cast<std::uint32_t>(u(s[start + k])) << (8 * (little ? k : width - 1 - k));
             if (ch >= 0xD800 && ch <= 0xDFFF) {
                 out += static_cast<char32_t>(ch);
+                if (first != nullptr) first->note(start, end, reason);
                 return start + width;
             }
         }
     }
     if (errors == "xmlcharrefreplace" || errors == "namereplace") raise_new("TypeError", "don't know how to handle UnicodeDecodeError in error callback");
     if (errors != "strict" && errors != "surrogatepass") unknown_handler(errors);
-    raise_decode_error(encoding, s, start, end, reason);
+    raise_decode_error(encoding, s, start, end, reason, first);
 }
 Ref decode_utf8(std::string_view s, const std::string& errors, std::size_t* consumed = nullptr) {
+    FirstError first;
     std::u32string out;
     std::size_t i = 0;
     while (i < s.size()) {
@@ -1016,7 +1048,7 @@ Ref decode_utf8(std::string_view s, const std::string& errors, std::size_t* cons
         }
         std::size_t end = step.error == 5 ? s.size() : step.error == 1 ? i + 1 : i + static_cast<std::size_t>(step.error) - 1;
         const char* reason = step.error == 5 ? "unexpected end of data" : step.error == 1 ? "invalid start byte" : "invalid continuation byte";
-        i = decode_fallback(out, s, i, end, errors, "utf-8", reason);
+        i = decode_fallback(out, s, i, end, errors, "utf-8", reason, &first);
     }
     if (consumed != nullptr) *consumed = i;
     return str_from_codepoints(out);
@@ -1074,6 +1106,7 @@ std::string encode_utf_wide(const Str* s, Obj text, const std::string& errors, i
     return out;
 }
 Ref decode_utf16(std::string_view s, const std::string& errors, int* byteorder, std::size_t* consumed) {
+    FirstError first;
     std::size_t q = 0, e = s.size();
     int bo = byteorder != nullptr ? *byteorder : 0;
     if (bo == 0 && e >= 2) {                      // a leading byte order mark decides the order, and is skipped
@@ -1116,12 +1149,13 @@ Ref decode_utf16(std::string_view s, const std::string& errors, int* byteorder, 
         } else {
             reason = "illegal UTF-16 surrogate", start = q - 4, end = start + 2;
         }
-        q = decode_fallback(out, s, start, end, errors, encoding, reason);
+        q = decode_fallback(out, s, start, end, errors, encoding, reason, &first);
     }
     if (consumed != nullptr) *consumed = q;
     return str_from_codepoints(out);
 }
 Ref decode_utf32(std::string_view s, const std::string& errors, int* byteorder, std::size_t* consumed) {
+    FirstError first;
     std::size_t q = 0, e = s.size();
     int bo = byteorder != nullptr ? *byteorder : 0;
     if (bo == 0 && e >= 4) {
@@ -1151,7 +1185,7 @@ Ref decode_utf32(std::string_view s, const std::string& errors, int* byteorder, 
             if (q == e || consumed != nullptr) break;
             reason = "truncated data", start = q, end = e;
         }
-        q = decode_fallback(out, s, start, end, errors, encoding, reason);
+        q = decode_fallback(out, s, start, end, errors, encoding, reason, &first);
     }
     if (consumed != nullptr) *consumed = q;
     return str_from_codepoints(out);
@@ -1548,6 +1582,7 @@ long charmap_long(Obj item) {                    // PyLong_AsLong of an int: -1 
     return int_fits_i64(item, value) ? static_cast<long>(value) : -1;
 }
 Ref decode_charmap(std::string_view data, const std::string& errors, Obj mapping) {   // PyUnicode_DecodeCharmap past its Latin-1 default
+    FirstError first;
     if (data.empty()) return str_new("");
     const char* reason = "character maps to <undefined>";
     std::u32string out;
@@ -1560,7 +1595,7 @@ Ref decode_charmap(std::string_view data, const std::string& errors, Obj mapping
             const unsigned char ch = u(data[s]);
             const char32_t x = ch < maplen ? map->at(ch) : 0xfffe;   /* invalid value */
             if (x == 0xfffe) {                   /* undefined mapping */
-                s = decode_fallback(out, data, s, s + 1, errors, "charmap", reason);
+                s = decode_fallback(out, data, s, s + 1, errors, "charmap", reason, &first);
                 continue;
             }
             out += x;
@@ -1595,7 +1630,7 @@ Ref decode_charmap(std::string_view data, const std::string& errors, Obj mapping
         }
         if (undefined) {                         /* undefined mapping */
             item = Ref{};
-            s = decode_fallback(out, data, s, s + 1, errors, "charmap", reason);
+            s = decode_fallback(out, data, s, s + 1, errors, "charmap", reason, &first);
             continue;
         }
         ++s;
@@ -1657,7 +1692,8 @@ bool charmapencode_output(char32_t c, const CharmapTarget& t, std::string& out) 
     return true;
 }
 /* handle an error in _PyUnicode_EncodeCharmap() */
-void charmap_encoding_error(const Str* s, Obj text, std::size_t& inpos, const CharmapTarget& t, const std::string& errors, std::string& out) {
+void charmap_encoding_error(const Str* s, Obj text, std::size_t& inpos, const CharmapTarget& t, const std::string& errors, std::string& out,
+                            FirstError& first) {
     const char* encoding = "charmap";
     const char* reason = "character maps to <undefined>";
     const std::size_t size = s->length;
@@ -1676,7 +1712,7 @@ void charmap_encoding_error(const Str* s, Obj text, std::size_t& inpos, const Ch
         ++collendpos;
     }
     auto through = [&](char32_t c) {             // a replacement's character through the mapping: one it has not is the whole error
-        if (!charmapencode_output(c, t, out)) raise_encode_error(encoding, text, collstartpos, collendpos, reason);
+        if (!charmapencode_output(c, t, out)) raise_encode_error(encoding, text, collstartpos, collendpos, reason, &first);
     };
     if (errors == "strict") raise_encode_error(encoding, text, collstartpos, collendpos, reason);
     if (errors == "replace") {
@@ -1686,31 +1722,34 @@ void charmap_encoding_error(const Str* s, Obj text, std::size_t& inpos, const Ch
         for (std::size_t collpos = collstartpos; collpos < collendpos; ++collpos)
             for (char c : "&#" + std::to_string(static_cast<int>(s->at(collpos))) + ";") through(u(c));
     } else if (errors == "backslashreplace" || errors == "namereplace") {   // the registry's handler gives a str, which goes through the mapping
+        first.note(collstartpos, collendpos, reason);    // unicode_encode_call_errorhandler: the exception is made before the handler runs
         std::string rep;
         encode_fallback(rep, s, collstartpos, collendpos, errors);
         for (char c : rep) through(u(c));
     } else if (errors == "surrogateescape") {    // PyCodec_SurrogateEscapeErrors gives bytes, which are the output as they are
+        first.note(collstartpos, collendpos, reason);
         std::string rep;
         for (std::size_t k = collstartpos; k < collendpos; ++k) {
             const char32_t ch = s->at(k);
-            if (ch < 0xdc80 || ch > 0xdcff) raise_encode_error(encoding, text, collstartpos, collendpos, reason);   /* Not a UTF-8b surrogate */
+            if (ch < 0xdc80 || ch > 0xdcff) raise_encode_error(encoding, text, collstartpos, collendpos, reason, &first);   /* Not a UTF-8b surrogate */
             rep += static_cast<char>(ch - 0xdc00);
         }
         out += rep;
     } else {                                     // PyCodec_SurrogatePassErrors knows no encoding of this name: the error itself
         if (errors != "surrogatepass") unknown_handler(errors);
-        raise_encode_error(encoding, text, collstartpos, collendpos, reason);
+        raise_encode_error(encoding, text, collstartpos, collendpos, reason, &first);
     }
     inpos = collendpos;
 }
 std::string encode_charmap(const Str* s, Obj text, const std::string& errors, const CharmapTarget& t) {   // _PyUnicode_EncodeCharmap past its Latin-1 default
+    FirstError first;
     std::string out;
     const std::size_t size = s->length;
     std::size_t inpos = 0;                       /* current input position */
     while (inpos < size) {
         const char32_t ch = s->at(inpos);
         /* try to encode it */
-        if (!charmapencode_output(ch, t, out)) charmap_encoding_error(s, text, inpos, t, errors, out);   /* unencodable character */
+        if (!charmapencode_output(ch, t, out)) charmap_encoding_error(s, text, inpos, t, errors, out, first);   /* unencodable character */
         else ++inpos;                            /* done with this character => adjust input position */
     }
     return out;
@@ -1761,6 +1800,7 @@ bool encode_direct(std::uint32_t c) { return c < 128 && c > 0 && category[c] != 
  * the middle of a shift sequence we have to back off the read position and the output to the beginning of the sequence,
  * otherwise we lose all the shift state (seen bits, number of bits seen, high surrogate). */
 Ref decode_utf7(std::string_view data, const std::string& errors, std::size_t* consumed) {
+    FirstError first;
     using namespace utf7;
     const std::size_t size = data.size();
     if (size == 0) {
@@ -1842,13 +1882,13 @@ Ref decode_utf7(std::string_view data, const std::string& errors, std::size_t* c
                 s++;
                 errmsg = "unexpected special character";
             }
-            if (errmsg != nullptr) s = decode_fallback(out, data, startinpos, s, errors, "utf7", errmsg);   // utf7Error
+            if (errmsg != nullptr) s = decode_fallback(out, data, startinpos, s, errors, "utf7", errmsg, &first);   // utf7Error
         }
         /* end of string */
         if (inShift && consumed == nullptr) {    /* in shift sequence, no more to follow */
             inShift = false;                     /* if we're in an inconsistent state, that's an error */
             if (surrogate || base64bits >= 6 || (base64bits > 0 && base64buffer != 0)) {
-                s = decode_fallback(out, data, startinpos, size, errors, "utf7", "unterminated shift sequence");
+                s = decode_fallback(out, data, startinpos, size, errors, "utf7", "unterminated shift sequence", &first);
                 if (s < e) continue;             // restart
             }
         }
@@ -1956,7 +1996,7 @@ Ref encode_with(Obj text, const std::string* encoding, const std::string* errors
 }
 std::string text_argument(Obj v, const std::string& function, const char* name) {
     const Str* s = as_str(v);
-    if (s == nullptr) raise_new("TypeError", function + "() argument '" + name + "' must be str, not " + type_of(v)->name);
+    if (s == nullptr) raise_new("TypeError", function + "() argument '" + name + "' must be str, not " + bad_argument_type(v));
     no_null(s->text);
     return s->text;
 }
@@ -2000,10 +2040,10 @@ SourceArgs source_args(Args a, const char* function) {
         *slot = a.kw(k);
     }
     if (!out.encoding.is_unset() && as_str(out.encoding) == nullptr)
-        raise_new("TypeError", std::string(function) + "() argument 'encoding' must be str, not " + type_of(out.encoding)->name);
+        raise_new("TypeError", std::string(function) + "() argument 'encoding' must be str, not " + bad_argument_type(out.encoding));
     if (!out.encoding.is_unset()) no_null(name_arg(out.encoding)->text);
     if (!out.errors.is_unset() && as_str(out.errors) == nullptr)
-        raise_new("TypeError", std::string(function) + "() argument 'errors' must be str, not " + type_of(out.errors)->name);
+        raise_new("TypeError", std::string(function) + "() argument 'errors' must be str, not " + bad_argument_type(out.errors));
     if (!out.errors.is_unset()) no_null(name_arg(out.errors)->text);
     return out;
 }
@@ -2014,8 +2054,17 @@ std::string encoded_source(const SourceArgs& s) {
     Ref made = encode_with(s.source, encoding ? &*encoding : nullptr, errors ? &*errors : nullptr);
     return bytes_data(made.get());
 }
-std::string from_iterator(Obj it, const char* range_message) {
+std::string from_iterator(Obj it, const char* range_message, std::int64_t hint = -1) {
     std::string out;
+    if (hint > 0) {                                  // the writer's first size is the hint: MemoryError at once where no host has it (RL-1304)
+        try {
+            out.reserve(static_cast<std::size_t>(hint));
+        } catch (const std::bad_alloc&) {
+            raise_no_memory();
+        } catch (const std::length_error&) {
+            raise_no_memory();
+        }
+    }
     for (Ref v = for_next(it); !is_end(v); v = next_after(v, it)) out += static_cast<char>(byte_value(v.get(), range_message));
     return out;
 }
@@ -2073,8 +2122,8 @@ Ref bytes_new_exact(Args rest) {
         if (!isinstance(e.exc.get(), exception_class("TypeError"))) rethrow(e);
         raise_new("TypeError", "cannot convert '" + type_of(x)->name + "' object to bytes");
     }
-    length_hint(x);                              // _PyBytes_FromIterator: the iterator first, then the hint
-    return bytes_new(from_iterator(it.get(), "bytes must be in range(0, 256)"));
+    const std::int64_t hint = length_hint(x);    // _PyBytes_FromIterator: the iterator first, then the hint
+    return bytes_new(from_iterator(it.get(), "bytes must be in range(0, 256)", hint));
 }
 Ref bytearray_new_m(Obj self, Args a) {           // tp_new: an empty one; __init__ fills it (a subclass's: its storage beside the octets)
     ClassObject* cls = new_wrapper_class(a, static_cast<ClassObject*>(self.object()));
@@ -2269,11 +2318,12 @@ Ref extend_m(Obj self, Args a) {
         it = iter(x);
     } catch (const PyError& e) {
         if (!isinstance(e.exc.get(), exception_class("TypeError"))) rethrow(e);
-        raise_new("TypeError", "can't extend bytearray with " + type_of(x)->name);
+        raise_new("TypeError", "can't extend bytearray with " + tp_name_100(x));
     }
+    const std::int64_t hint = length_hint(x);        // bytearray_extend_impl: the iterator first, then the hint, which sizes the buffer
     std::string more;
     try {
-        more = from_iterator(it.get(), "byte must be in range(0, 256)");
+        more = from_iterator(it.get(), "byte must be in range(0, 256)", hint);
     } catch (const PyError& e) {
         if (as_str(x) == nullptr || !isinstance(e.exc.get(), exception_class("TypeError"))) rethrow(e);
         raise_new("TypeError", "expected iterable of integers; got: 'str'");
@@ -2437,9 +2487,17 @@ void set_unicode_args(Obj self, Args a) {
     }
     set_exception_field(self, "args", args.get());
 }
-std::int64_t size_argument(Obj v) {
-    return index_value(v);
+std::int64_t size_argument(Obj v) {                 // "n": PyNumber_Index, then PyLong_AsSsize_t, which words its own
+    return ssize_arg(v);                            // OverflowError (review A89, RL-1305)
 }
+// a position as the struct holds it, a ssize_t (the immediates end at 2**62: review A89, RL-1306), and the one before
+// the end as the C computes it
+std::int64_t position_field(Obj self, const char* name) {
+    std::int64_t x = 0;
+    int_fits_i64(exception_field(self, name), x);
+    return x;
+}
+std::string before(std::int64_t end) { return std::to_string(static_cast<std::int64_t>(static_cast<std::uint64_t>(end) - 1)); }
 Ref unicode_error_init(Obj self, Args a, const char* name, bool decode) {
     if (a.nkw != 0) raise_new("TypeError", type_of(self)->name + "() takes no keyword arguments");   // BaseException_init's: tp_name (RL-1172)
     set_unicode_args(self, a);
@@ -2451,7 +2509,7 @@ Ref unicode_error_init(Obj self, Args a, const char* name, bool decode) {
     Ref start = int_from_i64(size_argument(a.pos(2)));   // "n": the two are C integers in the struct, so what the exception has
     Ref end = int_from_i64(size_argument(a.pos(3)));     // is their value as a plain int, whatever class the argument was of (RL-698)
     if (as_str(a.pos(4)) == nullptr) raise_new("TypeError", "argument 5 must be str, not " + type_of(a.pos(4))->name);
-    if (decode && !is_bytes_like(a.pos(1))) raise_new("TypeError", "a bytes-like object is required, not '" + type_of(a.pos(1))->name + "'");
+    if (decode && !is_bytes_like(a.pos(1))) raise_new("TypeError", "a bytes-like object is required, not '" + tp_name_100(a.pos(1)) + "'");
     set_exception_field(self, "encoding", a.pos(0));
     if (decode && !is_kind(a.pos(1), Kind::Bytes)) {
         Ref copy = bytes_new(bytes_data(a.pos(1)));
@@ -2505,11 +2563,11 @@ Ref encode_error_str(Obj self, Args a) {            // UnicodeEncodeError_str: t
     std::string encoding = text_of(exception_field(self, "encoding"));
     std::int64_t start = 0, end = 0;
     const Str* text = as_str(error_object(self, false));
-    as_int(exception_field(self, "start"), start);
-    as_int(exception_field(self, "end"), end);
+    start = position_field(self, "start");
+    end = position_field(self, "end");
     if (start >= 0 && start < static_cast<std::int64_t>(text->length) && end == start + 1)
         return str_new("'" + encoding + "' codec can't encode character '" + character_shown(text, start) + "' in position " + std::to_string(start) + ": " + reason);
-    return str_new("'" + encoding + "' codec can't encode characters in position " + std::to_string(start) + "-" + std::to_string(end - 1) + ": " + reason);
+    return str_new("'" + encoding + "' codec can't encode characters in position " + std::to_string(start) + "-" + before(end) + ": " + reason);
 }
 Ref decode_error_str(Obj self, Args a) {            // UnicodeDecodeError_str
     dunder_args(self, a, "__str__", 0);            // a slot wrapper counts its arguments (RL-752)
@@ -2518,12 +2576,12 @@ Ref decode_error_str(Obj self, Args a) {            // UnicodeDecodeError_str
     std::string encoding = text_of(exception_field(self, "encoding"));
     std::int64_t start = 0, end = 0;
     Obj object = error_object(self, true);
-    as_int(exception_field(self, "start"), start);
-    as_int(exception_field(self, "end"), end);
+    start = position_field(self, "start");
+    end = position_field(self, "end");
     if (start >= 0 && start < static_cast<std::int64_t>(bytes_data(object).size()) && end == start + 1)
         return str_new("'" + encoding + "' codec can't decode byte 0x" + hex_text(u(bytes_data(object)[static_cast<std::size_t>(start)]), 2) +
                        " in position " + std::to_string(start) + ": " + reason);
-    return str_new("'" + encoding + "' codec can't decode bytes in position " + std::to_string(start) + "-" + std::to_string(end - 1) + ": " + reason);
+    return str_new("'" + encoding + "' codec can't decode bytes in position " + std::to_string(start) + "-" + before(end) + ": " + reason);
 }
 Ref translate_error_str(Obj self, Args a) {         // UnicodeTranslateError_str
     dunder_args(self, a, "__str__", 0);            // a slot wrapper counts its arguments (RL-752)
@@ -2531,11 +2589,11 @@ Ref translate_error_str(Obj self, Args a) {         // UnicodeTranslateError_str
     std::string reason = text_of(exception_field(self, "reason"));
     std::int64_t start = 0, end = 0;
     const Str* text = as_str(error_object(self, false));
-    as_int(exception_field(self, "start"), start);
-    as_int(exception_field(self, "end"), end);
+    start = position_field(self, "start");
+    end = position_field(self, "end");
     if (start >= 0 && start < static_cast<std::int64_t>(text->length) && end == start + 1)
         return str_new("can't translate character '" + character_shown(text, start) + "' in position " + std::to_string(start) + ": " + reason);
-    return str_new("can't translate characters in position " + std::to_string(start) + "-" + std::to_string(end - 1) + ": " + reason);
+    return str_new("can't translate characters in position " + std::to_string(start) + "-" + before(end) + ": " + reason);
 }
 void method(ClassObject* c, const char* name, NativeFn fn, Binding b = Binding::Method) {
     auto* f = new Builtin(name, fn, Obj{}, b);
@@ -2631,7 +2689,7 @@ Ref bytes_compare(CmpOp op, Obj a, Obj b) {
 }
 Ref bytes_concat(Obj a, Obj b) {                  // bytes_concat, bytearray_concat
     if ((!is_bytes_like(b) && !is_memoryview(b) && type_lookup(type_of(b), BELLA_NAME("__buffer__")).is_unset()) || (is_memoryview(b) && !view_simple_ok(b)))
-        raise_new("TypeError", "can't concat " + type_of(b)->name + " to " + (is_bytearray(a) ? "bytearray" : "bytes"));
+        raise_new("TypeError", "can't concat " + tp_name_100(b) + " to " + tp_name_100(a));   // the two types' names, a subclass's its own (RL-1302)
     std::string_view right = buffer_of(b);
     if (!is_bytearray(a)) {                       // an empty side: the other, when it is an exact bytes (the left side asked first)
         if (bytes_data(a).empty() && exact_bytes(b)) return Ref::share(b);
@@ -2643,7 +2701,7 @@ Ref bytes_concat(Obj a, Obj b) {                  // bytes_concat, bytearray_con
 }
 void bytes_iadd(Obj a, Obj b) {
     if ((!is_bytes_like(b) && !is_memoryview(b) && type_lookup(type_of(b), BELLA_NAME("__buffer__")).is_unset()) || (is_memoryview(b) && !view_simple_ok(b)))
-        raise_new("TypeError", "can't concat " + type_of(b)->name + " to bytearray");
+        raise_new("TypeError", "can't concat " + tp_name_100(b) + " to " + tp_name_100(a));
     std::string copy(buffer_of(b));
     // bytearray_iconcat holds other's buffer while it resizes self: `a += a` is a resize under its own export (RL-1135)
     auto* self = static_cast<BytesObject*>(a.object());

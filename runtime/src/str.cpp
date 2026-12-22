@@ -393,8 +393,15 @@ char32_t fill_character(Obj v) {
     return s->at(0);
 }
 Ref padded(const Str* s, std::size_t left, std::size_t right, char32_t fill) {   // pad
-    std::size_t total = left + s->length + right;
-    if (total > (std::size_t{1} << 32)) throw NotImplemented("a str of more than 2**32 characters");
+    std::size_t total = left + s->length + right;    // no more than the width, a ssize_t: pad's own OverflowError cannot come
+    if (total > (std::size_t{1} << 32)) {            // PyUnicode_New(total, maxchar): the object's head and its characters
+        char32_t widest = fill;                      // at their width, and one more
+        for (std::size_t i = 0; i < s->length; ++i) widest = std::max(widest, s->at(i));
+        std::size_t head = widest < 0x80 ? 40 : 56;  // sizeof(PyASCIIObject), sizeof(PyCompactUnicodeObject)
+        std::size_t width = widest < 0x100 ? 1 : widest < 0x10000 ? 2 : 4;
+        bool past = total > (static_cast<std::size_t>(PTRDIFF_MAX) - head) / width - 1;   // its own test, by division
+        no_memory_or_stop(past ? SIZE_MAX : head + (total + 1) * width, "a str of more than 2**32 characters");
+    }
     std::u32string out(left, fill);
     for (std::size_t i = 0; i < s->length; ++i) out += s->at(i);
     out.append(right, fill);
