@@ -290,6 +290,7 @@ Ref repeat(Obj seq, Obj n, bool in_place) {
     }
     auto* l = new List;
     Ref r = own(l);
+    if (count > 0) l->items.reserve(items.size() * static_cast<std::size_t>(count));   // list_repeat: the whole size at once
     for (std::int64_t i = 0; i < count; ++i) for (Obj v : items) { incref(v); l->items.push_back(v); }
     return r;
 }

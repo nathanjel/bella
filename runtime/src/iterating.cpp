@@ -145,6 +145,24 @@ void add_into(Ref& result, Ref& item, Ref& iter) {
     result = std::move(temp);
 }
 
+// A list's or a tuple's own iterator that stands at an item: its items as they lie now, and where it stands. `sum` adds the
+// items that are plain numbers there (C-3-119): between two steps of such an iterator nothing of the program's runs when the
+// item is an immediate int, a bool or a float in the word (no `__add__`, no death: the list holds each), so the steps taken
+// in one go leave the iterator where the same steps taken one by one leave it, and the first item that is anything else, or
+// the end, is the iterator's own step again (`for_next`), with the list as it is then
+struct Standing {
+    Iterator* it = nullptr;
+    const std::vector<Obj>* items = nullptr;
+};
+Standing standing_at(Obj iter) {
+    if (!is_kind(iter, Kind::Iterator)) return {};
+    auto* it = static_cast<Iterator*>(iter.object());
+    if (it->seq.is_unset() || it->pos < 0) return {};
+    if (it->of == Iterator::ListIt) return {it, &static_cast<List*>(it->seq.object())->items};
+    if (it->of == Iterator::TupleIt) return {it, &static_cast<Tuple*>(it->seq.object())->items};
+    return {};
+}
+
 Ref sum_impl(Obj iterable, Obj start) {           // builtin_sum_impl
     Ref iter_ref = iter(iterable);
     Ref result;
@@ -160,7 +178,21 @@ Ref sum_impl(Obj iterable, Obj start) {           // builtin_sum_impl
     if (exact_int(result.get())) {
         std::int64_t i_result = 0;
         if (int_fits_i64(result.get(), i_result)) result = Ref{};   // else it has overflowed: no loop
+        const Obj yes = boolean(true), no = boolean(false);
         while (result.get().is_unset()) {
+            if (const Standing at = standing_at(iter_ref.get()); at.it != nullptr) {
+                auto i = static_cast<std::size_t>(at.it->pos);
+                for (const std::size_t n = at.items->size(); i < n; ++i) {
+                    const Obj v = (*at.items)[i];
+                    std::int64_t b = 0;
+                    if (v.is_small()) b = v.small_value();
+                    else if (v == yes) b = 1;
+                    else if (v != no) break;
+                    if (__builtin_add_overflow(i_result, b, &b)) break;   // the step below finds it again, and leaves this loop
+                    i_result = b;
+                }
+                at.it->pos = static_cast<std::int64_t>(i);
+            }
             Ref item = for_next(iter_ref.get());
             if (is_end(item)) {
                 iter_ref = Ref{};
@@ -184,6 +216,16 @@ Ref sum_impl(Obj iterable, Obj start) {           // builtin_sum_impl
         re.hi = float_value(result.get());
         result = Ref{};
         while (result.get().is_unset()) {
+            if (const Standing at = standing_at(iter_ref.get()); at.it != nullptr) {
+                auto i = static_cast<std::size_t>(at.it->pos);
+                for (const std::size_t n = at.items->size(); i < n; ++i) {
+                    const Obj v = (*at.items)[i];
+                    if (v.is_float_word()) re.add(v.word_float());
+                    else if (v.is_small()) re.add(static_cast<double>(v.small_value()));   // PyLong_AsDouble of a word's int
+                    else break;
+                }
+                at.it->pos = static_cast<std::int64_t>(i);
+            }
             Ref item = for_next(iter_ref.get());
             if (is_end(item)) {
                 iter_ref = Ref{};
