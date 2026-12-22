@@ -93,7 +93,7 @@ static Ref f_fib_annotate(rt::PyFunction* fn, rt::Args args) {
     [[maybe_unused]] rt::Module* M = fn->module;
     Ref _format0;
     Ref _ann1;
-    rt::bind(fn, args, {&_format0});
+    rt::bind_here(fn, args, {&_format0});
     rt::FrameGuard frame(code_fib_annotate, M, _format0, _ann1);
     rt::StackValues stack_values(_ann1, _format0);
     BELLA_LOOK();
@@ -134,7 +134,7 @@ static Ref f_fib_annotate(rt::PyFunction* fn, rt::Args args) {
 static Ref f_fib(rt::PyFunction* fn, rt::Args args) {
     if (rt::stack_short()) [[unlikely]] return rt::on_new_segment(f_fib, fn, args);
     Ref n;
-    rt::bind(fn, args, {&n});
+    rt::bind_here(fn, args, {&n});
     return Ref::steal(f_fib_body(fn, n.release()).release());
 }
 // the body of fib: from its entry, or entered directly by a typed body's call; its parameters'

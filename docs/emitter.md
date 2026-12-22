@@ -141,6 +141,18 @@ static Ref f_fib(rt::PyFunction* fn, rt::Args args) {
   body (a name load), a function with a typed body, and a loop a loop region stands for or whose
   statements hold one of its labels (the region is that loop's fast path, and the boxed loop it
   leaves to keeps its labels). `BELLA_COUNTED=off` builds with none.
+* A function's entry (phase 2.5; `docs/design.md`, "A function's entry for the plain call"). Where
+  every parameter of a shown function or lambda is positional (none starred, none keyword-only, at
+  most 64) the binding is `rt::bind_here(fn, args, {&a, &b})` (`Emitter.binding`): a call that gives
+  exactly those parameters, with no keyword and no starred call's tuple or dict to let go of, binds
+  where the function starts, and any other call is `rt::bind`'s from the start. Where such a code
+  object has no `Try` in its L2 form (a `with` lowers to one) and none of the frontend's stack
+  values, its guard is `rt::MarkedFrameGuard`, and `frame.returning();` stands before each `return`
+  written inside the frame, after the loops' held iterators are released, the value being a
+  temporary moved or a constant shared: the mark is the normal exit, and a frame that ends without
+  it was left by an exception (a function with a typed body has had this guard since phase 2). A
+  function with a `try` keeps `FrameGuard`, which asks `std::uncaught_exceptions()` at its start
+  and its end. `BELLA_ENTRIES=off` writes `rt::bind` and `rt::FrameGuard` as before.
 * The frame record and guard of decision 5: `FrameGuard frame(code_f, locals...)` after the
   locals. An exception is recorded where it arrives in the frame (D-12, RL-221): every catch the
   emitter writes starts with `frame.arrived(e)`, which prepends `(code, frame.line)` to the

@@ -266,7 +266,7 @@ static Ref f_gcd_annotate(rt::PyFunction* fn, rt::Args args) {
     [[maybe_unused]] rt::Module* M = fn->module;
     Ref _format0;
     Ref _ann1;
-    rt::bind(fn, args, {&_format0});
+    rt::bind_here(fn, args, {&_format0});
     rt::FrameGuard frame(code_gcd_annotate, M, _format0, _ann1);
     rt::StackValues stack_values(_ann1, _format0);
     BELLA_LOOK();
@@ -315,8 +315,8 @@ static Ref f_gcd(rt::PyFunction* fn, rt::Args args) {
     Ref a;
     Ref b;
     Ref r;
-    rt::bind(fn, args, {&a, &b});
-    rt::FrameGuard frame(code_gcd, M, a, b, r);
+    rt::bind_here(fn, args, {&a, &b});
+    rt::MarkedFrameGuard frame(code_gcd, M, a, b, r);
     BELLA_LOOK();
     Ref t1, t2, t3;
     frame.line = 5;
@@ -349,6 +349,7 @@ static Ref f_gcd(rt::PyFunction* fn, rt::Args args) {
     }
     frame.line = 9;
     t1 = rt::load_fast(a, "a");
+    frame.returning();
     return std::move(t1);
 }
 
@@ -358,7 +359,7 @@ static Ref f_signs_annotate(rt::PyFunction* fn, rt::Args args) {
     [[maybe_unused]] rt::Module* M = fn->module;
     Ref _format3;
     Ref _ann4;
-    rt::bind(fn, args, {&_format3});
+    rt::bind_here(fn, args, {&_format3});
     rt::FrameGuard frame(code_signs_annotate, M, _format3, _ann4);
     rt::StackValues stack_values(_ann4, _format3);
     BELLA_LOOK();
@@ -406,8 +407,8 @@ static Ref f_signs(rt::PyFunction* fn, rt::Args args) {
     [[maybe_unused]] rt::Module* M = fn->module;
     Ref a;
     Ref b;
-    rt::bind(fn, args, {&a, &b});
-    rt::FrameGuard frame(code_signs, M, a, b);
+    rt::bind_here(fn, args, {&a, &b});
+    rt::MarkedFrameGuard frame(code_signs, M, a, b);
     BELLA_LOOK();
     Ref t1, t2, t3, t6, t7, t9, t11, t13, t15, t17, t20, t21, t24, t25;
     frame.line = 13;
@@ -452,6 +453,7 @@ static Ref f_signs(rt::PyFunction* fn, rt::Args args) {
     t7 = rt::arith<rt::BinOp::Add>(t3.get(), t6.get());
     t6 = Ref{};
     t3 = Ref{};
+    frame.returning();
     return std::move(t7);
 }
 

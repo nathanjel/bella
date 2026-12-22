@@ -330,7 +330,7 @@ Ref make_function(const Code& code, Ref (*entry)(PyFunction*, Args), Module* m, 
 // CPython inlines): the parameter holds the caller's count, so the argument dies when the function lets go of it. A prelude's
 // function is C in CPython, which takes nothing: what it is given stays the caller's. Where the C drops an argument it does
 // not keep (a surplus positional, a keyword's value put in **kwds, the keywords left when one fails), this does there; and
-// when the binding fails, the parameters already bound go first to last, as the frame that was being made is cleared.
+// when the binding fails, the parameters already bound go last to first, as the frame that was being made is cleared.
 void bind(PyFunction* fn, Args args, std::initializer_list<Ref*> params) {
     const Code& c = *fn->code;
     Ref* const* slot = params.begin();            // the generated call's own array: no copy (RL-1086)

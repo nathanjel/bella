@@ -138,7 +138,7 @@ static Ref f_steps_annotate(rt::PyFunction* fn, rt::Args args) {
     [[maybe_unused]] rt::Module* M = fn->module;
     Ref _format0;
     Ref _ann1;
-    rt::bind(fn, args, {&_format0});
+    rt::bind_here(fn, args, {&_format0});
     rt::FrameGuard frame(code_steps_annotate, M, _format0, _ann1);
     rt::StackValues stack_values(_ann1, _format0);
     BELLA_LOOK();
@@ -181,8 +181,8 @@ static Ref f_steps(rt::PyFunction* fn, rt::Args args) {
     [[maybe_unused]] rt::Module* M = fn->module;
     Ref n;
     Ref count;
-    rt::bind(fn, args, {&n});
-    rt::FrameGuard frame(code_steps, M, n, count);
+    rt::bind_here(fn, args, {&n});
+    rt::MarkedFrameGuard frame(code_steps, M, n, count);
     BELLA_LOOK();
     Ref t1, t2, t3, t4;
     frame.line = 5;
@@ -236,6 +236,7 @@ static Ref f_steps(rt::PyFunction* fn, rt::Args args) {
     }
     frame.line = 12;
     t1 = rt::load_fast(count, "count");
+    frame.returning();
     return std::move(t1);
 }
 

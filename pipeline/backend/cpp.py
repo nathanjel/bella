@@ -189,6 +189,17 @@ def counted_on() -> bool:
     return value == "on"
 
 
+def entries_on() -> bool:
+    """Whether a build writes a function's entry for the plain call: the binding in place where a call gives exactly the
+    positional parameters of a function that has no other kind (`rt::bind_here`), and the frame whose returns are marked
+    for a function with no try statement (`rt::MarkedFrameGuard`). `BELLA_ENTRIES=off` writes `rt::bind` and
+    `rt::FrameGuard` there, as before: a program built both ways prints the same. Internal, as BELLA_VIEWS is."""
+    value = os.environ.get("BELLA_ENTRIES") or "on"
+    if value not in ("on", "off"):
+        raise ValueError(f"BELLA_ENTRIES is {value!r}: it is on or off")
+    return value == "on"
+
+
 @cache
 def header_macros() -> frozenset[str]:
     """The macros bella/runtime.hpp defines, its system headers' included (`ENOENT`, `errno`,
@@ -528,6 +539,14 @@ class Emitter:
             return True
         return not (self.prelude or self.unseen or dict(c.meta).get("inlined", False))
 
+    def binding(self, c: G.Code) -> str:
+        """The runtime's function that binds a call's arguments at the entry of `c`: `rt::bind_here` (the plain call's
+        binding in place, `rt::bind` for any other call) for a function or lambda CPython runs in a frame of its own whose
+        parameters are all positional (positional-only or positional-or-keyword), else `rt::bind`."""
+        plain = (entries_on() and c.kind in ("function", "lambda") and self._shown(c) and len(c.params) <= 64
+                 and all(p.kind in ("positional-only", "positional-or-keyword") for p in c.params))
+        return "rt::bind_here" if plain else "rt::bind"
+
     def _segment(self, call: str) -> str:
         """A Python frame's first statement: below its stack's segment mark it runs again on a new segment (segmented stacks,
         Question 70: A; runtime.hpp's stack_short). A prelude's frame stands for C and is bounded by the native stack."""
@@ -587,7 +606,7 @@ class Emitter:
                          f"static Ref {fn.entry}(rt::PyFunction* fn, rt::Args args) {{",
                          *([self._segment(f"{fn.entry}, fn, args")] if self._shown(c) else []),
                          *(f"    Ref {self.vars[n]};" for n in params),
-                         f"    rt::bind(fn, args, {{{', '.join('&' + self.vars[n] for n in params)}}});",
+                         f"    {self.binding(c)}(fn, args, {{{', '.join('&' + self.vars[n] for n in params)}}});",
                          f"    return Ref::steal({body}(fn{handed}).release());", "}",
                          f"// the body of {c.qualname}: from its entry, or entered directly by a typed body's call; its parameters'",
                          "// references are handed to it, and it lets them go as the function's frame does",
@@ -613,14 +632,16 @@ class Emitter:
         elif c.kind not in ("classbody", "module"):
             # initialize_locals, before the frame runs: an argument list that does not fit is the caller's TypeError, with
             # no entry for this function in its traceback and nothing of the call kept by one (RL-482)
-            self.out.append(f"    rt::bind(fn, args, {{{', '.join('&' + self.vars[n] for n in params)}}});")
+            self.out.append(f"    {self.binding(c)}(fn, args, {{{', '.join('&' + self.vars[n] for n in params)}}});")
         guard = ", ".join(["", *(self.vars[n] for n in frame_locals)])
         arguments = set() if c.kind == "generator" else {p.name for p in c.params}
         stack = sorted((_synthetic_stored(c.body, self.hidden) | arguments) & self.hidden, key=_creation, reverse=True)
-        # a function with a typed body has no try or with statement, so the emitter writes its every normal exit and marks it
-        # (MarkedFrameGuard, runtime.hpp: no std::uncaught_exceptions at entry and exit); its stack values keep their own guard
+        # a function with no try or with statement (one with a typed body has none): the emitter writes its every normal exit
+        # and marks it (MarkedFrameGuard, runtime.hpp: no std::uncaught_exceptions at entry and exit); the frontend's stack
+        # values have a guard of their own that asks, so a function with any keeps FrameGuard
         typed = self.typed(c, marked=not stack)
-        self.marked = typed is not None and not stack
+        self.marked = not stack and (typed is not None or (entries_on() and c.kind in ("function", "lambda") and self._shown(c)
+                                                           and not _has_try(c.body)))
         self.out.append(f"    rt::{'MarkedFrameGuard' if self.marked else 'FrameGuard'} frame({fn.cname}, M{guard});")
         if c.kind == "classbody":
             self.out.append("    frame.ns = ns;                             // what locals() is in a class body")
@@ -1366,9 +1387,12 @@ class Emitter:
                     if self.flat:
                         self.gen_return(self.take(value), indent)
                     else:
-                        if self.marked:              # the value an atom's: made without raising, after the mark
+                        taken = self.take(value)
+                        # the value an atom's, made without raising after the mark: a temporary moved, a constant shared. A
+                        # constant no build can make stops there by name, which is no return: no mark (review A79)
+                        if self.marked and "rt::unsupported_constant(" not in taken:
                             self.add(indent, "frame.returning();")
-                        self.add(indent, f"return {self.take(value)};")
+                        self.add(indent, f"return {taken};")
             case G.Raise(exc, cause, has_cause):
                 if exc is None:
                     self.add(indent, "rt::reraise();")
@@ -2031,6 +2055,16 @@ def _creation(name: str) -> int:
 def _hidden(code: G.Code) -> frozenset[str]:
     hidden = dict(code.meta).get("hidden", frozenset())
     return frozenset(n for n in hidden if isinstance(n, str)) if isinstance(hidden, frozenset) else frozenset()
+
+
+def _has_try(body: tuple[G.Stmt, ...]) -> bool:
+    """Whether a `try` stands anywhere in a code's statements (a `with` is one), the code objects inside left out."""
+    for s in body:
+        if isinstance(s, G.Try):
+            return True
+        if isinstance(s, (G.If, G.IfEnd, G.Loop)) and (_has_try(s.body) or _has_try(s.orelse)):
+            return True
+    return False
 
 
 def _returns_through_finally(body: tuple[G.Stmt, ...], in_finally: bool = False) -> bool:

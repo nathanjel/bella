@@ -1085,12 +1085,16 @@ public:
 };
 template <class... L>
 FrameGuard(const Code&, Module*, L&...) -> FrameGuard<sizeof...(L)>;
-// The frame of a function with a typed body (phase 2's per-call costs, the gate's fib row): a shown frame whose every normal
-// exit the compiled code marks (`returning()`, written by the emitter before each return, the typed body's and the boxed
-// body's, once the value returned is made). Such a function has no try or with statement (L3 lowers none), so a return is its
-// only normal exit, and the mark tells it from an exception's exit without std::uncaught_exceptions, a thread-local read at
-// entry and at exit; its exit is inline. Everything else is FrameGuard's for a shown frame: the count and the chain's link at
-// entry, and at exit the entry an exception records and the frame object's values
+// The frame of a function or lambda with no try or with statement and none of the frontend's stack values (StackValues
+// below asks for itself, so their frame is a FrameGuard): phase 2's per-call costs for a function with a typed body, which
+// L3 lowers for none that has a try; every such function since phase 2.5's step for calls. A shown frame whose every
+// normal exit the compiled code marks (`returning()`, written by the emitter before each return, a typed body's, a loop
+// region's and the boxed body's, once the value returned is made). A return is such a function's only normal exit, and
+// nothing after the mark can raise (the value is a temporary moved or a constant shared, and what ends then ends as a
+// finaliser does, its errors reported and not raised), so at the frame's end "no mark" says what FrameGuard reads from
+// std::uncaught_exceptions() having grown, a thread-local read at entry and at exit: an exception is leaving. Its exit
+// is inline. Everything else is FrameGuard's for a shown frame: the count and the chain's link at entry, and at exit the
+// entry an exception records and the frame object's values
 template <std::size_t N>
 class MarkedFrameGuard : public detail::FrameRecord {
     std::array<Ref*, N> locals_;
@@ -2141,6 +2145,29 @@ Ref make_function(const Code& code, Ref (*entry)(PyFunction*, Args), Module* m, 
                   Obj kwdefaults, std::initializer_list<Obj> closure, Obj annotate);
 // Binds a call's arguments into the frame's parameter slots as CPython does (TypeError otherwise).
 void bind(PyFunction* fn, Args args, std::initializer_list<Ref*> params);
+// A call that gives a function exactly its positional parameters, where the function has no other kind: the emitter writes
+// this for a function CPython runs in a frame of its own (Code::shown) with no *args, no **kwargs and no keyword-only
+// parameter, `params` being all of them. initialize_locals' first loop is then the whole binding: each parameter takes its
+// argument, with the caller's count where the call handed it over (Handover::mask, taken and cleared as `bind` does), else a
+// new one. No keyword is looked for, nothing is surplus, no default is asked for and nothing can be raised. A call with a
+// keyword, with another number of positional arguments, or a starred one whose tuple or dict was handed over (they go once
+// the frame has its arguments) is `bind`'s from the start: nothing has run. In a unit compiled with no optimisation, `bind`
+BELLA_INLINE void bind_here(PyFunction* fn, Args args, std::initializer_list<Ref*> params) {
+#ifdef __OPTIMIZE__
+    Handover* const handed = args.handed;
+    if (args.npos == params.size() && args.nkw == 0 && params.size() <= 64 &&
+        (handed == nullptr || (handed->after[0].is_unset() && handed->after[1].is_unset()))) [[likely]] {
+        const std::uint64_t mine = handed != nullptr ? std::exchange(handed->mask, 0) : 0;
+        std::size_t i = 0;
+        for (Ref* slot : params) {
+            *slot = ((mine >> i) & 1u) ? Ref::steal(args.data[i]) : Ref::share(args.data[i]);
+            ++i;
+        }
+        return;
+    }
+#endif
+    bind(fn, args, params);
+}
 
 // ---- classes and special methods (runtime/src/types.cpp) ----
 void init_types();                                           // the builtin types' attributes

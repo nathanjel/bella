@@ -208,7 +208,7 @@ static Ref f_escape_time_annotate(rt::PyFunction* fn, rt::Args args) {
     [[maybe_unused]] rt::Module* M = fn->module;
     Ref _format0;
     Ref _ann1;
-    rt::bind(fn, args, {&_format0});
+    rt::bind_here(fn, args, {&_format0});
     rt::FrameGuard frame(code_escape_time_annotate, M, _format0, _ann1);
     rt::StackValues stack_values(_ann1, _format0);
     BELLA_LOOK();
@@ -267,8 +267,8 @@ static Ref f_escape_time(rt::PyFunction* fn, rt::Args args) {
     Ref n;
     Ref zr2;
     Ref zi2;
-    rt::bind(fn, args, {&cr, &ci, &limit});
-    rt::FrameGuard frame(code_escape_time, M, cr, ci, limit, zr, zi, n, zr2, zi2);
+    rt::bind_here(fn, args, {&cr, &ci, &limit});
+    rt::MarkedFrameGuard frame(code_escape_time, M, cr, ci, limit, zr, zi, n, zr2, zi2);
     BELLA_LOOK();
     Ref t1, t2, t3, t4, t5, t7;
     frame.line = 8;
@@ -322,6 +322,7 @@ static Ref f_escape_time(rt::PyFunction* fn, rt::Args args) {
             if (taken2) {
                 frame.line = 15;
                 t1 = rt::load_fast(n, "n");
+                frame.returning();
                 return std::move(t1);
             }
             frame.line = 16;
@@ -354,6 +355,7 @@ static Ref f_escape_time(rt::PyFunction* fn, rt::Args args) {
     }
     frame.line = 19;
     t1 = rt::load_fast(limit, "limit");
+    frame.returning();
     return std::move(t1);
 }
 

@@ -41,6 +41,7 @@ C-3-114_a_failed_store_converts_its_index.py
 C-3-115_an_attribute_read_at_one_place.py
 C-3-116_a_class_with_one_of_setitem_and_delitem.py
 C-3-117_the_identity_hash_of_a_number.py
+C-3-118_a_call_that_gives_a_function_its_positional_parameters.py
 C-3-20_copy_protocol.py
 C-3-21_annotate_formats.py
 C-3-22_forwardref_unbound_name.py
@@ -173,6 +174,7 @@ C-7-103_datetime_as_the_c_module.py
 C-7-104_reconfigure_and_whole_reads.py
 C-7-105_decimal_as_the_c_module.py
 C-7-106_a_c_types_power_with_a_modulus.py
+C-7-107_the_frames_of_functions_that_return_and_that_are_left.py
 C-7-10_files_and_os.py
 C-7-11_process_signals_gc.py
 C-7-12_zlib.py

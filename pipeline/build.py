@@ -72,7 +72,7 @@ from typing import Any
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from pipeline.backend.cpp import c_bytes, c_string, counted_on, emit_module, header_macros, typed_paths, views_on  # noqa: E402
+from pipeline.backend.cpp import c_bytes, c_string, counted_on, emit_module, entries_on, header_macros, typed_paths, views_on  # noqa: E402
 from pipeline.closed_world import FROZEN, STDLIB, ProgramModule, find_program_modules, namespace_of, omitted_modules, program_main_stack, read_source, unbuilt_submodules  # noqa: E402
 from pipeline.exclusions import excluded_uses  # noqa: E402
 from pipeline.l1 import grammar as L  # noqa: E402
@@ -1250,12 +1250,14 @@ def _link_key(objs: list[Path], lib: Path, strip: list[str], fidelity: str) -> s
 
 # The internal switches of a build, each on unless its variable says off, and what a key holds where one is off: the key of
 # every text the passes lower (a module's, a library unit's, a prelude's) and of what is linked from them.
-SWITCHES: tuple[tuple[typing.Callable[[], bool], bytes], ...] = ((views_on, b"no views"), (counted_on, b"no counted loops"))
-SWITCH_NAMES: tuple[tuple[str, typing.Callable[[], bool]], ...] = (("BELLA_VIEWS", views_on), ("BELLA_COUNTED", counted_on))
+SWITCHES: tuple[tuple[typing.Callable[[], bool], bytes], ...] = ((views_on, b"no views"), (counted_on, b"no counted loops"),
+                                                                 (entries_on, b"no plain entries"))
+SWITCH_NAMES: tuple[tuple[str, typing.Callable[[], bool]], ...] = (("BELLA_VIEWS", views_on), ("BELLA_COUNTED", counted_on),
+                                                                   ("BELLA_ENTRIES", entries_on))
 
 
 def _switches() -> tuple[bool, ...]:
-    """The build's own settings of the internal switches (BELLA_VIEWS, BELLA_COUNTED), in SWITCHES' order."""
+    """The build's own settings of the internal switches (BELLA_VIEWS, BELLA_COUNTED, BELLA_ENTRIES), in SWITCHES' order."""
     return tuple(on() for on, _ in SWITCHES)
 
 
@@ -1349,7 +1351,7 @@ def main(argv: list[str]) -> int:
     try:                                         # BELLA_TYPED=off: the boxed build (internal; review A59, RL-1211)
         typed_paths()
         _switches()                              # BELLA_VIEWS=off: every load counted (internal; review A76); BELLA_COUNTED=off:
-                                                 # no range loop on a counter (review A78)
+                                                 # no range loop on a counter (review A78); BELLA_ENTRIES=off: no plain entries
     except ValueError as exc:
         print(f"bella: {exc}", file=sys.stderr)
         return 2

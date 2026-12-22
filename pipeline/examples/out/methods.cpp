@@ -182,7 +182,7 @@ static Ref f_Point_init_annotate(rt::PyFunction* fn, rt::Args args) {
     Ref _format0;
     Ref _ann1;
     Ref py_1_1classdict_1_1;
-    rt::bind(fn, args, {&_format0});
+    rt::bind_here(fn, args, {&_format0});
     rt::FrameGuard frame(code_Point_init_annotate, M, _format0, _ann1, py_1_1classdict_1_1);
     rt::StackValues stack_values(_ann1, _format0);
     py_1_1classdict_1_1 = fn->closure[0];
@@ -229,7 +229,7 @@ static Ref f_Point_init(rt::PyFunction* fn, rt::Args args) {
     Ref self;
     Ref x;
     Ref y;
-    rt::bind(fn, args, {&self, &x, &y});
+    rt::bind_here(fn, args, {&self, &x, &y});
     return Ref::steal(f_Point_init_body(fn, self.release(), x.release(), y.release()).release());
 }
 // the body of Point.__init__: from its entry, or entered directly by a typed body's call; its parameters'
@@ -278,7 +278,7 @@ static Ref f_Point_moved_annotate(rt::PyFunction* fn, rt::Args args) {
     Ref _format3;
     Ref _ann4;
     Ref py_1_1classdict_1_1;
-    rt::bind(fn, args, {&_format3});
+    rt::bind_here(fn, args, {&_format3});
     rt::FrameGuard frame(code_Point_moved_annotate, M, _format3, _ann4, py_1_1classdict_1_1);
     rt::StackValues stack_values(_ann4, _format3);
     py_1_1classdict_1_1 = fn->closure[0];
@@ -321,7 +321,7 @@ static Ref f_Point_moved(rt::PyFunction* fn, rt::Args args) {
     if (rt::stack_short()) [[unlikely]] return rt::on_new_segment(f_Point_moved, fn, args);
     Ref self;
     Ref d;
-    rt::bind(fn, args, {&self, &d});
+    rt::bind_here(fn, args, {&self, &d});
     return Ref::steal(f_Point_moved_body(fn, self.release(), d.release()).release());
 }
 // the body of Point.moved: from its entry, or entered directly by a typed body's call; its parameters'
@@ -390,7 +390,7 @@ static Ref f_walk_annotate(rt::PyFunction* fn, rt::Args args) {
     [[maybe_unused]] rt::Module* M = fn->module;
     Ref _format6;
     Ref _ann7;
-    rt::bind(fn, args, {&_format6});
+    rt::bind_here(fn, args, {&_format6});
     rt::FrameGuard frame(code_walk_annotate, M, _format6, _ann7);
     rt::StackValues stack_values(_ann7, _format6);
     BELLA_LOOK();
@@ -437,7 +437,7 @@ static Ref f_walk(rt::PyFunction* fn, rt::Args args) {
     if (rt::stack_short()) [[unlikely]] return rt::on_new_segment(f_walk, fn, args);
     Ref p;
     Ref n;
-    rt::bind(fn, args, {&p, &n});
+    rt::bind_here(fn, args, {&p, &n});
     return Ref::steal(f_walk_body(fn, p.release(), n.release()).release());
 }
 // the body of walk: from its entry, or entered directly by a typed body's call; its parameters'

@@ -80,7 +80,7 @@ static Ref f_factorial_annotate(rt::PyFunction* fn, rt::Args args) {
     [[maybe_unused]] rt::Module* M = fn->module;
     Ref _format0;
     Ref _ann1;
-    rt::bind(fn, args, {&_format0});
+    rt::bind_here(fn, args, {&_format0});
     rt::FrameGuard frame(code_factorial_annotate, M, _format0, _ann1);
     rt::StackValues stack_values(_ann1, _format0);
     BELLA_LOOK();
@@ -124,8 +124,8 @@ static Ref f_factorial(rt::PyFunction* fn, rt::Args args) {
     Ref n;
     Ref result;
     Ref i;
-    rt::bind(fn, args, {&n});
-    rt::FrameGuard frame(code_factorial, M, n, result, i);
+    rt::bind_here(fn, args, {&n});
+    rt::MarkedFrameGuard frame(code_factorial, M, n, result, i);
     BELLA_LOOK();
     Ref t1, t2, t3, t5;
     frame.line = 5;
@@ -162,6 +162,7 @@ static Ref f_factorial(rt::PyFunction* fn, rt::Args args) {
     }
     frame.line = 8;
     t1 = rt::load_fast(result, "result");
+    frame.returning();
     return std::move(t1);
 }
 
