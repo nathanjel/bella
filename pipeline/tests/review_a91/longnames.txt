@@ -1,0 +1,18 @@
+# mypy: ignore-errors
+import codecs
+class Number(int): pass
+class Data(bytes): pass
+class Text(str): pass
+class Mutable(bytearray): pass
+def show(fn,*args):
+    try: return ('ok',type(fn(*args)).__name__)
+    except Exception as e: return (type(e).__name__,str(e))
+for n in (46,47,48,49,50,51,98,99,100,101,197,198,199,200,201,255):
+    for j,suffix in enumerate(('łZ','界Z','𐐀Z')):
+        item=type("B"*n+suffix,(),{})()
+        for f in (bytes,bytearray,int.from_bytes):
+            print(n,j,f.__name__,ascii(show(f,item)))
+        for f in (codecs.utf_32_le_decode,codecs.utf_16_be_encode,codecs.readbuffer_encode,codecs.utf_32_ex_decode,codecs.ascii_decode):
+            print(n,j,f.__name__,ascii(show(f,item)))
+        for f,args in ((Data,(Text("x"),item)),(Mutable,(Text("x"),item)),(Number.from_bytes,(Data(b'x'),item)),(Number(1).to_bytes,(1,item)),(Text("x").encode,(item,)),(Data(b"x").decode,(item,))):
+            print(n,j,f.__name__,ascii(show(f,*args)))

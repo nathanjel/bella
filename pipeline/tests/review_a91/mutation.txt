@@ -1,0 +1,57 @@
+# mypy: ignore-errors
+import operator
+events = []
+target = set()
+h = hash(frozenset())
+class Recording:
+    def __hash__(self):
+        return h
+    def __eq__(self, other):
+        events.append("eq")
+        if events.count("eq") == 1:
+            change("eq")
+            if response == "error": raise TypeError("compare")
+        return response == "hit"
+    def __del__(self):
+        events.append("del")
+class HashingSet(set):
+    def __hash__(self):
+        events.append("hash")
+        change("hash")
+        if hashed: return h
+        raise TypeError("hash")
+def change(stage):
+    if stage != when: return
+    if mode == "clear": target.clear()
+    if mode == "replace":
+        target.clear()
+        target.add(frozenset())
+    if mode == "drop":
+        for element in target:
+            if isinstance(element,Recording):
+                target.remove(element)
+                break
+    if mode == "grow": target.update(range(300))
+    if mode == "shrink": target.difference_update(range(200))
+    if mode == "swap": target.intersection_update(target.copy())
+    events.append("changed")
+def run():
+    global response, when, mode, target, hashed
+    for hashed in [False,True]:
+        for size in [0,5,21,80]:
+            for response in ["hit","miss","error"]:
+                for when in ["hash","eq"]:
+                    for mode in ["clear","drop","grow","replace","shrink","swap"]:
+                        for name,op in [
+                            ("in",lambda: key in target),("contains",lambda: operator.contains(target,key)),
+                            ("remove",lambda: target.remove(key)),("discard",lambda: target.discard(key)),
+                            ("add",lambda: target.add(key)),("difference",lambda: target.difference_update([key])),
+                            ("issuperset",lambda: target.issuperset([key])),("isdisjoint",lambda: target.isdisjoint([key]))]:
+                            key = HashingSet()
+                            target = set(range(size))
+                            target.add(Recording())
+                            events.clear()
+                            try: result = op()
+                            except Exception as exc: result = type(exc).__name__
+                            print(hashed,size,response,when,mode,name,result,len(target),events)
+run()

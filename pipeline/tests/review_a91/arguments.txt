@@ -1,0 +1,42 @@
+# mypy: ignore-errors
+import _codecs, codecs
+class Text(str): pass
+class Data(bytes): pass
+class Number(int): pass
+class Raising:
+    def __bool__(self): raise ValueError('flag')
+    def __index__(self): raise ValueError('index')
+class Unusable: pass
+def check(label,fn,base,keys):
+    cases = [(base[:i],{}) for i in range(len(base)+1)]
+    cases += [(base+(1,)*i,{}) for i in (1,2,4)]
+    for k in keys.split():
+        for args in ((),base[:1],base):
+            cases.append((args,{k:None}))
+        cases.append((base[:1],{k+'s':True}))
+    cases += [((),{'x':0,'y':0,'z':0,'w':0}), (base[:1],{'errors':0,'encoding':None}), ((),{'errors':None}), ((),{'encoding':1})]
+    for i in range(len(base)):
+        for v in (None,False,Number(2),Text('ascii'),Text('strict'),Data(b'q'),bytearray(b'p'),memoryview(b'X'),1.2,Unusable(),Raising(),'a\0b','\ud800'):
+            cases.append((base[:i]+(v,)+base[i+1:],{}))
+    for j,(args,kw) in enumerate(cases):
+        try: result = ('ok',type(fn(*args,**kw)).__name__)
+        except Exception as e: result = (type(e).__name__,str(e))
+        print(label,j,ascii(result))
+for module in (_codecs,codecs):
+    for name in ('ascii latin_1 utf_7 utf_8 utf_16 utf_32 utf_16_le utf_16_be utf_32_le utf_32_be unicode_escape raw_unicode_escape charmap escape readbuffer utf_16_ex utf_32_ex').split():
+        for action in ('encode','decode'):
+            key = name+'_'+action
+            if not hasattr(module,key): continue
+            if action=='encode':
+                base = (b'x' if name in ('escape','readbuffer') else 'x','strict')
+                if name in ('utf_16','utf_32'): base += (0,)
+            else:
+                base = (b'x','strict')
+                if name.endswith('_ex'): base += (0,)
+                if name.startswith('utf') or name.endswith('_escape'): base += (False,)
+            if name=='charmap': base += (None,)
+            check(module.__name__+'.'+key,getattr(module,key),base,'data errors final mapping')
+    for key,base in [('lookup',('ascii',)),('lookup_error',('strict',)),('charmap_build',('abc',)),('encode',('x','ascii','strict')),('decode',(b'x','ascii','strict'))]:
+        check(module.__name__+'.'+key,getattr(module,key),base,'obj encoding errors name')
+for key,fn,base,keys in [('bytes',bytes,('x','ascii','strict'),'source encoding errors'),('bytearray',bytearray,('x','ascii','strict'),'source encoding errors'),('decode',b'x'.decode,('ascii','strict'),'encoding errors'),('adecode',bytearray(b'x').decode,('ascii','strict'),'encoding errors'),('encode','x'.encode,('ascii','strict'),'encoding errors'),('from',int.from_bytes,(b'x','little'),'bytes byteorder signed'),('to',(1).to_bytes,(1,'little'),'length byteorder signed')]:
+    check(key,fn,base,keys)

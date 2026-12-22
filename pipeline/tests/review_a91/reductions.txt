@@ -1,0 +1,343 @@
+"""The reductions of reviews A91 and A92 (RL-1307 to RL-1326), each under its number: f01 to f16 are A91's in its report's
+order, g01 to g08 A92's."""
+import sys
+
+def f01():
+    target = bytearray(b'x')
+    target.__init__(target)
+    print(target)
+
+
+def f02():
+    target = bytearray(b'x')
+
+    def raising():
+        yield 65
+        raise ValueError
+    try:
+        target.__init__(raising())
+    except ValueError:
+        print(target)
+
+
+def f03():
+    class YieldingSet(set):
+        def __iter__(self):
+            yield set()
+    try:
+        print({1}.isdisjoint(YieldingSet()))
+    except TypeError:
+        print('TypeError')
+
+
+def f04():
+    class Raising:
+        def __iter__(self):
+            return iter([1])
+
+        @property
+        def __length_hint__(self):
+            raise TypeError("lookup")
+    try:
+        print(list(Raising()))
+    except TypeError:
+        print('TypeError')
+
+
+def f05():
+    class Replacing:
+        first = True
+
+        def __hash__(self):
+            return hash(frozenset())
+
+        def __eq__(self, other):
+            if self.first:
+                self.first = False
+                target.intersection_update(target.copy())
+                return True
+            return False
+    target = set(range(5))
+    target.add(Replacing())
+    print(set() in target)
+
+
+def f06():
+    class Counting:
+        def __iter__(self):
+            return self
+
+        def __next__(self):
+            if hasattr(self, 'done'):
+                raise StopIteration
+            self.done = True
+            return 1
+
+        def __length_hint__(self):
+            return sys.maxsize
+    try:
+        first, *rest = Counting()
+        print(rest)
+    except MemoryError:
+        print("MemoryError")
+
+
+def f07():
+    class Yielding(list):
+        def __iter__(self):
+            return iter([3, 4])
+    target = Yielding([1, 2])
+    target[:] = target
+    print(target)
+    other = Yielding([1, 2, 5, 6])
+    other[::2] = other[:2]
+    print(other)
+
+
+def f08():
+    class Sized(set):
+        def __len__(self):
+            print('len')
+            return 2
+
+        def __iter__(self):
+            yield set()
+    print({1: 0}.keys() == Sized([1]))
+    try:
+        print({1: 0}.keys().isdisjoint(Sized()))
+    except TypeError:
+        print('TypeError')
+
+
+def f09():
+    target = bytearray(b'x')
+    view = memoryview(target)
+    try:
+        target *= 2**60
+    except Exception as error:
+        print(type(error).__name__, target)
+    view.release()
+
+
+def f10():
+    class Raising:
+        def __iter__(self):
+            return iter([1])
+
+        def __length_hint__(self):
+            raise ValueError
+    try:
+        print(int.from_bytes(Raising()))
+    except ValueError:
+        print("ValueError")
+
+
+def f11():
+    target = bytearray(b'x')
+    try:
+        target.__init__(2**60)
+    except MemoryError:
+        print(target)
+
+
+def f12():
+    def raising():
+        yield 256
+        raise RuntimeError
+    try:
+        int.from_bytes(raising())
+    except Exception as error:
+        print(type(error).__name__)
+
+
+def f13():
+    target = bytearray()
+
+    class Producing:
+        def __iter__(self):
+            return Finishing()
+
+    class Finishing:
+        done = False
+
+        def __next__(self):
+            if self.done:
+                raise StopIteration
+            self.done = True
+            return 65
+
+        def __del__(self):
+            target.append(66)
+    target.extend(Producing())
+    print(target)
+
+
+def f14():
+    class Advancing:
+        def __getitem__(self, index):
+            if index > 1:
+                raise IndexError
+            return index
+
+        def __len__(self):
+            next(it)
+            return sys.maxsize
+    it = iter(Advancing())
+    target = [9]
+    try:
+        target.extend(it)
+        print(target)
+    except MemoryError:
+        print("MemoryError", target)
+
+
+def f15():
+    class Raising(str):
+        def __iter__(self):
+            yield 1
+            raise TypeError("next")
+    try:
+        bytearray().extend(Raising())
+    except TypeError as error:
+        print(error)
+
+
+def f16():
+    target = bytearray()
+    view = memoryview(target)
+    try:
+        target.__init__([])
+        print("ok")
+    except BufferError:
+        print("BufferError")
+    view.release()
+
+
+def show(f):
+    try:
+        print(ascii(f()))
+    except Exception as e:
+        print(type(e).__name__, ascii(str(e)))
+
+
+def g01():
+    show(lambda: b'x'.decode(**{'enc oding'.replace(' ', ''): 'ascii'}))
+    show(lambda: bytes(**{'sou rce'.replace(' ', ''): b'x'}))
+    show(lambda: bytearray(**{'sou rce'.replace(' ', ''): b'x'}))
+    show(lambda: 'x'.encode(**{'enc oding'.replace(' ', ''): 'ascii'}))
+    show(lambda: bytearray(b'x').decode(**{'err ors'.replace(' ', ''): 'strict'}))
+
+
+def g02():
+    show(lambda: 'x'.encode(errors='\ud800'))
+    show(lambda: bytes("x", "ascii", "\ud800"))
+    show(lambda: str(b'x', 'ascii', '\ud800'))
+    show(lambda: b'x'.decode('ascii', '\ud800'))
+    show(lambda: bytearray(b'x').decode('ascii', '\ud800'))
+    show(lambda: bytearray('x', 'ascii', '\ud800'))
+
+
+def g03():
+    class Raising:
+        def __bool__(self):
+            raise KeyError('flag')
+    try:
+        int.from_bytes(b'a', 'bad', signed=Raising())
+    except Exception as e:
+        print(type(e).__name__, e)
+    try:
+        (1).to_bytes(2, 'bad', signed=Raising())
+    except Exception as e:
+        print(type(e).__name__, e)
+
+
+def g04():
+    try:
+        e = UnicodeDecodeError("c", memoryview(b"a"), 0, 1, "r")
+        print(e, type(e.args[1]).__name__, type(e.object).__name__)
+    except Exception as x:
+        print(type(x).__name__, str(x))
+    try:
+        print(UnicodeDecodeError("c", memoryview(b"xyz")[::2], 0, 1, "r"))
+    except Exception as x:
+        print(type(x).__name__)
+
+
+def g05():
+    def failing():
+        yield None
+        raise RuntimeError("later")
+    try:
+        int.from_bytes(failing())
+    except Exception as e:
+        print(type(e).__name__)
+
+    class Recording:
+        def __iter__(self):
+            return iter([1])
+
+        def __len__(self):
+            raise ValueError("length")
+    try:
+        print(int.from_bytes(Recording()))
+    except Exception as e:
+        print(type(e).__name__, e)
+
+
+def g06():
+    class Decoding(UnicodeDecodeError):
+        def __init__(self):
+            pass
+    e = Decoding()
+    print(e.start, e.end, repr(str(e)))
+
+    class Encoding(UnicodeEncodeError):
+        def __init__(self):
+            pass
+    e2 = Encoding()
+    print(e2.start, e2.end, repr(str(e2)))
+    e2.end = 3
+    print(e2.start, e2.end)
+
+    class Translating(UnicodeTranslateError):
+        def __init__(self):
+            pass
+    e3 = Translating()
+    print(e3.start, e3.end, repr(str(e3)))
+    for name in ("encoding", "object", "reason"):
+        try:
+            print(name, getattr(e, name))
+        except Exception as x:
+            print(name, type(x).__name__)
+
+
+def g07():
+    class Clearing(str):
+        def __del__(self):
+            error.object = None
+
+    class Replacing:
+        def __str__(self):
+            return Clearing("why")
+    error = UnicodeDecodeError("c", b"a", 0, 1, "r")
+    error.reason = Replacing()
+    try:
+        print(str(error))
+    except TypeError as e:
+        print(type(e).__name__)
+
+
+def g08():
+    try:
+        b'x'.decode('\0', bad=True)
+    except Exception as e:
+        print(type(e).__name__, e)
+    try:
+        'x'.encode(errors='\0', encoding=None)
+    except Exception as e:
+        print(type(e).__name__, e)
+
+
+for name in sorted(n for n in dict(globals()) if len(n) == 3 and n[0] in "fg" and n[1:].isdigit()):
+    print("--", name)
+    globals()[name]()

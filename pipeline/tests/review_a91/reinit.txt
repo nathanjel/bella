@@ -1,0 +1,33 @@
+# mypy: ignore-errors
+class Decoding(UnicodeDecodeError):
+    def __init__(self): pass
+class Encoding(UnicodeEncodeError):
+    def __init__(self): pass
+class Translating(UnicodeTranslateError):
+    def __init__(self): pass
+class Indexing:
+    def __index__(self): return 1
+    def __repr__(self): return 'Indexing()'
+class Raising:
+    def __index__(self): raise ValueError('bad index')
+    def __repr__(self): return 'Raising()'
+def describe(e):
+    try: msg=str(e)
+    except Exception as x: msg=(type(x).__name__,str(x))
+    return (e.start,e.end,e.reason,e.encoding,e.object,e.args,msg)
+for base,sub,valid in [(UnicodeDecodeError,Decoding,('e',b'xy',1,2,'r')),(UnicodeEncodeError,Encoding,('e','xy',1,2,'r')),(UnicodeTranslateError,Translating,('xy',1,2,'r'))]:
+    for blank in (False,True):
+        for j in range(len(valid)):
+            for k,value in enumerate((None,Indexing(),Raising(),-1,True,'v',bytearray(b'w'))):
+                e=sub() if blank else base(*valid)
+                before=describe(e)
+                args=valid[:j]+(value,)+valid[j+1:]
+                try:
+                    base.__init__(e,*args)
+                    result='ok'
+                except Exception as x: result=(type(x).__name__,str(x))
+                print(base.__name__,blank,j,k,ascii((before,result,describe(e))))
+    e=sub()
+    for field,v in [('object',valid[-4]),('reason','now'),('end',1),('start',1),('end',2)]:
+        setattr(e,field,v)
+        print(base.__name__,field,ascii(describe(e)))

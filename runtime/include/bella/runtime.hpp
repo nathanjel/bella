@@ -762,6 +762,7 @@ Ref i_view_of_memory(Obj, Args a);               // PyMemoryView_FromMemory: a v
 Ref& view_of_memory_function();                  // memoryview.py's _view_of_memory, which call.cpp keeps
 Ref i_buffer_export(Obj, Args a);                // (obj, delta): a Py_buffer taken or let go (a bytearray's exports, a view's own)                      // a memoryview whose simple buffer can be had: not released, its items next to each other
 Ref bytes_new(std::string_view s);
+Ref bytes_from_iterator(Obj it, Obj source);     // _PyBytes_FromIterator: the source's hint, each item checked as it comes
 Ref bytes_format(Obj format, Obj args, bool bytearray);   // bytes % args, bytearray % args (_PyBytes_FormatEx)
 Obj bytes_constant(const char* data, std::size_t size);   // a module's constant: it keeps the count
 Ref bytes_repr(Obj v);
@@ -891,6 +892,9 @@ Ref i_resource_warning(Obj, Args a);             // PyErr_ResourceWarning(source
 void add_note(Obj exc, const std::string& text); // _PyErr_FormatNote
 // _PyArg_ParseTupleAndKeywords' error for a keyword it does not know, with its suggestion
 [[noreturn]] void unexpected_keyword(const std::string& who, const Str* name, std::initializer_list<const char*> known);
+// A keyword's name against a parameter's (find_keyword, getargs.c): the same str, or an equal one, which a name that came
+// through a ** mapping may be without being the interned one (review A92, RL-1320)
+inline bool kw_is(const Str* given, const Str* name) { return given == name || given->text == name->text; }
 Ref type_repr_of(Obj v);                         // type.__repr__ itself
 void list_extend_star(Obj list, Obj value);      // LIST_EXTEND
 std::int64_t length_hint(Obj v);                 // PyObject_LengthHint, where a program's class can tell it was asked or the answer

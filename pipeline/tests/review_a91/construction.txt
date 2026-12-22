@@ -1,0 +1,19 @@
+# mypy: ignore-errors
+class Decoding(UnicodeDecodeError): pass
+class Data(bytes): pass
+class Mutable(bytearray): pass
+class Selecting:
+    def __index__(self): return 1
+class Raising:
+    def __index__(self): raise ValueError('bad position')
+view = memoryview(b"xyz")
+view.release()
+for cls in (UnicodeDecodeError,Decoding):
+    for i,source in enumerate((memoryview(b"xyz"),memoryview(b"xyz")[::2],view,Data(b"xyz"),Mutable(b"xyz"),bytearray(b"xyz"),memoryview(bytearray(b'xyz')).cast('B'),b"xyz")):
+        for j,index in enumerate((1,Selecting(),Raising())):
+            try:
+                e=cls("c",source,index,2,"why")
+                print(cls.__name__,i,j,type(e.object).__name__,e.object,e.start,str(e),e.args[1] is source)
+            except Exception as x: print(cls.__name__,i,j,type(x).__name__,str(x))
+try: print(UnicodeDecodeError("c",memoryview(b"a"),0,1,"r"))
+except Exception as x: print(type(x).__name__,str(x))

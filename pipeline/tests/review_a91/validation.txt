@@ -1,0 +1,28 @@
+# mypy: ignore-errors
+import _codecs,codecs
+class Text(str): pass
+class Data(bytes): pass
+class Mutable(bytearray): pass
+for label,fn in (('decode',b'x'.decode),('encode','x'.encode),('mutable',bytearray(b'x').decode),('data',Data(b'x').decode),('text',Text('x').encode)):
+    for i,invoke in enumerate((lambda:fn('\0',bad=True),lambda:fn(errors='\0',encoding=None),lambda:fn('ascii','\0',errors=1),lambda:fn(encoding='ascii',errors='\0',bad=1),lambda:fn('\0',encoding='a'),lambda:fn('ascii',errors='\0',encoding='a'))):
+        try: print(label,i,invoke())
+        except Exception as e: print(label,i,type(e).__name__,ascii(str(e)))
+for name,fn,prefix in [('encode',codecs.encode,('x',)),('decode',_codecs.decode,(b'x',)),('bytes',bytes,('x',)),('bytearray',bytearray,('x',)),('read',b'x'.decode,()),('write','x'.encode,())]:
+    for j,key in enumerate(('encoding','errors')):
+        for k,value in enumerate((None,Text('ascii'),'strict','\0',Data(b'q'))):
+            for m,kw in enumerate(({key:value},{key:value,'bad':None},{'bad':None,key:value})):
+                try: result=fn(*prefix,**kw)
+                except Exception as e: result=(type(e).__name__,str(e))
+                print(name,j,k,m,ascii(result))
+try: b'x'.decode('\0',bad=True)
+except Exception as e: print(type(e).__name__,e)
+class Raising:
+    def __bool__(self): raise KeyError("flag")
+try: int.from_bytes(b'a','bad',signed=Raising())
+except Exception as e: print(type(e).__name__,e)
+for fn in (b'a'.decode, bytearray(b'a').decode, 'a'.encode):
+    try: print(fn(**{'enc oding'.replace(' ', ''): 'ascii'}))
+    except Exception as e: print(type(e).__name__,e)
+for fn in (bytes,bytearray):
+    try: print(fn(**{'sou rce'.replace(' ',''):b'x'}))
+    except Exception as e: print(type(e).__name__,e)

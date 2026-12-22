@@ -490,13 +490,13 @@ namespace {
 // a keyword no parameter has
 void unpack(Args a, const std::string& name, std::initializer_list<const char*> params, std::size_t npos, std::vector<Obj>& given,
             std::size_t minpos) {
-    if (a.npos > npos) {
-        if (npos == params.size())
-            raise_new("TypeError", name + "() takes at most " + std::to_string(npos) + " argument" + (npos == 1 ? "" : "s") + " (" + std::to_string(a.npos + a.nkw) + " given)");
-        raise_new("TypeError", name + "() takes at most " + std::to_string(npos) + " positional argument" + (npos == 1 ? "" : "s") + " (" + std::to_string(a.npos) + " given)");
-    }
+    // every argument against every parameter first ("keyword arguments" where none came by position), then the positional
+    // ones against their places (review A92's rerun, RL-1319)
     if (a.npos + a.nkw > params.size())
-        raise_new("TypeError", name + "() takes at most " + std::to_string(params.size()) + " arguments (" + std::to_string(a.npos + a.nkw) + " given)");
+        raise_new("TypeError", name + "() takes at most " + std::to_string(params.size()) + (a.npos == 0 ? " keyword" : "") + " argument" +
+                                   (params.size() == 1 ? "" : "s") + " (" + std::to_string(a.npos + a.nkw) + " given)");
+    if (a.npos > npos)
+        raise_new("TypeError", name + "() takes at most " + std::to_string(npos) + " positional argument" + (npos == 1 ? "" : "s") + " (" + std::to_string(a.npos) + " given)");
     given.assign(params.size(), Obj{});
     for (std::size_t i = 0; i < a.npos; ++i) given[i] = a.pos(i);
     std::vector<std::size_t> place(a.nkw);
@@ -714,12 +714,17 @@ Ref getnewargs_m(Obj self, Args a) {
     Ref plain = big_plain(self);
     return tuple_new({plain.get()});
 }
-bool little_order(Obj order, const char* name) {
-    if (order.is_unset()) return false;          // byteorder="big"
+// byteorder: the clinic asks that it is a str, and the function reads its value after every argument was converted, so a
+// `signed` whose truth raises is heard before a wrong order is (review A92, RL-1321)
+const Str* order_argument(Obj order, const char* name) {
+    if (order.is_unset()) return nullptr;        // byteorder="big"
     const Str* t = as_str(order);
     if (t == nullptr) raise_new("TypeError", std::string(name) + "() argument 'byteorder' must be str, not " + bad_argument_type(order));
+    return t;
+}
+bool little_order(const Str* t) {
+    if (t == nullptr || t->text == "big") return false;
     if (t->text == "little") return true;
-    if (t->text == "big") return false;
     raise_new("ValueError", "byteorder must be either 'little' or 'big'");
 }
 Ref to_bytes_m(Obj self, Args a) {               // int_to_bytes_impl: (length=1, byteorder='big', *, signed=False)
@@ -727,8 +732,9 @@ Ref to_bytes_m(Obj self, Args a) {               // int_to_bytes_impl: (length=1
     unpack(a, "to_bytes", {"length", "byteorder", "signed"}, 2, given, 0);
     std::int64_t size = given[0].is_unset() ? 1 : ssize_arg(given[0]);
     if (size < 0) raise_new("ValueError", "length cannot be negative");
-    bool little = little_order(given[1], "to_bytes");
+    const Str* order = order_argument(given[1], "to_bytes");
     bool is_signed = !given[2].is_unset() && truth(given[2]);
+    bool little = little_order(order);
     IntView x(self);
     if (x.neg && !is_signed) raise_new("OverflowError", "can't convert negative int to unsigned");
     auto n = static_cast<std::size_t>(size);
@@ -755,19 +761,18 @@ Ref object_bytes(Obj v) {                         // PyObject_Bytes: what bytes(
         } catch (const PyError& e) {
             if (!isinstance(e.exc.get(), exception_class("TypeError"))) rethrow(e);
         }
-        if (!it.get().is_unset()) {
-            Ref items = invoke(Obj::of(types().list), {it.get()});
-            return invoke(Obj::of(types().bytes), {items.get()});
-        }
+        // _PyBytes_FromIterator: the hint is the source's, and each item is checked as it comes (reviews A91, A92: RL-1315)
+        if (!it.get().is_unset()) return bytes_from_iterator(it.get(), v);
     }
-    raise_new("TypeError", "cannot convert '" + type_of(v)->name + "' object to bytes");
+    raise_new("TypeError", "cannot convert '" + name_cut(type_of(v)->name, 200) + "' object to bytes");
 }
 Ref from_bytes_m(Obj cls, Args a) {              // int_from_bytes_impl: (bytes, byteorder='big', *, signed=False)
     std::vector<Obj> given;
     unpack(a, "from_bytes", {"bytes", "byteorder", "signed"}, 2, given, 1);
     if (given[0].is_unset()) raise_new("TypeError", "from_bytes() missing required argument 'bytes' (pos 1)");
-    bool little = little_order(given[1], "from_bytes");
+    const Str* order = order_argument(given[1], "from_bytes");
     bool is_signed = !given[2].is_unset() && truth(given[2]);
+    bool little = little_order(order);
     // a memoryview: its simple buffer (BufferError for one whose items are not next to each other); the rest PyObject_Bytes
     Ref data = is_memoryview(given[0]) ? bytes_new(simple_view(given[0])) : object_bytes(given[0]);
     std::string text = bytes_data(data.get());

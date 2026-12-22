@@ -1,0 +1,30 @@
+# mypy: ignore-errors
+class Raising:
+    def __bool__(self): raise ValueError('flag')
+    def __index__(self): raise KeyError('index')
+class Recording:
+    def __bool__(self):
+        log.append("bool")
+        return True
+    def __index__(self):
+        log.append("index")
+        return 2
+class Data(bytes):
+    def __bytes__(self): raise ValueError('data bytes')
+class Mutable(bytearray):
+    def __bytes__(self): raise ValueError('mutable bytes')
+class Number(int): pass
+class Order(str):
+    def __eq__(self,x): raise ValueError("eq")
+for mode, fn, values in [('to',(1).to_bytes,(-1,0,2,None,Recording(),Raising(),Number(1))),('from',int.from_bytes,(b'a',Data(b'a'),Mutable(b'a'),None,Recording(),Raising(),[1],memoryview(b'abcd')[::2]))]:
+    for i,x in enumerate(values):
+        for j,y in enumerate((None,'bad','big',Order('little'),Order('bad'),False)):
+            for k,z in enumerate((False,Raising(),Recording())):
+                log=[]
+                try: result = fn(x,y,signed=z)
+                except Exception as e: result=(type(e).__name__,str(e))
+                print(mode,i,j,k,ascii(result),log)
+for fn in (int.from_bytes,bytes,bytearray):
+    for x in (Data(b'a'),Mutable(b'a')):
+        try: print(fn.__name__,type(x).__name__,fn(x))
+        except Exception as e: print(fn.__name__,type(x).__name__,type(e).__name__,str(e))

@@ -1,0 +1,48 @@
+# mypy: ignore-errors
+import sys
+log = []
+class Counting:
+    def __init__(self,n):
+        self.n = n
+        self.i = 0
+    def __iter__(self):
+        log.append("iter")
+        return self
+    def __length_hint__(self):
+        log.append("hint")
+        return self.n
+    def __next__(self):
+        self.i += 1
+        log.append(self.i)
+        if self.i > 3:
+            raise StopIteration
+        return self.i
+def run(row):
+    mode = row%16
+    n = [2**60+9,2**62+37,sys.maxsize-2,sys.maxsize-1,sys.maxsize,2**63+55,2**90][row//16]
+    it = Counting(n)
+    target = [4,5]
+    try:
+        if mode == 0: a,*target = it
+        if mode == 1: a,b,*target = it
+        if mode == 2: *target,b = it
+        if mode == 3: a,*target,b = it
+        if mode == 4: target.__init__(it)
+        if mode == 5: target += it
+        if mode == 6: target[::-1] = it
+        if mode == 7: target[1:1] = it
+        if mode == 8: target = [*target,*it]
+        if mode == 9: target = (*target,*it)
+        if mode == 10: target = tuple(it)
+        if mode == 11: target = bytes(it)
+        if mode == 12: target = bytearray(it)
+        if mode == 13:
+            target = bytearray(target)
+            target.extend(it)
+        if mode == 14: target = sorted(it)
+        if mode == 15: target = list(zip(it))
+        result = "ok"
+    except Exception as e:
+        result = type(e).__name__
+    print(mode,n,result,target,log)
+if __name__ == '__main__': run(int(sys.argv[1]))

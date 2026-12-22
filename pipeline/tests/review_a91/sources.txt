@@ -1,0 +1,40 @@
+# mypy: ignore-errors
+class Failing:
+    def __iter__(self):
+        yield None
+        raise RuntimeError("later")
+class Counting:
+    def __iter__(self):
+        log.append("start")
+        yield 256
+        log.append("past")
+        yield 0
+class Raising:
+    def __index__(self): raise LookupError("item")
+class Invalid:
+    def __bytes__(self): return 3
+class Data(bytes):
+    def __iter__(self): raise ValueError("iter")
+class Sequence(list):
+    def __iter__(self): return iter([None])
+class Number(int):
+    def __index__(self): raise ValueError("index")
+class Text(str):
+    def __bytes__(self): return b'a'
+class Recording:
+    def __len__(self):
+        log.append('len')
+        raise ValueError("length")
+    def __iter__(self): return iter([1])
+for fn in (bytes,bytearray,int.from_bytes):
+    for i,x in enumerate((Failing(),Counting(),Invalid(),Data(b'abc'),Sequence([1]),Text('x'),Recording(),Number(-1),None,1.2,'a',[None],[Raising()],[256],[Number(-1)],(-1,),[1.2],memoryview(b'abcd')[::2])):
+        log=[]
+        try: result=fn(x)
+        except Exception as e: result=(type(e).__name__,str(e))
+        print(fn.__name__,i,ascii(result),log)
+for fn in (bytes,bytearray):
+    for i,x in enumerate((None,Text('q'),Data(b'abc'),False,1.5,Recording())):
+        for j,kw in enumerate(({'errors':'strict'},{'encoding':'ascii'},{'source':None},{'errors':None,'encoding':1},{'bad':0,'source':None})):
+            try: result=fn(x,**kw)
+            except Exception as e: result=(type(e).__name__,str(e))
+            print(fn.__name__,i,j,ascii(result))

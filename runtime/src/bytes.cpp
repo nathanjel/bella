@@ -381,8 +381,8 @@ void split_args(Obj self, Args a, const char* name, Obj& sep, std::int64_t& maxs
     Obj given_maxsplit = a.npos > 1 ? a.pos(1) : Obj{};
     sep = a.npos > 0 ? a.pos(0) : None();
     for (std::size_t k = 0; k < a.nkw; ++k) {
-        if (a.kwnames[k] == BELLA_NAME("sep") && a.npos < 1) sep = a.kw(k);
-        else if (a.kwnames[k] == BELLA_NAME("maxsplit") && a.npos < 2) given_maxsplit = a.kw(k);
+        if (kw_is(a.kwnames[k], BELLA_NAME("sep")) && a.npos < 1) sep = a.kw(k);
+        else if (kw_is(a.kwnames[k], BELLA_NAME("maxsplit")) && a.npos < 2) given_maxsplit = a.kw(k);
         else unexpected_keyword(std::string(name) + "()", a.kwnames[k], {"sep", "maxsplit"});
     }
     maxsplit = given_maxsplit.is_unset() ? -1 : ssize_arg(given_maxsplit);
@@ -465,7 +465,7 @@ Ref splitlines_m(Obj self, Args a) {
     if (a.npos + a.nkw > 1) raise_new("TypeError", "splitlines() takes at most 1 argument (" + std::to_string(a.npos + a.nkw) + " given)");
     bool keepends = a.npos == 1 && truth(a.pos(0));
     for (std::size_t k = 0; k < a.nkw; ++k) {
-        if (a.kwnames[k] == BELLA_NAME("keepends") && a.npos == 0) keepends = truth(a.kw(k));
+        if (kw_is(a.kwnames[k], BELLA_NAME("keepends")) && a.npos == 0) keepends = truth(a.kw(k));
         else unexpected_keyword("splitlines()", a.kwnames[k], {"keepends"});
     }
     std::string_view s = bytes_data(self);
@@ -536,7 +536,7 @@ Ref replace_m(Obj self, Args a) {                 // stringlib_replace
     if (a.npos + a.nkw > 3) raise_new("TypeError", "replace() takes at most 3 arguments (" + std::to_string(a.npos + a.nkw) + " given)");
     std::int64_t count = a.npos == 3 ? ssize_arg(a.pos(2)) : -1;
     for (std::size_t k = 0; k < a.nkw; ++k) {
-        if (a.kwnames[k] == BELLA_NAME("count") && a.npos < 3) count = ssize_arg(a.kw(k));
+        if (kw_is(a.kwnames[k], BELLA_NAME("count")) && a.npos < 3) count = ssize_arg(a.kw(k));
         else unexpected_keyword("replace()", a.kwnames[k], {"count"});
     }
     std::string from(buffer_of(a.pos(0))), to(buffer_of(a.pos(1)));
@@ -614,7 +614,7 @@ Ref expandtabs_m(Obj self, Args a) {
     if (a.npos + a.nkw > 1) raise_new("TypeError", "expandtabs() takes at most 1 argument (" + std::to_string(a.npos + a.nkw) + " given)");
     std::int64_t tabsize = a.npos == 1 ? c_int_arg(a.pos(0)) : 8;
     for (std::size_t k = 0; k < a.nkw; ++k) {
-        if (a.kwnames[k] == BELLA_NAME("tabsize") && a.npos == 0) tabsize = c_int_arg(a.kw(k));
+        if (kw_is(a.kwnames[k], BELLA_NAME("tabsize")) && a.npos == 0) tabsize = c_int_arg(a.kw(k));
         else unexpected_keyword("expandtabs()", a.kwnames[k], {"tabsize"});
     }
     const std::string& s = bytes_data(self);
@@ -654,7 +654,7 @@ Ref translate_m(Obj self, Args a) {
     if (a.npos + a.nkw > 2) raise_new("TypeError", "translate() takes at most 2 arguments (" + std::to_string(a.npos + a.nkw) + " given)");
     Obj del = a.npos == 2 ? a.pos(1) : Obj{};
     for (std::size_t k = 0; k < a.nkw; ++k) {
-        if (a.kwnames[k] == BELLA_NAME("delete") && a.npos < 2) del = a.kw(k);
+        if (kw_is(a.kwnames[k], BELLA_NAME("delete")) && a.npos < 2) del = a.kw(k);
         else unexpected_keyword("translate()", a.kwnames[k], {"delete"});
     }
     std::string table;
@@ -694,8 +694,8 @@ Ref hex_m(Obj self, Args a) {                     // _Py_strhex_with_sep
     Obj sep = a.npos > 0 ? a.pos(0) : Obj{};
     Obj per_arg = a.npos > 1 ? a.pos(1) : Obj{};
     for (std::size_t k = 0; k < a.nkw; ++k) {
-        if (a.kwnames[k] == BELLA_NAME("sep") && a.npos < 1) sep = a.kw(k);
-        else if (a.kwnames[k] == BELLA_NAME("bytes_per_sep") && a.npos < 2) per_arg = a.kw(k);
+        if (kw_is(a.kwnames[k], BELLA_NAME("sep")) && a.npos < 1) sep = a.kw(k);
+        else if (kw_is(a.kwnames[k], BELLA_NAME("bytes_per_sep")) && a.npos < 2) per_arg = a.kw(k);
         else unexpected_keyword("hex()", a.kwnames[k], {"sep", "bytes_per_sep"});
     }
     std::int64_t per = per_arg.is_unset() ? 1 : ssize_arg(per_arg);
@@ -1994,22 +1994,38 @@ Ref encode_with(Obj text, const std::string* encoding, const std::string* errors
     }
     return registry_call(codec_hooks().text_encode, text, *encoding, errors);
 }
-std::string text_argument(Obj v, const std::string& function, const char* name) {
+// The clinic's str converter for a C string (PyUnicode_AsUTF8AndSize, then the string's length against strlen): a lone
+// surrogate is the UTF-8 codec's own error, raised before an embedded null is looked for and whatever the call would have
+// done with the name (review A92, RL-1323). Only a str of wide characters can hold one
+const std::string& c_string(Obj v) {
     const Str* s = as_str(v);
-    if (s == nullptr) raise_new("TypeError", function + "() argument '" + name + "' must be str, not " + bad_argument_type(v));
+    if (s->width > 1) (void)encode_utf8(s, v, "strict");
     no_null(s->text);
     return s->text;
 }
+std::string text_argument(Obj v, const std::string& function, const char* name) {
+    if (as_str(v) == nullptr) raise_new("TypeError", function + "() argument '" + name + "' must be str, not " + bad_argument_type(v));
+    return c_string(v);
+}
+// _PyArg_UnpackKeywords for N optional parameters given by position or by name: the call is bound, with the parser's errors
+// in its order, before any value is converted (review A92, RL-1322). Without keywords the values are where they stand
+template <std::size_t N>
+std::array<Obj, N> bound(Args a, const char* function, std::initializer_list<const char*> names) {
+    std::array<Obj, N> out{};
+    if (a.nkw == 0 && a.npos <= N) {
+        for (std::size_t i = 0; i < a.npos; ++i) out[i] = a.pos(i);
+        return out;
+    }
+    Ref got = clinic_unpack(function, names, 0, 0, static_cast<int>(N), a);
+    const auto& items = static_cast<List*>(got.get().object())->items;
+    for (std::size_t i = 0; i < N; ++i) out[i] = items[i] == absent() ? Obj{} : items[i];
+    return out;                                  // the call's own references keep the values
+}
 // (encoding='utf-8', errors='strict'), by position or by name; one not given stays unset, as the C string stays NULL
 void codec_args(Args a, const std::string& function, std::optional<std::string>& encoding, std::optional<std::string>& errors) {
-    if (a.npos > 2) raise_new("TypeError", function + "() takes at most 2 arguments (" + std::to_string(a.npos + a.nkw) + " given)");
-    if (a.npos > 0) encoding = text_argument(a.pos(0), function, "encoding");
-    if (a.npos > 1) errors = text_argument(a.pos(1), function, "errors");
-    for (std::size_t k = 0; k < a.nkw; ++k) {
-        if (a.kwnames[k] == BELLA_NAME("encoding") && a.npos < 1) encoding = text_argument(a.kw(k), function, "encoding");
-        else if (a.kwnames[k] == BELLA_NAME("errors") && a.npos < 2) errors = text_argument(a.kw(k), function, "errors");
-        else unexpected_keyword(function + "()", a.kwnames[k], {"encoding", "errors"});
-    }
+    const std::array<Obj, 2> given = bound<2>(a, function.c_str(), {"encoding", "errors"});
+    if (!given[0].is_unset()) encoding = text_argument(given[0], function, "encoding");
+    if (!given[1].is_unset()) errors = text_argument(given[1], function, "errors");
 }
 Ref decode_m(Obj self, Args a) {
     std::optional<std::string> encoding, errors;
@@ -2026,25 +2042,10 @@ Ref str_encode_m(Obj self, Args a) {
 // ---- construction ----
 struct SourceArgs { Obj source, encoding, errors; };
 SourceArgs source_args(Args a, const char* function) {
-    SourceArgs out;
-    if (a.npos + a.nkw > 3) raise_new("TypeError", std::string(function) + "() takes at most 3 arguments (" + std::to_string(a.npos + a.nkw) + " given)");
-    if (a.npos > 0) out.source = a.pos(0);
-    if (a.npos > 1) out.encoding = a.pos(1);
-    if (a.npos > 2) out.errors = a.pos(2);
-    for (std::size_t k = 0; k < a.nkw; ++k) {
-        Obj* slot = a.kwnames[k] == BELLA_NAME("source") ? &out.source : a.kwnames[k] == BELLA_NAME("encoding") ? &out.encoding : a.kwnames[k] == BELLA_NAME("errors") ? &out.errors : nullptr;
-        if (slot == nullptr) unexpected_keyword(std::string(function) + "()", a.kwnames[k], {"source", "encoding", "errors"});
-        if (!slot->is_unset())
-            raise_new("TypeError", "argument for " + std::string(function) + "() given by name ('" + a.kwnames[k]->text + "') and position (" +
-                                       std::to_string(a.kwnames[k] == BELLA_NAME("source") ? 1 : a.kwnames[k] == BELLA_NAME("encoding") ? 2 : 3) + ")");
-        *slot = a.kw(k);
-    }
-    if (!out.encoding.is_unset() && as_str(out.encoding) == nullptr)
-        raise_new("TypeError", std::string(function) + "() argument 'encoding' must be str, not " + bad_argument_type(out.encoding));
-    if (!out.encoding.is_unset()) no_null(name_arg(out.encoding)->text);
-    if (!out.errors.is_unset() && as_str(out.errors) == nullptr)
-        raise_new("TypeError", std::string(function) + "() argument 'errors' must be str, not " + bad_argument_type(out.errors));
-    if (!out.errors.is_unset()) no_null(name_arg(out.errors)->text);
+    const std::array<Obj, 3> given = bound<3>(a, function, {"source", "encoding", "errors"});
+    SourceArgs out{given[0], given[1], given[2]};
+    if (!out.encoding.is_unset()) text_argument(out.encoding, function, "encoding");
+    if (!out.errors.is_unset()) text_argument(out.errors, function, "errors");
     return out;
 }
 std::string encoded_source(const SourceArgs& s) {
@@ -2054,7 +2055,8 @@ std::string encoded_source(const SourceArgs& s) {
     Ref made = encode_with(s.source, encoding ? &*encoding : nullptr, errors ? &*errors : nullptr);
     return bytes_data(made.get());
 }
-std::string from_iterator(Obj it, const char* range_message, std::int64_t hint = -1) {
+// `of_str`: the words for an item that is no integer when the source is a str (bytearray.extend's)
+std::string from_iterator(Obj it, const char* range_message, std::int64_t hint = -1, const char* of_str = nullptr) {
     std::string out;
     if (hint > 0) {                                  // the writer's first size is the hint: MemoryError at once where no host has it (RL-1304)
         try {
@@ -2065,7 +2067,18 @@ std::string from_iterator(Obj it, const char* range_message, std::int64_t hint =
             raise_no_memory();
         }
     }
-    for (Ref v = for_next(it); !is_end(v); v = next_after(v, it)) out += static_cast<char>(byte_value(v.get(), range_message));
+    for (Ref v = for_next(it); !is_end(v); v = next_after(v, it)) {
+        if (of_str == nullptr) {
+            out += static_cast<char>(byte_value(v.get(), range_message));
+            continue;
+        }
+        try {                                        // bytearray_extend_impl: _getbytevalue's TypeError, not PyIter_Next's (RL-1317)
+            out += static_cast<char>(byte_value(v.get(), range_message));
+        } catch (const PyError& e) {
+            if (!isinstance(e.exc.get(), exception_class("TypeError"))) rethrow(e);
+            raise_new("TypeError", of_str);
+        }
+    }
     return out;
 }
 Ref bytes_new_exact(Args rest);
@@ -2120,10 +2133,9 @@ Ref bytes_new_exact(Args rest) {
         it = iter(x);
     } catch (const PyError& e) {
         if (!isinstance(e.exc.get(), exception_class("TypeError"))) rethrow(e);
-        raise_new("TypeError", "cannot convert '" + type_of(x)->name + "' object to bytes");
+        raise_new("TypeError", "cannot convert '" + name_cut(type_of(x)->name, 200) + "' object to bytes");
     }
-    const std::int64_t hint = length_hint(x);    // _PyBytes_FromIterator: the iterator first, then the hint
-    return bytes_new(from_iterator(it.get(), "bytes must be in range(0, 256)", hint));
+    return bytes_from_iterator(it.get(), x);     // the iterator first, then the hint
 }
 Ref bytearray_new_m(Obj self, Args a) {           // tp_new: an empty one; __init__ fills it (a subclass's: its storage beside the octets)
     ClassObject* cls = new_wrapper_class(a, static_cast<ClassObject*>(self.object()));
@@ -2138,14 +2150,13 @@ void can_resize(Obj self, std::size_t size) {     // as PyByteArray_Resize asks 
 }
 Ref bytearray_init_m(Obj self, Args a) {          // bytearray___init___impl
     SourceArgs s = source_args(a, "bytearray");
-    can_resize(self, 0);                         // Empty previous contents (yes, do this first of all!)
+    not_exported(self);                          // any export refuses the call, whatever the source and the size
     std::string& out = bytes_data(self);
+    out.clear();                                 // "Empty any previous contents (do this first of all!)": what the source's
+                                                 // code sees, and what a failure leaves (review A91, RL-1313)
     if ((!s.encoding.is_unset() || !s.errors.is_unset()) && s.source.is_unset())
         raise_new("TypeError", !s.encoding.is_unset() ? "encoding without a string argument" : "errors without a string argument");
-    if (s.source.is_unset()) {
-        out.clear();
-        return none_ref();
-    }
+    if (s.source.is_unset()) return none_ref();
     Obj x = s.source;
     if (as_str(x) != nullptr) {
         if (s.encoding.is_unset()) raise_new("TypeError", "string argument without an encoding");
@@ -2170,29 +2181,52 @@ Ref bytearray_init_m(Obj self, Args a) {          // bytearray___init___impl
             return none_ref();
         }
     }
-    if (is_bytes_like(x)) {
+    if (is_bytes_like(x)) {                      // the buffer as it is now: the object itself has just been emptied
         std::string copy = bytes_data(x);
         can_resize(self, copy.size());
         out = std::move(copy);
         return none_ref();
     }
-    if (is_memoryview(x)) {                      // bytearray___init___impl: PyObject_GetBuffer(PyBUF_FULL_RO) and PyBuffer_ToContiguous
+    if (is_memoryview(x)) {                      // PyObject_GetBuffer(PyBUF_FULL_RO) and PyBuffer_ToContiguous
         std::string copy = view_copy(x);
         can_resize(self, copy.size());
         out = std::move(copy);
         return none_ref();
     }
     if (!type_lookup(type_of(x), BELLA_NAME("__buffer__")).is_unset()) throw NotImplemented("[P2+] the buffer protocol (__buffer__)");
+    // An exact list or tuple of exact ints is written in one piece, and a value out of range leaves the bytearray empty;
+    // with any other item it is read as every iterable is
+    if ((is_kind(x, Kind::List) || is_kind(x, Kind::Tuple)) && !is_subclass_instance(x)) {
+        const std::vector<Obj>& items = is_kind(x, Kind::List) ? static_cast<List*>(x.object())->items : static_cast<Tuple*>(x.object())->items;
+        bool exact = true;
+        std::string made;
+        for (Obj item : items) {
+            if (!item.is_small() && !(is_kind(item, Kind::BigInt) && !is_subclass_instance(item))) {   // PyLong_CheckExact
+                exact = false;
+                break;
+            }
+            made += static_cast<char>(byte_value(item, "byte must be in range(0, 256)"));
+        }
+        if (exact) {
+            can_resize(self, made.size());
+            out = std::move(made);
+            return none_ref();
+        }
+    }
     Ref it;
     try {
         it = iter(x);
     } catch (const PyError& e) {
         if (!isinstance(e.exc.get(), exception_class("TypeError"))) rethrow(e);
-        raise_new("TypeError", "cannot convert '" + type_of(x)->name + "' object to bytearray");
+        raise_new("TypeError", "cannot convert '" + name_cut(type_of(x)->name, 200) + "' object to bytearray");
     }
-    std::string made = from_iterator(it.get(), "byte must be in range(0, 256)");
-    can_resize(self, made.size());
-    out = std::move(made);
+    // each byte is appended as it comes: what the iterator's code sees of the bytearray, and what stays when it raises.
+    // An export taken meanwhile refuses the next byte (PyByteArray_Resize)
+    for (Ref v = for_next(it.get()); !is_end(v); v = next_after(v, it.get())) {
+        const char byte = static_cast<char>(byte_value(v.get(), "byte must be in range(0, 256)"));
+        not_exported(self);
+        bytes_data(self).push_back(byte);
+    }
     return none_ref();
 }
 
@@ -2321,13 +2355,9 @@ Ref extend_m(Obj self, Args a) {
         raise_new("TypeError", "can't extend bytearray with " + tp_name_100(x));
     }
     const std::int64_t hint = length_hint(x);        // bytearray_extend_impl: the iterator first, then the hint, which sizes the buffer
-    std::string more;
-    try {
-        more = from_iterator(it.get(), "byte must be in range(0, 256)", hint);
-    } catch (const PyError& e) {
-        if (as_str(x) == nullptr || !isinstance(e.exc.get(), exception_class("TypeError"))) rethrow(e);
-        raise_new("TypeError", "expected iterable of integers; got: 'str'");
-    }
+    std::string more = from_iterator(it.get(), "byte must be in range(0, 256)", hint,
+                                     as_str(x) != nullptr ? "expected iterable of integers; got: 'str'" : nullptr);
+    it = Ref{};                                  // the iterator is let go before the bytes are put in (RL-1316)
     can_resize(self, bytes_data(self).size() + more.size());
     bytes_data(self) += more;
     return none_ref();
@@ -2460,6 +2490,8 @@ Ref unicode_field(Obj self, const char* name) {
 template <int which>
 Ref unicode_get(Obj self) {
     static constexpr std::array<const char*, 5> names{"encoding", "object", "start", "end", "reason"};
+    if ((which == 2 || which == 3) && exception_field(self, names[static_cast<std::size_t>(which)]).is_unset())
+        return Ref::steal(Obj::small(0));        // a Py_ssize_t of the struct: zero in an object __init__ never reached (RL-1325)
     return unicode_field(self, names[static_cast<std::size_t>(which)]);
 }
 // PyMember_SetOne over UnicodeError_members: encoding, object and reason are objects of any type, and deleting one leaves it
@@ -2502,21 +2534,23 @@ Ref unicode_error_init(Obj self, Args a, const char* name, bool decode) {
     if (a.nkw != 0) raise_new("TypeError", type_of(self)->name + "() takes no keyword arguments");   // BaseException_init's: tp_name (RL-1172)
     set_unicode_args(self, a);
     if (a.npos != 5) raise_new("TypeError", "function takes exactly 5 arguments (" + std::to_string(a.npos) + " given)");
-    if (as_str(a.pos(0)) == nullptr) raise_new("TypeError", "argument 1 must be str, not " + type_of(a.pos(0))->name);
+    if (as_str(a.pos(0)) == nullptr) raise_new("TypeError", "argument 1 must be str, not " + bad_argument_type(a.pos(0)));
     // "UUnnU" for the encode error; "UOnnU" for the decode error, whose second argument is any object to the parser: the two
     // indices are converted and the reason checked before the object is asked for its bytes (review A38, RL-867)
-    if (!decode && as_str(a.pos(1)) == nullptr) raise_new("TypeError", "argument 2 must be str, not " + type_of(a.pos(1))->name);
+    if (!decode && as_str(a.pos(1)) == nullptr) raise_new("TypeError", "argument 2 must be str, not " + bad_argument_type(a.pos(1)));
     Ref start = int_from_i64(size_argument(a.pos(2)));   // "n": the two are C integers in the struct, so what the exception has
     Ref end = int_from_i64(size_argument(a.pos(3)));     // is their value as a plain int, whatever class the argument was of (RL-698)
-    if (as_str(a.pos(4)) == nullptr) raise_new("TypeError", "argument 5 must be str, not " + type_of(a.pos(4))->name);
-    if (decode && !is_bytes_like(a.pos(1))) raise_new("TypeError", "a bytes-like object is required, not '" + tp_name_100(a.pos(1)) + "'");
-    set_exception_field(self, "encoding", a.pos(0));
+    if (as_str(a.pos(4)) == nullptr) raise_new("TypeError", "argument 5 must be str, not " + bad_argument_type(a.pos(4)));
+    // the decode error's object: a bytes, or the bytes of any simple buffer (PyObject_GetBuffer(PyBUF_SIMPLE): a memoryview's
+    // own errors for one released or not contiguous; review A92, RL-1324)
+    Ref object = Ref::share(a.pos(1));
     if (decode && !is_kind(a.pos(1), Kind::Bytes)) {
-        Ref copy = bytes_new(bytes_data(a.pos(1)));
-        set_exception_field(self, "object", copy.get());
-    } else {
-        set_exception_field(self, "object", a.pos(1));
+        if (is_memoryview(a.pos(1))) object = bytes_new(simple_view(a.pos(1)));
+        else if (is_bytes_like(a.pos(1))) object = bytes_new(bytes_data(a.pos(1)));
+        else raise_new("TypeError", "a bytes-like object is required, not '" + tp_name_100(a.pos(1)) + "'");
     }
+    set_exception_field(self, "encoding", a.pos(0));
+    set_exception_field(self, "object", object.get());
     set_exception_field(self, "start", start.get());
     set_exception_field(self, "end", end.get());
     set_exception_field(self, "reason", a.pos(4));
@@ -2528,21 +2562,20 @@ Ref translate_error_init(Obj self, Args a) {
     if (a.nkw != 0) raise_new("TypeError", type_of(self)->name + "() takes no keyword arguments");
     set_unicode_args(self, a);
     if (a.npos != 4) raise_new("TypeError", "function takes exactly 4 arguments (" + std::to_string(a.npos) + " given)");
-    if (as_str(a.pos(0)) == nullptr) raise_new("TypeError", "argument 1 must be str, not " + type_of(a.pos(0))->name);
+    if (as_str(a.pos(0)) == nullptr) raise_new("TypeError", "argument 1 must be str, not " + bad_argument_type(a.pos(0)));
     Ref start = int_from_i64(size_argument(a.pos(1)));
     Ref end = int_from_i64(size_argument(a.pos(2)));
-    if (as_str(a.pos(3)) == nullptr) raise_new("TypeError", "argument 4 must be str, not " + type_of(a.pos(3))->name);
+    if (as_str(a.pos(3)) == nullptr) raise_new("TypeError", "argument 4 must be str, not " + bad_argument_type(a.pos(3)));
     set_exception_field(self, "object", a.pos(0));
     set_exception_field(self, "start", start.get());
     set_exception_field(self, "end", end.get());
     set_exception_field(self, "reason", a.pos(3));
     return none_ref();
 }
-std::string text_of(Obj v) {                     // PyObject_Str, which says <NULL> of a member that was deleted
-    if (v.is_unset()) return "<NULL>";
-    Ref s = str_of(v);
-    return name_arg(s.get())->text;
-}
+// PyObject_Str of a member, which says <NULL> of one that was deleted. The three __str__ hold the two strs until the text
+// is made, and let the reason's go first: a str subclass's finaliser runs after the fields were read (review A92, RL-1326)
+Ref member_str(Obj v) { return v.is_unset() ? str_new("<NULL>") : str_of(v); }
+const std::string& text_of(const Ref& s) { return name_arg(s.get())->text; }
 // The object as the three __str__ read it, after str() of the reason and the encoding (which may have changed it):
 // check_unicode_error_attribute
 Obj error_object(Obj self, bool as_bytes) {
@@ -2559,8 +2592,11 @@ std::string character_shown(const Str* object, std::int64_t start) {
 Ref encode_error_str(Obj self, Args a) {            // UnicodeEncodeError_str: the reason's str() first, then the encoding's
     dunder_args(self, a, "__str__", 0);            // a slot wrapper counts its arguments (RL-752)
     if (exception_field(self, "object").is_unset()) return str_new("");
-    std::string reason = text_of(exception_field(self, "reason"));
-    std::string encoding = text_of(exception_field(self, "encoding"));
+    Ref encoding_str, reason_str;
+    reason_str = member_str(exception_field(self, "reason"));
+    encoding_str = member_str(exception_field(self, "encoding"));
+    const std::string& reason = text_of(reason_str);
+    const std::string& encoding = text_of(encoding_str);
     std::int64_t start = 0, end = 0;
     const Str* text = as_str(error_object(self, false));
     start = position_field(self, "start");
@@ -2572,8 +2608,11 @@ Ref encode_error_str(Obj self, Args a) {            // UnicodeEncodeError_str: t
 Ref decode_error_str(Obj self, Args a) {            // UnicodeDecodeError_str
     dunder_args(self, a, "__str__", 0);            // a slot wrapper counts its arguments (RL-752)
     if (exception_field(self, "object").is_unset()) return str_new("");
-    std::string reason = text_of(exception_field(self, "reason"));
-    std::string encoding = text_of(exception_field(self, "encoding"));
+    Ref encoding_str, reason_str;
+    reason_str = member_str(exception_field(self, "reason"));
+    encoding_str = member_str(exception_field(self, "encoding"));
+    const std::string& reason = text_of(reason_str);
+    const std::string& encoding = text_of(encoding_str);
     std::int64_t start = 0, end = 0;
     Obj object = error_object(self, true);
     start = position_field(self, "start");
@@ -2586,7 +2625,8 @@ Ref decode_error_str(Obj self, Args a) {            // UnicodeDecodeError_str
 Ref translate_error_str(Obj self, Args a) {         // UnicodeTranslateError_str
     dunder_args(self, a, "__str__", 0);            // a slot wrapper counts its arguments (RL-752)
     if (exception_field(self, "object").is_unset()) return str_new("");
-    std::string reason = text_of(exception_field(self, "reason"));
+    Ref reason_str = member_str(exception_field(self, "reason"));
+    const std::string& reason = text_of(reason_str);
     std::int64_t start = 0, end = 0;
     const Str* text = as_str(error_object(self, false));
     start = position_field(self, "start");
@@ -2608,6 +2648,10 @@ void unicode_getset(ClassObject* c, const char* name) {
     c->attrs.set(intern(name), Obj::of(member));
 }
 }  // namespace
+Ref bytes_from_iterator(Obj it, Obj source) {    // _PyBytes_FromIterator: the iterator is the caller's, the hint its source's
+    const std::int64_t hint = length_hint(source);
+    return bytes_new(from_iterator(it, "bytes must be in range(0, 256)", hint));
+}
 // PyUnicode_AsUTF8AndSize: a str with a lone surrogate has no UTF-8, and its strict codec's UnicodeEncodeError is raised
 // (a type's name, which CPython converts for tp_name: RL-1121)
 void require_utf8(Obj text) { (void)encode_utf8(as_str(text), text, "strict"); }
@@ -2723,6 +2767,8 @@ Ref bytes_repeat(Obj self, std::int64_t count, bool in_place) {
         raise_new("OverflowError", "repeated bytes are too long");
     }
     if (exact_bytes(self) && (count == 1 || s.empty())) return count <= 0 ? bytes_new("") : Ref::share(self);
+    // bytearray_irepeat: PyByteArray_Resize asks _canresize before it allocates (review A91, RL-1314)
+    if (in_place) can_resize(self, count > 0 ? s.size() * static_cast<std::size_t>(count) : 0);
     std::string out;
     if (count > 0 && !s.empty()) {                   // nothing to copy from an empty one, whatever the count
         std::size_t total = s.size() * static_cast<std::size_t>(count);
@@ -2742,8 +2788,8 @@ Ref str_from_bytes(Obj source, Obj encoding, Obj errors) {   // str(b, encoding,
         raise_new("TypeError", "decoding to str: need a bytes-like object, " + type_of(source)->name + " found");
     std::string copy = is_memoryview(source) ? std::string(simple_view(source)) : bytes_data(source);
     std::optional<std::string> enc, err;
-    if (!encoding.is_unset()) no_null(enc.emplace(name_arg(encoding)->text));
-    if (!errors.is_unset()) no_null(err.emplace(name_arg(errors)->text));
+    if (!encoding.is_unset()) enc.emplace(c_string(encoding));
+    if (!errors.is_unset()) err.emplace(c_string(errors));
     return decode_with(copy, enc ? &*enc : nullptr, err ? &*err : nullptr);
 }
 

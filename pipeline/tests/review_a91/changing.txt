@@ -1,0 +1,41 @@
+# mypy: ignore-errors
+class Decoding(UnicodeDecodeError):
+    start=18
+    end=20
+class Encoding(UnicodeEncodeError):
+    @property
+    def start(self): return 8
+class Translating(UnicodeTranslateError):
+    @property
+    def end(self): return 7
+class Changing:
+    def __init__(self,field,value):
+        self.field=field
+        self.value=value
+    def __str__(self):
+        if self.value=='delete': delattr(current,self.field)
+        else: setattr(current,self.field,self.value)
+        return 'changed'
+class Moving(str):
+    def __del__(self):
+        current.start=2
+        current.end=3
+class Returning:
+    def __str__(self): return Moving('temporary')
+def show(e):
+    try: result=str(e)
+    except Exception as x: result=(type(x).__name__,str(x))
+    return (result,e.start,e.end)
+for cls in (UnicodeDecodeError,UnicodeEncodeError,UnicodeTranslateError,Decoding,Encoding,Translating):
+    args=('xyz',0,1,'r')
+    if issubclass(cls,UnicodeDecodeError): args=('c',b'xyz',0,1,'r')
+    if issubclass(cls,UnicodeEncodeError): args=('c',)+args
+    for target in ('reason','encoding'):
+        for field in ('start','end','object'):
+            for i,value in enumerate((2,0,-1,'delete',None,'','x',b'x',b'',True)):
+                current=cls(*args)
+                setattr(current,target,Changing(field,value))
+                print(cls.__name__,target,field,i,ascii(show(current)))
+        current=cls(*args)
+        setattr(current,target,Returning())
+        print(cls.__name__,target,'return',ascii(show(current)))

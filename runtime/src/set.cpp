@@ -53,6 +53,14 @@ bool equal(Obj stored, Obj key) {
     return truth(r.get());
 }
 
+// set_compare_entry_lock_held, set_add_entry_takeref: a look-up starts again when the comparison left another table or
+// another key at the entry. The C knows a table by its address, so another table of the same size counts (a body swapped
+// in by intersection_update: review A91, RL-1311), but for the eight slots a set holds in itself, which stay the same
+// table whatever was put in them
+bool table_changed(const SetObject* s, const SetObject::Entry* table, std::size_t size, std::size_t k, Obj startkey) {
+    return s->table.size() != size || (size != MINSIZE && s->table.data() != table) || s->table[k].key != startkey;
+}
+
 // the entry holding key, or the end of the table
 std::size_t lookkey(SetObject* s, Obj key, std::int64_t hash) {
 restart:
@@ -66,9 +74,10 @@ restart:
             if (empty(e)) return s->table.size();
             if (active(e) && e.hash == hash) {
                 Obj startkey = e.key;
+                const SetObject::Entry* table = s->table.data();
                 std::size_t size = s->table.size();
                 bool eq = equal(startkey, key);
-                if (s->table.size() != size || s->table[k].key != startkey) goto restart;
+                if (table_changed(s, table, size, k, startkey)) goto restart;
                 if (eq) return k;
             }
             if (probes-- == 0) break;
@@ -118,10 +127,11 @@ restart:
             }
             if (active(e) && e.hash == hash) {
                 Obj startkey = e.key;
+                const SetObject::Entry* table = s->table.data();
                 std::size_t size = s->table.size();
                 bool eq = equal(startkey, key);
                 if (eq) return;
-                if (s->table.size() != size || s->table[k].key != startkey) goto restart;
+                if (table_changed(s, table, size, k, startkey)) goto restart;
             } else if (dummy(e)) {
                 freeslot = k;
             }
@@ -162,13 +172,14 @@ restart:
             if (empty(e)) return false;
             if (active(e) && e.hash == hash) {
                 Obj startkey = e.key;
+                const SetObject::Entry* table = s->table.data();
                 std::size_t size = s->table.size();
                 bool same;
                 {
                     Ref hold = Ref::share(startkey);
                     same = eq(startkey);
                 }
-                if (s->table.size() != size || s->table[k].key != startkey) goto restart;
+                if (table_changed(s, table, size, k, startkey)) goto restart;
                 if (same) return true;
             }
             if (probes-- == 0) break;
@@ -521,8 +532,8 @@ Ref dictview_binary(BinOp op, Obj a, Obj b) {    // dictviews_sub, _PyDictView_I
 }
 Ref dictview_compare(CmpOp op, Obj self, Obj other) {   // dictview_richcompare: against a set, a frozenset or a keys or items view
     if (!is_kind(other, Kind::Set) && !set_like_view(other)) return Ref::steal(Obj::of(NOTIMPLEMENTED));
-    std::size_t len_self = view_len(self);
-    std::size_t len_other = is_kind(other, Kind::Set) ? as_set(other)->used : view_len(other);
+    const auto len_self = static_cast<std::int64_t>(view_len(self));
+    const std::int64_t len_other = object_size(other);   // PyObject_Size: a subclass's own __len__ (RL-1310)
     bool ok = false;
     switch (op) {
         case CmpOp::Eq: ok = len_self == len_other && all_contained_in(self, other); break;
@@ -540,8 +551,8 @@ Ref dictview_isdisjoint_m(Obj self, Args a) {    // dictviews_isdisjoint
     Obj other = a.pos(0);
     if (other == self) return Ref::steal(boolean(view_len(self) == 0));
     if (is_kind(other, Kind::Set) || set_like_view(other)) {   // the shorter is iterated, when the other side is cheap to ask
-        std::size_t len_other = is_kind(other, Kind::Set) ? as_set(other)->used : view_len(other);
-        if (len_other > view_len(self)) std::swap(self, other);
+        const auto len_self = static_cast<std::int64_t>(view_len(self));
+        if (object_size(other) > len_self) std::swap(self, other);   // PyObject_Size, after the view's own length
     }
     Ref it = iter(other);
     for (Ref v = for_next(it.get()); !is_end(v); v = next_after(v, it.get()))
@@ -673,7 +684,7 @@ Ref set_isdisjoint_m(Obj self, Args a) {        // set_isdisjoint_impl
     Obj other = a.pos(0);
     SetObject* so = set_self(self);
     if (other == self) return Ref::steal(boolean(so->used == 0));
-    if (is_kind(other, Kind::Set)) {
+    if (is_kind(other, Kind::Set) && !is_subclass_instance(other)) {   // PyAnySet_CheckExact: a subclass is iterated (RL-1310)
         SetObject* o = set_self(other);
         if (o->used > so->used) std::swap(so, o);
         bool disjoint = true;

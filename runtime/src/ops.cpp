@@ -1072,12 +1072,14 @@ std::int64_t clipped_index(Obj v) {
 // list_preallocate_exact, list_resize): a hint no host has memory for is MemoryError at once and nothing is read, whether
 // the hint is true (`list(range(2**60))`, which had filled the host item by item) or not; a sum past a ssize_t is no
 // hint to the C either (RL-1304)
-template <class Items> static void make_room(Items& items, std::int64_t hint) {
-    if (hint <= 0 || items.size() > static_cast<std::size_t>(PTRDIFF_MAX) - static_cast<std::size_t>(hint)) return;
-    const std::size_t room = items.size() + static_cast<std::size_t>(hint);
+// `before`: the items of the vector that are not the list's (the targets before a starred one: its list is new, RL-1307)
+template <class Items> static void make_room(Items& items, std::int64_t hint, std::size_t before = 0) {
+    const std::size_t have = items.size() - before;
+    if (hint <= 0 || have > static_cast<std::size_t>(PTRDIFF_MAX) - static_cast<std::size_t>(hint)) return;
+    const std::size_t room = have + static_cast<std::size_t>(hint);
     if (room > static_cast<std::size_t>(PTRDIFF_MAX) / sizeof(Obj)) raise_no_memory();
     try {
-        items.reserve(room);
+        items.reserve(before + room);
     } catch (const std::bad_alloc&) {
         raise_no_memory();
     } catch (const std::length_error&) {
@@ -2115,9 +2117,14 @@ static void list_assign_slice(Obj obj, Obj key, Obj value) {
     auto& items = static_cast<List*>(obj.object())->items;
     SliceBounds unpacked = slice_unpack(key);    // PySlice_Unpack once; fitted to the list after the value is made (RL-1169)
     Ref seq;
-    if (value == obj) {                          // a[::-1] = a
+    if (value == obj) {                          // a[:] = a, a[::-1] = a: list_slice of the storage, whatever its __iter__ gives (RL-1312)
         seq = list_new({});
-        list_extend(seq.get(), obj);
+        auto& copy = static_cast<List*>(seq.get().object())->items;
+        copy.reserve(items.size());
+        for (Obj v : items) {
+            incref(v);
+            copy.push_back(v);
+        }
     } else {
         seq = sequence_fast(value, "must assign iterable to extended slice");
     }
@@ -2644,7 +2651,7 @@ void unpack(Obj value, std::span<Ref> targets, int star) {
             // the starred target's list is PySequence_List(it): the iterator is asked for an iterator again, then for its
             // hint, and the items come from what it gave (RL-815); that one goes first when a __next__ raises
             Ref second = iter(it.get());
-            make_room(items, length_hint(it.get()));
+            make_room(items, length_hint(it.get()), items.size());
             for (;;) {
                 Ref v = for_next(second.get());
                 if (is_end(v)) break;
@@ -2896,12 +2903,12 @@ std::int64_t length_hint(Obj v) {
         if (it->of == Iterator::RangeIt && !it->seq.is_unset())    // rangeiter_len: what is left of it
             return std::max<std::int64_t>(0, static_cast<Range*>(it->seq.object())->length - it->pos);
         if (it->of != Iterator::SeqIt || it->seq.is_unset()) return -1;   // what is left of an object in memory: no more than it
-        const std::int64_t pos = it->pos;
-        v = it->seq;                              // the sequence's own length: PySequence_Size, whose TypeError is no hint
+        Ref seq = Ref::share(it->seq);            // the sequence's own length: PySequence_Size, whose TypeError is no hint
+        v = seq.get();
         if ((!is_heap_obj(v) && !is_subclass_instance(v)) || type_lookup(type_of(v), BELLA_NAME("__len__")).is_unset()) return -1;
         try {
             Ref r = call_special(v, "__len__", {});
-            return std::max<std::int64_t>(0, length_value(r.get()) - pos);   // iter_len
+            return std::max<std::int64_t>(0, length_value(r.get()) - it->pos);   // iter_len: the place after the length was asked (RL-1308)
         } catch (const PyError& e) {
             if (!isinstance(e.exc.get(), exception_class("TypeError"))) rethrow(e);
         }
@@ -2916,15 +2923,17 @@ std::int64_t length_hint(Obj v) {
             if (!isinstance(e.exc.get(), exception_class("TypeError"))) rethrow(e);
         }
     }
-    bool has = false;
+    Obj special = type_lookup(type_of(v), BELLA_NAME("__length_hint__"));
+    if (special.is_unset()) return -1;
+    Ref bound = descr_get(special, v, Obj::of(type_of(v)));   // _PyObject_LookupSpecial: what a descriptor raises goes on (RL-1309)
     Ref r;
     try {
-        r = call_special(v, "__length_hint__", {}, &has);
+        r = invoke(bound.get(), Args{});
     } catch (const PyError& e) {
         if (!isinstance(e.exc.get(), exception_class("TypeError"))) rethrow(e);
         return -1;
     }
-    if (!has || r.get() == Obj::of(NOTIMPLEMENTED)) return -1;
+    if (r.get() == Obj::of(NOTIMPLEMENTED)) return -1;
     std::int64_t n;
     if (is_int(r.get()) && !int_fits_i64(r.get(), n)) raise_new("OverflowError", "Python int too large to convert to C ssize_t");
     if (!int_fits_i64(r.get(), n))

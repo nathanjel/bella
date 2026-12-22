@@ -40,6 +40,7 @@ C-3-118_a_call_that_gives_a_function_its_positional_parameters.py
 C-3-119_sum_over_a_list_or_a_tuple_and_the_iterator_it_leaves.py
 C-3-120_a_reflected_method_that_is_no_function.py
 C-3-121_a_set_looked_for_in_a_set.py
+C-3-122_a_keywords_name_from_a_mapping.py
 C-3-20_copy_protocol.py
 C-3-24_signatures_at_runtime.py
 C-3-25_calls_and_parameters.py

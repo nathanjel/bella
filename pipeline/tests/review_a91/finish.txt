@@ -1,0 +1,63 @@
+# mypy: ignore-errors
+log = []
+class Iterable:
+    def __iter__(self):
+        log.append("iter")
+        return Recording()
+    def __length_hint__(self):
+        log.append("outer")
+        return 10
+class Recording:
+    def __init__(self):
+        self.i = 0
+    def __iter__(self):
+        log.append("again")
+        return self
+    def __length_hint__(self):
+        log.append("inner")
+        return 9
+    def __next__(self):
+        self.i += 1
+        log.append(self.i)
+        if self.i <= count:
+            return Reporting(self.i)
+        if fault == "next": raise RuntimeError
+        raise StopIteration
+    def __del__(self):
+        log.append(("end",len(target)))
+        if change: target.append(90)
+class Reporting:
+    def __init__(self,i):
+        self.i = i
+    def __index__(self):
+        log.append(("index",self.i))
+        if self.i == 1 and fault == "index": raise LookupError
+        return self.i
+    def __del__(self):
+        log.append(("del",self.i))
+def run():
+    global count, fault, change, target
+    for count in (0,1,2,7,8,9,10,20):
+        for fault in ("none","next","index"):
+            for change in (False,True):
+                for label in ('list','tuple','sorted','extend','init','bytes','bytearray','baextend','bainit','slice','int'):
+                    target = bytearray(b'x') if label.startswith("ba") else [1]
+                    source = Iterable()
+                    log.clear()
+                    try:
+                        if label == "list": list(source)
+                        if label == "tuple": tuple(source)
+                        if label == "sorted": sorted(source,key=lambda x:x.i)
+                        if label == "extend": target.extend(source)
+                        if label == "init": target.__init__(source)
+                        if label == "bytes": bytes(source)
+                        if label == "bytearray": bytearray(source)
+                        if label == "baextend": target.extend(source)
+                        if label == "bainit": target.__init__(source)
+                        if label == "slice": target[:] = source
+                        if label == "int": int.from_bytes(source)
+                        result = "ok"
+                    except Exception as e:
+                        result = type(e).__name__
+                    print(count,fault,change,label,result,len(target),log)
+run()

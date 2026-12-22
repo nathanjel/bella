@@ -1,0 +1,58 @@
+# mypy: ignore-errors
+log = []
+class Producing(type):
+    def __iter__(cls):
+        log.append("iter")
+        return iter((3,4))
+    def __len__(cls):
+        log.append("len")
+        raise TypeError
+    def __length_hint__(cls):
+        log.append("hint")
+        return answer
+class Source(metaclass=Producing):
+    pass
+class Raising:
+    def __get__(self,obj,cls):
+        log.append("get")
+        if isinstance(answer,Exception): raise answer
+        return lambda: answer
+class Binding:
+    __length_hint__ = Raising()
+    def __iter__(self):
+        log.append("iter")
+        return iter([1,2])
+class Sizing:
+    __len__ = Raising()
+    def __iter__(self):
+        log.append("iter")
+        return iter([1,2])
+    def __length_hint__(self):
+        log.append("hint")
+        return 2
+class RecordingList(list):
+    __len__ = Raising()
+class RecordingTuple(tuple):
+    __len__ = Raising()
+class RecordingSet(set):
+    __len__ = Raising()
+class RecordingDict(dict):
+    __len__ = Raising()
+class RecordingBytes(bytes):
+    __len__ = Raising()
+def run():
+    global answer
+    for i,answer in enumerate([None,1,-1,2.0,"3",True,NotImplemented,TypeError("lookup"),ValueError("lookup"),AttributeError("lookup")]):
+        for n,x in enumerate((Source,Binding(),Sizing(),RecordingList([1,2]),RecordingTuple([1,2]),RecordingSet([1,2]),RecordingDict({1:2}),RecordingBytes(b"ab"))):
+            for name,op in [
+                ("list",lambda:list(x)),("init",lambda:dest.__init__(x)),("extend",lambda:dest.extend(x)),
+                ("tuple",lambda:tuple(x)),("slice",lambda:dest.__setitem__(slice(None),x)),
+                ("display",lambda:[*x,*x]),("sorted",lambda:sorted(x)),("bytes",lambda:bytes(x)),
+                ("bytearray",lambda:bytearray(x)),("baextend",lambda:buf.extend(x))]:
+                dest = [7]
+                buf = bytearray(b'X')
+                log.clear()
+                try: result = op()
+                except Exception as e: result = type(e).__name__,str(e)
+                print(i,n,name,result,dest,buf,log)
+run()

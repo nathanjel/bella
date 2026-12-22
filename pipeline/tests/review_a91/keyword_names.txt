@@ -1,0 +1,172 @@
+"""A keyword's name that is not the interned one: every built-in that takes keywords, called through ** with a name
+built at run time (find_keyword in Python/getargs.c compares the text when the pointer misses)."""
+import bisect
+import collections
+import functools
+import heapq
+import io
+import itertools
+import json
+import math
+import operator
+import os
+import re
+import struct
+import sys
+import textwrap
+
+
+def made(name):
+    return "".join([name[:1], name[1:]])       # a str equal to the name and not the interned one
+
+
+def show(tag, call):
+    try:
+        got = call()
+        if isinstance(got, (map, zip, enumerate, filter, itertools.accumulate, itertools.groupby, itertools.product,
+                            itertools.zip_longest, itertools.count, itertools.repeat, itertools.combinations,
+                            itertools.permutations, itertools.compress, itertools.batched, itertools.islice)):
+            got = list(itertools.islice(got, 5))
+            got = [(k, list(g)) if isinstance(g, itertools._grouper) else (k, g) for k, g in got] if tag.startswith("groupby") else got
+        print(tag, ascii(got) if not isinstance(got, io.IOBase) else type(got).__name__)
+    except Exception as e:
+        print(tag, type(e).__name__)
+
+
+class Plain:
+    def method(self, alpha=1, *, beta=2, **rest):
+        return alpha, beta, sorted(rest)
+
+    def __init__(self, first=0, **rest):
+        self.first = first
+        self.rest = sorted(rest)
+
+
+def function(alpha, beta=2, *, gamma=3, **rest):
+    return alpha, beta, gamma, sorted(rest)
+
+
+ROWS = [
+    ("bytes.split", lambda n: b"a b c".split(**{n("sep"): b" "}), ["sep", "maxsplit", "bad"]),
+    ("bytes.split2", lambda n: b"a b c".split(**{n("maxsplit"): 1}), ["x"]),
+    ("bytes.rsplit", lambda n: b"a b c".rsplit(**{n("sep"): b" ", n("maxsplit"): 1}), ["x"]),
+    ("bytearray.split", lambda n: bytearray(b"a b c").split(**{n("sep"): b" ", n("maxsplit"): 1}), ["x"]),
+    ("bytes.splitlines", lambda n: b"a\nb".splitlines(**{n("keepends"): True}), ["x"]),
+    ("bytearray.splitlines", lambda n: bytearray(b"a\nb").splitlines(**{n("keepends"): True}), ["x"]),
+    ("bytes.replace", lambda n: b"aaa".replace(b"a", b"b", **{n("count"): 2}), ["x"]),
+    ("bytearray.replace", lambda n: bytearray(b"aaa").replace(b"a", b"b", **{n("count"): 2}), ["x"]),
+    ("bytes.expandtabs", lambda n: b"a\tb".expandtabs(**{n("tabsize"): 3}), ["x"]),
+    ("bytes.translate", lambda n: b"abc".translate(None, **{n("delete"): b"b"}), ["x"]),
+    ("bytes.hex", lambda n: b"abcd".hex(**{n("sep"): ":", n("bytes_per_sep"): 2}), ["x"]),
+    ("bytearray.hex", lambda n: bytearray(b"abcd").hex(**{n("sep"): ":"}), ["x"]),
+    ("memoryview.hex", lambda n: memoryview(b"abcd").hex(**{n("sep"): ":"}), ["x"]),
+    ("bytes.decode", lambda n: b"x".decode(**{n("encoding"): "ascii", n("errors"): "strict"}), ["x"]),
+    ("bytearray.decode", lambda n: bytearray(b"x").decode(**{n("encoding"): "ascii"}), ["x"]),
+    ("str.encode", lambda n: "x".encode(**{n("encoding"): "ascii", n("errors"): "strict"}), ["x"]),
+    ("bytes", lambda n: bytes(**{n("source"): "x", n("encoding"): "ascii", n("errors"): "strict"}), ["x"]),
+    ("bytes.pos", lambda n: bytes("x", **{n("encoding"): "ascii"}), ["x"]),
+    ("bytearray", lambda n: bytearray(**{n("source"): "x", n("encoding"): "ascii"}), ["x"]),
+    ("str", lambda n: str(**{n("object"): b"x", n("encoding"): "ascii", n("errors"): "strict"}), ["x"]),
+    ("str.pos", lambda n: str(b"x", **{n("errors"): "strict"}), ["x"]),
+    ("list.sort", lambda n: (lambda v: (v.sort(**{n("key"): abs, n("reverse"): True}), v)[1])([1, -3, 2]), ["x"]),
+    ("sorted", lambda n: sorted([1, -3, 2], **{n("key"): abs, n("reverse"): True}), ["x"]),
+    ("str.split", lambda n: "a b c".split(**{n("sep"): " ", n("maxsplit"): 1}), ["x"]),
+    ("str.rsplit", lambda n: "a b c".rsplit(**{n("sep"): " ", n("maxsplit"): 1}), ["x"]),
+    ("str.splitlines", lambda n: "a\nb".splitlines(**{n("keepends"): True}), ["x"]),
+    ("str.expandtabs", lambda n: "a\tb".expandtabs(**{n("tabsize"): 3}), ["x"]),
+    ("str.replace", lambda n: "aaa".replace("a", "b", **{n("count"): 2}), ["x"]),
+    ("str.format", lambda n: "{alpha}".format(**{n("alpha"): 1}), ["x"]),
+    ("str.format_map", lambda n: "{alpha}".format_map({n("alpha"): 1}), []),
+    ("int", lambda n: int("11", **{n("base"): 2}), ["x"]),
+    ("int.to_bytes", lambda n: (258).to_bytes(**{n("length"): 2, n("byteorder"): "big", n("signed"): False}), ["x"]),
+    ("int.from_bytes", lambda n: int.from_bytes(b"\x01\x02", **{n("byteorder"): "big", n("signed"): False}), ["x"]),
+    ("int.from_bytes2", lambda n: int.from_bytes(**{n("bytes"): b"\x01\x02"}), ["x"]),
+    ("complex", lambda n: complex(**{n("real"): 1, n("imag"): 2}), ["x"]),
+    ("round", lambda n: round(1.26, **{n("ndigits"): 1}), ["x"]),
+    ("float.round", lambda n: (1.26).__round__(**{n("ndigits"): 1}), ["x"]),
+    ("pow", lambda n: pow(**{n("base"): 2, n("exp"): 5, n("mod"): 7}), ["x"]),
+    ("sum", lambda n: sum([1, 2], **{n("start"): 10}), ["x"]),
+    ("max", lambda n: max([1, -3], **{n("key"): abs, n("default"): 0}), ["x"]),
+    ("min", lambda n: min([], **{n("default"): 0}), ["x"]),
+    ("enumerate", lambda n: enumerate(**{n("iterable"): "ab", n("start"): 5}), ["x"]),
+    ("zip", lambda n: zip("ab", "cd", **{n("strict"): True}), ["x"]),
+    ("map", lambda n: map(operator.add, [1], [2], **{n("strict"): True}), ["x"]),
+    ("print", lambda n: print("a", "b", **{n("sep"): "-", n("end"): "!\n", n("file"): sys.stdout, n("flush"): True}), ["x"]),
+    ("open", lambda n: open(os.devnull, **{n("mode"): "r", n("encoding"): "ascii", n("errors"): "strict", n("newline"): ""}).close(), ["x"]),
+    ("dict", lambda n: dict(**{n("alpha"): 1}), []),
+    ("dict.update", lambda n: (lambda d: (d.update(**{n("alpha"): 1}), d)[1])({}), []),
+    ("dict.pos", lambda n: dict([("b", 2)], **{n("alpha"): 1}), []),
+    ("type", lambda n: type("T", (), {}, **{n("metaclass"): type}).__name__, []),
+    ("property", lambda n: type(property(**{n("fget"): None, n("doc"): "d"})).__name__, ["x"]),
+    ("memoryview", lambda n: bytes(memoryview(**{n("object"): b"x"})), ["x"]),
+    ("memoryview.cast", lambda n: memoryview(b"abcd").cast(**{n("format"): "B", n("shape"): [4]}).shape, ["x"]),
+    ("memoryview.tobytes", lambda n: memoryview(b"abcd").tobytes(**{n("order"): "C"}), ["x"]),
+    ("compile", lambda n: type(compile(**{n("source"): "1", n("filename"): "f", n("mode"): "eval"})).__name__, ["x"]),
+    ("function", lambda n: function(**{n("alpha"): 1, n("gamma"): 5, n("delta"): 0}), []),
+    ("function.dup", lambda n: function(1, **{n("alpha"): 1}), []),
+    ("method", lambda n: Plain().method(**{n("alpha"): 1, n("beta"): 5, n("delta"): 0}), []),
+    ("class", lambda n: (lambda p: (p.first, p.rest))(Plain(**{n("first"): 1, n("other"): 2})), []),
+    ("partial", lambda n: functools.partial(function, **{n("alpha"): 1})(**{n("beta"): 7}), []),
+    ("reduce", lambda n: functools.reduce(operator.add, [1, 2], **{n("initial"): 10}), ["x"]),
+    ("lru_cache", lambda n: functools.lru_cache(**{n("maxsize"): 2, n("typed"): True})(abs)(-1), ["x"]),
+    ("deque", lambda n: collections.deque(**{n("iterable"): "abc", n("maxlen"): 2}), ["x"]),
+    ("defaultdict", lambda n: collections.defaultdict(int, **{n("alpha"): 1}), []),
+    ("OrderedDict", lambda n: collections.OrderedDict(**{n("alpha"): 1}), []),
+    ("OrderedDict.move", lambda n: (lambda d: (d.move_to_end("a", **{n("last"): False}), list(d))[1])(collections.OrderedDict(b=1, a=2)), ["x"]),
+    ("OrderedDict.pop", lambda n: collections.OrderedDict(b=1).popitem(**{n("last"): False}), ["x"]),
+    ("Counter", lambda n: collections.Counter(**{n("alpha"): 1}), []),
+    ("namedtuple", lambda n: collections.namedtuple("P", "x y", **{n("defaults"): (1,)})(**{n("x"): 5}), ["bad"]),
+    ("accumulate", lambda n: itertools.accumulate([1, 2], **{n("func"): operator.mul, n("initial"): 5}), ["x"]),
+    ("groupby", lambda n: itertools.groupby([1, -1, 2], **{n("key"): abs}), ["x"]),
+    ("product", lambda n: itertools.product("ab", **{n("repeat"): 2}), ["x"]),
+    ("zip_longest", lambda n: itertools.zip_longest("ab", "c", **{n("fillvalue"): 0}), ["x"]),
+    ("count", lambda n: itertools.count(**{n("start"): 3, n("step"): 2}), ["x"]),
+    ("repeat", lambda n: itertools.repeat(**{n("object"): 1, n("times"): 2}), ["x"]),
+    ("combinations", lambda n: itertools.combinations(**{n("iterable"): "abc", n("r"): 2}), ["x"]),
+    ("permutations", lambda n: itertools.permutations("abc", **{n("r"): 2}), ["x"]),
+    ("compress", lambda n: itertools.compress(**{n("data"): "abc", n("selectors"): [1, 0, 1]}), ["x"]),
+    ("batched", lambda n: itertools.batched("abcd", 3, **{n("strict"): False}), ["x"]),
+    ("isclose", lambda n: math.isclose(1.0, 1.1, **{n("rel_tol"): 0.2, n("abs_tol"): 0.0}), ["x"]),
+    ("prod", lambda n: math.prod([2, 3], **{n("start"): 2}), ["x"]),
+    ("nlargest", lambda n: heapq.nlargest(1, [1, -3], **{n("key"): abs}), ["x"]),
+    ("bisect", lambda n: bisect.bisect([1, 2, 3], 2, **{n("lo"): 0, n("hi"): 3, n("key"): None}), ["x"]),
+    ("insort", lambda n: (lambda v: (bisect.insort(v, 2, **{n("key"): abs}), v)[1])([1, 3]), ["x"]),
+    ("json.dumps", lambda n: json.dumps({"a": 1}, **{n("indent"): 1, n("sort_keys"): True}), ["x"]),
+    ("json.loads", lambda n: json.loads("1.5", **{n("parse_float"): str}), ["x"]),
+    ("re.compile", lambda n: re.compile("a", **{n("flags"): re.I}).flags, ["x"]),
+    ("re.sub", lambda n: re.sub("a", "b", "aaa", **{n("count"): 2}), ["x"]),
+    ("re.split", lambda n: re.split(" ", "a b c", **{n("maxsplit"): 1}), ["x"]),
+    ("pattern.sub", lambda n: re.compile("a").sub("b", "aaa", **{n("count"): 2}), ["x"]),
+    ("pattern.search", lambda n: re.compile("a").search(**{n("string"): "ba", n("pos"): 1}).start(), ["x"]),
+    ("StringIO", lambda n: io.StringIO(**{n("initial_value"): "a", n("newline"): "\n"}).getvalue(), ["x"]),
+    ("BytesIO", lambda n: io.BytesIO(**{n("initial_bytes"): b"a"}).getvalue(), ["x"]),
+    ("struct.pack_into", lambda n: (lambda b: (struct.pack_into("B", b, **{n("offset"): 0}), b))(bytearray(1)), []),
+    ("struct.unpack_from", lambda n: struct.unpack_from("B", **{n("buffer"): b"ab", n("offset"): 1}), ["x"]),
+    ("textwrap", lambda n: textwrap.wrap("a b c", **{n("width"): 3}), ["x"]),
+    ("os.fsencode", lambda n: os.fsencode(**{n("filename"): "a"}), ["x"]),
+    ("os.getenv", lambda n: os.getenv("BELLA_ABSENT", **{n("default"): "d"}), ["x"]),
+    ("os.strerror", lambda n: type(os.strerror(**{n("code"): 2})).__name__, ["x"]),
+    ("AttributeError", lambda n: (lambda e: (e.name, e.obj))(AttributeError("m", **{n("name"): "a", n("obj"): 1})), ["x"]),
+    ("NameError", lambda n: NameError("m", **{n("name"): "a"}).name, ["x"]),
+    ("ImportError", lambda n: (lambda e: (e.name, e.path, e.name_from))(ImportError("m", **{n("name"): "a", n("path"): "p", n("name_from"): "f"})), ["x"]),
+    ("range.count", lambda n: range(3).index(**{}), []),
+    ("getattr", lambda n: getattr(Plain(), n("first")), []),
+    ("setattr", lambda n: (lambda p: (setattr(p, n("first"), 9), p.first, p.__dict__[made("first")]))(Plain()), []),
+    ("hasattr", lambda n: hasattr(Plain(), n("__dict__")), []),
+    ("getattr.class", lambda n: getattr(Plain(), n("__class__")).__name__, []),
+    ("getattr.dict", lambda n: sorted(getattr(Plain(), n("__dict__"))), []),
+    ("delattr", lambda n: (lambda p: (delattr(p, n("first")), sorted(p.__dict__))[1])(Plain()), []),
+    ("globals", lambda n: globals()[n("ROWS")] is ROWS, []),
+    ("operator.attrgetter", lambda n: operator.attrgetter(n("first"))(Plain()), []),
+    ("operator.methodcaller", lambda n: operator.methodcaller(n("method"), **{n("alpha"): 4})(Plain()), []),
+    ("type.setattr", lambda n: (setattr(Plain, n("__doc__"), "d"), Plain.__doc__)[1], []),
+    ("vars", lambda n: vars(Plain())[n("first")], []),
+    ("super", lambda n: getattr(super(Plain, Plain()), n("__class__")).__name__, []),
+]
+
+for tag, call, bad in ROWS:
+    show(tag, lambda: call(made))
+    show(tag + " interned", lambda: call(sys.intern))
+    show(tag + " literal", lambda: call(lambda name: name))
+    if bad:
+        show(tag + " unknown", lambda: call(lambda name: made(name + "_")))

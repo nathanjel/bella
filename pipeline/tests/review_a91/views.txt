@@ -1,0 +1,77 @@
+# mypy: ignore-errors
+from collections.abc import Set
+import operator
+log = []
+class Delegating(Set):
+    def __init__(self, values):
+        self.values = list(values)
+    def __len__(self):
+        log.append("length")
+        return len(self.values)
+    def __iter__(self):
+        log.append("walk")
+        return iter(self.values)
+    def __contains__(self, item):
+        log.append(type(item).__name__)
+        return item in self.values
+class Reporting(set):
+    def __len__(self):
+        log.append("len")
+        return reported
+    def __iter__(self):
+        log.append("iter")
+        return iter(values)
+    def __contains__(self,item):
+        log.append("in")
+        return super().__contains__(item)
+class HashingSet(set):
+    def __hash__(self):
+        log.append("hash")
+        if raising: raise TypeError("no")
+        return hash(frozenset(self))
+def run():
+    global raising, values, reported
+    for raising in [False,True]:
+        for reported in [0,1,3]:
+            for values in [[set()],[{1}],[HashingSet()],[HashingSet([1])],[1,set()]]:
+                for name,make in [
+                    ("list",lambda:values),("abc",lambda:Delegating(values)),
+                    ("override",lambda:Reporting([1])),("keys",lambda:{hashed:1}.keys()),
+                    ("items",lambda:{1:hashed}.items()),("set",lambda:{hashed}),("frozen",lambda:frozenset([hashed]))]:
+                    raising_before = raising
+                    raising = False
+                    hashed = HashingSet()
+                    other = make()
+                    raising = raising_before
+                    for mode in range(19):
+                        target = {1,frozenset()}
+                        original = target
+                        d = {1:2,frozenset():3}
+                        view = d.keys()
+                        log.clear()
+                        try:
+                            result = None
+                            if mode == 0: target -= other
+                            if mode == 1: target &= other
+                            if mode == 2: target ^= other
+                            if mode == 3: result = target.issubset(other)
+                            if mode == 4: result = target.issuperset(other)
+                            if mode == 5: result = target.isdisjoint(other)
+                            if mode == 6: target.difference_update(other)
+                            if mode == 7: result = view.isdisjoint(other)
+                            if mode == 8: result = view == other
+                            if mode == 9: result = view >= other
+                            if mode == 10: result = view & other
+                            if mode == 11: result = view - other
+                            if mode == 12: result = view ^ other
+                            if mode == 13: result = set() in other
+                            if mode == 14: result = operator.contains(other,{1})
+                            if mode == 15: result = d.items().isdisjoint(other)
+                            if mode == 16: result = target.issubset(iter(other))
+                            if mode == 17: result = other <= view
+                            if mode == 18: result = view <= other
+                            out = result if result is None or isinstance(result,bool) else len(result)
+                        except Exception as e:
+                            out = type(e).__name__,str(e)
+                        print(raising,reported,type(values[0]).__name__,name,mode,out,len(target),len(original),log)
+run()

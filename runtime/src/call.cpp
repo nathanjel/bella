@@ -1918,11 +1918,11 @@ Ref c_str(Obj, Args a) {                         // unicode_new_impl
     Obj x = a.npos > 0 ? a.pos(0) : Obj{}, encoding = a.npos > 1 ? a.pos(1) : Obj{}, errors = a.npos > 2 ? a.pos(2) : Obj{};
     for (std::size_t k = 0; k < a.nkw; ++k) {
         const Str* name = a.kwnames[k];
-        Obj* slot = name == BELLA_NAME("object") ? &x : name == BELLA_NAME("encoding") ? &encoding : name == BELLA_NAME("errors") ? &errors : nullptr;
+        Obj* slot = kw_is(name, BELLA_NAME("object")) ? &x : kw_is(name, BELLA_NAME("encoding")) ? &encoding : kw_is(name, BELLA_NAME("errors")) ? &errors : nullptr;
         if (slot == nullptr) unexpected_keyword("str()", name, {"object", "encoding", "errors"});
         if (!slot->is_unset())
             raise_new("TypeError", "argument for str() given by name ('" + name->text + "') and position (" +
-                                       std::to_string(name == BELLA_NAME("object") ? 1 : name == BELLA_NAME("encoding") ? 2 : 3) + ")");
+                                       std::to_string(kw_is(name, BELLA_NAME("object")) ? 1 : kw_is(name, BELLA_NAME("encoding")) ? 2 : 3) + ")");
         *slot = a.kw(k);
     }
     if (!encoding.is_unset() && as_str(encoding) == nullptr)

@@ -1,0 +1,66 @@
+# mypy: ignore-errors
+log = []
+class Text(str):
+    def __iter__(self):
+        log.append("iter")
+        if issue == "iter": raise TypeError("iter")
+        return stream()
+    def __len__(self):
+        log.append("len")
+        if issue == "len": raise ValueError
+        return 2
+class Indexed:
+    def __index__(self):
+        log.append("index")
+        if issue == "index": raise TypeError("index")
+        if issue == "overflow": raise OverflowError("overflow")
+        if issue == "range": return -1
+        return 7
+def stream():
+    yield Indexed()
+    log.append("more")
+    if issue == "next": raise TypeError("next")
+    if issue == "late": raise RuntimeError("late")
+    yield 11
+class Producing:
+    def __iter__(self):
+        log.append("iter")
+        if issue == "iter": raise TypeError("iter")
+        return stream()
+    def __length_hint__(self):
+        log.append("hint")
+        if issue == "len": raise ValueError
+        return 3
+class Counted(Producing):
+    def __index__(self):
+        log.append("count")
+        if issue == "index": raise TypeError
+        return 5
+class Items(list):
+    def __iter__(self):
+        log.append("iter")
+        return stream()
+    def __len__(self):
+        log.append("len")
+        return 3
+def run():
+    global issue
+    for issue in ("ok","len","iter","range","overflow","index","next","late"):
+        for factory in (Producing,Counted,Text,Items,stream):
+            for mode in range(7):
+                x = factory()
+                out = bytearray(b'X')
+                log.clear()
+                try:
+                    result = None
+                    if mode == 0: result = bytes(x)
+                    if mode == 1: result = bytearray(x)
+                    if mode == 2: out.extend(x)
+                    if mode == 3: out[0:1] = x
+                    if mode == 4: result = int.from_bytes(x)
+                    if mode == 5: result = bytes(iter(x))
+                    if mode == 6: result = int.from_bytes(iter(x))
+                except Exception as e:
+                    result = type(e).__name__,str(e)
+                print(issue,factory.__name__,mode,result,out,log)
+run()
