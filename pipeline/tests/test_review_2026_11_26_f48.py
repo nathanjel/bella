@@ -177,9 +177,7 @@ NOT_COMPILED = "bella: not implemented: executing a module the program does not 
 KINDS = ("int", "none", "bytes", "float", "list", "tuple", "strsub", "strsub2", "str")
 HOOKED_NAME = "bella: not implemented: an import by a name whose class overrides str's "
 
-_CODEC = " (not a phase-1 codec: specification section 7)"
-VIEW_STOPS: dict[str, str] = {
-    **{"codecs." + name: "_codecs." + name + _CODEC for name in ("escape_decode", "unicode_escape_decode", "raw_unicode_escape_decode", "charmap_decode")},
+VIEW_STOPS: dict[str, str] = {                   # the escape codecs' rows run since C-7-109, charmap_decode's since C-7-110
     **{"binascii." + name: "binascii." + name for name in ("crc_hqx", "b2a_qp", "a2b_qp", "b2a_uu", "b2a_base85", "b2a_ascii85")},
     **{"binascii." + name: "binascii." + made for name, made in (("a2b_uu", "b2a_uu"), ("a2b_base85", "b2a_base85"), ("a2b_ascii85", "b2a_ascii85"))},
     **{"base64." + name: "binascii." + made for name, made in (("b85encode", "b2a_base85"), ("b85decode", "b2a_base85"), ("a85encode", "b2a_ascii85"),

@@ -158,6 +158,10 @@ C-7-103_datetime_as_the_c_module.py
 C-7-104_reconfigure_and_whole_reads.py
 C-7-105_decimal_as_the_c_module.py
 C-7-106_a_c_types_power_with_a_modulus.py
+C-7-109_the_escape_codecs.py
+C-7-110_the_character_map_codecs.py
+C-7-111_utf_7.py
+C-7-112_the_codecs_written_in_python.py
 C-7-10_files_and_os.py
 C-7-11_process_signals_gc.py
 C-7-12_zlib.py

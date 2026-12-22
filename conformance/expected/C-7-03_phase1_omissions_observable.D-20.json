@@ -7,7 +7,7 @@
  "deviation": "D-20",
  "recorded_with": "3.15.2",
  "authoritative": true,
- "stdout": "pbkdf2_hmac: False | scrypt: False\nbeyond the guaranteed set: []\narchive formats: ['gztar', 'tar', 'zip']\nutf-8 -> utf-8\nlatin1 -> iso8859-1\nascii -> ascii\nutf-16-le -> utf-16-le\nutf_32 -> utf-32\nutf-8-sig -> utf-8-sig\ncp1252 -> LookupError\nkoi8_r -> LookupError\nshift_jis -> LookupError\n",
+ "stdout": "pbkdf2_hmac: False | scrypt: False\nbeyond the guaranteed set: []\narchive formats: ['gztar', 'tar', 'zip']\nutf-8 -> utf-8\nlatin1 -> iso8859-1\nascii -> ascii\nutf-16-le -> utf-16-le\nutf_32 -> utf-32\nutf-8-sig -> utf-8-sig\ncp1252 -> cp1252\nkoi8_r -> koi8-r\nshift_jis -> LookupError\n",
  "stderr": "",
  "exit_code": 0
 }

@@ -3,10 +3,11 @@
 The registry is here as the interpreter's state has it: the search functions, their cache, the error handlers by name. The runtime's
 str.encode and bytes.decode know the names PyUnicode_AsEncodedString and PyUnicode_Decode shortcut; for any other name they come here
 (`_codecs_call("hooks", ...)`), as those go to _PyCodec_EncodeText and _PyCodec_DecodeText. `_start` is the end of _PyCodec_InitRegistry:
-the runtime calls it before the program's first line, and it imports `encodings`, whose search function finds the phase-1 codecs.
+the runtime calls it before the program's first line, and it imports `encodings`, whose search function finds the codecs a
+program has (the manifest's [dynamic.encodings]).
 
-Not written: UTF-7, the escape codecs and charmap (they stop by name), and a handler a program registers when a built-in
-codec would call it.
+Every function of the C module is here (UTF-7, the escape codecs and the character map since C-7-109 to C-7-111; the code-page
+ones are Windows'). Not written: a handler a program registers when a built-in codec would call it.
 """
 
 __all__ = ["_normalize_encoding", "_unregister_error", "ascii_decode", "ascii_encode", "charmap_build", "charmap_decode", "charmap_encode", "decode", "encode",
@@ -18,7 +19,10 @@ __all__ = ["_normalize_encoding", "_unregister_error", "ascii_decode", "ascii_en
 
 __name__ = "_codecs"
 
+__hidden_classes__ = ["EncodingMap"]             # what charmap_build makes of a table: a built-in type of no module's namespace
+
 try:
+    _bella_new_instance                          # noqa: B018  # tp_alloc: this type's __new__ makes its instance
     _tp_name                                     # noqa: B018  # Py_TYPE(obj)->tp_name
     _keyword_suggestion                          # noqa: B018  # _Py_CalculateSuggestions
     _codecs_call                                 # noqa: B018  # the runtime's codecs and what it keeps of an exception, by name
@@ -34,6 +38,7 @@ except NameError:
     def _missing(*args: object) -> Any:
         raise ImportError("this file needs the runtime's primitives")
 
+    _bella_new_instance = object.__new__
     _tp_name: Callable[..., str] = _missing
     _keyword_suggestion: Callable[..., str | None] = _missing
     _codecs_call: Callable[..., Any] = _missing
@@ -669,11 +674,21 @@ def _encoder(name: str, codec: str) -> object:
     return encode_function
 
 
-def _unwritten(name: str, what: str) -> object:
-    def unwritten(*args: object, **kwds: object) -> None:
-        _refuse(what)
-    unwritten.__name__ = unwritten.__qualname__ = name
-    return unwritten
+def _str_or_buffer(value: object) -> bytes:      # Py_buffer(accept={str, buffer}): a str's UTF-8, or the bytes of a bytes-like object
+    if issubclass(type(value), str):
+        return str.encode(value, "utf-8")  # type: ignore[arg-type]
+    return _codecs_call("buffer", value)  # type: ignore[no-any-return]
+
+
+def _escape_decoder(name: str, codec: str) -> object:   # (data: Py_buffer(accept={str, buffer}), errors=None, final: bool = True, /)
+    def decode_function(*args: object, **kwds: object) -> tuple[str, int]:
+        _positional(name, args, kwds, 1, 3)
+        data = _str_or_buffer(args[0])
+        errors = _errors(name, 2, args)
+        final = len(args) < 3 or (True if args[2] else False)
+        return _codecs_call("decode", codec, data, errors, final)  # type: ignore[no-any-return]
+    decode_function.__name__ = decode_function.__qualname__ = name
+    return decode_function
 
 
 utf_8_decode = _decoder("utf_8_decode", "utf-8", True)
@@ -745,16 +760,78 @@ utf_32_ex_decode = _wide_decoder("utf_32_ex_decode", "utf-32", None)
 utf_32_encode = _wide_encoder("utf_32_encode", "utf-32", None)
 utf_32_le_encode = _wide_encoder("utf_32_le_encode", "utf-32", -1)
 utf_32_be_encode = _wide_encoder("utf_32_be_encode", "utf-32", 1)
-utf_7_decode = _unwritten("utf_7_decode", "_codecs.utf_7_decode (not a phase-1 codec: specification section 7)")
-utf_7_encode = _unwritten("utf_7_encode", "_codecs.utf_7_encode (not a phase-1 codec: specification section 7)")
-unicode_escape_decode = _unwritten("unicode_escape_decode", "_codecs.unicode_escape_decode (not a phase-1 codec: specification section 7)")
-unicode_escape_encode = _unwritten("unicode_escape_encode", "_codecs.unicode_escape_encode (not a phase-1 codec: specification section 7)")
-raw_unicode_escape_decode = _unwritten("raw_unicode_escape_decode", "_codecs.raw_unicode_escape_decode (not a phase-1 codec: specification section 7)")
-raw_unicode_escape_encode = _unwritten("raw_unicode_escape_encode", "_codecs.raw_unicode_escape_encode (not a phase-1 codec: specification section 7)")
-escape_decode = _unwritten("escape_decode", "_codecs.escape_decode (not a phase-1 codec: specification section 7)")
-escape_encode = _unwritten("escape_encode", "_codecs.escape_encode (not a phase-1 codec: specification section 7)")
-charmap_decode = _unwritten("charmap_decode", "_codecs.charmap_decode (not a phase-1 codec: specification section 7)")
-charmap_encode = _unwritten("charmap_encode", "_codecs.charmap_encode (not a phase-1 codec: specification section 7)")
-charmap_build = _unwritten("charmap_build", "_codecs.charmap_build (not a phase-1 codec: specification section 7)")
+utf_7_decode = _decoder("utf_7_decode", "utf-7", True)
+utf_7_encode = _encoder("utf_7_encode", "utf-7")
+unicode_escape_decode = _escape_decoder("unicode_escape_decode", "unicode_escape")
+unicode_escape_encode = _encoder("unicode_escape_encode", "unicode_escape")
+raw_unicode_escape_decode = _escape_decoder("raw_unicode_escape_decode", "raw_unicode_escape")
+raw_unicode_escape_encode = _encoder("raw_unicode_escape_encode", "raw_unicode_escape")
 
-_codecs_call("hooks", _text_encode, _text_decode, _unknown_handler, _start, _lookup_text)
+
+def escape_decode(*args: object, **kwds: object) -> tuple[bytes, int]:   # (data: Py_buffer(accept={str, buffer}), errors=None, /)
+    _positional("escape_decode", args, kwds, 1, 2)
+    data = _str_or_buffer(args[0])
+    errors = _errors("escape_decode", 2, args)
+    return _codecs_call("escape_decode", data, errors), bytes.__len__(data)
+
+
+def escape_encode(*args: object, **kwds: object) -> tuple[bytes, int]:   # (data: object(subclass_of='&PyBytes_Type'), errors=None, /)
+    _positional("escape_encode", args, kwds, 1, 2)
+    data = args[0]
+    if not issubclass(type(data), bytes):
+        raise TypeError("escape_encode() argument 1 must be bytes, not " + _tp_name(data))
+    _errors("escape_encode", 2, args)
+    return _codecs_call("escape_encode", data), bytes.__len__(data)  # type: ignore[arg-type]
+
+
+
+
+class EncodingMap:                               # Objects/unicodeobject.c's EncodingMapType: struct encoding_map's trie, as the runtime keeps it
+    __module__ = "builtins"
+    __slots__ = ("_a_trie", "_b_count2", "_c_count3")
+
+    def size(self, *args: object, **kwds: object) -> int:
+        """Return the size (in bytes) of this object."""
+        if kwds:
+            raise TypeError("EncodingMap.size() takes no keyword arguments")
+        if args:
+            raise TypeError("EncodingMap.size() takes no arguments (" + str(len(args)) + " given)")
+        return 63 + 16 * self._b_count2 + 128 * self._c_count3   # type: ignore[no-any-return]   # sizeof(struct encoding_map) - 1 and the two levels
+
+
+def charmap_build(*args: object, **kwds: object) -> object:   # (map: unicode, /): PyUnicode_BuildEncodingMap
+    table = _one("charmap_build", args, kwds)
+    if not issubclass(type(table), str):
+        raise TypeError("charmap_build() argument must be str, not " + _tp_name(table))
+    if str.__len__(table) == 0:  # type: ignore[arg-type]
+        raise TypeError("bad argument type for built-in operation")   # PyErr_BadArgument
+    made = _codecs_call("charmap_build", table)
+    if type(made) is dict:
+        return made
+    encoding_map: EncodingMap = _bella_new_instance(EncodingMap)
+    encoding_map._a_trie, encoding_map._b_count2, encoding_map._c_count3 = made  # type: ignore[attr-defined]
+    return encoding_map
+
+
+def charmap_decode(*args: object, **kwds: object) -> tuple[str, int]:   # (data: Py_buffer, errors=None, mapping=None, /)
+    _positional("charmap_decode", args, kwds, 1, 3)
+    data: bytes = _codecs_call("buffer", args[0])
+    errors = _errors("charmap_decode", 2, args)
+    mapping = args[2] if len(args) > 2 else None
+    if mapping is None:                          # PyUnicode_DecodeCharmap: Default to Latin-1
+        return _codecs_call("decode", "latin-1", data, errors, True)  # type: ignore[no-any-return]
+    return _codecs_call("charmap_decode", data, errors, mapping), bytes.__len__(data)
+
+
+def charmap_encode(*args: object, **kwds: object) -> tuple[bytes, int]:   # (str: unicode, errors=None, mapping=None, /)
+    _positional("charmap_encode", args, kwds, 1, 3)
+    text = _text("charmap_encode", args[0])
+    errors = _errors("charmap_encode", 2, args)
+    mapping = args[2] if len(args) > 2 else None
+    if mapping is None:                          # _PyUnicode_EncodeCharmap: Default to Latin-1
+        return _codecs_call("encode", "latin-1", text, errors), str.__len__(text)
+    if type(mapping) is EncodingMap:
+        return _codecs_call("charmap_encode", text, errors, None, mapping._a_trie, mapping._b_count2), str.__len__(text)  # type: ignore[attr-defined]
+    return _codecs_call("charmap_encode", text, errors, mapping, None, 0), str.__len__(text)
+
+_codecs_call("hooks", _text_encode, _text_decode, _unknown_handler, _start, _lookup_text, _lookup)

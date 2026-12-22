@@ -5043,8 +5043,9 @@ int run_program(int argc, char** argv, ModuleBody main_body, const char* main_fi
                 };
                 // init_stdio_encoding: the encoding becomes the name its codec has for itself (config_get_codec_name: latin-1 is
                 // iso8859-1, UTF8 is utf-8). A name that is no encoding ends the program here, as CPython ends; so does one outside
-                // the phase-1 codecs, which D-20 has as not installed. The registry is asked as _PyCodec_Lookup asks it; before the
-                // program's first line every codec in it is a text encoding, so the text lookup's own refusal cannot come
+                // the codecs a program has, which D-20 has as not installed. The registry is asked as _PyCodec_Lookup asks it: a
+                // codec that is no text encoding (rot13, hex, zlib) is found here, by the name it has for itself, and refused
+                // where the streams are made (init_sys_streams, below), as CPython refuses it
                 Ref encoding_name;
                 try {
                     bool utf8 = true;            // encode_wstr_utf8, strictly: the variable's bytes were not UTF-8
@@ -5056,7 +5057,7 @@ int run_program(int argc, char** argv, ModuleBody main_body, const char* main_fi
                     }
                     if (!utf8) raise_new("RuntimeError", "cannot encode stdio_encoding");
                     Ref given = text_of(encoding);
-                    Ref codec = invoke(codec_hooks().lookup_text.get(), {given.get(), None()});
+                    Ref codec = invoke(codec_hooks().lookup.get(), {given.get()});
                     encoding_name = getattr(codec.get(), BELLA_NAME("name"));
                     if (!is_kind(encoding_name.get(), Kind::Str)) raise_new("TypeError", std::string("a bytes-like object is required, not '") + type_of(encoding_name.get())->name + "'");
                 } catch (const PyError& e) {

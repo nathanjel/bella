@@ -95,8 +95,6 @@ REFUSED = {
     "memoryview_cast": ("memoryview(b'ab').cast('h')\n", "[P2+] a memoryview of format 'h'"),   # a format of more than one octet
     "a_buffer": ("class B:\n    def __buffer__(self, flags):\n        return None\nbytes(B())\n", "[P2+]"),
     "a_buffer_as_an_argument": ("class B:\n    def __buffer__(self, flags):\n        return None\nb'a'.find(B())\n", "[P2+]"),
-    "charmap": ("import codecs\ncodecs.charmap_decode(b'a')\n", "_codecs.charmap_decode (not a phase-1 codec"),
-    "utf_7": ("import codecs\ncodecs.utf_7_encode('a')\n", "_codecs.utf_7_encode (not a phase-1 codec"),
     # __reduce__ is written (C-3-64); its __getstate__ imports copyreg, as CPython's _PyType_GetSlotNames does, and a closure
     # does not reach what a prelude function imports (TODO)
     "pickling": ("bytearray(b'').__reduce__()\n", "importing 'copyreg'"),
@@ -114,16 +112,17 @@ def test_as_cpython(program: tuple[str, str]) -> None:
     same(program[1])
 
 
-def test_a_codec_outside_phase_1_is_a_lookup_error_d_20() -> None:
-    """CPython has these; a closed world without the module behaves as not installed."""
+def test_a_codec_outside_the_set_is_a_lookup_error_d_20() -> None:
+    """CPython has these (tables of its C; codecs over modules a program has not); a closed world without the module behaves as
+    not installed."""
     if shutil.which("g++") is None:
         return
-    src = "for n in ('cp1252', 'iso-8859-2', 'koi8-r'):\n    try:\n        'a'.encode(n)\n    except LookupError as e:\n        print(e)\n"
+    src = "for n in ('shift_jis', 'big5', 'euc-kr', 'quopri', 'uu', 'bz2', 'idna', 'base64'):\n    try:\n        'a'.encode(n)\n    except LookupError as e:\n        print(e)\n"
     with tempfile.TemporaryDirectory() as tmp:
         prog = Path(tmp, "prog.py")
         prog.write_text(src, encoding="utf-8")
         got = subprocess.run([str(build(prog, "prog.py"))], capture_output=True, text=True, check=False, cwd=tmp)
-    assert got.stdout == "unknown encoding: cp1252\nunknown encoding: iso-8859-2\nunknown encoding: koi8-r\n", got
+    assert got.stdout == "".join(f"unknown encoding: {n}\n" for n in ("shift_jis", "big5", "euc-kr", "quopri", "uu", "bz2", "idna", "base64")), got
 
 
 def test_streams_write_surrogates_as_cpython() -> None:

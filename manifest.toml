@@ -71,7 +71,26 @@ compiled = [
   "datetime", "decimal", "difflib", "dis", "encodings", "encodings.aliases",
   "encodings.ascii", "encodings.latin_1", "encodings.utf_8", "encodings.utf_8_sig",
   "encodings.utf_16", "encodings.utf_16_be", "encodings.utf_16_le", "encodings.utf_32",
-  "encodings.utf_32_be", "encodings.utf_32_le",
+  "encodings.utf_32_be", "encodings.utf_32_le", "encodings.unicode_escape", "encodings.raw_unicode_escape",
+  "encodings.charmap", "encodings.cp037", "encodings.cp1006", "encodings.cp1026",
+  "encodings.cp1125", "encodings.cp1140", "encodings.cp1250", "encodings.cp1251",
+  "encodings.cp1252", "encodings.cp1253", "encodings.cp1254", "encodings.cp1255",
+  "encodings.cp1256", "encodings.cp1257", "encodings.cp1258", "encodings.cp273", "encodings.cp424",
+  "encodings.cp437", "encodings.cp500", "encodings.cp720", "encodings.cp737", "encodings.cp775",
+  "encodings.cp850", "encodings.cp852", "encodings.cp855", "encodings.cp856", "encodings.cp857",
+  "encodings.cp858", "encodings.cp860", "encodings.cp861", "encodings.cp862", "encodings.cp863",
+  "encodings.cp864", "encodings.cp865", "encodings.cp866", "encodings.cp869", "encodings.cp874",
+  "encodings.cp875", "encodings.hp_roman8", "encodings.iso8859_1", "encodings.iso8859_10",
+  "encodings.iso8859_11", "encodings.iso8859_13", "encodings.iso8859_14", "encodings.iso8859_15",
+  "encodings.iso8859_16", "encodings.iso8859_2", "encodings.iso8859_3", "encodings.iso8859_4",
+  "encodings.iso8859_5", "encodings.iso8859_6", "encodings.iso8859_7", "encodings.iso8859_8",
+  "encodings.iso8859_9", "encodings.koi8_r", "encodings.koi8_t", "encodings.koi8_u",
+  "encodings.kz1048", "encodings.mac_arabic", "encodings.mac_croatian", "encodings.mac_cyrillic",
+  "encodings.mac_farsi", "encodings.mac_greek", "encodings.mac_iceland", "encodings.mac_latin2",
+  "encodings.mac_roman", "encodings.mac_romanian", "encodings.mac_turkish", "encodings.palmos",
+  "encodings.ptcp154", "encodings.tis_620",
+  "encodings.utf_7", "encodings.punycode", "encodings.rot_13",
+  "encodings.hex_codec", "encodings.zlib_codec", "encodings.undefined",
   "enum", "fnmatch", "fractions", "functools", "genericpath", "gettext", "glob", "hashlib",
   "heapq", "hmac", "html", "html.entities", "importlib", "importlib._abc", "importlib.machinery", "importlib.util",   # CPython's own package over the runtime's _frozen_importlib, _frozen_importlib_external and _imp (2026-11-09)
   "inspect", "io", "ipaddress", "json", "json.decoder",
@@ -125,7 +144,7 @@ threading = "CPython's own module over the single-threaded _thread (see [phase1.
 locale = "C and UTF-8 locales only; the rest of locale is [P2+]"
 hashlib = "the OpenSSL module _hashlib is omitted (see [omissions]): the built-in digests are mapped, and pbkdf2_hmac and scrypt, which only _hashlib provides, are absent, as in a CPython built without OpenSSL"
 hmac = "_hashlib omitted; _hmac the runtime's own, as the digests are (spec section 7; runtime/src/hashes.cpp), so hmac behaves as in a CPython built without OpenSSL and hmac.digest still accepts any buffer as key (review log RL-61)"
-encodings = "codec lookup finds the phase-1 codecs listed in [dynamic]; any other encoding raises LookupError (the full registry is [P2+])"
+encodings = "codec lookup finds the codecs listed in [dynamic]; any other encoding raises LookupError (the full registry is [P2+])"
 "re._compiler" = "_bytes_to_codes reads a charset's bitmap as the engine's code words from the bytes themselves, little-endian as every target is, where CPython casts a memoryview ([P2+]): the same list (see [replaced]; runtime/replaced/re._compiler.py)"
 
 [lazy_unsupported]
@@ -162,11 +181,30 @@ logging = ["Logger.findCaller", "Handler.handleError"]  # walk frame objects (E-
 # site, or an entry whose site is gone, fails the closure.
 
 [dynamic.encodings]
-# the codec search: the phase-1 codecs (spec section 7, Text)
+# the codec search: the codecs a program has (spec section 7, Text)
 "search_function: 'encodings.' + modname" = [
   "encodings.ascii", "encodings.latin_1", "encodings.utf_8", "encodings.utf_8_sig",
   "encodings.utf_16", "encodings.utf_16_be", "encodings.utf_16_le", "encodings.utf_32",
-  "encodings.utf_32_be", "encodings.utf_32_le",
+  "encodings.utf_32_be", "encodings.utf_32_le", "encodings.unicode_escape", "encodings.raw_unicode_escape",
+  "encodings.charmap", "encodings.cp037", "encodings.cp1006", "encodings.cp1026",
+  "encodings.cp1125", "encodings.cp1140", "encodings.cp1250", "encodings.cp1251",
+  "encodings.cp1252", "encodings.cp1253", "encodings.cp1254", "encodings.cp1255",
+  "encodings.cp1256", "encodings.cp1257", "encodings.cp1258", "encodings.cp273", "encodings.cp424",
+  "encodings.cp437", "encodings.cp500", "encodings.cp720", "encodings.cp737", "encodings.cp775",
+  "encodings.cp850", "encodings.cp852", "encodings.cp855", "encodings.cp856", "encodings.cp857",
+  "encodings.cp858", "encodings.cp860", "encodings.cp861", "encodings.cp862", "encodings.cp863",
+  "encodings.cp864", "encodings.cp865", "encodings.cp866", "encodings.cp869", "encodings.cp874",
+  "encodings.cp875", "encodings.hp_roman8", "encodings.iso8859_1", "encodings.iso8859_10",
+  "encodings.iso8859_11", "encodings.iso8859_13", "encodings.iso8859_14", "encodings.iso8859_15",
+  "encodings.iso8859_16", "encodings.iso8859_2", "encodings.iso8859_3", "encodings.iso8859_4",
+  "encodings.iso8859_5", "encodings.iso8859_6", "encodings.iso8859_7", "encodings.iso8859_8",
+  "encodings.iso8859_9", "encodings.koi8_r", "encodings.koi8_t", "encodings.koi8_u",
+  "encodings.kz1048", "encodings.mac_arabic", "encodings.mac_croatian", "encodings.mac_cyrillic",
+  "encodings.mac_farsi", "encodings.mac_greek", "encodings.mac_iceland", "encodings.mac_latin2",
+  "encodings.mac_roman", "encodings.mac_romanian", "encodings.mac_turkish", "encodings.palmos",
+  "encodings.ptcp154", "encodings.tis_620",
+  "encodings.utf_7", "encodings.punycode", "encodings.rot_13",
+  "encodings.hex_codec", "encodings.zlib_codec", "encodings.undefined",
 ]
 
 [dynamic._py_warnings]

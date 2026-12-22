@@ -88,7 +88,7 @@
    "nt"
   ]
  },
- "module_count": 185,
+ "module_count": 264,
  "errors": [],
  "notes": [],
  "unsupported_functions": {
@@ -2559,6 +2559,1112 @@
      "cls": "dynamic",
      "line": 0,
      "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings.unicode_escape",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings.raw_unicode_escape",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings.charmap",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings.cp037",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings.cp1006",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings.cp1026",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings.cp1125",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings.cp1140",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings.cp1250",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings.cp1251",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings.cp1252",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings.cp1253",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings.cp1254",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings.cp1255",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings.cp1256",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings.cp1257",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings.cp1258",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings.cp273",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings.cp424",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings.cp437",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings.cp500",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings.cp720",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings.cp737",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings.cp775",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings.cp850",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings.cp852",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings.cp855",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings.cp856",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings.cp857",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings.cp858",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings.cp860",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings.cp861",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings.cp862",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings.cp863",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings.cp864",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings.cp865",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings.cp866",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings.cp869",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings.cp874",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings.cp875",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings.hp_roman8",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings.iso8859_1",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings.iso8859_10",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings.iso8859_11",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings.iso8859_13",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings.iso8859_14",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings.iso8859_15",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings.iso8859_16",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings.iso8859_2",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings.iso8859_3",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings.iso8859_4",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings.iso8859_5",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings.iso8859_6",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings.iso8859_7",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings.iso8859_8",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings.iso8859_9",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings.koi8_r",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings.koi8_t",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings.koi8_u",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings.kz1048",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings.mac_arabic",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings.mac_croatian",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings.mac_cyrillic",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings.mac_farsi",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings.mac_greek",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings.mac_iceland",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings.mac_latin2",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings.mac_roman",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings.mac_romanian",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings.mac_turkish",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings.palmos",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings.ptcp154",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings.tis_620",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings.utf_7",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings.punycode",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings.rot_13",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings.hex_codec",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings.zlib_codec",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
+    },
+    {
+     "importer": "encodings",
+     "target": "encodings.undefined",
+     "cls": "dynamic",
+     "line": 0,
+     "func": "search_function"
     }
    ]
   },
@@ -2588,6 +3694,1016 @@
     }
    ]
   },
+  "encodings.charmap": {
+   "name": "encodings.charmap",
+   "kind": "source",
+   "status": "compiled",
+   "reached_by": "encodings:dynamic:0",
+   "dynamic_unknown_lines": [],
+   "path": "encodings/charmap.py",
+   "edges": [
+    {
+     "importer": "encodings.charmap",
+     "target": "codecs",
+     "cls": "eager",
+     "line": 13,
+     "func": ""
+    }
+   ]
+  },
+  "encodings.cp037": {
+   "name": "encodings.cp037",
+   "kind": "source",
+   "status": "compiled",
+   "reached_by": "encodings:dynamic:0",
+   "dynamic_unknown_lines": [],
+   "path": "encodings/cp037.py",
+   "edges": [
+    {
+     "importer": "encodings.cp037",
+     "target": "codecs",
+     "cls": "eager",
+     "line": 5,
+     "func": ""
+    }
+   ]
+  },
+  "encodings.cp1006": {
+   "name": "encodings.cp1006",
+   "kind": "source",
+   "status": "compiled",
+   "reached_by": "encodings:dynamic:0",
+   "dynamic_unknown_lines": [],
+   "path": "encodings/cp1006.py",
+   "edges": [
+    {
+     "importer": "encodings.cp1006",
+     "target": "codecs",
+     "cls": "eager",
+     "line": 5,
+     "func": ""
+    }
+   ]
+  },
+  "encodings.cp1026": {
+   "name": "encodings.cp1026",
+   "kind": "source",
+   "status": "compiled",
+   "reached_by": "encodings:dynamic:0",
+   "dynamic_unknown_lines": [],
+   "path": "encodings/cp1026.py",
+   "edges": [
+    {
+     "importer": "encodings.cp1026",
+     "target": "codecs",
+     "cls": "eager",
+     "line": 5,
+     "func": ""
+    }
+   ]
+  },
+  "encodings.cp1125": {
+   "name": "encodings.cp1125",
+   "kind": "source",
+   "status": "compiled",
+   "reached_by": "encodings:dynamic:0",
+   "dynamic_unknown_lines": [],
+   "path": "encodings/cp1125.py",
+   "edges": [
+    {
+     "importer": "encodings.cp1125",
+     "target": "codecs",
+     "cls": "eager",
+     "line": 5,
+     "func": ""
+    }
+   ]
+  },
+  "encodings.cp1140": {
+   "name": "encodings.cp1140",
+   "kind": "source",
+   "status": "compiled",
+   "reached_by": "encodings:dynamic:0",
+   "dynamic_unknown_lines": [],
+   "path": "encodings/cp1140.py",
+   "edges": [
+    {
+     "importer": "encodings.cp1140",
+     "target": "codecs",
+     "cls": "eager",
+     "line": 5,
+     "func": ""
+    }
+   ]
+  },
+  "encodings.cp1250": {
+   "name": "encodings.cp1250",
+   "kind": "source",
+   "status": "compiled",
+   "reached_by": "encodings:dynamic:0",
+   "dynamic_unknown_lines": [],
+   "path": "encodings/cp1250.py",
+   "edges": [
+    {
+     "importer": "encodings.cp1250",
+     "target": "codecs",
+     "cls": "eager",
+     "line": 5,
+     "func": ""
+    }
+   ]
+  },
+  "encodings.cp1251": {
+   "name": "encodings.cp1251",
+   "kind": "source",
+   "status": "compiled",
+   "reached_by": "encodings:dynamic:0",
+   "dynamic_unknown_lines": [],
+   "path": "encodings/cp1251.py",
+   "edges": [
+    {
+     "importer": "encodings.cp1251",
+     "target": "codecs",
+     "cls": "eager",
+     "line": 5,
+     "func": ""
+    }
+   ]
+  },
+  "encodings.cp1252": {
+   "name": "encodings.cp1252",
+   "kind": "source",
+   "status": "compiled",
+   "reached_by": "encodings:dynamic:0",
+   "dynamic_unknown_lines": [],
+   "path": "encodings/cp1252.py",
+   "edges": [
+    {
+     "importer": "encodings.cp1252",
+     "target": "codecs",
+     "cls": "eager",
+     "line": 5,
+     "func": ""
+    }
+   ]
+  },
+  "encodings.cp1253": {
+   "name": "encodings.cp1253",
+   "kind": "source",
+   "status": "compiled",
+   "reached_by": "encodings:dynamic:0",
+   "dynamic_unknown_lines": [],
+   "path": "encodings/cp1253.py",
+   "edges": [
+    {
+     "importer": "encodings.cp1253",
+     "target": "codecs",
+     "cls": "eager",
+     "line": 5,
+     "func": ""
+    }
+   ]
+  },
+  "encodings.cp1254": {
+   "name": "encodings.cp1254",
+   "kind": "source",
+   "status": "compiled",
+   "reached_by": "encodings:dynamic:0",
+   "dynamic_unknown_lines": [],
+   "path": "encodings/cp1254.py",
+   "edges": [
+    {
+     "importer": "encodings.cp1254",
+     "target": "codecs",
+     "cls": "eager",
+     "line": 5,
+     "func": ""
+    }
+   ]
+  },
+  "encodings.cp1255": {
+   "name": "encodings.cp1255",
+   "kind": "source",
+   "status": "compiled",
+   "reached_by": "encodings:dynamic:0",
+   "dynamic_unknown_lines": [],
+   "path": "encodings/cp1255.py",
+   "edges": [
+    {
+     "importer": "encodings.cp1255",
+     "target": "codecs",
+     "cls": "eager",
+     "line": 5,
+     "func": ""
+    }
+   ]
+  },
+  "encodings.cp1256": {
+   "name": "encodings.cp1256",
+   "kind": "source",
+   "status": "compiled",
+   "reached_by": "encodings:dynamic:0",
+   "dynamic_unknown_lines": [],
+   "path": "encodings/cp1256.py",
+   "edges": [
+    {
+     "importer": "encodings.cp1256",
+     "target": "codecs",
+     "cls": "eager",
+     "line": 5,
+     "func": ""
+    }
+   ]
+  },
+  "encodings.cp1257": {
+   "name": "encodings.cp1257",
+   "kind": "source",
+   "status": "compiled",
+   "reached_by": "encodings:dynamic:0",
+   "dynamic_unknown_lines": [],
+   "path": "encodings/cp1257.py",
+   "edges": [
+    {
+     "importer": "encodings.cp1257",
+     "target": "codecs",
+     "cls": "eager",
+     "line": 5,
+     "func": ""
+    }
+   ]
+  },
+  "encodings.cp1258": {
+   "name": "encodings.cp1258",
+   "kind": "source",
+   "status": "compiled",
+   "reached_by": "encodings:dynamic:0",
+   "dynamic_unknown_lines": [],
+   "path": "encodings/cp1258.py",
+   "edges": [
+    {
+     "importer": "encodings.cp1258",
+     "target": "codecs",
+     "cls": "eager",
+     "line": 5,
+     "func": ""
+    }
+   ]
+  },
+  "encodings.cp273": {
+   "name": "encodings.cp273",
+   "kind": "source",
+   "status": "compiled",
+   "reached_by": "encodings:dynamic:0",
+   "dynamic_unknown_lines": [],
+   "path": "encodings/cp273.py",
+   "edges": [
+    {
+     "importer": "encodings.cp273",
+     "target": "codecs",
+     "cls": "eager",
+     "line": 5,
+     "func": ""
+    }
+   ]
+  },
+  "encodings.cp424": {
+   "name": "encodings.cp424",
+   "kind": "source",
+   "status": "compiled",
+   "reached_by": "encodings:dynamic:0",
+   "dynamic_unknown_lines": [],
+   "path": "encodings/cp424.py",
+   "edges": [
+    {
+     "importer": "encodings.cp424",
+     "target": "codecs",
+     "cls": "eager",
+     "line": 5,
+     "func": ""
+    }
+   ]
+  },
+  "encodings.cp437": {
+   "name": "encodings.cp437",
+   "kind": "source",
+   "status": "compiled",
+   "reached_by": "encodings:dynamic:0",
+   "dynamic_unknown_lines": [],
+   "path": "encodings/cp437.py",
+   "edges": [
+    {
+     "importer": "encodings.cp437",
+     "target": "codecs",
+     "cls": "eager",
+     "line": 5,
+     "func": ""
+    }
+   ]
+  },
+  "encodings.cp500": {
+   "name": "encodings.cp500",
+   "kind": "source",
+   "status": "compiled",
+   "reached_by": "encodings:dynamic:0",
+   "dynamic_unknown_lines": [],
+   "path": "encodings/cp500.py",
+   "edges": [
+    {
+     "importer": "encodings.cp500",
+     "target": "codecs",
+     "cls": "eager",
+     "line": 5,
+     "func": ""
+    }
+   ]
+  },
+  "encodings.cp720": {
+   "name": "encodings.cp720",
+   "kind": "source",
+   "status": "compiled",
+   "reached_by": "encodings:dynamic:0",
+   "dynamic_unknown_lines": [],
+   "path": "encodings/cp720.py",
+   "edges": [
+    {
+     "importer": "encodings.cp720",
+     "target": "codecs",
+     "cls": "eager",
+     "line": 7,
+     "func": ""
+    }
+   ]
+  },
+  "encodings.cp737": {
+   "name": "encodings.cp737",
+   "kind": "source",
+   "status": "compiled",
+   "reached_by": "encodings:dynamic:0",
+   "dynamic_unknown_lines": [],
+   "path": "encodings/cp737.py",
+   "edges": [
+    {
+     "importer": "encodings.cp737",
+     "target": "codecs",
+     "cls": "eager",
+     "line": 5,
+     "func": ""
+    }
+   ]
+  },
+  "encodings.cp775": {
+   "name": "encodings.cp775",
+   "kind": "source",
+   "status": "compiled",
+   "reached_by": "encodings:dynamic:0",
+   "dynamic_unknown_lines": [],
+   "path": "encodings/cp775.py",
+   "edges": [
+    {
+     "importer": "encodings.cp775",
+     "target": "codecs",
+     "cls": "eager",
+     "line": 5,
+     "func": ""
+    }
+   ]
+  },
+  "encodings.cp850": {
+   "name": "encodings.cp850",
+   "kind": "source",
+   "status": "compiled",
+   "reached_by": "encodings:dynamic:0",
+   "dynamic_unknown_lines": [],
+   "path": "encodings/cp850.py",
+   "edges": [
+    {
+     "importer": "encodings.cp850",
+     "target": "codecs",
+     "cls": "eager",
+     "line": 5,
+     "func": ""
+    }
+   ]
+  },
+  "encodings.cp852": {
+   "name": "encodings.cp852",
+   "kind": "source",
+   "status": "compiled",
+   "reached_by": "encodings:dynamic:0",
+   "dynamic_unknown_lines": [],
+   "path": "encodings/cp852.py",
+   "edges": [
+    {
+     "importer": "encodings.cp852",
+     "target": "codecs",
+     "cls": "eager",
+     "line": 5,
+     "func": ""
+    }
+   ]
+  },
+  "encodings.cp855": {
+   "name": "encodings.cp855",
+   "kind": "source",
+   "status": "compiled",
+   "reached_by": "encodings:dynamic:0",
+   "dynamic_unknown_lines": [],
+   "path": "encodings/cp855.py",
+   "edges": [
+    {
+     "importer": "encodings.cp855",
+     "target": "codecs",
+     "cls": "eager",
+     "line": 5,
+     "func": ""
+    }
+   ]
+  },
+  "encodings.cp856": {
+   "name": "encodings.cp856",
+   "kind": "source",
+   "status": "compiled",
+   "reached_by": "encodings:dynamic:0",
+   "dynamic_unknown_lines": [],
+   "path": "encodings/cp856.py",
+   "edges": [
+    {
+     "importer": "encodings.cp856",
+     "target": "codecs",
+     "cls": "eager",
+     "line": 5,
+     "func": ""
+    }
+   ]
+  },
+  "encodings.cp857": {
+   "name": "encodings.cp857",
+   "kind": "source",
+   "status": "compiled",
+   "reached_by": "encodings:dynamic:0",
+   "dynamic_unknown_lines": [],
+   "path": "encodings/cp857.py",
+   "edges": [
+    {
+     "importer": "encodings.cp857",
+     "target": "codecs",
+     "cls": "eager",
+     "line": 5,
+     "func": ""
+    }
+   ]
+  },
+  "encodings.cp858": {
+   "name": "encodings.cp858",
+   "kind": "source",
+   "status": "compiled",
+   "reached_by": "encodings:dynamic:0",
+   "dynamic_unknown_lines": [],
+   "path": "encodings/cp858.py",
+   "edges": [
+    {
+     "importer": "encodings.cp858",
+     "target": "codecs",
+     "cls": "eager",
+     "line": 5,
+     "func": ""
+    }
+   ]
+  },
+  "encodings.cp860": {
+   "name": "encodings.cp860",
+   "kind": "source",
+   "status": "compiled",
+   "reached_by": "encodings:dynamic:0",
+   "dynamic_unknown_lines": [],
+   "path": "encodings/cp860.py",
+   "edges": [
+    {
+     "importer": "encodings.cp860",
+     "target": "codecs",
+     "cls": "eager",
+     "line": 5,
+     "func": ""
+    }
+   ]
+  },
+  "encodings.cp861": {
+   "name": "encodings.cp861",
+   "kind": "source",
+   "status": "compiled",
+   "reached_by": "encodings:dynamic:0",
+   "dynamic_unknown_lines": [],
+   "path": "encodings/cp861.py",
+   "edges": [
+    {
+     "importer": "encodings.cp861",
+     "target": "codecs",
+     "cls": "eager",
+     "line": 5,
+     "func": ""
+    }
+   ]
+  },
+  "encodings.cp862": {
+   "name": "encodings.cp862",
+   "kind": "source",
+   "status": "compiled",
+   "reached_by": "encodings:dynamic:0",
+   "dynamic_unknown_lines": [],
+   "path": "encodings/cp862.py",
+   "edges": [
+    {
+     "importer": "encodings.cp862",
+     "target": "codecs",
+     "cls": "eager",
+     "line": 5,
+     "func": ""
+    }
+   ]
+  },
+  "encodings.cp863": {
+   "name": "encodings.cp863",
+   "kind": "source",
+   "status": "compiled",
+   "reached_by": "encodings:dynamic:0",
+   "dynamic_unknown_lines": [],
+   "path": "encodings/cp863.py",
+   "edges": [
+    {
+     "importer": "encodings.cp863",
+     "target": "codecs",
+     "cls": "eager",
+     "line": 5,
+     "func": ""
+    }
+   ]
+  },
+  "encodings.cp864": {
+   "name": "encodings.cp864",
+   "kind": "source",
+   "status": "compiled",
+   "reached_by": "encodings:dynamic:0",
+   "dynamic_unknown_lines": [],
+   "path": "encodings/cp864.py",
+   "edges": [
+    {
+     "importer": "encodings.cp864",
+     "target": "codecs",
+     "cls": "eager",
+     "line": 5,
+     "func": ""
+    }
+   ]
+  },
+  "encodings.cp865": {
+   "name": "encodings.cp865",
+   "kind": "source",
+   "status": "compiled",
+   "reached_by": "encodings:dynamic:0",
+   "dynamic_unknown_lines": [],
+   "path": "encodings/cp865.py",
+   "edges": [
+    {
+     "importer": "encodings.cp865",
+     "target": "codecs",
+     "cls": "eager",
+     "line": 5,
+     "func": ""
+    }
+   ]
+  },
+  "encodings.cp866": {
+   "name": "encodings.cp866",
+   "kind": "source",
+   "status": "compiled",
+   "reached_by": "encodings:dynamic:0",
+   "dynamic_unknown_lines": [],
+   "path": "encodings/cp866.py",
+   "edges": [
+    {
+     "importer": "encodings.cp866",
+     "target": "codecs",
+     "cls": "eager",
+     "line": 5,
+     "func": ""
+    }
+   ]
+  },
+  "encodings.cp869": {
+   "name": "encodings.cp869",
+   "kind": "source",
+   "status": "compiled",
+   "reached_by": "encodings:dynamic:0",
+   "dynamic_unknown_lines": [],
+   "path": "encodings/cp869.py",
+   "edges": [
+    {
+     "importer": "encodings.cp869",
+     "target": "codecs",
+     "cls": "eager",
+     "line": 5,
+     "func": ""
+    }
+   ]
+  },
+  "encodings.cp874": {
+   "name": "encodings.cp874",
+   "kind": "source",
+   "status": "compiled",
+   "reached_by": "encodings:dynamic:0",
+   "dynamic_unknown_lines": [],
+   "path": "encodings/cp874.py",
+   "edges": [
+    {
+     "importer": "encodings.cp874",
+     "target": "codecs",
+     "cls": "eager",
+     "line": 5,
+     "func": ""
+    }
+   ]
+  },
+  "encodings.cp875": {
+   "name": "encodings.cp875",
+   "kind": "source",
+   "status": "compiled",
+   "reached_by": "encodings:dynamic:0",
+   "dynamic_unknown_lines": [],
+   "path": "encodings/cp875.py",
+   "edges": [
+    {
+     "importer": "encodings.cp875",
+     "target": "codecs",
+     "cls": "eager",
+     "line": 5,
+     "func": ""
+    }
+   ]
+  },
+  "encodings.hex_codec": {
+   "name": "encodings.hex_codec",
+   "kind": "source",
+   "status": "compiled",
+   "reached_by": "encodings:dynamic:0",
+   "dynamic_unknown_lines": [],
+   "path": "encodings/hex_codec.py",
+   "edges": [
+    {
+     "importer": "encodings.hex_codec",
+     "target": "codecs",
+     "cls": "eager",
+     "line": 8,
+     "func": ""
+    },
+    {
+     "importer": "encodings.hex_codec",
+     "target": "binascii",
+     "cls": "eager",
+     "line": 9,
+     "func": ""
+    }
+   ]
+  },
+  "encodings.hp_roman8": {
+   "name": "encodings.hp_roman8",
+   "kind": "source",
+   "status": "compiled",
+   "reached_by": "encodings:dynamic:0",
+   "dynamic_unknown_lines": [],
+   "path": "encodings/hp_roman8.py",
+   "edges": [
+    {
+     "importer": "encodings.hp_roman8",
+     "target": "codecs",
+     "cls": "eager",
+     "line": 12,
+     "func": ""
+    }
+   ]
+  },
+  "encodings.iso8859_1": {
+   "name": "encodings.iso8859_1",
+   "kind": "source",
+   "status": "compiled",
+   "reached_by": "encodings:dynamic:0",
+   "dynamic_unknown_lines": [],
+   "path": "encodings/iso8859_1.py",
+   "edges": [
+    {
+     "importer": "encodings.iso8859_1",
+     "target": "codecs",
+     "cls": "eager",
+     "line": 5,
+     "func": ""
+    }
+   ]
+  },
+  "encodings.iso8859_10": {
+   "name": "encodings.iso8859_10",
+   "kind": "source",
+   "status": "compiled",
+   "reached_by": "encodings:dynamic:0",
+   "dynamic_unknown_lines": [],
+   "path": "encodings/iso8859_10.py",
+   "edges": [
+    {
+     "importer": "encodings.iso8859_10",
+     "target": "codecs",
+     "cls": "eager",
+     "line": 5,
+     "func": ""
+    }
+   ]
+  },
+  "encodings.iso8859_11": {
+   "name": "encodings.iso8859_11",
+   "kind": "source",
+   "status": "compiled",
+   "reached_by": "encodings:dynamic:0",
+   "dynamic_unknown_lines": [],
+   "path": "encodings/iso8859_11.py",
+   "edges": [
+    {
+     "importer": "encodings.iso8859_11",
+     "target": "codecs",
+     "cls": "eager",
+     "line": 5,
+     "func": ""
+    }
+   ]
+  },
+  "encodings.iso8859_13": {
+   "name": "encodings.iso8859_13",
+   "kind": "source",
+   "status": "compiled",
+   "reached_by": "encodings:dynamic:0",
+   "dynamic_unknown_lines": [],
+   "path": "encodings/iso8859_13.py",
+   "edges": [
+    {
+     "importer": "encodings.iso8859_13",
+     "target": "codecs",
+     "cls": "eager",
+     "line": 5,
+     "func": ""
+    }
+   ]
+  },
+  "encodings.iso8859_14": {
+   "name": "encodings.iso8859_14",
+   "kind": "source",
+   "status": "compiled",
+   "reached_by": "encodings:dynamic:0",
+   "dynamic_unknown_lines": [],
+   "path": "encodings/iso8859_14.py",
+   "edges": [
+    {
+     "importer": "encodings.iso8859_14",
+     "target": "codecs",
+     "cls": "eager",
+     "line": 5,
+     "func": ""
+    }
+   ]
+  },
+  "encodings.iso8859_15": {
+   "name": "encodings.iso8859_15",
+   "kind": "source",
+   "status": "compiled",
+   "reached_by": "encodings:dynamic:0",
+   "dynamic_unknown_lines": [],
+   "path": "encodings/iso8859_15.py",
+   "edges": [
+    {
+     "importer": "encodings.iso8859_15",
+     "target": "codecs",
+     "cls": "eager",
+     "line": 5,
+     "func": ""
+    }
+   ]
+  },
+  "encodings.iso8859_16": {
+   "name": "encodings.iso8859_16",
+   "kind": "source",
+   "status": "compiled",
+   "reached_by": "encodings:dynamic:0",
+   "dynamic_unknown_lines": [],
+   "path": "encodings/iso8859_16.py",
+   "edges": [
+    {
+     "importer": "encodings.iso8859_16",
+     "target": "codecs",
+     "cls": "eager",
+     "line": 5,
+     "func": ""
+    }
+   ]
+  },
+  "encodings.iso8859_2": {
+   "name": "encodings.iso8859_2",
+   "kind": "source",
+   "status": "compiled",
+   "reached_by": "encodings:dynamic:0",
+   "dynamic_unknown_lines": [],
+   "path": "encodings/iso8859_2.py",
+   "edges": [
+    {
+     "importer": "encodings.iso8859_2",
+     "target": "codecs",
+     "cls": "eager",
+     "line": 5,
+     "func": ""
+    }
+   ]
+  },
+  "encodings.iso8859_3": {
+   "name": "encodings.iso8859_3",
+   "kind": "source",
+   "status": "compiled",
+   "reached_by": "encodings:dynamic:0",
+   "dynamic_unknown_lines": [],
+   "path": "encodings/iso8859_3.py",
+   "edges": [
+    {
+     "importer": "encodings.iso8859_3",
+     "target": "codecs",
+     "cls": "eager",
+     "line": 5,
+     "func": ""
+    }
+   ]
+  },
+  "encodings.iso8859_4": {
+   "name": "encodings.iso8859_4",
+   "kind": "source",
+   "status": "compiled",
+   "reached_by": "encodings:dynamic:0",
+   "dynamic_unknown_lines": [],
+   "path": "encodings/iso8859_4.py",
+   "edges": [
+    {
+     "importer": "encodings.iso8859_4",
+     "target": "codecs",
+     "cls": "eager",
+     "line": 5,
+     "func": ""
+    }
+   ]
+  },
+  "encodings.iso8859_5": {
+   "name": "encodings.iso8859_5",
+   "kind": "source",
+   "status": "compiled",
+   "reached_by": "encodings:dynamic:0",
+   "dynamic_unknown_lines": [],
+   "path": "encodings/iso8859_5.py",
+   "edges": [
+    {
+     "importer": "encodings.iso8859_5",
+     "target": "codecs",
+     "cls": "eager",
+     "line": 5,
+     "func": ""
+    }
+   ]
+  },
+  "encodings.iso8859_6": {
+   "name": "encodings.iso8859_6",
+   "kind": "source",
+   "status": "compiled",
+   "reached_by": "encodings:dynamic:0",
+   "dynamic_unknown_lines": [],
+   "path": "encodings/iso8859_6.py",
+   "edges": [
+    {
+     "importer": "encodings.iso8859_6",
+     "target": "codecs",
+     "cls": "eager",
+     "line": 5,
+     "func": ""
+    }
+   ]
+  },
+  "encodings.iso8859_7": {
+   "name": "encodings.iso8859_7",
+   "kind": "source",
+   "status": "compiled",
+   "reached_by": "encodings:dynamic:0",
+   "dynamic_unknown_lines": [],
+   "path": "encodings/iso8859_7.py",
+   "edges": [
+    {
+     "importer": "encodings.iso8859_7",
+     "target": "codecs",
+     "cls": "eager",
+     "line": 5,
+     "func": ""
+    }
+   ]
+  },
+  "encodings.iso8859_8": {
+   "name": "encodings.iso8859_8",
+   "kind": "source",
+   "status": "compiled",
+   "reached_by": "encodings:dynamic:0",
+   "dynamic_unknown_lines": [],
+   "path": "encodings/iso8859_8.py",
+   "edges": [
+    {
+     "importer": "encodings.iso8859_8",
+     "target": "codecs",
+     "cls": "eager",
+     "line": 5,
+     "func": ""
+    }
+   ]
+  },
+  "encodings.iso8859_9": {
+   "name": "encodings.iso8859_9",
+   "kind": "source",
+   "status": "compiled",
+   "reached_by": "encodings:dynamic:0",
+   "dynamic_unknown_lines": [],
+   "path": "encodings/iso8859_9.py",
+   "edges": [
+    {
+     "importer": "encodings.iso8859_9",
+     "target": "codecs",
+     "cls": "eager",
+     "line": 5,
+     "func": ""
+    }
+   ]
+  },
+  "encodings.koi8_r": {
+   "name": "encodings.koi8_r",
+   "kind": "source",
+   "status": "compiled",
+   "reached_by": "encodings:dynamic:0",
+   "dynamic_unknown_lines": [],
+   "path": "encodings/koi8_r.py",
+   "edges": [
+    {
+     "importer": "encodings.koi8_r",
+     "target": "codecs",
+     "cls": "eager",
+     "line": 5,
+     "func": ""
+    }
+   ]
+  },
+  "encodings.koi8_t": {
+   "name": "encodings.koi8_t",
+   "kind": "source",
+   "status": "compiled",
+   "reached_by": "encodings:dynamic:0",
+   "dynamic_unknown_lines": [],
+   "path": "encodings/koi8_t.py",
+   "edges": [
+    {
+     "importer": "encodings.koi8_t",
+     "target": "codecs",
+     "cls": "eager",
+     "line": 6,
+     "func": ""
+    }
+   ]
+  },
+  "encodings.koi8_u": {
+   "name": "encodings.koi8_u",
+   "kind": "source",
+   "status": "compiled",
+   "reached_by": "encodings:dynamic:0",
+   "dynamic_unknown_lines": [],
+   "path": "encodings/koi8_u.py",
+   "edges": [
+    {
+     "importer": "encodings.koi8_u",
+     "target": "codecs",
+     "cls": "eager",
+     "line": 5,
+     "func": ""
+    }
+   ]
+  },
+  "encodings.kz1048": {
+   "name": "encodings.kz1048",
+   "kind": "source",
+   "status": "compiled",
+   "reached_by": "encodings:dynamic:0",
+   "dynamic_unknown_lines": [],
+   "path": "encodings/kz1048.py",
+   "edges": [
+    {
+     "importer": "encodings.kz1048",
+     "target": "codecs",
+     "cls": "eager",
+     "line": 5,
+     "func": ""
+    }
+   ]
+  },
   "encodings.latin_1": {
    "name": "encodings.latin_1",
    "kind": "source",
@@ -2598,6 +4714,319 @@
    "edges": [
     {
      "importer": "encodings.latin_1",
+     "target": "codecs",
+     "cls": "eager",
+     "line": 9,
+     "func": ""
+    }
+   ]
+  },
+  "encodings.mac_arabic": {
+   "name": "encodings.mac_arabic",
+   "kind": "source",
+   "status": "compiled",
+   "reached_by": "encodings:dynamic:0",
+   "dynamic_unknown_lines": [],
+   "path": "encodings/mac_arabic.py",
+   "edges": [
+    {
+     "importer": "encodings.mac_arabic",
+     "target": "codecs",
+     "cls": "eager",
+     "line": 5,
+     "func": ""
+    }
+   ]
+  },
+  "encodings.mac_croatian": {
+   "name": "encodings.mac_croatian",
+   "kind": "source",
+   "status": "compiled",
+   "reached_by": "encodings:dynamic:0",
+   "dynamic_unknown_lines": [],
+   "path": "encodings/mac_croatian.py",
+   "edges": [
+    {
+     "importer": "encodings.mac_croatian",
+     "target": "codecs",
+     "cls": "eager",
+     "line": 5,
+     "func": ""
+    }
+   ]
+  },
+  "encodings.mac_cyrillic": {
+   "name": "encodings.mac_cyrillic",
+   "kind": "source",
+   "status": "compiled",
+   "reached_by": "encodings:dynamic:0",
+   "dynamic_unknown_lines": [],
+   "path": "encodings/mac_cyrillic.py",
+   "edges": [
+    {
+     "importer": "encodings.mac_cyrillic",
+     "target": "codecs",
+     "cls": "eager",
+     "line": 5,
+     "func": ""
+    }
+   ]
+  },
+  "encodings.mac_farsi": {
+   "name": "encodings.mac_farsi",
+   "kind": "source",
+   "status": "compiled",
+   "reached_by": "encodings:dynamic:0",
+   "dynamic_unknown_lines": [],
+   "path": "encodings/mac_farsi.py",
+   "edges": [
+    {
+     "importer": "encodings.mac_farsi",
+     "target": "codecs",
+     "cls": "eager",
+     "line": 5,
+     "func": ""
+    }
+   ]
+  },
+  "encodings.mac_greek": {
+   "name": "encodings.mac_greek",
+   "kind": "source",
+   "status": "compiled",
+   "reached_by": "encodings:dynamic:0",
+   "dynamic_unknown_lines": [],
+   "path": "encodings/mac_greek.py",
+   "edges": [
+    {
+     "importer": "encodings.mac_greek",
+     "target": "codecs",
+     "cls": "eager",
+     "line": 5,
+     "func": ""
+    }
+   ]
+  },
+  "encodings.mac_iceland": {
+   "name": "encodings.mac_iceland",
+   "kind": "source",
+   "status": "compiled",
+   "reached_by": "encodings:dynamic:0",
+   "dynamic_unknown_lines": [],
+   "path": "encodings/mac_iceland.py",
+   "edges": [
+    {
+     "importer": "encodings.mac_iceland",
+     "target": "codecs",
+     "cls": "eager",
+     "line": 5,
+     "func": ""
+    }
+   ]
+  },
+  "encodings.mac_latin2": {
+   "name": "encodings.mac_latin2",
+   "kind": "source",
+   "status": "compiled",
+   "reached_by": "encodings:dynamic:0",
+   "dynamic_unknown_lines": [],
+   "path": "encodings/mac_latin2.py",
+   "edges": [
+    {
+     "importer": "encodings.mac_latin2",
+     "target": "codecs",
+     "cls": "eager",
+     "line": 10,
+     "func": ""
+    }
+   ]
+  },
+  "encodings.mac_roman": {
+   "name": "encodings.mac_roman",
+   "kind": "source",
+   "status": "compiled",
+   "reached_by": "encodings:dynamic:0",
+   "dynamic_unknown_lines": [],
+   "path": "encodings/mac_roman.py",
+   "edges": [
+    {
+     "importer": "encodings.mac_roman",
+     "target": "codecs",
+     "cls": "eager",
+     "line": 5,
+     "func": ""
+    }
+   ]
+  },
+  "encodings.mac_romanian": {
+   "name": "encodings.mac_romanian",
+   "kind": "source",
+   "status": "compiled",
+   "reached_by": "encodings:dynamic:0",
+   "dynamic_unknown_lines": [],
+   "path": "encodings/mac_romanian.py",
+   "edges": [
+    {
+     "importer": "encodings.mac_romanian",
+     "target": "codecs",
+     "cls": "eager",
+     "line": 5,
+     "func": ""
+    }
+   ]
+  },
+  "encodings.mac_turkish": {
+   "name": "encodings.mac_turkish",
+   "kind": "source",
+   "status": "compiled",
+   "reached_by": "encodings:dynamic:0",
+   "dynamic_unknown_lines": [],
+   "path": "encodings/mac_turkish.py",
+   "edges": [
+    {
+     "importer": "encodings.mac_turkish",
+     "target": "codecs",
+     "cls": "eager",
+     "line": 5,
+     "func": ""
+    }
+   ]
+  },
+  "encodings.palmos": {
+   "name": "encodings.palmos",
+   "kind": "source",
+   "status": "compiled",
+   "reached_by": "encodings:dynamic:0",
+   "dynamic_unknown_lines": [],
+   "path": "encodings/palmos.py",
+   "edges": [
+    {
+     "importer": "encodings.palmos",
+     "target": "codecs",
+     "cls": "eager",
+     "line": 7,
+     "func": ""
+    }
+   ]
+  },
+  "encodings.ptcp154": {
+   "name": "encodings.ptcp154",
+   "kind": "source",
+   "status": "compiled",
+   "reached_by": "encodings:dynamic:0",
+   "dynamic_unknown_lines": [],
+   "path": "encodings/ptcp154.py",
+   "edges": [
+    {
+     "importer": "encodings.ptcp154",
+     "target": "codecs",
+     "cls": "eager",
+     "line": 10,
+     "func": ""
+    }
+   ]
+  },
+  "encodings.punycode": {
+   "name": "encodings.punycode",
+   "kind": "source",
+   "status": "compiled",
+   "reached_by": "encodings:dynamic:0",
+   "dynamic_unknown_lines": [],
+   "path": "encodings/punycode.py",
+   "edges": [
+    {
+     "importer": "encodings.punycode",
+     "target": "codecs",
+     "cls": "eager",
+     "line": 6,
+     "func": ""
+    }
+   ]
+  },
+  "encodings.raw_unicode_escape": {
+   "name": "encodings.raw_unicode_escape",
+   "kind": "source",
+   "status": "compiled",
+   "reached_by": "encodings:dynamic:0",
+   "dynamic_unknown_lines": [],
+   "path": "encodings/raw_unicode_escape.py",
+   "edges": [
+    {
+     "importer": "encodings.raw_unicode_escape",
+     "target": "codecs",
+     "cls": "eager",
+     "line": 9,
+     "func": ""
+    }
+   ]
+  },
+  "encodings.rot_13": {
+   "name": "encodings.rot_13",
+   "kind": "source",
+   "status": "compiled",
+   "reached_by": "encodings:dynamic:0",
+   "dynamic_unknown_lines": [],
+   "path": "encodings/rot_13.py",
+   "edges": [
+    {
+     "importer": "encodings.rot_13",
+     "target": "codecs",
+     "cls": "eager",
+     "line": 9,
+     "func": ""
+    },
+    {
+     "importer": "encodings.rot_13",
+     "target": "sys",
+     "cls": "dead",
+     "line": 112,
+     "func": ""
+    }
+   ]
+  },
+  "encodings.tis_620": {
+   "name": "encodings.tis_620",
+   "kind": "source",
+   "status": "compiled",
+   "reached_by": "encodings:dynamic:0",
+   "dynamic_unknown_lines": [],
+   "path": "encodings/tis_620.py",
+   "edges": [
+    {
+     "importer": "encodings.tis_620",
+     "target": "codecs",
+     "cls": "eager",
+     "line": 5,
+     "func": ""
+    }
+   ]
+  },
+  "encodings.undefined": {
+   "name": "encodings.undefined",
+   "kind": "source",
+   "status": "compiled",
+   "reached_by": "encodings:dynamic:0",
+   "dynamic_unknown_lines": [],
+   "path": "encodings/undefined.py",
+   "edges": [
+    {
+     "importer": "encodings.undefined",
+     "target": "codecs",
+     "cls": "eager",
+     "line": 12,
+     "func": ""
+    }
+   ]
+  },
+  "encodings.unicode_escape": {
+   "name": "encodings.unicode_escape",
+   "kind": "source",
+   "status": "compiled",
+   "reached_by": "encodings:dynamic:0",
+   "dynamic_unknown_lines": [],
+   "path": "encodings/unicode_escape.py",
+   "edges": [
+    {
+     "importer": "encodings.unicode_escape",
      "target": "codecs",
      "cls": "eager",
      "line": 9,
@@ -2721,6 +5150,23 @@
     }
    ]
   },
+  "encodings.utf_7": {
+   "name": "encodings.utf_7",
+   "kind": "source",
+   "status": "compiled",
+   "reached_by": "encodings:dynamic:0",
+   "dynamic_unknown_lines": [],
+   "path": "encodings/utf_7.py",
+   "edges": [
+    {
+     "importer": "encodings.utf_7",
+     "target": "codecs",
+     "cls": "eager",
+     "line": 5,
+     "func": ""
+    }
+   ]
+  },
   "encodings.utf_8": {
    "name": "encodings.utf_8",
    "kind": "source",
@@ -2751,6 +5197,30 @@
      "target": "codecs",
      "cls": "eager",
      "line": 10,
+     "func": ""
+    }
+   ]
+  },
+  "encodings.zlib_codec": {
+   "name": "encodings.zlib_codec",
+   "kind": "source",
+   "status": "compiled",
+   "reached_by": "encodings:dynamic:0",
+   "dynamic_unknown_lines": [],
+   "path": "encodings/zlib_codec.py",
+   "edges": [
+    {
+     "importer": "encodings.zlib_codec",
+     "target": "codecs",
+     "cls": "eager",
+     "line": 8,
+     "func": ""
+    },
+    {
+     "importer": "encodings.zlib_codec",
+     "target": "zlib",
+     "cls": "eager",
+     "line": 9,
      "func": ""
     }
    ]

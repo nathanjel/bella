@@ -39,7 +39,7 @@ try:
         import json.tool
     elif how == "codec":
         import codecs
-        codecs.lookup("cp1252")
+        codecs.lookup("shift_jis")
 except (ImportError, LookupError) as e:
     print("fallback", type(e).__name__)
 print("imported")
@@ -60,7 +60,7 @@ def test_a_missing_stdlib_submodule_stops_by_name() -> None:
             got = subprocess.run([binary, how], capture_output=True, text=True, cwd=tmp, stdin=subprocess.DEVNULL)
             assert (got.returncode, got.stdout) == (70, "start\n"), (how, got)
             assert f"bella: not implemented: importing '{name}' (the standard library: step 3b)" in got.stderr, (how, got.stderr)
-        # a codec CPython has and phase 1 does not: not installed (D-20), the codec search's ModuleNotFoundError, no stop
+        # a codec CPython has and the build does not: not installed (D-20), the codec search's ModuleNotFoundError, no stop
         got = subprocess.run([binary, "codec"], capture_output=True, text=True, cwd=tmp, stdin=subprocess.DEVNULL)
         assert (got.returncode, got.stdout) == (0, "start\nfallback LookupError\nimported\n"), got
 

@@ -413,8 +413,6 @@ if __name__ == "__main__":
 
 # rows whose function stops by name; the row then holds only that it is one that stops
 STOPS = {
-    "codecs.escape_decode": "bella: not implemented: _codecs.escape_decode",
-    "codecs.charmap_build": "bella: not implemented: _codecs.charmap_build",
     "bytes.decode, a decoder that gives what says str": "bella: not implemented: decoding with a codec the program registered",
     "bytes.decode, a decoder that gives what says tuple": "bella: not implemented: decoding with a codec the program registered",
 }

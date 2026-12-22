@@ -768,7 +768,7 @@ Ref bytes_concat(Obj a, Obj b);
 void bytes_iadd(Obj a, Obj b);
 Ref bytes_repeat(Obj self, std::int64_t count, bool in_place);
 Ref str_from_bytes(Obj source, Obj encoding, Obj errors);
-struct CodecHooks { Ref text_encode, text_decode, unknown_handler, start, lookup_text; };   // what _codecs.py gives the runtime (Python/codecs.c's entry points)
+struct CodecHooks { Ref text_encode, text_decode, unknown_handler, start, lookup_text, lookup; };   // what _codecs.py gives the runtime (Python/codecs.c's entry points)
 struct IoHooks { Ref open, std_stream; };        // what _io.py gives the runtime: builtins.open, and create_stdio
 // do_warn and warn_explicit (Python/_warnings.c), which CPython's C calls itself: the runtime's own warnings call the _warnings
 // prelude's two functions as they were when the module was made, whatever a program has put under the module's names since
@@ -799,6 +799,7 @@ void fill_unicodedata(Module* m);                 // runtime/prelude/unicodedata
 std::span<const std::pair<const char*, NativeFn>> unicodedata_primitives();   // one per operation (runtime/src/unicodedata.cpp)
 int unicode_to_decimal(std::uint32_t ch);         // Py_UNICODE_TODECIMAL: -1 for none (runtime/src/unicodedata.cpp, the type records)
 bool unicode_name(std::uint32_t ch, std::string& out);   // the name C API's getname, aliases and named sequences included
+bool unicode_code(std::string_view name, std::uint32_t& code);   // the name C API's getcode: an alias too, a named sequence not
 // _PyUnicode_TransformDecimalAndSpaceToASCII (runtime/src/unicode.cpp): an ASCII str's own text, else the transformed text in `buffer`
 const std::string& decimal_and_space_to_ascii(const Str* s, std::string& buffer);
 bool is_identifier(const Str* s);                 // PyUnicode_IsIdentifier

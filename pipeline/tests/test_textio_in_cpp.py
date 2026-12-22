@@ -8,7 +8,7 @@ and uninitialised states, close and the finaliser, the attributes (name, mode, b
 line_buffering, write_through, _CHUNK_SIZE), reconfigure, the repr and its guard, a subclass's readline in iteration, the
 dict and weak references, each method's argument checks, the types' attributes, the newline decoder's decode, state,
 reset and newlines, and the C's own rules where a codec of the program's reaches them. The default encoding is never printed: CPython run plainly and the compiled program's UTF-8 mode (D-15)
-name it differently; and the codecs are the phase-1 set's (D-20: rot13 or cp1252 is an unknown encoding there).
+name it differently; and the codecs are the set a program has (D-20: big5 is an unknown encoding there).
 """
 
 from __future__ import annotations

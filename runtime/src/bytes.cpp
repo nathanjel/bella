@@ -1170,6 +1170,754 @@ Ref decode_latin1(std::string_view s) {
     for (char c : s) out += static_cast<char32_t>(u(c));
     return str_from_codepoints(out);
 }
+// The escape codecs (C-7-109), each from its C. unicode_escape: _PyUnicode_DecodeUnicodeEscapeInternal2 with the warning of
+// _PyUnicode_DecodeUnicodeEscapeStateful, and PyUnicode_AsUnicodeEscapeString; raw_unicode_escape:
+// _PyUnicode_DecodeRawUnicodeEscapeStateful and PyUnicode_AsRawUnicodeEscapeString (Objects/unicodeobject.c); a bytes literal's
+// body: _PyBytes_DecodeEscape2 with PyBytes_DecodeEscape's warning (Objects/bytesobject.c) and _codecs_escape_encode_impl
+// (Modules/_codecsmodule.c). The C's size tests before it allocates (a str or bytes past a tenth or a quarter of the address
+// space) have no object to meet here.
+// The warning for the first escape the language does not have, given once the whole was read: %o of an octal past 0377, %c of
+// any other, which is the character of that code point
+void warn_invalid_escape(int first, bool of_bytes) {
+    if (first == -1) return;
+    std::string message = of_bytes ? "b\"\\" : "\"\\";
+    if (first > 0xff) {
+        char digits[16];
+        std::snprintf(digits, sizeof digits, "%o", static_cast<unsigned>(first));
+        message += digits;
+        message += "\" is an invalid octal escape sequence. Such sequences will not work in the future. ";
+    } else {
+        put_utf8(message, static_cast<char32_t>(first));
+        message += "\" is an invalid escape sequence. Such sequences will not work in the future. ";
+    }
+    warn_ex("DeprecationWarning", message);
+}
+// consumed, where given, is the stateful form: an escape the data ends inside waits for more, and where it starts is how much
+// was consumed (the caller sets the whole length first, as _codecs_unicode_escape_decode_impl does)
+Ref decode_unicode_escape(std::string_view data, const std::string& errors, std::size_t* consumed) {
+    enum class How { Error, Incomplete };
+    std::u32string out;
+    int first_invalid = -1;
+    const std::size_t end = data.size();
+    std::size_t s = 0;
+    while (s < end) {
+        unsigned char c = u(data[s++]);
+        if (c != '\\') {                          /* Non-escape characters are interpreted as Unicode ordinals */
+            out += static_cast<char32_t>(c);
+            continue;
+        }
+        const std::size_t startinpos = s - 1;
+        const char* message = "\\ at end of string";
+        How how = How::Incomplete;
+        if (s < end) {
+            std::uint32_t ch = 0;
+            int count = 0;
+            how = How::Error;
+            c = u(data[s++]);
+            switch (c) {
+                case '\n': continue;
+                case '\\': out += U'\\'; continue;
+                case '\'': out += U'\''; continue;
+                case '\"': out += U'\"'; continue;
+                case 'b': out += U'\b'; continue;
+                case 'f': out += U'\014'; continue;   /* FF */
+                case 't': out += U'\t'; continue;
+                case 'n': out += U'\n'; continue;
+                case 'r': out += U'\r'; continue;
+                case 'v': out += U'\013'; continue;   /* VT */
+                case 'a': out += U'\007'; continue;   /* BEL, not classic C */
+                case '0': case '1': case '2': case '3': case '4': case '5': case '6': case '7':   /* \OOO (octal) escapes */
+                    ch = c - '0';
+                    if (s < end && '0' <= data[s] && data[s] <= '7') {
+                        ch = (ch << 3) + static_cast<std::uint32_t>(data[s++] - '0');
+                        if (s < end && '0' <= data[s] && data[s] <= '7') ch = (ch << 3) + static_cast<std::uint32_t>(data[s++] - '0');
+                    }
+                    if (ch > 0377 && first_invalid == -1) first_invalid = static_cast<int>(ch);
+                    out += static_cast<char32_t>(ch);
+                    continue;
+                case 'x': count = 2; message = "truncated \\xXX escape"; break;
+                case 'u': count = 4; message = "truncated \\uXXXX escape"; break;
+                case 'U': count = 8; message = "truncated \\UXXXXXXXX escape"; break;
+                case 'N': {                       /* \N{name} */
+                    try {
+                        unicode_name_capi();
+                    } catch (PyError&) {
+                        raise_new("UnicodeError", "\\N escapes not supported (can't load unicodedata module)");
+                    }
+                    message = "malformed \\N character escape";
+                    if (s >= end) { how = How::Incomplete; break; }
+                    if (data[s] == '{') {
+                        const std::size_t start = ++s;
+                        while (s < end && data[s] != '}') s++;   /* look for the closing brace */
+                        if (s >= end) { how = How::Incomplete; break; }
+                        const std::size_t namelen = s - start;
+                        if (namelen) {            /* found a name.  look it up in the unicode database */
+                            s++;
+                            std::uint32_t found = 0xffffffff;
+                            if (unicode_code(data.substr(start, namelen), found)) {
+                                out += static_cast<char32_t>(found);
+                                continue;
+                            }
+                            message = "unknown Unicode character name";
+                        }
+                    }
+                    break;
+                }
+                default:
+                    if (first_invalid == -1) first_invalid = c;
+                    out += U'\\';
+                    out += static_cast<char32_t>(c);
+                    continue;
+            }
+            if (count != 0) {                     /* hexescape */
+                bool whole = true;
+                for (ch = 0; count; ++s, --count) {
+                    if (s >= end) { how = How::Incomplete; whole = false; break; }
+                    c = u(data[s]);
+                    ch <<= 4;
+                    if (c >= '0' && c <= '9') ch += c - '0';
+                    else if (c >= 'a' && c <= 'f') ch += c - ('a' - 10);
+                    else if (c >= 'A' && c <= 'F') ch += c - ('A' - 10);
+                    else { whole = false; break; }
+                }
+                if (whole) {                      /* when we get here, ch is a 32-bit unicode character */
+                    if (ch <= 0x10FFFF) {
+                        out += static_cast<char32_t>(ch);
+                        continue;
+                    }
+                    message = "illegal Unicode character";
+                }
+            }
+        }
+        if (how == How::Incomplete && consumed != nullptr) {
+            *consumed = startinpos;
+            break;
+        }
+        s = decode_fallback(out, data, startinpos, s, errors, "unicodeescape", message);
+    }
+    Ref text = str_from_codepoints(out);
+    warn_invalid_escape(first_invalid, false);
+    return text;
+}
+std::string encode_unicode_escape(const Str* text) {
+    std::string out;
+    for (std::size_t i = 0, n = text->length; i < n; ++i) {
+        std::uint32_t ch = text->at(i);
+        if (ch < 0x100) {                         /* U+0000-U+00ff range */
+            if (ch >= ' ' && ch < 127) {
+                if (ch != '\\') out += static_cast<char>(ch);   /* Copy printable US ASCII as-is */
+                else out += "\\\\";               /* Escape backslashes */
+            }
+            else if (ch == '\t') out += "\\t";    /* Map special whitespace to '\t', \n', '\r' */
+            else if (ch == '\n') out += "\\n";
+            else if (ch == '\r') out += "\\r";
+            else out += "\\x" + hex_text(ch, 2);  /* Map non-printable US ASCII and 8-bit characters to '\xHH' */
+        }
+        else if (ch < 0x10000) out += "\\u" + hex_text(ch, 4);   /* U+0100-U+ffff range: Map 16-bit characters to '\uHHHH' */
+        else out += "\\U" + hex_text(ch, 8);      /* U+010000-U+10ffff range: Map 21-bit characters to '\U00HHHHHH' */
+    }
+    return out;
+}
+Ref decode_raw_unicode_escape(std::string_view data, const std::string& errors, std::size_t* consumed) {
+    std::u32string out;
+    const std::size_t end = data.size();
+    std::size_t s = 0;
+    while (s < end) {
+        unsigned char c = u(data[s++]);
+        if (c != '\\' || (s >= end && consumed == nullptr)) {   /* Non-escape characters are interpreted as Unicode ordinals */
+            out += static_cast<char32_t>(c);
+            continue;
+        }
+        const std::size_t startinpos = s - 1;
+        const char* message = "\\ at end of string";
+        bool incomplete = true;
+        if (s < end) {                            /* \ - Escapes */
+            std::uint32_t ch = 0;
+            int count;
+            c = u(data[s++]);
+            if (c == 'u') {
+                count = 4;
+                message = "truncated \\uXXXX escape";
+            } else if (c == 'U') {
+                count = 8;
+                message = "truncated \\UXXXXXXXX escape";
+            } else {
+                out += U'\\';
+                out += static_cast<char32_t>(c);
+                continue;
+            }
+            bool whole = true;
+            incomplete = false;
+            for (; count; ++s, --count) {         /* \uHHHH with 4 hex digits, \U00HHHHHH with 8 */
+                if (s >= end) { incomplete = true; whole = false; break; }
+                c = u(data[s]);
+                ch <<= 4;
+                if (c >= '0' && c <= '9') ch += c - '0';
+                else if (c >= 'a' && c <= 'f') ch += c - ('a' - 10);
+                else if (c >= 'A' && c <= 'F') ch += c - ('A' - 10);
+                else { whole = false; break; }
+            }
+            if (whole) {
+                if (ch <= 0x10FFFF) {
+                    out += static_cast<char32_t>(ch);
+                    continue;
+                }
+                message = "\\Uxxxxxxxx out of range";
+            }
+        }
+        if (incomplete && consumed != nullptr) {
+            *consumed = startinpos;
+            break;
+        }
+        s = decode_fallback(out, data, startinpos, s, errors, "rawunicodeescape", message);
+    }
+    return str_from_codepoints(out);
+}
+std::string encode_raw_unicode_escape(const Str* text) {
+    std::string out;
+    for (std::size_t pos = 0, n = text->length; pos < n; ++pos) {
+        std::uint32_t ch = text->at(pos);
+        if (ch < 0x100) out += static_cast<char>(ch);             /* U+0000-U+00ff range: Copy 8-bit characters as-is */
+        else if (ch < 0x10000) out += "\\u" + hex_text(ch, 4);    /* U+0100-U+ffff range: Map 16-bit characters to '\uHHHH' */
+        else out += "\\U" + hex_text(ch, 8);      /* U+010000-U+10ffff range: Map 32-bit characters to '\U00HHHHHH' */
+    }
+    return out;
+}
+int hex_digit_value(char c) {                     // _PyLong_DigitValue below 16: a hexadecimal digit's value, 37 for any other character
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return 37;
+}
+std::string decode_bytes_escape(std::string_view data, const std::string* errors) {   /* Unescape a backslash-escaped string. */
+    std::string out;
+    int first_invalid = -1;
+    const std::size_t end = data.size();
+    std::size_t s = 0;
+    while (s < end) {
+        if (data[s] != '\\') {
+            out += data[s++];
+            continue;
+        }
+        s++;
+        if (s == end) raise_new("ValueError", "Trailing \\ in string");
+        switch (data[s++]) {
+            case '\n': break;
+            case '\\': out += '\\'; break;
+            case '\'': out += '\''; break;
+            case '\"': out += '\"'; break;
+            case 'b': out += '\b'; break;
+            case 'f': out += '\014'; break;       /* FF */
+            case 't': out += '\t'; break;
+            case 'n': out += '\n'; break;
+            case 'r': out += '\r'; break;
+            case 'v': out += '\013'; break;       /* VT */
+            case 'a': out += '\007'; break;       /* BEL, not classic C */
+            case '0': case '1': case '2': case '3': case '4': case '5': case '6': case '7': {
+                int c = data[s - 1] - '0';
+                if (s < end && '0' <= data[s] && data[s] <= '7') {
+                    c = (c << 3) + data[s++] - '0';
+                    if (s < end && '0' <= data[s] && data[s] <= '7') c = (c << 3) + data[s++] - '0';
+                }
+                if (c > 0377 && first_invalid == -1) first_invalid = c;
+                out += static_cast<char>(c);
+                break;
+            }
+            case 'x':
+                if (s + 1 < end) {
+                    int digit1 = hex_digit_value(data[s]), digit2 = hex_digit_value(data[s + 1]);
+                    if (digit1 < 16 && digit2 < 16) {
+                        out += static_cast<char>((digit1 << 4) + digit2);
+                        s += 2;
+                        break;
+                    }
+                }
+                /* invalid hexadecimal digits */
+                if (errors == nullptr || *errors == "strict") raise_new("ValueError", "invalid \\x escape at position " + std::to_string(s - 2));
+                if (*errors == "replace") out += '?';
+                else if (*errors == "ignore") { }   /* do nothing */
+                else {                            // %.400s: the first 400 bytes, read as UTF-8 with what is cut replaced
+                    Ref cut = decode_utf8(std::string_view(*errors).substr(0, 400), "replace");
+                    raise_new("ValueError", "decoding error; unknown error handling code: " + as_str(cut.get())->text);
+                }
+                if (s < end && hex_digit_value(data[s]) < 16) s++;   /* skip \x and a hexdigit */
+                break;
+            default:
+                if (first_invalid == -1) first_invalid = u(data[s - 1]);
+                out += '\\';
+                s--;
+        }
+    }
+    warn_invalid_escape(first_invalid, true);
+    return out;
+}
+std::string encode_bytes_escape(std::string_view data) {
+    std::string out;
+    for (char byte : data) {
+        unsigned char c = u(byte);
+        if (c == '\'' || c == '\\') { out += '\\'; out += byte; }
+        else if (c == '\t') out += "\\t";
+        else if (c == '\n') out += "\\n";
+        else if (c == '\r') out += "\\r";
+        else if (c < ' ' || c >= 0x7f) out += "\\x" + hex_text(c, 2);
+        else out += byte;
+    }
+    return out;
+}
+// The character-map codec (C-7-110), each function from its C in Objects/unicodeobject.c. What charmap_build makes of a table is
+// one of CPython's two: a dict from each character to its place, or the encoding map, a trie of three levels over the first
+// plane's characters. The map travels as struct encoding_map lays it out: level1 (32 bytes), then level2 (16 for each of
+// count2) and level3 (128 for each of count3); the prelude's EncodingMap holds the bytes and the two counts
+Ref charmap_build(const Str* string) {           // PyUnicode_BuildEncodingMap past its test of the argument
+    const int length = static_cast<int>(std::min<std::size_t>(string->length, 256));
+    unsigned char level1[32];
+    unsigned char level2[512];
+    int count2 = 0, count3 = 0;
+    bool need_dict = false;
+    std::memset(level1, 0xFF, sizeof level1);
+    std::memset(level2, 0xFF, sizeof level2);
+    /* If there isn't a one-to-one mapping of NULL to \0, or if there are non-BMP characters, we need to use a mapping dictionary. */
+    if (string->at(0) != 0) need_dict = true;
+    for (int i = 1; i < length; i++) {
+        const char32_t ch = string->at(static_cast<std::size_t>(i));
+        if (ch == 0 || ch > 0xFFFF) {
+            need_dict = true;
+            break;
+        }
+        if (ch == 0xFFFE) continue;              /* unmapped character */
+        const int l1 = static_cast<int>(ch >> 11), l2 = static_cast<int>(ch >> 7);
+        if (level1[l1] == 0xFF) level1[l1] = static_cast<unsigned char>(count2++);
+        if (level2[l2] == 0xFF) level2[l2] = static_cast<unsigned char>(count3++);
+    }
+    if (count2 >= 0xFF || count3 >= 0xFF) need_dict = true;
+    if (need_dict) {
+        Ref result = dict_new();
+        auto* d = static_cast<Dict*>(result.get().object());
+        for (int i = 0; i < length; i++) dict_set(d, Obj::small(static_cast<std::int64_t>(string->at(static_cast<std::size_t>(i)))), Obj::small(i));
+        return result;
+    }
+    /* Create a three-level trie */
+    std::string map(static_cast<std::size_t>(32 + 16 * count2 + 128 * count3), '\0');
+    auto* mlevel1 = reinterpret_cast<unsigned char*>(map.data());
+    unsigned char* mlevel2 = mlevel1 + 32;
+    unsigned char* mlevel3 = mlevel2 + 16 * count2;
+    std::memcpy(mlevel1, level1, 32);
+    std::memset(mlevel2, 0xFF, static_cast<std::size_t>(16 * count2));
+    const int blocks = count3;
+    count3 = 0;
+    for (int i = 1; i < length; i++) {
+        const char32_t ch = string->at(static_cast<std::size_t>(i));
+        if (ch == 0xFFFE) continue;              /* unmapped character */
+        const int o1 = static_cast<int>(ch >> 11), o2 = static_cast<int>((ch >> 7) & 0xF);
+        const int i2 = 16 * mlevel1[o1] + o2;
+        if (mlevel2[i2] == 0xFF) mlevel2[i2] = static_cast<unsigned char>(count3++);
+        const int o3 = static_cast<int>(ch & 0x7F);
+        const int i3 = 128 * mlevel2[i2] + o3;
+        mlevel3[i3] = static_cast<unsigned char>(i);
+    }
+    Ref bytes = bytes_new(map);
+    return tuple_new({bytes.get(), Obj::small(count2), Obj::small(blocks)});
+}
+std::string first_400(const std::string& text) {  // %.400s: the first 400 bytes, read as UTF-8 with what the cut broke replaced
+    if (text.size() <= 400) return text;
+    Ref cut = decode_utf8(std::string_view(text).substr(0, 400), "replace");
+    return as_str(cut.get())->text;
+}
+// PyMapping_GetOptionalItem as the two codecs read it: a key an exact dict has not, a KeyError and any other LookupError
+// are no mapping
+Ref charmap_item(Obj mapping, char32_t c, bool& found) {
+    const Obj key = Obj::small(static_cast<std::int64_t>(c));
+    found = false;
+    if (is_exact_dict(mapping)) {
+        Obj v = dict_get(static_cast<Dict*>(mapping.object()), key);
+        if (v.is_unset()) return Ref{};
+        found = true;
+        return Ref::share(v);
+    }
+    try {
+        Ref v = getitem(mapping, key);
+        found = true;
+        return v;
+    } catch (PyError& e) {
+        if (!exception_matches(e.exc.get(), Obj::of(exception_class("LookupError")))) rethrow(e);
+    }
+    return Ref{};
+}
+long charmap_long(Obj item) {                    // PyLong_AsLong of an int: -1 for one a long does not hold, which no range here has
+    std::int64_t value = -1;
+    return int_fits_i64(item, value) ? static_cast<long>(value) : -1;
+}
+Ref decode_charmap(std::string_view data, const std::string& errors, Obj mapping) {   // PyUnicode_DecodeCharmap past its Latin-1 default
+    if (data.empty()) return str_new("");
+    const char* reason = "character maps to <undefined>";
+    std::u32string out;
+    std::size_t s = 0;
+    const std::size_t e = data.size();
+    if (is_exact_str(mapping)) {                 // charmap_decode_string: its loops, by the table's width and the writer's, read one table alike
+        const Str* map = as_str(mapping);
+        const std::size_t maplen = map->length;
+        while (s < e) {
+            const unsigned char ch = u(data[s]);
+            const char32_t x = ch < maplen ? map->at(ch) : 0xfffe;   /* invalid value */
+            if (x == 0xfffe) {                   /* undefined mapping */
+                s = decode_fallback(out, data, s, s + 1, errors, "charmap", reason);
+                continue;
+            }
+            out += x;
+            ++s;
+        }
+        return str_from_codepoints(out);
+    }
+    while (s < e) {                              // charmap_decode_mapping
+        const unsigned char ch = u(data[s]);
+        bool found = false;
+        Ref item = charmap_item(mapping, ch, found);   /* Get mapping (char ordinal -> integer, Unicode char or None) */
+        bool undefined = !found || item.get() == None();
+        if (!undefined) {                        /* Apply mapping */
+            if (is_int(item.get())) {
+                const long value = charmap_long(item.get());
+                if (value == 0xFFFE) undefined = true;
+                else {
+                    if (value < 0 || value > 0x10FFFF) raise_new("TypeError", "character mapping must be in range(0x110000)");
+                    out += static_cast<char32_t>(value);
+                }
+            } else if (const Str* text = as_str(item.get()); text != nullptr) {
+                if (text->length == 1) {
+                    const char32_t value = text->at(0);
+                    if (value == 0xFFFE) undefined = true;
+                    else out += value;
+                } else {
+                    for (std::size_t k = 0; k < text->length; ++k) out += text->at(k);
+                }
+            } else {                             /* wrong return value */
+                raise_new("TypeError", "character mapping must return integer, None or str");
+            }
+        }
+        if (undefined) {                         /* undefined mapping */
+            item = Ref{};
+            s = decode_fallback(out, data, s, s + 1, errors, "charmap", reason);
+            continue;
+        }
+        ++s;
+    }
+    return str_from_codepoints(out);
+}
+struct CharmapTarget {                           // what an encoder looks a character up in: an encoding map's bytes, or any mapping
+    Obj mapping;
+    const unsigned char* trie = nullptr;
+    std::size_t trie_size = 0;
+    std::size_t count2 = 0;
+};
+int encoding_map_lookup(char32_t c, const CharmapTarget& t) {
+    const std::size_t l1 = c >> 11, l2 = (c >> 7) & 0xF, l3 = c & 0x7F;
+    if (c > 0xFFFF) return -1;
+    if (c == 0) return 0;
+    std::size_t i = t.trie[l1];                  /* level 1*/
+    if (i == 0xFF) return -1;
+    std::size_t at = 32 + 16 * i + l2;           /* level 2*/
+    if (at >= t.trie_size) return -1;            // never so in a map charmap_build made: the bytes are read within themselves whatever they say
+    i = t.trie[at];
+    if (i == 0xFF) return -1;
+    at = 32 + 16 * t.count2 + 128 * i + l3;      /* level 3 */
+    if (at >= t.trie_size) return -1;
+    i = t.trie[at];
+    if (i == 0) return -1;
+    return static_cast<int>(i);
+}
+/* Lookup the character in the mapping. On success, return PyLong, PyBytes or None (if the character can't be found).
+   If the result is PyLong, put its value in replace. */
+Ref charmapencode_lookup(char32_t c, Obj mapping, unsigned char* replace) {
+    bool found = false;
+    Ref x = charmap_item(mapping, c, found);
+    if (!found) return none_ref();               /* No mapping found means: mapping is undefined. */
+    if (x.get() == None()) return x;
+    if (is_int(x.get())) {
+        const long value = charmap_long(x.get());
+        if (value < 0 || value > 255) raise_new("TypeError", "character mapping must be in range(256)");
+        *replace = static_cast<unsigned char>(value);
+        return x;
+    }
+    if (is_kind(x.get(), Kind::Bytes)) return x;
+    /* wrong return value */
+    raise_new("TypeError", "character mapping must return integer, bytes or None, not " + first_400(type_of(x.get())->name));
+}
+/* lookup the character, put the result in the output string: false where the mapping is undefined (no character was written) */
+bool charmapencode_output(char32_t c, const CharmapTarget& t, std::string& out) {
+    if (t.trie != nullptr) {
+        const int res = encoding_map_lookup(c, t);
+        if (res == -1) return false;
+        out += static_cast<char>(res);
+        return true;
+    }
+    unsigned char replace = 0;
+    Ref rep = charmapencode_lookup(c, t.mapping, &replace);
+    if (rep.get() == None()) return false;
+    if (is_int(rep.get())) out += static_cast<char>(replace);
+    else out += bytes_data(rep.get());
+    return true;
+}
+/* handle an error in _PyUnicode_EncodeCharmap() */
+void charmap_encoding_error(const Str* s, Obj text, std::size_t& inpos, const CharmapTarget& t, const std::string& errors, std::string& out) {
+    const char* encoding = "charmap";
+    const char* reason = "character maps to <undefined>";
+    const std::size_t size = s->length;
+    const std::size_t collstartpos = inpos;      /* startpos for collecting unencodable chars */
+    std::size_t collendpos = inpos + 1;
+    while (collendpos < size) {                  /* find all unencodable characters */
+        const char32_t ch = s->at(collendpos);
+        if (t.trie != nullptr) {
+            if (encoding_map_lookup(ch, t) != -1) break;
+            ++collendpos;
+            continue;
+        }
+        unsigned char replace = 0;
+        Ref rep = charmapencode_lookup(ch, t.mapping, &replace);
+        if (rep.get() != None()) break;
+        ++collendpos;
+    }
+    auto through = [&](char32_t c) {             // a replacement's character through the mapping: one it has not is the whole error
+        if (!charmapencode_output(c, t, out)) raise_encode_error(encoding, text, collstartpos, collendpos, reason);
+    };
+    if (errors == "strict") raise_encode_error(encoding, text, collstartpos, collendpos, reason);
+    if (errors == "replace") {
+        for (std::size_t collpos = collstartpos; collpos < collendpos; ++collpos) through(U'?');
+    } else if (errors == "ignore") {
+    } else if (errors == "xmlcharrefreplace") {  /* generate replacement */
+        for (std::size_t collpos = collstartpos; collpos < collendpos; ++collpos)
+            for (char c : "&#" + std::to_string(static_cast<int>(s->at(collpos))) + ";") through(u(c));
+    } else if (errors == "backslashreplace" || errors == "namereplace") {   // the registry's handler gives a str, which goes through the mapping
+        std::string rep;
+        encode_fallback(rep, s, collstartpos, collendpos, errors);
+        for (char c : rep) through(u(c));
+    } else if (errors == "surrogateescape") {    // PyCodec_SurrogateEscapeErrors gives bytes, which are the output as they are
+        std::string rep;
+        for (std::size_t k = collstartpos; k < collendpos; ++k) {
+            const char32_t ch = s->at(k);
+            if (ch < 0xdc80 || ch > 0xdcff) raise_encode_error(encoding, text, collstartpos, collendpos, reason);   /* Not a UTF-8b surrogate */
+            rep += static_cast<char>(ch - 0xdc00);
+        }
+        out += rep;
+    } else {                                     // PyCodec_SurrogatePassErrors knows no encoding of this name: the error itself
+        if (errors != "surrogatepass") unknown_handler(errors);
+        raise_encode_error(encoding, text, collstartpos, collendpos, reason);
+    }
+    inpos = collendpos;
+}
+std::string encode_charmap(const Str* s, Obj text, const std::string& errors, const CharmapTarget& t) {   // _PyUnicode_EncodeCharmap past its Latin-1 default
+    std::string out;
+    const std::size_t size = s->length;
+    std::size_t inpos = 0;                       /* current input position */
+    while (inpos < size) {
+        const char32_t ch = s->at(inpos);
+        /* try to encode it */
+        if (!charmapencode_output(ch, t, out)) charmap_encoding_error(s, text, inpos, t, errors, out);   /* unencodable character */
+        else ++inpos;                            /* done with this character => adjust input position */
+    }
+    return out;
+}
+// UTF-7 (C-7-111; RFC 2152), from Objects/unicodeobject.c: PyUnicode_DecodeUTF7Stateful and _PyUnicode_EncodeUTF7. "We encode
+// conservatively and decode liberally."
+namespace utf7 {
+bool is_base64(std::uint32_t c) {                /* Is c a base-64 character? */
+    return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '+' || c == '/';
+}
+std::uint32_t from_base64(std::uint32_t c) {     /* given that c is a base-64 character, what is its base-64 value? */
+    return (c >= 'A' && c <= 'Z') ? c - 'A' : (c >= 'a' && c <= 'z') ? c - 'a' + 26 : (c >= '0' && c <= '9') ? c - '0' + 52 : c == '+' ? 62 : 63;
+}
+char to_base64(unsigned long n) {                /* What is the base-64 character of the bottom 6 bits of n? */
+    return "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"[n & 0x3f];
+}
+/* DECODE_DIRECT: this byte encountered in a UTF-7 string should be decoded as itself.  We are permissive on decoding; the only
+ * ASCII byte not decoding to itself is the + which begins a base64 string. */
+bool decode_direct(std::uint32_t c) { return c <= 127 && c != '+'; }
+/* The UTF-7 encoder treats ASCII characters differently according to whether they are Set D, Set O, Whitespace, or special
+ * (i.e. none of the above).  See RFC2152.  This array identifies these different sets:
+ * 0 : "Set D"  alphanumeric and '(),-./:?
+ * 1 : "Set O"  !"#$%&*;<=>@[]^_`{|}
+ * 2 : "whitespace"  ht nl cr sp
+ * 3 : special (must be base64 encoded)  everything else (i.e. +\~ and non-printing codes 0-8 11-12 14-31 127) */
+const char category[128] = {
+/* nul soh stx etx eot enq ack bel bs  ht  nl  vt  np  cr  so  si  */
+    3,  3,  3,  3,  3,  3,  3,  3,  3,  2,  2,  3,  3,  2,  3,  3,
+/* dle dc1 dc2 dc3 dc4 nak syn etb can em  sub esc fs  gs  rs  us  */
+    3,  3,  3,  3,  3,  3,  3,  3,  3,  3,  3,  3,  3,  3,  3,  3,
+/* sp   !   "   #   $   %   &   '   (   )   *   +   ,   -   .   /  */
+    2,  1,  1,  1,  1,  1,  1,  0,  0,  0,  1,  3,  0,  0,  0,  0,
+/*  0   1   2   3   4   5   6   7   8   9   :   ;   <   =   >   ?  */
+    0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  1,  1,  1,  1,  0,
+/*  @   A   B   C   D   E   F   G   H   I   J   K   L   M   N   O  */
+    1,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,
+/*  P   Q   R   S   T   U   V   W   X   Y   Z   [   \   ]   ^   _  */
+    0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  1,  3,  1,  1,  1,
+/*  `   a   b   c   d   e   f   g   h   i   j   k   l   m   n   o  */
+    1,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,
+/*  p   q   r   s   t   u   v   w   x   y   z   {   |   }   ~  del */
+    0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  1,  1,  1,  3,  3,
+};
+/* ENCODE_DIRECT: this character should be encoded as itself. */
+bool encode_direct(std::uint32_t c) { return c < 128 && c > 0 && category[c] != 3; }
+}  // namespace utf7
+/* The decoder.  The only state we preserve is our read position, i.e. how many characters we have consumed.  So if we end in
+ * the middle of a shift sequence we have to back off the read position and the output to the beginning of the sequence,
+ * otherwise we lose all the shift state (seen bits, number of bits seen, high surrogate). */
+Ref decode_utf7(std::string_view data, const std::string& errors, std::size_t* consumed) {
+    using namespace utf7;
+    const std::size_t size = data.size();
+    if (size == 0) {
+        if (consumed != nullptr) *consumed = 0;
+        return str_new("");
+    }
+    std::u32string out;
+    std::size_t startinpos = 0;                  // set at each '+', which every use of it follows
+    bool inShift = false;
+    std::size_t shiftOutStart = 0;
+    unsigned int base64bits = 0;
+    unsigned long base64buffer = 0;
+    std::uint32_t surrogate = 0;
+    std::size_t s = 0;
+    const std::size_t e = size;
+    while (true) {
+        while (s < e) {
+            const char* errmsg = nullptr;
+            const std::uint32_t ch = u(data[s]);
+            if (inShift) {                       /* in a base-64 section */
+                if (is_base64(ch)) {             /* consume a base-64 character */
+                    base64buffer = (base64buffer << 6) | from_base64(ch);
+                    base64bits += 6;
+                    s++;
+                    if (base64bits >= 16) {      /* we have enough bits for a UTF-16 value */
+                        const std::uint32_t outCh = static_cast<std::uint32_t>(base64buffer >> (base64bits - 16));
+                        base64bits -= 16;
+                        base64buffer &= (1UL << base64bits) - 1;   /* clear high bits */
+                        if (surrogate) {         /* expecting a second surrogate */
+                            if (outCh >= 0xDC00 && outCh <= 0xDFFF) {
+                                out += static_cast<char32_t>(0x10000 + (((surrogate & 0x03FF) << 10) | (outCh & 0x03FF)));
+                                surrogate = 0;
+                                continue;
+                            }
+                            out += static_cast<char32_t>(surrogate);
+                            surrogate = 0;
+                        }
+                        if (outCh >= 0xD800 && outCh <= 0xDBFF) surrogate = outCh;   /* first surrogate */
+                        else out += static_cast<char32_t>(outCh);
+                    }
+                } else {                         /* now leaving a base-64 section */
+                    inShift = false;
+                    if (base64bits > 0) {        /* left-over bits */
+                        if (base64bits >= 6) {   /* We've seen at least one base-64 character */
+                            s++;
+                            errmsg = "partial character in shift sequence";
+                        } else if (base64buffer != 0) {   /* Some bits remain; they should be zero */
+                            s++;
+                            errmsg = "non-zero padding bits in shift sequence";
+                        }
+                    }
+                    if (errmsg == nullptr) {
+                        if (surrogate && decode_direct(ch)) out += static_cast<char32_t>(surrogate);
+                        surrogate = 0;
+                        if (ch == '-') s++;      /* '-' is absorbed; other terminating characters are preserved */
+                    }
+                }
+            } else if (ch == '+') {
+                startinpos = s;
+                s++;                             /* consume '+' */
+                if (s < e && data[s] == '-') {   /* '+-' encodes '+' */
+                    s++;
+                    out += U'+';
+                } else if (s < e && !is_base64(u(data[s]))) {
+                    s++;
+                    errmsg = "ill-formed sequence";
+                } else {                         /* begin base64-encoded section */
+                    inShift = true;
+                    surrogate = 0;
+                    shiftOutStart = out.size();
+                    base64bits = 0;
+                    base64buffer = 0;
+                }
+            } else if (decode_direct(ch)) {      /* character decodes as itself */
+                s++;
+                out += static_cast<char32_t>(ch);
+            } else {
+                startinpos = s;
+                s++;
+                errmsg = "unexpected special character";
+            }
+            if (errmsg != nullptr) s = decode_fallback(out, data, startinpos, s, errors, "utf7", errmsg);   // utf7Error
+        }
+        /* end of string */
+        if (inShift && consumed == nullptr) {    /* in shift sequence, no more to follow */
+            inShift = false;                     /* if we're in an inconsistent state, that's an error */
+            if (surrogate || base64bits >= 6 || (base64bits > 0 && base64buffer != 0)) {
+                s = decode_fallback(out, data, startinpos, size, errors, "utf7", "unterminated shift sequence");
+                if (s < e) continue;             // restart
+            }
+        }
+        break;
+    }
+    if (consumed != nullptr) {                   /* return state */
+        if (inShift) {
+            *consumed = startinpos;
+            out.resize(shiftOutStart);           /* back off output */
+        } else {
+            *consumed = s;
+        }
+    }
+    return str_from_codepoints(out);
+}
+std::string encode_utf7(const Str* text) {
+    using namespace utf7;
+    std::string out;
+    bool inShift = false;
+    unsigned int base64bits = 0;
+    unsigned long base64buffer = 0;
+    for (std::size_t i = 0, len = text->length; i < len; ++i) {
+        std::uint32_t ch = text->at(i);
+        if (inShift) {
+            if (encode_direct(ch)) {             /* shifting out */
+                if (base64bits) {                /* output remaining bits */
+                    out += to_base64(base64buffer << (6 - base64bits));
+                    base64buffer = 0;
+                    base64bits = 0;
+                }
+                inShift = false;
+                /* Characters not in the BASE64 set implicitly unshift the sequence so no '-' is required, except if the
+                   character is itself a '-' */
+                if (is_base64(ch) || ch == '-') out += '-';
+                out += static_cast<char>(ch);
+                continue;
+            }
+        } else {                                 /* not in a shift sequence */
+            if (ch == '+') {
+                out += "+-";
+                continue;
+            }
+            if (encode_direct(ch)) {
+                out += static_cast<char>(ch);
+                continue;
+            }
+            out += '+';
+            inShift = true;
+        }
+        if (ch >= 0x10000) {                     // encode_char: /* code first surrogate */
+            base64bits += 16;
+            base64buffer = (base64buffer << 16) | (0xD800 - (0x10000 >> 10) + (ch >> 10));
+            while (base64bits >= 6) {
+                out += to_base64(base64buffer >> (base64bits - 6));
+                base64bits -= 6;
+            }
+            ch = 0xDC00 + (ch & 0x3FF);          /* prepare second surrogate */
+        }
+        base64bits += 16;
+        base64buffer = (base64buffer << 16) | ch;
+        while (base64bits >= 6) {
+            out += to_base64(base64buffer >> (base64bits - 6));
+            base64bits -= 6;
+        }
+    }
+    if (base64bits) out += to_base64(base64buffer << (6 - base64bits));
+    if (inShift) out += '-';
+    return out;
+}
 // the registry's hook with (value, encoding, errors or None): errors is a C string CPython leaves NULL when it was not given
 Ref registry_call(const Ref& hook, Obj value, const std::string& encoding, const std::string* errors) {
     ensure_codecs();
@@ -2068,6 +2816,9 @@ Ref i_codecs_call(Obj, Args a) {
         const std::string& codec = name_arg(r.pos(0))->text;
         std::size_t consumed = data.size();
         Ref text = codec == "utf-8" ? decode_utf8(data, errors, final ? nullptr : &consumed)
+                 : codec == "utf-7" ? decode_utf7(data, errors, final ? nullptr : &consumed)
+                 : codec == "unicode_escape" ? decode_unicode_escape(data, errors, final ? nullptr : &consumed)
+                 : codec == "raw_unicode_escape" ? decode_raw_unicode_escape(data, errors, final ? nullptr : &consumed)
                  : codec == "ascii" ? decode_ascii(data, errors) : decode_latin1(data);
         return tuple_new({text.get(), Obj::small(static_cast<std::int64_t>(consumed))});
     }
@@ -2075,7 +2826,35 @@ Ref i_codecs_call(Obj, Args a) {
         const std::string& codec = name_arg(r.pos(0))->text;
         std::string errors = r.pos(2) == None() ? "strict" : name_arg(r.pos(2))->text;
         const Str* s = as_str(r.pos(1));
+        if (codec == "unicode_escape") return bytes_new(encode_unicode_escape(s));   // these two write every character: no handler is asked
+        if (codec == "raw_unicode_escape") return bytes_new(encode_raw_unicode_escape(s));
+        if (codec == "utf-7") return bytes_new(encode_utf7(s));
         return bytes_new(codec == "utf-8" ? encode_utf8(s, r.pos(1), errors) : encode_ucs1(s, r.pos(1), codec == "ascii" ? 128 : 256, errors));
+    }
+    if (name == "escape_decode") {               // (bytes, errors or None): bytes
+        std::string data = bytes_data(r.pos(0));
+        if (r.pos(1) == None()) return bytes_new(decode_bytes_escape(data, nullptr));
+        std::string errors = name_arg(r.pos(1))->text;
+        return bytes_new(decode_bytes_escape(data, &errors));
+    }
+    if (name == "escape_encode") return bytes_new(encode_bytes_escape(bytes_data(r.pos(0))));   // (bytes): bytes
+    if (name == "charmap_build") return charmap_build(as_str(r.pos(0)));   // (a str that is not empty): a dict, or (the map's bytes, count2, count3)
+    if (name == "charmap_decode") {              // (bytes, errors or None, a mapping that is not None): str
+        std::string data = bytes_data(r.pos(0));
+        std::string errors = r.pos(1) == None() ? "strict" : name_arg(r.pos(1))->text;
+        return decode_charmap(data, errors, r.pos(2));
+    }
+    if (name == "charmap_encode") {              // (str, errors or None, a mapping or None, an encoding map's bytes or None, its count2): bytes
+        std::string errors = r.pos(1) == None() ? "strict" : name_arg(r.pos(1))->text;
+        CharmapTarget target{r.pos(2)};
+        if (r.pos(3) != None()) {
+            const std::string& trie = bytes_data(r.pos(3));
+            if (trie.size() < 32) raise_new("SystemError", "an encoding map of fewer than 32 bytes");
+            target.trie = reinterpret_cast<const unsigned char*>(trie.data());
+            target.trie_size = trie.size();
+            target.count2 = static_cast<std::size_t>(r.pos(4).small_value());
+        }
+        return bytes_new(encode_charmap(as_str(r.pos(0)), r.pos(0), errors, target));
     }
     if (name == "decode_wide") {                 // ("utf-16" or "utf-32", bytes, errors or None, byteorder, final): (str, consumed, byteorder)
         std::string data = bytes_data(r.pos(1));
@@ -2103,12 +2882,13 @@ Ref i_codecs_call(Obj, Args a) {
         return none_ref();
     }
     if (name == "refuse") throw NotImplemented(name_arg(r.pos(0))->text);
-    if (name == "hooks") {                       // (text_encode, text_decode, unknown_handler, start)
+    if (name == "hooks") {                       // (text_encode, text_decode, unknown_handler, start, lookup_text, lookup)
         codec_hooks().text_encode = Ref::share(r.pos(0));
         codec_hooks().text_decode = Ref::share(r.pos(1));
         codec_hooks().unknown_handler = Ref::share(r.pos(2));
         codec_hooks().start = Ref::share(r.pos(3));
         codec_hooks().lookup_text = Ref::share(r.pos(4));
+        codec_hooks().lookup = Ref::share(r.pos(5));
         return none_ref();
     }
     throw NotImplemented("_codecs primitive " + name);

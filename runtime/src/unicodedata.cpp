@@ -14,6 +14,7 @@
 // Modified by Martin v. Löwis (martin@v.loewis.de)
 //
 // Copyright (c) Corporation for National Research Initiatives.
+#include <climits>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -1689,6 +1690,15 @@ bool unicode_name(std::uint32_t ch, std::string& out) {   // the name C API's ge
     char buffer[256];                                     /* NAME_MAXLEN in unicodename_db.h */
     if (!unicodedata_c::_getucname(false, ch, buffer, sizeof(buffer), 1)) return false;
     out = buffer;
+    return true;
+}
+bool unicode_code(std::string_view name, std::uint32_t& code) {   // the name C API's getcode (capi_getcode) with no named sequences
+    using namespace unicodedata_c;
+    Py_UCS4 found;
+    if (name.size() > INT_MAX || !_getcode(name.data(), (int)name.size(), &found)) return false;
+    if (IS_NAMED_SEQ(found)) return false;                /* _check_alias_and_seq */
+    if (IS_ALIAS(found)) found = name_aliases[found - aliases_start];
+    code = found;
     return true;
 }
 }  // namespace bella

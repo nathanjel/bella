@@ -6,7 +6,7 @@ output, the exit status and standard error, to the letter where CPython refuses 
 
 `PYTHONIOENCODING` is read too (the author's decision of the same day, RL-526; C-8-17): the three standard streams have the
 encoding and errors it names, under the name the codec has for itself; a name that is no encoding ends the program as CPython
-ends, and so does a codec outside the phase-1 set, which D-20 has as not installed.
+ends, and so does a codec outside the set a program has, which D-20 has as not installed.
 
 Not read: `PYTHONWARNINGS` (the author's decision of the same day, RL-483) and the others that only an interpreter has a use
 for or that the decision left out. Whatever such a variable says, a compiled program runs as CPython does without it, so there
@@ -333,12 +333,16 @@ ENCODINGS = ["utf-8", "UTF-8", "utf8", "U8", "utf_8:strict", "utf 8", "utf-8 ", 
              "iso8859_1:ignore", "ascii", "us-ascii:backslashreplace", "646:surrogateescape", ":replace", ":", "::", "utf-8:", ":strict",
              "utf-8:surrogatepass", "utf-8:surrogateescape", "utf-8-sig", "utf-16", "UTF-16LE:replace", "utf-16-be", "utf-32", "utf_32_be",
              "utf-8:no such way", "utf8:replace:strict", "nonsense", "nonsense:replace", "utf-9", "latin-1,utf-8", "mbcs", "utf-8:\udcff", "utf-8\udcff",
-             "utf-8:caf\u00e9", "-", "_", "utf--8", "UTF.8"]
+             "utf-8:caf\u00e9", "-", "_", "utf--8", "UTF.8",
+             # the codecs past the first ten (C-7-109 to C-7-111): a table of the library's, UTF-7, an escape codec
+             "cp1252", "cp1250:replace", "cp437", "koi8-r", "mac-roman", "iso8859-2:backslashreplace", "windows-1252:xmlcharrefreplace", "utf-7",
+             "unicode_escape", "raw-unicode-escape:replace", "charmap"]
 # a name that is not ASCII: 3.15's encodings warns of it (a DeprecationWarning nobody is shown) and so imports warnings, which
 # a program that does not hold the module cannot (D-27 is of the C's warnings): such a program stops by name
 NOT_ASCII = ["caf\u00e9", "\u20ac:replace"]
-# codecs CPython has and the phase-1 set has not (D-20): a compiled program ends as CPython does for a name that is no encoding
-OUTSIDE = ["cp1252", "utf-7", "rot13", "big5:replace", "idna", "cp437", "koi8-r", "mac-roman"]
+# codecs CPython has and a compiled program has not (D-20): it ends as CPython does for a name that is no encoding
+NO_TEXT = ["rot13", "hex", "zlib:replace", "rot_13:strict"]
+OUTSIDE = ["big5:replace", "shift_jis", "euc-kr", "gb18030", "iso2022_jp", "idna"]
 
 
 def test_the_encoding_of_the_standard_streams() -> None:
@@ -385,6 +389,11 @@ def test_the_encoding_of_the_standard_streams() -> None:
             assert (out, status) == (b"", 70) and "importing 'warnings'" in said[0], (value, out, status, said)
         for value in ("latin-1:replace", "nonsense"):
             assert run(commands[1], value, PYTHONUNBUFFERED="1") == run(commands[0], value, PYTHONUNBUFFERED="1"), value
+        for value in NO_TEXT:                    # found by the search and no text encoding: the start ends at the streams
+            ref = run(commands[0], value)
+            assert ref[0] == b"" and ref[1] == 1, ref
+            assert ref[2][0] == "Fatal Python error: init_sys_streams: can't initialize sys standard streams", ref
+            assert run(commands[1], value) == ref, f"PYTHONIOENCODING={value!r}"
         missing = run(commands[0], "no-such-codec")
         assert missing[1] == 1 and "LookupError: unknown encoding: no-such-codec" in missing[2], missing
         for value in OUTSIDE:
