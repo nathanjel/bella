@@ -1,0 +1,37 @@
+# mypy: ignore-errors
+import math
+
+
+class Names(list):
+    def __getitem__(self, i):
+        print("item", i)
+        if i == 2:
+            raise IndexError
+        return ("pi", "e")[i]
+
+    def __len__(self):
+        raise AssertionError
+
+
+math.__all__ = Names()
+from math import *
+print(pi == math.pi, e == math.e)
+math.__all__ = ("sin",)
+from math import *
+print(sin is math.sin)
+
+
+def hook(name):
+    if name == "first":
+        math.__all__.append("last")
+        return 1
+    if name == "last":
+        math.__all__.clear()
+        return 2
+    raise AttributeError(name)
+
+
+math.__getattr__ = hook
+math.__all__ = ["first"]
+from math import *
+print(first, last, math.__all__)

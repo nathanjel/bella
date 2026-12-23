@@ -1272,12 +1272,16 @@ void internal_close(FileIOObject* f) {
     f->has_stat = false;
     if (err < 0) raise_errno(save_errno);
 }
-// portable_lseek: the position given as a C long long; `seekable` learnt on the first call
+// portable_lseek learns seekability even when the caller clears a failed probe.
+off_t seek_fd(FileIOObject* f, std::int64_t pos, int whence) {
+    off_t res = ::lseek(f->fd, static_cast<off_t>(pos), whence);
+    if (f->seekable < 0) f->seekable = res >= 0 ? 1 : 0;
+    return res;
+}
 Ref portable_lseek(FileIOObject* f, Obj posobj, int whence, bool suppress_pipe_error) {
     std::int64_t pos = posobj.is_unset() ? 0 : c_long(posobj);
-    off_t res = ::lseek(f->fd, static_cast<off_t>(pos), whence);
+    off_t res = seek_fd(f, pos, whence);
     int err = errno;
-    if (f->seekable < 0) f->seekable = res >= 0 ? 1 : 0;
     if (res < 0) {
         if (suppress_pipe_error && err == ESPIPE) res = 0;
         else raise_errno(err);
@@ -1305,11 +1309,13 @@ void fio_init(Obj self, Obj nameobj, const std::string& mode, bool closefd, Obj 
     if (type_of(nameobj) == types().bool_) warn_ex("RuntimeWarning", "bool is used as a file descriptor");   // PyBool_Check
     int fd = -1;
     bool converted = false;
-    try {                                        // PyLong_AsInt, whose error is cleared: the name is a path then
-        fd = c_int(nameobj);
-        converted = true;
-    } catch (const PyError&) {
-        fd = -1;
+    if (!is_exact_str(nameobj) && type_of(nameobj) != types().bytes) {
+        try {                                    // PyLong_AsInt, whose error is cleared: the name is a path then
+            fd = c_int(nameobj);
+            converted = true;
+        } catch (const PyError&) {
+            fd = -1;
+        }
     }
     if (converted && fd < 0) raise_new("ValueError", "negative file descriptor");
     Ref stringobj;
@@ -1515,12 +1521,7 @@ Ref fio_seekable(Obj self, Args a) {
     noargs(a, "FileIO.seekable");
     FileIOObject* f = fio(self);
     if (f->fd < 0) err_closed();
-    if (f->seekable < 0) {
-        try {                                    // portable_lseek sets `seekable`; its error is cleared
-            Ref pos = portable_lseek(f, Obj{}, SEEK_CUR, false);
-        } catch (const PyError&) {
-        }
-    }
+    if (f->seekable < 0) seek_fd(f, 0, SEEK_CUR);
     return Ref::steal(boolean(f->seekable == 1));
 }
 Ref fio_readinto(Obj self, Args a) {
@@ -1805,8 +1806,21 @@ std::int64_t ssize_index(Obj v) {
     if (!int_fits_i64(i.get(), out)) raise_new("OverflowError", "Python int too large to convert to C ssize_t");
     return out;
 }
-std::int64_t raw_tell(BufferedObject* b) {       // _buffered_raw_tell
-    Ref res = call_method(raw_of(b), BELLA_NAME("tell"));
+std::int64_t raw_tell(BufferedObject* b, bool probe = false) {   // _buffered_raw_tell
+    Obj raw = raw_of(b);
+    Ref method = getattr(raw, BELLA_NAME("tell"));
+    // Even an exact FileIO may have an instance attribute named tell. Only its
+    // own bound method reaches lseek here, with the same seekable update.
+    if (probe && is_kind(method.get(), Kind::Builtin)) {
+        auto* m = static_cast<Builtin*>(method.get().object());
+        if (m->fn == fio_tell && m->self == raw && type_of(raw) == types().file_io_ && fio(raw)->fd >= 0) {
+            off_t pos = seek_fd(fio(raw), 0, SEEK_CUR);
+            if (pos >= 0) b->abs_pos = pos;
+            return pos;
+        }
+    }
+    Ref res = invoke(method.get(), {});
+    method = Ref{};
     std::int64_t n = off_t_of(res.get());
     res = Ref{};
     if (n < 0) raise_new("OSError", "Raw stream returned invalid position " + std::to_string(n));
@@ -1841,7 +1855,7 @@ void buffered_init(BufferedObject* b) {          // _buffered_init
     while (n & 1) n >>= 1;
     b->buffer_mask = n == 0 ? b->buffer_size - 1 : 0;
     try {
-        raw_tell(b);
+        raw_tell(b, true);
     } catch (const PyError&) {                   // PyErr_Clear
     }
 }

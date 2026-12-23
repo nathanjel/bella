@@ -1,0 +1,100 @@
+# mypy: ignore-errors
+import sys
+import zlib
+import _decimal
+
+
+class Namespace(dict):
+    pass
+
+
+class Meta(type):
+    @classmethod
+    def __prepare__(cls, name, bases):
+        return Namespace()
+
+
+class Plain(metaclass=Meta):
+    first = len([])
+
+
+def missing(self, key):
+    print("missing", key)
+    if key == "special":
+        return 9
+    raise KeyError(key)
+
+
+Namespace.__missing__ = missing
+
+
+class Special(metaclass=Meta):
+    found = special
+
+
+def item(self, key):
+    print("item", key)
+    if key == "special":
+        return 3
+    return dict.__getitem__(self, key)
+
+
+Namespace.__getitem__ = item
+
+
+class Override(metaclass=Meta):
+    found = special
+
+
+print(Plain.first, Special.found, Override.found)
+
+
+def hook(name):
+    print("hook", name, type(sys.exception()).__name__)
+    raise AttributeError(name)
+
+
+for m in zlib, _decimal:
+    print(hasattr(m, "absent"))
+    try:
+        m.__getattr__("absent")
+    except AttributeError as exc:
+        print(type(exc).__name__)
+    m.__getattr__ = hook
+    print(getattr(m, "absent", None))
+
+
+class Key:
+    def __hash__(self):
+        return hash("absent_name")
+
+    def __eq__(self, other):
+        print("eq", other)
+        Dynamic.__missing__ = missing
+        return False
+
+
+class Dynamic(dict):
+    pass
+
+
+held = Key()
+
+
+class Keys(type):
+    @classmethod
+    def __prepare__(cls, name, bases):
+        return Dynamic({held: 4})
+
+    def __new__(cls, name, bases, ns):
+        del ns[held]
+        return type.__new__(cls, name, bases, ns)
+
+
+absent_name = 99
+class Changed(metaclass=Keys):
+    found = absent_name
+    other = special
+
+
+print(Changed.found, Changed.other)

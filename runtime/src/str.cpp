@@ -425,7 +425,14 @@ enum class Translated { AsItIs, Deleted, Char, Text };
 Translated translate_lookup(char32_t c, Obj mapping, Ref& item, char32_t& replace) {
     Ref key = int_from_i64(static_cast<std::int64_t>(c));
     try {
-        item = getitem(mapping, key.get());
+        if (is_exact_dict(mapping)) {
+            // The key is our own int. A resident key's comparison can still raise a LookupError.
+            Obj value = dict_get(static_cast<Dict*>(mapping.object()), key.get());
+            item = Ref::share(value);
+            if (value.is_unset()) return Translated::AsItIs;
+        } else {
+            item = getitem(mapping, key.get());
+        }
     } catch (const PyError& e) {
         if (!isinstance(e.exc.get(), exception_class("LookupError"))) rethrow(e);
         item = Ref{};

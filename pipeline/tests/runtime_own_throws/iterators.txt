@@ -1,0 +1,140 @@
+# mypy: ignore-errors
+import itertools as it
+import sys
+import csv
+from collections import OrderedDict
+
+
+class Sequence:
+    def __len__(self):
+        return 2
+
+    def __getitem__(self, i):
+        return i
+
+
+def clean(value):
+    if type(value) is tuple and len(value) == 2 and type(value[1]).__name__ == "_grouper":
+        return value[0]
+    return value
+
+
+def delegate(source):
+    result = yield from source
+    print("return", result)
+
+
+def exercise(label, make):
+    print(label)
+    try:
+        raise ValueError
+    except ValueError as outer:
+        print([clean(x) for x in make()])
+        print([clean(x) for x in list(make())])
+        print([clean(x) for x in delegate(make())])
+        try:
+            a, b = make()
+            print(clean(a), clean(b))
+        except ValueError:
+            print("arity")
+        source = make()
+        for x in source:
+            print(clean(x))
+        print(next(source, "default"))
+        for mode in range(3):
+            try:
+                if mode == 0:
+                    next(source)
+                elif mode == 1:
+                    source.__next__()
+                else:
+                    type(source).__next__(source)
+            except StopIteration as exc:
+                tb = exc.__traceback__
+                lines = []
+                while tb is not None:
+                    lines.append(tb.tb_lineno)
+                    tb = tb.tb_next
+                print(exc.args, exc.__context__ is outer, lines)
+        print(sys.exception() is outer)
+
+
+class Resumes:
+    def __init__(self):
+        self.items = iter([1, 0, 2, 0])
+
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        item = next(self.items)
+        if item == 0:
+            raise StopIteration("once")
+        return item
+
+
+for source in it.groupby(Resumes()), it.chain(Resumes()), iter(Resumes().__next__, 0):
+    for i in range(4):
+        print(clean(next(source, "end")))
+
+
+def raises(value):
+    raise StopIteration("key")
+
+
+try:
+    next(it.groupby("a", raises))
+except StopIteration as exc:
+    print("callback", exc.args, exc.__traceback__.tb_next.tb_lineno)
+
+
+
+class Raises:
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        raise StopIteration("inner")
+
+
+for source in it.pairwise(Raises()), it.filterfalse(bool, Raises()), it.chain(Raises()), csv.reader(Raises()):
+    try:
+        next(source)
+    except StopIteration as exc:
+        print(type(source).__name__, exc.args, exc.__traceback__.tb_next is None)
+
+
+class Inherited(it.product):
+    pass
+
+
+inherited = Inherited("a")
+print(list(inherited))
+Inherited.__next__ = lambda self: 17
+print(next(inherited), next(inherited, None))
+del Inherited.__next__
+print(next(inherited, "end"))
+
+
+class Foreign:
+    __next__ = it.product.__next__
+
+
+try:
+    next(Foreign(), None)
+except TypeError:
+    print("wrong receiver")
+
+
+class Bound:
+    __next__ = it.chain([1]).__next__
+
+
+print(next(Bound()), next(Bound(), "end"))
+print(list(zip(it.product("a"), [1], strict=True)))
+try:
+    list(zip(it.product("a"), [1, 2], strict=True))
+except ValueError as exc:
+    print("length", type(exc.__context__).__name__)
+
+

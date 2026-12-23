@@ -13,6 +13,7 @@ __all__ = ["CallableProxyType", "ProxyType", "ReferenceType", "_remove_dead_weak
 __name__ = "_weakref"
 
 try:
+    _bella_state_get                             # noqa: B018  # a field, or the given default for an empty cell
     _number_index                                # noqa: B018  # PyNumber_Index, given by the runtime
     _lookup_special                              # noqa: B018  # _PyObject_LookupSpecial
     _tp_name                                     # noqa: B018  # Py_TYPE(obj)->tp_name
@@ -42,6 +43,7 @@ except NameError:
         raise ImportError("this file needs the runtime's primitives")
 
     _bella_new_instance: Callable[..., Any] = _missing
+    _bella_state_get = getattr
     _number_index: Callable[..., int] = _missing
     _lookup_special: Callable[..., tuple[Any, ...]] = _missing
     _tp_name: Callable[..., str] = _missing
@@ -134,10 +136,9 @@ class ReferenceType:
 
     def __hash__(self) -> int:                   # weakref_hash: the target's, kept when it dies
         _receiver(self, "__hash__")
-        try:
-            return self._hash
-        except AttributeError:
-            pass
+        cached = _bella_state_get(self, "_hash", None)
+        if cached is not None:
+            return cached
         obj = _weak_get(self)
         if obj is None:
             raise TypeError("weak object has gone away")

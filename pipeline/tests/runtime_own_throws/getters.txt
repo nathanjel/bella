@@ -1,0 +1,82 @@
+# mypy: ignore-errors
+import abc
+import sys
+
+
+class Parent(abc.ABC):
+    @abc.abstractmethod
+    def run(self):
+        pass
+
+
+class Child(Parent):
+    pass
+
+
+def read(c, name):
+    print(hasattr(c, name), getattr(c, name, "missing") == "missing")
+    try:
+        value = getattr(c, name)
+        print(type(value).__name__)
+    except AttributeError as exc:
+        print(exc.name, exc.obj is c, type(exc.__context__).__name__)
+
+
+try:
+    raise RuntimeError
+except RuntimeError:
+    for c in type, int, object, Parent, Child:
+        read(c, "__abstractmethods__")
+    del Child.__abstractmethods__
+    read(Child, "__abstractmethods__")
+    Child.__abstractmethods__ = ("test",)
+    read(Child, "__abstractmethods__")
+    print(Child.__abstractmethods__)
+    for name in "__annotations__", "__annotate__":
+        read(int, name)
+    err = BlockingIOError()
+    read(err, "characters_written")
+    err.characters_written = 5
+    read(err, "characters_written")
+    del err.characters_written
+    read(err, "characters_written")
+
+
+class Meta(type):
+    @property
+    def __abstractmethods__(cls):
+        print("property", type(sys.exception()).__name__)
+        raise AttributeError("absent")
+
+
+class A(metaclass=Meta):
+    pass
+
+
+read(A, "__abstractmethods__")
+try:
+    type.__dict__["__abstractmethods__"].__get__(A)
+except AttributeError as exc:
+    print("direct", type(exc).__name__)
+
+
+marker = sentinel("marker")
+del marker.__module__
+read(marker, "__module__")
+
+
+class Empty:
+    __slots__ = ()
+    __weakref__ = vars(A)["__weakref__"]
+
+
+read(Empty(), "__weakref__")
+
+
+class Hook(BlockingIOError):
+    def __getattr__(self, name):
+        print("fallback", name)
+        return 42
+
+
+print(getattr(Hook(), "characters_written", None))

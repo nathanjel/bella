@@ -961,6 +961,10 @@ Ref i_unpack_keywords(Obj, Args a) {
 // The file runs in a namespace of its own, which its functions keep as their globals, so that the
 // module a program sees has CPython's names and nothing else; nothing clears that namespace at exit.
 namespace {
+// The two native module hooks that supply only the deprecated __version__.
+// Keep their static code identities, never a borrowed function or a module name.
+const Code* zlib_getattr = nullptr;
+const Code* decimal_getattr = nullptr;
 Ref i_bella_module_set(Obj self, Args a) {        // (name, value): PyModule_Add on the module the prelude fills, after its import
     positional_only(a, "_bella_module_set", 2, 2);
     dict_set(static_cast<Module*>(self.object())->dict, a.pos(0), a.pos(1));
@@ -1064,7 +1068,13 @@ void fill_in_python(Module* m, const char* name, const char* types_module, Ref (
             if (auto flags = cpython_type_number("flags", c); flags && (*flags & (1 << 7)))    // Py_TPFLAGS_DISALLOW_INSTANTIATION
                 c->disallow_instantiation = true;                                               // (_md5.md5, _hmac.HMAC): made by a function alone
         }
-        if (is_kind(v, Kind::PyFunction)) v.object()->cls = types().builtin;
+        if (is_kind(v, Kind::PyFunction)) {
+            v.object()->cls = types().builtin;
+            if (name_arg(n)->text == "__getattr__") {
+                if (body == prelude_zlib::module_body) zlib_getattr = as_function(v)->code;
+                if (body == prelude_decimal::module_body) decimal_getattr = as_function(v)->code;
+            }
+        }
         dict_set(m->dict, n, v);
     }
     if (Obj doc = cpython_doc(name); doc != None())   // the module's docstring is CPython's; an empty row says CPython has None
@@ -1993,9 +2003,14 @@ void import_star(Obj v, Obj locals) {
     }
     for (std::int64_t pos = 0;; ++pos) {
         Ref name;
-        try {
+        Obj seq = all.get();                     // an attribute read or store can change __all__ in place
+        if (is_exact_list(seq) || is_exact_tuple(seq)) {
+            const auto& items = is_exact_list(seq) ? static_cast<List*>(seq.object())->items : static_cast<Tuple*>(seq.object())->items;
+            if (static_cast<std::size_t>(pos) >= items.size()) break;
+            name = Ref::share(items[static_cast<std::size_t>(pos)]);
+        } else try {
             Ref index = Ref::steal(Obj::small(pos));
-            Obj seq = all.get();                 // PySequence_GetItem: a sequence's item, nothing else's
+            // PySequence_GetItem: a sequence's item, nothing else's
             if (is_kind(seq, Kind::Dict)) raise_new("TypeError", "dict is not a sequence");
             if (as_str(seq) == nullptr && !is_kind(seq, Kind::List) && !is_kind(seq, Kind::Tuple) && !is_kind(seq, Kind::Range) &&
                 (is_kind(seq, Kind::Set) || type_lookup(type_of(seq), BELLA_NAME("__getitem__")).is_unset()))
@@ -2564,6 +2579,10 @@ Ref module_getattr(Obj obj, const Str* name, bool suppress) {
     refuse_absent_attribute(obj, name);          // before the module's own __getattr__: a name CPython's module has never reaches it
     Ref hook = resolved_dict_item(program_dict(m), BELLA_NAME("__getattr__"));
     if (!hook.get().is_unset()) {
+        if (suppress && is_kind(hook.get(), Kind::PyFunction) && is_exact_str(Obj::of(name)) && name->text != "__version__") {
+            const Code* code = as_function(hook.get())->code;
+            if (code == zlib_getattr || code == decimal_getattr) return Ref{};
+        }
         Ref name_ref = Ref::share(Obj::of(name));
         try {
             return invoke(hook.get(), {name_ref.get()});

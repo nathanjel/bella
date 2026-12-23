@@ -1,0 +1,71 @@
+# mypy: ignore-errors
+import sys
+import weakref
+from collections import defaultdict, OrderedDict
+
+
+class Target:
+    calls = 0
+
+    def __hash__(self):
+        self.calls += 1
+        print("hash", self.calls, type(sys.exception()).__name__)
+        if self.calls == 1:
+            raise AttributeError("retry")
+        return 0
+
+
+class Ref(weakref.ref):
+    __slots__ = ("_hash",)
+
+    def __getattr__(self, name):
+        print("lookup", name)
+        return 100
+
+
+def show(r):
+    try:
+        print(hash(r))
+    except Exception as e:
+        print(type(e).__name__, type(e.__context__).__name__)
+
+
+for cls in weakref.ref, Ref:
+    obj = Target()
+    ref = cls(obj)
+    if cls is Ref:
+        ref._hash = 17
+    try:
+        raise ValueError
+    except ValueError:
+        show(ref)
+        show(ref)
+        show(ref)
+    del obj
+    show(ref)
+    if cls is Ref:
+        print(ref._hash)
+    show(cls(Target()))
+
+
+class Factory(defaultdict):
+    _a_factory = lambda *a: 77
+
+
+class Ordered(OrderedDict):
+    _a_od = "shadow"
+
+
+for factory in defaultdict, Factory:
+    mapping = factory(list)
+    print(mapping["a"], mapping.default_factory is list)
+    del mapping.default_factory
+    print(mapping.default_factory is None)
+    mapping.__init__(int)
+    print(mapping["b"])
+for ordered in OrderedDict, Ordered:
+    values = ordered()
+    print(list(values))
+    values["abc"] = None
+    print(list(values.items()))
+print(Ordered._a_od)

@@ -1,0 +1,40 @@
+# mypy: ignore-errors
+import sys
+
+
+class Missing(dict):
+    def __missing__(self, key):
+        print("missing", key)
+        return "?"
+
+
+class Table(dict):
+    def __getitem__(self, key):
+        print("get", key)
+        if key == 97:
+            raise IndexError
+        return None
+
+
+class Key:
+    def __init__(self, error):
+        self.error = error
+
+    def __hash__(self):
+        print("hash")
+        return 97
+
+    def __eq__(self, other):
+        print("eq", other, type(sys.exception()).__name__)
+        raise self.error
+
+
+try:
+    raise RuntimeError
+except RuntimeError:
+    for table in ({}, {97: 98, 98: "xy", 99: None}, Missing(), Table(), {Key(KeyError): 1}, {Key(ValueError): 1}):
+        for text in ("abcaa", "a\u2603b\U00010000", "cab"):
+            try:
+                print(ascii(text.translate(table)))
+            except ValueError as exc:
+                print("value", type(exc.__context__).__name__)

@@ -849,10 +849,7 @@ class _deque_reverse_iterator:
 # ---- defaultdict
 
 def _factory(self: object) -> object:            # dd->default_factory: the field itself, and None before __init__
-    try:
-        return self._a_factory  # type: ignore[attr-defined]
-    except AttributeError:
-        return None
+    return _bella_state_get(self, "_a_factory", None)
 
 
 class defaultdict(dict):  # type: ignore[type-arg]
@@ -952,11 +949,10 @@ _OD_MUTATED = "OrderedDict mutated during iteration"
 
 
 def _od(self: object) -> list[Any]:
-    try:
-        fields: list[Any] = _od_field.__get__(self, None)
-    except AttributeError:
+    fields: list[Any] | None = _bella_state_get(self, "_a_od", None)
+    if fields is None:
         fields = [{}, None, None, [], None, 0, 0]
-        _od_field.__set__(self, fields)
+        _bella_state_set(self, "_a_od", fields)
     return fields
 
 
@@ -1307,9 +1303,8 @@ class OrderedDict(dict):  # type: ignore[type-arg]
         _noargs(args, kwds, OrderedDict, "__sizeof__", "OrderedDict")
         self = args[0]
         size: int = dict.__sizeof__(self)  # type: ignore[arg-type]   # the runtime's own sizes (spec section 2)
-        try:
-            fields: list[Any] = _od_field.__get__(self, None)
-        except AttributeError:                   # no node made yet
+        fields: list[Any] | None = _bella_state_get(self, "_a_od", None)
+        if fields is None:                       # no node made yet
             return size
         nodes: dict[object, list[Any]] = fields[_NODES]
         size += list.__sizeof__(fields) + dict.__sizeof__(nodes) + list.__sizeof__(fields[_FAST])
@@ -1423,9 +1418,6 @@ class OrderedDict(dict):  # type: ignore[type-arg]
             elif node != fields[_FIRST]:
                 _od_remove(fields, node)
                 _od_add_head(fields, node)
-
-
-_od_field = OrderedDict.__dict__["_a_od"]
 
 
 # the iterator (PyODictIter_Type) and the views (PyODictKeys_Type and the others, the dict's views' C subtypes)

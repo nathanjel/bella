@@ -9,6 +9,7 @@
 #include <tuple>
 
 namespace bella {
+std::optional<Ref> optional_instance_field(Obj self, const Str* name);   // types.cpp: built-in getsets with an empty field
 [[noreturn]] void raise_index_error(const char* what);   // core.cpp: index_in's message and throw in one frame
 bool ordered_double(CmpOp op, double a, double b);   // runtime/src/float.cpp: two doubles compared
 void refuse_own_hash_name(Obj v);                // runtime/src/call.cpp: a str subclass's name whose hash or equality is its own
@@ -1585,6 +1586,9 @@ Ref getattr_impl(Obj obj, const Str* name, bool suppress, Site* site) {
     if (obj.is_object() && obj.object()->cls->state_attributes != nullptr)   // context_getattr: traps and flags from the struct,
         for (const auto& [shown, field] : *obj.object()->cls->state_attributes)  // whatever a subclass's dict holds
             if (name->text == shown->text) return state_get(obj, field);
+    if (suppress && is_kind(obj, Kind::Instance) &&
+        (name == BELLA_NAME("characters_written") || name == BELLA_NAME("__module__") || name == BELLA_NAME("__weakref__")))
+        if (auto field = optional_instance_field(obj, name)) return std::move(*field);
     Ref out;
     if (with_attribute_storage(obj, [&](auto* inst) {
             try {
@@ -1650,8 +1654,11 @@ void state_del(Obj obj, const Str* name) {
     decref(std::exchange(*cell, Obj{}));
 }
 Ref i_bella_state_get(Obj, Args a) {
-    positional_only(a, "_bella_state_get", 2, 2);
-    return state_get(a.pos(0), intern(name_arg(a.pos(1))->text));
+    positional_only(a, "_bella_state_get", 2, 3);
+    const Str* name = intern(name_arg(a.pos(1))->text);
+    if (a.npos == 2) return state_get(a.pos(0), name);
+    Ref value = optional_state(a.pos(0), name);
+    return value.get().is_unset() ? Ref::share(a.pos(2)) : value;
 }
 // the store of a C function into its own struct: the field, or, for a member CPython's type has too, the member's store
 // (PyObject_GenericSetAttr: whatever __setattr__ a class that derives from the type has)
@@ -2001,8 +2008,9 @@ std::array<std::int64_t, 4> slice_indices(Obj sl, std::int64_t length, const cha
     return slice_adjust(slice_unpack(sl, message), length);
 }
 
-// dict_subscript: the value under key; a missing key is a subclass's __missing__, else KeyError
-Ref dict_subscript(Obj self, Obj key) {
+// dict_subscript, through the call of __missing__ if any. Even equality in dict_get can change
+// which __missing__ the subclass has. Only a miss after both steps can be returned as Unset.
+Ref dict_optional_subscript(Obj self, Obj key) {
     Obj v = dict_get(static_cast<Dict*>(self.object()), key);
     if (!v.is_unset()) return Ref::share(v);
     if (is_subclass_instance(self))                  // !PyDict_CheckExact: _PyObject_LookupSpecial(__missing__)
@@ -2010,6 +2018,11 @@ Ref dict_subscript(Obj self, Obj key) {
             Ref bound = bind_found(missing, self, Obj::of(type_of(self)));
             return invoke(bound.get(), {key});
         }
+    return Ref{};
+}
+Ref dict_subscript(Obj self, Obj key) {
+    Ref value = dict_optional_subscript(self, key);
+    if (!value.get().is_unset()) return value;
     Ref exc = invoke(Obj::of(exception_class("KeyError")), {key});
     raise(exc.get());
 }

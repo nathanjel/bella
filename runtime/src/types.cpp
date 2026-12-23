@@ -12,6 +12,7 @@
 #include <cstdlib>
 
 namespace bella {
+Ref dict_optional_subscript(Obj self, Obj key);   // ops.cpp: dict's slot, Unset only on its own miss
 std::size_t own_size(Obj v);                     // runtime/src/sizes.cpp: the compiled object's own bytes
 void require_utf8(Obj text);                     // runtime/src/bytes.cpp: PyUnicode_AsUTF8AndSize's UnicodeEncodeError
 void refuse_own_hash_name(Obj v);                // runtime/src/call.cpp: a str subclass's name whose hash or equality is its own
@@ -386,12 +387,23 @@ Ref getset_delete(Obj self, Args a) {
 }  // namespace
 
 // ---- attribute access on classes (type_getattro) ----
+namespace {
+Ref optional_type_get(GetSet* g, Obj self);
+}
 // With suppress, a name nothing provides is Unset and no AttributeError is made (_Py_type_getattro_impl's
 // suppress_missing_attribute, which PyObject_GetOptionalAttr asks for; RL-1082); a metaclass's __getattr__ is still called
 Ref type_getattr(ClassObject* cls, const Str* name, bool suppress) {
     ClassObject* meta = type_of(Obj::of(cls));
     Obj meta_attr = type_lookup(meta, name);
-    if (!meta_attr.is_unset() && is_data_descriptor(meta_attr)) return descr_get(meta_attr, Obj::of(cls), Obj::of(meta));
+    if (!meta_attr.is_unset() && is_data_descriptor(meta_attr)) {
+        Obj self = Obj::of(cls);
+        if (suppress && is_kind(meta_attr, Kind::GetSet)) {
+            auto* g = static_cast<GetSet*>(meta_attr.object());
+            if (g->owner == types().type && (!meta->heap_type || type_lookup(meta, BELLA_NAME("__getattr__")).is_unset()))
+                return optional_type_get(g, self);
+        }
+        return descr_get(meta_attr, self, Obj::of(meta));
+    }
     Obj attr = type_lookup(cls, name);
     if (!attr.is_unset()) {
         refuse_shadowed(cls->mro, 0, name);
@@ -1393,11 +1405,15 @@ Ref type_init(Obj, Args a) {                       // type_init: one argument or
 }
 // type.__abstractmethods__: the class's own entry; setting it makes the class abstract or not
 // (type_set_abstractmethods), deleting it clears the flag; type itself has none
-Ref type_abstractmethods_get(Obj self) {
+Ref optional_abstractmethods(Obj self) {
     ClassObject* c = as_class(self);
     const Obj* v = c == types().type ? nullptr : c->attrs.find(BELLA_NAME("__abstractmethods__"));
-    if (v == nullptr) raise_attribute_error(self, BELLA_NAME("__abstractmethods__"), "__abstractmethods__");
-    return Ref::share(*v);
+    return v == nullptr ? Ref{} : Ref::share(*v);
+}
+Ref type_abstractmethods_get(Obj self) {
+    Ref v = optional_abstractmethods(self);
+    if (v.get().is_unset()) raise_attribute_error(self, BELLA_NAME("__abstractmethods__"), "__abstractmethods__");
+    return v;
 }
 void type_abstractmethods_set(Obj self, Obj value) {
     ClassObject* c = as_class(self);
@@ -1966,7 +1982,7 @@ void set_type_qualname(Obj self, Obj v) {
     c->qualname = s->text;
     keep_given(given_qualnames(), c, v);
 }
-Ref type_module(Obj self) {
+Ref optional_type_module(Obj self) {
     ClassObject* c = self_class(self);
     if (c_type(c)) {                     // a C type's module: its tp_name's prefix, else builtins
         const Obj* m = c->attrs.find(BELLA_NAME("__module__"));
@@ -1974,7 +1990,12 @@ Ref type_module(Obj self) {
         return str_new(c->name_prefix > 0 ? c->name.substr(0, c->name_prefix - 1) : "builtins");
     }
     if (const Obj* m = c->attrs.find(BELLA_NAME("__module__"))) return Ref::share(*m);
-    raise_attribute_error(self, BELLA_NAME("__module__"), "__module__");
+    return Ref{};
+}
+Ref type_module(Obj self) {
+    Ref v = optional_type_module(self);
+    if (v.get().is_unset()) raise_attribute_error(self, BELLA_NAME("__module__"), "__module__");
+    return v;
 }
 void set_type_module(Obj self, Obj v) {          // type_set_module: the class's own __module__
     ClassObject* c = self_class(self);
@@ -2020,6 +2041,14 @@ Ref type_annotations(Obj self) {
     }
     c->set_attr(BELLA_NAME("__annotations_cache__"), annotations.get());
     return annotations;
+}
+// The winning metaclass descriptor is type's own. Only its own missing value can
+// skip the raise. A heap type's annotation machinery can invoke program code.
+Ref optional_type_get(GetSet* g, Obj self) {
+    if (g->get == type_abstractmethods_get) return optional_abstractmethods(self);
+    if (g->get == type_module) return optional_type_module(self);
+    if ((g->get == type_annotate || g->get == type_annotations) && !self_class(self)->heap_type) return Ref{};
+    return g->get(self);
 }
 void set_type_annotations(Obj self, Obj v) {
     ClassObject* c = self_class(self);
@@ -3606,6 +3635,8 @@ Ref mapping_get(Obj mapping, Obj key) {
         }
     }
     try {
+        if (is_kind(mapping, Kind::Dict) && !overrides_builtin(mapping, "__getitem__"))
+            return dict_optional_subscript(mapping, key);
         return getitem(mapping, key);
     } catch (const PyError& e) {
         if (!isinstance(e.exc.get(), exception_class("KeyError"))) rethrow(e);
@@ -3661,6 +3692,19 @@ Ref class_getitem(Obj self, Args a) {            // Py_GenericAlias as a built-i
     return generic_alias(self, a.pos(0));
 }
 }  // namespace
+// Instance getsets that can have an empty field. Never bypass a __getattr__ hook
+// or assume that a descriptor with the same name is the built-in getter.
+std::optional<Ref> optional_instance_field(Obj self, const Str* name) {
+    ClassObject* cls = type_of(self);
+    Obj found = type_lookup(cls, name);
+    if (!is_kind(found, Kind::GetSet) || !type_lookup(cls, BELLA_NAME("__getattr__")).is_unset()) return std::nullopt;
+    auto* g = static_cast<GetSet*>(found.object());
+    if (!isinstance(self, g->owner)) return std::nullopt;
+    if (g->get == sentinel_module_get) return optional_state(self, BELLA_NAME("_s_module"));
+    if (g->get == oserror_written_get && written_absent(self)) return Ref{};
+    if (g->get == first_weakref && !cls->has_weakref) return Ref{};
+    return std::nullopt;
+}
 bool is_exception_group(Obj v) { return is_kind(v, Kind::Instance) && is_subclass(type_of(v), exception_class("BaseExceptionGroup")); }
 ClassObject* exception_group_class() { return exception_group_slot(); }
 Ref generic_alias(Obj origin, Obj args) {

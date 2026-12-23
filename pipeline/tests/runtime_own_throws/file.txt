@@ -1,0 +1,46 @@
+# mypy: ignore-errors
+import io
+import sys
+
+
+class Path:
+    def __index__(self):
+        print("index", type(sys.exception()).__name__)
+        raise ValueError
+
+    def __fspath__(self):
+        print("path", type(sys.exception()).__name__)
+        return "sample"
+
+
+class Indexed(str):
+    def __index__(self):
+        print("index str")
+        return -2
+
+
+with io.FileIO("sample", "w") as out:
+    out.write(b"ok")
+try:
+    raise RuntimeError
+except RuntimeError:
+    for name in "sample", b"sample", Path(), Indexed("sample"):
+        try:
+            with io.FileIO(name) as f:
+                print(f.read())
+        except ValueError as exc:
+            print(type(exc.__context__).__name__)
+
+
+class File(io.FileIO):
+    def tell(self):
+        print("tell", type(sys.exception()).__name__)
+        raise OSError
+
+
+with io.BufferedReader(File("sample")) as b:
+    print(b.read())
+with io.FileIO("sample") as raw:
+    raw.tell = lambda: print("instance")
+    with io.BufferedReader(raw) as b:
+        print(b.read())
