@@ -113,31 +113,48 @@ def _is_mapping(obj: object) -> bool:
     return _has_slot(obj, "__getitem__")
 
 
+def _ordinary_bases(bases: tuple[object, ...]) -> bool:
+    for base in bases:
+        if type(base) is not type:
+            return False
+    return True
+
+
 def build_class(body: object, name: str, /, *bases: object, **kwds: object) -> object:
-    orig_bases = bases
-    bases = _update_bases(orig_bases)
-    meta: object
-    if "metaclass" in kwds:
-        meta = kwds.pop("metaclass")
-        isclass = _is_type(meta)
+    # builtin___build_class__: with no keywords and only exact instances of type,
+    # update_bases keeps the tuple and the winner is type (also for no bases).
+    # type is immutable and type_prepare just returns a fresh dict. Still call
+    # type after the body: the body can change the bases' hooks, and even a
+    # duplicate base or a layout conflict is diagnosed only at that call.
+    if kwds or (bases and not _ordinary_bases(bases)):
+        orig_bases = bases
+        bases = _update_bases(orig_bases)
+        meta: object
+        if "metaclass" in kwds:
+            meta = kwds.pop("metaclass")
+            isclass = _is_type(meta)
+        else:
+            meta = type(bases[0]) if bases else type
+            isclass = True
+        if isclass:
+            meta = _calculate_metaclass(meta, bases)  # type: ignore[arg-type]  # a class, checked above
+        prepare = getattr(meta, "__prepare__", _ABSENT)    # PyObject_GetOptionalAttr: None is a value
+        if prepare is _ABSENT:
+            ns: object = {}
+        else:
+            ns = prepare(name, bases, **kwds)
+        if not _is_mapping(ns):
+            owner = _tp_name(meta) if isclass else "<metaclass>"  # type: ignore[arg-type]  # a class
+            raise TypeError(f"{owner}.__prepare__() must return a mapping, not {_tp_name(type(ns))}")
+        cell = body(ns)  # type: ignore[operator]  # the frontend's class-body function
+        if bases is not orig_bases:
+            ns["__orig_bases__"] = orig_bases  # type: ignore[index]  # a mapping, checked above
+        cls = meta(name, bases, ns, **kwds)  # type: ignore[operator]  # a metaclass or a callable
     else:
-        meta = type(bases[0]) if bases else type
-        isclass = True
-    if isclass:
-        meta = _calculate_metaclass(meta, bases)  # type: ignore[arg-type]  # a class, checked above
-    prepare = getattr(meta, "__prepare__", _ABSENT)    # PyObject_GetOptionalAttr: None is a value
-    if prepare is _ABSENT:
-        ns: object = {}
-    else:
-        ns = prepare(name, bases, **kwds)
-    if not _is_mapping(ns):
-        owner = _tp_name(meta) if isclass else "<metaclass>"  # type: ignore[arg-type]  # a class
-        raise TypeError(f"{owner}.__prepare__() must return a mapping, not {_tp_name(type(ns))}")
-    cell = body(ns)  # type: ignore[operator]  # the frontend's class-body function
-    if bases is not orig_bases:
-        ns["__orig_bases__"] = orig_bases  # type: ignore[index]  # a mapping, checked above
-    cls = meta(name, bases, ns, **kwds)  # type: ignore[operator]  # a metaclass or a callable
-    if _is_type(cls) and cell is not None:
+        ns = {}
+        cell = body(ns)  # type: ignore[operator]
+        cls = type(name, bases, ns)  # type: ignore[arg-type]  # exact types and a fresh dict
+    if cell is not None and _is_type(cls):
         empty = False
         try:
             cell_cls = cell.cell_contents                       # the __class__ cell

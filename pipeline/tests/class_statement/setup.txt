@@ -1,0 +1,29 @@
+from abc import ABC, abstractmethod
+from dataclasses import dataclass
+from enum import Enum
+from typing import NamedTuple, Protocol
+
+class A: pass
+class B: pass
+
+class Hook:
+    def __init_subclass__(cls):
+        event("subclass", cls)
+
+class Descriptor:
+    def __set_name__(self, owner, name):
+        event("set_name", self, owner, name)
+
+class Meta(type):
+    @classmethod
+    def __prepare__(mcls, name, bases):
+        event("prepare", mcls, name, bases)
+        return {}
+
+    def __new__(mcls, name, bases, ns):
+        event("new", mcls, name, bases, ns)
+        return super().__new__(mcls, name, bases, ns)
+
+    def __init__(cls, name, bases, ns):
+        event("init", cls, name, bases, ns)
+        super().__init__(name, bases, ns)

@@ -1,0 +1,46 @@
+class Alias:
+    def __mro_entries__(self, bases):
+        event("entries", self, bases)
+        return (Hook,)
+
+class Wrong:
+    def __mro_entries__(self, bases):
+        event("entries", self, bases)
+        return []
+
+class Other(type): pass
+class Left(metaclass=Meta): pass
+class Right(metaclass=Other): pass
+class AB(A, B): pass
+class BA(B, A): pass
+
+class BadPrepare(type):
+    @classmethod
+    def __prepare__(mcls, name, bases):
+        event("bad prepare", mcls, name, bases)
+        return None
+
+class LostCell(type):
+    def __new__(mcls, name, bases, ns):
+        event("lose cell", mcls, name, bases, ns)
+        del ns["__classcell__"]
+        return super().__new__(mcls, name, bases, ns)
+
+class Fails:
+    def __set_name__(self, owner, name):
+        event("fail", self, owner, name)
+        raise ValueError
+
+class Kw:
+    def __init_subclass__(cls, *, tag):
+        event("keyword", cls, tag)
+
+def decorate(cls):
+    event("decorate", cls)
+    return cls
+
+def replace(cls):
+    event("replace", cls)
+
+def install():
+    Hook.__init_subclass__ = classmethod(replace)
