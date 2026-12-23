@@ -2484,7 +2484,7 @@ Ref lazy_getattr_given(Obj lazy, const Str* name, const Str* given) {
     if (!found.is_unset()) return descr_get(found, lazy, Obj::of(c));
     refuse_absent_attribute(lazy, name);
     Ref text = str_new(lazy_name(as_lazy(lazy)));
-    raise_attribute_error(lazy, given, "cannot access attribute " + quoted(Obj::of(given)) + " on unresolved lazy import " + quoted(text.get()));
+    raise_new("AttributeError", "cannot access attribute " + quoted(Obj::of(given)) + " on unresolved lazy import " + quoted(text.get()));
 }
 Ref lazy_getattr(Obj lazy, const Str* name) {
     return lazy_getattr_given(lazy, name, name);
@@ -2597,24 +2597,24 @@ Ref module_getattr_given(Obj obj, const Str* name, bool suppress, const Str* giv
     if (suppress) return Ref{};
     Obj mod_name = dict_get(m->dict, Obj::of(BELLA_NAME("__name__")));
     if (mod_name.is_unset() || as_str(mod_name) == nullptr)
-        raise_attribute_error(obj, given, "module has no attribute '" + name->text + "'");
+        raise_new("AttributeError", "module has no attribute '" + name->text + "'");
     const std::string& mn = name_arg(mod_name)->text;
     Ref spec = Ref::share(dict_get(m->dict, Obj::of(BELLA_NAME("__spec__"))));
-    if (spec.get().is_unset()) raise_attribute_error(obj, given, "module '" + mn + "' has no attribute '" + name->text + "'");
+    if (spec.get().is_unset()) raise_new("AttributeError", "module '" + mn + "' has no attribute '" + name->text + "'");
     Ref origin = spec_file_origin(spec.get());
     bool shadowing = possibly_shadowing(origin.get());
     if (shadowing && is_stdlib_name(mod_name))
-        raise_attribute_error(obj, given, "module '" + mn + "' has no attribute '" + name->text + "' (consider renaming '" +
+        raise_new("AttributeError", "module '" + mn + "' has no attribute '" + name->text + "' (consider renaming '" +
                                              name_arg(origin.get())->text + "' since it has the same name as the standard "
                                              "library module named '" + mn + "' and prevents importing that standard library module)");
     if (spec_is_initializing(spec.get())) {
         if (shadowing)
-            raise_attribute_error(obj, given, "module '" + mn + "' has no attribute '" + name->text + "' (consider renaming '" +
+            raise_new("AttributeError", "module '" + mn + "' has no attribute '" + name->text + "' (consider renaming '" +
                                                  name_arg(origin.get())->text + "' if it has the same name as a library you intended to import)");
         if (!origin.get().is_unset())
-            raise_attribute_error(obj, given, "partially initialized module '" + mn + "' from '" + name_arg(origin.get())->text +
+            raise_new("AttributeError", "partially initialized module '" + mn + "' from '" + name_arg(origin.get())->text +
                                                  "' has no attribute '" + name->text + "' (most likely due to a circular import)");
-        raise_attribute_error(obj, given, "partially initialized module '" + mn + "' has no attribute '" + name->text +
+        raise_new("AttributeError", "partially initialized module '" + mn + "' has no attribute '" + name->text +
                                              "' (most likely due to a circular import)");
     }
     // _PyModuleSpec_IsUninitializedSubmodule: a submodule still loading
@@ -2622,10 +2622,10 @@ Ref module_getattr_given(Obj obj, const Str* name, bool suppress, const Str* giv
     if (!pending.get().is_unset()) {
         Ref in = compare(CmpOp::In, Obj::of(given), pending.get());
         if (truth(in.get()))
-            raise_attribute_error(obj, given, "cannot access submodule '" + name->text + "' of module '" + mn +
+            raise_new("AttributeError", "cannot access submodule '" + name->text + "' of module '" + mn +
                                                  "' (most likely due to a circular import)");
     }
-    raise_attribute_error(obj, given, "module '" + mn + "' has no attribute '" + name->text + "'");
+    raise_new("AttributeError", "module '" + mn + "' has no attribute '" + name->text + "'");
 }
 
 Ref module_getattr(Obj obj, const Str* name, bool suppress) {
@@ -2814,8 +2814,10 @@ void method(ClassObject* c, const char* name, NativeFn fn, Binding b = Binding::
 }
 }  // namespace
 
+void init_capsule();   // unicodedata.cpp: PyCapsule_Type
 void init_imports(Module* sys) {
     sys_module() = sys;
+    init_capsule();
     ClassObject* mt = types().module;
     method(mt, "__new__", module_new_m, Binding::Function);
     method(mt, "__init__", module_init_m);

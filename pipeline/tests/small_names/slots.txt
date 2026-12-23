@@ -1,0 +1,81 @@
+import types, weakref
+lazy import missing_small_names_module
+
+class Descriptor:
+    def __get__(self, obj, owner):
+        return "descriptor", obj is None, owner.__name__
+
+class Meta(type):
+    x = Descriptor()
+    def __getattr__(cls, name):
+        return "fallback", name
+    def read(cls, name):
+        return super().__getattribute__(name)
+
+class C(metaclass=Meta):
+    y = Descriptor()
+    def f(self): pass
+
+class Alias(types.GenericAlias):
+    def read(self, name):
+        return super().__getattribute__(name)
+
+c = C()
+m = types.ModuleType("probe")
+method = c.f
+C.f.key = 12
+alias = Alias(list, (int,))
+u = int | str
+proxy = weakref.proxy(c)
+callable_proxy = weakref.proxy(C)
+def sweep():
+    for obj in (C, m, method, alias, u, proxy, callable_proxy, globals()["missing_small_names_module"]):
+        t = type(obj)
+        slot = t.__getattribute__
+        print(t.__name__, type(slot).__name__, slot.__objclass__.__name__, slot(obj, "__class__").__name__)
+        for args in ((1, "x"), (obj, 5), (obj,), (obj, "x", "y"), (obj, "absent")):
+            try:
+                print("found", slot(*args))
+            except AttributeError as exc:
+                print("missing", exc.name, exc.obj is None, exc.obj is obj)
+            except TypeError as exc:
+                print(type(exc).__name__, slot.__objclass__.__name__ in str(exc) if args[0] is not obj else "-")
+sweep()
+print(type.__getattribute__(C, "x"), C.read("x"), C.read("y"), C.absent)
+try:
+    C.read("absent")
+except AttributeError as exc:
+    print("super", exc.name, exc.obj is None)
+print(Alias.read(alias, "__args__"), types.GenericAlias.__getattribute__(alias, "__origin__") is list)
+print(Alias.read(alias, "__name__"), types.UnionType.__getattribute__(u, "__module__"))
+print(m.__getattribute__("__dict__") is vars(m), method.__getattribute__("key"))
+m.__getattr__ = lambda name: ("module", name)
+print(types.ModuleType.__getattribute__(m, "absent"))
+print(weakref.ProxyType.__getattribute__(proxy, "y"), weakref.CallableProxyType.__getattribute__(callable_proxy, "x"))
+del method, c
+try:
+    weakref.ProxyType.__getattribute__(proxy, "y")
+except ReferenceError:
+    print("dead")
+try:
+    weakref.ProxyType.__getattribute__(proxy, 42)
+except ReferenceError:
+    print("dead before name")
+class Name(str):
+    pass
+name = Name("__name__")
+print(weakref.CallableProxyType.__getattribute__(callable_proxy, weakref.proxy(name)))
+m.__getattr__ = lambda key: key
+missing = Name("not_here")
+print(m.__getattribute__(missing) is missing)
+class Hooked(types.GenericAlias):
+    def __getattr__(self, name):
+        return "hook"
+    def read(self, name):
+        return super().__getattribute__(name)
+alias = Hooked(list, str)
+for key in ("__args__", "__bases__", "__name__", "absent"):
+    try:
+        print(key, Hooked.read(alias, key))
+    except AttributeError as exc:
+        print(key, exc.name, exc.obj is alias, exc.obj is list)

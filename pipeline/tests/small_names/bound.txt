@@ -1,0 +1,15 @@
+import _io, _blake2, sys
+for obj in (1, 1.0, "x", b"", [], (), {}, bytearray(), set(), range(3), slice(1), _io.BytesIO(), _blake2.blake2b(),
+            UnicodeDecodeError("ascii", b"a", 0, 1, "bad"), UnicodeEncodeError("ascii", "a", 0, 1, "bad"),
+            UnicodeTranslateError("a", 0, 1, "bad")):
+    for name, method in sorted(vars(type(obj)).items()):
+        if type(obj) is bytearray and name == "__alloc__":   # separate named stop
+            continue
+        if type(method).__name__ in ("wrapper_descriptor", "method_descriptor", "classmethod_descriptor"):
+            print(type(obj).__name__, name, method.__text_signature__, method.__get__(obj).__text_signature__)
+for f in (len, print, sys.getrecursionlimit, [].append, str.maketrans):
+    before = f.__text_signature__
+    f.__module__ = "other"
+    print(f.__name__, before, f.__text_signature__)
+    del f.__module__
+    print(f.__text_signature__)

@@ -1,12 +1,7 @@
 """re and _sre, compiled, against CPython: the messages case C-7-27 does not compare, iter(callable, sentinel), repr() and isidentifier beyond Latin-1
-from the Unicode tables, and what stops by name."""
+from the Unicode tables, and the text signatures of methods."""
 from __future__ import annotations
 
-import subprocess
-import tempfile
-from pathlib import Path
-
-from pipeline.build import build
 from pipeline.tests.test_review_2026_11_03 import same
 
 MESSAGES = r"""
@@ -63,17 +58,12 @@ def test_callable_iterator_and_unicode_tables() -> None:
     same(OTHERS)
 
 
-def test_what_is_absent_stops_by_name() -> None:
+def test_method_docs_and_signature() -> None:
     same("import re\nprint(re.compile('a').findall.__doc__, re.Pattern.search.__doc__, re.Match.group.__doc__, re.compile('a').match('a').span.__doc__)")   # the table's
-    for body, name in (("import re\nre.compile(b'a').search(memoryview(b'a')).group.__text_signature__", "__text_signature__"),):
-        with tempfile.TemporaryDirectory() as tmp:
-            prog = Path(tmp, "prog.py")
-            prog.write_text(f"print('start')\n{body}\n", encoding="utf-8")
-            got = subprocess.run([str(build(prog, "prog.py"))], capture_output=True, text=True, check=False)
-        assert (got.returncode, got.stdout) == (70, "start\n") and "not implemented" in got.stderr and name in got.stderr, (body, got)
+    same("import re\nprint(re.compile(b'a').search(memoryview(b'a')).group.__text_signature__)")
 
 
 if __name__ == "__main__":
     test_messages()
     test_callable_iterator_and_unicode_tables()
-    test_what_is_absent_stops_by_name()
+    test_method_docs_and_signature()

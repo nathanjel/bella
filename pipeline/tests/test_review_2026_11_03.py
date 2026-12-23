@@ -72,8 +72,6 @@ REFUSED = {
     # a name of a C type in the class's MRO (object lacks none since the runtime's own sizes, C-3-94)
     "an inherited name": "class C(bytearray):\n    pass\nC().__alloc__",
     "before __getattr__": "class H(bytearray):\n    def __getattr__(self, n):\n        print('hook', n)\nH().__alloc__",
-    # type lacks no member or getset since the final round's E2 (__text_signature__, __type_params__); its one name left
-    "a name of type": "type.__getattribute__",
 }
 
 
@@ -222,6 +220,10 @@ def test_builtins_of_the_prelude_present_as_cpythons() -> None:
     """)
 
 
+def test_explicit_type_getattribute() -> None:
+    same('print(type.__getattribute__(type, "__name__"), type.__getattribute__ is vars(type)["__getattribute__"])')
+
+
 def test_names_cpython_has_are_refused() -> None:
     if shutil.which("g++") is None:
         return
@@ -258,6 +260,7 @@ if __name__ == "__main__":
     for found in FOUND:
         test_found_while_verifying(found)
     test_builtins_of_the_prelude_present_as_cpythons()
+    test_explicit_type_getattribute()
     test_names_cpython_has_are_refused()
     test_generated_names_are_unreserved_and_reproducible()
     print(f"ok {len(FINDINGS)} findings, the finally matrix and {len(FOUND) + 3} found while verifying")

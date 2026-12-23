@@ -1,10 +1,5 @@
-GenericAlias __getattribute__
-UnionType __getattribute__
 bytearray __alloc__
 function __new__
-method __getattribute__
-module __getattribute__
 module __new__
 super __init__
 super __new__
-type __getattribute__

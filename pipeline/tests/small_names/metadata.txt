@@ -1,0 +1,27 @@
+import types, unicodedata, _hmac
+
+def outer(x):
+    def gen(n, /, *, add=0):
+        yield n + x + add
+    return gen
+
+f = outer(1)
+g = f(3)
+for action in (lambda: None, lambda: next(g), g.close):
+    print(action())
+    code = g.gi_code
+    print(code is f.__code__, code is f(4).gi_code, code.co_name, code.co_qualname, code.co_freevars,
+          code.co_argcount, code.co_kwonlyargcount, code.co_posonlyargcount)
+    text = types.CodeType.__repr__(code)
+    print(text == repr(code) == code.__repr__(), text.startswith("<code object gen at "),
+          text.endswith('", line ' + str(code.co_firstlineno) + '>'))
+expr = (i for i in ())
+print(expr.gi_code.co_name, list(expr), expr.gi_code is expr.gi_code)
+print(types.CapsuleType.__doc__, unicodedata._ucnhash_CAPI.__doc__ == vars(types.CapsuleType)["__doc__"])
+print(_hmac.UnknownHashError.__module__, _hmac.UnknownHashError.__name__,
+      _hmac.UnknownHashError.__base__ is ValueError, sorted(vars(_hmac.UnknownHashError)))
+for slot in (types.CodeType.__repr__, types.GeneratorType.gi_code.__get__):
+    try:
+        slot(42)
+    except TypeError:
+        print("wrong receiver")

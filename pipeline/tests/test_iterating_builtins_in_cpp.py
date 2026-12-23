@@ -148,7 +148,7 @@ for f in (any, all):
 import builtins
 for name in ("min", "max", "sum", "any", "all"):
     v = getattr(builtins, name)
-    print(name, type(v).__name__, repr(v), v.__qualname__, v.__module__, v.__self__ is builtins)   # __text_signature__ stops for every builtin
+    print(name, type(v).__name__, repr(v), v.__qualname__, v.__module__, v.__self__ is builtins, v.__text_signature__)
     print(v.__doc__)
 '''
 

@@ -545,10 +545,10 @@ made = raises_in_its_body()
 next(made)
 next(made)
 """),
+    ("gi_code", "def f():\n    yield\nprint(f().gi_code is f.__code__)"),
 ]
 
 REFUSED = (
-    ("def f():\n    yield\nf().gi_code", "gi_code"),
     ("def f():\n    yield\nf().gi_frame", "gi_frame"),
 )
 

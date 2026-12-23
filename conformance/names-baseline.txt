@@ -1,4 +1,3 @@
-?:_hmac.UnknownHashError
 FrameLocalsProxy:__contains__
 FrameLocalsProxy:__delitem__
 FrameLocalsProxy:__doc__
@@ -27,7 +26,6 @@ FrameLocalsProxy:pop
 FrameLocalsProxy:setdefault
 FrameLocalsProxy:update
 FrameLocalsProxy:values
-PyCapsule:__doc__
 _thread._ExceptHookArgs:__match_args__
 _thread._ExceptHookArgs:__reduce__
 _thread._ExceptHookArgs:__replace__
@@ -54,14 +52,11 @@ async_generator:ag_state
 async_generator:ag_suspended
 async_generator:asend
 async_generator:athrow
-builtin_function_or_method:__text_signature__
 builtins:aiter
 builtins:anext
 bytearray:__alloc__
-classmethod_descriptor:__text_signature__
 code:__new__
 code:__replace__
-code:__repr__
 code:_co_code_adaptive
 code:_varname_from_oparg
 code:co_branches
@@ -104,13 +99,7 @@ frame:f_trace_lines
 frame:f_trace_opcodes
 function:__new__
 functools.partial:__vectorcalloffset__
-generator:gi_code
 generator:gi_frame
-lazy_import:__getattribute__
-method-wrapper:__text_signature__
-method:__getattribute__
-method_descriptor:__text_signature__
-module:__getattribute__
 operator.attrgetter:__vectorcalloffset__
 operator.itemgetter:__vectorcalloffset__
 operator.methodcaller:__vectorcalloffset__
@@ -150,9 +139,3 @@ sys:setprofile
 sys:settrace
 traceback:tb_frame
 traceback:tb_lasti
-type:__getattribute__
-types.GenericAlias:__getattribute__
-typing.Union:__getattribute__
-weakref.CallableProxyType:__getattribute__
-weakref.ProxyType:__getattribute__
-wrapper_descriptor:__text_signature__

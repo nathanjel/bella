@@ -1486,18 +1486,18 @@ bool capsule_is(Obj v, std::string_view name) {
     auto found = capsule_names().find(v.object());
     return found != capsule_names().end() && found->second == name;
 }
+// types.CapsuleType is visible before a module creates the first capsule. Install
+// the type in time for the startup pass that sets tp_doc and the wrapper kinds.
+void init_capsule() {
+    ClassObject* c = capsule_class();
+    auto* f = new Builtin("__repr__", capsule_repr, Obj{}, Binding::Method);
+    f->owner = c;
+    f->flags |= IMMORTAL;
+    c->attrs.set(BELLA_NAME("__repr__"), Obj::of(f));
+}
 // PyCapsule_New(pointer, name, NULL): a capsule no Python code can open, kept for the program's life as the C module's is
 Ref capsule_new(const char* name) {
-    static bool presented = false;
-    ClassObject* c = capsule_class();
-    if (!presented) {
-        auto* f = new Builtin("__repr__", capsule_repr, Obj{}, Binding::Method);
-        f->owner = c;
-        f->flags |= IMMORTAL;
-        c->attrs.set(BELLA_NAME("__repr__"), Obj::of(f));
-        presented = true;
-    }
-    Ref made = own(new_instance(c));
+    Ref made = own(new_instance(capsule_class()));
     capsule_names()[made.get().object()] = name;
     made.get().object()->flags |= IMMORTAL;      // the C's capsule lives in its module's state; nothing lets it go
     return made;

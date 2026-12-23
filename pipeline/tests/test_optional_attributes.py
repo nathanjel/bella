@@ -154,7 +154,7 @@ for kind, obj in KINDS.items():
 # one of CPython's that lacks a name, object lacking none since the runtime's own sizes, C-3-94), a class's and a C type's
 # object's (refuse_absent_attribute)
 STOPS = {"instance": ("Plain()", "__alloc__", "bytearray.__alloc__"),
-         "class": ("Plain", "__alloc__", "bytearray.__alloc__"), "generator": ("(x for x in ())", "gi_code", "generator.gi_code")}
+         "class": ("Plain", "__alloc__", "bytearray.__alloc__"), "generator": ("(x for x in ())", "gi_frame", "generator.gi_frame")}
 STOP_PROGRAM = '''\
 import sys
 
@@ -170,7 +170,10 @@ print(getattr(obj, name, sys) is not sys, hasattr(obj, name))   # sys: a default
 
 
 def test_optional_reads_agree() -> None:
-    same({"main.py": PROGRAM})
+    same({"main.py": PROGRAM + """
+g = (x for x in ())
+print(hasattr(g, "gi_code"), getattr(g, "gi_code", None) is g.gi_code)
+"""})
 
 
 def test_a_name_the_runtime_lacks_stops_on_the_optional_path() -> None:

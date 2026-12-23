@@ -75,6 +75,9 @@ SHORTNAME = set()
 GENERIC_GETATTRO = set()                         # a type that names tp_getattro itself, as PyObject_GenericGetAttr: its own __getattribute__ is object's
 GENERIC_SETATTRO = set()                         # the same for tp_setattro and PyObject_GenericSetAttr: its own __setattr__ and __delattr__
 CMETHOD = set()                                  # a type's method whose PyMethodDef says METH_METHOD: bound, a builtin_method (RL-1178)
+# CPython strips the signature from __doc__ and can also supply one from ml_flags.
+# Record the pin's getter result, including None (the empty row), alongside the docstrings.
+SIGNATURES = {}
 MEMBER_DOCS = {}                                 # a member's or a getset's own __doc__, as "<tp_name>.<name>", "" for none
 WRAPPER_DOCS = {}                                # a slot wrapper's __doc__ (the slot's own text) by name, then by the type that has it
 METHOD_DOCS = {}                                 # a type's own method's __doc__ (its ml_doc as CPython shows it), as "<tp_name>.<name>", "" for none
@@ -112,6 +115,13 @@ def type_names():
             key = tp_name(t)                     # the table knows a type by its tp_name, which is the runtime's name for it (ast.Match and re.Match differ)
             found.setdefault(key, {}).update({n: type(v).__name__ for n, v in vars(t).items()})
             for n, v in vars(t).items():
+                method = v.__func__ if type(v) is staticmethod else v
+                if type(method) is types.WrapperDescriptorType:
+                    sig = method.__text_signature__ or ""
+                    old = SIGNATURES.setdefault("wrapper:" + n, sig)
+                    assert old == sig, (key, n, old, sig)
+                elif type(method) in (types.MethodDescriptorType, types.ClassMethodDescriptorType, types.BuiltinFunctionType):
+                    SIGNATURES["method:" + key + "." + n] = method.__text_signature__ or ""
                 if type(v).__name__ in ("member_descriptor", "getset_descriptor"):
                     MEMBER_DOCS[key + "." + n] = v.__doc__ if isinstance(v.__doc__, str) else ""
                 if type(v).__name__ == "wrapper_descriptor":
@@ -185,12 +195,14 @@ def type_names():
                __import__("_string").formatter_parser(""), __import__("_string").formatter_field_name_split("a")[1],
                __import__("_codecs").charmap_build("\x00a")]
     import binascii, grp, itertools, posix, pwd, re, struct, time, typing, unicodedata, zlib, _ast, _blake2, _contextvars, _csv, _hmac, _random, _tokenize, _md5, _sha1, _sha2, _sha3, _struct, _codecs, _collections, _functools, _io, _json, _locale, _operator, _sre, _stat, _string, _thread, _typing, _weakref, _signal, _decimal, _datetime
-    for v in [unraisable_args(), unicodedata.UCD, type(unicodedata.iter_graphemes("")), type(next(unicodedata.iter_graphemes("a"))), type(unicodedata._ucnhash_CAPI), type(posix.scandir(".")), type(typing.NoDefault), type(typing.TypeVar("T", bound=int).evaluate_bound), *vars(_typing).values(), _json.make_scanner, _json.make_encoder, type(sys.version_info), type(sys.flags), type(sys.float_info), type(sys.int_info), type(sys.hash_info), type(sys.thread_info), re.Pattern, re.Match, type(re.compile('').scanner('')), type(_sre.template('', [''])), *vars(_sre).values(), *vars(_io).values(), *vars(_ast).values(), pwd.struct_passwd, grp.struct_group, *vars(posix).values(), *vars(builtins).values(), *vars(types).values(), *vars(itertools).values(), *vars(_operator).values(), *vars(_collections).values(), *vars(_functools).values(), type(_functools.cmp_to_key(None)), _struct.Struct, _struct.error, type(struct.iter_unpack('b', b'a')), time.struct_time, _md5.MD5Type, _sha1.SHA1Type, *vars(_sha2).values(), *vars(_sha3).values(), *vars(_blake2).values(), _hmac.HMAC, _csv.Dialect, _csv.Reader, _csv.Writer, _csv.Error, type(zlib.compressobj()), type(zlib.decompressobj()), zlib._ZlibDecompressor, zlib.error, _contextvars.Context, _contextvars.ContextVar, _contextvars.Token, type(_contextvars.Token.MISSING), type(_contextvars.copy_context().keys()), type(_contextvars.copy_context().values()), type(_contextvars.copy_context().items()), _random.Random, _tokenize.TokenizerIter, *vars(_thread).values(), *vars(_weakref).values(), _signal.struct_siginfo, _signal.ItimerError, binascii.Error, binascii.Incomplete, _locale.Error, *vars(_decimal).values(), type(_decimal.Context().flags).__mro__[1], type(_decimal.localcontext()),
+    for v in [unraisable_args(), unicodedata.UCD, type(unicodedata.iter_graphemes("")), type(next(unicodedata.iter_graphemes("a"))), type(unicodedata._ucnhash_CAPI), type(posix.scandir(".")), type(typing.NoDefault), type(typing.TypeVar("T", bound=int).evaluate_bound), *vars(_typing).values(), _json.make_scanner, _json.make_encoder, type(sys.version_info), type(sys.flags), type(sys.float_info), type(sys.int_info), type(sys.hash_info), type(sys.thread_info), re.Pattern, re.Match, type(re.compile('').scanner('')), type(_sre.template('', [''])), *vars(_sre).values(), *vars(_io).values(), *vars(_ast).values(), pwd.struct_passwd, grp.struct_group, *vars(posix).values(), *vars(builtins).values(), *vars(types).values(), *vars(itertools).values(), *vars(_operator).values(), *vars(_collections).values(), *vars(_functools).values(), type(_functools.cmp_to_key(None)), _struct.Struct, _struct.error, type(struct.iter_unpack('b', b'a')), time.struct_time, _md5.MD5Type, _sha1.SHA1Type, *vars(_sha2).values(), *vars(_sha3).values(), *vars(_blake2).values(), _hmac.HMAC, _hmac.UnknownHashError, _csv.Dialect, _csv.Reader, _csv.Writer, _csv.Error, type(zlib.compressobj()), type(zlib.decompressobj()), zlib._ZlibDecompressor, zlib.error, _contextvars.Context, _contextvars.ContextVar, _contextvars.Token, type(_contextvars.Token.MISSING), type(_contextvars.copy_context().keys()), type(_contextvars.copy_context().values()), type(_contextvars.copy_context().items()), _random.Random, _tokenize.TokenizerIter, *vars(_thread).values(), *vars(_weakref).values(), _signal.struct_siginfo, _signal.ItimerError, binascii.Error, binascii.Incomplete, _locale.Error, *vars(_decimal).values(), type(_decimal.Context().flags).__mro__[1], type(_decimal.localcontext()),
               *vars(_datetime).values(), type(_datetime.date(1, 1, 1).isocalendar())]:
         add(v)
     for s in samples:
         add(type(s))
-    if not type(abc.ABC._abc_impl).__flags__ & (1 << 10):
+    abc_data = type(abc.ABC._abc_impl)
+    SIGNATURES["method:" + tp_name(abc_data) + ".__new__"] = abc_data.__new__.__text_signature__ or ""
+    if not abc_data.__flags__ & (1 << 10):
         FINAL.add("_abc._abc_data")
     # type's attributes as a class reads them: a getset that raises for a plain class is left out
     found["type"] = {n: k for n, k in found["type"].items() if hasattr(Probe, n)}
@@ -279,10 +291,13 @@ def docs():
     out["sys._jit"] = sys._jit.__doc__          # sys's submodule of the JIT's three questions, in no sys.modules (Question 76)
     out["_datetime"] = _datetime.__doc__        # the C module the runtime writes in C++ (runtime/src/datetime.cpp, B3)
     out = {k: (v if v is not None else "") for k, v in out.items()}   # a module without a docstring (_md5, _hmac): an empty row, None at run time
-    for module in (builtins, sys, sys._jit, atexit, gc, _ast, _signal, errno, itertools, posix, pwd, grp, zlib, binascii, _struct, time, math, math.integer, cmath, unicodedata, _md5, _sha1, _sha2, _sha3, _blake2, _hmac, _csv, _contextvars, _bisect, _random, _statistics, _heapq, _opcode, _warnings, _tokenize, _suggestions, _imp, _sre, _codecs, _io, _json, _locale, _typing, _collections, _functools, _operator, _stat, _string, _thread, _weakref, _decimal, _datetime):
+    import _abc
+    for module in (builtins, sys, sys._jit, _abc, atexit, gc, _ast, _signal, errno, itertools, posix, pwd, grp, zlib, binascii, _struct, time, math, math.integer, cmath, unicodedata, _md5, _sha1, _sha2, _sha3, _blake2, _hmac, _csv, _contextvars, _bisect, _random, _statistics, _heapq, _opcode, _warnings, _tokenize, _suggestions, _imp, _sre, _codecs, _io, _json, _locale, _typing, _collections, _functools, _operator, _stat, _string, _thread, _weakref, _decimal, _datetime):
         for v in vars(module).values():           # their functions', as `<__module__>.<__name__>`, "" for none (no built-in's is empty)
             if isinstance(v, types.BuiltinFunctionType) and isinstance(v.__module__, str):
-                out[v.__module__ + "." + v.__name__] = v.__doc__ or ""
+                SIGNATURES[v.__module__ + "." + v.__name__] = v.__text_signature__ or ""
+                if module is not _abc:
+                    out[v.__module__ + "." + v.__name__] = v.__doc__ or ""
     # _imp's constants of the build: what importlib.machinery and _imp answer, recorded from the pin (one row each, the lists joined by newlines)
     out["imp:extension_suffixes"] = "\n".join(_imp.extension_suffixes())
     out["imp:pyc_magic_number_token"] = str(_imp.pyc_magic_number_token)
@@ -293,8 +308,10 @@ def docs():
     out["imp:frozen_orignames"] = "\n".join((_imp.find_frozen(n) or (None, None, None))[2] or "" for n in _imp._frozen_module_names())
     for name in ("strict", "ignore", "replace", "xmlcharrefreplace", "backslashreplace", "namereplace", "surrogatepass", "surrogateescape"):
         handler = _codecs.lookup_error(name)      # the error handlers: built-in functions of no module
+        # Their __module__ is None. Bella keeps their definitions in the _codecs prelude.
+        SIGNATURES["_codecs." + handler.__name__] = handler.__text_signature__ or ""
         out["." + handler.__name__] = handler.__doc__ or ""
-    samples = [v for v in [unraisable_args(), unicodedata.UCD, type(unicodedata.iter_graphemes("")), type(next(unicodedata.iter_graphemes("a"))), type(unicodedata._ucnhash_CAPI), type(posix.scandir(".")), type(sys.version_info), type(sys.flags), type(sys.float_info), type(sys.int_info), type(sys.hash_info), type(sys.thread_info), re.Pattern, re.Match, type(re.compile('').scanner('')), type(_sre.template('', [''])), *vars(_io).values(), *vars(_ast).values(), pwd.struct_passwd, grp.struct_group, *vars(posix).values(), *vars(builtins).values(), *vars(types).values(), *vars(itertools).values(), *vars(_operator).values(), *vars(_collections).values(), *vars(_functools).values(), type(_functools.cmp_to_key(None)), _struct.Struct, _struct.error, type(struct.iter_unpack('b', b'a')), time.struct_time, _md5.MD5Type, _sha1.SHA1Type, *vars(_sha2).values(), *vars(_sha3).values(), *vars(_blake2).values(), _hmac.HMAC, _csv.Dialect, _csv.Reader, _csv.Writer, _csv.Error, type(zlib.compressobj()), type(zlib.decompressobj()), zlib._ZlibDecompressor, zlib.error, _contextvars.Context, _contextvars.ContextVar, _contextvars.Token, type(_contextvars.Token.MISSING), type(_contextvars.copy_context().keys()), type(_contextvars.copy_context().values()), type(_contextvars.copy_context().items()), _random.Random, *vars(_thread).values(), *vars(_weakref).values(), _signal.struct_siginfo, _signal.ItimerError, *vars(_decimal).values(), type(_decimal.Context().flags).__mro__[1], type(_decimal.localcontext()),
+    samples = [v for v in [unraisable_args(), unicodedata.UCD, type(unicodedata.iter_graphemes("")), type(next(unicodedata.iter_graphemes("a"))), type(unicodedata._ucnhash_CAPI), type(posix.scandir(".")), type(sys.version_info), type(sys.flags), type(sys.float_info), type(sys.int_info), type(sys.hash_info), type(sys.thread_info), re.Pattern, re.Match, type(re.compile('').scanner('')), type(_sre.template('', [''])), *vars(_io).values(), *vars(_ast).values(), pwd.struct_passwd, grp.struct_group, *vars(posix).values(), *vars(builtins).values(), *vars(types).values(), *vars(itertools).values(), *vars(_operator).values(), *vars(_collections).values(), *vars(_functools).values(), type(_functools.cmp_to_key(None)), _struct.Struct, _struct.error, type(struct.iter_unpack('b', b'a')), time.struct_time, _md5.MD5Type, _sha1.SHA1Type, *vars(_sha2).values(), *vars(_sha3).values(), *vars(_blake2).values(), _hmac.HMAC, _hmac.UnknownHashError, _csv.Dialect, _csv.Reader, _csv.Writer, _csv.Error, type(zlib.compressobj()), type(zlib.decompressobj()), zlib._ZlibDecompressor, zlib.error, _contextvars.Context, _contextvars.ContextVar, _contextvars.Token, type(_contextvars.Token.MISSING), type(_contextvars.copy_context().keys()), type(_contextvars.copy_context().values()), type(_contextvars.copy_context().items()), _random.Random, *vars(_thread).values(), *vars(_weakref).values(), _signal.struct_siginfo, _signal.ItimerError, *vars(_decimal).values(), type(_decimal.Context().flags).__mro__[1], type(_decimal.localcontext()),
                            *vars(_datetime).values(), type(_datetime.date(1, 1, 1).isocalendar())] if isinstance(v, type)]
     samples += [type(iter([])), type(iter(())), type(iter("")), type({}.keys()), type({}.values()), type({}.items()), type(iter({})),
                 type(iter(set())), type(iter(range(1))), type(iter(range(2**64))), type(None), type(NotImplemented), type(Ellipsis), type(sys.stdout),
@@ -315,7 +332,7 @@ def docs():
 SITE = sorted(n for n in dir(builtins) if type(getattr(builtins, n)).__module__ == "_sitebuiltins")
 assert SITE == ["copyright", "credits", "exit", "help", "license", "quit"], SITE
 print(json.dumps({"docs": docs(), "builtins": sorted(set(dir(builtins)) - set(SITE)), "globals": GLOBALS, "sys": sorted(dir(sys)),
-                  "types": type_names(), "member_docs": MEMBER_DOCS, "wrapper_docs": WRAPPER_DOCS, "method_docs": METHOD_DOCS, "final": sorted(FINAL), "sequence": sorted(SEQUENCE), "solid": sorted(SOLID), "weakref": sorted(WEAKREF), "flags": FLAGS, "heapflags": HEAPFLAGS, "sizes": SIZES, "offsets": OFFSETS, "itemsize": sorted(ITEMSIZE), "state": sorted(STATE), "shortname": sorted(SHORTNAME), "cmethod": sorted(CMETHOD), "generic_getattro": sorted(GENERIC_GETATTRO), "generic_setattro": sorted(GENERIC_SETATTRO), "operators": operators(), "builtin_module": sorted(sys.builtin_module_names), "stdlib": sorted(sys.stdlib_module_names),
+                  "types": type_names(), "signatures": SIGNATURES, "member_docs": MEMBER_DOCS, "wrapper_docs": WRAPPER_DOCS, "method_docs": METHOD_DOCS, "final": sorted(FINAL), "sequence": sorted(SEQUENCE), "solid": sorted(SOLID), "weakref": sorted(WEAKREF), "flags": FLAGS, "heapflags": HEAPFLAGS, "sizes": SIZES, "offsets": OFFSETS, "itemsize": sorted(ITEMSIZE), "state": sorted(STATE), "shortname": sorted(SHORTNAME), "cmethod": sorted(CMETHOD), "generic_getattro": sorted(GENERIC_GETATTRO), "generic_setattro": sorted(GENERIC_SETATTRO), "operators": operators(), "builtin_module": sorted(sys.builtin_module_names), "stdlib": sorted(sys.stdlib_module_names),
                   "modules": native_modules(sys.argv[1:]), "bootstrap_classes": bootstrap_classes()}))
 '''
 
@@ -343,6 +360,7 @@ def record() -> tuple[str, list[tuple[str, str]], list[tuple[str, str]], list[tu
     names |= {(f"{cls}:{n}", "") for cls, ns in data["bootstrap_classes"].items() for n in ns}
     version = ".".join(map(str, sys.version_info[:3]))
     docs = dict(data["docs"])
+    docs.update({"signature:" + key: text for key, text in data["signatures"].items()})
     docs.update({"member:" + key: text for key, text in data["member_docs"].items()})   # what a member descriptor's __doc__ answers
     docs.update({"method:" + key: text for key, text in data["method_docs"].items()})   # what a type's own method's __doc__ answers
     for name, by_type in data["wrapper_docs"].items():   # a slot wrapper's: the slot's text under wrapper:<name>, and <type>.<name> for a type whose slot says otherwise

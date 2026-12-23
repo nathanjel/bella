@@ -104,7 +104,8 @@ class Index:
         return 2
 print(type(list.__iadd__).__name__, type([].__iadd__).__name__, list.__iadd__.__name__, list.__iadd__.__qualname__, list.__imul__.__qualname__,
       list.__iadd__.__objclass__ is list, "__iadd__" in list.__dict__, "__imul__" in vars(list),
-      "__iadd__" in vars(L), L.__iadd__ is list.__iadd__, [].__iadd__.__self__, repr(list.__iadd__), repr(list.__imul__))   # not __doc__, __text_signature__: a slot wrapper's stop by name (TODO)
+      "__iadd__" in vars(L), L.__iadd__ is list.__iadd__, [].__iadd__.__self__, repr(list.__iadd__), repr(list.__imul__),
+      list.__iadd__.__text_signature__, [].__imul__.__text_signature__)
 x = [1]
 for f in (lambda: list.__iadd__(x, [2]), lambda: list.__iadd__(x, (3,)), lambda: list.__iadd__(x, "ab"), lambda: list.__iadd__(x, {5: 6}),
           lambda: list.__iadd__(x, iter([7])) is x, lambda: x.__iadd__(x), lambda: list.__iadd__(x, 5), lambda: list.__iadd__(x, None), lambda: list.__iadd__(x),

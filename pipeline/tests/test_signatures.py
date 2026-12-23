@@ -102,14 +102,11 @@ for t in (int, range):   # a built-in type without a text signature (type.__text
         print(t.__name__, "ValueError", e)
 """
 
-# CPython parses these from __text_signature__: a built-in function's and a method descriptor's the names table does not carry
-# yet; a type's it does (type.__text_signature__, the final round's E2), and inspect then parses the text with ast.parse, the
-# parser at run time (E-01)
-TEXT = "__text_signature__"
+# inspect parses the recorded __text_signature__ with ast.parse, the parser at run time (E-01).
 PARSER = "the parser at runtime: E-01"
 STOPS = {
-    "a built-in function": ("import inspect\ninspect.signature(len)", TEXT),
-    "a method descriptor": ("import inspect\ninspect.signature(dict.get)", TEXT),
+    "a built-in function": ("import inspect\ninspect.signature(len)", PARSER),
+    "a method descriptor": ("import inspect\ninspect.signature(dict.get)", PARSER),
     "a built-in type with a text signature": ("import inspect\ninspect.signature(list)", PARSER),
     "a class with neither __init__ nor __new__ (object's)": ("import inspect\nclass C:\n    pass\ninspect.signature(C)", PARSER),
 }

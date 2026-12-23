@@ -12,6 +12,8 @@
 #include <cstdlib>
 
 namespace bella {
+bool alias_keeps(const Str* name);               // ops.cpp: ga_getattro's attr_exceptions and attr_blocked
+Ref module_getattr_given(Obj obj, const Str* name, bool suppress, const Str* given);   // imports.cpp: the name as given goes to __getattr__
 Ref dict_optional_subscript(Obj self, Obj key);   // ops.cpp: dict's slot, Unset only on its own miss
 std::size_t own_size(Obj v);                     // runtime/src/sizes.cpp: the compiled object's own bytes
 void require_utf8(Obj text);                     // runtime/src/bytes.cpp: PyUnicode_AsUTF8AndSize's UnicodeEncodeError
@@ -623,6 +625,14 @@ Ref generic_getattr_given(Obj obj, const Str* name, bool suppress, const Str* gi
     }
     if (obj == None() && is_kind(found, Kind::GetSet)) return static_cast<GetSet*>(found.object())->get(obj);
     if (!found.is_unset() && is_data_descriptor(found)) return descr_get(found, obj, Obj::of(c));
+    // ga_getattro on a GenericAlias subclass: the names it keeps use the
+    // generic lookup, including the subclass dict, without calling __getattr__.
+    if (is_kind(obj, Kind::Instance) && c->forwards_attributes) {
+        Ref held = Ref::share(found);
+        auto [present, value] = detail::instance_storage(static_cast<Instance*>(obj.object()), name);
+        if (present) return Ref::share(value);
+        if (!found.is_unset()) return descr_get(found, obj, Obj::of(c));
+    }
     if (is_kind(obj, Kind::Module)) {
         Obj v = dict_get(program_dict(static_cast<Module*>(obj.object())), Obj::of(given));
         if (!v.is_unset()) return Ref::share(v);
@@ -1803,6 +1813,40 @@ void one_argument(Args a, const char* name) {    // wrap_binaryfunc: check_num_a
     if (a.nkw != 0) raise_new("TypeError", std::string("wrapper ") + name + "() takes no keyword arguments");
     if (a.npos != 1) raise_new("TypeError", "expected 1 argument, got " + std::to_string(a.npos));
 }
+// wrap_binaryfunc over the non-generic tp_getattro slots. The ordinary read of a
+// class can also run the metaclass's __getattr__, which is outside type's slot.
+const Str* slot_name(Obj self, Obj arg) {
+    const Str* n = as_str(arg);
+    if (n == nullptr) raise_new("TypeError", "attribute name must be string, not '" + name_cut(type_of(arg)->name, 200) + "'");
+    refuse_own_hash_name(arg);
+    refuse_name_beside_own_key(self, arg);
+    return intern(n->text);
+}
+Ref slot_getattribute(Obj self, Args a) {
+    one_argument(a, "__getattribute__");
+    const Str* name = slot_name(self, a.pos(0));
+    if (auto* cls = as_class(self)) return type_getattribute(cls, type_of(self), name, false);   // no metaclass hook: that is the outer read's
+    if (is_kind(self, Kind::Module)) return module_getattr_given(self, name, false, as_str(a.pos(0)));
+    if (is_kind(self, Kind::LazyImport)) return lazy_getattr(self, name);
+    // The kept names on a generic alias take PyObject_GenericGetAttr directly,
+    // even on a subclass with a hook. The other names go to the origin.
+    if (type_of(self)->forwards_attributes && alias_keeps(name)) return generic_getattr(self, name);
+    return getattr(self, name);                  // method_getattro, union_getattro, forwarded ga_getattro
+}
+// weakrefobject.c WRAP_BINARY(proxy_getattr, PyObject_GetAttr): both operands,
+// in order, and keep the referents alive through the lookup.
+Ref unwrap_proxy(Obj value) {
+    if (!type_of(value)->weak_proxy) return Ref::share(value);
+    Object* target = weak_target(weak_record(value.object()));
+    if (target == nullptr) raise_new("ReferenceError", "weakly-referenced object no longer exists");
+    return Ref::share(Obj::of(target));
+}
+Ref proxy_getattribute(Obj self, Args a) {
+    one_argument(a, "__getattribute__");
+    Ref target = unwrap_proxy(self), arg = unwrap_proxy(a.pos(0));
+    return getattr(target.get(), slot_name(target.get(), arg.get()));
+}
+
 Ref object_eq(Obj self, Args a) {
     one_argument(a, "__eq__");
     return Ref::steal(self == a.pos(0) ? boolean(true) : Obj::of(NOTIMPLEMENTED));
@@ -2413,10 +2457,15 @@ namespace {
 // function.__code__ and __closure__, and the code object's names and counts (specification E-02 as narrowed in v0.14): one code
 // object per Code record, made at the first read, so that two reads compare equal as CPython's do; the bytecode side has no row here
 // and stops by name through the names table
-Ref fn_code(Obj self) {
-    const Code* c = fn_of(self)->code;
+Ref code_object(const Code* c) {
     if (c->object.get().is_unset()) c->object = own(new CodeObject(c));
     return c->object;
+}
+Ref fn_code(Obj self) { return code_object(fn_of(self)->code); }
+Ref gen_code(Obj self) { return code_object(static_cast<Generator*>(self.object())->code); }
+Ref code_repr(Obj self, Args a) {
+    no_arguments(a, "__repr__");
+    return repr_of(self);
 }
 void set_fn_code(Obj, Obj v) {                   // func_set_code: a delete is refused; a store needs the bytecode side (E-02, E-07)
     if (v.is_unset() || !is_kind(v, Kind::CodeKind)) raise_new("TypeError", "__code__ must be set to a code object");
@@ -2578,6 +2627,30 @@ Ref slice_reduce(Obj self, Args a) {             // slice_reduce
     return tuple_new({Obj::of(type_of(self)), fields.get()});
 }
 Ref builtin_module(Obj self);
+// meth_get__text_signature__, method_get_text_signature, wrapperdescr_get_text_signature
+// and wrapper_text_signature all ask _PyType_GetTextSignatureFromInternalDoc. The
+// pin's result includes its fallback from ml_flags, which __doc__ alone loses.
+// A bound method keeps the defining type. A function's writable __module__ is
+// independent of its PyMethodDef, so use the defining module.
+Ref builtin_signature(Obj self) {
+    std::string key;
+    if (is_kind(self, Kind::Builtin)) {
+        auto* b = static_cast<Builtin*>(self.object());
+        if (b->cls == types().wrapper_descriptor || b->cls == types().method_wrapper)
+            key = "wrapper:" + b->name;
+        else if (b->owner != nullptr)
+            key = "method:" + b->owner->name + "." + b->name;
+        else if (b->home != nullptr)
+            key = name_arg(b->home->name.get())->text + "." + b->name;
+        else key = "." + b->name;
+    } else {
+        auto* f = fn_of(self);
+        key = name_arg(f->module->name.get())->text + "." + name_arg(f->name.get())->text;
+    }
+    auto text = cpython_doc_text("signature:" + key);
+    if (!text) throw NotImplemented("__text_signature__ of " + key);
+    return text->empty() ? none_ref() : str_new(std::string(*text));
+}
 Ref builtin_doc(Obj self) {                      // from the table, for the ones written in Python as for those in C++; a method's waits
     if (is_kind(self, Kind::Builtin)) {
         auto* b = static_cast<Builtin*>(self.object());
@@ -3764,6 +3837,7 @@ void present_as_c_types(Module* bootstrap) {
     note_prelude_class(ga);
     forget_python_origin(ga);
     present_methods(ga);
+    method(ga, "__getattribute__", slot_getattribute);
     ga->has_weakref = cpython_has("weakref", "types.GenericAlias");
     auto* ga_iterator = static_cast<ClassObject*>(dict_get(bootstrap->dict, Obj::of(BELLA_NAME("generic_alias_iterator"))).object());
     note_prelude_class(ga_iterator);
@@ -3783,6 +3857,7 @@ void present_as_c_types(Module* bootstrap) {
     un->has_weakref = cpython_has("weakref", "typing.Union");
     un->disallow_instantiation = true;
     present_methods(un);
+    method(un, "__getattribute__", slot_getattribute);
     un->mapping_getitem = true;
     forget_python_origin(un);
     getset(un, "__name__", union_name);
@@ -4134,6 +4209,8 @@ void present_native_class(ClassObject* c, const std::string& module) {
     if (c->attrs.contains(BELLA_NAME("__dict__")) && cpython_attribute_kind(c, "__dict__").empty())   // a managed dict without a __dict__ (typing.TypeVar)
         c->del_attr(BELLA_NAME("__dict__"));
     present_methods(c);
+    if (c->name == "weakref.ProxyType" || c->name == "weakref.CallableProxyType")
+        method(c, "__getattribute__", proxy_getattribute);
     c->has_weakref = cpython_has("weakref", c->name);
     if (Obj doc = cpython_doc("type:" + c->name); doc != None())   // the type's own doc; an empty row says CPython has None
         c->set_attr(BELLA_NAME("__doc__"), name_arg(doc)->text.empty() ? None() : doc);
@@ -4304,6 +4381,7 @@ void init_types() {
     method(t.object, "__subclasshook__", object_subclasshook, Binding::ClassMethod);
     method(t.object, "__dir__", object_dir);
     method(t.object, "__getattribute__", object_getattribute);
+    for (ClassObject* c : {t.type, t.module, t.lazy_import, t.method}) method(c, "__getattribute__", slot_getattribute);
     method(t.type, "__dir__", type_dir);
     method(t.type, "__repr__", type_repr);
     getset(t.type, "__name__", type_name, set_type_name);
@@ -4344,6 +4422,7 @@ void init_types() {
         member("__name__", builtin_name);
         member("__objclass__", builtin_objclass);
         getset(c, "__qualname__", builtin_descr_qualname);
+        getset(c, "__text_signature__", builtin_signature);
         if (c == t.method_descriptor || c == t.classmethod_descriptor) getset(c, "__doc__", builtin_doc);   // method_get_doc: the ml_doc
         if (c == t.wrapper_descriptor || c == t.method_wrapper) getset(c, "__doc__", wrapper_doc);
     }
@@ -4380,6 +4459,8 @@ void init_types() {
     }
     getset(t.function, "__type_params__", fn_type_params, set_fn_type_params);
     getset(t.function, "__code__", fn_code, set_fn_code);
+    getset(t.generator, "gi_code", gen_code);
+    method(t.code, "__repr__", code_repr);
     static_cast<GetSet*>(t.function->attrs.find(BELLA_NAME("__code__"))->object())->deletable = true;   // the setter refuses the delete itself
     getset(t.function, "__closure__", fn_closure);
     for (auto [name, get] : std::initializer_list<std::pair<const char*, Ref (*)(Obj)>>{
@@ -4416,6 +4497,7 @@ void init_types() {
     getset(t.builtin, "__self__", builtin_self);
     getset(t.builtin, "__qualname__", builtin_qualname);
     getset(t.builtin, "__doc__", builtin_doc);
+    getset(t.builtin, "__text_signature__", builtin_signature);
     {
         auto* g = new GetSet("__module__", t.builtin, builtin_module, set_builtin_module);
         g->deletable = true;

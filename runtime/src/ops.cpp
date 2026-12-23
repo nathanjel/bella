@@ -1273,7 +1273,7 @@ Ref repr_unchecked(Obj v) {
         case Kind::CodeKind: {                   // code_repr
             const Code* c = static_cast<CodeObject*>(o)->code;
             return str_new(std::string("<code object ") + c->name + " at " + address(v) + ", file \"" + c->filename + "\", line " +
-                           std::to_string(c->first_line) + ">");
+                           std::to_string(c->first_line ? c->first_line : -1) + ">");
         }
         case Kind::PyFunction:
             if (presents_as_builtin(v))
@@ -1539,7 +1539,6 @@ Ref load_method(Ref& owner, const Str* name, Site* site) {
     return out;
 }
 
-namespace {
 // ga_getattro: what types.GenericAlias keeps for itself; attr_exceptions and attr_blocked
 bool alias_keeps(const Str* name) {
     static const std::vector<const Str*> kept = [] {
@@ -1551,6 +1550,7 @@ bool alias_keeps(const Str* name) {
     }();
     return std::find(kept.begin(), kept.end(), name) != kept.end();
 }
+namespace {
 // What an empty slot's error says: PyMember_GetOne's "'%T' object has no attribute '%s'", the type's qualified name and the
 // member's own name, which a class may have it under another name; the name looked up is the error's `name`, which the
 // attribute lookup adds (RL-576). Anything else the lookup did not find is the generic "'%.100s' object has no attribute

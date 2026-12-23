@@ -2632,6 +2632,8 @@ Ref translate_error_str(Obj self, Args a) {         // UnicodeTranslateError_str
 }
 void method(ClassObject* c, const char* name, NativeFn fn, Binding b = Binding::Method) {
     auto* f = new Builtin(name, fn, Obj{}, b);
+    // The Unicode error classes are outside the builtin_types startup pass.
+    if (b == Binding::Method && cpython_attribute_kind(c, name) == "wrapper_descriptor") f->cls = types().wrapper_descriptor;
     f->owner = c;
     f->flags |= IMMORTAL;
     c->attrs.set(intern(name), Obj::of(f));
