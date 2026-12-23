@@ -1,0 +1,85 @@
+# mypy: ignore-errors
+import operator
+import types
+import functools
+class Name(str): pass
+name = Name("x")
+def record(key):
+    print("hook", type(key).__name__, key is name)
+    raise AttributeError
+class Meta(type):
+    def __getattr__(cls, key): return record(key)
+    def __setattr__(cls, key, value): record(key)
+    def __delattr__(cls, key): record(key)
+class C(metaclass=Meta): pass
+class Plain: pass
+class Hook:
+    def __getattr__(self, key): return record(key)
+    def __setattr__(self, key, value): record(key)
+    def __delattr__(self, key): record(key)
+class Slot:
+    __slots__ = ("x",)
+class Pre:
+    def __getattr__(self, key): raise AttributeError(name="x")
+class Descriptor:
+    def __set_name__(self, owner, key):
+        print("set_name", type(key).__name__, key is name)
+class Holder:
+    x = Descriptor()
+class ViaDescriptor:
+    @property
+    def x(self): raise AttributeError
+    def __getattr__(self, key): return record(key)
+module = types.ModuleType("test_module")
+module.__getattr__ = record
+def show(obj, f):
+    try:
+        print("value", f())
+    except AttributeError as e:
+        print("error", type(e.name).__name__, e.name, e.name is name, e.obj is obj, e.obj is None)
+for obj in (C, Hook(), module, Plain, Plain(), Slot(), Pre(), ViaDescriptor(), super(Plain, Plain()), 1):
+    print(type(obj).__name__)
+    show(obj, lambda: getattr(obj, name))
+    show(obj, lambda: getattr(obj, name, "default"))
+    show(obj, lambda: hasattr(obj, name))
+    show(obj, lambda: operator.attrgetter(name)(obj))
+    show(obj, lambda: delattr(obj, name))
+for obj in (Hook(), C):
+    show(obj, lambda: setattr(obj, name, 5))
+    show(obj, lambda: functools.update_wrapper(Plain(), obj, assigned=(name,), updated=()) is obj)
+for obj in (Plain(), Slot()):
+    show(obj, lambda: object.__getattribute__(obj, name))
+    show(obj, lambda: object.__delattr__(obj, name))
+s = super(Plain, Plain())
+show(s, lambda: super.__getattribute__(s, name))
+p = Plain()
+p.x = 2
+print(getattr(p, name), object.__getattribute__(p, name))
+object.__delattr__(p, name)
+print(hasattr(p, name))
+for obj in (C, Hook(), module, ViaDescriptor()):
+    show(obj, lambda: object.__getattribute__(obj, name))
+slot = Slot()
+for op in (setattr, object.__setattr__):
+    op(slot, name, 5)
+    print(slot.x, object.__getattribute__(slot, name))
+    delattr(slot, name)
+    missing = Name("extra")
+    try:
+        op(slot, missing, 5)
+    except AttributeError as e:
+        print(type(e.name).__name__, e.name is missing, e.obj is slot)
+class First:
+    child = Hook()
+show(First.child, lambda: operator.attrgetter(Name("child.x"))(First()))
+class Default:
+    __getattribute__ = object.__getattribute__
+    def __getattr__(self, key): return key
+print(getattr(Default(), name) is name)
+class Saved:
+    def __getattr__(self, key): return 17
+class Assigned:
+    def __setattr__(self, key, value):
+        print("assigned", type(key).__name__, key is name)
+target = Assigned()
+print(functools.update_wrapper(target, Saved(), assigned=(name,), updated=()) is target)

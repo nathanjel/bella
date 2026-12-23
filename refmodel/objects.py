@@ -2083,7 +2083,7 @@ class Runtime:
         return get[0](found, obj, obj.cls)
 
     @staticmethod
-    def _call_attribute(hook: Any, obj: RefObject, name: str) -> Any:
+    def _call_attribute(hook: Any, obj: RefObject | RefClass, name: str, meta: RefClass | None = None) -> Any:
         """How slot_tp_getattr_hook calls the __getattr__ it found (CPython's call_attribute): a
         function, a method descriptor, with the object and the name; another descriptor bound by
         its __get__, then called with the name; any other callable with the name alone (found
@@ -2092,7 +2092,7 @@ class Runtime:
             return hook(obj, name)
         get = hook.cls.lookup("__get__")
         if get is not None:
-            bound = get[0](hook, obj, obj.cls)
+            bound = get[0](hook, obj, obj.cls if isinstance(obj, RefObject) else meta)
             return bound(name)
         call = hook.cls.lookup("__call__")
         if call is None:
@@ -2235,7 +2235,7 @@ class Runtime:
         try:
             try:
                 if plan.kind == _RAISE:
-                    raise AttributeError(name)
+                    raise self.attribute_error_context(AttributeError(name), obj, name)
                 if plan.kind == GETATTR_HOOK:
                     return self._call_attribute(plan.found, obj, name)
                 if plan.kind in (DATA_DESCRIPTOR, NON_DATA_DESCRIPTOR):
@@ -2309,8 +2309,53 @@ class Runtime:
                     site.install(entry)
         return plan
 
+    @staticmethod
+    def attribute_error_context(error: AttributeError, obj: RefObject | RefClass, name: str,
+                                raw_name: object = UNSET, raw_obj: object = UNSET) -> AttributeError:
+        """_PyObject_SetAttributeErrorContext. The caller has the raw member cells. A public read
+        cannot tell an empty cell from an explicit None, and may itself invoke a property."""
+        if raw_name is UNSET and raw_obj is UNSET:
+            error.name = name
+            error.obj = obj
+        return error
+
+    def generic_class_getattr(self, cls: RefClass, meta: RefClass, name: str) -> Any:
+        """An explicit object.__getattribute__ on a metaclass. The instance storage here is the
+        class's own dictionary. Only the metaclass supplies descriptors and a fallback hook."""
+        hook = meta.lookup("__getattr__")
+        hit = meta.lookup(str.__str__(name))
+        found = hit[0] if hit else None
+        get = found.cls.lookup("__get__") if isinstance(found, RefObject) else None
+        try:
+            if get and is_data_descriptor(found):
+                return get[0](found, cls, meta)
+            if name in cls.attrs:
+                return cls.attrs[name]
+            if get:
+                return get[0](found, cls, meta)
+            if hit:
+                return found
+            raise self.attribute_error_context(AttributeError(name), cls, name)
+        except AttributeError:
+            if hook is None:
+                raise
+        return self._call_attribute(hook[0], cls, name, meta)
+
+    def _read_plan(self, obj: RefObject, name: str, site: Site | None) -> _Plan:
+        # Only the lookup key enters the cache. The hook and error receive the caller's object.
+        # A non-exact name that reaches inline storage materializes the managed dictionary.
+        plan = self._plan_at(obj, str.__str__(name), site)
+        if (type(name) is not str and obj.cls.has_dict and obj.cls.dict_kind == "inline"
+                and plan.kind not in (DATA_DESCRIPTOR, SLOT, STATE)):
+            self.expose_dict(obj)
+        return plan
+
     def getattr(self, obj: RefObject, name: str, site: Site | None = None) -> Any:
-        return self._execute(self._plan_at(obj, name, site), obj, name)
+        plan = self._read_plan(obj, name, site)
+        if plan.kind in (SLOT, STATE) and plan.value is UNSET and plan.hook is None:
+            # PyObject_GetAttr supplies context for an empty member. A method load leaves it bare.
+            raise self.attribute_error_context(AttributeError(name), obj, name)
+        return self._execute(plan, obj, name)
 
     def load_method(self, obj: RefObject, name: str, site: Site | None = None) -> tuple[Any, RefObject | None]:
         """LOAD_ATTR's method form (_PyObject_GetMethod; phase 2's C4): (the callable, the object to give it first, or
@@ -2334,7 +2379,7 @@ class Runtime:
         and no descriptor to ask, or a member's empty cell; one a descriptor or the hook raises means absent as well.
         The values, the calls of user code and the deaths are getattr's; no site is read or filled (review F48,
         RL-1082)."""
-        plan, _ = self._plan_generic(obj, name)
+        plan = self._read_plan(obj, name, None)
         if plan.kind == _RAISE or (plan.kind in (SLOT, STATE) and plan.value is UNSET and plan.hook is None):
             return UNSET
         try:

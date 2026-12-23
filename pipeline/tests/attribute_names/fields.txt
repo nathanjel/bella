@@ -1,0 +1,55 @@
+# mypy: ignore-errors
+import types
+class Recording(AttributeError):
+    def __setattr__(self, key, value):
+        print("set", key)
+        super().__setattr__(key, value)
+class Property(AttributeError):
+    @property
+    def name(self): return getattr(self, "saved", "default")
+    @name.setter
+    def name(self, value):
+        print("property", value)
+        self.saved = "changed"
+class Slots(AttributeError):
+    __slots__ = ("name", "obj")
+class ReadOnly(AttributeError):
+    @property
+    def name(self): return "readonly"
+class Refuse(Recording):
+    def __setattr__(self, key, value):
+        if key == refused:
+            raise ValueError(key)
+        super().__setattr__(key, value)
+class Hook:
+    def __getattr__(self, name): raise error
+class Meta(type):
+    def __getattr__(cls, name): raise error
+class C(metaclass=Meta): pass
+class Base:
+    @property
+    def x(self): raise error
+class Sub(Base): pass
+def hook(name): raise error
+module = types.ModuleType("test_module")
+module.__getattr__ = hook
+def read(o): return o.x
+def method(o): return o.x()
+def direct(o): return getattr(o, "x")
+def default(o): return getattr(o, "x", "default")
+def present(o): return hasattr(o, "x")
+for obj in (Hook(), C, module, super(Sub, Sub()), Base()):
+    for f in (read, method, direct, default, present):
+        for kind, refused in ((AttributeError, ""), (Recording, ""), (Property, ""), (Slots, ""),
+                              (ReadOnly, ""), (Refuse, "name"), (Refuse, "obj"),
+                              (Recording, "existing"), (Recording, "none"), (Recording, "owner")):
+            error = kind("missing")
+            if refused == "existing": error = kind(name="old")
+            if refused == "none": error = kind(name=None)
+            if refused == "owner": error = kind(obj=None)
+            print(type(obj).__name__, f.__name__, kind.__name__, refused)
+            try:
+                print("value", f(obj))
+            except Exception as e:
+                print("error", type(e).__name__, e is error, e.__context__ is None)
+            print(getattr(error, "name", "-"), getattr(error, "obj", None) is obj)

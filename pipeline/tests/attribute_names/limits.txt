@@ -1,0 +1,53 @@
+# mypy: ignore-errors
+import sys
+import types
+class Name(str): pass
+class Custom(str):
+    def __hash__(self):
+        print("hash")
+        return str.__hash__(self)
+    def __eq__(self, other):
+        print("equal")
+        return str.__eq__(self, other)
+class Getter:
+    def __getattribute__(self, key):
+        print(type(key).__name__)
+        return key
+class Error(AttributeError):
+    def __getattribute__(self, key):
+        if key in ("name", "obj"): print("read", key)
+        return super().__getattribute__(key)
+class Raising:
+    def __getattr__(self, key):
+        raise Error
+class Descriptor:
+    def __set_name__(self, owner, key):
+        print("set_name", type(key).__name__, key is name)
+class Holder: pass
+mode = sys.argv[1]
+obj = Holder()
+name = Name("x")
+if mode == "getter":
+    print(getattr(Getter(), name) is name)
+elif mode == "error":
+    try: Raising().x
+    except Error as e: print(e.name)
+elif mode == "namespace":
+    type("C", (), {name: Descriptor()})
+elif mode in ("get", "default", "has", "set", "del", "direct"):
+    obj.x = 1
+    key = Custom("x")
+    if mode == "get": print(getattr(obj, key))
+    if mode == "default": print(getattr(obj, key, None))
+    if mode == "has": print(hasattr(obj, key))
+    if mode == "set": setattr(obj, key, 2)
+    if mode == "del": delattr(obj, key)
+    if mode == "direct": print(object.__getattribute__(obj, key))
+else:
+    if mode == "module": obj = types.ModuleType("m")
+    if mode == "class": obj = Holder
+    if mode == "object": object.__setattr__(obj, name, 5)
+    else: setattr(obj, name, 5)
+    for k in vars(obj):
+        if k == name:
+            print(type(k).__name__, k is name, obj.__dict__[k])

@@ -1,0 +1,77 @@
+# mypy: ignore-errors
+class Data:
+    def __get__(self, obj, owner):
+        return "data" if obj is not None else "class"
+    def __set__(self, obj, value):
+        pass
+class NonData:
+    def __get__(self, obj, owner):
+        return "bound" if obj is not None else "unbound"
+class Root(type):
+    __getattribute__ = object.__getattribute__
+    meta = "meta"
+    wins = Data()
+    loses = NonData()
+    meta_desc = NonData()
+    def meta_fn(cls): pass
+    @classmethod
+    def meta_cls(cls): pass
+    @staticmethod
+    def meta_static(): pass
+    @property
+    def meta_prop(cls): return 12
+    @property
+    def broken(cls): raise AttributeError
+class Hook(Root):
+    def __getattr__(cls, name):
+        return "hook"
+class Child(Hook): pass
+class Base:
+    inherited = 3
+    @classmethod
+    def inherited_cls(cls): pass
+    @property
+    def inherited_prop(self): return 19
+class Ordinary(Base):
+    __getattribute__ = object.__getattribute__
+    @classmethod
+    def cm(cls): pass
+    def __getattr__(self, name): return "ordinary"
+def sweep(obj):
+    for name in ("inherited", "inherited_cls", "inherited_prop", "meta", "wins", "loses",
+                 "meta_desc", "meta_fn", "meta_cls", "meta_static", "meta_prop", "broken",
+                 "plain", "fn", "cm", "sm", "prop", "desc", "data", "slot", "absent", "__name__"):
+        try:
+            v = getattr(obj, name)
+            print(name, type(v).__name__, v if type(v) in (str, int) else "-")
+        except AttributeError as e:
+            print(name, "error", e.name, e.obj is obj)
+        print(hasattr(obj, name), type(getattr(obj, name, None)).__name__)
+for m in (Root, Hook, Child):
+    class C(Base, metaclass=m):
+        __slots__ = ("slot",)
+        wins = "own"
+        loses = "own"
+        plain = 5
+        def fn(self): pass
+        @classmethod
+        def cm(cls): pass
+        @staticmethod
+        def sm(): pass
+        @property
+        def prop(self): return 15
+        desc = NonData()
+        data = Data()
+    print(type(C.cm).__name__, type(C.sm).__name__, type(C.prop).__name__)
+    sweep(C)
+    sweep(C())
+sweep(Ordinary)
+sweep(Ordinary())
+class Change(type): pass
+class Dynamic(Base, metaclass=Change):
+    @classmethod
+    def cm(cls): pass
+for stage in range(3):
+    print(stage, type(Dynamic.cm).__name__, hasattr(Dynamic, "inherited"))
+    if stage == 0: Change.__getattribute__ = object.__getattribute__
+    if stage == 1: del Change.__getattribute__

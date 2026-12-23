@@ -113,9 +113,10 @@ Ref zero_argument_super(Obj super_name, Obj class_cell, Obj first) {
 // super_getattro: __class__ is the super object's own; any other name is looked up in the MRO of
 // __self_class__ after __thisclass__, in each class's own dict, and bound; if none has it, or the
 // super is unbound, the super object's own attributes
-Ref super_getattr(Obj self, const Str* name) {
+Ref generic_getattr_given(Obj obj, const Str* name, bool suppress, const Str* given);   // types.cpp
+Ref super_getattr_given(Obj self, const Str* name, const Str* given) {
     SuperObject* su = su_of(self);
-    if (name == BELLA_NAME("__class__") || su->obj_type.is_unset()) return generic_getattr(self, name);
+    if (name == BELLA_NAME("__class__") || su->obj_type.is_unset()) return generic_getattr_given(self, name, false, given);
     Ref start = Ref::share(su->obj_type), obj = Ref::share(su->obj), thisclass = Ref::share(su->type);
     auto* type = static_cast<ClassObject*>(start.get().object());
     std::vector<ClassObject*> mro = type->mro;          // kept: a lookup may replace the class's MRO
@@ -129,7 +130,11 @@ Ref super_getattr(Obj self, const Str* name) {
             return descr_get(res.get(), obj.get() == start.get() ? None() : obj.get(), start.get());
         }
     }
-    return generic_getattr(self, name);
+    return generic_getattr_given(self, name, false, given);
+}
+
+Ref super_getattr(Obj self, const Str* name) {
+    return super_getattr_given(self, name, name);
 }
 
 Ref super_getattribute_m(Obj self, Args a) {     // super_getattro as a slot wrapper: one argument, a str
@@ -138,7 +143,7 @@ Ref super_getattribute_m(Obj self, Args a) {     // super_getattro as a slot wra
     const Str* n = as_str(a.pos(0));
     if (n == nullptr) raise_new("TypeError", "attribute name must be string, not '" + name_cut(type_of(a.pos(0))->name, 200) + "'");
     refuse_own_hash_name(a.pos(0));              // as the builtin getattr's (the str subclass sweep)
-    return super_getattr(self, intern(n->text));
+    return super_getattr_given(self, intern(n->text), n);
 }
 
 void init_super() {

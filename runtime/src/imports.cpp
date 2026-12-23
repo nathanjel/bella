@@ -2478,13 +2478,16 @@ Ref lazy_reify(Obj placeholder, const Str* name, Obj ns) {
 }
 
 // lazy_import_getattro: the generic lookup, with its own message
-Ref lazy_getattr(Obj lazy, const Str* name) {
+Ref lazy_getattr_given(Obj lazy, const Str* name, const Str* given) {
     ClassObject* c = type_of(lazy);
     Obj found = type_lookup(c, name);
     if (!found.is_unset()) return descr_get(found, lazy, Obj::of(c));
     refuse_absent_attribute(lazy, name);
     Ref text = str_new(lazy_name(as_lazy(lazy)));
-    raise_attribute_error(lazy, name, "cannot access attribute " + quoted(Obj::of(name)) + " on unresolved lazy import " + quoted(text.get()));
+    raise_attribute_error(lazy, given, "cannot access attribute " + quoted(Obj::of(given)) + " on unresolved lazy import " + quoted(text.get()));
+}
+Ref lazy_getattr(Obj lazy, const Str* name) {
+    return lazy_getattr_given(lazy, name, name);
 }
 namespace {
 Ref lazy_repr_m(Obj self, Args a) {
@@ -2543,7 +2546,7 @@ Ref resolved_dict_item(Dict* d, const Str* name) {
 // _Py_module_getattro_impl: the generic lookup with the module's dict; a pending lazy submodule; the
 // module's own __getattr__ (PEP 562); then CPython's message for why the name is missing. With
 // `suppress` (PyObject_GetOptionalAttr) an absent attribute is Unset, not an AttributeError.
-Ref module_getattr(Obj obj, const Str* name, bool suppress) {
+Ref module_getattr_given(Obj obj, const Str* name, bool suppress, const Str* given) {
     auto* m = static_cast<Module*>(obj.object());
     ClassObject* c = type_of(obj);
     Obj found = type_lookup(c, name);
@@ -2553,7 +2556,7 @@ Ref module_getattr(Obj obj, const Str* name, bool suppress) {
         if (data) {
             attr = descr_get(found, obj, Obj::of(c));
         } else {
-            Obj v = dict_get(program_dict(m), Obj::of(name));
+            Obj v = dict_get(program_dict(m), Obj::of(given));
             if (!v.is_unset() && bootstrap_hides(m, name)) v = Obj{};   // the runtime's own, in a module of the import system: no attribute of it
             if (!v.is_unset()) attr = Ref::share(v);
             else if (!found.is_unset()) attr = descr_get(found, obj, Obj::of(c));
@@ -2567,7 +2570,7 @@ Ref module_getattr(Obj obj, const Str* name, bool suppress) {
         if (!attr.get().is_unset()) return attr;
         // a load may have bound the child and removed its pending entry after the first lookup
         if (recheck_dict && (found.is_unset() || !has_descr_get(found))) {
-            Obj v = dict_get(program_dict(m), Obj::of(name));
+            Obj v = dict_get(program_dict(m), Obj::of(given));
             if (!v.is_unset()) attr = Ref::share(v);
         }
     }
@@ -2579,11 +2582,11 @@ Ref module_getattr(Obj obj, const Str* name, bool suppress) {
     refuse_absent_attribute(obj, name);          // before the module's own __getattr__: a name CPython's module has never reaches it
     Ref hook = resolved_dict_item(program_dict(m), BELLA_NAME("__getattr__"));
     if (!hook.get().is_unset()) {
-        if (suppress && is_kind(hook.get(), Kind::PyFunction) && is_exact_str(Obj::of(name)) && name->text != "__version__") {
+        if (suppress && is_kind(hook.get(), Kind::PyFunction) && is_exact_str(Obj::of(given)) && name->text != "__version__") {
             const Code* code = as_function(hook.get())->code;
             if (code == zlib_getattr || code == decimal_getattr) return Ref{};
         }
-        Ref name_ref = Ref::share(Obj::of(name));
+        Ref name_ref = Ref::share(Obj::of(given));
         try {
             return invoke(hook.get(), {name_ref.get()});
         } catch (const PyError& e) {
@@ -2594,35 +2597,39 @@ Ref module_getattr(Obj obj, const Str* name, bool suppress) {
     if (suppress) return Ref{};
     Obj mod_name = dict_get(m->dict, Obj::of(BELLA_NAME("__name__")));
     if (mod_name.is_unset() || as_str(mod_name) == nullptr)
-        raise_attribute_error(obj, name, "module has no attribute '" + name->text + "'");
+        raise_attribute_error(obj, given, "module has no attribute '" + name->text + "'");
     const std::string& mn = name_arg(mod_name)->text;
     Ref spec = Ref::share(dict_get(m->dict, Obj::of(BELLA_NAME("__spec__"))));
-    if (spec.get().is_unset()) raise_attribute_error(obj, name, "module '" + mn + "' has no attribute '" + name->text + "'");
+    if (spec.get().is_unset()) raise_attribute_error(obj, given, "module '" + mn + "' has no attribute '" + name->text + "'");
     Ref origin = spec_file_origin(spec.get());
     bool shadowing = possibly_shadowing(origin.get());
     if (shadowing && is_stdlib_name(mod_name))
-        raise_attribute_error(obj, name, "module '" + mn + "' has no attribute '" + name->text + "' (consider renaming '" +
+        raise_attribute_error(obj, given, "module '" + mn + "' has no attribute '" + name->text + "' (consider renaming '" +
                                              name_arg(origin.get())->text + "' since it has the same name as the standard "
                                              "library module named '" + mn + "' and prevents importing that standard library module)");
     if (spec_is_initializing(spec.get())) {
         if (shadowing)
-            raise_attribute_error(obj, name, "module '" + mn + "' has no attribute '" + name->text + "' (consider renaming '" +
+            raise_attribute_error(obj, given, "module '" + mn + "' has no attribute '" + name->text + "' (consider renaming '" +
                                                  name_arg(origin.get())->text + "' if it has the same name as a library you intended to import)");
         if (!origin.get().is_unset())
-            raise_attribute_error(obj, name, "partially initialized module '" + mn + "' from '" + name_arg(origin.get())->text +
+            raise_attribute_error(obj, given, "partially initialized module '" + mn + "' from '" + name_arg(origin.get())->text +
                                                  "' has no attribute '" + name->text + "' (most likely due to a circular import)");
-        raise_attribute_error(obj, name, "partially initialized module '" + mn + "' has no attribute '" + name->text +
+        raise_attribute_error(obj, given, "partially initialized module '" + mn + "' has no attribute '" + name->text +
                                              "' (most likely due to a circular import)");
     }
     // _PyModuleSpec_IsUninitializedSubmodule: a submodule still loading
     Ref pending = optional_attr(spec.get(), BELLA_NAME("_uninitialized_submodules"));
     if (!pending.get().is_unset()) {
-        Ref in = compare(CmpOp::In, Obj::of(name), pending.get());
+        Ref in = compare(CmpOp::In, Obj::of(given), pending.get());
         if (truth(in.get()))
-            raise_attribute_error(obj, name, "cannot access submodule '" + name->text + "' of module '" + mn +
+            raise_attribute_error(obj, given, "cannot access submodule '" + name->text + "' of module '" + mn +
                                                  "' (most likely due to a circular import)");
     }
-    raise_attribute_error(obj, name, "module '" + mn + "' has no attribute '" + name->text + "'");
+    raise_attribute_error(obj, given, "module '" + mn + "' has no attribute '" + name->text + "'");
+}
+
+Ref module_getattr(Obj obj, const Str* name, bool suppress) {
+    return module_getattr_given(obj, name, suppress, name);
 }
 
 namespace {

@@ -886,48 +886,69 @@ void refuse_name_beside_own_key(Obj obj, Obj name) {
         with_attribute_storage(obj, [&](auto* inst) { refuse(inst->dict); });
     }
 }
-// what CPython's dict keeps as its key is the object given: a store by a subclass of str's object stops (setattr, object.__setattr__)
-void refuse_subclass_name_store(Obj v) {
-    if (as_str(v) != nullptr && !is_exact_str(v))
-        throw NotImplemented("storing an attribute by a name of a subclass of str (CPython has it; the runtime does not yet)");
+// A store that reaches dictionary storage still needs the original key. A slot or
+// a descriptor, and a hook handling the assignment itself, never make that key.
+void refuse_subclass_name_store(Obj obj, Obj v) {
+    if (is_exact_str(v)) return;
+    if ((is_kind(obj, Kind::Instance) || is_subclass_instance(obj)) &&
+        (!type_of(obj)->has_dict || is_data_descriptor(type_lookup(type_of(obj), intern(as_str(v)->text))))) return;
+    throw NotImplemented("storing an attribute by a name of a subclass of str (CPython has it; the runtime does not yet)");
 }
+Ref getattr_given(Obj obj, const Str* given, bool suppress);   // ops.cpp
+void delattr_given(Obj obj, const Str* name, const Str* given);
 namespace {
 Ref b_isinstance(Obj, Args a) {
     clinic(a, "isinstance", "isinstance", 2, 2);
     return Ref::steal(boolean(object_recursive_isinstance(a.pos(0), a.pos(1))));
 }
-Ref attr_name(Obj of, Obj v) {
+const Str* attr_name(Obj of, Obj v) {
     const Str* s = as_str(v);
     if (s == nullptr) raise_new("TypeError", "attribute name must be string, not '" + name_cut(type_of(v)->name, 200) + "'");
     refuse_own_hash_name(v);
     refuse_name_beside_own_key(of, v);
-    return Ref::share(Obj::of(intern(s->text)));
+    return s;
 }
 Ref b_getattr(Obj, Args a) {
     if (a.nkw != 0) raise_new("TypeError", "getattr() takes no keyword arguments");
     if (a.npos < 2 || a.npos > 3) raise_new("TypeError", "getattr expected 2 or 3 arguments, got " + std::to_string(a.npos));
-    Ref n = attr_name(a.pos(0), a.pos(1));
-    if (a.npos == 2) return getattr(a.pos(0), static_cast<const Str*>(n.get().object()));
-    Ref v = optional_getattr(a.pos(0), static_cast<const Str*>(n.get().object()));
+    const Str* n = attr_name(a.pos(0), a.pos(1));
+    if (a.npos == 2) return getattr_given(a.pos(0), n, false);
+    Ref v = getattr_given(a.pos(0), n, true);
     return v.get().is_unset() ? Ref::share(a.pos(2)) : v;
 }
 Ref b_hasattr(Obj, Args a) {
     clinic(a, "hasattr", "hasattr", 2, 2);
-    Ref n = attr_name(a.pos(0), a.pos(1));
-    Ref v = optional_getattr(a.pos(0), static_cast<const Str*>(n.get().object()));
+    const Str* n = attr_name(a.pos(0), a.pos(1));
+    Ref v = getattr_given(a.pos(0), n, true);
     return Ref::steal(boolean(!v.get().is_unset()));
+}
+// PyObject_SetAttr interns only exact strings. A Python slot gets the subclass
+// object before any generic setter looks it up. type_setattro then copies it.
+bool name_store_hook(Obj obj, Obj name, Obj value) {
+    if (is_exact_str(name) || as_str(name) == nullptr) return false;
+    bool cls = is_kind(obj, Kind::Class);
+    if (!cls && !is_kind(obj, Kind::Instance) && !is_subclass_instance(obj)) return false;
+    const Str* slot = value.is_unset() ? BELLA_NAME("__delattr__") : BELLA_NAME("__setattr__");
+    if (type_lookup(type_of(obj), slot) == type_lookup(cls ? types().type : types().object, slot)) return false;
+    if (value.is_unset()) call_special(obj, "__delattr__", {name});
+    else call_special(obj, "__setattr__", {name, value});
+    return true;
 }
 Ref b_setattr(Obj, Args a) {
     clinic(a, "setattr", "setattr", 3, 3);
-    Ref n = attr_name(a.pos(0), a.pos(1));
-    refuse_subclass_name_store(a.pos(1));
-    setattr(a.pos(0), static_cast<const Str*>(n.get().object()), a.pos(2));
+    if (name_store_hook(a.pos(0), a.pos(1), a.pos(2))) return none_ref();
+    const Str* n = attr_name(a.pos(0), a.pos(1));
+    refuse_subclass_name_store(a.pos(0), a.pos(1));
+    if (is_exact_str(a.pos(1))) setattr(a.pos(0), intern(n->text), a.pos(2));
+    else invoke(type_lookup(types().object, BELLA_NAME("__setattr__")), {a.pos(0), a.pos(1), a.pos(2)});
     return none_ref();
 }
 Ref b_delattr(Obj, Args a) {
     clinic(a, "delattr", "delattr", 2, 2);
-    Ref n = attr_name(a.pos(0), a.pos(1));
-    delattr(a.pos(0), static_cast<const Str*>(n.get().object()));
+    if (name_store_hook(a.pos(0), a.pos(1), Obj{})) return none_ref();
+    const Str* n = attr_name(a.pos(0), a.pos(1));
+    const Str* key = intern(n->text);
+    delattr_given(a.pos(0), key, is_exact_str(a.pos(1)) ? key : n);
     return none_ref();
 }
 Ref b_issubclass(Obj, Args a) {

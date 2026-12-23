@@ -37,6 +37,7 @@ PROGRAMS: list[tuple[str, str]] = [
     ('iterator_object', "it = iter(list[int])\nprint(type(it).__name__, type(it).__module__, type(it).__qualname__, repr(type(it)), type(it).__mro__)\nprint(it.__reduce__()[0] is iter, it.__reduce__()[1][0] == list[int], next(it), it.__reduce__() == (iter, ((),)), list(it))\nfor f in (lambda: next(it), lambda: class_of_it(1)):\n    try:\n        f()\n    except (StopIteration, NameError) as e:\n        print(type(e).__name__)\ntry:\n    a, b = list[int]\nexcept ValueError as e:\n    print(e)\nfirst, = list[int]\nprint(first, [*list[int]], (*tuple[int], 1))\n"),
     ('dir_of_everything', "class A:\n    x = 1\n    def f(self): pass\nclass B(A):\n    __slots__ = ('s',)\nclass C:\n    __slots__ = ()\nclass E(Exception):\n    y = 2\nclass D(dict):\n    z = 3\na = A()\na.inst = 1\nfor v in (a, A, B, B(), C, C(), E, E(), D, D(), 1, 'a', [], {}, (), None, int, str, list, dict, tuple, object, type, object(), len, property, property(), staticmethod, classmethod, range(1), slice(1), ValueError, ValueError(), list[int]):\n    print(dir(v))\nprint(type(a.__dir__()).__name__, type(A.__dir__(A)).__name__)\n"),
     ('dir_of_modules_and_metaclasses', "import sys, types, _types\nprint(dir(sys) == dir(sys), 'path' in dir(sys), dir(sys)[0], dir(types)[:3], dir(_types)[:3])\nimport builtins\nprint(dir(builtins)[:4], 'len' in dir(builtins))\nclass M(type):\n    q = 1\nclass N(metaclass=M):\n    r = 2\nprint(dir(N), dir(N()), 'q' in dir(N), 'q' in dir(M))\nclass Own:\n    def __dir__(self):\n        return ['b', 'a', 'b']\nprint(dir(Own()))\nclass Bad:\n    def __dir__(self):\n        return 1\ntry:\n    dir(Bad())\nexcept TypeError as e:\n    print(e)\nclass Lying:\n    @property\n    def __class__(self):\n        return 5\nprint(dir(Lying()))\nclass Fake:\n    x = 1\nclass LyingClass:\n    y = 2\n    @property\n    def __class__(self):\n        return Fake\nprint(dir(LyingClass()))\nclass NotDict:\n    __dict__ = 5\nprint(dir(NotDict()))\nfor f in (lambda: object.__dir__(), lambda: object().__dir__(1), lambda: type.__dir__(), lambda: int.__dir__(int, 1)):\n    try:\n        print(f())\n    except TypeError as e:\n        print(e)\n"),
+    ('getattribute_past_a_getattr', "class C:\n    def __getattr__(self, n):\n        return 'hook ' + n\nc = C()\nc.i = 'inst'\nf = object.__getattribute__\nprint(c.x, f(c, 'i'), getattr(c, 'y'), hasattr(c, 'z'))\nfor name in ('x', 'i'):\n    try:\n        print(f(c, name))\n    except AttributeError as e:\n        print(type(e).__name__, e.name, e.obj is c)\n"),   # object's own getter does not ask the hook (it stopped by name until 2026-12-23)
     ('getattribute_of_object', "class C:\n    k = 'class'\n    @property\n    def p(self):\n        return 'prop'\nc = C()\nc.i = 'inst'\nf = object.__getattribute__\nprint(f(c, 'k'), f(c, 'p'), f(c, 'i'), type(f(c, 'f') if False else 1).__name__, c.__getattribute__('k'), f(1, '__class__'), f('a', '__class__'), f(None, '__class__'))\nfor g in (lambda: f(c, 'absent'), lambda: f(c, 1), lambda: f(c), lambda: f(), lambda: c.__getattribute__(), lambda: c.__getattribute__('k', 1)):\n    try:\n        print(g())\n    except (AttributeError, TypeError) as e:\n        print(type(e).__name__, e)\nclass D:\n    def lookup(self, name):\n        return super().__getattribute__(name)\n    x = 5\nprint(D().lookup('x'))\n"),
 ]
 
@@ -49,11 +50,6 @@ def _refused(src: str, reason: str) -> None:
         prog.write_text(src, encoding="utf-8")
         got = subprocess.run([str(build(prog, "prog.py"))], capture_output=True, text=True, check=False, cwd=tmp)
     assert got.returncode == 70 and reason in got.stderr, got
-
-
-def test_getattribute_past_a_getattr_is_refused() -> None:
-    """The instances' path runs __getattr__ and cannot yet skip it, as object.__getattribute__ must."""
-    _refused("class C:\n    def __getattr__(self, n):\n        return 1\nprint(object.__getattribute__(C(), 'x'))\n", "__getattr__")
 
 
 def test_a_program_overriding_getattribute_stays_refused() -> None:
@@ -73,5 +69,4 @@ def test_as_cpython(program: tuple[str, str]) -> None:
 if __name__ == "__main__":
     for item in PROGRAMS:
         test_as_cpython(item)
-    test_getattribute_past_a_getattr_is_refused()
     test_a_program_overriding_getattribute_stays_refused()

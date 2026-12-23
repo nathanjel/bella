@@ -1,0 +1,39 @@
+# mypy: ignore-errors
+def attempt(obj, name, op, value):
+    try:
+        if op == "del":
+            delattr(obj, name)
+        else:
+            setattr(obj, name, value)
+        print(name, op, "ok")
+    except Exception as e:
+        owner = getattr(e, "obj", None)
+        print(name, op, type(e).__name__, len(e.args), getattr(e, "name", None), owner is obj, owner is None)
+def annotate(fmt): return {}
+for name, legal in (("__name__", "New"), ("__qualname__", "New"), ("__module__", "m"),
+                    ("__bases__", (object,)), ("__mro__", (object,)), ("__doc__", "doc"),
+                    ("__annotations__", {}), ("__annotate__", annotate), ("__type_params__", ()),
+                    ("__abstractmethods__", frozenset()), ("__dict__", {}), ("__text_signature__", "()")):
+    for op, value in (("del", None), ("set", legal), ("bad", 13)):
+        class Heap: pass
+        for obj in (Heap, int):
+            attempt(obj, name, op, value)
+            if op == "set":
+                attempt(obj, name, "del", None)
+class Meta(type):
+    alias = type.__dict__["__abstractmethods__"]
+class Blank(metaclass=Meta): pass
+for name in ("__abstractmethods__", "alias"):
+    attempt(Blank, name, "del", None)
+    attempt(Blank, name, "set", frozenset(("x",)))
+    attempt(Blank, name, "del", None)
+    attempt(Blank, name, "del", None)
+class Instance:
+    @property
+    def prop(self): return 1
+class Slot:
+    __slots__ = ("cell",)
+for obj, name in ((Instance(), "x"), (Instance(), "prop"), (Slot(), "x"), (Slot(), "cell"),
+                  (Slot(), "__dict__"), (1, "real"), (1, "missing"), (range(3), "start")):
+    for op in ("del", "set", "del", "del"):
+        attempt(obj, name, op, 1)

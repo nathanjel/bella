@@ -1401,8 +1401,31 @@ bool overrides_builtin(Obj v, const char* name) {
     return false;
 }
 
+Ref type_getattr_given(ClassObject* cls, const Str* name, bool suppress, const Str* given);   // types.cpp
+Ref generic_class_getattr(ClassObject* cls, const Str* name, const Str* given, bool suppress);
+Ref generic_getattr_given(Obj obj, const Str* name, bool suppress, const Str* given);
+Ref super_getattr_given(Obj self, const Str* name, const Str* given);   // super.cpp
+Ref module_getattr_given(Obj obj, const Str* name, bool suppress, const Str* given);   // imports.cpp
+Ref lazy_getattr_given(Obj obj, const Str* name, const Str* given);
+Ref getattr_given(Obj obj, const Str* given, bool suppress);
 namespace {
-Ref getattr_impl(Obj obj, const Str* name, bool suppress = false, Site* site = nullptr);
+template<bool supplied = false>
+Ref getattr_impl(Obj obj, const Str* name, bool suppress = false, Site* site = nullptr, const Str* given = nullptr);
+
+// _PyObject_SetAttributeErrorContext checks the raw cells even when a subclass shadows
+// them. Either store may raise, replacing the original exception. Only the exact type
+// has known setters for both members.
+void attribute_error_context(Obj exc, Obj obj, const Str* name) {
+    ClassObject* base = exception_class("AttributeError");
+    if (!isinstance(exc, base) || !exception_field(exc, "name").is_unset() || !exception_field(exc, "obj").is_unset()) return;
+    if (type_of(exc) == base) {
+        set_exception_field(exc, "name", Obj::of(name));
+        set_exception_field(exc, "obj", obj);
+    } else {
+        setattr(exc, BELLA_NAME("name"), Obj::of(name));
+        setattr(exc, BELLA_NAME("obj"), obj);
+    }
+}
 }  // namespace
 
 // PyObject_GetAttr: an AttributeError that leaves the lookup without a name and an object gets
@@ -1434,12 +1457,7 @@ Ref getattr_site(Obj obj, const Str* name, Site* site) {
     try {
         return getattr_impl(obj, name, false, site);
     } catch (const PyError& e) {
-        Obj exc = e.exc.get();
-        if (isinstance(exc, exception_class("AttributeError")) && exception_field(exc, "name").is_unset() &&
-            exception_field(exc, "obj").is_unset()) {
-            set_exception_field(exc, "name", Obj::of(name));
-            set_exception_field(exc, "obj", obj);
-        }
+        attribute_error_context(e.exc.get(), obj, name);
         rethrow(e);
     }
 }
@@ -1501,12 +1519,7 @@ Ref load_method(Ref& owner, const Str* name, Site* site) {
             }
         });
     } catch (const PyError& e) {                 // slot_tp_getattr_hook's lookup is PyObject_GetAttr's: set_attribute_error_context
-        Obj exc = e.exc.get();
-        if (how == MethodLoad::Hooked && isinstance(exc, exception_class("AttributeError")) &&
-            exception_field(exc, "name").is_unset() && exception_field(exc, "obj").is_unset()) {
-            set_exception_field(exc, "name", Obj::of(name));
-            set_exception_field(exc, "obj", obj);
-        }
+        if (how == MethodLoad::Hooked) attribute_error_context(e.exc.get(), obj, name);
         rethrow(e);
     }
     if (!stored) {
@@ -1565,23 +1578,32 @@ Ref instance_member(Obj obj, const Str* name) {
     });
     return out;
 }
+// _PyObject_GenericGetAttrWithDict materializes inline values for a non-exact
+// string when the read reaches storage. A data descriptor bypasses that step.
+template<class T>
+void materialize_for_name(T* inst, const Str* given) {
+    if (!is_exact_str(Obj::of(given)) && inst->cls->has_dict && inst->cls->dict_kind == DictKind::Inline && !inst->exposed())
+        expose_dict(inst);
+}
+
 // With suppress (PyObject_GetOptionalAttr), a name the generic lookup of an instance, a class or a C type's object finds
 // nowhere is Unset and no error is made; the other kinds raise, and the caller reads an AttributeError as absent
-Ref getattr_impl(Obj obj, const Str* name, bool suppress, Site* site) {
+template<bool supplied>
+Ref getattr_impl(Obj obj, const Str* name, bool suppress, Site* site, const Str* given) {
     if (obj.is_object() && obj.object()->cls->dict_without_getset && name == BELLA_NAME("__dict__"))   // local_getattro
         return instance_dict_of(obj);
     if (obj.is_object() && obj.object()->cls->weak_proxy) {   // proxy_getattr
         Object* reached = weak_target(weak_record(obj.object()));
         if (reached == nullptr) raise_new("ReferenceError", "weakly-referenced object no longer exists");
         Ref target = Ref::share(Obj::of(reached));
-        return getattr(target.get(), name);
+        return supplied ? getattr_given(target.get(), given, false) : getattr(target.get(), name);
     }
     // union_getattro's cls_attrs: a union's __module__ is its type's, which no entry of the type's dict holds
     if (obj.is_object() && types().union_ != nullptr && type_of(obj) == types().union_ && name == BELLA_NAME("__module__"))
-        return getattr(Obj::of(types().union_), name);
+        return supplied ? getattr_given(Obj::of(types().union_), given, false) : getattr(Obj::of(types().union_), name);
     if (obj.is_object() && obj.object()->cls->forwards_attributes && !alias_keeps(name)) {
         Ref origin = instance_member(obj, BELLA_NAME("__origin__"));
-        return getattr(origin.get(), name);
+        return supplied ? getattr_given(origin.get(), given, false) : getattr(origin.get(), name);
     }
     if (obj.is_object() && obj.object()->cls->state_attributes != nullptr)   // context_getattr: traps and flags from the struct,
         for (const auto& [shown, field] : *obj.object()->cls->state_attributes)  // whatever a subclass's dict holds
@@ -1592,14 +1614,34 @@ Ref getattr_impl(Obj obj, const Str* name, bool suppress, Site* site) {
     Ref out;
     if (with_attribute_storage(obj, [&](auto* inst) {
             try {
-                out = suppress ? bella::optional_getattr(inst, name) : bella::getattr(inst, name, site);
+                if constexpr (supplied) {
+                    // Only the canonical key goes into type lookup and the storage layout.
+                    // execute hands the original object to the hook, including descriptor misses.
+                    auto plan = plan_generic(inst, name, false, suppress).first;
+                    if (plan.kind != Plan::DataDescriptor && plan.kind != Plan::Slot && plan.kind != Plan::State)
+                        materialize_for_name(inst, given);
+                    if (suppress && plan.kind == Plan::Raise) {
+                        refuse_absent_attribute(obj, name);
+                        return;
+                    }
+                    out = execute(plan, inst, given);
+                } else {
+                    out = suppress ? bella::optional_getattr(inst, name) : bella::getattr(inst, name, site);
+                }
             } catch (const bella::AttributeError&) {
-                raise_attribute_error(obj, name, missing_text(obj, name));
+                if (!suppress) raise_attribute_error(obj, supplied ? given : name, missing_text(obj, name));
             } catch (const bella::TypeError& e) {
                 raise_new("TypeError", e.what());
             }
         }))
         return out;
+    if constexpr (supplied) {
+        if (is_kind(obj, Kind::Class)) return type_getattr_given(static_cast<ClassObject*>(obj.object()), name, suppress, given);
+        if (is_kind(obj, Kind::Super)) return super_getattr_given(obj, name, given);
+        if (is_kind(obj, Kind::Module)) return module_getattr_given(obj, name, suppress, given);
+        if (is_kind(obj, Kind::LazyImport)) return lazy_getattr_given(obj, name, given);
+        return generic_getattr_given(obj, name, suppress, given);
+    }
     if (is_kind(obj, Kind::Class)) return type_getattr(static_cast<ClassObject*>(obj.object()), name, suppress);
     if (is_kind(obj, Kind::Super)) return super_getattr(obj, name);
     if (is_kind(obj, Kind::Module)) return module_getattr(obj, name, suppress);
@@ -1610,6 +1652,21 @@ Ref getattr_impl(Obj obj, const Str* name, bool suppress, Site* site) {
 // generic_getattr's "no attribute" has of its own
 Ref getattr_generic_kind(Obj obj, const Str* name, Site* site) { return getattr_impl(obj, name, false, site); }
 }  // namespace
+
+// Dynamic calls may supply an object distinct from the interned layout key. No sites
+// enter this path. PyObject_GetOptionalAttr never augments a suppressed error.
+Ref getattr_given(Obj obj, const Str* given, bool suppress) {
+    const Str* key = intern(given->text);
+    if (given == key) return suppress ? optional_getattr(obj, key) : getattr(obj, key);
+    if (suppress && is_kind(obj, Kind::Module)) return module_getattr_given(obj, key, true, given);
+    try {
+        return getattr_impl<true>(obj, key, suppress, nullptr, given);
+    } catch (const PyError& e) {
+        if (suppress && is_attribute_error(e)) return Ref{};
+        if (!suppress) attribute_error_context(e.exc.get(), obj, given);
+        rethrow(e);
+    }
+}
 
 // ---- a built-in type's own fields (RL-507) ----
 namespace {
@@ -1670,8 +1727,7 @@ Ref i_bella_state_set(Obj, Args a) {
     return none_ref();
 }
 
-// object.__getattribute__: PyObject_GenericGetAttr, so never a class's __getattr__, which the
-// instances' path runs and has no way to skip yet
+// object.__getattribute__ calls PyObject_GenericGetAttr directly. No fallback hook or outer augmentation.
 Ref object_getattribute(Obj self, Args a) {
     if (a.nkw != 0) raise_new("TypeError", "wrapper __getattribute__() takes no keyword arguments");
     if (a.npos != 1) raise_new("TypeError", "expected 1 argument, got " + std::to_string(a.npos));
@@ -1679,17 +1735,25 @@ Ref object_getattribute(Obj self, Args a) {
     if (n == nullptr) raise_new("TypeError", "attribute name must be string, not '" + name_cut(type_of(a.pos(0))->name, 200) + "'");
     refuse_own_hash_name(a.pos(0));              // as the builtin getattr's (the str subclass sweep)
     refuse_name_beside_own_key(self, a.pos(0));
-    if (is_kind(self, Kind::Class)) throw NotImplemented("object.__getattribute__ of a class");
-    if (!type_lookup(type_of(self), BELLA_NAME("__getattr__")).is_unset())
-        throw NotImplemented("object.__getattribute__ of an object whose class has __getattr__");
+    const Str* key = intern(n->text);
+    if (is_kind(self, Kind::Class)) return generic_class_getattr(static_cast<ClassObject*>(self.object()), key, n, false);
     if (is_kind(self, Kind::Instance) || is_subclass_instance(self)) {
-        // PyObject_GenericGetAttr with a member: the member's own error for an empty cell, to which this adds no name and no
-        // object. They are the attribute lookup's to add (PyObject_GetAttr), and this was called by itself (RL-568)
-        if (Obj found = type_lookup(type_of(self), intern(n->text)); is_kind(found, Kind::SlotDescriptor))
-            return descr_get(found, self, Obj::of(type_of(self)));
-        return instance_member(self, intern(n->text));
+        ClassObject* cls = type_of(self);
+        Ref found = Ref::share(type_lookup(cls, key));
+        if (is_data_descriptor(found.get()) && is_descriptor(found.get()))
+            return descr_get(found.get(), self, Obj::of(cls));
+        Ref value;
+        with_attribute_storage(self, [&](auto* inst) {
+            materialize_for_name(inst, n);
+            auto [present, v] = detail::instance_storage(inst, key);
+            if (present) value = Ref::share(v);
+        });
+        if (!value.get().is_unset()) return value;
+        if (!found.get().is_unset()) return descr_get(found.get(), self, Obj::of(cls));
+        refuse_absent_attribute(self, key);
+        raise_attribute_error(self, n, missing_text(self, key));
     }
-    return generic_getattr(self, intern(n->text));
+    return generic_getattr_given(self, key, false, n);
 }
 Ref i_bella_ga_get(Obj, Args a) {                // bootstrap.py's: a generic alias's own member
     positional_only(a, "_bella_ga_get", 2, 2);
@@ -1745,7 +1809,8 @@ void read_only_attribute(Obj obj, const Str* name, Obj found) {
 // attributes" is added only where tp_setattro is the generic one: a class with a __setattr__ or __delattr__ of its own has another.
 // A name the runtime keeps on a C type that CPython's type does not have (a static type's __module__, which is its tp_name's; a
 // helper of a prelude class) is not found there.
-static void refuse_without_dict(Obj obj, const Str* name, const std::string& what) {
+static void refuse_without_dict(Obj obj, const Str* given, const std::string& what) {
+    const Str* name = intern(given->text);
     if (what.find("no __dict__ for setting new attributes") == std::string::npos) return;
     const ClassObject* cls = type_of(obj);
     for (const ClassObject* c : cls->mro) {
@@ -1760,7 +1825,7 @@ static void refuse_without_dict(Obj obj, const Str* name, const std::string& wha
             if (cpython_attribute_kind(c, "__setattr__").empty() && cpython_attribute_kind(c, "__delattr__").empty()) continue;
             if (cpython_has("generic_setattro", c->name)) return;
         }
-        raise_attribute_error(obj, name, "'" + name_cut(cls->name, 100) + "' object has no attribute '" + name->text + "'");
+        raise_attribute_error(obj, given, "'" + name_cut(cls->name, 100) + "' object has no attribute '" + name->text + "'");
     }
 }
 // a store the header refused, from setattr and from object.__setattr__ alike
@@ -1772,7 +1837,8 @@ void raise_set_failed(Obj obj, const Str* name, const std::string& what) {
 void raise_delete_failed(Obj obj, const Str* name, const std::string& what) {
     refuse_without_dict(obj, name, what);
     if (what.find(' ') != std::string::npos) raise_attribute_error(obj, name, what);
-    if (is_kind(type_lookup(type_of(obj), name), Kind::SlotDescriptor)) raise_new("AttributeError", member_named(obj, name)->text);
+    const Str* key = intern(name->text);
+    if (is_kind(type_lookup(type_of(obj), key), Kind::SlotDescriptor)) raise_new("AttributeError", member_named(obj, key)->text);
     raise_attribute_error(obj, name, "'" + name_cut(type_of(obj)->name, 100) + "' object has no attribute '" + name->text + "'");
 }
 
@@ -1871,11 +1937,11 @@ void setattr_site(Obj obj, const Str* name, Obj value, Site* site) {
                                          "' and no __dict__ for setting new attributes");
 }
 
-void delattr(Obj obj, const Str* name) {
+void delattr_given(Obj obj, const Str* name, const Str* given) {
     if (is_kind(obj, Kind::Instance) || is_subclass_instance(obj)) {
         static const Str* const delattr_name = intern("__delattr__");
         if (overrides(obj, delattr_name)) {
-            call_special(obj, "__delattr__", {Obj::of(name)});
+            call_special(obj, "__delattr__", {Obj::of(given)});
             return;
         }
         refuse_readonly_member(obj, name, Obj{});
@@ -1890,7 +1956,7 @@ void delattr(Obj obj, const Str* name) {
             try {
                 bella::delattr(inst, name);
             } catch (const bella::AttributeError& e) {
-                raise_delete_failed(obj, name, e.what());
+                raise_delete_failed(obj, given, e.what());
             }
         });
         return;
@@ -1906,9 +1972,9 @@ void delattr(Obj obj, const Str* name) {
             return;
         }
         if (bootstrap_hides(static_cast<Module*>(obj.object()), name) ||     // not an attribute of the module, as in CPython
-            !dict_del(program_dict(static_cast<Module*>(obj.object())), Obj::of(name))) {
+            !dict_del(program_dict(static_cast<Module*>(obj.object())), Obj::of(given))) {
             refuse_absent_attribute(obj, name);  // one CPython's module has and the runtime's lacks: a stop, as a read is (RL-1065)
-            raise_attribute_error(obj, name, "'" + name_cut(type_of(obj)->name, 100) + "' object has no attribute '" + name->text + "'");
+            raise_attribute_error(obj, given, "'" + name_cut(type_of(obj)->name, 100) + "' object has no attribute '" + name->text + "'");
         }
         return;
     }
@@ -1924,16 +1990,18 @@ void delattr(Obj obj, const Str* name) {
     if (is_kind(obj, Kind::PyFunction) && !presents_as_builtin(obj)) {   // from the function's own dict, as the store goes into it
         if (type_lookup(type_of(obj), name).is_unset()) refuse_absent_data_descriptor(obj, name);
         Ref d = generic_getattr(obj, BELLA_NAME("__dict__"));
-        if (!dict_del(static_cast<Dict*>(d.get().object()), Obj::of(name)))
-            raise_attribute_error(obj, name, "'" + name_cut(type_of(obj)->name, 100) + "' object has no attribute '" + name->text + "'");
+        if (!dict_del(static_cast<Dict*>(d.get().object()), Obj::of(given)))
+            raise_attribute_error(obj, given, "'" + name_cut(type_of(obj)->name, 100) + "' object has no attribute '" + name->text + "'");
         return;
     }
     read_only_attribute(obj, name, type_lookup(type_of(obj), name));
     if (!is_kind(obj, Kind::PyFunction))
-        raise_attribute_error(obj, name, "'" + name_cut(type_of(obj)->name, 100) + "' object has no attribute '" + name->text +
+        raise_attribute_error(obj, given, "'" + name_cut(type_of(obj)->name, 100) + "' object has no attribute '" + name->text +
                                              "' and no __dict__ for setting new attributes");
     throw NotImplemented("del of an attribute of a '" + type_of(obj)->name + "' object");
 }
+
+void delattr(Obj obj, const Str* name) { delattr_given(obj, name, name); }
 
 // ---- items ----
 namespace {
