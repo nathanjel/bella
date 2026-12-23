@@ -358,10 +358,10 @@ Create a unique sentinel object with the given name."""
                 raise TypeError(f"sentinel() got an unexpected keyword argument '{key}'")
         name = args[1]
         if not _ga_check(name, str):
-            raise TypeError(f'sentinel() argument 1 must be str, not {_ga_type_name(name)}')
+            raise TypeError(f'sentinel() argument 1 must be str, not {_arg_type(name)}')
         given = kwds.get('repr')
         if given is not None and not _ga_check(given, str):
-            raise TypeError(f"sentinel() argument 'repr' must be str or None, not {_ga_type_name(given)}")
+            raise TypeError(f"sentinel() argument 'repr' must be str or None, not {_arg_type(given)}")
         self = _bella_new_instance(cls)
         self._s_name = name
         self._s_module = _bella_caller_module()
@@ -561,7 +561,7 @@ def _union_wrapper(args, kwds, name, n):
     if not args:
         raise TypeError(f"descriptor '{name}' of 'typing.Union' object needs an argument")
     if type(args[0]) is not Union:
-        raise TypeError(f"descriptor '{name}' requires a 'typing.Union' object but received a '{_ga_type_name(args[0])}'")
+        raise TypeError(f"descriptor '{name}' requires a 'typing.Union' object but received a '{_tp_name(args[0], 100)}'")
     if kwds:
         raise TypeError(f'wrapper {name}() takes no keyword arguments')
     if len(args) - 1 != n:
@@ -652,7 +652,7 @@ E.g. for int | str"""
 def _namespace_self(name, self):
     # bella: what a C method's descriptor checks before it runs
     if not issubclass(type(self), SimpleNamespace):
-        raise TypeError(f"descriptor '{name}' requires a 'types.SimpleNamespace' object but received a '{_tp_name(self)}'")
+        raise TypeError(f"descriptor '{name}' requires a 'types.SimpleNamespace' object but received a '{_tp_name(self, 100)}'")
 
 
 class SimpleNamespace:
@@ -754,7 +754,7 @@ def _bella_structseq(name, module, fields, visible, settle=None, has_new=True, s
         if not args:
             raise TypeError("unbound method " + name + "." + method + "() needs an argument")
         if not issubclass(type(args[0]), cls):
-            raise TypeError("descriptor '" + method + "' for '" + shown + "' objects doesn't apply to a '" + _type_name(args[0]) + "' object")
+            raise TypeError("descriptor '" + method + "' for '" + shown + "' objects doesn't apply to a '" + _tp_name(args[0], 100) + "' object")
 
     def __new__(*args, **kwds):                  # tp_new_wrapper, then structseq_new_impl
         if not args:
@@ -827,7 +827,7 @@ def _bella_structseq(name, module, fields, visible, settle=None, has_new=True, s
         if not args:
             raise TypeError("descriptor '__repr__' of '" + shown + "' object needs an argument")
         if not issubclass(type(args[0]), cls):
-            raise TypeError("descriptor '__repr__' requires a '" + shown + "' object but received a '" + _type_name(args[0]) + "'")
+            raise TypeError("descriptor '__repr__' requires a '" + shown + "' object but received a '" + _tp_name(args[0], 100) + "'")
         if kwds:
             raise TypeError("wrapper __repr__() takes no keyword arguments")
         if len(args) != 1:
@@ -915,11 +915,15 @@ def _bella_sys_surface(thread_version, hash_randomization, int_max_str_digits):
 _ABSENT_SLOT = object()
 
 
+def _type_pickle_name(cls):                     # object_getstate_default, reduce_newobj and _PyType_GetSlotNames: %.200s
+    return _bella_tp_name_of(cls).encode()[:200].decode("utf-8", "ignore")
+
+
 def _get_slotnames(cls):                         # _PyType_GetSlotNames
     found = type.__dict__["__dict__"].__get__(cls).get("__slotnames__", _ABSENT_SLOT)
     if found is not _ABSENT_SLOT:
         if found is not None and not issubclass(type(found), list):
-            raise TypeError(_bella_tp_name_of(cls) + ".__slotnames__ should be a list or None, not " + _tp_name(found))
+            raise TypeError(_type_pickle_name(cls) + ".__slotnames__ should be a list or None, not " + _tp_name(found, 200))
         return found
     import copyreg
     names = copyreg._slotnames(cls)
@@ -932,13 +936,13 @@ def _getstate_default(obj, required):            # object_getstate_default
     cls = type(obj)
     itemsize = _bella_type_itemsize(cls)         # tp_itemsize
     if required and itemsize:
-        raise TypeError("cannot pickle " + _bella_tp_name_of(cls) + " objects")
+        raise TypeError("cannot pickle " + _type_pickle_name(cls) + " objects")
     state = _bella_instance_dict(obj)
     slotnames = _get_slotnames(cls)
     # tp_basicsize against what the dict, the weak list and the names account for: a C type's own fields, or more slots
     # in the object than names (a class that sets __slotnames__ itself; copyreg's has a name for each declaration, RL-567)
     if required and _bella_pickle_short(cls, list.__len__(slotnames) if slotnames is not None else -1):
-        raise TypeError("cannot pickle '" + _bella_tp_name_of(cls) + "' object")
+        raise TypeError("cannot pickle '" + _type_pickle_name(cls) + "' object")
     if slotnames is not None and list.__len__(slotnames) > 0:
         slots = {}
         size = list.__len__(slotnames)
@@ -971,21 +975,21 @@ def _get_new_arguments(obj):                     # _PyObject_GetNewArguments
     if found:
         newargs = found[0]()
         if not issubclass(type(newargs), tuple):
-            raise TypeError("__getnewargs_ex__ should return a tuple, not '" + _tp_name(newargs) + "'")
+            raise TypeError("__getnewargs_ex__ should return a tuple, not '" + _tp_name(newargs, 200) + "'")
         if tuple.__len__(newargs) != 2:          # PyTuple_GET_SIZE: what the tuple holds, whatever a subclass says
             raise ValueError("__getnewargs_ex__ should return a tuple of length 2, not " + str(tuple.__len__(newargs)))
         args = tuple.__getitem__(newargs, 0)
         kwargs = tuple.__getitem__(newargs, 1)
         if not issubclass(type(args), tuple):
-            raise TypeError("first item of the tuple returned by __getnewargs_ex__ must be a tuple, not '" + _tp_name(args) + "'")
+            raise TypeError("first item of the tuple returned by __getnewargs_ex__ must be a tuple, not '" + _tp_name(args, 200) + "'")
         if not issubclass(type(kwargs), dict):
-            raise TypeError("second item of the tuple returned by __getnewargs_ex__ must be a dict, not '" + _tp_name(kwargs) + "'")
+            raise TypeError("second item of the tuple returned by __getnewargs_ex__ must be a dict, not '" + _tp_name(kwargs, 200) + "'")
         return args, kwargs
     found = _lookup_special(obj, "__getnewargs__")
     if found:
         args = found[0]()
         if not issubclass(type(args), tuple):
-            raise TypeError("__getnewargs__ should return a tuple, not '" + _tp_name(args) + "'")
+            raise TypeError("__getnewargs__ should return a tuple, not '" + _tp_name(args, 200) + "'")
         return args, None
     return None, None
 
@@ -993,7 +997,7 @@ def _get_new_arguments(obj):                     # _PyObject_GetNewArguments
 def _reduce_newobj(obj):                         # reduce_newobj
     cls = type(obj)
     if _bella_no_tp_new(cls):
-        raise TypeError("cannot pickle '" + _bella_tp_name_of(cls) + "' object")
+        raise TypeError("cannot pickle '" + _type_pickle_name(cls) + "' object")
     args, kwargs = _get_new_arguments(obj)
     import copyreg
     hasargs = args is not None

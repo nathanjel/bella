@@ -52,8 +52,7 @@ Ref call_method(Obj self, const Str* name, std::initializer_list<Obj> args = {})
 }
 std::string tp_name(Obj v) { return type_of(v)->name; }                                     // Py_TYPE(v)->tp_name
 std::string tp_name_200(Obj v) {
-    std::string n = tp_name(v);
-    return n.size() > 200 ? n.substr(0, 200) : n;
+    return name_cut(tp_name(v), 200);
 }
 int as_c_int(Obj v) {                            // PyLong_AsInt: an int, or __index__'s, within a C int
     Ref i = is_int(v) ? Ref::share(v) : int_index_of(v);
@@ -834,13 +833,8 @@ std::vector<Obj> clinic_args(const char* fname, std::initializer_list<const char
     for (std::size_t i = 0; i < out.size() && i < items.size(); ++i) out[i] = items[i] == absent() ? Obj{} : items[i];
     return out;
 }
-std::string bad_type_name(Obj v) {               // _PyArg_BadArgument's %.50s, "None" for None
-    if (v == None()) return "None";
-    std::string n = tp_name(v);
-    return n.size() > 50 ? n.substr(0, 50) : n;
-}
 const Str* unicode_arg(Obj v, const std::string& fname, const std::string& which) {   // the clinic's "unicode": a str
-    if (!is_subclass(type_of(v), T().str)) raise_new("TypeError", fname + "() " + which + " must be str, not " + bad_type_name(v));
+    if (!is_subclass(type_of(v), T().str)) raise_new("TypeError", fname + "() " + which + " must be str, not " + bad_argument_type(v));
     return static_cast<const Str*>(v.object());
 }
 [[noreturn]] void raise_from_errno() {           // PyErr_SetFromErrno(PyExc_OSError)
@@ -1580,7 +1574,7 @@ Ref timezone_new(Obj, Args a) {                  // the clinic's timezone_new; t
     Ref keep;
     auto v = clinic_args("timezone", {"offset", "name"}, 0, 1, 2, past_first(a), keep);
     if (!is_subclass(type_of(v[0]), T().timedelta_))
-        raise_new("TypeError", "timezone() argument 'offset' must be datetime.timedelta, not " + bad_type_name(v[0]));
+        raise_new("TypeError", "timezone() argument 'offset' must be datetime.timedelta, not " + bad_argument_type(v[0]));
     if (!v[1].is_unset()) unicode_arg(v[1], "timezone", "argument 'name'");
     return new_timezone(v[0], v[1]);
 }
@@ -2029,8 +2023,8 @@ Ref datetime_strptime(Obj cls, Args a) { return strptime_for(cls, a, "_strptime_
 Ref datetime_combine(Obj cls, Args a) {
     Ref keep;
     auto v = clinic_args("combine", {"date", "time", "tzinfo"}, 0, 2, 3, a, keep);
-    if (!is_subclass(type_of(v[0]), T().date_)) raise_new("TypeError", "combine() argument 'date' must be datetime.date, not " + bad_type_name(v[0]));
-    if (!is_subclass(type_of(v[1]), T().time_)) raise_new("TypeError", "combine() argument 'time' must be datetime.time, not " + bad_type_name(v[1]));
+    if (!is_subclass(type_of(v[0]), T().date_)) raise_new("TypeError", "combine() argument 'date' must be datetime.date, not " + bad_argument_type(v[0]));
+    if (!is_subclass(type_of(v[1]), T().time_)) raise_new("TypeError", "combine() argument 'time' must be datetime.time, not " + bad_argument_type(v[1]));
     const DateObject* d = date_of(v[0]);
     const TimeObject* t = time_of(v[1]);
     Obj tzinfo = v[2];
@@ -2216,7 +2210,7 @@ Ref datetime_isoformat(Obj self, Args a) {
     auto v = clinic_args("isoformat", {"sep", "timespec"}, 0, 0, 2, a, keep);
     char32_t sep = U'T';
     if (!v[0].is_unset()) {
-        if (!str_check(v[0])) raise_new("TypeError", "isoformat() argument 'sep' must be a unicode character, not " + bad_type_name(v[0]));
+        if (!str_check(v[0])) raise_new("TypeError", "isoformat() argument 'sep' must be a unicode character, not " + bad_argument_type(v[0]));
         const Str* s = static_cast<const Str*>(v[0].object());
         if (s->length != 1)
             raise_new("TypeError", "isoformat(): argument 'sep' must be a unicode character, not a string of length " + std::to_string(s->length));

@@ -208,7 +208,10 @@ const Str* filename_of(Obj v) {                  // PyUnicode_FSDecoder: a str; 
     }
     if (is_kind(v, Kind::Bytes) || !type_lookup(type_of(v), BELLA_NAME("__fspath__")).is_unset())
         throw NotImplemented("compile() with a filename that is bytes or os.PathLike");
-    raise_new("TypeError", "expected str, bytes or os.PathLike object, not " + type_of(v)->name);
+    const std::string& name = type_of(v)->name;
+    auto dot = name.rfind('.');
+    raise_new("TypeError", "expected str, bytes or os.PathLike object, not " +
+              name_cut(dot == std::string::npos ? name : name.substr(dot + 1), 200));
 }
 bool is_ast(Obj v) {                             // PyAST_Check: an instance of ast.AST, which exists once _ast is imported
     Obj m = dict_get(sys_modules(), Obj::of(BELLA_NAME("_ast")));
@@ -279,7 +282,7 @@ Ref b_exec(Obj, Args a) {                        // builtin_exec_impl: exec(sour
     if (globals == None() && locals == None()) frame_locals_reachable("exec", caller);
     from_frame("exec", caller, globals, locals);
     if (!is_kind(globals, Kind::Dict)) raise_new("TypeError", "exec() globals must be a dict or a frozendict, not " + fully_qualified_name(type_of(globals)));
-    if (!locals.is_unset() && !is_mapping(locals)) raise_new("TypeError", "locals must be a mapping or None, not " + type_of(locals)->name);
+    if (!locals.is_unset() && !is_mapping(locals)) raise_new("TypeError", "locals must be a mapping or None, not " + name_cut(type_of(locals)->name, 100));
     run("exec", site, source, globals, locals, closure);
     return none_ref();
 }
@@ -291,7 +294,7 @@ Ref b_compile(Obj, Args a) {
     Obj source = given[0];
     const Str* filename = filename_of(given[1]);
     const Str* mode = as_str(given[2]);
-    if (mode == nullptr) raise_new("TypeError", "compile() argument 'mode' must be str, not " + type_of(given[2])->name);
+    if (mode == nullptr) raise_new("TypeError", "compile() argument 'mode' must be str, not " + bad_argument_type(given[2]));
     if (mode->text.find('\0') != std::string::npos) raise_new("ValueError", "embedded null character");
     int flags = given[3].is_unset() ? 0 : c_int(given[3]);
     bool dont_inherit = !given[4].is_unset() && truth(given[4]);

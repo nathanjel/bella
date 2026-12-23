@@ -163,8 +163,9 @@ except NameError:                                # CPython runs this file (runti
     def _method_new(function: object, obj: object) -> object:   # a stand-in for CPython's run of this file (it checks)
         return type(_bella_refuse.__get__(0))(function, obj)  # type: ignore[call-arg]
 
-    def _tp_name(obj: object) -> str:
-        return type(obj).__name__
+    def _tp_name(obj: object, limit: int | None = None) -> str:
+        name = type(obj).__name__
+        return name.encode()[:limit].decode("utf-8", "ignore")
 
     def _unpack_keywords(fname: str, names: tuple[str, ...], posonly: int, minpos: int, maxpos: int, minkw: int, args: tuple[object, ...],
                          kwds: dict[str, object], absent: object) -> list[object]:
@@ -251,7 +252,7 @@ def _slot_receiver(args: tuple[object, ...], owner: type, name: str) -> object: 
     if not args:
         raise TypeError("descriptor '" + name + "' of '" + _class_name(owner) + "' object needs an argument")
     if not issubclass(type(args[0]), owner):
-        raise TypeError("descriptor '" + name + "' requires a '" + _class_name(owner) + "' object but received a '" + _tp_name(args[0]) + "'")
+        raise TypeError("descriptor '" + name + "' requires a '" + _class_name(owner) + "' object but received a '" + _tp_name(args[0], 100) + "'")
     return args[0]
 
 
@@ -259,7 +260,7 @@ def _method_one(args: tuple[object, ...], kwds: dict[str, object], owner: type, 
     if not args:
         raise TypeError("unbound method " + _class_name(owner) + "." + name + "() needs an argument")
     if not issubclass(type(args[0]), owner):
-        raise TypeError("descriptor '" + name + "' for '" + _class_name(owner) + "' objects doesn't apply to a '" + _tp_name(args[0]) + "' object")
+        raise TypeError("descriptor '" + name + "' for '" + _class_name(owner) + "' objects doesn't apply to a '" + _tp_name(args[0], 100) + "' object")
     if kwds:
         raise TypeError(_class_name(owner) + "." + name + "() takes no keyword arguments")
     if len(args) != 2:
@@ -384,7 +385,7 @@ class property:
         if not args:
             raise TypeError("unbound method property.__set_name__() needs an argument")
         if not issubclass(type(args[0]), property):
-            raise TypeError("descriptor '__set_name__' for 'property' objects doesn't apply to a '" + _tp_name(args[0]) + "' object")
+            raise TypeError("descriptor '__set_name__' for 'property' objects doesn't apply to a '" + _tp_name(args[0], 100) + "' object")
         if kwds:
             raise TypeError("property.__set_name__() takes no keyword arguments")
         if len(args) != 3:

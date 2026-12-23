@@ -14,6 +14,9 @@ try:
     _tp_name                                     # noqa: B018  # Py_TYPE(o)->tp_name
     _keyword_suggestion                          # noqa: B018  # _Py_CalculateSuggestions over a tuple of str
 except NameError:
+    def _arg_type(value: object) -> str:
+        return "None" if value is None else _tp_name(value).encode()[:50].decode("utf-8", "ignore")
+
     from collections.abc import Callable
     from typing import Any
 
@@ -34,7 +37,7 @@ def _generate_suggestions(*args: object, **kwds: object) -> object:
         raise TypeError("_generate_suggestions expected 2 arguments, got " + str(len(args)))
     candidates, item = args
     if not issubclass(type(item), str):          # PyUnicode_Check
-        raise TypeError("_generate_suggestions() argument 2 must be str, not " + _tp_name(item))
+        raise TypeError("_generate_suggestions() argument 2 must be str, not " + _arg_type(item))
     if type(candidates) is not list:             # PyList_CheckExact
         raise TypeError("candidates must be a list")
     for elem in candidates:

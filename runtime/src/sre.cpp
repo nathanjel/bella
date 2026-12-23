@@ -935,7 +935,7 @@ const SRE_CODE* code_of(Obj code) { return reinterpret_cast<const SRE_CODE*>(byt
 Ref i_getstring(Obj, Args a) {                   // (string) -> (length, isbytes)
     StringData s;
     if (!get_string(a.pos(0), s))
-        raise_new("TypeError", "expected string or bytes-like object, got '" + type_of(a.pos(0))->name + "'");
+        raise_new("TypeError", "expected string or bytes-like object, got '" + name_cut(type_of(a.pos(0))->name, 200) + "'");
     Ref length = int_from_i64(s.length);
     return tuple_new({length.get(), Ref::steal(boolean(s.isbytes != 0)).get()});
 }

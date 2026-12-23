@@ -22,6 +22,14 @@ try:
     _as_double                                   # noqa: B018  # PyFloat_AsDouble
     _has_slot                                    # noqa: B018  # a slot of the type, by its own MRO and dicts: the runtime's (RL-644)
 except NameError:
+    def _type_name(value: object, limit: int | None = None) -> str:
+        name = type(value).__name__.rsplit(".", 1)[-1]
+        return name.encode()[:limit].decode("utf-8", "ignore")
+
+    def _parsed_argument_message(prefix: str, value: object) -> str:
+        name = "None" if value is None else _tp_name(value)
+        return (prefix.encode() + name.encode()[:50]).decode()
+
     from collections.abc import Callable
     from typing import Any
 
@@ -145,7 +153,7 @@ def _clockid(value: object) -> int:              # time_clockid_converter: PyLon
     except BaseException:  # noqa: BLE001, S110  # PyLong_AsInt failed, whatever with: the converter's TypeError (RL-457)
         pass
     if n < _INT_MIN or n > _INT_MAX:
-        raise TypeError("clk_id should be integer, not " + _tp_name(value))
+        raise TypeError("clk_id should be integer, not " + _type_name(value))
     return n
 
 
@@ -325,7 +333,7 @@ def pthread_getcpuclockid(*args: object, **kwds: object) -> int:
 Return the clk_id of a thread's CPU time clock."""
     _varargs("pthread_getcpuclockid", args, kwds, 1, 1)
     if not issubclass(type(args[0]), int):        # "k": an int (no __index__), masked to unsigned long
-        raise TypeError("pthread_getcpuclockid() argument 1 must be int, not " + _tp_name(args[0]))
+        raise TypeError(_parsed_argument_message("pthread_getcpuclockid() argument 1 must be int, not ", args[0]))
     thread_id = int.__index__(args[0]) & (2**64 - 1)  # type: ignore[arg-type]
     result = _sys("pthread_getcpuclockid", thread_id)
     if type(result) is int:
@@ -356,7 +364,7 @@ Get information of the specified clock."""
     _varargs("get_clock_info", args, kwds, 1, 1)
     name = args[0]
     if not issubclass(type(name), str):
-        raise TypeError("get_clock_info() argument 1 must be str, not " + _tp_name(name))
+        raise TypeError(_parsed_argument_message("get_clock_info() argument 1 must be str, not ", name))
     str.encode(name, "utf-8")  # type: ignore[arg-type]   # the "s" converter: PyUnicode_AsUTF8AndSize, then the null check
     name = str.__str__(name)  # type: ignore[arg-type]   # the text: the C compares it with strcmp (review F17 #12)
     if str.find(name, "\x00") >= 0:
@@ -571,7 +579,7 @@ the C library strftime function.
     _varargs("strftime", args, kwds, 1, 2)
     fmt = args[0]
     if not issubclass(type(fmt), str):
-        raise TypeError("strftime() argument 1 must be str, not " + _tp_name(fmt))
+        raise TypeError(_parsed_argument_message("strftime() argument 1 must be str, not ", fmt))
     if len(args) == 1:
         tm = _now_local()
     else:

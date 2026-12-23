@@ -1,0 +1,218 @@
+import _bisect
+import _blake2
+import _collections
+import _csv
+import _decimal
+import _heapq
+import _imp
+import _io
+import _json
+import _locale
+import _operator
+import _sre
+import _string
+import _struct
+import _suggestions
+import _thread
+import _tokenize
+import _typing
+import _warnings
+import _weakref
+import binascii
+import datetime
+import gc
+import grp
+import itertools
+import posix
+import pwd
+import time
+import types
+import unicodedata
+import zlib
+from string.templatelib import Interpolation, Template
+
+
+def encode(markers=None, key=":", item=",", encoder=str, indent=None):
+    return _json.make_encoder(markers, None, encoder, indent, key, item, False, False, False)
+
+
+def invalid(v):
+    return not isinstance(v, int)
+
+
+def badpath(v):
+    return _io.open(v) if invalid(v) else None
+
+
+def pthread(v):
+    return time.pthread_getcpuclockid(_thread.get_ident() if isinstance(v, int) else v)
+
+
+def viewset(v):
+    memoryview(bytearray(1))[:] = v
+
+
+def getobjects(v):
+    if v is not None and invalid(v):
+        gc.get_objects(v)
+
+
+def warn(v):
+    if v is not None:
+        _warnings.warn("x", v)
+
+
+def state(v):
+    _thread.RLock()._acquire_restore((1, v))
+
+
+run([
+    ("bisect", lambda v: _bisect.bisect_right([], 1, 0, v)),
+    ("bisectlen", lambda v: _bisect.bisect_right(v, 1)),
+    ("bisectindex", lambda v: _bisect.bisect_right(v, 1, 0, 1)),
+    ("blake", lambda v: _blake2.blake2b(key=v)),
+    ("deque", lambda v: _collections.deque() + v),
+    ("dequeiter", lambda v: _collections._deque_iterator(v)),
+    ("tuplegetter", lambda v: _collections._tuplegetter(0, None).__get__(v, tuple)),
+    ("csvquote", lambda v: _csv.reader([], quoting=v)),
+    ("csvdelim", lambda v: _csv.reader([], delimiter=v)),
+    ("csvchar", lambda v: _csv.reader([], quotechar=v)),
+    ("csvline", lambda v: _csv.reader([], lineterminator=v)),
+    ("csvread", lambda v: next(_csv.reader([v]))),
+    ("csvwrite", lambda v: _csv.writer(_io.StringIO()).writerow(v)),
+    ("decimal", lambda v: _decimal.Decimal(v)),
+    ("createdec", lambda v: _decimal.Context().create_decimal(v)),
+    ("decadd", lambda v: _decimal.Context().add(1, v)),
+    ("decnum", lambda v: _decimal.Decimal.from_number(v)),
+    ("decfmt", lambda v: _decimal.Decimal(1).__format__(v)),
+    ("heap", lambda v: _heapq.heapify(v)),
+    ("builtin", lambda v: _imp.is_builtin(v)),
+    ("frozen", lambda v: _imp.is_frozen(v)),
+    ("findfrozen", lambda v: _imp.find_frozen(v)),
+    ("getfrozen", lambda v: _imp.get_frozen_object(v)),
+    ("source", lambda v: _imp.source_hash(1, v)),
+    ("create", lambda v: _imp.create_builtin(types.SimpleNamespace(name=v))),
+    ("lazy", lambda v: _imp._set_lazy_attributes(sys, v)),
+    ("scan", lambda v: _json.scanstring(v, 0)),
+    ("jsona", lambda v: _json.encode_basestring_ascii(v)),
+    ("json", lambda v: _json.encode_basestring(v)),
+    ("key", lambda v: encode(key=v)),
+    ("item", lambda v: encode(item=v)),
+    ("markers", lambda v: encode(markers=v)),
+    ("indent", lambda v: encode(indent=v)([1], 0)),
+    ("jsonret", lambda v: encode(encoder=lambda s: v)("a", 0)),
+    ("jsonkey", lambda v: encode()({v: 1}, 0)),
+    ("locale", lambda v: _locale.gettext(v)),
+    ("domain", lambda v: _locale.dgettext(v, "")),
+    ("coll1", lambda v: _locale.strcoll(v, "")),
+    ("coll2", lambda v: _locale.strcoll("", v)),
+    ("xfrm", lambda v: _locale.strxfrm(v)),
+    ("bind", lambda v: _locale.bindtextdomain("x", v)),
+    ("bindpath", lambda v: _locale.bindtextdomain("x", Path(v))),
+    ("compare", lambda v: _operator._compare_digest(v, "")),
+    ("compare1", lambda v: _operator._compare_digest(v, b"")),
+    ("compare2", lambda v: _operator._compare_digest(b"", v)),
+    ("pattern", lambda v: _sre.compile(v, 0, [1], 0, {}, ())),
+    ("code", lambda v: _sre.compile("", 0, v, 0, {}, ())),
+    ("groupindex", lambda v: _sre.compile("", 0, [], 0, v, ())),
+    ("indexgroup", lambda v: _sre.compile("", 0, [], 0, {}, v)),
+    ("template", lambda v: _sre.template(None, v)),
+    ("string", lambda v: _string.formatter_parser(v)),
+    ("struct", lambda v: _struct.Struct(v)),
+    ("pack", lambda v: _struct.pack_into("b", v, 0, 1)),
+    ("unpack", lambda v: _struct.unpack("b", v)),
+    ("suggest", lambda v: _suggestions._generate_suggestions([], v)),
+    ("restore", lambda v: _thread.RLock()._acquire_restore(v)),
+    ("owner", state),
+    ("thread", lambda v: _thread.set_name(v)),
+    ("token", lambda v: _tokenize.TokenizerIter(None, extra_tokens=False, encoding=v)),
+    ("typevar", lambda v: _typing.TypeVar(v)),
+    ("sentinel", lambda v: sentinel(v)),
+    ("sentinelrepr", lambda v: sentinel("a", repr=v)),
+    ("warn", warn),
+    ("skip", lambda v: _warnings.warn("x", skip_file_prefixes=v)),
+    ("prefix", lambda v: _warnings.warn("x", skip_file_prefixes=(v,))),
+    ("filename", lambda v: _warnings.warn_explicit("x", Warning, v, 1)),
+    ("globals", lambda v: _warnings.warn_explicit("x", Warning, "x", 1, module_globals=v)),
+    ("weak", lambda v: _weakref.ref(v)),
+    ("remove", lambda v: _weakref._remove_dead_weakref(v, "key")),
+    ("hex", lambda v: binascii.hexlify(v)),
+    ("unhex", lambda v: binascii.unhexlify(v)),
+    ("alphabet", lambda v: binascii.a2b_base64("", alphabet=v)),
+    ("gc", getobjects),
+    ("gid", lambda v: grp.getgrgid(v)),
+    ("group", lambda v: grp.getgrnam(v)),
+    ("grouper", lambda v: itertools._grouper(v, 1)),
+    ("tee", lambda v: itertools._tee_dataobject(iter([]), v, None)),
+    ("view", lambda v: memoryview(v)),
+    ("cast", lambda v: memoryview(b"").cast(v)),
+    ("order", lambda v: memoryview(b"").tobytes(v)),
+    ("viewset", viewset),
+    ("uid", lambda v: pwd.getpwuid(v)),
+    ("user", lambda v: pwd.getpwnam(v)),
+    ("expression", lambda v: Interpolation(1, v)),
+    ("conversion", lambda v: Interpolation(1, "x", v)),
+    ("spec", lambda v: Interpolation(1, "x", None, v)),
+    ("templateitem", lambda v: Template(v)),
+    ("templateadd", lambda v: Template() + v),
+    ("clock", lambda v: time.clock_gettime(v)),
+    ("pthread", pthread),
+    ("clockinfo", lambda v: time.get_clock_info(v)),
+    ("strftime", lambda v: time.strftime(v)),
+    ("lookup", lambda v: unicodedata.lookup(v)),
+    ("graphemes", lambda v: unicodedata.iter_graphemes(v)),
+    ("decimalchar", lambda v: unicodedata.decimal(v)),
+    ("crc", lambda v: zlib.crc32(v)),
+    ("crcstart", lambda v: zlib.crc32(b"", v)),
+    ("combine", lambda v: zlib.crc32_combine(0, 0, v)),
+    ("fspath", lambda v: posix.fspath(v)),
+    ("pathret", lambda v: posix.fspath(Path(v))),
+    ("stat", lambda v: posix.stat(v) if invalid(v) else None),
+    ("statret", lambda v: posix.stat(Path(v))),
+    ("dirfd", lambda v: posix.stat(".", dir_fd=v)),
+    ("path", lambda v: posix._path_normpath(v)),
+    ("normret", lambda v: posix._path_normpath(Path(v))),
+    ("write", lambda v: posix.write(-1, v)),
+    ("writev", lambda v: posix.writev(-1, [v])),
+    ("pwrite", lambda v: posix.pwrite(-1, v, 0)),
+    ("readinto", lambda v: posix.readinto(-1, v)),
+    ("setxattr", lambda v: posix.setxattr("", "x", v)),
+    ("fork", lambda v: posix.register_at_fork(before=v)),
+    ("groups", lambda v: posix.getgrouplist(v, 0)),
+    ("posixuid", lambda v: posix.chown("", v, 0) if invalid(v) else None),
+    ("mode", lambda v: _io.open("", v)),
+    ("encoding", lambda v: _io.open("", encoding=v)),
+    ("open", badpath),
+    ("openret", lambda v: _io.open(Path(v))),
+    ("opencode", lambda v: _io.open_code(v)),
+    ("filemode", lambda v: _io.FileIO("", v)),
+    ("file", lambda v: _io.FileIO(v) if invalid(v) else None),
+    ("filepath", lambda v: _io.FileIO(Path(v))),
+    ("read", lambda v: _io.BytesIO().read(v)),
+    ("readlines", lambda v: _io.BytesIO().readlines(v)),
+    ("seek", lambda v: _io.BytesIO().seek(v)),
+    ("rw", lambda v: _io.BytesIO().readinto(v)),
+    ("buffer", lambda v: _io.BytesIO().write(v)),
+    ("bytesstate", lambda v: _io.BytesIO().__setstate__(v)),
+    ("bytespos", lambda v: _io.BytesIO().__setstate__((b"", v, None))),
+    ("bytesdict", lambda v: _io.BytesIO().__setstate__((b"", 0, v))),
+    ("stringinit", lambda v: _io.StringIO(v)),
+    ("newline", lambda v: _io.StringIO("", v)),
+    ("stringwrite", lambda v: _io.StringIO().write(v)),
+    ("stringread", lambda v: _io.StringIO().read(v)),
+    ("strstate", lambda v: _io.StringIO().__setstate__(v)),
+    ("strpos", lambda v: _io.StringIO().__setstate__(("", None, v, None))),
+    ("strdict", lambda v: _io.StringIO().__setstate__(("", None, 0, v))),
+    ("text", lambda v: _io.TextIOWrapper(_io.BytesIO(), v)),
+    ("texterr", lambda v: _io.TextIOWrapper(_io.BytesIO(), errors=v)),
+    ("textwrite", lambda v: _io.TextIOWrapper(_io.BytesIO()).write(v)),
+    ("reconfig", lambda v: _io.TextIOWrapper(_io.BytesIO()).reconfigure(encoding=v)),
+    ("date", lambda v: datetime.date.fromisoformat(v)),
+    ("time", lambda v: datetime.time(tzinfo=v)),
+    ("delta", lambda v: datetime.timedelta(days=v)),
+    ("zone", lambda v: datetime.timezone(v)),
+    ("offset", lambda v: datetime.timezone.utc.utcoffset(v)),
+    ("combdate", lambda v: datetime.datetime.combine(v, datetime.time())),
+    ("combtime", lambda v: datetime.datetime.combine(datetime.date(2001, 1, 1), v)),
+    ("isoformat", lambda v: datetime.datetime(2001, 1, 1).isoformat(v)),
+])

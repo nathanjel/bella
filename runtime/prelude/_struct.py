@@ -34,6 +34,9 @@ try:
     _is_view                                     # noqa: B018  # the object is a memoryview, whatever builtins.memoryview is now
     _view_target                                 # noqa: B018  # a writable view's (bytearray, first octet, length), or None
 except NameError:
+    def _arg_type(value: object) -> str:
+        return "None" if value is None else _tp_name(value).encode()[:50].decode("utf-8", "ignore")
+
 
     def _is_view(value: object) -> bool:         # a stand-in for CPython's run of this file
         return type(value) is memoryview
@@ -73,8 +76,9 @@ except NameError:
     _float_pack: Callable[..., bytes] = _missing
     _float_unpack: Callable[..., float] = _missing
 
-    def _tp_name(o: object) -> str:
-        return type(o).__name__
+    def _tp_name(o: object, limit: int | None = None) -> str:
+        name = type(o).__name__
+        return name.encode()[:limit].decode("utf-8", "ignore")
 
     def _number_index(o: object) -> int:
         import operator
@@ -145,7 +149,7 @@ def _octets(source: object, start: int, size: int) -> bytes:   # the buffer's oc
 
 def _buffer(value: object) -> bytes:             # Py_buffer, read-only: the bytes
     if not _is_bytes_like(value):
-        raise TypeError("a bytes-like object is required, not '" + _tp_name(value) + "'")
+        raise TypeError("a bytes-like object is required, not '" + _tp_name(value, 100) + "'")
     return _buffer_bytes(value)
 
 
@@ -162,7 +166,7 @@ def _rw_buffer(value: object, function: str, position: int) -> tuple[bytearray, 
         return target
     if not _is_view(value) and not issubclass(type(value), bytes) and _has_slot(value, "__buffer__"):
         _bella_refuse("[P2+] the buffer protocol (__buffer__)")
-    raise TypeError(function + "() argument " + str(position) + " must be read-write bytes-like object, not " + _tp_name(value))
+    raise TypeError(function + "() argument " + str(position) + " must be read-write bytes-like object, not " + _arg_type(value))
 
 
 _index = _number_index                           # PyNumber_Index: the runtime's, with its messages (review G15 #6)

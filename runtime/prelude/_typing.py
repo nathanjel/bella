@@ -27,6 +27,9 @@ try:
     _sequence_size                               # noqa: B018  # PySequence_Size: a sequence's length, which a dict has not (RL-814)
     _sequence_concat                             # noqa: B018  # PySequence_Concat
 except NameError:
+    def _arg_type(value: object) -> str:
+        return "None" if value is None else _tp_name(value).encode()[:50].decode("utf-8", "ignore")
+
     from collections.abc import Callable
     from operator import concat as _concat
     from operator import index as _number_index
@@ -117,7 +120,7 @@ def _unpack(name: str, args: tuple[object, ...], kwds: dict[str, object], names:
 
 def _str_argument(name: str, argument: str, value: object) -> str:
     if not issubclass(type(value), str):
-        raise TypeError(name + "() argument '" + argument + "' must be str, not " + _tp_name(value))
+        raise TypeError(name + "() argument '" + argument + "' must be str, not " + _arg_type(value))
     return value
 
 

@@ -18,6 +18,13 @@ try:
     _json_scan                                   # noqa: B018  # (s, idx, the scanner's fields, raise_errmsg): scanner_call's (value, end)
     _json_encode                                 # noqa: B018  # (obj, the encoder's fields, fast, indent cache): encoder_call's text
 except NameError:
+    def _arg_type(value: object) -> str:
+        return "None" if value is None else _tp_name(value).encode()[:50].decode("utf-8", "ignore")
+
+    def _parsed_argument_message(prefix: str, value: object) -> str:
+        name = "None" if value is None else _tp_name(value)
+        return (prefix.encode() + name.encode()[:50]).decode()
+
     import operator
     from collections.abc import Callable
     from typing import Any
@@ -28,9 +35,10 @@ except NameError:
     _bella_new_instance = object.__new__
     _number_index = operator.index
 
-    def _tp_name(obj: object) -> str:
+    def _tp_name(obj: object, limit: int | None = None) -> str:
         t = type(obj)
-        return t.__name__ if t.__module__ in ("builtins", "__main__") else t.__module__ + "." + t.__name__
+        name = t.__name__ if t.__module__ in ("builtins", "__main__") else t.__module__ + "." + t.__name__
+        return name.encode()[:limit].decode("utf-8", "ignore")
 
     def _sequence_repeat(value: object, count: int) -> object:   # a stand-in for CPython's run of this file
         return value * count  # type: ignore[operator]
@@ -101,7 +109,7 @@ s after the end quote."""
         raise TypeError("scanstring expected at most 3 arguments, got " + str(len(args)))
     pystr = args[0]
     if not issubclass(type(pystr), str):
-        raise TypeError("scanstring() argument 1 must be str, not " + _tp_name(pystr))
+        raise TypeError("scanstring() argument 1 must be str, not " + _arg_type(pystr))
     end = _ssize(args[1])
     strict = True if len(args) < 3 else bool(args[2])
     return _json_scanstring(pystr, end, strict, _raise_errmsg)   # type: ignore[no-any-return]
@@ -115,7 +123,7 @@ def encode_basestring_ascii(*args: object, **kwds: object) -> str:
         raise TypeError("_json.encode_basestring_ascii() takes exactly one argument (" + str(len(args)) + " given)")
     pystr = args[0]
     if not issubclass(type(pystr), str):
-        raise TypeError("encode_basestring_ascii() argument must be str, not " + _tp_name(pystr))
+        raise TypeError("encode_basestring_ascii() argument must be str, not " + _arg_type(pystr))
     return _json_escape(pystr, True)   # type: ignore[no-any-return]
 
 
@@ -127,7 +135,7 @@ def encode_basestring(*args: object, **kwds: object) -> str:
         raise TypeError("_json.encode_basestring() takes exactly one argument (" + str(len(args)) + " given)")
     pystr = args[0]
     if not issubclass(type(pystr), str):
-        raise TypeError("encode_basestring() argument must be str, not " + _tp_name(pystr))
+        raise TypeError("encode_basestring() argument must be str, not " + _arg_type(pystr))
     return _json_escape(pystr, False)   # type: ignore[no-any-return]
 
 
@@ -180,7 +188,7 @@ class Scanner:
         pystr, idx = _parse_args("scan_once", args, kwds, ("string", "idx"), 2)
         index = _ssize(idx)                      # "On:scan_once": the index is converted with the arguments, before the test
         if not issubclass(type(pystr), str):
-            raise TypeError("first argument must be a string, not " + _tp_name(pystr))
+            raise TypeError("first argument must be a string, not " + _tp_name(pystr, 80))
         return _json_scan(pystr, index, self._strict, self._object_hook, self._object_pairs_hook,   # type: ignore[no-any-return]
                           self._array_hook, self._parse_float, self._parse_int, self._parse_constant, _raise_errmsg)
 
@@ -199,12 +207,12 @@ class Encoder:
             "make_encoder", args, kwds,
             ("markers", "default", "encoder", "indent", "key_separator", "item_separator", "sort_keys", "skipkeys", "allow_nan"), 9)
         if not issubclass(type(key_separator), str):
-            raise TypeError("make_encoder() argument 5 must be str, not " + _tp_name(key_separator))
+            raise TypeError(_parsed_argument_message("make_encoder() argument 5 must be str, not ", key_separator))
         if not issubclass(type(item_separator), str):
-            raise TypeError("make_encoder() argument 6 must be str, not " + _tp_name(item_separator))
+            raise TypeError(_parsed_argument_message("make_encoder() argument 6 must be str, not ", item_separator))
         sorting, skipping, allowing = bool(sort_keys), bool(skipkeys), bool(allow_nan)   # "ppp": converted with the arguments
         if markers is not None and not issubclass(type(markers), dict):
-            raise TypeError("make_encoder() argument 1 must be dict or None, not " + _tp_name(markers))
+            raise TypeError("make_encoder() argument 1 must be dict or None, not " + _tp_name(markers, 200))
         self: Encoder = _bella_new_instance(cls)
         self._markers = markers
         self._defaultfn = defaultfn
@@ -265,7 +273,7 @@ class Encoder:
 
 def _concat(left: str, right: object) -> str:   # PyUnicode_Concat: the two texts, never a subclass's __add__ or __radd__ (review F17 #12)
     if not issubclass(type(right), str):
-        raise TypeError('can only concatenate str (not "' + _tp_name(right) + '") to str')
+        raise TypeError('can only concatenate str (not "' + _tp_name(right, 200) + '") to str')
     return str.__add__(str.__str__(left), str.__str__(right))
 
 

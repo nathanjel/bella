@@ -217,7 +217,7 @@ std::string sub_argument(Obj arg) {
     if (is_memoryview(arg)) return std::string(simple_view(arg));
     if (!type_lookup(type_of(arg), BELLA_NAME("__buffer__")).is_unset()) throw NotImplemented("[P2+] the buffer protocol (__buffer__)");
     if (!has_index(arg))
-        raise_new("TypeError", "argument should be integer or bytes-like object, not '" + type_of(arg)->name + "'");
+        raise_new("TypeError", "argument should be integer or bytes-like object, not '" + name_cut(type_of(arg)->name, 200) + "'");
     return std::string(1, static_cast<char>(byte_value(arg)));
 }
 std::string who(Obj self, const char* method) { return std::string(is_bytearray(self) ? "bytearray." : "bytes.") + method; }
@@ -569,9 +569,9 @@ Ref replace_m(Obj self, Args a) {                 // stringlib_replace
     return make_like(self, out);
 }
 char fill_argument(Obj arg, const char* name) {
-    if (!is_bytes_like(arg)) raise_new("TypeError", std::string(name) + "() argument 2 must be a byte string of length 1, not " + type_of(arg)->name);
+    if (!is_bytes_like(arg)) raise_new("TypeError", std::string(name) + "() argument 2 must be a byte string of length 1, not " + bad_argument_type(arg));
     if (bytes_data(arg).size() != 1)
-        raise_new("TypeError", std::string(name) + "(): argument 2 must be a byte string of length 1, not a " + type_of(arg)->name +
+        raise_new("TypeError", std::string(name) + "(): argument 2 must be a byte string of length 1, not a " + (is_bytearray(arg) ? "bytearray" : "bytes") +
                                    " object of length " + std::to_string(bytes_data(arg).size()));
     return bytes_data(arg)[0];
 }
@@ -1552,11 +1552,6 @@ Ref charmap_build(const Str* string) {           // PyUnicode_BuildEncodingMap p
     Ref bytes = bytes_new(map);
     return tuple_new({bytes.get(), Obj::small(count2), Obj::small(blocks)});
 }
-std::string first_400(const std::string& text) {  // %.400s: the first 400 bytes, read as UTF-8 with what the cut broke replaced
-    if (text.size() <= 400) return text;
-    Ref cut = decode_utf8(std::string_view(text).substr(0, 400), "replace");
-    return as_str(cut.get())->text;
-}
 // PyMapping_GetOptionalItem as the two codecs read it: a key an exact dict has not, a KeyError and any other LookupError
 // are no mapping
 Ref charmap_item(Obj mapping, char32_t c, bool& found) {
@@ -1674,7 +1669,7 @@ Ref charmapencode_lookup(char32_t c, Obj mapping, unsigned char* replace) {
     }
     if (is_kind(x.get(), Kind::Bytes)) return x;
     /* wrong return value */
-    raise_new("TypeError", "character mapping must return integer, bytes or None, not " + first_400(type_of(x.get())->name));
+    raise_new("TypeError", "character mapping must return integer, bytes or None, not " + name_cut(type_of(x.get())->name, 400));
 }
 /* lookup the character, put the result in the output string: false where the mapping is undefined (no character was written) */
 bool charmapencode_output(char32_t c, const CharmapTarget& t, std::string& out) {
@@ -2234,7 +2229,7 @@ Ref bytearray_init_m(Obj self, Args a) {          // bytearray___init___impl
 bool is_slice(Obj v) { return is_kind(v, Kind::Slice); }
 // the index's __index__ first, then the length as that left it (RL-1169)
 std::size_t byte_index(Obj key, const std::string& s, const char* range_message, const char* type_message) {
-    if (!has_index(key)) raise_new("TypeError", std::string(type_message) + " indices must be integers or slices, not " + type_of(key)->name);
+    if (!has_index(key)) raise_new("TypeError", std::string(type_message) + " indices must be integers or slices, not " + name_cut(type_of(key)->name, 200));
     std::int64_t i = index_value(key, "IndexError");
     if (i < 0) i += static_cast<std::int64_t>(s.size());
     if (i < 0 || i >= static_cast<std::int64_t>(s.size())) raise_new("IndexError", range_message);
@@ -2252,7 +2247,7 @@ void setslice_linear(Obj self, std::int64_t lo, std::int64_t hi, std::string_vie
 void bytearray_assign(Obj self, Obj index, Obj values) {
     std::int64_t start, stop, step, slicelen;
     if (!is_slice(index)) {
-        if (!has_index(index)) raise_new("TypeError", "bytearray indices must be integers or slices, not " + type_of(index)->name);
+        if (!has_index(index)) raise_new("TypeError", "bytearray indices must be integers or slices, not " + name_cut(type_of(index)->name, 200));
         std::int64_t i = index_value(index, "IndexError");
         int ival = values.is_unset() ? -1 : byte_value(values);
         std::string& s = bytes_data(self);
@@ -2531,16 +2526,16 @@ std::int64_t position_field(Obj self, const char* name) {
 }
 std::string before(std::int64_t end) { return std::to_string(static_cast<std::int64_t>(static_cast<std::uint64_t>(end) - 1)); }
 Ref unicode_error_init(Obj self, Args a, const char* name, bool decode) {
-    if (a.nkw != 0) raise_new("TypeError", type_of(self)->name + "() takes no keyword arguments");   // BaseException_init's: tp_name (RL-1172)
+    if (a.nkw != 0) raise_new("TypeError", name_cut(type_of(self)->name, 200) + "() takes no keyword arguments");   // BaseException_init's: tp_name (RL-1172)
     set_unicode_args(self, a);
     if (a.npos != 5) raise_new("TypeError", "function takes exactly 5 arguments (" + std::to_string(a.npos) + " given)");
-    if (as_str(a.pos(0)) == nullptr) raise_new("TypeError", "argument 1 must be str, not " + bad_argument_type(a.pos(0)));
+    if (as_str(a.pos(0)) == nullptr) raise_new("TypeError", parsed_argument_message("argument 1 must be str, not ", a.pos(0)));
     // "UUnnU" for the encode error; "UOnnU" for the decode error, whose second argument is any object to the parser: the two
     // indices are converted and the reason checked before the object is asked for its bytes (review A38, RL-867)
-    if (!decode && as_str(a.pos(1)) == nullptr) raise_new("TypeError", "argument 2 must be str, not " + bad_argument_type(a.pos(1)));
+    if (!decode && as_str(a.pos(1)) == nullptr) raise_new("TypeError", parsed_argument_message("argument 2 must be str, not ", a.pos(1)));
     Ref start = int_from_i64(size_argument(a.pos(2)));   // "n": the two are C integers in the struct, so what the exception has
     Ref end = int_from_i64(size_argument(a.pos(3)));     // is their value as a plain int, whatever class the argument was of (RL-698)
-    if (as_str(a.pos(4)) == nullptr) raise_new("TypeError", "argument 5 must be str, not " + bad_argument_type(a.pos(4)));
+    if (as_str(a.pos(4)) == nullptr) raise_new("TypeError", parsed_argument_message("argument 5 must be str, not ", a.pos(4)));
     // the decode error's object: a bytes, or the bytes of any simple buffer (PyObject_GetBuffer(PyBUF_SIMPLE): a memoryview's
     // own errors for one released or not contiguous; review A92, RL-1324)
     Ref object = Ref::share(a.pos(1));
@@ -2559,13 +2554,13 @@ Ref unicode_error_init(Obj self, Args a, const char* name, bool decode) {
 Ref encode_error_init(Obj self, Args a) { return unicode_error_init(self, a, "UnicodeEncodeError", false); }
 Ref decode_error_init(Obj self, Args a) { return unicode_error_init(self, a, "UnicodeDecodeError", true); }
 Ref translate_error_init(Obj self, Args a) {
-    if (a.nkw != 0) raise_new("TypeError", type_of(self)->name + "() takes no keyword arguments");
+    if (a.nkw != 0) raise_new("TypeError", name_cut(type_of(self)->name, 200) + "() takes no keyword arguments");
     set_unicode_args(self, a);
     if (a.npos != 4) raise_new("TypeError", "function takes exactly 4 arguments (" + std::to_string(a.npos) + " given)");
-    if (as_str(a.pos(0)) == nullptr) raise_new("TypeError", "argument 1 must be str, not " + bad_argument_type(a.pos(0)));
+    if (as_str(a.pos(0)) == nullptr) raise_new("TypeError", parsed_argument_message("argument 1 must be str, not ", a.pos(0)));
     Ref start = int_from_i64(size_argument(a.pos(1)));
     Ref end = int_from_i64(size_argument(a.pos(2)));
-    if (as_str(a.pos(3)) == nullptr) raise_new("TypeError", "argument 4 must be str, not " + bad_argument_type(a.pos(3)));
+    if (as_str(a.pos(3)) == nullptr) raise_new("TypeError", parsed_argument_message("argument 4 must be str, not ", a.pos(3)));
     set_exception_field(self, "object", a.pos(0));
     set_exception_field(self, "start", start.get());
     set_exception_field(self, "end", end.get());
@@ -2785,7 +2780,7 @@ Ref bytes_repeat(Obj self, std::int64_t count, bool in_place) {
 }
 Ref str_from_bytes(Obj source, Obj encoding, Obj errors) {   // str(b, encoding, errors): PyUnicode_FromEncodedObject
     if ((!is_bytes_like(source) && !is_memoryview(source)) || (is_memoryview(source) && !view_simple_ok(source)))
-        raise_new("TypeError", "decoding to str: need a bytes-like object, " + type_of(source)->name + " found");
+        raise_new("TypeError", "decoding to str: need a bytes-like object, " + name_cut(type_of(source)->name, 80) + " found");
     std::string copy = is_memoryview(source) ? std::string(simple_view(source)) : bytes_data(source);
     std::optional<std::string> enc, err;
     if (!encoding.is_unset()) enc.emplace(c_string(encoding));

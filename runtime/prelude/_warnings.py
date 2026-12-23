@@ -30,6 +30,9 @@ try:
     _type_fullname                               # noqa: B018  # %T: the fully qualified name of an object's type
     _class_fullname                              # noqa: B018  # %N: the fully qualified name of a class
 except NameError:
+    def _arg_type(value: object) -> str:
+        return "None" if value is None else _tp_name(value).encode()[:50].decode("utf-8", "ignore")
+
     import operator
     from collections.abc import Callable
     from typing import Any
@@ -39,8 +42,9 @@ except NameError:
 
     _bella_refuse: Callable[..., Any] = _missing
 
-    def _tp_name(o: object) -> str:
-        return type(o).__name__
+    def _tp_name(o: object, limit: int | None = None) -> str:
+        name = type(o).__name__
+        return name.encode()[:limit].decode("utf-8", "ignore")
 
     _number_index: Callable[[object], int] = operator.index
 
@@ -162,7 +166,7 @@ def _matched(obj: object, arg: object, arg2: object) -> bool:   # check_matched
         if arg is _ABSENT:
             return False
         if not issubclass(type(arg), str):
-            raise TypeError("Can't compare " + _tp_name(obj) + " and " + _tp_name(arg))
+            raise TypeError("Can't compare " + _tp_name(obj, 100) + " and " + _tp_name(arg, 100))
         return str.__eq__(obj, arg) is True
     if arg is not _ABSENT:                       # otherwise a regex filter: its match() method
         result = obj.match(arg)  # type: ignore[attr-defined]
@@ -199,7 +203,7 @@ def _once_registry() -> dict[object, object]:    # get_once_registry
         assert issubclass(type(registry), dict)
         return registry
     if not issubclass(type(found), dict):
-        raise TypeError("_warnings.onceregistry must be a dict, not '" + _tp_name(found) + "'")
+        raise TypeError("_warnings.onceregistry must be a dict, not '" + _tp_name(found, 200) + "'")
     _state["once_registry"] = found
     return found
 
@@ -211,7 +215,7 @@ def _default_action() -> str:                    # get_default_action
         assert issubclass(type(action), str)
         return action
     if not issubclass(type(found), str):
-        raise TypeError("_warnings.defaultaction must be a string, not '" + _tp_name(found) + "'")
+        raise TypeError("_warnings.defaultaction must be a string, not '" + _tp_name(found, 200) + "'")
     _state["default_action"] = found
     return found
 
@@ -234,7 +238,7 @@ def _filter_search(category: object, text: object, lineno: int, module: object, 
             raise ValueError("warnings." + list_name + " item " + str(i) + " isn't a 5-tuple")
         action, msg, cat, mod, ln_obj = _own_data(item)
         if not issubclass(type(action), str):
-            raise TypeError("action must be a string, not '" + _tp_name(action) + "'")
+            raise TypeError("action must be a string, not '" + _tp_name(action, 200) + "'")
         good_msg = _matched(msg, text, _ABSENT)
         good_mod = _matched(mod, module, filename)
         is_subclass = issubclass(category, cat)  # type: ignore[arg-type]
@@ -642,7 +646,7 @@ def warn(*args: object, **kwds: object) -> None:
     if skip_file_prefixes is _ABSENT:
         prefixes = None
     elif not issubclass(type(skip_file_prefixes), tuple):
-        raise TypeError("warn() argument 'skip_file_prefixes' must be tuple, not " + _tp_name(skip_file_prefixes))
+        raise TypeError("warn() argument 'skip_file_prefixes' must be tuple, not " + _arg_type(skip_file_prefixes))
     else:
         prefixes = _own_data(skip_file_prefixes)   # PyTuple_GET_SIZE and PyTuple_GET_ITEM: the tuple's own entries (RL-698)
     category = _get_category(message, category)
@@ -664,7 +668,7 @@ def warn_explicit(*args: object, **kwds: object) -> None:
     message, category, filename, lineno, module, registry, module_globals, source = _unpack_keywords(
         "warn_explicit", ("message", "category", "filename", "lineno", "module", "registry", "module_globals", "source"), 0, 4, 8, 0, args, kwds, _ABSENT)
     if not issubclass(type(filename), str):
-        raise TypeError("warn_explicit() argument 'filename' must be str, not " + _tp_name(filename))
+        raise TypeError("warn_explicit() argument 'filename' must be str, not " + _arg_type(filename))
     line = _number_index(lineno)
     if line > 2**31 - 1 or line < -(2**31):
         raise OverflowError("Python int too large to convert to C int")

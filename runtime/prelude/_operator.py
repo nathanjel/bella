@@ -23,7 +23,7 @@ try:
     _own_data                                    # noqa: B018  # an argument's own data as the exact base object: the runtime's (RL-698)
     _buffer_bytes                                # noqa: B018  # a bytes's or bytearray's octets as an exact bytes: the runtime's (RL-698)
     _repr_text                                   # noqa: B018  # %R: the characters of an object's repr, an exact str (RL-748's class)
-    _type_name                                   # noqa: B018  # _PyType_Name(Py_TYPE(x)): tp_name after its last dot, no attribute of the class (RL-767)
+    _tp_name                                     # noqa: B018  # Py_TYPE(x)->tp_name
     _class_fullname                              # noqa: B018  # %N: the fully qualified name of a class
 except NameError:
 
@@ -47,8 +47,9 @@ except NameError:
     def _repr_text(value: object) -> str:        # a stand-in for CPython's run of this file
         return str.__str__(repr(value))
 
-    def _type_name(value: object) -> str:        # a stand-in for CPython's run of this file
-        return type(value).__name__
+    def _tp_name(value: object, limit: int | None = None) -> str:        # a stand-in for CPython's run of this file
+        name = type(value).__name__
+        return name.encode()[:limit].decode("utf-8", "ignore")
 
     def _class_fullname(cls: type) -> str:       # a stand-in for CPython's run of this file
         return cls.__qualname__ if cls.__module__ in ("builtins", "__main__") else cls.__module__ + "." + cls.__qualname__
@@ -238,7 +239,7 @@ def _search_iter(seq: object) -> object:
         return iter(seq)  # type: ignore[call-overload]
     except TypeError:
         pass
-    raise TypeError("argument of type '" + _type_name(seq) + "' is not iterable")
+    raise TypeError("argument of type '" + _tp_name(seq, 200) + "' is not iterable")
 
 
 def _index_of(a: object, b: object) -> int:      # PySequence_Index
@@ -328,11 +329,11 @@ def _compare_digest(*args: object, **kwds: object) -> bool:
         right = b.encode("ascii")                # type: ignore[attr-defined]
     else:
         if not _has_buffer(a) and not _has_buffer(b):
-            raise TypeError("unsupported operand types(s) or combination of types: '" + _type_name(a) + "' and '" + _type_name(b) + "'")
+            raise TypeError("unsupported operand types(s) or combination of types: '" + _tp_name(a, 100) + "' and '" + _tp_name(b, 100) + "'")
         if not _has_buffer(a):
-            raise TypeError("a bytes-like object is required, not '" + _type_name(a) + "'")
+            raise TypeError("a bytes-like object is required, not '" + _tp_name(a, 100) + "'")
         if not _has_buffer(b):
-            raise TypeError("a bytes-like object is required, not '" + _type_name(b) + "'")
+            raise TypeError("a bytes-like object is required, not '" + _tp_name(b, 100) + "'")
         left = _buffer_bytes(a)
         right = _buffer_bytes(b)
     # _tscmp: the loop's length is b's, and every byte of it is looked at

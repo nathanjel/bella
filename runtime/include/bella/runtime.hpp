@@ -735,6 +735,8 @@ bool tp_new_is(ClassObject* cls, ClassObject* base);    // type->tp_new == base-
 Ref i_tp_init_is(Obj, Args a);
 Ref i_tp_new_is(Obj, Args a);
 Ref i_tp_name(Obj, Args a);
+Ref i_arg_type(Obj, Args a);
+Ref i_parsed_argument_message(Obj, Args a);
 void forget_python_origin(ClassObject* c);
 void present_builtin_class(ClassObject* c);       // a class of builtins.py as CPython's static type: its __module__, __doc__, __dict__, __class_getitem__
 void present_descriptor_kinds(ClassObject* c);   // a getset as a member or a getset, and a C type's own __dict__ (types.cpp)
@@ -1346,7 +1348,7 @@ std::int64_t frozendict_hash(Obj v);
 Ref dict_reversed(Obj d, int which);             // dictiter_new(PyDictRevIter*_Type): 0 keys, 1 values, 2 items
 std::int64_t set_key_hash(Obj key);
 [[noreturn]] void set_unhashable_type(Obj key, const PyError& e);   // a key's failing hash, as a set says it (core.cpp)
-std::string name_cut(const std::string& name, std::size_t limit);   // "%.{limit}s" of a name: so many bytes, of those the whole characters
+std::string parsed_argument_message(const std::string& prefix, Obj v);   // getargs.c: converterr, seterror
 std::string bad_argument_type(Obj v);            // _PyArg_BadArgument's "not %.50s": None by its name, a type's name cut
 std::string fully_qualified_name(const ClassObject* c);     // %T: module.qualname, bare for builtins and __main__
 Obj dict_get(Dict* d, Obj key);                              // borrowed, Unset if absent

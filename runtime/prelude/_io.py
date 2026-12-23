@@ -45,6 +45,9 @@ try:
     _buffer_export                               # noqa: B018  # a Py_buffer taken or let go: a bytearray's export, a view's own
     _gc                                          # noqa: B018  # gc's primitives: "finalizing", the collection's finaliser pass running
 except NameError:
+    def _arg_type(value: object) -> str:
+        return "None" if value is None else _tp_name(value).encode()[:50].decode("utf-8", "ignore")
+
     def _view_target(value: object, writable: bool = True) -> tuple[bytearray, int, int] | None:   # a stand-in for CPython's run of this file
         raise ImportError("this file needs the runtime's primitives")
 
@@ -106,8 +109,9 @@ except NameError:
     def _is_c_type(value: object) -> bool:       # a stand-in for CPython's run of this file
         return type(value).__module__ != "__main__"
 
-    def _type_name(value: object) -> str:        # a stand-in for CPython's run of this file
-        return type(value).__name__
+    def _type_name(value: object, limit: int | None = None) -> str:        # a stand-in for CPython's run of this file
+        name = type(value).__name__
+        return name.encode()[:limit].decode("utf-8", "ignore")
 
     def _type_fullname(value: object) -> str:    # a stand-in for CPython's run of this file
         cls = type(value)
@@ -222,7 +226,7 @@ def _ssize_or_none(value: object, absent: int = -1) -> int:   # Py_ssize_t(accep
     if value is _ABSENT or value is None:
         return absent
     if not issubclass(type(value), int) and not _has_slot(value, "__index__"):
-        raise TypeError("argument should be integer or None, not '" + _tp_name(value) + "'")
+        raise TypeError("argument should be integer or None, not '" + _tp_name(value, 200) + "'")
     return _ssize(value)
 
 
@@ -245,7 +249,7 @@ def _off(value: object) -> int:                  # Py_off_t: PyLong_AsLongLong
         if _has_slot(value, "__index__"):
             value = _number_index(value)
         else:
-            raise TypeError("'" + _tp_name(value) + "' object cannot be interpreted as an integer")
+            raise TypeError("'" + _tp_name(value, 200) + "' object cannot be interpreted as an integer")
     out = int.__index__(value)  # type: ignore[arg-type]
     if out > _SSIZE_MAX or out < -_SSIZE_MAX - 1:
         raise OverflowError("Python int too large to convert to C long")
@@ -256,7 +260,7 @@ def _c_string(value: object, what: str) -> str:  # str(accept={str, NoneType}): 
     """The argument as the C has it from here on: its characters. What is made of a C string later is a plain str, whatever
     class the argument was of (RL-698)."""
     if not issubclass(type(value), str):
-        raise TypeError(what + " must be str or None, not " + _tp_name(value))
+        raise TypeError(what + " must be str or None, not " + _arg_type(value))
     str.encode(value, "utf-8")
     if str.__contains__(value, "\0"):
         raise ValueError("embedded null character")
@@ -279,10 +283,10 @@ def _fspath(path: object) -> object:             # PyOS_FSPath
         return path
     func = _special(path, "__fspath__")
     if func is None:
-        raise TypeError("expected str, bytes or os.PathLike object, not " + _tp_name(path))
+        raise TypeError("expected str, bytes or os.PathLike object, not " + _type_name(path, 200))
     result = func()  # type: ignore[operator]
     if not issubclass(type(result), (str, bytes)):
-        raise TypeError("expected " + _type_name(path) + ".__fspath__() to return str or bytes, not " + _type_name(result))
+        raise TypeError("expected " + _type_name(path, 200) + ".__fspath__() to return str or bytes, not " + _type_name(result, 200))
     return result
 
 
@@ -309,12 +313,12 @@ def _rw_buffer(value: object, method: str, argument: str = "argument") -> tuple[
         return target
     if not _is_view(value) and not issubclass(type(value), bytes) and _has_slot(value, "__buffer__"):
         _refuse("[P2+] the buffer protocol (__buffer__)")
-    raise TypeError(method + "() " + argument + " must be read-write bytes-like object, not " + _tp_name(value))
+    raise TypeError(method + "() " + argument + " must be read-write bytes-like object, not " + _arg_type(value))
 
 
 def _buffer(value: object) -> bytes:             # PyObject_GetBuffer, read-only: the bytes
     if not _is_bytes_like(value):
-        raise TypeError("a bytes-like object is required, not '" + _tp_name(value) + "'")
+        raise TypeError("a bytes-like object is required, not '" + _tp_name(value, 100) + "'")
     return _buffer_bytes(value)
 
 
@@ -638,7 +642,7 @@ class BytesIO(_BufferedIOBase):
         state = _one("BytesIO.__setstate__", args, kwds)
         self: BytesIO = args[0]  # type: ignore[assignment]
         if not issubclass(type(state), tuple) or tuple.__len__(state) < 3:  # type: ignore[arg-type]
-            raise TypeError(_tp_name(self) + ".__setstate__ argument should be 3-tuple, got " + _tp_name(state))
+            raise TypeError(_tp_name(self, 200) + ".__setstate__ argument should be 3-tuple, got " + _tp_name(state, 200))
         if self._d_exports > 0:                  # CHECK_EXPORTS, before the state is written
             raise BufferError("Existing exports of data: object cannot be re-sized")
         # bytesio_setstate empties the stream (string_size and pos 0) and then writes the buffer in with the stream's own write:
@@ -655,7 +659,7 @@ class BytesIO(_BufferedIOBase):
         _bio_write_bytes(self, _buffer(tuple.__getitem__(state, 0)))  # type: ignore[arg-type]
         position = tuple.__getitem__(state, 1)  # type: ignore[arg-type]
         if not issubclass(type(position), int):
-            raise TypeError("second item of state must be an integer, not " + _tp_name(position))
+            raise TypeError("second item of state must be an integer, not " + _tp_name(position, 200))
         pos = _ssize(position)
         if pos < 0:
             raise ValueError("position value cannot be negative")
@@ -663,7 +667,7 @@ class BytesIO(_BufferedIOBase):
         d = tuple.__getitem__(state, 2)  # type: ignore[arg-type]
         if d is not None:
             if not issubclass(type(d), dict):
-                raise TypeError("third item of state should be a dict, got a " + _tp_name(d))
+                raise TypeError("third item of state should be a dict, got a " + _tp_name(d, 200))
             if _has_dict(self):                  # bytesio_setstate: PyDict_Update into the dict it has (RL-547),
                 dict.update(_own_dict(self), d)
             else:                                # or the given dict itself when it has none
@@ -741,7 +745,7 @@ def open(*args: object, **kwds: object) -> object:  # noqa: A001
     if mode is _ABSENT:
         mode = "r"
     elif not issubclass(type(mode), str):
-        raise TypeError("open() argument 'mode' must be str, not " + _tp_name(mode))
+        raise TypeError("open() argument 'mode' must be str, not " + _arg_type(mode))
     else:
         mode = _c_string(mode, "open() argument 'mode'")
     buffering = -1 if buffering is _ABSENT else _int(buffering)
@@ -850,7 +854,7 @@ def open(*args: object, **kwds: object) -> object:  # noqa: A001
 def open_code(*args: object, **kwds: object) -> object:
     (path,) = _unpack("open_code", args, kwds, ("path",), 1, 1)
     if not issubclass(type(path), str):
-        raise TypeError("open_code() argument 'path' must be str, not " + _tp_name(path))
+        raise TypeError("open_code() argument 'path' must be str, not " + _arg_type(path))
     return open(path, "rb")
 
 

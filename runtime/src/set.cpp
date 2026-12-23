@@ -617,7 +617,7 @@ Ref set_new_fn(Obj, Args a) {                   // set_new: the arguments are __
 }
 Ref set_init_m(Obj self, Args a) {              // set_init
     no_kw(a, "set");
-    if (a.npos > 1) raise_new("TypeError", type_of(self)->name + " expected at most 1 argument, got " + std::to_string(a.npos));
+    if (a.npos > 1) raise_new("TypeError", name_cut(type_of(self)->name, 200) + " expected at most 1 argument, got " + std::to_string(a.npos));
     if (set_self(self)->fill != 0) clear_set(set_self(self));
     if (a.npos == 1) set_update(self, a.pos(0));
     return none_ref();
@@ -626,7 +626,7 @@ Ref frozenset_new_fn(Obj, Args a) {             // frozenset_new, make_new_froze
     ClassObject* cls = new_wrapper_class(a, types().frozenset);
     // keywords refused for the type itself, and for a subclass while its __init__ is still frozenset's (tp_init)
     if (cls == types().frozenset || type_lookup(cls, BELLA_NAME("__init__")) == type_lookup(types().frozenset, BELLA_NAME("__init__"))) no_kw(a, "frozenset");
-    if (a.npos > 2) raise_new("TypeError", cls->name + " expected at most 1 argument, got " + std::to_string(a.npos - 1));   // tp_name
+    if (a.npos > 2) raise_new("TypeError", name_cut(cls->name, 200) + " expected at most 1 argument, got " + std::to_string(a.npos - 1));   // tp_name
     // an exact frozenset given to the exact type is itself (PyFrozenSet_CheckExact on both)
     if (cls == types().frozenset && a.npos == 2 && is_kind(a.pos(1), Kind::Set) && set_self(a.pos(1))->frozen && !is_subclass_instance(a.pos(1)))
         return Ref::share(a.pos(1));

@@ -173,7 +173,7 @@ class AST:
         remaining = set(fields)
         positional = args[1:]
         if numfields < len(positional):
-            raise TypeError(_class_name(cls) + " constructor takes at most " + str(numfields) + " positional argument" + ("" if numfields == 1 else "s"))
+            raise TypeError(_class_name(cls).encode()[:400].decode("utf-8", "ignore") + " constructor takes at most " + str(numfields) + " positional argument" + ("" if numfields == 1 else "s"))
         for i in range(len(positional)):
             name = fields[i]                     # PySequence_GetItem, once: the name is kept for the store and the set (RL-800)
             failed: BaseException | None = None

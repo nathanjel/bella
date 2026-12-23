@@ -257,7 +257,7 @@ def _text_encode(text: str, encoding: str, errors: str | None) -> object:
         return v
     if issubclass(type(v), bytearray):
         _refuse("the RuntimeWarning for an encoder that returns a bytearray (warnings: step 3b)")
-    raise TypeError("'" + _cut(encoding) + "' encoder returned '" + _cut(_tp_name(v)) + "' instead of 'bytes'; use codecs.encode() to encode to arbitrary types")
+    raise TypeError("'" + _cut(encoding) + "' encoder returned '" + _tp_name(v, 400) + "' instead of 'bytes'; use codecs.encode() to encode to arbitrary types")
 
 
 def _text_decode(data: bytes, encoding: str, errors: str | None) -> object:
@@ -272,7 +272,7 @@ def _text_decode(data: bytes, encoding: str, errors: str | None) -> object:
         _refuse("decoding with a codec the program registered: it is given a memoryview (the buffer protocol: step 3b)")
     v = _call_codec(tuple.__getitem__(codec, 1), data, encoding, errors, "decoding", "decoder must return a tuple (object,integer)")  # type: ignore[arg-type]
     if not issubclass(type(v), str):
-        raise TypeError("'" + _cut(encoding) + "' decoder returned '" + _cut(_tp_name(v)) + "' instead of 'str'; use codecs.decode() to decode to arbitrary types")
+        raise TypeError("'" + _cut(encoding) + "' decoder returned '" + _tp_name(v, 400) + "' instead of 'str'; use codecs.decode() to decode to arbitrary types")
     return v
 
 

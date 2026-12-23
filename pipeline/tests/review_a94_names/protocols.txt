@@ -1,0 +1,164 @@
+import codecs
+import _functools
+import _io
+import _weakref
+import _thread
+import unicodedata
+import posix
+import types
+import operator
+
+
+def named(v, base=object, attrs=None):
+    return type(type(v).__name__, (base,), {} if attrs is None else attrs)
+
+
+def foreign(v, action):
+    owner = type("Owner" + type(v).__name__, (), {"__slots__": ("slot",)})
+    obj = named(v, object, {"slot": owner.slot})()
+    if action == 0:
+        return obj.slot
+    if action == 1:
+        obj.slot = 3
+    else:
+        del obj.slot
+
+
+def setname(v):
+    def fail(self, owner, name):
+        raise ValueError()
+    item = named(v, object, {"__set_name__": fail})()
+    try:
+        type("Owner" + type(v).__name__, (), {"item": item})
+    except ValueError as exc:
+        raise TypeError(exc.__notes__[0]) from None
+
+
+def slots(v):
+    return named(v, object, {"__slots__": (), "fixed": 1})()
+
+
+def badreturn(v, method):
+    return type("Bad", (), {method: lambda self: v})()
+
+
+def settb(v):
+    try:
+        raise ValueError()
+    except ValueError as exc:
+        exc.__traceback__.tb_next = v
+
+
+def handles(v):
+    class Bad:
+        def fileno(self):
+            return v
+    return posix.fsync(Bad()) if not isinstance(v, int) else None
+
+
+def divmodret(v):
+    class Bad:
+        def __divmod__(self, other):
+            return v
+    return posix.utime("", ns=(Bad(), 0))
+
+
+def weak(v):
+    obj = named(v)()
+    return next(_weakref.proxy(obj))
+
+
+def baddecoder(v):
+    class Decoder:
+        def decode(self, data, final):
+            return v
+    return _io.IncrementalNewlineDecoder(Decoder(), False).decode(b"x")
+
+
+def state(v):
+    return iter(range(0, 10**80)).__setstate__(v)
+
+
+def badmod(v):
+    o = types.ModuleType("x")
+    o.__class__ = v
+
+
+def checkset(v):
+    obj = named(v, _thread._local)()
+    obj.__dict__ = {}
+
+
+def baddecoderarg(v):
+    return UnicodeDecodeError("a", b"x", 0, 1, v)
+
+
+def badencoderarg(v):
+    return UnicodeEncodeError("a", v, 0, 1, "")
+
+
+def huge(v):
+    return named(v, object, {"__index__": lambda s: 2**80})()
+
+
+def badinstance(v):
+    return named(v, object, {"__hash__": None})()
+
+
+run([
+    ("foreignget", lambda v: foreign(v, 0)),
+    ("foreignset", lambda v: foreign(v, 1)),
+    ("foreigndel", lambda v: foreign(v, 2)),
+    ("setname", setname),
+    ("badmod", badmod),
+    ("settb", settb),
+    ("setfixed", lambda v: setattr(slots(v), "fixed", 2)),
+    ("delfixed", lambda v: delattr(slots(v), "fixed")),
+    ("setmissing", lambda v: setattr(slots(v), "absent", 2)),
+    ("delmissing", lambda v: delattr(slots(v), "absent")),
+    ("getmissing", lambda v: slots(v).absent),
+    ("getclsmissing", lambda v: named(v).absent),
+    ("delclsmissing", lambda v: delattr(named(v), "absent")),
+    ("subscript", lambda v: named(v)[0]),
+    ("setunhashable", lambda v: {badinstance(v)}),
+    ("dictunhashable", lambda v: {badinstance(v): None}),
+    ("getset", lambda v: type.__dict__["__name__"].__get__(v, type)),
+    ("member", lambda v: types.SimpleNamespace.__dict__["__dict__"].__get__(v, object)),
+    ("wrap", lambda v: str.__rmod__(v, "")),
+    ("bytesmod", lambda v: bytes.__mod__(v, b"")),
+    ("divmod", lambda v: divmod(v, 1)),
+    ("fmtspec", lambda v: format(named(v, int)(), "?")),
+    ("baddec", baddecoderarg),
+    ("badenc", badencoderarg),
+    ("badtrans", lambda v: UnicodeTranslateError("", 0, 1, v)),
+    ("badinit", lambda v: named(v, UnicodeEncodeError)(key=1)),
+    ("badinit2", lambda v: named(v, UnicodeTranslateError)(key=1)),
+    ("badinit3", lambda v: named(v, SystemExit)(key=1)),
+    ("badinit4", lambda v: named(v, StopIteration)(key=1)),
+    ("badinit5", lambda v: named(v, OSError)(key=1)),
+    ("badnest", lambda v: named(v, ExceptionGroup)("x", [KeyboardInterrupt()])),
+    ("badexc", lambda v: named(v, Exception)(key=1)),
+    ("decoder", baddecoder),
+    ("viewbyte", lambda v: unicodedata.lookup(named(v, bytearray)())),
+    ("weakproxy", weak),
+    ("local", checkset),
+    ("lru", lambda v: _functools._lru_cache_wrapper(int, huge(v), False, tuple)),
+    ("strict", lambda v: codecs.ignore_errors(v)),
+    ("state", state),
+    ("fileno", handles),
+    ("divmodret", divmodret),
+    ("boolret", lambda v: bool(badreturn(v, "__bool__"))),
+    ("reprret", lambda v: repr(badreturn(v, "__repr__"))),
+    ("strret", lambda v: str(badreturn(v, "__str__"))),
+    ("intret", lambda v: int(badreturn(v, "__int__"))),
+    ("floatret", lambda v: float(badreturn(v, "__float__"))),
+    ("complexret", lambda v: complex(badreturn(v, "__complex__"))),
+    ("indexret", lambda v: operator.index(badreturn(v, "__index__"))),
+    ("iterret", lambda v: iter(badreturn(v, "__iter__"))),
+    ("hintret", lambda v: operator.length_hint(badreturn(v, "__length_hint__"))),
+    ("hintlist", lambda v: list(type("Bad", (), {"__length_hint__": lambda s: v, "__iter__": lambda s: iter([])})())),
+    ("bytesret", lambda v: bytes(badreturn(v, "__bytes__"))),
+    ("bytesfmtret", lambda v: b"%b" % badreturn(v, "__bytes__")),
+    ("keysret", lambda v: {**badreturn(v, "keys")}),
+    ("rev", lambda v: reversed(named(v, object, {"__reversed__": None})())),
+])

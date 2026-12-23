@@ -28,8 +28,8 @@ Obj supercheck(ClassObject* type, Obj obj) {
         return class_attr.get();             // held by the class's own count while the super lives
     bool is_type = is_kind(obj, Kind::Class);
     raise_new("TypeError", std::string("super(type, obj): obj (") + (is_type ? "type " : "instance of ") +
-                               (is_type ? static_cast<ClassObject*>(obj.object())->name : type_of(obj)->name) +
-                               ") is not an instance or subtype of type (" + type->name + ").");
+                               name_cut((is_type ? static_cast<ClassObject*>(obj.object())->name : type_of(obj)->name), 200) +
+                               ") is not an instance or subtype of type (" + name_cut(type->name, 200) + ").");
 }
 
 // super_init_impl with a type: obj None is NULL; checked, then the three fields set
@@ -60,7 +60,7 @@ Ref super_init_m(Obj self, Args a) {
     if (a.nkw != 0) raise_new("TypeError", "super() takes no keyword arguments");
     if (a.npos > 2) raise_new("TypeError", "super() takes at most 2 arguments (" + std::to_string(a.npos) + " given)");
     if (a.npos == 0) throw NotImplemented("super() without arguments outside a call the compiler sees (it reads the calling frame)");
-    if (!is_kind(a.pos(0), Kind::Class)) raise_new("TypeError", "super() argument 1 must be type, not " + type_of(a.pos(0))->name);
+    if (!is_kind(a.pos(0), Kind::Class)) raise_new("TypeError", parsed_argument_message("super() argument 1 must be type, not ", a.pos(0)));
     init_fields(su_of(self), a.pos(0), a.npos > 1 ? a.pos(1) : Obj{});
     return none_ref();
 }
@@ -92,7 +92,7 @@ Ref super_call(Args a) {
     if (a.nkw != 0) raise_new("TypeError", "super() takes no keyword arguments");
     if (a.npos > 2) raise_new("TypeError", "super() expected at most 2 arguments, got " + std::to_string(a.npos));
     if (a.npos == 0) throw NotImplemented("super() without arguments outside a call the compiler sees (it reads the calling frame)");
-    if (!is_kind(a.pos(0), Kind::Class)) raise_new("TypeError", "super() argument 1 must be a type, not " + type_of(a.pos(0))->name);
+    if (!is_kind(a.pos(0), Kind::Class)) raise_new("TypeError", "super() argument 1 must be a type, not " + name_cut(type_of(a.pos(0))->name, 200));
     return make_super(a.pos(0), a.npos > 1 ? a.pos(1) : Obj{});
 }
 
@@ -136,7 +136,7 @@ Ref super_getattribute_m(Obj self, Args a) {     // super_getattro as a slot wra
     if (a.nkw != 0) raise_new("TypeError", "wrapper __getattribute__() takes no keyword arguments");
     if (a.npos != 1) raise_new("TypeError", "expected 1 argument, got " + std::to_string(a.npos));
     const Str* n = as_str(a.pos(0));
-    if (n == nullptr) raise_new("TypeError", "attribute name must be string, not '" + type_of(a.pos(0))->name + "'");
+    if (n == nullptr) raise_new("TypeError", "attribute name must be string, not '" + name_cut(type_of(a.pos(0))->name, 200) + "'");
     refuse_own_hash_name(a.pos(0));              // as the builtin getattr's (the str subclass sweep)
     return super_getattr(self, intern(n->text));
 }

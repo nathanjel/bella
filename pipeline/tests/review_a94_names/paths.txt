@@ -1,0 +1,121 @@
+import _io
+import _warnings
+import _signal
+import _collections
+import _ast
+import posix
+
+
+class Text(str):
+    pass
+
+
+def badsplit(v):
+    class Group(ExceptionGroup):
+        def split(self, *args):
+            return v
+    try:
+        raise Group("g", [ValueError()])
+    except* ValueError:
+        pass
+
+
+def badwarning(v):
+    saved = _warnings.filters[:]
+    try:
+        _warnings.filters[:] = [(v, None, Warning, None, 0)]
+        _warnings.warn_explicit("msg", Warning, "x", 1)
+    finally:
+        _warnings.filters[:] = saved
+
+
+def badcopy(v):
+    class Bad(_collections.deque):
+        def __new__(cls, *args):
+            if args:
+                return v
+            return super().__new__(cls)
+    return Bad().copy()
+
+
+def badpeek(v):
+    class Bad(_io._IOBase):
+        def peek(self, n):
+            return v
+    return Bad().readline()
+
+
+def badread(v):
+    class Bad(_io._IOBase):
+        def read(self, n):
+            return v
+    return Bad().readline()
+
+
+def baddelta(v):
+    import datetime
+    class TZ(datetime.tzinfo):
+        def utcoffset(self, dt):
+            return v
+        def tzname(self, dt):
+            return v
+    return datetime.time(tzinfo=TZ())
+
+
+def signal(v):
+    if not isinstance(v, int):
+        return _signal.pthread_kill(v, 0)
+
+
+def cls(v):
+    return type(type(v).__name__, (), {})
+
+
+def old(v):
+    return type(type(v).__name__, (Exception,), {})(key=1)
+
+
+run([
+    ("kwenc", lambda v: str(b"a", encoding=v)),
+    ("kwerr", lambda v: str(b"a", errors=v)),
+    ("strnew", lambda v: str.__new__(str, b"a", v)),
+    ("strsub", lambda v: Text(b"a", v)),
+    ("strnewerrors", lambda v: Text(b"a", "ascii", v)),
+    ("slice", lambda v: [1] * type(type(v).__name__, (), {"__index__": lambda s: 2**80})()),
+    ("lazyname", lambda v: __lazy_import__(v, globals())),
+    ("lazyglobals", lambda v: __lazy_import__("sys", v)),
+    ("implevel", lambda v: __import__("sys", globals(), {}, (), v)),
+    ("metatype", lambda v: type.__setattr__(Box, v, 1)),
+    ("metadel", lambda v: type.__delattr__(Box, v)),
+    ("superattr", lambda v: super(Box).__getattribute__(v)),
+    ("supertype", lambda v: super(Box, cls(v))),
+    ("fmterr", lambda v: format(type(type(v).__name__, (int,), {})(1), "??")),
+    ("descriptortype", lambda v: dict.fromkeys.__self__.__dict__["fromkeys"].__get__(None, cls(v))),
+    ("direntry", lambda v: posix.DirEntry.is_dir(v)),
+    ("scanclose", lambda v: type(posix.scandir(".")).close(v)),
+    ("scanexit", lambda v: type(posix.scandir(".")).__exit__(v, None, None, None)),
+    ("signal", signal),
+    ("group", badsplit),
+    ("exc", old),
+    ("warning", badwarning),
+    ("copy", badcopy),
+    ("peek", badpeek),
+    ("read", badread),
+    ("utcoffset", lambda v: baddelta(v).utcoffset()),
+    ("tzname", lambda v: baddelta(v).tzname()),
+    ("ast", lambda v: type(type(v).__name__, (_ast.Constant,), {})(1, 2, 3)),
+    ("star", lambda v: (lambda *a: a)(*v)),
+    ("set", lambda v: type(type(v).__name__, (set,), {})([], [])),
+    ("frozen", lambda v: type(type(v).__name__, (frozenset,), {})([], [])),
+    ("noarg", lambda v: cls(v)(1)),
+    ("frame", lambda v: compile(None, v, "exec")),
+    ("mode", lambda v: compile(None, "x", v)),
+    ("module", lambda v: compile(None, "x", "exec", module=v) if v is not None else None),
+    ("exec", lambda v: exec("", {}, v) if v is not None else None),
+    ("globals", lambda v: exec("", v) if v is not None else None),
+])
+for label, value in values():
+    try:
+        __lazy_import__("sys", globals(), {}, (value,))
+    except Exception as exc:
+        print("lazyitem", label, type(exc).__name__, ascii(str(exc)), flush=True)

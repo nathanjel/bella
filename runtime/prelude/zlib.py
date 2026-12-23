@@ -27,6 +27,9 @@ try:
     _repr_text                                   # noqa: B018  # %R: the characters of an object's repr, an exact str (RL-748's class)
     _is_view                                     # noqa: B018  # the object is a memoryview, whatever builtins.memoryview is now
 except NameError:
+    def _arg_type(value: object) -> str:
+        return "None" if value is None else _tp_name(value).encode()[:50].decode("utf-8", "ignore")
+
 
     def _is_view(value: object) -> bool:         # a stand-in for CPython's run of this file
         return type(value) is memoryview
@@ -43,8 +46,9 @@ except NameError:
     _unpack_keywords: Callable[..., Any] = _missing
     _warn: Callable[..., Any] = _missing
 
-    def _tp_name(o: object) -> str:
-        return type(o).__name__
+    def _tp_name(o: object, limit: int | None = None) -> str:
+        name = type(o).__name__
+        return name.encode()[:limit].decode("utf-8", "ignore")
 
     def _number_index(o: object) -> int:
         import operator
@@ -122,7 +126,7 @@ def _buffer(value: object) -> bytes:             # Py_buffer: bytes, bytearray; 
         return _buffer_bytes(value)
     if _has_slot(value, "__buffer__"):
         _bella_refuse("[P2+] the buffer protocol (__buffer__)")
-    raise TypeError("a bytes-like object is required, not '" + _tp_name(value) + "'")
+    raise TypeError("a bytes-like object is required, not '" + _tp_name(value, 100) + "'")
 
 
 def _int(value: object) -> int:                  # the clinic's int: PyLong_AsInt after __index__
@@ -144,7 +148,7 @@ def _ssize(value: object, name: str, allow_negative: bool) -> int:   # Py_ssize_
 def _unsigned(value: object, name: str) -> int:   # unsigned_int(bitwise=True): the low 32 bits; what neither a C int nor an unsigned holds is deprecated
     if not issubclass(type(value), int):
         if not _has_slot(value, "__index__"):
-            raise TypeError("'" + _tp_name(value) + "' object cannot be interpreted as an integer")
+            raise TypeError("'" + _tp_name(value, 200) + "' object cannot be interpreted as an integer")
     n = _number_index(value)
     if not -2147483648 <= n <= _UINT_MAX:        # PyLong_AsNativeBytes wanted more than the four bytes
         _warn("integer value out of range", "DeprecationWarning")
@@ -706,7 +710,7 @@ def _combine(fname: str, args: tuple[object, ...], kwds: dict[str, object]) -> i
     c1 = _unsigned(args[0], fname)
     c2 = _unsigned(args[1], fname)
     if not issubclass(type(args[2]), int):
-        raise TypeError(fname + "() argument 3 must be int, not " + _tp_name(args[2]))
+        raise TypeError(fname + "() argument 3 must be int, not " + _arg_type(args[2]))
     length = int.__index__(args[2])  # type: ignore[arg-type]
     if length > _MAXSIZE or length < -_MAXSIZE - 1:
         raise OverflowError("Python int too large to convert to C ssize_t")

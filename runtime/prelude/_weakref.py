@@ -32,6 +32,9 @@ try:
     _del_at                                      # noqa: B018  # (dict, index): the entry gone, nothing compared (delitem_common)
     _class_reference_hash                        # noqa: B018  # a class's kept hash, which _abc's look-ups use; None for no class (RL-1047)
 except NameError:
+    def _arg_type(value: object) -> str:
+        return "None" if value is None else _tp_name(value).encode()[:50].decode("utf-8", "ignore")
+
     from collections.abc import Callable
     from typing import Any
 
@@ -101,7 +104,7 @@ def _get_or_create(cls: type, ob: object, callback: object) -> object:   # get_o
 
 def _receiver(self: object, name: str) -> None:   # wrapperdescr_call
     if not issubclass(type(self), ReferenceType):
-        raise TypeError("descriptor '" + name + "' requires a 'weakref.ReferenceType' object but received a '" + _tp_name(self) + "'")
+        raise TypeError("descriptor '" + name + "' requires a 'weakref.ReferenceType' object but received a '" + _tp_name(self, 100) + "'")
 
 
 class ReferenceType:
@@ -325,7 +328,7 @@ def _proxy_iter(self: object) -> object:
 def _proxy_next(self: object) -> object:
     obj = _unwrap(self)
     if not _has_slot(obj, "__next__"):           # PyIter_Check: the slot, which binds nothing (RL-647)
-        raise TypeError("Weakref proxy referenced a non-iterator '" + _tp_name(obj) + "' object")
+        raise TypeError("Weakref proxy referenced a non-iterator '" + _tp_name(obj, 200) + "' object")
     return next(obj)                             # type: ignore[call-overload]
 
 
@@ -415,7 +418,7 @@ def _remove_dead_weakref(*args: object, **kwds: object) -> None:   # _PyDict_Del
     _positional("_remove_dead_weakref", len(args), 2, 2)
     dct, key = args
     if not issubclass(type(dct), dict):
-        raise TypeError("_remove_dead_weakref() argument 1 must be dict, not " + ("None" if dct is None else _type_name(dct)))
+        raise TypeError("_remove_dead_weakref() argument 1 must be dict, not " + _arg_type(dct))
     found = _find_hashed(dct, key, _hash_of(key))   # one hash and one lookup, as _PyDict_DelItemIf has them (RL-787)
     if found is None:
         return

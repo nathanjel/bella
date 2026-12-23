@@ -57,8 +57,10 @@ def _tp_name(t: type) -> str:
     """tp_name: the qualified name of a heap type is its __name__; a static type's carries its
     module unless it is a builtin. Read as the C reads the struct: no property of a metaclass is asked."""
     if _type_flags(t) & (1 << 9) or _type_module(t) == "builtins":
-        return str.__str__(_type_name(t))
-    return str.__str__(_type_module(t)) + "." + str.__str__(_type_qualname(t))
+        name = str.__str__(_type_name(t))
+    else:
+        name = str.__str__(_type_module(t)) + "." + str.__str__(_type_qualname(t))
+    return name.encode()[:200].decode("utf-8", "ignore")
 
 
 _ABSENT = object()     # an absent attribute, told apart from one that is None (review 2026-11-02, A7-6)

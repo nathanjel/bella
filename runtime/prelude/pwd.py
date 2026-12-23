@@ -12,6 +12,13 @@ try:
     _has_slot                                    # noqa: B018  # a slot of the type, by its own MRO and dicts: the runtime's (RL-644)
     _repr_text                                   # noqa: B018  # %R: the characters of an object's repr, an exact str (RL-748's class)
 except NameError:
+    def _type_name(value: object, limit: int | None = None) -> str:
+        name = type(value).__name__.rsplit(".", 1)[-1]
+        return name.encode()[:limit].decode("utf-8", "ignore")
+
+    def _arg_type(value: object) -> str:
+        return "None" if value is None else _tp_name(value).encode()[:50].decode("utf-8", "ignore")
+
     from collections.abc import Callable
     from typing import Any
 
@@ -46,9 +53,9 @@ def _one(name: str, args: tuple[object, ...], kwds: dict[str, object]) -> object
 
 def _uid(value: object) -> int | None:           # _Py_Uid_Converter: an int, -1 as uid_t has it, out of range is None (an OverflowError the caller turns into KeyError)
     if issubclass(type(value), float):
-        raise TypeError("uid should be integer, not " + _tp_name(value))
+        raise TypeError("uid should be integer, not " + _type_name(value, 200))
     if not issubclass(type(value), int) and not _has_slot(value, "__index__"):
-        raise TypeError("uid should be integer, not " + _tp_name(value))
+        raise TypeError("uid should be integer, not " + _type_name(value, 200))
     uid = _number_index(value)
     if uid == -1:
         return 2**32 - 1
@@ -75,7 +82,7 @@ def getpwuid(*args: object, **kwds: object) -> object:
 def getpwnam(*args: object, **kwds: object) -> object:
     name = _one("getpwnam", args, kwds)
     if not issubclass(type(name), str):
-        raise TypeError("getpwnam() argument must be str, not " + _tp_name(name))
+        raise TypeError("getpwnam() argument must be str, not " + _arg_type(name))
     encoded = str.encode(name, "utf-8", "surrogateescape")
     if 0 in encoded:
         raise ValueError("embedded null byte")

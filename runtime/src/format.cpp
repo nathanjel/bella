@@ -174,7 +174,7 @@ bool is_sign(char32_t c) { return c == U' ' || c == U'+' || c == U'-'; }
     raise_new("ValueError", std::string("Cannot specify '") + specifier + "' with '" + shown_type(type) + "'.");
 }
 [[noreturn]] void unknown_type(char32_t type, const ClassObject* cls) {
-    raise_new("ValueError", "Unknown format code '" + shown_type(type) + "' for object of type '" + cls->name + "'");
+    raise_new("ValueError", "Unknown format code '" + shown_type(type) + "' for object of type '" + name_cut(cls->name, 200) + "'");
 }
 std::int64_t spec_integer(const Cps& s, std::size_t& pos, std::int64_t& result) {   // get_integer: how many it read
     std::int64_t accumulator = 0, consumed = 0;
@@ -251,7 +251,7 @@ FormatSpec parse_spec(Obj obj, const Str* spec_str, char32_t default_type, char3
         if (end - pos && s[pos] == U',' && f.frac_thousands == LT_UNDERSCORE_LOCALE) comma_and_underscore();
         if (consumed == 0) raise_new("ValueError", "Format specifier missing precision");
     }
-    if (end - pos > 1) raise_new("ValueError", "Invalid format specifier '" + spec_str->text + "' for object of type '" + type_of(obj)->name + "'");
+    if (end - pos > 1) raise_new("ValueError", "Invalid format specifier '" + spec_str->text + "' for object of type '" + name_cut(type_of(obj)->name, 200) + "'");
     if (end - pos == 1) f.type = s[pos++];
     if (f.thousands != LT_NO_LOCALE) {
         switch (f.type) {
@@ -504,7 +504,7 @@ Ref format_complex_field(double re, double im, const FormatSpec& format) {   // 
 const Str* spec_argument(Args a, const char* qualname) {
     onearg(a, qualname);
     const Str* spec = as_str(a.pos(0));
-    if (spec == nullptr) raise_new("TypeError", "__format__() argument must be str, not " + (a.pos(0) == None() ? std::string("None") : type_of(a.pos(0))->name));
+    if (spec == nullptr) raise_new("TypeError", "__format__() argument must be str, not " + bad_argument_type(a.pos(0)));
     return spec;
 }
 }  // namespace
@@ -567,7 +567,7 @@ Ref object_format(Obj obj, const Str* spec) {     // PyObject_Format
     Obj found = type_lookup(type_of(obj), BELLA_NAME("__format__"));
     if (found.is_unset()) {
         refuse_absent_attribute(obj, BELLA_NAME("__format__"));
-        raise_new("TypeError", "Type " + type_of(obj)->name + " doesn't define __format__");
+        raise_new("TypeError", "Type " + name_cut(type_of(obj)->name, 100) + " doesn't define __format__");
     }
     Ref result = call_special(obj, "__format__", {Obj::of(spec)});
     if (as_str(result.get()) == nullptr)
@@ -836,7 +836,7 @@ Ref do_string_format(const Str* self, Obj args, Obj kwargs) {
 
 Ref str_format_m(Obj self, Args a) {              // METH_VARARGS | METH_KEYWORDS
     const Str* s = as_str(self);
-    if (s == nullptr) raise_new("TypeError", "descriptor 'format' for 'str' objects doesn't apply to a '" + type_of(self)->name + "' object");
+    if (s == nullptr) raise_new("TypeError", "descriptor 'format' for 'str' objects doesn't apply to a '" + name_cut(type_of(self)->name, 100) + "' object");
     std::vector<Obj> items;
     for (std::size_t i = 0; i < a.npos; ++i) {
         incref(a.pos(i));
@@ -855,7 +855,7 @@ Ref str_format_m(Obj self, Args a) {              // METH_VARARGS | METH_KEYWORD
 Ref str_format_map_m(Obj self, Args a) {
     onearg(a, "str.format_map");
     const Str* s = as_str(self);
-    if (s == nullptr) raise_new("TypeError", "descriptor 'format_map' for 'str' objects doesn't apply to a '" + type_of(self)->name + "' object");
+    if (s == nullptr) raise_new("TypeError", "descriptor 'format_map' for 'str' objects doesn't apply to a '" + name_cut(type_of(self)->name, 100) + "' object");
     Ref result = do_string_format(s, Obj{}, a.pos(0));
     if (!s->text.empty() && s->text.find_first_of("{}") == std::string::npos) return Ref::share(self);
     return result;

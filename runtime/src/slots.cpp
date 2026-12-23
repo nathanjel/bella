@@ -107,12 +107,12 @@ Ref float_repr(Obj self, Args a) { wrapper_args(a, "__repr__", 0); return str_ne
 Ref float_hash_slot(Obj self, Args a) { wrapper_args(a, "__hash__", 0); return int_from_i64(float_hash(self)); }
 Ref str_mod_slot(Obj self, Args a) {             // unicode_mod: wrap_binaryfunc_l
     wrapper_args(a, "__mod__", 1);
-    if (as_str(self) == nullptr) raise_new("TypeError", "descriptor '__mod__' requires a 'str' object but received a '" + type_of(self)->name + "'");
+    if (as_str(self) == nullptr) raise_new("TypeError", "descriptor '__mod__' requires a 'str' object but received a '" + name_cut(type_of(self)->name, 100) + "'");
     return str_mod(self, a.pos(0));
 }
 Ref str_rmod_slot(Obj self, Args a) {            // wrap_binaryfunc_r: a left operand that is no str declines
     wrapper_args(a, "__rmod__", 1);
-    if (as_str(self) == nullptr) raise_new("TypeError", "descriptor '__rmod__' requires a 'str' object but received a '" + type_of(self)->name + "'");
+    if (as_str(self) == nullptr) raise_new("TypeError", "descriptor '__rmod__' requires a 'str' object but received a '" + name_cut(type_of(self)->name, 100) + "'");
     if (as_str(a.pos(0)) == nullptr) return not_implemented();
     return str_mod(a.pos(0), self);
 }
@@ -120,14 +120,14 @@ template <Kind K>
 Ref bytes_mod_slot(Obj self, Args a) {           // bytes_mod, bytearray_mod: wrap_binaryfunc_l
     const char* name = K == Kind::Bytes ? "bytes" : "bytearray";
     wrapper_args(a, "__mod__", 1);
-    if (!is_kind(self, K)) raise_new("TypeError", std::string("descriptor '__mod__' requires a '") + name + "' object but received a '" + type_of(self)->name + "'");
+    if (!is_kind(self, K)) raise_new("TypeError", std::string("descriptor '__mod__' requires a '") + name + "' object but received a '" + name_cut(type_of(self)->name, 100) + "'");
     return bytes_format(self, a.pos(0), K == Kind::ByteArray);
 }
 template <Kind K>
 Ref bytes_rmod_slot(Obj self, Args a) {          // wrap_binaryfunc_r: a left operand of another kind declines
     const char* name = K == Kind::Bytes ? "bytes" : "bytearray";
     wrapper_args(a, "__rmod__", 1);
-    if (!is_kind(self, K)) raise_new("TypeError", std::string("descriptor '__rmod__' requires a '") + name + "' object but received a '" + type_of(self)->name + "'");
+    if (!is_kind(self, K)) raise_new("TypeError", std::string("descriptor '__rmod__' requires a '") + name + "' object but received a '" + name_cut(type_of(self)->name, 100) + "'");
     if (!is_kind(a.pos(0), K)) return not_implemented();
     return bytes_format(a.pos(0), self, K == Kind::ByteArray);
 }

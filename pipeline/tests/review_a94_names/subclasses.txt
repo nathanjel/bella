@@ -1,0 +1,80 @@
+import _collections
+import _functools
+import _io
+import _thread
+import _typing
+from string.templatelib import Template
+import _warnings
+import _weakref
+import re
+import types
+
+
+class OmitSelf(type):
+    def mro(cls):
+        return [object]
+
+
+def subclass(v, base):
+    return type(type(v).__name__, (base,), {})
+
+
+def template(pattern, repl):
+    return replacement
+
+
+def badtemplate(v):
+    global replacement
+    replacement = v
+    return re.compile("(a)").sub(r"\1", "a")
+
+
+def reduce_short(v):
+    obj = type(type(v).__name__, (), {"__slots__": ("slot",), "__slotnames__": []})()
+    return obj.__reduce_ex__(4)
+
+
+def badslot(v):
+    return type(type(v).__name__, (), {"__slotnames__": v})().__getstate__()
+
+
+def source(v):
+    return type(type(v).__name__, (), {"__fspath__": lambda self: v})()
+
+
+old = re._compile_template
+re._compile_template = template
+try:
+    run([
+        ("template", badtemplate),
+        ("metamro", lambda v: OmitSelf(type(v).__name__, (), {})),
+        ("class", lambda v: setattr(1, "__class__", v)),
+        ("dequecls", lambda v: _collections.deque.__new__(subclass(v, list))),
+        ("partialcls", lambda v: _functools.partial.__new__(subclass(v, list))),
+        ("lockcls", lambda v: _thread.RLock.__new__(subclass(v, list))),
+        ("varcls", lambda v: _typing.TypeVar.__new__(subclass(v, list))),
+        ("templatecls", lambda v: Template.__new__(subclass(v, list))),
+        ("propcls", lambda v: property.__new__(subclass(v, list))),
+        ("sentinelcls", lambda v: sentinel.__new__(subclass(v, list))),
+        ("memorycls", lambda v: memoryview.__new__(subclass(v, list))),
+        ("weakcls", lambda v: _weakref.ref.__new__(subclass(v, list))),
+        ("warncls", lambda v: _warnings.warn("message", subclass(v, list))),
+        ("weaksub", lambda v: _weakref.ref(subclass(v, int)())),
+        ("intern", lambda v: sys.intern(subclass(v, str)())),
+        ("fill", lambda v: bytearray().ljust(1, subclass(v, bytes)(b"ab"))),
+        ("fillba", lambda v: bytearray().rjust(1, subclass(v, bytearray)(b"ab"))),
+        ("mapping", lambda v: types.MappingProxyType(subclass(v, list)())),
+        ("fname", lambda v: _io.FileIO(source(v))),
+        ("open", lambda v: _io.open(source(v))),
+        ("reduce", reduce_short),
+        ("slots", badslot),
+        ("format", lambda v: format(type(type(v).__name__, (), {"__format__": lambda self, fmt: v})())),
+        ("fmtint", lambda v: int.__format__(1, subclass(v, int)())),
+        ("equal", lambda v: 42 < subclass(v, bytes)()),
+        ("kwargs", lambda v: str(b"a", encoding=subclass(v, list)())),
+        ("group", lambda v: ExceptionGroup(subclass(v, list)(), [])),
+        ("objnew", lambda v: object.__new__(subclass(v, int))),
+        ("desc", lambda v: str.split(subclass(v, list)())),
+    ])
+finally:
+    re._compile_template = old

@@ -28,8 +28,9 @@ except NameError:
     _bella_new_instance = object.__new__
     _bella_refuse: Callable[..., Any] = _missing
 
-    def _tp_name(o: object) -> str:
-        return type(o).__name__
+    def _tp_name(o: object, limit: int | None = None) -> str:
+        name = type(o).__name__
+        return name.encode()[:limit].decode("utf-8", "ignore")
 
     def _type_fullname(value: object) -> str:    # a stand-in for CPython's run of this file
         cls = type(value)
@@ -311,7 +312,7 @@ in CSV format.
                     break
                 raise StopIteration              # tp_iternext's NULL: a StopIteration of next()'s own, without the input's value
             if not issubclass(type(line), str):
-                raise Error("iterator should return strings, not " + _tp_name(line) + " (the file should be opened in text mode)")
+                raise Error("iterator should return strings, not " + _tp_name(line, 200) + " (the file should be opened in text mode)")
             if self._fields is None:
                 raise Error("iterator has already advanced the reader")
             self._line_num += 1
@@ -586,7 +587,7 @@ def _csv_writerow(self: Writer, seq: object) -> object:  # csv_writerow
     except TypeError:
         pass
     if it is None:
-        raise Error("iterable expected, not " + _tp_name(seq))
+        raise Error("iterable expected, not " + _tp_name(seq, 200))
     self._rec = []
     self._num_fields = 0
     null_field = False

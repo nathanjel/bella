@@ -14,6 +14,9 @@ try:
     _unpack_keywords                             # noqa: B018  # _PyArg_UnpackKeywords
     _tokenizer                                   # noqa: B018  # the tokenizer: "new", "next", "free"
 except NameError:
+    def _arg_type(value: object) -> str:
+        return "None" if value is None else _tp_name(value).encode()[:50].decode("utf-8", "ignore")
+
     from collections.abc import Callable
     from typing import Any
 
@@ -55,7 +58,7 @@ class TokenizerIter:
             encoding = None
         else:
             if not issubclass(type(encoding), str):
-                raise TypeError("tokenizeriter() argument 'encoding' must be str, not " + ("None" if encoding is None else _tp_name(encoding)))
+                raise TypeError("tokenizeriter() argument 'encoding' must be str, not " + _arg_type(encoding))
             if "\0" in str.encode(encoding, "utf-8").decode("utf-8"):   # PyUnicode_AsUTF8AndSize, then the clinic's length check
                 raise ValueError("embedded null character")
         self: TokenizerIter = _bella_new_instance(cls)

@@ -240,7 +240,7 @@ Ref absolute_name(Obj name, Obj globals, std::int64_t level) {
 std::int64_t level_value(Obj level) {             // PyLong_AsInt
     std::int64_t v;
     if (is_int(level) && !int_fits_i64(level, v)) raise_new("OverflowError", "Python int too large to convert to C int");
-    if (!int_fits_i64(level, v)) raise_new("TypeError", "'" + type_of(level)->name + "' object cannot be interpreted as an integer");
+    if (!int_fits_i64(level, v)) raise_new("TypeError", "'" + name_cut(type_of(level)->name, 200) + "' object cannot be interpreted as an integer");
     if (v < INT32_MIN || v > INT32_MAX) raise_new("OverflowError", "Python int too large to convert to C int");
     return v;
 }
@@ -1003,6 +1003,7 @@ void fill_in_python(Module* m, const char* name, const char* types_module, Ref (
         Ref as_is = own(new Builtin("_raise_as_is", i_raise_as_is));   // a pending error goes on as it is, after work the C did meanwhile
         dict_set(ns->dict, Obj::of(BELLA_NAME("_raise_as_is")), as_is.get());
         for (auto [n, fn] : std::initializer_list<std::pair<const char*, NativeFn>>{
+                 {"_arg_type", i_arg_type}, {"_parsed_argument_message", i_parsed_argument_message},
                  {"_set_context", i_set_context}, {"_type_name", i_type_name}, {"_class_name", i_class_name},
                  {"_class_fullname", i_class_fullname}, {"_type_fullname", i_type_fullname}, {"_own_dict", i_own_dict},
                  {"_tp_init_is", i_tp_init_is}, {"_tp_new_is", i_tp_new_is}, {"_is_view", i_is_view}, {"_view_ok", i_view_ok}, {"_view_target", i_view_target}, {"_view_of_memory", i_view_of_memory}, {"_holders", i_holders}, {"_buffer_export", i_buffer_export}, {"_sequence_size", i_sequence_size},
@@ -1608,7 +1609,7 @@ void fill_typing(Module* m) {
     fill_in_python(m, "_typing", "typing", prelude_typing::module_body,
                    {{"_bella_refuse", i_bella_refuse}, {"_tp_name", i_tp_name}, {"_bella_caller_module", i_bella_caller_module},
                     {"_bella_class_set", i_bella_class_set}, {"_bella_bootstrap", i_bella_bootstrap},
-                    {"_sequence_size", i_sequence_size}, {"_sequence_concat", i_sequence_concat}});
+                    {"_sequence_size", i_sequence_size}, {"_sequence_concat", i_sequence_concat}, {"_tp_name", i_tp_name}});
 }
 void fill_posix(Module* m) {
     fill_in_python(m, "posix", "posix", prelude_posix::module_body,
@@ -1625,7 +1626,7 @@ void fill_string(Module* m) {
 }
 void fill_operator(Module* m) {                  // its types are named for `operator`, the module that shows them
     fill_in_python(m, "_operator", "operator", prelude_operator::module_body,
-                   {{"_number_index", i_number_index}, {"_lookup_special", i_lookup_special}, {"_sequence_concat", i_sequence_concat}});
+                   {{"_number_index", i_number_index}, {"_lookup_special", i_lookup_special}, {"_sequence_concat", i_sequence_concat}, {"_tp_name", i_tp_name}});
 }
 
 void set_bootstrap_module(Module* m) { bootstrap_module() = m; }
@@ -1720,7 +1721,7 @@ Ref i_bella_is_builtin(Obj, Args a) {            // one of the runtime's built-i
     if (as_str(a.pos(0)) == nullptr) {           // no str: not among sys.builtin_module_names, and with a function's name given
         if (a.npos == 2)                         // second that function's TypeError, as _imp.is_builtin's (RL-1033)
             raise_new("TypeError", name_arg(a.pos(1))->text + "() argument must be str, not " +
-                                       (a.pos(0) == None() ? std::string("None") : type_of(a.pos(0))->name));
+                                       bad_argument_type(a.pos(0)));
         return Ref::steal(boolean(false));
     }
     const std::string& name = name_arg(a.pos(0))->text;
@@ -1998,7 +1999,7 @@ void import_star(Obj v, Obj locals) {
             if (is_kind(seq, Kind::Dict)) raise_new("TypeError", "dict is not a sequence");
             if (as_str(seq) == nullptr && !is_kind(seq, Kind::List) && !is_kind(seq, Kind::Tuple) && !is_kind(seq, Kind::Range) &&
                 (is_kind(seq, Kind::Set) || type_lookup(type_of(seq), BELLA_NAME("__getitem__")).is_unset()))
-                raise_new("TypeError", "'" + type_of(seq)->name + "' object does not support indexing");
+                raise_new("TypeError", "'" + name_cut(type_of(seq)->name, 200) + "' object does not support indexing");
             name = getitem(seq, index.get());
         } catch (const PyError& e) {
             if (!isinstance(e.exc.get(), exception_class("IndexError"))) rethrow(e);
@@ -2008,11 +2009,11 @@ void import_star(Obj v, Obj locals) {
         if (s == nullptr) {
             Ref modname = getattr(v, BELLA_NAME("__name__"));
             if (as_str(modname.get()) == nullptr)
-                raise_new("TypeError", "module __name__ must be a string, not " + type_of(modname.get())->name);
+                raise_new("TypeError", "module __name__ must be a string, not " + name_cut(type_of(modname.get())->name, 100));
             raise_new("TypeError", std::string(skip_leading_underscores ? "Key" : "Item") + " in " +
                                        name_arg(modname.get())->text + "." +
                                        (skip_leading_underscores ? "__dict__" : "__all__") + " must be str, not " +
-                                       type_of(name.get())->name);
+                                       name_cut(type_of(name.get())->name, 100));
         }
         if (skip_leading_underscores && !s->text.empty() && s->text[0] == '_') continue;
         Ref value = getattr(v, intern(s->text));
@@ -2299,7 +2300,7 @@ Ref lazy_import_module_level(Obj name, Obj builtins, Obj globals, Obj fromlist, 
     Ref list = fromlist.is_unset() ? none_ref() : as_str(fromlist) != nullptr ? tuple_new({fromlist}) : Ref::share(fromlist);
     if (is_kind(list.get(), Kind::Tuple))        // the entire fromlist, before registering any pending imports
         for (Obj item : static_cast<Tuple*>(list.get().object())->items)
-            if (as_str(item) == nullptr) raise_new("TypeError", "Item in ``from list'' must be str, not " + type_of(item)->name);
+            if (as_str(item) == nullptr) raise_new("TypeError", "Item in ``from list'' must be str, not " + name_cut(type_of(item)->name, 200));
     Ref res = lazy_new(true, builtins, abs_name.get(), list.get());
     Ref existing = get_module(abs_name.get());
     const std::string& abs = name_arg(abs_name.get())->text;
@@ -2609,7 +2610,7 @@ namespace {
 Module* as_module(Obj self, const char* method) {
     if (!is_kind(self, Kind::Module))
         raise_new("TypeError", std::string("descriptor '") + method + "' requires a 'module' object but received a '" +
-                                   type_of(self)->name + "'");
+                                   name_cut(type_of(self)->name, 100) + "'");
     return static_cast<Module*>(self.object());
 }
 }  // namespace
@@ -2739,7 +2740,7 @@ Ref module_init_m(Obj self, Args a) {            // module___init___impl: module
     }
     if (!name.is_unset() && unknown != nullptr) unexpected_keyword("module()", unknown, {"name", "doc"});
     if (name.is_unset()) raise_new("TypeError", "module() missing required argument 'name' (pos 1)");
-    if (as_str(name) == nullptr) raise_new("TypeError", "module() argument 'name' must be str, not " + type_of(name)->name);
+    if (as_str(name) == nullptr) raise_new("TypeError", "module() argument 'name' must be str, not " + bad_argument_type(name));
     dict_set(m->dict, Obj::of(BELLA_NAME("__name__")), name);
     dict_set(m->dict, Obj::of(BELLA_NAME("__doc__")), doc.is_unset() ? None() : doc);
     dict_set(m->dict, Obj::of(BELLA_NAME("__package__")), None());

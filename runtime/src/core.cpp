@@ -894,7 +894,7 @@ std::int64_t full_hash(Obj v) {
             return bytes_hash(v);
         }
         case Kind::DictView:                     // keys and items views are unhashable; values views hash by identity
-            if (static_cast<DictView*>(o)->which != DictView::Values) raise_new("TypeError", "unhashable type: '" + type_of(v)->name + "'");
+            if (static_cast<DictView*>(o)->which != DictView::Values) raise_new("TypeError", "unhashable type: '" + name_cut(type_of(v)->name, 200) + "'");
             [[fallthrough]];
         case Kind::Class:                        // a metaclass's own __hash__ decides, as an instance's class's does
             if (has_python_type(v) && type_lookup(type_of(v), BELLA_NAME("__hash__")) != type_lookup(types().object, BELLA_NAME("__hash__")))
@@ -968,7 +968,7 @@ std::int64_t full_hash(Obj v) {
         std::int64_t x;
         return int_fits_i64(r.get(), x) ? x : big_hash(r.get());
     }
-    raise_new("TypeError", "unhashable type: '" + type_of(v)->name + "'");
+    raise_new("TypeError", "unhashable type: '" + name_cut(type_of(v)->name, 200) + "'");
 }
 }  // namespace
 std::uint64_t keyed_hash(std::uint64_t key, const unsigned char* src, std::size_t len) { return siphash13(key, 0, src, len); }   // _Py_KeyedHash
@@ -1340,13 +1340,16 @@ std::int64_t container_hash(Obj key, const char* as) {
 }
 }  // namespace
 void set_unhashable_type(Obj key, const PyError& e) { unhashable_type(key, e, "set element"); }
-std::string name_cut(const std::string& name, std::size_t limit) {
-    if (name.size() <= limit) return name;
-    std::size_t end = limit;                     // a character the cut would split is left out
-    while (end > 0 && (static_cast<unsigned char>(name[end]) & 0xC0) == 0x80) --end;
-    return name.substr(0, end);
-}
 std::string bad_argument_type(Obj v) { return v == None() ? std::string("None") : name_cut(type_of(v)->name, 50); }
+
+// PyArg_Parse builds the message with snprintf before PyErr_SetString decodes it as strict UTF-8.
+// Unlike _PyArg_BadArgument, a split character here raises UnicodeDecodeError on the whole message.
+std::string parsed_argument_message(const std::string& prefix, Obj v) {
+    std::string message = prefix + (v == None() ? "None" : type_of(v)->name.substr(0, 50));
+    unicode_decode(message, nullptr, nullptr);
+    return message;
+}
+
 std::int64_t dict_key_hash(Obj key, const Dict* into) {
     return container_hash(key, into != nullptr && (into->flags & FROZEN_DICT) != 0 ? "frozendict key" : "dict key");
 }

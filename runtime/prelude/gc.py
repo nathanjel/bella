@@ -149,10 +149,10 @@ def get_objects(*args: object, **kwds: object) -> list[object]:   # gc_get_objec
     generation = -1
     if given is not _ABSENT and given is not None:   # _Py_convert_optional_to_ssize_t
         if not _has_slot(given, "__index__"):
-            raise TypeError("argument should be integer or None, not '" + _tp_name(given) + "'")
+            raise TypeError("argument should be integer or None, not '" + _tp_name(given, 200) + "'")
         generation = _number_index(given)
         if generation < _SSIZE_MIN or generation > _SSIZE_MAX:
-            raise OverflowError("cannot fit '" + _tp_name(given) + "' into an index-sized integer")
+            raise OverflowError("cannot fit '" + _tp_name(given, 200) + "' into an index-sized integer")
     if generation >= _NUM_GENERATIONS:
         raise ValueError("generation parameter must be less than the number of available generations (" + str(_NUM_GENERATIONS) + ")")
     if generation < -1:

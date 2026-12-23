@@ -21,6 +21,10 @@ try:
     _bella_refuse                                # noqa: B018  # a stop by name
     _has_slot                                    # noqa: B018  # a slot of the type, by its own MRO and dicts: the runtime's (RL-644)
 except NameError:
+    def _parsed_argument_message(prefix: str, value: object) -> str:
+        name = "None" if value is None else _tp_name(value)
+        return (prefix.encode() + name.encode()[:50]).decode()
+
     from collections.abc import Callable
     from typing import Any
 
@@ -90,10 +94,10 @@ def _name_bytes(value: object) -> object:        # PyArg_Parse's "s#": a str's U
     if issubclass(type(value), bytes):
         return value
     if issubclass(type(value), (bytearray, memoryview)):
-        raise TypeError("lookup() argument must be read-only bytes-like object, not " + _type_name(value))
+        raise TypeError(_parsed_argument_message("lookup() argument must be read-only bytes-like object, not ", value))
     if _has_slot(value, "__buffer__"):
         _bella_refuse("[P2+] the buffer protocol (__buffer__)")
-    raise TypeError("a bytes-like object is required, not '" + _tp_name(value) + "'")
+    raise TypeError("a bytes-like object is required, not '" + _tp_name(value, 100) + "'")
 
 
 # ---- the C's functions: each one serves the module (old is False) and the UCD type (old is True) ----

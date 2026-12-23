@@ -14,6 +14,9 @@ try:
     _class_name                                  # noqa: B018  # _PyType_Name of a class itself
     _type_fullname                               # noqa: B018  # %T: the fully qualified name of an object's type
 except NameError:
+    def _arg_type(value: object) -> str:
+        return "None" if value is None else _tp_name(value).encode()[:50].decode("utf-8", "ignore")
+
     _bella_new_instance = object.__new__
 
     def _tp_name(obj: object) -> str:
@@ -74,7 +77,7 @@ class Interpolation:
         if expression is _ABSENT:
             expression = ""
         elif not issubclass(type(expression), str):
-            raise TypeError("Interpolation() argument 'expression' must be str, not " + _tp_name(expression))
+            raise TypeError("Interpolation() argument 'expression' must be str, not " + _arg_type(expression))
         if conversion is _ABSENT:
             conversion = None
         elif conversion is not None:             # _conversion_converter
@@ -85,7 +88,7 @@ class Interpolation:
         if format_spec is _ABSENT:
             format_spec = ""
         elif not issubclass(type(format_spec), str):
-            raise TypeError("Interpolation() argument 'format_spec' must be str, not " + _tp_name(format_spec))
+            raise TypeError("Interpolation() argument 'format_spec' must be str, not " + _arg_type(format_spec))
         self: Interpolation = _bella_new_instance(args[0])
         self._value = value
         self._expression = expression
@@ -187,7 +190,7 @@ class Template:
 
     def __add__(self, other: object) -> Template:   # sq_concat: _PyTemplate_Concat
         if type(other) is not Template:
-            raise TypeError('can only concatenate string.templatelib.Template (not "' + _tp_name(other) + '") to string.templatelib.Template')
+            raise TypeError('can only concatenate string.templatelib.Template (not "' + _type_fullname(other) + '") to string.templatelib.Template')
         left, right = self._strings, other._strings
         strings = (*left[:-1], str.__add__(left[-1], right[0]), *right[1:])   # template_strings_concat
         return _build(strings, self._interpolations + other._interpolations)

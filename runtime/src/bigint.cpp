@@ -548,7 +548,7 @@ Ref b_divmod(Obj, Args a) {                      // PyNumber_Divmod: binary_op1 
         Ref r = call_special(y, "__rdivmod__", {x}, &found);
         if (found && r.get() != Obj::of(NOTIMPLEMENTED)) return r;
     }
-    raise_new("TypeError", "unsupported operand type(s) for divmod(): '" + tx->name + "' and '" + ty->name + "'");
+    raise_new("TypeError", "unsupported operand type(s) for divmod(): '" + name_cut(tx->name, 100) + "' and '" + name_cut(ty->name, 100) + "'");
 }
 namespace {
 // ternary_op's slots (Objects/abstract.c), for a three-argument power: which nb_power an object's type has. A class of the
@@ -657,7 +657,7 @@ Ref ternary_power(Obj v, Obj w, Obj z) {
         Ref x = call_pow_slot(sz, v, w, z);
         if (!declined(x)) return x;
     }
-    raise_new("TypeError", "unsupported operand type(s) for ** or pow(): '" + type_of(v)->name + "', '" + type_of(w)->name + "', '" + type_of(z)->name + "'");
+    raise_new("TypeError", "unsupported operand type(s) for ** or pow(): '" + name_cut(type_of(v)->name, 100) + "', '" + name_cut(type_of(w)->name, 100) + "', '" + name_cut(type_of(z)->name, 100) + "'");
 }
 }  // namespace
 Ref b_pow(Obj, Args a) {                         // builtin_pow_impl: pow(base, exp, mod=None)
@@ -674,7 +674,7 @@ Ref b_round(Obj, Args a) {                       // builtin_round_impl
     if (given[0].is_unset()) raise_new("TypeError", "round() missing required argument 'number' (pos 1)");
     if (type_lookup(type_of(given[0]), BELLA_NAME("__round__")).is_unset()) {
         refuse_absent_attribute(given[0], BELLA_NAME("__round__"));
-        raise_new("TypeError", "type " + type_of(given[0])->name + " doesn't define __round__ method");
+        raise_new("TypeError", "type " + name_cut(type_of(given[0])->name, 100) + " doesn't define __round__ method");
     }
     if (given[1].is_unset() || given[1] == None()) return call_special(given[0], "__round__", {});
     return call_special(given[0], "__round__", {given[1]});

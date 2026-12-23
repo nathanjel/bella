@@ -209,7 +209,7 @@ Ref float_from_string(Obj v) {                   // PyFloat_FromString
     if (is_bytes_like(v)) return float_from_text(bytes_data(v), v);
     if (is_memoryview(v) && view_simple_ok(v))   // PyBUF_SIMPLE, else the TypeError below; an error shows the view (RL-992)
         return float_from_text(std::string(simple_view(v)), v);
-    raise_new("TypeError", "float() argument must be a string or a real number, not '" + type_of(v)->name + "'");
+    raise_new("TypeError", "float() argument must be a string or a real number, not '" + name_cut(type_of(v)->name, 200) + "'");
 }
 
 bool has_special(Obj v, const char* name) { return !type_lookup(type_of(v), N(name)).is_unset(); }
@@ -474,7 +474,7 @@ Ref from_number_m(Obj cls, Args a) {             // float_from_number_impl
 Ref getformat_m(Obj, Args a) {
     onearg(a, "float.__getformat__");
     const Str* s = as_str(a.pos(0));
-    if (s == nullptr) raise_new("TypeError", "__getformat__() argument must be str, not " + type_of(a.pos(0))->name);
+    if (s == nullptr) raise_new("TypeError", "__getformat__() argument must be str, not " + bad_argument_type(a.pos(0)));
     if (s->text.find('\0') != std::string::npos) raise_new("ValueError", "embedded null character");
     if (s->text != "double" && s->text != "float") raise_new("ValueError", "__getformat__() argument 1 must be 'double' or 'float'");
     return str_new("IEEE, little-endian");
@@ -681,7 +681,7 @@ double float_as_double(Obj op) {                 // PyFloat_AsDouble
         Ref i = int_index_of(op);
         return int_as_double(i.get());
     }
-    raise_new("TypeError", "must be real number, not " + type_of(op)->name);
+    raise_new("TypeError", "must be real number, not " + name_cut(type_of(op)->name, 50));
 }
 
 void init_float() {

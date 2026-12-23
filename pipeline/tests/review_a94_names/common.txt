@@ -1,0 +1,53 @@
+# mypy: ignore-errors
+import sys
+
+
+class SubFloat(float):
+    pass
+
+
+class Box:
+    pass
+
+
+class Path:
+    def __init__(self, value):
+        self.value = value
+
+    def __fspath__(self):
+        return self.value
+
+
+def marker(name):
+    return type(name, (), {"__module__": "markers", "__qualname__": "Outer." + name, "__slots__": ()})()
+
+
+def values():
+    yield "none", None
+    yield "int", 1
+    yield "sub", SubFloat(1)
+    yield "dotted", marker("outer.Dotted")
+    yield "ascii", marker("X" * 60)
+    yield "wide", marker("X" + "界" * 59)
+    for n in (79, 99, 199, 399):
+        yield str(n), marker("X" * n + "界tail")
+
+
+def run(calls):
+    for name, call in calls:
+        for label, value in values():
+            try:
+                result = "value " + type(call(value)).__name__
+            except Exception as exc:
+                message = str(exc)
+                # D-08. Keep the whole name where CPython adds a missing-method hint
+                # or Bella prefixes a ** failure with the called function.
+                if name == "with":
+                    message = message.split("'")[1]
+                elif name == "kwargs":
+                    message = message.split(", not ")[-1]
+                elif name in ("envkeys", "envvalues"):
+                    # Keep both the mapping and its method result, in order.
+                    message = message.replace(" returned a non-iterable (type ", " must return an iterable, not ").removesuffix(")")
+                result = type(exc).__name__ + " " + ascii(message)
+            print(name, label, result, flush=True)

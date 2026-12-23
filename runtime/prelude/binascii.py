@@ -22,6 +22,9 @@ try:
     _is_view                                     # noqa: B018  # the object is a memoryview, whatever builtins.memoryview is now
     _view_ok                                     # noqa: B018  # a memoryview whose simple buffer can be had
 except NameError:
+    def _arg_type(value: object) -> str:
+        return "None" if value is None else _tp_name(value).encode()[:50].decode("utf-8", "ignore")
+
 
     def _is_view(value: object) -> bool:         # a stand-in for CPython's run of this file
         return type(value) is memoryview
@@ -45,8 +48,9 @@ except NameError:
     _warn: Callable[..., Any] = _missing
     _keyword_suggestion: Callable[..., str | None] = _missing
 
-    def _tp_name(o: object) -> str:
-        return type(o).__name__
+    def _tp_name(o: object, limit: int | None = None) -> str:
+        name = type(o).__name__
+        return name.encode()[:limit].decode("utf-8", "ignore")
 
     def _number_index(o: object) -> int:
         import operator
@@ -107,7 +111,7 @@ def _held_ascii(value: object) -> object:        # ascii_buffer_converter's Py_b
 
 def _buffer(value: object) -> bytes:             # Py_buffer: PyObject_GetBuffer, read-only
     if not _is_bytes_like(value):
-        raise TypeError("a bytes-like object is required, not '" + _tp_name(value) + "'")
+        raise TypeError("a bytes-like object is required, not '" + _tp_name(value, 100) + "'")
     return _buffer_bytes(value)
 
 
@@ -117,13 +121,13 @@ def _ascii_buffer(value: object) -> bytes:       # ascii_buffer_converter
             raise ValueError("string argument should contain only ASCII characters")
         return str.encode(value, "ascii")  # type: ignore[arg-type]
     if not _is_bytes_like(value) or (_is_view(value) and not _view_ok(value)):   # a failed buffer is the converter's TypeError (RL-896)
-        raise TypeError("argument should be bytes, buffer or ASCII string, not '" + _tp_name(value) + "'")
+        raise TypeError("argument should be bytes, buffer or ASCII string, not '" + _tp_name(value, 100) + "'")
     return _buffer_bytes(value)
 
 
 def _bytes_arg(function: str, name: str, value: object) -> bytes:   # PyBytesObject: bytes or a subclass
     if not issubclass(type(value), bytes):
-        raise TypeError(function + "() argument '" + name + "' must be bytes, not " + _tp_name(value))
+        raise TypeError(function + "() argument '" + name + "' must be bytes, not " + _arg_type(value))
     return value  # type: ignore[return-value]
 
 

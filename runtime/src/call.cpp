@@ -154,7 +154,7 @@ Ref invoke_method(Method* m, Args a) {
 }
 
 Ref invoke_other(Obj f, Args a) {
-    if (!f.is_object()) raise_new("TypeError", "'" + type_of(f)->name + "' object is not callable");
+    if (!f.is_object()) raise_new("TypeError", "'" + name_cut(type_of(f)->name, 200) + "' object is not callable");
     if (f.object()->kind == Kind::Method) return invoke_method(static_cast<Method*>(f.object()), a);
     // what a callable written in C is given stays the caller's (a class, a built-in, an instance's __call__, which CPython
     // calls with a tuple of the arguments): nothing is taken past here, and only a starred call's tuple goes on
@@ -189,9 +189,9 @@ Ref invoke_other(Obj f, Args a) {
                 if (b->owner != nullptr && !isinstance(a.pos(0), b->owner)) {
                     if (cpython_attribute_kind(b->owner, b->name) == "wrapper_descriptor")   // wrapperdescr_call
                         raise_new("TypeError", "descriptor '" + b->name + "' requires a '" + b->owner->name + "' object but received a '" +
-                                                   type_of(a.pos(0))->name + "'");
+                                                   name_cut(type_of(a.pos(0))->name, 100) + "'");
                     raise_new("TypeError", "descriptor '" + b->name + "' for '" + b->owner->name + "' objects doesn't apply to a '" +
-                                               type_of(a.pos(0))->name + "' object");
+                                               name_cut(type_of(a.pos(0))->name, 100) + "' object");
                 }
                 return call_builtin(b, a.pos(0), Args{a.data + 1, a.npos - 1, a.kwnames, a.nkw});
             }
@@ -235,7 +235,7 @@ Ref invoke_other(Obj f, Args a) {
         Ref bound = bind_found(call, f, Obj::of(type_of(f)));
         return invoke(bound.get(), a);
     }
-    raise_new("TypeError", "'" + type_of(f)->name + "' object is not callable");
+    raise_new("TypeError", "'" + name_cut(type_of(f)->name, 200) + "' object is not callable");
 }
 
 Ref invoke_kw(Obj f, std::initializer_list<Obj> pos, std::initializer_list<const Str*> names,
@@ -740,7 +740,7 @@ Ref b_len(Obj, Args a) {
     bool has = false;
     Ref r = call_special(v, "__len__", {}, &has);
     if (has) return int_from_i64(length_value(r.get()));     // as truth takes it (A9-14)
-    raise_new("TypeError", "object of type '" + type_of(v)->name + "' has no len()");
+    raise_new("TypeError", "object of type '" + name_cut(type_of(v)->name, 200) + "' has no len()");
 }
 }  // namespace
 std::int64_t object_size(Obj v) {                // PyObject_Size: len()'s answer, its errors
@@ -758,7 +758,7 @@ Ref b_format(Obj, Args a) {
     clinic(a, "format", "format", 1, 2);
     Obj spec = a.npos > 1 ? a.pos(1) : Obj{};
     const Str* s = spec.is_unset() ? BELLA_NAME("") : as_str(spec);
-    if (s == nullptr) raise_new("TypeError", "format() argument 2 must be str, not " + (spec == None() ? std::string("None") : type_of(spec)->name));
+    if (s == nullptr) raise_new("TypeError", "format() argument 2 must be str, not " + bad_argument_type(spec));
     return object_format(a.pos(0), s);
 }
 Ref b_ascii(Obj, Args a) {
@@ -897,7 +897,7 @@ Ref b_isinstance(Obj, Args a) {
 }
 Ref attr_name(Obj of, Obj v) {
     const Str* s = as_str(v);
-    if (s == nullptr) raise_new("TypeError", "attribute name must be string, not '" + type_of(v)->name + "'");
+    if (s == nullptr) raise_new("TypeError", "attribute name must be string, not '" + name_cut(type_of(v)->name, 200) + "'");
     refuse_own_hash_name(v);
     refuse_name_beside_own_key(of, v);
     return Ref::share(Obj::of(intern(s->text)));
@@ -1476,7 +1476,7 @@ Ref b_next(Obj, Args a) {
     }
     if (!is_kind(a.pos(0), Kind::Iterator)) {    // builtin_next: the __next__ the type has, even None
         if (type_lookup(type_of(a.pos(0)), BELLA_NAME("__next__")).is_unset())
-            raise_new("TypeError", "'" + type_of(a.pos(0))->name + "' object is not an iterator");
+            raise_new("TypeError", "'" + name_cut(type_of(a.pos(0))->name, 200) + "' object is not an iterator");
         try {
             return call_special(a.pos(0), "__next__", {});
         } catch (const PyError& e) {
@@ -1503,7 +1503,7 @@ Ref b_abs(Obj, Args a) {                      // PyNumber_Absolute: the int's ow
     bool has = false;
     Ref r = call_special(v, "__abs__", {}, &has);
     if (has) return r;
-    raise_new("TypeError", "bad operand type for abs(): '" + type_of(v)->name + "'");
+    raise_new("TypeError", "bad operand type for abs(): '" + name_cut(type_of(v)->name, 200) + "'");
 }
 Ref sys_exception(Obj, Args a) {                  // sys_exception_impl: what is being handled, innermost first
     noargs(a, "sys.exception");
@@ -1620,7 +1620,7 @@ Ref sys_getsizeof(Obj, Args a) {                  // sys_getsizeof, _PySys_GetSi
     try {
         bool has = false;
         Ref size = call_special(object, "__sizeof__", {}, &has);
-        if (!has) raise_new("TypeError", "Type " + type_of(object)->name + " doesn't define __sizeof__");
+        if (!has) raise_new("TypeError", "Type " + name_cut(type_of(object)->name, 100) + " doesn't define __sizeof__");
         if (!is_int(size.get())) raise_new("TypeError", "an integer is required");   // PyLong_AsSsize_t
         std::int64_t fits = 0;
         if (!int_fits_i64(size.get(), fits)) raise_new("OverflowError", "Python int too large to convert to C ssize_t");
@@ -1635,7 +1635,7 @@ Ref sys_audit(Obj, Args a) {                      // sys_audit: no hook can be a
     if (a.nkw != 0) raise_new("TypeError", "sys.audit() takes no keyword arguments");
     if (a.npos == 0) raise_new("TypeError", "audit expected at least 1 argument, got 0");
     const Str* event = as_str(a.pos(0));
-    if (event == nullptr) raise_new("TypeError", "audit() argument 1 must be str, not " + type_of(a.pos(0))->name);
+    if (event == nullptr) raise_new("TypeError", "audit() argument 1 must be str, not " + bad_argument_type(a.pos(0)));
     Ref encode = getattr(a.pos(0), BELLA_NAME("encode"));    // the argument's conversion: a surrogate fails it
     invoke(encode.get(), {});
     if (event->text.find('\0') != std::string::npos) raise_new("ValueError", "embedded null character");
@@ -1711,7 +1711,7 @@ Ref b_print(Obj, Args a) {
     } else {
         file = Ref::share(given[2]);
     }
-    auto tp_name = [](Obj v) { const std::string& n = type_of(v)->name; return n.size() > 200 ? n.substr(0, 200) : n; };
+    auto tp_name = [](Obj v) { return name_cut(type_of(v)->name, 200); };
     if (!sep.is_unset() && !is_subclass(type_of(sep), types().str))
         raise_new("TypeError", "sep must be None or a string, not " + tp_name(sep));
     if (!end.is_unset() && !is_subclass(type_of(end), types().str))
@@ -1831,8 +1831,8 @@ Ref sys_getfilesystemencodeerrors(Obj, Args a) {
 Ref sys_intern(Obj, Args a) {                     // sys_intern_impl: the str every equal one gives; a str subclass's cannot be
     onearg(a, "sys.intern");
     const Str* s = as_str(a.pos(0));
-    if (s == nullptr) raise_new("TypeError", "intern() argument must be str, not " + fully_qualified_name(type_of(a.pos(0))));
-    if (!is_exact_str(a.pos(0))) raise_new("TypeError", "can't intern " + type_of(a.pos(0))->name);
+    if (s == nullptr) raise_new("TypeError", "intern() argument must be str, not " + bad_argument_type(a.pos(0)));
+    if (!is_exact_str(a.pos(0))) raise_new("TypeError", "can't intern " + name_cut(type_of(a.pos(0))->name, 400));
     return Ref::share(Obj::of(intern(std::string_view(s->text))));
 }
 }  // namespace
@@ -1898,7 +1898,7 @@ Ref b_ord(Obj, Args a) {
         return Ref::steal(Obj::small(static_cast<unsigned char>(b[0])));
     }
     const Str* s = as_str(a.pos(0));
-    if (s == nullptr) raise_new("TypeError", "ord() expected string of length 1, but " + type_of(a.pos(0))->name + " found");
+    if (s == nullptr) raise_new("TypeError", "ord() expected string of length 1, but " + name_cut(type_of(a.pos(0))->name, 200) + " found");
     if (s->length != 1)
         raise_new("TypeError", "ord() expected a character, but string of length " + std::to_string(s->length) + " found");
     return Ref::steal(Obj::small(static_cast<std::int64_t>(s->at(0))));
@@ -1926,9 +1926,9 @@ Ref c_str(Obj, Args a) {                         // unicode_new_impl
         *slot = a.kw(k);
     }
     if (!encoding.is_unset() && as_str(encoding) == nullptr)
-        raise_new("TypeError", "str() argument 'encoding' must be str, not " + type_of(encoding)->name);
+        raise_new("TypeError", "str() argument 'encoding' must be str, not " + (a.nkw ? bad_argument_type(encoding) : fully_qualified_name(type_of(encoding))));
     if (!errors.is_unset() && as_str(errors) == nullptr)
-        raise_new("TypeError", "str() argument 'errors' must be str, not " + type_of(errors)->name);
+        raise_new("TypeError", "str() argument 'errors' must be str, not " + (a.nkw ? bad_argument_type(errors) : fully_qualified_name(type_of(errors))));
     if (x.is_unset()) return str_new("");
     if (encoding.is_unset() && errors.is_unset()) return str_of(x);
     if (as_str(x) != nullptr) raise_new("TypeError", "decoding str is not supported");
@@ -1977,7 +1977,7 @@ Ref str_join(Obj self, Args a) {
     for (std::size_t i = 0; i < items.size(); ++i) {
         const Str* s = as_str(items[i]);
         if (s == nullptr)
-            raise_new("TypeError", "sequence item " + std::to_string(i) + ": expected str instance, " + type_of(items[i])->name + " found");
+            raise_new("TypeError", "sequence item " + std::to_string(i) + ": expected str instance, " + name_cut(type_of(items[i])->name, 80) + " found");
         if (i > 0) out += sep->text;
         out += s->text;
     }
@@ -2762,7 +2762,7 @@ Ref i_special(Obj, Args a) {                    // _PyObject_LookupSpecial, as t
     const Str* name = name_arg(a.pos(1));
     Obj found = type_lookup(type_of(obj), intern(name->text));
     if (found.is_unset())
-        raise_new("TypeError", "'" + type_of(obj)->name + "' object does not support the context manager protocol");
+        raise_new("TypeError", "'" + fully_qualified_name(type_of(obj)) + "' object does not support the context manager protocol");
     // bound as any attribute of the type is: a function is a method of the object, a prelude's built-in function has no
     // __get__ and stays as it is, and a descriptor's __get__ is called as a method of it (review A39, RL-877)
     if (is_kind(found, Kind::PyFunction) && !presents_as_builtin(found)) return own(new Method(found, obj));
@@ -2834,7 +2834,7 @@ Ref i_buffer_bytes(Obj, Args a) {
     if (is_kind(v, Kind::Bytes) && !has_attributes(v.object())) return Ref::share(v);
     if (is_memoryview(v)) return bytes_new(simple_view(v));   // PyObject_GetBuffer(PyBUF_SIMPLE): contiguous, or BufferError
     if (!is_kind(v, Kind::Bytes) && !is_kind(v, Kind::ByteArray))
-        raise_new("TypeError", "a bytes-like object is required, not '" + type_of(v)->name + "'");
+        raise_new("TypeError", "a bytes-like object is required, not '" + name_cut(type_of(v)->name, 100) + "'");
     return bytes_new(static_cast<BytesObject*>(v.object())->data);
 }
 // An error that was pending while the C did something else (cleared a field, let a reference go) and then returned NULL:
@@ -2860,9 +2860,19 @@ std::string short_type_name(const ClassObject* c) {
     return dot == std::string::npos ? c->name : c->name.substr(dot + 1);
 }
 }  // namespace
+Ref i_arg_type(Obj, Args a) {
+    positional_only(a, "_arg_type", 1, 1);
+    return str_new(bad_argument_type(a.pos(0)));
+}
+Ref i_parsed_argument_message(Obj, Args a) {
+    positional_only(a, "_parsed_argument_message", 2, 2);
+    return str_new(parsed_argument_message(name_arg(a.pos(0))->text, a.pos(1)));
+}
 Ref i_type_name(Obj, Args a) {
-    positional_only(a, "_type_name", 1, 1);
-    return str_new(short_type_name(type_of(a.pos(0))));
+    positional_only(a, "_type_name", 1, 2);
+    std::string name = short_type_name(type_of(a.pos(0)));
+    if (a.npos == 2) name = name_cut(name, index_value(a.pos(1)));
+    return str_take(std::move(name));
 }
 Ref i_class_name(Obj, Args a) {
     positional_only(a, "_class_name", 1, 1);
@@ -3083,7 +3093,7 @@ Ref i_call_args_tuple(Obj, Args a) {             // _MAKE_CALLARGS_A_TUPLE: f(*v
     if (type_lookup(type_of(v), BELLA_NAME("__iter__")).is_unset() && !has_sq_item(v) &&
         !is_kind(v, Kind::List) && !is_kind(v, Kind::Dict) && !is_kind(v, Kind::Set) && !is_kind(v, Kind::Range) &&
         !is_kind(v, Kind::Iterator) && !is_kind(v, Kind::DictView) && as_str(v) == nullptr)
-        raise_new("TypeError", "Value after * must be an iterable, not " + type_of(v)->name);
+        raise_new("TypeError", "Value after * must be an iterable, not " + name_cut(type_of(v)->name, 200));
     std::vector<Ref> items;
     Ref it = iter(v);
     for (;;) {
@@ -3681,7 +3691,7 @@ struct Records {
     std::unordered_set<const Object*> seen;      // _seen
     Record* make(Obj exc) {                       // TracebackException.__init__, as far as the report reads it
         if (!is_kind(exc, Kind::Instance) || !is_subclass(type_of(exc), exception_class("BaseException")))
-            raise_new("AttributeError", "'" + type_of(exc)->name + "' object has no attribute '__traceback__'");   // a group's part that is no exception
+            raise_new("AttributeError", "'" + name_cut(type_of(exc)->name, 100) + "' object has no attribute '__traceback__'");   // a group's part that is no exception
         seen.insert(exc.object());
         auto r = std::make_unique<Record>();
         r->exc = Ref::share(exc);
@@ -3703,7 +3713,7 @@ struct Records {
             r->type_name = shown_text(qualname.get());
         } else {
             const Str* qual = as_str(qualname.get());
-            if (qual == nullptr) raise_new("TypeError", "can only concatenate str (not \"" + type_of(qualname.get())->name + "\") to str");
+            if (qual == nullptr) raise_new("TypeError", "can only concatenate str (not \"" + name_cut(type_of(qualname.get())->name, 200) + "\") to str");
             r->type_name = (mod != nullptr ? mod->text : std::string("<unknown>")) + "." + qual->text;
         }
         if (is_subclass(type_of(exc), exception_class("SyntaxError"))) {
@@ -4814,7 +4824,7 @@ int run_program(int argc, char** argv, ModuleBody main_body, const char* main_fi
                     Ref as_is = own(new Builtin("_raise_as_is", i_raise_as_is));
                     put(pm->dict, "_raise_as_is", as_is.get());
                     for (auto [n, fn] : std::initializer_list<std::pair<const char*, NativeFn>>{
-                             {"_set_context", i_set_context}, {"_type_name", i_type_name}, {"_class_name", i_class_name},
+                             {"_set_context", i_set_context}, {"_arg_type", i_arg_type}, {"_type_name", i_type_name}, {"_class_name", i_class_name},
                              {"_class_fullname", i_class_fullname}, {"_type_fullname", i_type_fullname},
                              {"_is_c_type", i_is_c_type}, {"_own_dict", i_own_dict}, {"_tp_init_is", i_tp_init_is}, {"_tp_new_is", i_tp_new_is},
                              {"_sequence_size", i_sequence_size}, {"_sequence_repeat", i_sequence_repeat}, {"_method_new", i_method_new}, {"_star_tuple", i_star_tuple},
@@ -5059,7 +5069,7 @@ int run_program(int argc, char** argv, ModuleBody main_body, const char* main_fi
                     Ref given = text_of(encoding);
                     Ref codec = invoke(codec_hooks().lookup.get(), {given.get()});
                     encoding_name = getattr(codec.get(), BELLA_NAME("name"));
-                    if (!is_kind(encoding_name.get(), Kind::Str)) raise_new("TypeError", std::string("a bytes-like object is required, not '") + type_of(encoding_name.get())->name + "'");
+                    if (!is_kind(encoding_name.get(), Kind::Str)) raise_new("TypeError", std::string("a bytes-like object is required, not '") + name_cut(type_of(encoding_name.get())->name, 100) + "'");
                 } catch (const PyError& e) {
                     fatal_while_starting("init_stdio_encoding", "failed to get the Python codec name of the stdio encoding", e.exc.get());
                 }

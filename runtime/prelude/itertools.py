@@ -33,6 +33,9 @@ try:
     _tp_name                                     # noqa: B018  # Py_TYPE(obj)->tp_name
     _class_fullname                              # noqa: B018  # %N: the fully qualified name of a class
 except NameError:
+    def _arg_type(value: object) -> str:
+        return "None" if value is None else _tp_name(value).encode()[:50].decode("utf-8", "ignore")
+
     from collections.abc import Callable
     from typing import Any
 
@@ -54,8 +57,9 @@ except NameError:
     def _type_name(value: object) -> str:        # a stand-in for CPython's run of this file
         return type(value).__name__
 
-    def _tp_name(value: object) -> str:          # a stand-in for CPython's run of this file
-        return type(value).__name__
+    def _tp_name(value: object, limit: int | None = None) -> str:          # a stand-in for CPython's run of this file
+        name = type(value).__name__
+        return name.encode()[:limit].decode("utf-8", "ignore")
 
     def _class_fullname(cls: type) -> str:       # a stand-in for CPython's run of this file
         return cls.__module__ + "." + cls.__qualname__
@@ -130,7 +134,7 @@ def _noargs_self(args: tuple[object, ...], kwds: dict[str, object], cls: type, n
     if not args:                                 # a method descriptor's checks, then the method's
         raise TypeError("unbound method " + shown + "." + name + "() needs an argument")
     if not issubclass(type(args[0]), cls):
-        raise TypeError("descriptor '" + name + "' for '" + _class_fullname(cls) + "' objects doesn't apply to a '" + _tp_name(args[0]) + "' object")
+        raise TypeError("descriptor '" + name + "' for '" + _class_fullname(cls) + "' objects doesn't apply to a '" + _tp_name(args[0], 100) + "' object")
     if kwds:
         raise TypeError(shown + "." + name + "() takes no keyword arguments")
     if len(args) != 1:
@@ -139,7 +143,7 @@ def _noargs_self(args: tuple[object, ...], kwds: dict[str, object], cls: type, n
 
 
 def _bad_argument(function: str, which: str, expected: str, arg: object) -> TypeError:  # _PyArg_BadArgument
-    return TypeError(function + "() " + which + " must be " + expected + ", not " + ("None" if arg is None else _type_name(arg)))
+    return TypeError(function + "() " + which + " must be " + expected + ", not " + _arg_type(arg))
 
 
 def _room_for(n: int) -> None:
@@ -159,7 +163,7 @@ def _ssize(v: object) -> int:                    # a clinic's Py_ssize_t: _PyNum
 def _as_ssize(v: object) -> int:                 # PyNumber_AsSsize_t(v, PyExc_OverflowError)
     i = _number_index(v)
     if not _SSIZE_MIN <= i <= _SSIZE_MAX:
-        raise OverflowError("cannot fit '" + _type_name(v) + "' into an index-sized integer")
+        raise OverflowError("cannot fit '" + _tp_name(v, 200) + "' into an index-sized integer")
     return i
 
 

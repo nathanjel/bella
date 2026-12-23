@@ -29,6 +29,13 @@ try:
     _class_name                                  # noqa: B018  # _PyType_Name of a class itself
     _class_fullname                              # noqa: B018  # %N: the fully qualified name of a class
 except NameError:
+    def _arg_type(value: object) -> str:
+        return "None" if value is None else _tp_name(value).encode()[:50].decode("utf-8", "ignore")
+
+    def _parsed_argument_message(prefix: str, value: object) -> str:
+        name = "None" if value is None else _tp_name(value)
+        return (prefix.encode() + name.encode()[:50]).decode()
+
     from collections.abc import Callable
     from typing import Any, NoReturn
 
@@ -81,7 +88,7 @@ def _method(args: tuple[object, ...], kwds: dict[str, object], cls: type, name: 
     if not args:
         raise TypeError("unbound method " + shown + "." + name + "() needs an argument")
     if not issubclass(type(args[0]), cls):
-        raise TypeError("descriptor '" + name + "' for '" + _class_fullname(cls) + "' objects doesn't apply to a '" + _tp_name(args[0]) + "' object")
+        raise TypeError("descriptor '" + name + "' for '" + _class_fullname(cls) + "' objects doesn't apply to a '" + _tp_name(args[0], 100) + "' object")
     return args[1:]
 
 
@@ -330,7 +337,7 @@ class RLock:
                 raise TypeError("_acquire_restore() argument must be tuple of length 2, not " + str(len(state)))  # type: ignore[arg-type]
         else:
             if not _sequence_check(state) or issubclass(type(state), (str, bytes, bytearray)):
-                raise TypeError("_acquire_restore() argument must be 2-item tuple, not " + ("None" if state is None else _tp_name(state)))
+                raise TypeError(_parsed_argument_message("_acquire_restore() argument must be 2-item tuple, not ", state))
             if len(state) != 2:  # type: ignore[arg-type]
                 raise TypeError("_acquire_restore() argument must be sequence of length 2, not " + str(len(state)))  # type: ignore[arg-type]
             state = tuple(state)  # type: ignore[arg-type]
@@ -339,7 +346,7 @@ class RLock:
             raise OverflowError("Python int too large to convert to C ssize_t")
         owner = state[1]  # type: ignore[index]
         if not issubclass(type(owner), int):
-            raise TypeError("_acquire_restore() argument 2 must be int, not " + _type_name(owner))
+            raise TypeError(_parsed_argument_message("_acquire_restore() argument 2 must be int, not ", owner))
         self = args[0]
         if self._b_count and not _rlock_owned(self):  # type: ignore[attr-defined]
             _bella_refuse(_DEADLOCK)
@@ -398,12 +405,12 @@ class _local:                                    # one thread has one dict, the 
 
     def __setattr__(self, name: str, value: object) -> None:   # local_setattro
         if name == "__dict__":
-            raise AttributeError("'" + _tp_name(self) + "' object attribute '__dict__' is read-only")
+            raise AttributeError("'" + _tp_name(self, 100) + "' object attribute '__dict__' is read-only")
         object.__setattr__(self, name, value)
 
     def __delattr__(self, name: str) -> None:
         if name == "__dict__":
-            raise AttributeError("'" + _tp_name(self) + "' object attribute '__dict__' is read-only")
+            raise AttributeError("'" + _tp_name(self, 100) + "' object attribute '__dict__' is read-only")
         object.__delattr__(self, name)
 
 
@@ -585,7 +592,7 @@ def set_name(*args: object, **kwds: object) -> None:
             raise TypeError("set_name() got an unexpected keyword argument '" + key + "'")
     name = args[0] if args else kwds["name"]
     if not issubclass(type(name), str):
-        raise TypeError("set_name() argument 'name' must be str, not " + _type_name(name))
+        raise TypeError("set_name() argument 'name' must be str, not " + _arg_type(name))
     _bella_refuse("_thread.set_name: the name of a thread (the threads milestone, [P2+])")
 
 

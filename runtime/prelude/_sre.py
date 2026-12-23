@@ -27,6 +27,9 @@ try:
     _raise_as_is                                 # noqa: B018  # a pending error raised on after the C's work on it, no context taken
     _is_view                                     # noqa: B018  # the object is a memoryview, whatever builtins.memoryview is now
 except NameError:
+    def _arg_type(value: object) -> str:
+        return "None" if value is None else _tp_name(value).encode()[:50].decode("utf-8", "ignore")
+
     from collections.abc import Callable
     from typing import Any
 
@@ -158,12 +161,12 @@ def compile(*args: object, **kwds: object) -> object:  # noqa: A001  # _sre_comp
     pattern, flags, code, groups, groupindex, indexgroup = _unpack("compile", args, kwds, ("pattern", "flags", "code", "groups", "groupindex", "indexgroup"), 6, 6)
     flag_bits = _int(flags)
     if not issubclass(type(code), list):
-        raise TypeError("compile() argument 'code' must be list, not " + _type_name(code))
+        raise TypeError("compile() argument 'code' must be list, not " + _arg_type(code))
     group_count = _ssize(groups)
     if not issubclass(type(groupindex), dict):
-        raise TypeError("compile() argument 'groupindex' must be dict, not " + _type_name(groupindex))
+        raise TypeError("compile() argument 'groupindex' must be dict, not " + _arg_type(groupindex))
     if not issubclass(type(indexgroup), tuple):
-        raise TypeError("compile() argument 'indexgroup' must be tuple, not " + _type_name(indexgroup))
+        raise TypeError("compile() argument 'indexgroup' must be tuple, not " + _arg_type(indexgroup))
     words = _sre_call("code", code)
     isbytes = -1
     if pattern is not None:
@@ -187,7 +190,7 @@ def template(*args: object, **kwds: object) -> object:  # _sre_template_impl
         raise TypeError("template expected 2 arguments, got " + str(len(args)))
     chunks = args[1]
     if not issubclass(type(chunks), list):
-        raise TypeError("template() argument 2 must be list, not " + _type_name(chunks))
+        raise TypeError("template() argument 2 must be list, not " + _arg_type(chunks))
     n = list.__len__(chunks)  # type: ignore[arg-type]
     if n & 1 == 0 or n < 1:
         raise TypeError("invalid template")
@@ -303,7 +306,7 @@ def _compile_template(pattern: object, repl: object) -> object:   # compile_temp
             repl = _buffer_bytes(repl)           # PyBytes_FromObject: the buffer, not __bytes__ (RL-698)
         result = func(pattern, repl)  # type: ignore[operator]
     if type(result) is not SRE_Template:
-        raise RuntimeError("the result of compiling a replacement string is " + _tp_name(result))
+        raise RuntimeError("the result of compiling a replacement string is " + _tp_name(result, 200))
     return result
 
 

@@ -35,8 +35,9 @@ except NameError:
     _float_unpack: Callable[..., float] = _missing
     _keyword_suggestion: Callable[..., str | None] = _missing
 
-    def _tp_name(o: object) -> str:
-        return type(o).__name__
+    def _tp_name(o: object, limit: int | None = None) -> str:
+        name = type(o).__name__
+        return name.encode()[:limit].decode("utf-8", "ignore")
 
     def _number_index(o: object) -> int:
         import operator
@@ -552,7 +553,7 @@ Uses the __trunc__ magic method."""
         return float.__int__(x)  # type: ignore[arg-type]
     result = _special(x, "__trunc__")
     if result is _ABSENT:
-        raise TypeError("type " + _tp_name(x) + " doesn't define __trunc__ method")
+        raise TypeError("type " + _tp_name(x, 100) + " doesn't define __trunc__ method")
     return result
 
 

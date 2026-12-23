@@ -21,8 +21,7 @@ inline bool space(char32_t c) { return c == ' ' || c == '\t' || c == '\n' || c =
 
 // Py_TYPE(v)->tp_name as "%.Ns" writes it
 std::string tp_name(Obj v, std::size_t n) {
-    const std::string& name = type_of(v)->name;
-    return name.size() > n ? name.substr(0, n) : name;
+    return name_cut(type_of(v)->name, n);
 }
 
 // %R: the characters of what PyObject_Repr gave (a subclass of str's instance read as its data; RL-748's class)

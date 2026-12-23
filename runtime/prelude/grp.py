@@ -12,6 +12,13 @@ try:
     _has_slot                                    # noqa: B018  # a slot of the type, by its own MRO and dicts: the runtime's (RL-644)
     _repr_text                                   # noqa: B018  # %R: the characters of an object's repr, an exact str (RL-748's class)
 except NameError:
+    def _type_name(value: object, limit: int | None = None) -> str:
+        name = type(value).__name__.rsplit(".", 1)[-1]
+        return name.encode()[:limit].decode("utf-8", "ignore")
+
+    def _arg_type(value: object) -> str:
+        return "None" if value is None else _tp_name(value).encode()[:50].decode("utf-8", "ignore")
+
     from collections.abc import Callable
     from typing import Any
 
@@ -48,9 +55,9 @@ def _argument(name: str, parameter: str, args: tuple[object, ...], kwds: dict[st
 
 def _gid(value: object) -> int:                  # _Py_Gid_Converter: -1 as gid_t has it; what an unsigned long cannot hold is greater than the maximum, what a gid_t cannot is less than the minimum
     if issubclass(type(value), float):
-        raise TypeError("gid should be integer, not " + _tp_name(value))
+        raise TypeError("gid should be integer, not " + _type_name(value, 200))
     if not issubclass(type(value), int) and not _has_slot(value, "__index__"):
-        raise TypeError("gid should be integer, not " + _tp_name(value))
+        raise TypeError("gid should be integer, not " + _type_name(value, 200))
     gid = _number_index(value)
     if gid == -1:
         return 2**32 - 1
@@ -77,7 +84,7 @@ def getgrgid(*args: object, **kwds: object) -> object:
 def getgrnam(*args: object, **kwds: object) -> object:
     name = _argument("getgrnam", "name", args, kwds)
     if not issubclass(type(name), str):
-        raise TypeError("getgrnam() argument 'name' must be str, not " + _tp_name(name))
+        raise TypeError("getgrnam() argument 'name' must be str, not " + _arg_type(name))
     encoded = str.encode(name, "utf-8", "surrogateescape")
     if 0 in encoded:
         raise ValueError("embedded null byte")

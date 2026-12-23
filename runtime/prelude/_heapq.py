@@ -12,6 +12,9 @@ try:
     _bella_refuse                                # noqa: B018  # a facility phase 1 lacks, where it would run
     _tp_name                                     # noqa: B018  # Py_TYPE(o)->tp_name
 except NameError:
+    def _arg_type(value: object) -> str:
+        return "None" if value is None else _tp_name(value).encode()[:50].decode("utf-8", "ignore")
+
     from collections.abc import Callable
     from typing import Any
 
@@ -35,7 +38,7 @@ def _args(fname: str, args: tuple[object, ...], kwds: dict[str, object], count: 
             raise TypeError("_heapq." + fname + "() takes exactly one argument (" + str(len(args)) + " given)")
         raise TypeError(fname + " expected " + str(count) + " arguments, got " + str(len(args)))
     if not issubclass(type(args[0]), list):
-        raise TypeError(fname + "() argument" + (" 1" if count > 1 else "") + " must be list, not " + _tp_name(args[0]))
+        raise TypeError(fname + "() argument" + (" 1" if count > 1 else "") + " must be list, not " + _arg_type(args[0]))
     return list(args)
 
 

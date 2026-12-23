@@ -27,6 +27,9 @@ try:
     _mpd                                         # noqa: B018  # decimal.cpp: libmpdec's calls on packed numbers, by number
     _context_var_type                            # noqa: B018  # Python/context.c's ContextVar, which CPython's C has without an import
 except NameError:
+    def _arg_type(value: object) -> str:
+        return "None" if value is None else _tp_name(value).encode()[:50].decode("utf-8", "ignore")
+
     from collections.abc import Callable
     from typing import Any
 
@@ -2602,7 +2605,7 @@ Raise OverflowError on infinities and a ValueError on NaNs."""
         """Formats the Decimal according to format_spec."""
         fmtarg, override = _unpack_keywords("__format__", _XY, 2, 1, 2, 0, args, kwds, _ABSENT)
         if not issubclass(type(fmtarg), str):
-            raise TypeError("__format__() argument 1 must be str, not " + ("None" if fmtarg is None else _tp_name(fmtarg)))
+            raise TypeError("__format__() argument 1 must be str, not " + _arg_type(fmtarg))
         ctx = _current()
         fmt = str.encode(fmtarg, "utf-8")  # type: ignore[arg-type]
         if fmt and fmt[-1] == 0x4E:

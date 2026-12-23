@@ -1,0 +1,77 @@
+import _abc
+import _warnings
+import math
+import posix
+import warnings
+
+
+def abstract(v):
+    class Base:
+        pass
+    class Child(Base):
+        pass
+    Base.__abstractmethods__ = (v,)
+    _abc._abc_init(Child)
+
+
+def abstract_items(v):
+    class Namespace:
+        def items(self):
+            return v
+
+    class Meta(type):
+        @property
+        def __dict__(cls):
+            return Namespace()
+
+    class Test(metaclass=Meta):
+        pass
+    _abc._abc_init(Test)
+
+
+def environment(v, which):
+    class Env(dict):
+        def keys(self):
+            return v if which == "keys" else []
+
+        def values(self):
+            return v if which == "values" else []
+
+    # parse_envlist rejects the method result. The empty path can never execute.
+    posix.execve("", ["x"], Env())
+
+
+def warn(v, which):
+    old = getattr(warnings, which)
+    filters = warnings.filters[:]
+    try:
+        warnings.filters[:] = [] if which == "defaultaction" else [("once", None, Warning, None, 0)]
+        setattr(warnings, which, v)
+        _warnings.warn_explicit("msg", Warning, "x", 1)
+    finally:
+        setattr(warnings, which, old)
+        warnings.filters[:] = filters
+
+
+run([
+    ("abstract", abstract),
+    ("abstractitems", abstract_items),
+    ("envkeys", lambda v: environment(v, "keys")),
+    ("envvalues", lambda v: environment(v, "values")),
+    ("once", lambda v: warn(v, "onceregistry")),
+    ("action", lambda v: warn(v, "defaultaction")),
+])
+
+original = math.__name__
+try:
+    for name in ("all", "item", "module"):
+        for label, value in values():
+            math.__all__ = value if name == "all" else [value]
+            math.__name__ = value if name == "module" else original
+            try:
+                from math import *
+            except Exception as exc:
+                print(name, label, type(exc).__name__, ascii(str(exc)), flush=True)
+finally:
+    math.__name__ = original
+    del math.__all__

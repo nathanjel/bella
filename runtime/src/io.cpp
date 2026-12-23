@@ -44,8 +44,7 @@ Ref call_method(Obj self, const Str* name, std::initializer_list<Obj> args = {})
     return invoke(method.get(), args);
 }
 std::string tp_name_200(Obj v) {                 // %.200s of Py_TYPE(v)->tp_name
-    const std::string& n = type_of(v)->name;
-    return n.size() > 200 ? n.substr(0, 200) : n;
+    return name_cut(type_of(v)->name, 200);
 }
 bool is_bytes(Obj v) { return is_kind(v, Kind::Bytes); }   // PyBytes_Check: bytes or a subclass's instance
 const std::string& octets(Obj v) { return static_cast<BytesObject*>(v.object())->data; }
@@ -509,7 +508,7 @@ Ref text_readline(Obj, Args a) {
 Ref text_write(Obj, Args a) {                    // s: str, a C string: a str, in UTF-8, with no NUL
     defining_class_args(a, "write", {""}, 1, 1);
     Obj s = a.pos(0);
-    if (!is_subclass(type_of(s), types().str)) raise_new("TypeError", "write() argument 1 must be str, not " + tp_name_200(s));
+    if (!is_subclass(type_of(s), types().str)) raise_new("TypeError", "write() argument 1 must be str, not " + bad_argument_type(s));
     Ref encode = Ref::share(type_lookup(types().str, BELLA_NAME("encode")));   // PyUnicode_AsUTF8AndSize: its UnicodeEncodeError
     Ref utf8 = str_new("utf-8");
     Ref encoded = invoke(encode.get(), {s, utf8.get()});

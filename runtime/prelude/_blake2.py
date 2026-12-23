@@ -41,8 +41,9 @@ except NameError:
     _hash_update: Callable[..., bytes] = _missing
     _hash_digest: Callable[..., bytes] = _missing
 
-    def _tp_name(o: object) -> str:
-        return type(o).__name__
+    def _tp_name(o: object, limit: int | None = None) -> str:
+        name = type(o).__name__
+        return name.encode()[:limit].decode("utf-8", "ignore")
 
     def _number_index(o: object) -> int:
         import operator
@@ -91,7 +92,7 @@ def _py_buffer(value: object) -> bytes:          # key, salt, person: the clinic
         return _buffer_bytes(value)
     if _has_slot(value, "__buffer__"):
         _bella_refuse("[P2+] the buffer protocol (__buffer__)")
-    raise TypeError("a bytes-like object is required, not '" + _tp_name(value) + "'")
+    raise TypeError("a bytes-like object is required, not '" + _tp_name(value, 100) + "'")
 
 
 _index = _number_index                           # PyNumber_Index: the runtime's, with its messages (review G15 #6)

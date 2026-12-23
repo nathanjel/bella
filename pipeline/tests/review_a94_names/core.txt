@@ -1,0 +1,171 @@
+import math
+import operator
+import types
+import codecs
+
+
+def assign(v):
+    v[0] = 1
+
+
+def remove(v):
+    del v[0]
+
+
+def unpack(v):
+    a, b = v
+
+
+def context(v):
+    with v:
+        pass
+
+
+def gen():
+    yield 1
+
+
+def star(v):
+    return [*v]
+
+
+def fn(**kw):
+    pass
+
+
+def attribute(v):
+    return Box().missing if v is None else v.missing
+
+
+run([
+    ("format", lambda v: format(1, v)),
+    ("intformat", lambda v: (1).__format__(v)),
+    ("objformat", lambda v: object().__format__(v)),
+    ("badformat", lambda v: format(v, "QQ")),
+    ("type", lambda v: type(v, (), {})),
+    ("bases", lambda v: type("A", v, {})),
+    ("ns", lambda v: type("A", (), v)),
+    ("typebases", lambda v: type.__new__(type, "A", v, {})),
+    ("slot", lambda v: type("A", (), {"__slots__": (v,)})),
+    ("qualname", lambda v: type("A", (), {"__qualname__": v})),
+    ("classcell", lambda v: type("A", (), {"__classcell__": v})),
+    ("name", lambda v: setattr(Box, "__name__", v)),
+    ("qual", lambda v: setattr(Box, "__qualname__", v)),
+    ("setbases", lambda v: setattr(Box, "__bases__", v)),
+    ("setbase", lambda v: setattr(Box, "__bases__", (v,))),
+    ("dict", lambda v: setattr(Box(), "__dict__", v)),
+    ("note", lambda v: Exception().add_note(v)),
+    ("group", lambda v: ExceptionGroup(v, [ValueError()])),
+    ("proxy", lambda v: types.MappingProxyType(v)),
+    ("module", lambda v: types.ModuleType(v)),
+    ("import", lambda v: __import__(v)),
+    ("super", lambda v: super(v, Box())),
+    ("super2", lambda v: super(Box, v)),
+    ("superinit", lambda v: super(Box).__init__(v)),
+    ("new", lambda v: object.__new__(v)),
+    ("intnew", lambda v: int.__new__(v)),
+    ("typenew", lambda v: type.__new__(v, "A", (), {})),
+    ("descriptor", lambda v: str.lower(v)),
+    ("wrapper", lambda v: str.__str__(v)),
+    ("slotmod", lambda v: str.__mod__(v, 1)),
+    ("rmod", lambda v: bytes.__rmod__(v, 1)),
+    ("descriptorget", lambda v: str.lower.__get__(v, str)),
+    ("attr", lambda v: getattr(Box(), v)),
+    ("objattr", lambda v: object.__getattribute__(Box(), v)),
+    ("setattr", lambda v: object.__setattr__(Box(), v, 1)),
+    ("delattr", lambda v: object.__delattr__(Box(), v)),
+    ("missing", attribute),
+    ("call", lambda v: v()),
+    ("with", context),
+    ("int", lambda v: int(v)),
+    ("float", lambda v: float(v)),
+    ("real", lambda v: math.sqrt(v)),
+    ("complex", lambda v: complex(v)),
+    ("complexreal", lambda v: complex(v, 1)),
+    ("compleximag", lambda v: complex(1, v)),
+    ("floatformat", lambda v: float.__getformat__(v)),
+    ("trunc", lambda v: math.trunc(v)),
+    ("round", lambda v: round(v)),
+    ("abs", lambda v: abs(v)),
+    ("pow", lambda v: pow(3, 2, v)),
+    ("pow1", lambda v: pow(v, 2, 3)),
+    ("neg", lambda v: -v),
+    ("add", lambda v: v + 1),
+    ("less", lambda v: v < 1),
+    ("index", lambda v: operator.index(v)),
+    ("list", lambda v: [] + v),
+    ("tuple", lambda v: () + v),
+    ("str", lambda v: "" + v),
+    ("repeat", lambda v: ["a"] * v),
+    ("concat", lambda v: operator.concat(v, [])),
+    ("contains", lambda v: 1 in v),
+    ("instr", lambda v: v in "x"),
+    ("item", lambda v: v[0]),
+    ("setitem", assign),
+    ("delitem", remove),
+    ("listitem", lambda v: [1][v]),
+    ("tupleitem", lambda v: (1,)[v]),
+    ("stritem", lambda v: "a"[v]),
+    ("rangeitem", lambda v: range(2)[v]),
+    ("byteitem", lambda v: b"a"[v]),
+    ("arrayitem", lambda v: bytearray(b"a")[v]),
+    ("arrayset", lambda v: operator.setitem(bytearray(b"a"), v, 1)),
+    ("iter", lambda v: iter(v)),
+    ("unpack", unpack),
+    ("next", lambda v: next(v)),
+    ("reversed", lambda v: reversed(v)),
+    ("count", lambda v: operator.countOf(v, 1)),
+    ("len", lambda v: len(v)),
+    ("star", star),
+    ("kwargs", lambda v: fn(**v)),
+    ("dictstar", lambda v: {**v}),
+    ("throw", lambda v: gen().throw(v)),
+    ("audit", lambda v: sys.audit(v)),
+    ("intern", lambda v: sys.intern(v)),
+    ("sep", lambda v: print(sep=v, end="")),
+    ("ord", lambda v: ord(v)),
+    ("join", lambda v: "".join([v])),
+    ("startswith", lambda v: "".startswith(v)),
+    ("endswith", lambda v: "".endswith((v,))),
+    ("split", lambda v: "".split(v)),
+    ("strip", lambda v: "".strip(v)),
+    ("find", lambda v: "".find(v)),
+    ("replace", lambda v: "".replace("a", v)),
+    ("ljust", lambda v: "".ljust(1, v)),
+    ("removeprefix", lambda v: "".removeprefix(v)),
+    ("removesuffix", lambda v: "".removesuffix(v)),
+    ("translate2", lambda v: str.maketrans("a", v)),
+    ("translate3", lambda v: str.maketrans("a", "b", v)),
+    ("decode", lambda v: str(v, "ascii")),
+    ("encoding", lambda v: str(b"a", v)),
+    ("errors", lambda v: str(b"a", "ascii", v)),
+    ("bytesfind", lambda v: b"".find(v)),
+    ("bytesprefix", lambda v: b"".startswith(v)),
+    ("bytesfill", lambda v: b"".center(2, v)),
+    ("byteshex", lambda v: bytes.fromhex(v)),
+    ("bytesjoin", lambda v: b"".join([v])),
+    ("bytesadd", lambda v: b"" + v),
+    ("byteextend", lambda v: bytearray().extend(v)),
+    ("bytes", lambda v: bytes(v)),
+    ("bytearray", lambda v: bytearray(v)),
+    ("intbytes", lambda v: int.from_bytes(v)),
+    ("order", lambda v: (1).to_bytes(1, v)),
+    ("charmap", lambda v: codecs.charmap_encode("a", "strict", {97: v})),
+    ("unicodeenc", lambda v: UnicodeEncodeError(v, "", 0, 0, "")),
+    ("unicodedec", lambda v: UnicodeDecodeError("", v, 0, 0, "")),
+    ("unicodetrans", lambda v: UnicodeTranslateError(v, 0, 0, "")),
+    ("strmap", lambda v: "%(a)s" % v),
+    ("strwidth", lambda v: "%*s" % (v, "")),
+    ("strprecision", lambda v: "%.*s" % (v, "")),
+    ("strhex", lambda v: "%x" % v),
+    ("strdecimal", lambda v: "%d" % v),
+    ("strfloat", lambda v: "%f" % v),
+    ("strchar", lambda v: "%c" % v),
+    ("bmap", lambda v: b"%(a)s" % v),
+    ("bwidth", lambda v: b"%*s" % (v, b"")),
+    ("bprecision", lambda v: b"%.*s" % (v, b"")),
+    ("bhex", lambda v: b"%x" % v),
+    ("bfloat", lambda v: b"%f" % v),
+    ("bchar", lambda v: b"%c" % v),
+    ("bbytes", lambda v: b"%b" % v),
+])

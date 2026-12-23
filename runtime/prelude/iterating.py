@@ -23,9 +23,10 @@ except NameError:
     def _sequence_check(obj: object) -> bool:
         return not isinstance(obj, dict) and hasattr(type(obj), "__getitem__")
 
-    def _tp_name(obj: object) -> str:
+    def _tp_name(obj: object, limit: int | None = None) -> str:
         t = type(obj)
-        return t.__name__ if t.__module__ in ("builtins", "__main__") else t.__module__ + "." + t.__name__
+        name = t.__name__ if t.__module__ in ("builtins", "__main__") else t.__module__ + "." + t.__name__
+        return name.encode()[:limit].decode("utf-8", "ignore")
 
     def _lookup_special(obj: object, name: str) -> tuple[object, ...]:
         """Run by CPython (runtime/tests/test_prelude.py): the bound special method in a tuple, or ()."""
@@ -121,10 +122,10 @@ class reversed:
         found = _lookup_special(seq, "__reversed__")
         if found:
             if found[0] is None:
-                raise TypeError("'" + _type_name(seq) + "' object is not reversible")
+                raise TypeError("'" + _tp_name(seq, 200) + "' object is not reversible")
             return found[0]()  # type: ignore[operator]
         if not _sequence_check(seq):
-            raise TypeError("'" + _tp_name(seq) + "' object is not reversible")
+            raise TypeError("'" + _tp_name(seq, 200) + "' object is not reversible")
         self = _bella_new_instance(cls)
         self._index = len(seq) - 1  # type: ignore[arg-type]
         self._seq = seq

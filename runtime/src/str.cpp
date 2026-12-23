@@ -21,7 +21,7 @@ const Str* self_str(Obj self, const char* method) {
     const Str* s = as_str(self);
     if (s == nullptr)
         raise_new("TypeError", std::string("descriptor '") + method + "' for 'str' objects doesn't apply to a '" +
-                                   type_of(self)->name + "' object");
+                                   name_cut(type_of(self)->name, 100) + "' object");
     return s;
 }
 Cps cps_of(const Str* s) {
@@ -70,7 +70,7 @@ void check_positional(Args a, const char* name, std::size_t lo, std::size_t hi) 
 }
 const Str* str_argument(Obj v, const char* name, const char* which) {      // _PyArg_BadArgument
     const Str* s = as_str(v);
-    if (s == nullptr) raise_new("TypeError", std::string(name) + "() " + which + " must be str, not " + (v == None() ? "None" : type_of(v)->name));
+    if (s == nullptr) raise_new("TypeError", std::string(name) + "() " + which + " must be str, not " + bad_argument_type(v));
     return s;
 }
 // _PyEval_SliceIndex: None keeps the default; an int, or an object with __index__
@@ -151,14 +151,14 @@ Ref starts_ends(Obj self, Args a, const char* name, int direction) {
         for (Obj item : static_cast<Tuple*>(sub.object())->items) {
             const Str* p = as_str(item);
             if (p == nullptr)
-                raise_new("TypeError", std::string("tuple for ") + name + " must only contain str, not " + type_of(item)->name);
+                raise_new("TypeError", std::string("tuple for ") + name + " must only contain str, not " + name_cut(type_of(item)->name, 100));
             if (tailmatch(text, Text{p}, start, end, direction)) return Ref::steal(boolean(true));
         }
         return Ref::steal(boolean(false));
     }
     const Str* p = as_str(sub);
     if (p == nullptr)
-        raise_new("TypeError", std::string(name) + " first arg must be str or a tuple of str, not " + type_of(sub)->name);
+        raise_new("TypeError", std::string(name) + " first arg must be str or a tuple of str, not " + name_cut(type_of(sub)->name, 100));
     return Ref::steal(boolean(tailmatch(text, Text{p}, start, end, direction)));
 }
 
@@ -173,7 +173,7 @@ Ref partition_like(Obj self, Args a, const char* name, int direction) {
     const Str* s = self_str(self, name);
     Obj sep = one_argument(a, name);
     const Str* sp = as_str(sep);
-    if (sp == nullptr) raise_new("TypeError", "must be str, not " + type_of(sep)->name);
+    if (sp == nullptr) raise_new("TypeError", "must be str, not " + fully_qualified_name(type_of(sep)));
     Cps text = cps_of(s), cut = cps_of(sp);
     Ref empty = str_new("");
     if (text.size() < cut.size())
@@ -228,7 +228,7 @@ Ref split_like(Obj self, Args a, const char* name, int direction) {
     Obj sep;
     std::int64_t maxsplit;
     split_args(a, name, sep, maxsplit);
-    if (sep != None() && as_str(sep) == nullptr) raise_new("TypeError", "must be str or None, not " + type_of(sep)->name);
+    if (sep != None() && as_str(sep) == nullptr) raise_new("TypeError", "must be str or None, not " + name_cut(type_of(sep)->name, 100));
     if (maxsplit < 0) maxsplit = INT64_MAX;
     Cps text = cps_of(s);
     std::vector<Ref> parts;
@@ -388,7 +388,7 @@ bool is_ascii_space(char c) { return c == ' ' || (c >= '\t' && c <= '\r') || (c 
 // the fill character's converter, convert_uc
 char32_t fill_character(Obj v) {
     const Str* s = as_str(v);
-    if (s == nullptr) raise_new("TypeError", "The fill character must be a unicode character, not " + type_of(v)->name);
+    if (s == nullptr) raise_new("TypeError", "The fill character must be a unicode character, not " + name_cut(type_of(v)->name, 100));
     if (s->length != 1) raise_new("TypeError", "The fill character must be exactly one character long");
     return s->at(0);
 }
@@ -586,7 +586,7 @@ Ref str_removeprefix_m(Obj self, Args a) {
     onearg(a, "str.removeprefix");
     const Str* s = self_str(self, "removeprefix");
     const Str* p = as_str(a.pos(0));
-    if (p == nullptr) raise_new("TypeError", "removeprefix() argument must be str, not " + (a.pos(0) == None() ? std::string("None") : type_of(a.pos(0))->name));
+    if (p == nullptr) raise_new("TypeError", "removeprefix() argument must be str, not " + bad_argument_type(a.pos(0)));
     if (p->text.empty() || !s->text.starts_with(p->text)) return unchanged(self);
     return str_new(std::string_view(s->text).substr(p->text.size()));
 }
@@ -594,7 +594,7 @@ Ref str_removesuffix_m(Obj self, Args a) {
     onearg(a, "str.removesuffix");
     const Str* s = self_str(self, "removesuffix");
     const Str* p = as_str(a.pos(0));
-    if (p == nullptr) raise_new("TypeError", "removesuffix() argument must be str, not " + (a.pos(0) == None() ? std::string("None") : type_of(a.pos(0))->name));
+    if (p == nullptr) raise_new("TypeError", "removesuffix() argument must be str, not " + bad_argument_type(a.pos(0)));
     if (p->text.empty() || !s->text.ends_with(p->text)) return unchanged(self);
     return str_new(std::string_view(s->text).substr(0, s->text.size() - p->text.size()));
 }
@@ -726,7 +726,7 @@ Ref str_getnewargs_m(Obj self, Args a) {
 Ref str_str_m(Obj self, Args a) {                // object_str: a wrapper, of a str itself
     if (a.nkw != 0) raise_new("TypeError", "wrapper __str__() takes no keyword arguments");
     if (a.npos != 0) raise_new("TypeError", "expected 0 arguments, got " + std::to_string(a.npos));
-    if (as_str(self) == nullptr) raise_new("TypeError", "descriptor '__str__' requires a 'str' object but received a '" + type_of(self)->name + "'");
+    if (as_str(self) == nullptr) raise_new("TypeError", "descriptor '__str__' requires a 'str' object but received a '" + name_cut(type_of(self)->name, 100) + "'");
     return unchanged(self);
 }
 Ref str_maketrans_m(Obj, Args a) {               // unicode_maketrans_impl(x, y=NULL, z=NULL, /), a static method
@@ -738,11 +738,11 @@ Ref str_maketrans_m(Obj, Args a) {               // unicode_maketrans_impl(x, y=
     if (a.npos > 1) {
         const Str* first = as_str(x);
         const Str* second = as_str(a.pos(1));
-        if (second == nullptr) raise_new("TypeError", "maketrans() argument 2 must be str, not " + type_of(a.pos(1))->name);
+        if (second == nullptr) raise_new("TypeError", "maketrans() argument 2 must be str, not " + bad_argument_type(a.pos(1)));
         const Str* third = nullptr;
         if (a.npos > 2) {
             third = as_str(a.pos(2));
-            if (third == nullptr) raise_new("TypeError", "maketrans() argument 3 must be str, not " + type_of(a.pos(2))->name);
+            if (third == nullptr) raise_new("TypeError", "maketrans() argument 3 must be str, not " + bad_argument_type(a.pos(2)));
         }
         if (first == nullptr) raise_new("TypeError", "first maketrans argument must be a string if there is a second argument");
         if (first->length != second->length) raise_new("ValueError", "the first two maketrans arguments must have equal length");

@@ -1113,12 +1113,17 @@ def _cell_of(obj: RefObject, owner: RefClass | None, name: str) -> tuple[dict[An
     return obj.inline, name
 
 
+def _name_cut(name: str, limit: int) -> str:
+    """The complete UTF-8 characters in the precision of PyErr_Format's %s."""
+    return name.encode("utf-8")[:limit].decode("utf-8", "ignore")
+
+
 def _member_cells(obj: RefObject, member: SlotDescriptor) -> tuple[dict[Any, Any], Any]:
     """Where a member reads and stores: the cell of its own declaration, whatever name a class has the member under.
     A member applies to the objects of its class and of the classes that derive from it (descr_check): one a class
     that is neither has under a name is a TypeError for a read, a store and a delete alike (RL-563)."""
     if member.owner is not None and member.owner not in obj.cls.mro:
-        raise TypeError(f"descriptor '{member.name}' for '{member.owner.name}' objects doesn't apply to a '{obj.cls.name}' object")
+        raise TypeError(f"descriptor '{member.name}' for '{_name_cut(member.owner.name, 100)}' objects doesn't apply to a '{_name_cut(obj.cls.name, 100)}' object")
     return _cell_of(obj, member.owner, member.name)
 
 
@@ -2081,7 +2086,7 @@ class Runtime:
             return bound(name)
         call = hook.cls.lookup("__call__")
         if call is None:
-            raise TypeError(f"'{hook.cls.name}' object is not callable")
+            raise TypeError(f"'{_name_cut(hook.cls.name, 200)}' object is not callable")
         return call[0](hook, name)
 
     # ---- lookup as a plan ------------------------------------------------------------------
@@ -2476,7 +2481,7 @@ class Runtime:
             self._store_promoted(obj, name, value)
             return
         if not cls.has_dict:
-            raise AttributeError(f"'{cls.name}' object has no attribute '{name}' and no __dict__ for setting new attributes")
+            raise AttributeError(f"'{_name_cut(cls.name, 100)}' object has no attribute '{name}' and no __dict__ for setting new attributes")
         if obj.dict is None:
             obj.dict = RefDict(split=cls)
         old = obj.dict.get(name)
@@ -2540,7 +2545,7 @@ class Runtime:
             decref(old)
             return
         if not cls.has_dict:
-            raise AttributeError(f"'{cls.name}' object has no attribute '{name}' and no __dict__ for setting new attributes")
+            raise AttributeError(f"'{_name_cut(cls.name, 100)}' object has no attribute '{name}' and no __dict__ for setting new attributes")
         raise AttributeError(name)
 
     # ---- a class's call (type_call; phase 2's C4; C-3-106) -------------------------------------------
@@ -2651,7 +2656,7 @@ class Runtime:
         dict shares the instance's inline values)."""
         cls = obj.cls
         if not cls.has_dict:
-            raise AttributeError(f"'{cls.name}' object has no attribute '__dict__'")
+            raise AttributeError(f"'{_name_cut(cls.name, 100)}' object has no attribute '__dict__'")
         if obj.dropped:
             self._settle(obj, split=True)
         elif not obj.exposed and cls.dict_kind != "inline":
@@ -2679,7 +2684,7 @@ class Runtime:
         """obj.__dict__ = d: exposes first, then installs d (which may be shared); the old dict
         is released after the new one is held."""
         if not obj.cls.has_dict:
-            raise AttributeError(f"'{obj.cls.name}' object has no attribute '__dict__'")
+            raise AttributeError(f"'{_name_cut(obj.cls.name, 100)}' object has no attribute '__dict__'")
         if not isinstance(d, dict):
             raise TypeError("__dict__ must be set to a dictionary")
         if not isinstance(d, RefDict):
@@ -2702,7 +2707,7 @@ class Runtime:
         class keeps a shared dict and no values in the object (del_dict sends it here). Not that of an inline class's
         instance, which is del_dict's own."""
         if not obj.cls.has_dict:
-            raise AttributeError(f"'{obj.cls.name}' object has no attribute '__dict__'")
+            raise AttributeError(f"'{_name_cut(obj.cls.name, 100)}' object has no attribute '__dict__'")
         decref(self._let_go(obj))
 
     def _let_go(self, obj: RefObject) -> RefDict:
@@ -2723,7 +2728,7 @@ class Runtime:
         that runs meanwhile already meets the dropped object; what it held goes as the dict it was. What it gets next
         is `_settle`'s: nothing until something is asked of its instance storage. Again, with none, changes nothing."""
         if not obj.cls.has_dict:
-            raise AttributeError(f"'{obj.cls.name}' object has no attribute '__dict__'")
+            raise AttributeError(f"'{_name_cut(obj.cls.name, 100)}' object has no attribute '__dict__'")
         if obj.cls.dict_kind == "plain":
             raise TypeError("cannot delete __dict__")      # PyObject_GenericSetDict: a C type's own dict slot is never deleted
         if obj.cls.dict_kind == "shared":

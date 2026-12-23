@@ -103,7 +103,7 @@ def _receiver(args: tuple[object, ...], cls: type, name: str, shown: str) -> Non
     if not args:
         raise TypeError("unbound method " + shown + "." + name + "() needs an argument")
     if not issubclass(type(args[0]), cls):
-        raise TypeError("descriptor '" + name + "' for '" + _class_fullname(cls) + "' objects doesn't apply to a '" + _tp_name(args[0]) + "' object")
+        raise TypeError("descriptor '" + name + "' for '" + _class_fullname(cls) + "' objects doesn't apply to a '" + _tp_name(args[0], 100) + "' object")
 
 
 def _noargs(args: tuple[object, ...], kwds: dict[str, object], cls: type, name: str, shown: str) -> None:   # METH_NOARGS
@@ -127,7 +127,7 @@ def _wrapper(args: tuple[object, ...], kwds: dict[str, object], cls: type, name:
     if not args:
         raise TypeError("descriptor '" + name + "' of '" + _class_fullname(cls) + "' object needs an argument")
     if not issubclass(type(args[0]), cls):
-        raise TypeError("descriptor '" + name + "' requires a '" + _class_fullname(cls) + "' object but received a '" + _tp_name(args[0]) + "'")
+        raise TypeError("descriptor '" + name + "' requires a '" + _class_fullname(cls) + "' object but received a '" + _tp_name(args[0], 100) + "'")
     if kwds:
         raise TypeError("wrapper " + name + "() takes no keyword arguments")
     if len(args) != count + 1:
@@ -260,7 +260,7 @@ and keywords."""
         given = _star_tuple(args, 1)             # args[1:], or the tuple a starred call handed partial_call as itself (Question 29)
         self = args[0]
         if not issubclass(type(self), partial):
-            raise TypeError("descriptor '__call__' requires a 'functools.partial' object but received a '" + _tp_name(self) + "'")
+            raise TypeError("descriptor '__call__' requires a 'functools.partial' object but received a '" + _tp_name(self, 100) + "'")
         count = self._p_phcount  # type: ignore[attr-defined]
         if len(given) < count:
             raise TypeError("missing positional arguments in 'partial' call; expected at least " + str(count) + ", got " + str(len(given)))
@@ -370,7 +370,7 @@ class KeyWrapper:
             raise TypeError("descriptor '__call__' of 'functools.KeyWrapper' object needs an argument")
         self = args[0]
         if not issubclass(type(self), KeyWrapper):
-            raise TypeError("descriptor '__call__' requires a 'functools.KeyWrapper' object but received a '" + _tp_name(self) + "'")
+            raise TypeError("descriptor '__call__' requires a 'functools.KeyWrapper' object but received a '" + _tp_name(self, 100) + "'")
         given = args[1:]
         if len(given) + len(kwds) > 1:
             raise TypeError("K() takes at most 1 argument (" + str(len(given) + len(kwds)) + " given)")
@@ -600,7 +600,7 @@ cache_info_type:    namedtuple class with the fields:
         elif _has_slot(maxsize_o, "__index__"):   # PyIndex_Check: the type's slot, which no metaclass answers for (RL-616)
             maxsize = _number_index(maxsize_o)
             if maxsize > _SSIZE_MAX or maxsize < -_SSIZE_MAX - 1:
-                raise OverflowError("cannot fit '" + _tp_name(maxsize_o) + "' into an index-sized integer")
+                raise OverflowError("cannot fit '" + _tp_name(maxsize_o, 200) + "' into an index-sized integer")
             if maxsize < 0:
                 maxsize = 0
             kind = "uncached" if maxsize == 0 else "bounded"
@@ -624,7 +624,7 @@ cache_info_type:    namedtuple class with the fields:
         given = _star_tuple(args, 1)             # args[1:], or the tuple a starred call handed lru_cache_call as itself (Question 29)
         self = args[0]
         if not issubclass(type(self), _lru_cache_wrapper):
-            raise TypeError("descriptor '__call__' requires a 'functools._lru_cache_wrapper' object but received a '" + _tp_name(self) + "'")
+            raise TypeError("descriptor '__call__' requires a 'functools._lru_cache_wrapper' object but received a '" + _tp_name(self, 100) + "'")
         kind = self._l_kind  # type: ignore[attr-defined]
         if kind == "uncached":
             _set(self, "_l_misses", self._l_misses + 1)  # type: ignore[attr-defined]

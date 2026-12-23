@@ -217,9 +217,9 @@ Ref call_builtin(Builtin* b, Obj self, Args a) {
 }
 void check_classmethod_type(const Builtin* b, Obj type) {
     if (!is_kind(type, Kind::Class))
-        raise_new("TypeError", "descriptor '" + b->name + "' for type '" + b->owner->name + "' needs a type, not a '" + type_of(type)->name + "' as arg 2");
+        raise_new("TypeError", "descriptor '" + b->name + "' for type '" + b->owner->name + "' needs a type, not a '" + name_cut(type_of(type)->name, 100) + "' as arg 2");
     if (!is_subclass(static_cast<ClassObject*>(type.object()), b->owner))
-        raise_new("TypeError", "descriptor '" + b->name + "' requires a subtype of '" + b->owner->name + "' but received '" + static_cast<ClassObject*>(type.object())->name + "'");
+        raise_new("TypeError", "descriptor '" + b->name + "' requires a subtype of '" + b->owner->name + "' but received '" + name_cut(static_cast<ClassObject*>(type.object())->name, 100) + "'");
 }
 // A method bound to its receiver: what binding makes of a descriptor, in the kind CPython makes
 static Ref bind_builtin(Builtin* b, Obj receiver) {
@@ -234,7 +234,7 @@ static Ref bind_builtin(Builtin* b, Obj receiver) {
 
 void check_member_applies(const SlotDescriptor* d, Obj obj) {   // descr_check
     if (!isinstance(obj, d->owner))
-        raise_new("TypeError", "descriptor '" + d->name->text + "' for '" + d->owner->name + "' objects doesn't apply to a '" + type_of(obj)->name + "' object");
+        raise_new("TypeError", "descriptor '" + d->name->text + "' for '" + name_cut(d->owner->name, 100) + "' objects doesn't apply to a '" + name_cut(type_of(obj)->name, 100) + "' object");
 }
 Ref descr_get(Obj found, Obj obj, Obj type) {
     if (found.is_object()) {
@@ -252,8 +252,8 @@ Ref descr_get(Obj found, Obj obj, Obj type) {
                 }
                 if (is_none(obj)) return Ref::share(found);
                 if (b->owner != nullptr && !isinstance(obj, b->owner))       // method_check (A9-2)
-                    raise_new("TypeError", "descriptor '" + b->name + "' for '" + b->owner->name + "' objects doesn't apply to a '" +
-                                               type_of(obj)->name + "' object");
+                    raise_new("TypeError", "descriptor '" + b->name + "' for '" + name_cut(b->owner->name, 100) + "' objects doesn't apply to a '" +
+                                               name_cut(type_of(obj)->name, 100) + "' object");
                 return bind_builtin(b, obj);
             }
             case Kind::GetSet: {
@@ -261,7 +261,7 @@ Ref descr_get(Obj found, Obj obj, Obj type) {
                 if (is_none(obj)) return Ref::share(found);
                 if (!isinstance(obj, g->owner))
                     raise_new("TypeError", std::string("descriptor '") + g->name + "' for '" + g->owner->name +
-                                               "' objects doesn't apply to a '" + type_of(obj)->name + "' object");
+                                               "' objects doesn't apply to a '" + name_cut(type_of(obj)->name, 100) + "' object");
                 return g->get(obj);
             }
             case Kind::SlotDescriptor: {             // member_get
@@ -335,7 +335,7 @@ Ref descriptor_qualname(Obj self) {              // descr_get_qualname: the type
 void check_descriptor_applies(Obj self, Obj obj) {
     ClassObject* owner = descriptor_owner(self);
     if (!isinstance(obj, owner))
-        raise_new("TypeError", "descriptor '" + descriptor_text(self) + "' for '" + owner->name + "' objects doesn't apply to a '" + type_of(obj)->name + "' object");
+        raise_new("TypeError", "descriptor '" + descriptor_text(self) + "' for '" + name_cut(owner->name, 100) + "' objects doesn't apply to a '" + name_cut(type_of(obj)->name, 100) + "' object");
 }
 Ref getset_set(Obj self, Args a) {
     arity(a, "__set__", 2, 2);
@@ -416,7 +416,7 @@ Ref type_getattr(ClassObject* cls, const Str* name, bool suppress) {
             return invoke(bound.get(), {Obj::of(name)});
         }
     if (suppress) return Ref{};
-    raise_attribute_error(Obj::of(cls), name, "type object '" + cls->name + "' has no attribute '" + name->text + "'");
+    raise_attribute_error(Obj::of(cls), name, "type object '" + name_cut(cls->name, 100) + "' has no attribute '" + name->text + "'");
 }
 
 namespace {
@@ -563,7 +563,7 @@ void type_delattr_generic(ClassObject* cls, const Str* name) {
     if (immutable_type(cls))
         raise_new("TypeError", "cannot set '" + name->text + "' attribute of immutable type '" + cls->name + "'");
     if (!cls->attrs.contains(name))
-        raise_attribute_error(Obj::of(cls), name, "type object '" + cls->name + "' has no attribute '" + name->text + "'");
+        raise_attribute_error(Obj::of(cls), name, "type object '" + name_cut(cls->name, 50) + "' has no attribute '" + name->text + "'");
     cls->del_attr(name);
     if (name == BELLA_NAME("__new__")) update_new_slot(cls);
 }
@@ -607,7 +607,7 @@ Ref generic_getattr(Obj obj, const Str* name, bool suppress) {
     if (suppress) return Ref{};
     // a module too: its own message is module_getattr's (_Py_module_getattro), and this is PyObject_GenericGetAttr, which
     // object.__getattribute__ calls (review F48, RL-1055's `descriptor` row)
-    raise_attribute_error(obj, name, "'" + c->name + "' object has no attribute '" + name->text + "'");
+    raise_attribute_error(obj, name, "'" + name_cut(c->name, 100) + "' object has no attribute '" + name->text + "'");
 }
 
 // ---- special methods ----
@@ -734,7 +734,7 @@ Ref object_new(Obj, Args a) {
     if (excess) {
         if (!allocator_is_objects(cls))          // "type->tp_new != object_new": the slot, not the name's lookup now (RL-810)
             raise_new("TypeError", "object.__new__() takes exactly one argument (the type to instantiate)");
-        if (type_lookup(cls, BELLA_NAME("__init__")) == object_init_fn()) raise_new("TypeError", cls->name + "() takes no arguments");
+        if (type_lookup(cls, BELLA_NAME("__init__")) == object_init_fn()) raise_new("TypeError", name_cut(cls->name, 200) + "() takes no arguments");
     }
     if (cls->abstract) {                          // "', '".join(sorted(cls.__abstractmethods__))
         const Obj* methods = cls->attrs.find(BELLA_NAME("__abstractmethods__"));
@@ -811,7 +811,7 @@ Ref object_init(Obj self, Args a) {
         if (type_lookup(cls, BELLA_NAME("__init__")) != object_init_fn())
             raise_new("TypeError", "object.__init__() takes exactly one argument (the instance to initialize)");
         if (allocator_is_objects(cls))
-            raise_new("TypeError", cls->name + ".__init__() takes exactly one argument (the instance to initialize)");
+            raise_new("TypeError", name_cut(cls->name, 200) + ".__init__() takes exactly one argument (the instance to initialize)");
     }
     return none_ref();
 }
@@ -843,7 +843,7 @@ Ref enter_init(Ref obj, Obj init, Args a) {
         result = call_with_first(init, obj.get(), a);
     }
     if (!is_none(result.get()))
-        raise_new("TypeError", "__init__() should return None, not '" + type_of(result.get())->name + "'");
+        raise_new("TypeError", "__init__() should return None, not '" + name_cut(type_of(result.get())->name, 200) + "'");
     return obj;
 }
 }  // namespace
@@ -864,7 +864,7 @@ PyFunction* init_function(Obj callable, const Code* code) {
     return as_function(init);
 }
 void init_not_none(Obj result) {
-    raise_new("TypeError", "__init__() should return None, not '" + type_of(result)->name + "'");
+    raise_new("TypeError", "__init__() should return None, not '" + name_cut(type_of(result)->name, 200) + "'");
 }
 
 namespace detail {
@@ -938,7 +938,7 @@ Ref type_call(ClassObject* cls, Args a) {
             result = invoke(bound.get(), a);
         }
         if (!is_none(result.get()))
-            raise_new("TypeError", "__init__() should return None, not '" + type_of(result.get())->name + "'");
+            raise_new("TypeError", "__init__() should return None, not '" + name_cut(type_of(result.get())->name, 200) + "'");
     }
     return obj;
 }
@@ -1035,10 +1035,10 @@ bool interned_str(Obj v);
 }  // namespace
 Ref type_new(ClassObject* meta, Obj name_obj, Obj bases_obj, Obj ns_obj, Args kw) {
     const Str* name = as_str(name_obj);
-    if (name == nullptr) raise_new("TypeError", "type.__new__() argument 1 must be str, not " + type_of(name_obj)->name);
+    if (name == nullptr) raise_new("TypeError", parsed_argument_message("type.__new__() argument 1 must be str, not ", name_obj));
     if (!is_exact_str(name_obj)) throw NotImplemented("a class named by a subclass of str (CPython has it; the runtime does not yet)");
     if (!is_kind(bases_obj, Kind::Tuple))
-        raise_new("TypeError", "type.__new__() argument 2 must be tuple, not " + type_of(bases_obj)->name);
+        raise_new("TypeError", parsed_argument_message("type.__new__() argument 2 must be tuple, not ", bases_obj));
     if (!is_kind(ns_obj, Kind::Dict))
         raise_new("TypeError", "type.__new__() argument 3 must be dict or frozendict, not " + fully_qualified_name(type_of(ns_obj)));   // %T
     ClassObject* best = types().object;          // best_base: one instance layout must extend the others; the base that has it
@@ -1113,7 +1113,7 @@ Ref type_new(ClassObject* meta, Obj name_obj, Obj bases_obj, Obj ns_obj, Args kw
         bool base_dict = best->has_dict && !best->dict_without_getset;
         for (Obj item : items) {
             const Str* s = as_str(item);
-            if (s == nullptr) raise_new("TypeError", "__slots__ items must be strings, not '" + type_of(item)->name + "'");
+            if (s == nullptr) raise_new("TypeError", "__slots__ items must be strings, not '" + name_cut(type_of(item)->name, 200) + "'");
             if (!is_identifier(s)) raise_new("TypeError", "__slots__ must be identifiers");   // valid_identifier
             if (s->text == "__weakref__") {          // may_add_weak: the best base has no room
                 bool base_weak = best->has_weakref;
@@ -1194,8 +1194,13 @@ Ref type_new(ClassObject* meta, Obj name_obj, Obj bases_obj, Obj ns_obj, Args kw
             text = text.substr(0, text.find('\0'));
             if (text.find(")\n--\n\n") != std::string_view::npos) made_doc = std::string(text);   // only such a doc has a signature
         }
-    if (!classcell.is_unset() && !is_kind(classcell, Kind::Cell))
-        raise_new("TypeError", "__classcell__ must be a nonlocal cell, not " + type_of(classcell)->name);
+    if (!classcell.is_unset() && !is_kind(classcell, Kind::Cell)) {
+        Ref shown = repr_of(Obj::of(type_of(classcell)));   // type_new_set_classcell: %.200R counts code points
+        const Str* text = name_arg(shown.get());
+        std::string prefix;
+        for (std::size_t i = 0; i < text->length && i < 200; ++i) Str::append_utf8(prefix, text->at(i));
+        raise_new("TypeError", "__classcell__ must be a nonlocal cell, not " + prefix);
+    }
     if (!duplicate.empty() && meta == types().type) raise_new("TypeError", "duplicate base class " + duplicate);   // a metaclass's mro() is asked first
     for (auto& [k, v] : entries) spec.attrs.emplace_back(k->text, v);
     if (Obj sa = dict_get(ns, Obj::of(BELLA_NAME("__static_attributes__"))); is_kind(sa, Kind::Tuple))
@@ -1311,14 +1316,16 @@ Ref type_new(ClassObject* meta, Obj name_obj, Obj bases_obj, Obj ns_obj, Args kw
             Ref r = call_special(v, "__set_name__", {Obj::of(c), Obj::of(k)}, &found);
         } catch (const PyError& e) {
             Ref key = repr_of(Obj::of(k));
-            add_note(e.exc.get(), "Error calling __set_name__ on '" + type_of(v)->name + "' instance " + name_arg(key.get())->text + " in '" + c->name + "'");
+            add_note(e.exc.get(), "Error calling __set_name__ on '" + name_cut(type_of(v)->name, 100) + "' instance " + name_arg(key.get())->text + " in '" + name_cut(c->name, 100) + "'");
             rethrow(e);
         }
     }
     // __init_subclass__ of the class after this one in the MRO (super(type, type)), bound to the new class
     auto own_place = std::find(c->mro.begin(), c->mro.end(), c);
-    if (own_place == c->mro.end())               // a metaclass's mro() left the class out: supercheck
-        raise_new("TypeError", "super(type, obj): obj (type " + c->name + ") is not an instance or subtype of type (" + c->name + ").");
+    if (own_place == c->mro.end()) {             // a metaclass's mro() left the class out: supercheck
+        std::string shown = name_cut(c->name, 200);
+        raise_new("TypeError", "super(type, obj): obj (type " + shown + ") is not an instance or subtype of type (" + shown + ").");
+    }
     for (std::size_t i = static_cast<std::size_t>(own_place - c->mro.begin()) + 1; i < c->mro.size(); ++i) {
         Obj f = c->mro[i]->attrs.find(BELLA_NAME("__init_subclass__")) ? *c->mro[i]->attrs.find(BELLA_NAME("__init_subclass__")) : Obj{};
         if (f.is_unset()) continue;
@@ -1337,7 +1344,7 @@ Ref type_new_builtin(Obj, Args a) {                 // type.__new__(meta, name, 
         raise_new("TypeError", "type.__new__(" + meta->name + "): " + meta->name + " is not a subtype of type");
     if (a.npos != 4) raise_new("TypeError", "type.__new__() takes exactly 3 arguments (" + std::to_string(a.npos - 1) + " given)");
     if (!is_kind(a.pos(2), Kind::Tuple))
-        raise_new("TypeError", "type.__new__() argument 2 must be tuple, not " + type_of(a.pos(2))->name);
+        raise_new("TypeError", parsed_argument_message("type.__new__() argument 2 must be tuple, not ", a.pos(2)));
     // type_new_get_bases: a base that is no type but has __mro_entries__ is the class statement's business (types.new_class)
     for (Obj b : static_cast<Tuple*>(a.pos(2).object())->items)
         if (!is_kind(b, Kind::Class) && !optional_getattr(b, BELLA_NAME("__mro_entries__")).get().is_unset())
@@ -1424,6 +1431,12 @@ Ref str_new_m(Obj, Args a) {                     // unicode_new, unicode_subtype
     ClassObject* cls = new_wrapper_class(a, types().str);
     Args rest{a.data + 1, a.npos - 1, a.kwnames, a.nkw};
     if (rest.npos + rest.nkw > 3) raise_new("TypeError", std::string("str() takes at most 3 ") + (rest.npos == 0 ? "keyword " : "") + "arguments (" + std::to_string(rest.npos + rest.nkw) + " given)");   // not through unicode_vectorcall
+    // unicode_new (including a subclass) always uses the clinic. Only positional calls
+    // of the exact str type use unicode_vectorcall's arg_as_utf8 and its %T.
+    if (!rest.nkw && rest.npos > 1 && as_str(rest.pos(1)) == nullptr)
+        raise_new("TypeError", "str() argument 'encoding' must be str, not " + bad_argument_type(rest.pos(1)));
+    if (!rest.nkw && rest.npos > 2 && as_str(rest.pos(2)) == nullptr)
+        raise_new("TypeError", "str() argument 'errors' must be str, not " + bad_argument_type(rest.pos(2)));
     Ref made = invoke(Obj::of(types().str), rest);
     if (cls == types().str) return made;
     return own(new StrInstance(cls, name_arg(made.get())->text));
@@ -1569,7 +1582,7 @@ Ref number_long(Obj x) {
         Ref copy = bytes_new(simple_view(x));
         return int_from_bytes(copy.get(), 10);
     }
-    raise_new("TypeError", "int() argument must be a string, a bytes-like object or a real number, not '" + type_of(x)->name + "'");
+    raise_new("TypeError", "int() argument must be a string, a bytes-like object or a real number, not '" + name_cut(type_of(x)->name, 200) + "'");
 }
 
 // int.__new__(cls, x=0, /, base=10) (long_new_impl; a subclass's instance carries the value,
@@ -1614,14 +1627,14 @@ Ref type_call_m(Obj self, Args a) {                // type.__call__: what callin
 Ref type_setattr_m(Obj self, Args a) {
     arity(a, "__setattr__", 2, 2);
     const Str* n = as_str(a.pos(0));
-    if (n == nullptr) raise_new("TypeError", "attribute name must be string, not '" + type_of(a.pos(0))->name + "'");
+    if (n == nullptr) raise_new("TypeError", "attribute name must be string, not '" + name_cut(type_of(a.pos(0))->name, 200) + "'");
     type_setattr_generic(as_class(self), intern(n->text), a.pos(1));
     return none_ref();
 }
 Ref type_delattr_m(Obj self, Args a) {
     arity(a, "__delattr__", 1, 1);
     const Str* n = as_str(a.pos(0));
-    if (n == nullptr) raise_new("TypeError", "attribute name must be string, not '" + type_of(a.pos(0))->name + "'");
+    if (n == nullptr) raise_new("TypeError", "attribute name must be string, not '" + name_cut(type_of(a.pos(0))->name, 200) + "'");
     type_delattr_generic(as_class(self), intern(n->text));
     return none_ref();
 }
@@ -1782,7 +1795,7 @@ Ref object_init_subclass(Obj self, Args a) {
 Ref object_setattr(Obj self, Args a) {
     arity(a, "__setattr__", 2, 2);
     const Str* n = as_str(a.pos(0));
-    if (n == nullptr) raise_new("TypeError", "attribute name must be string, not '" + type_of(a.pos(0))->name + "'");
+    if (n == nullptr) raise_new("TypeError", "attribute name must be string, not '" + name_cut(type_of(a.pos(0))->name, 200) + "'");
     refuse_own_hash_name(a.pos(0));              // as the builtin setattr's (the str subclass sweep)
     refuse_subclass_name_store(a.pos(0));
     if (!is_kind(self, Kind::Instance) && !is_subclass_instance(self)) throw NotImplemented("object.__setattr__ on a C++ type's object");
@@ -1800,7 +1813,7 @@ Ref object_setattr(Obj self, Args a) {
 Ref object_delattr(Obj self, Args a) {
     arity(a, "__delattr__", 1, 1);
     const Str* n = as_str(a.pos(0));
-    if (n == nullptr) raise_new("TypeError", "attribute name must be string, not '" + type_of(a.pos(0))->name + "'");
+    if (n == nullptr) raise_new("TypeError", "attribute name must be string, not '" + name_cut(type_of(a.pos(0))->name, 200) + "'");
     refuse_own_hash_name(a.pos(0));              // as the builtin delattr's (the str subclass sweep)
     refuse_name_beside_own_key(self, a.pos(0));
     if (n->text == "__class__") {                // object's data descriptor first, for every object: its setter refuses (RL-1155)
@@ -1825,9 +1838,9 @@ Ref size_ref(Obj self) { return int_from_i64(static_cast<std::int64_t>(own_size(
 Ref object_format(Obj self, Args a) {
     onearg(a, "object.__format__");
     const Str* spec = as_str(a.pos(0));
-    if (spec == nullptr) raise_new("TypeError", "__format__() argument must be str, not " + (a.pos(0) == None() ? std::string("None") : type_of(a.pos(0))->name));
+    if (spec == nullptr) raise_new("TypeError", "__format__() argument must be str, not " + bad_argument_type(a.pos(0)));
     if (spec->length != 0)
-        raise_new("TypeError", "unsupported format string passed to " + type_of(self)->name + ".__format__");
+        raise_new("TypeError", "unsupported format string passed to " + name_cut(type_of(self)->name, 200) + ".__format__");
     return str_of(self);
 }
 
@@ -1847,7 +1860,7 @@ void set_instance_dict(Obj self, Obj d) {
         with_attribute_storage(self, [](auto* inst) { del_dict(inst); });   // by the class's kind of dict (C-3-59)
         return;
     }
-    if (!is_dict(d)) raise_new("TypeError", "__dict__ must be set to a dictionary, not a '" + type_of(d)->name + "'");
+    if (!is_dict(d)) raise_new("TypeError", "__dict__ must be set to a dictionary, not a '" + name_cut(type_of(d)->name, 200) + "'");
     with_attribute_storage(self, [&](auto* inst) { set_dict(inst, static_cast<DictObject*>(d.object())); });
 }
 
@@ -2085,7 +2098,7 @@ Ref traceback_new(Obj self, Args a) {
             raise_new("TypeError", std::string("traceback() missing required argument '") + names[i] + "' (pos " + std::to_string(i + 1) + ")");
     }
     if (!is_kind(given[1], Kind::Frame) && type_of(given[1]) != no_instances_yet("frame"))
-        raise_new("TypeError", "traceback() argument 'tb_frame' must be frame, not " + type_of(given[1])->name);
+        raise_new("TypeError", "traceback() argument 'tb_frame' must be frame, not " + bad_argument_type(given[1]));
     c_int_arg(given[2]);
     c_int_arg(given[3]);
     if (given[0] != None() && !is_kind(given[0], Kind::Traceback))
@@ -2373,7 +2386,7 @@ Ref fn_dict(Obj self) {
 }
 void set_fn_dict(Obj self, Obj d) {              // PyObject_GenericSetDict: any dict, and no deleting
     if (d.is_unset()) raise_new("TypeError", "cannot delete __dict__");
-    if (!is_dict(d)) raise_new("TypeError", "__dict__ must be set to a dictionary, not a '" + type_of(d)->name + "'");
+    if (!is_dict(d)) raise_new("TypeError", "__dict__ must be set to a dictionary, not a '" + name_cut(type_of(d)->name, 200) + "'");
     fn_of(self)->dict = Ref::share(d);
 }
 Ref method_func(Obj self) { return Ref::share(static_cast<Method*>(self.object())->func); }
@@ -2781,7 +2794,7 @@ void set_args(Obj self, Args a) {                // BaseException_init's args
     set_exception_field(self, "args", args.get());
 }
 Ref exception_init(Obj self, Args a) {
-    if (a.nkw != 0) raise_new("TypeError", type_of(self)->name + "() takes no keyword arguments");
+    if (a.nkw != 0) raise_new("TypeError", name_cut(type_of(self)->name, 200) + "() takes no keyword arguments");
     set_args(self, a);
     return none_ref();
 }
@@ -2811,7 +2824,7 @@ Ref name_error_init(Obj self, Args a) {
 }
 // SystemExit_init, and the member: no argument leaves it unset (None); one is that argument, more the args
 Ref system_exit_init(Obj self, Args a) {
-    if (a.nkw != 0) raise_new("TypeError", type_of(self)->name + "() takes no keyword arguments");
+    if (a.nkw != 0) raise_new("TypeError", name_cut(type_of(self)->name, 200) + "() takes no keyword arguments");
     set_args(self, a);
     if (a.npos == 1) set_exception_field(self, "code", a.pos(0));
     else if (a.npos > 1) set_exception_field(self, "code", exception_field(self, "args"));
@@ -2913,7 +2926,7 @@ Ref oserror_new(Obj, Args a) {                   // OSError_new
     OsArgs given;
     bool use_init = oserror_use_init(type);
     if (!use_init) {
-        if (a.nkw != 0) raise_new("TypeError", type->name + "() takes no keyword arguments");
+        if (a.nkw != 0) raise_new("TypeError", name_cut(type->name, 200) + "() takes no keyword arguments");
         given = oserror_parse_args(args);
         std::int64_t code = 0;
         if (!given.myerrno.is_unset() && is_int(given.myerrno) && type == os_error()) {
@@ -2936,7 +2949,7 @@ Ref oserror_new(Obj, Args a) {                   // OSError_new
 }
 Ref oserror_init_m(Obj self, Args a) {           // OSError_init: all done in __new__, unless a subclass said otherwise
     if (!oserror_use_init(type_of(self))) return none_ref();
-    if (a.nkw != 0) raise_new("TypeError", type_of(self)->name + "() takes no keyword arguments");
+    if (a.nkw != 0) raise_new("TypeError", name_cut(type_of(self)->name, 200) + "() takes no keyword arguments");
     std::span<const Obj> args(a.data, a.npos);
     oserror_init(self, args, oserror_parse_args(args), star_tuple_of(a, args.data(), args.size()));
     return none_ref();
@@ -3036,7 +3049,7 @@ Ref exception_setstate(Obj self, Args a) {       // BaseException___setstate___i
     for (std::size_t pos = 0; pos < d->entries.size(); ++pos) {   // PyDict_Next, live
         if (d->entries[pos].key.is_unset()) continue;
         Ref key = Ref::share(d->entries[pos].key), value = Ref::share(d->entries[pos].value);
-        if (as_str(key.get()) == nullptr) raise_new("TypeError", "attribute name must be string, not '" + type_of(key.get())->name + "'");
+        if (as_str(key.get()) == nullptr) raise_new("TypeError", "attribute name must be string, not '" + name_cut(type_of(key.get())->name, 200) + "'");
         setattr(self, as_str(key.get()), value.get());
     }
     return none_ref();
@@ -3100,13 +3113,12 @@ std::string short_type_name(ClassObject* c) {     // _PyType_Name: tp_name after
     auto dot = c->name.rfind('.');
     return dot == std::string::npos ? c->name : c->name.substr(dot + 1);
 }
-std::string tp_name_of(Obj v) { return is_none(v) ? "None" : type_of(v)->name; }   // _PyArg_BadArgument's words
 Ref beg_new(Obj self, Args a) {                  // BaseExceptionGroup_new: PyArg_ParseTuple(args, "UO:BaseExceptionGroup.__new__")
     ClassObject* cls = new_wrapper_class(a, as_class(self));
     std::size_t given = a.npos - 1;              // the keywords are BaseException_init's to refuse
     if (given != 2) raise_new("TypeError", "BaseExceptionGroup.__new__() takes exactly 2 arguments (" + std::to_string(given) + " given)");
     Obj message = a.pos(1), sequence = a.pos(2);
-    if (as_str(message) == nullptr) raise_new("TypeError", "BaseExceptionGroup.__new__() argument 1 must be str, not " + tp_name_of(message));
+    if (as_str(message) == nullptr) raise_new("TypeError", parsed_argument_message("BaseExceptionGroup.__new__() argument 1 must be str, not ", message));
     if (!is_sequence(sequence)) raise_new("TypeError", "second argument (exceptions) must be a sequence");
     Ref excs_str;                                // saved in case a custom sequence is mutated
     if (!is_subclass(type_of(sequence), types().list) && !is_subclass(type_of(sequence), types().tuple)) excs_str = repr_of(sequence);
@@ -3125,7 +3137,7 @@ Ref beg_new(Obj self, Args a) {                  // BaseExceptionGroup_new: PyAr
     } else if (cls == exception_class("BaseExceptionGroup")) {
         if (!nested_base_exceptions) cls = group;  // all nested exceptions are Exception subclasses: an ExceptionGroup
     } else if (nested_base_exceptions && is_subclass(cls, exception_class("Exception"))) {   // a subclass of the program's
-        raise_new("TypeError", "Cannot nest BaseExceptions in '" + cls->name + "'");
+        raise_new("TypeError", "Cannot nest BaseExceptions in '" + name_cut(cls->name, 200) + "'");
     }
     auto* e = new_instance(cls);                 // BaseException_new: args is the positional arguments
     Ref r = own(e);
@@ -3293,10 +3305,10 @@ std::pair<Ref, Ref> eg_match(Obj exc_value, Obj match_type) {   // (rest, match)
         Ref split = getattr(exc_value, BELLA_NAME("split"));
         Ref pair = invoke(split.get(), {match_type});
         if (!is_kind(pair.get(), Kind::Tuple) || is_subclass_instance(pair.get()))   // PyTuple_CheckExact
-            raise_new("TypeError", type_of(exc_value)->name + ".split must return a tuple, not " + type_of(pair.get())->name);
+            raise_new("TypeError", name_cut(type_of(exc_value)->name, 200) + ".split must return a tuple, not " + name_cut(type_of(pair.get())->name, 200));
         auto& items = static_cast<Tuple*>(pair.get().object())->items;
         if (items.size() < 2)                         // longer tuples allowed, for backwards compatibility
-            raise_new("TypeError", type_of(exc_value)->name + ".split must return a 2-tuple, got tuple of size " + std::to_string(items.size()));
+            raise_new("TypeError", name_cut(type_of(exc_value)->name, 200) + ".split must return a 2-tuple, got tuple of size " + std::to_string(items.size()));
         return {Ref::share(items[1]), Ref::share(items[0])};
     }
     return {Ref::share(exc_value), none_ref()};
@@ -3353,7 +3365,7 @@ Ref prep_reraise_star(Obj orig, Obj excs) {      // _PyExc_PrepReraiseStar: what
 namespace {
 // ---- SyntaxError ----
 Ref syntax_error_init(Obj self, Args a) {        // SyntaxError_init
-    if (a.nkw != 0) raise_new("TypeError", type_of(self)->name + "() takes no keyword arguments");
+    if (a.nkw != 0) raise_new("TypeError", name_cut(type_of(self)->name, 200) + "() takes no keyword arguments");
     set_args(self, a);
     if (a.npos >= 1) set_exception_field(self, "msg", a.pos(0));
     if (a.npos == 2) {
@@ -3402,7 +3414,7 @@ Ref singleton_new(Obj, Args a) {
 }
 // StopIteration_init, and the member: its first argument, or None
 Ref stop_iteration_init(Obj self, Args a) {
-    if (a.nkw != 0) raise_new("TypeError", type_of(self)->name + "() takes no keyword arguments");
+    if (a.nkw != 0) raise_new("TypeError", name_cut(type_of(self)->name, 200) + "() takes no keyword arguments");
     set_args(self, a);
     set_exception_field(self, "value", Obj{});   // Py_CLEAR(self->value): the old value goes while the field is empty (RL-826)
     set_exception_field(self, "value", a.npos > 0 ? a.pos(0) : None());
@@ -3457,7 +3469,7 @@ Ref exception_with_traceback(Obj self, Args a) {
 Ref exception_add_note(Obj self, Args a) {        // BaseException.add_note: __notes__ as the instance answers for it, a list made when it has none
     arity(a, "add_note", 1, 1);
     Obj note = a.pos(0);
-    if (as_str(note) == nullptr) raise_new("TypeError", "add_note() argument must be str, not " + type_of(note)->name);
+    if (as_str(note) == nullptr) raise_new("TypeError", "add_note() argument must be str, not " + bad_argument_type(note));
     Ref notes = optional_getattr(self, BELLA_NAME("__notes__"));
     if (notes.get().is_unset()) {
         notes = list_new({});

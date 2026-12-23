@@ -1,0 +1,149 @@
+import _io
+import _collections
+import _functools
+import _thread
+import _weakref
+import _typing
+import _json
+import _bisect
+import posix
+import itertools
+import types
+import codecs
+import gc
+from string.templatelib import Template
+
+
+def matchargs(v):
+    Box.__match_args__ = v
+    match Box():
+        case Box(x):
+            return x
+
+
+def head(v):
+    class Meta(type):
+        @classmethod
+        def __prepare__(cls, name, bases):
+            return v
+    class A(metaclass=Meta):
+        pass
+
+
+def badinit(v):
+    class Test:
+        def __init__(self):
+            return v
+    Test()
+
+
+def badnew(v):
+    class Bad:
+        def __getnewargs_ex__(self):
+            return v
+    return Bad().__reduce_ex__(4)
+
+
+def badold(v):
+    class Bad:
+        def __getnewargs__(self):
+            return v
+    return Bad().__reduce_ex__(4)
+
+
+def badslots(v):
+    class Bad:
+        __slotnames__ = v
+    return Bad().__getstate__()
+
+
+def scanner(v):
+    o = types.SimpleNamespace(strict=True, object_hook=None, object_pairs_hook=None, array_hook=None,
+                              parse_float=float, parse_int=int, parse_constant=str)
+    return _json.make_scanner(o)(v, 0)
+
+
+def assignfn(v):
+    head.__dict__ = v
+
+
+def states(v):
+    iter(range(3)).__setstate__(v)
+
+
+def badcodec(v):
+    def lookup(name):
+        return codecs.CodecInfo(name="test_rl1302", encode=lambda s, errors="strict": (v, 1),
+                                decode=lambda s, errors="strict": (v, 1))
+    codecs.register(lookup)
+    try:
+        return "x".encode("test_rl1302")
+    finally:
+        codecs.unregister(lookup)
+
+
+run([
+    ("match", matchargs),
+    ("matchelem", lambda v: matchargs((v,))),
+    ("prepare", head),
+    ("init", badinit),
+    ("reduce", badnew),
+    ("first", lambda v: badnew((v, {}))),
+    ("second", lambda v: badnew(((), v))),
+    ("old", badold),
+    ("slotnames", badslots),
+    ("fn", assignfn),
+    ("state", states),
+    ("frame", lambda v: types.TracebackType(None, v, 0, 0)),
+    ("withtb", lambda v: Exception().with_traceback(v)),
+    ("partition", lambda v: "a".partition(v)),
+    ("descriptorformat", lambda v: str.format(v)),
+    ("descriptormap", lambda v: str.format_map(v, {})),
+    ("descriptorclass", lambda v: dict.__dict__["fromkeys"].__get__(None, v)),
+    ("descriptorprop", lambda v: property.__set_name__(v, Box, "x")),
+    ("staticmethod", lambda v: staticmethod.__new__(v)),
+    ("property", lambda v: property.__init__(v)),
+    ("getter", lambda v: property.getter(v, str)),
+    ("staticmethodcall", lambda v: staticmethod.__call__(v)),
+    ("viewnew", lambda v: memoryview.__new__(v)),
+    ("dequenew", lambda v: _collections.deque.__new__(v)),
+    ("dequeget", lambda v: _collections.deque.clear(v)),
+    ("dequeadd", lambda v: _collections.deque.__add__(v, 1)),
+    ("threadnew", lambda v: _thread.RLock.__new__(v)),
+    ("threadget", lambda v: _thread.RLock.release(v)),
+    ("typingnew", lambda v: _typing.TypeVar.__new__(v)),
+    ("weaknew", lambda v: _weakref.ref.__new__(v, Box())),
+    ("weakget", lambda v: _weakref.ref.__call__(v)),
+    ("sentinelnew", lambda v: sentinel.__new__(v)),
+    ("simplerepr", lambda v: types.SimpleNamespace.__repr__(v)),
+    ("structrepr", lambda v: posix.stat_result.__repr__(v)),
+    ("structnew", lambda v: posix.stat_result.__new__(v)),
+    ("structreduce", lambda v: posix.stat_result.__reduce__(v)),
+    ("itermethod", lambda v: itertools.product.__sizeof__(v)),
+    ("partialnew", lambda v: _functools.partial.__new__(v)),
+    ("partialget", lambda v: _functools.partial.__reduce__(v)),
+    ("partialrepr", lambda v: _functools.partial.__repr__(v)),
+    ("partialcall", lambda v: _functools.partial.__call__(v)),
+    ("keycall", lambda v: type(_functools.cmp_to_key(int)).__call__(v, 1)),
+    ("lrucall", lambda v: _functools._lru_cache_wrapper.__call__(v)),
+    ("templatenew", lambda v: Template.__new__(v)),
+    ("textbase", lambda v: _io._TextIOBase().write(v)),
+    ("scanner", scanner),
+    ("encode", badcodec),
+    ("readbuffer", lambda v: _io.BufferedReader(_io.BytesIO()).readinto(v)),
+    ("blob", lambda v: _io.BufferedWriter(_io.BytesIO()).write(v)),
+    ("hash", lambda v: hash(type(type(v).__name__, (), {"__hash__": None})())),
+    ("nocontains", lambda v: 1 in type(type(v).__name__, (), {"__contains__": None})()),
+    ("nobool", lambda v: bool(type(type(v).__name__, (), {"__bool__": None})())),
+    ("noiter", lambda v: iter(type(type(v).__name__, (), {"__iter__": None})())),
+    ("noreverse", lambda v: reversed(type(type(v).__name__, (), {"__reversed__": None})())),
+    ("nolen", lambda v: _bisect.bisect_right(type(type(v).__name__, (), {"__len__": lambda s: 2})(), 1)),
+    ("overflow", lambda v: [1] * type(type(v).__name__, (), {"__index__": lambda s: 2**80})()),
+    ("overflowgc", lambda v: gc.get_objects(type(type(v).__name__, (), {"__index__": lambda s: 2**80})())),
+    ("overflowbisect", lambda v: _bisect.bisect_right([], 0, 0, type(type(v).__name__, (), {"__index__": lambda s: 2**80})())),
+    ("overflowdeque", lambda v: _collections.deque().__getitem__(type(type(v).__name__, (), {"__index__": lambda s: 2**80})())),
+    ("overflowiter", lambda v: itertools.islice([], type(type(v).__name__, (), {"__index__": lambda s: 2**80})())),
+    ("fillbytes", lambda v: b"".center(2, type(type(v).__name__, (bytes,), {})(b"ab"))),
+    ("fillarray", lambda v: b"".center(2, type(type(v).__name__, (bytearray,), {})(b"ab"))),
+    ("strsub", lambda v: sys.intern(type(type(v).__name__, (str,), {})("x"))),
+])

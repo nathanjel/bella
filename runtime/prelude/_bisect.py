@@ -22,8 +22,9 @@ except NameError:
 
     _bella_refuse: Callable[..., Any] = _missing
 
-    def _tp_name(o: object) -> str:
-        return type(o).__name__
+    def _tp_name(o: object, limit: int | None = None) -> str:
+        name = type(o).__name__
+        return name.encode()[:limit].decode("utf-8", "ignore")
 
     def _number_index(o: object) -> int:
         import operator
@@ -64,8 +65,8 @@ def _arguments(fname: str, args: tuple[object, ...], kwds: dict[str, object]) ->
     hi = -1
     if hi_given is not _ABSENT and hi_given is not None:   # _Py_convert_optional_to_ssize_t
         if not _has_slot(hi_given, "__index__"):
-            raise TypeError("argument should be integer or None, not '" + _tp_name(hi_given) + "'")
-        hi = _ssize(hi_given, "cannot fit '" + _tp_name(hi_given) + "' into an index-sized integer")
+            raise TypeError("argument should be integer or None, not '" + _tp_name(hi_given, 200) + "'")
+        hi = _ssize(hi_given, "cannot fit '" + _tp_name(hi_given, 200) + "' into an index-sized integer")
     if key is _ABSENT:
         key = None
     return a, x, lo, hi, key
@@ -73,18 +74,18 @@ def _arguments(fname: str, args: tuple[object, ...], kwds: dict[str, object]) ->
 
 def _size(a: object) -> int:                     # PySequence_Size
     if not _has_slot(a, "__len__"):
-        raise TypeError("object of type '" + _tp_name(a) + "' has no len()")
+        raise TypeError("object of type '" + _tp_name(a, 200) + "' has no len()")
     if _c_mapping(a):
-        raise TypeError(_tp_name(a) + " is not a sequence")
+        raise TypeError(_tp_name(a, 200) + " is not a sequence")
     return len(a)  # type: ignore[arg-type]
 
 
 def _check_sq_item(a: object) -> None:           # get_sq_item: the sequence slot, or the C's two messages
     if _has_slot(a, "__getitem__"):
         if _c_mapping(a):                        # mp_subscript alone
-            raise TypeError(_tp_name(a) + " is not a sequence")
+            raise TypeError(_tp_name(a, 200) + " is not a sequence")
         return                                   # a sequence type, or a class of the program (a subclass of dict too): the heap type has the slot
-    raise TypeError("'" + _tp_name(a) + "' object does not support indexing")
+    raise TypeError("'" + _tp_name(a, 200) + "' object does not support indexing")
 
 
 def _bisect(a: object, x: object, lo: int, hi: int, key: object, right: bool) -> int:   # internal_bisect_right / _left

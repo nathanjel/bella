@@ -17,6 +17,9 @@ try:
     _buffer_bytes                                # noqa: B018  # a bytes's or bytearray's octets as an exact bytes: the runtime's (RL-698)
     _type_name                                   # noqa: B018  # _PyType_Name(Py_TYPE(x)): tp_name after its last dot, no attribute of the class (RL-767)
 except NameError:
+    def _arg_type(value: object) -> str:
+        return "None" if value is None else _tp_name(value).encode()[:50].decode("utf-8", "ignore")
+
     from collections.abc import Callable
     from typing import Any
 
@@ -29,8 +32,9 @@ except NameError:
     _lookup_special: Callable[..., tuple[Any, ...]] = _missing
     _buffer_bytes: Callable[..., bytes] = _missing
 
-    def _type_name(value: object) -> str:        # a stand-in for CPython's run of this file
-        return type(value).__name__
+    def _type_name(value: object, limit: int | None = None) -> str:        # a stand-in for CPython's run of this file
+        name = type(value).__name__
+        return name.encode()[:limit].decode("utf-8", "ignore")
 
 ABDAY_1 = 131072
 ABDAY_2 = 131073
@@ -135,7 +139,7 @@ def _noargs(name: str, args: tuple[object, ...], kwds: dict[str, object]) -> Non
 
 def _c_string(value: object, what: str) -> bytes:   # str: the C string, UTF-8 with surrogateescape (PyUnicode_EncodeLocale in a UTF-8 locale), no null inside
     if not issubclass(type(value), str):
-        raise TypeError(what + " must be str, not " + _tp_name(value))
+        raise TypeError(what + " must be str, not " + _arg_type(value))
     encoded = str.encode(value, "utf-8", "surrogateescape")
     if 0 in encoded:
         raise ValueError("embedded null character")
@@ -146,7 +150,7 @@ def _c_string_or_none(value: object, what: str) -> bytes | None:   # str(accept=
     if value is None:
         return None
     if not issubclass(type(value), str):
-        raise TypeError(what + " must be str or None, not " + _tp_name(value))
+        raise TypeError(what + " must be str or None, not " + _arg_type(value))
     return _c_string(value, what)
 
 
@@ -185,9 +189,9 @@ def localeconv(*args: object, **kwds: object) -> dict[str, object]:
 def strcoll(*args: object, **kwds: object) -> int:
     _positional("strcoll", args, kwds, 2, 2)
     if not issubclass(type(args[0]), str):
-        raise TypeError("strcoll() argument 1 must be str, not " + _tp_name(args[0]))
+        raise TypeError("strcoll() argument 1 must be str, not " + _arg_type(args[0]))
     if not issubclass(type(args[1]), str):
-        raise TypeError("strcoll() argument 2 must be str, not " + _tp_name(args[1]))
+        raise TypeError("strcoll() argument 2 must be str, not " + _arg_type(args[1]))
     for s in args:                               # PyUnicode_AsWideCharString: no NUL in a C wide string
         if "\0" in str.__str__(s):  # type: ignore[arg-type]
             raise ValueError("embedded null character")
@@ -197,7 +201,7 @@ def strcoll(*args: object, **kwds: object) -> int:
 def strxfrm(*args: object, **kwds: object) -> str:
     string = _one("strxfrm", args, kwds)
     if not issubclass(type(string), str):
-        raise TypeError("strxfrm() argument must be str, not " + _tp_name(string))
+        raise TypeError("strxfrm() argument must be str, not " + _arg_type(string))
     if str.__contains__(string, "\0"):
         raise ValueError("embedded null character")
     return _sys("strxfrm", str.__str__(string))  # type: ignore[no-any-return]
@@ -249,10 +253,10 @@ def bindtextdomain(*args: object, **kwds: object) -> object:
             except BaseException:
                 fspath = ()
             if not fspath or fspath[0] is None:
-                raise TypeError("expected str, bytes or os.PathLike object, not " + _tp_name(dirname))
+                raise TypeError("expected str, bytes or os.PathLike object, not " + _type_name(dirname, 200))
             dirname = fspath[0]()
             if not issubclass(type(dirname), (str, bytes)):
-                raise TypeError("expected " + _type_name(args[1]) + ".__fspath__() to return str or bytes, not " + _type_name(dirname))
+                raise TypeError("expected " + _type_name(args[1], 200) + ".__fspath__() to return str or bytes, not " + _type_name(dirname, 200))
         dirname = str.encode(dirname, "utf-8", "surrogateescape") if issubclass(type(dirname), str) else _buffer_bytes(dirname)
         if 0 in dirname:
             raise ValueError("embedded null byte")

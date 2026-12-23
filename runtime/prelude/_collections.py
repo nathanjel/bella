@@ -42,6 +42,10 @@ try:
     _class_name                                  # noqa: B018  # _PyType_Name of a class itself
     _class_fullname                              # noqa: B018  # %N: the fully qualified name of a class
 except NameError:
+    def _parsed_argument_message(prefix: str, value: object) -> str:
+        name = "None" if value is None else _tp_name(value)
+        return (prefix.encode() + name.encode()[:50]).decode()
+
     from collections.abc import Callable
     from typing import Any, NoReturn
 
@@ -117,7 +121,7 @@ _MUTATED = "deque mutated during iteration"
 def _ssize(value: object, error: type = OverflowError) -> int:   # PyNumber_AsSsize_t(value, error)
     index = _number_index(value)
     if not _SSIZE_MIN <= index <= _SSIZE_MAX:
-        raise error("cannot fit '" + _tp_name(value) + "' into an index-sized integer")
+        raise error("cannot fit '" + _tp_name(value, 200) + "' into an index-sized integer")
     return index
 
 
@@ -157,7 +161,7 @@ def _receiver(args: tuple[object, ...], cls: type, name: str, shown: str) -> Non
     if not args:
         raise TypeError("unbound method " + shown + "." + name + "() needs an argument")
     if not issubclass(type(args[0]), cls):
-        raise TypeError("descriptor '" + name + "' for '" + _type_shown(cls) + "' objects doesn't apply to a '" + _tp_name(args[0]) + "' object")
+        raise TypeError("descriptor '" + name + "' for '" + _type_shown(cls) + "' objects doesn't apply to a '" + _tp_name(args[0], 100) + "' object")
 
 
 def _noargs(args: tuple[object, ...], kwds: dict[str, object], cls: type, name: str, shown: str) -> None:   # METH_NOARGS
@@ -181,7 +185,7 @@ def _wrapper(args: tuple[object, ...], kwds: dict[str, object], cls: type, name:
     if not args:
         raise TypeError("descriptor '" + name + "' of '" + _type_shown(cls) + "' object needs an argument")
     if not issubclass(type(args[0]), cls):
-        raise TypeError("descriptor '" + name + "' requires a '" + _type_shown(cls) + "' object but received a '" + _tp_name(args[0]) + "'")
+        raise TypeError("descriptor '" + name + "' requires a '" + _type_shown(cls) + "' object but received a '" + _tp_name(args[0], 100) + "'")
     if kwds:
         raise TypeError("wrapper " + name + "() takes no keyword arguments")
     if len(args) != count + 1:
@@ -315,7 +319,7 @@ def _d_copy(self: object) -> object:             # deque_copy_impl
     else:
         result = type(self)(self, self._c_maxlen)  # type: ignore[call-arg, attr-defined]
     if not issubclass(type(result), deque):
-        raise TypeError(_tp_name(self) + "() must return a deque, not " + _tp_name(result))
+        raise TypeError(_tp_name(self, 200) + "() must return a deque, not " + _tp_name(result, 200))
     return result
 
 
@@ -629,7 +633,7 @@ class deque:
         _wrapper(args, kwds, deque, "__add__", 1)
         self, other = args
         if not isinstance(other, deque):         # deque_concat: PyObject_IsInstance, the one test here that asks the object's __class__ (RL-655)
-            raise TypeError("can only concatenate deque (not \"" + _tp_name(other) + "\") to deque")
+            raise TypeError("can only concatenate deque (not \"" + _tp_name(other, 200) + "\") to deque")
         new = _d_copy(self)
         _d_extend(new, other)
         return new
@@ -758,7 +762,7 @@ def _iterator_new(cls: type, args: tuple[object, ...]) -> object:   # "O!|n"
     if len(args) > 2:
         raise TypeError("function takes at most 2 arguments (" + str(len(args)) + " given)")
     if not issubclass(type(args[0]), deque):
-        raise TypeError("argument 1 must be collections.deque, not " + ("None" if args[0] is None else _tp_name(args[0])))
+        raise TypeError(_parsed_argument_message("argument 1 must be collections.deque, not ", args[0]))
     index = _ssize(args[1]) if len(args) == 2 else 0   # "O!|n": the index is converted before the deque is looked at (RL-793)
     it = _make_iterator(cls, args[0])
     for _ in range(index):                       # consume items from the queue

@@ -42,8 +42,8 @@ namespace {
 bool as_exact_int(Obj v, std::int64_t& out) { return !is_kind(v, Kind::IntInstance) && as_int(v, out); }
 
 [[noreturn]] void unsupported(const char* sym, Obj a, Obj b) {
-    raise_new("TypeError", std::string("unsupported operand type(s) for ") + sym + ": '" + type_of(a)->name + "' and '" +
-                               type_of(b)->name + "'");
+    raise_new("TypeError", std::string("unsupported operand type(s) for ") + sym + ": '" + name_cut(type_of(a)->name, 100) + "' and '" +
+                               name_cut(type_of(b)->name, 100) + "'");
 }
 
 const char* symbol(BinOp op) {
@@ -269,7 +269,7 @@ inline void incref_times(Obj v, std::size_t times) {
 // (review A83, RL-1284: the product of a size and a count near 2**62 had wrapped, and an empty list was walked count times)
 Ref repeat(Obj seq, Obj n, bool in_place) {
     if (!is_int(n) && !has_index_method(n))
-        raise_new("TypeError", "can't multiply sequence by non-int of type '" + type_of(n)->name + "'");
+        raise_new("TypeError", "can't multiply sequence by non-int of type '" + name_cut(type_of(n)->name, 200) + "'");
     std::int64_t count = index_value(n);
     if (is_bytes_like(seq)) return bytes_repeat(seq, count, in_place);
     if (const Str* s = as_str(seq)) {                // unicode_repeat
@@ -345,7 +345,7 @@ Ref builtin_concat(Obj a, Obj b, bool in_place) {
             return Ref::share(a);
         }
         if (!is_kind(b, Kind::List))
-            raise_new("TypeError", "can only concatenate list (not \"" + type_of(b)->name + "\") to list");
+            raise_new("TypeError", "can only concatenate list (not \"" + name_cut(type_of(b)->name, 200) + "\") to list");
         auto* l = new List;
         Ref r = own(l);
         for (Obj v : static_cast<List*>(a.object())->items) { incref(v); l->items.push_back(v); }
@@ -355,7 +355,7 @@ Ref builtin_concat(Obj a, Obj b, bool in_place) {
     if (is_kind(a, Kind::Tuple)) {
         if (static_cast<Tuple*>(a.object())->items.empty() && is_exact_tuple(b)) return Ref::share(b);
         if (!is_kind(b, Kind::Tuple))
-            raise_new("TypeError", "can only concatenate tuple (not \"" + type_of(b)->name + "\") to tuple");
+            raise_new("TypeError", "can only concatenate tuple (not \"" + name_cut(type_of(b)->name, 200) + "\") to tuple");
         if (static_cast<Tuple*>(b.object())->items.empty() && is_exact_tuple(a)) return Ref::share(a);
         std::vector<Obj> items;
         for (Obj v : static_cast<Tuple*>(a.object())->items) { incref(v); items.push_back(v); }
@@ -364,7 +364,7 @@ Ref builtin_concat(Obj a, Obj b, bool in_place) {
     }
     if (as_str(a) != nullptr) {
         const Str* sb = as_str(b);
-        if (sb == nullptr) raise_new("TypeError", "can only concatenate str (not \"" + type_of(b)->name + "\") to str");
+        if (sb == nullptr) raise_new("TypeError", "can only concatenate str (not \"" + name_cut(type_of(b)->name, 200) + "\") to str");
         return concat_str(a, b);
     }
     return Ref::steal(Obj::of(NOTIMPLEMENTED));
@@ -381,7 +381,7 @@ Ref sequence_op(BinOp op, Obj a, Obj b, bool in_place) {
         if (!seq.is_unset()) {
             Obj n = seq == a ? b : a;
             if (type_lookup(type_of(n), BELLA_NAME("__index__")).is_unset())
-                raise_new("TypeError", "can't multiply sequence by non-int of type '" + type_of(n)->name + "'");
+                raise_new("TypeError", "can't multiply sequence by non-int of type '" + name_cut(type_of(n)->name, 200) + "'");
             return call_special(seq, seq == a ? name : "__mul__", {n});
         }
     }
@@ -421,8 +421,10 @@ static bool sequence_check(Obj v) {
 }
 bool is_sequence(Obj v) { return sequence_check(v); }   // PySequence_Check
 Ref i_tp_name(Obj, Args a) {                      // a class's tp_name: its module's name in it, for a C type that has one
-    positional_only(a, "_tp_name", 1, 1);
-    return str_new(type_of(a.pos(0))->name);
+    positional_only(a, "_tp_name", 1, 2);
+    const auto& name = type_of(a.pos(0))->name;
+    if (a.npos == 2) return str_new(name_cut(name, index_value(a.pos(1))));
+    return str_new(name);
 }
 Ref i_sequence_check(Obj, Args a) {
     positional_only(a, "_sequence_check", 1, 1);
@@ -443,10 +445,10 @@ Ref i_sequence_size(Obj, Args a) {
         if (!c->attrs.contains(name)) continue;
         bool of_cpython = !c->heap_type || c_type(c);
         if (!statement && of_cpython && (c == types().dict || c == types().frozendict || c == types().mappingproxy || c->name == "_contextvars.Context"))
-            raise_new("TypeError", t->name + " is not a sequence");
+            raise_new("TypeError", name_cut(t->name, 200) + " is not a sequence");
         return invoke(builtin("len").get(), {v});
     }
-    raise_new("TypeError", "object of type '" + t->name + "' has no len()");
+    raise_new("TypeError", "object of type '" + name_cut(t->name, 200) + "' has no len()");
 }
 Ref binary_op1(BinOp op, Obj a, Obj b);
 // PySequence_Repeat(o, count): the type's sq_repeat; else, for what appears to be a sequence, its number slot for *; else
@@ -459,7 +461,7 @@ Ref i_sequence_repeat(Obj, Args a) {
         Ref r = binary_op1(BinOp::Mul, o, count);
         if (!not_implemented(r)) return r;
     }
-    raise_new("TypeError", "'" + type_of(o)->name + "' object can't be repeated");
+    raise_new("TypeError", "'" + name_cut(type_of(o)->name, 200) + "' object can't be repeated");
 }
 // PySequence_Concat(s, o) and PySequence_InPlaceConcat: a sequence type's own, else nb_add or
 // nb_inplace_add if s is a sequence (a class with only __add__), never the reflected sequence path
@@ -479,7 +481,7 @@ Ref i_sequence_concat(Obj, Args a) {
         Ref r = binary_op1(BinOp::Add, s, o);
         if (!not_implemented(r)) return r;
     }
-    raise_new("TypeError", "'" + type_of(s)->name + "' object can't be concatenated");
+    raise_new("TypeError", "'" + name_cut(type_of(s)->name, 200) + "' object can't be concatenated");
 }
 
 // an exact int that is an immediate, or an exact float: no class of the program's and no method of its own to ask
@@ -645,7 +647,7 @@ Ref unary_special(Obj a, const char* dunder, const char* sym) {
         Ref r = call_special(a, dunder, {}, &has);
         if (has) return r;
     }
-    raise_new("TypeError", std::string("bad operand type for unary ") + sym + ": '" + type_of(a)->name + "'");
+    raise_new("TypeError", std::string("bad operand type for unary ") + sym + ": '" + name_cut(type_of(a)->name, 200) + "'");
 }
 }  // namespace
 
@@ -713,7 +715,7 @@ bool tuple_items_contain(Obj container, Obj item) {   // tuple_contains: the ite
 }  // namespace
 bool str_contains(Obj self, Obj item) {
     const Str* sub = as_str(item);
-    if (sub == nullptr) raise_new("TypeError", "'in <string>' requires string as left operand, not " + type_of(item)->name);
+    if (sub == nullptr) raise_new("TypeError", "'in <string>' requires string as left operand, not " + name_cut(type_of(item)->name, 100));
     return name_arg(self)->text.find(sub->text) != std::string::npos;
 }
 namespace {
@@ -759,7 +761,7 @@ bool contains(Obj container, Obj item) {
     // G9 2.8), else _PySequence_IterSearch, whose iter()'s TypeError is reworded; an iterator or a
     // mappingproxy goes this way as an instance does (RL-299)
     if (type_lookup(type_of(container), BELLA_NAME("__contains__")) == None())
-        raise_new("TypeError", "'" + type_of(container)->name + "' object is not a container");
+        raise_new("TypeError", "'" + name_cut(type_of(container)->name, 200) + "' object is not a container");
     bool has = false;
     Ref r = call_special(container, "__contains__", {item}, &has);
     if (has) return truth(r.get());
@@ -768,7 +770,7 @@ bool contains(Obj container, Obj item) {
         it = iter(container);
     } catch (const PyError& e) {
         if (!isinstance(e.exc.get(), exception_class("TypeError"))) rethrow(e);
-        raise_new("TypeError", "argument of type '" + type_of(container)->name + "' is not a container or iterable");
+        raise_new("TypeError", "argument of type '" + name_cut(type_of(container)->name, 200) + "' is not a container or iterable");
     }
     for (Ref v = for_next(it.get()); !is_end(v); v = next_after(v, it.get()))
         if (equal(v.get())) return true;
@@ -947,15 +949,15 @@ Ref compare(CmpOp op, Obj a, Obj b) {
         refuse_unimplemented_operator("cmp", a, symbol(op), b);
     if (op == CmpOp::Eq) return Ref::steal(boolean(a == b));
     if (op == CmpOp::Ne) return Ref::steal(boolean(a != b));
-    raise_new("TypeError", std::string("'") + symbol(op) + "' not supported between instances of '" + type_of(a)->name +
-                               "' and '" + type_of(b)->name + "'");
+    raise_new("TypeError", std::string("'") + symbol(op) + "' not supported between instances of '" + name_cut(type_of(a)->name, 100) +
+                               "' and '" + name_cut(type_of(b)->name, 100) + "'");
 }
 
 // __bool__ (a bool, nothing else), else __len__, else true
 static bool truth_by_methods(Obj v) {
     bool has = false;
     if (type_lookup(type_of(v), BELLA_NAME("__bool__")) == None())    // slot_nb_bool (RL-306)
-        raise_new("TypeError", "'" + type_of(v)->name + "' cannot be interpreted as a boolean");
+        raise_new("TypeError", "'" + name_cut(type_of(v)->name, 200) + "' cannot be interpreted as a boolean");
     Ref r = call_special(v, "__bool__", {}, &has);
     if (has) {
         if (!is_kind(r.get(), Kind::Bool))
@@ -1039,14 +1041,14 @@ Ref int_index_of(Obj v) {
             return big_plain(r.get());               // PyNumber_Index: _PyLong_Copy
         }
     }
-    raise_new("TypeError", "'" + type_of(v)->name + "' object cannot be interpreted as an integer");
+    raise_new("TypeError", "'" + name_cut(type_of(v)->name, 200) + "' object cannot be interpreted as an integer");
 }
 std::int64_t index_value(Obj v, const char* overflow) {
     std::int64_t x;
     if (as_int(v, x)) return x;
     Ref i = int_index_of(v);
     if (int_fits_i64(i.get(), x)) return x;
-    raise_new(overflow, "cannot fit '" + type_of(v)->name + "' into an index-sized integer");
+    raise_new(overflow, "cannot fit '" + name_cut(type_of(v)->name, 200) + "' into an index-sized integer");
 }
 std::int64_t ssize_arg(Obj v) {
     Ref i = int_index_of(v);
@@ -1546,7 +1548,7 @@ std::string missing_text(Obj obj, const Str* name) {
     Obj found = type_lookup(type_of(obj), name);
     if (is_kind(found, Kind::SlotDescriptor))
         return "'" + fully_qualified_name(type_of(obj)) + "' object has no attribute '" + static_cast<SlotDescriptor*>(found.object())->name->text + "'";
-    return "'" + type_of(obj)->name + "' object has no attribute '" + name->text + "'";
+    return "'" + name_cut(type_of(obj)->name, 100) + "' object has no attribute '" + name->text + "'";
 }
 Ref instance_member(Obj obj, const Str* name) {
     Ref out;
@@ -1666,7 +1668,7 @@ Ref object_getattribute(Obj self, Args a) {
     if (a.nkw != 0) raise_new("TypeError", "wrapper __getattribute__() takes no keyword arguments");
     if (a.npos != 1) raise_new("TypeError", "expected 1 argument, got " + std::to_string(a.npos));
     const Str* n = as_str(a.pos(0));
-    if (n == nullptr) raise_new("TypeError", "attribute name must be string, not '" + type_of(a.pos(0))->name + "'");
+    if (n == nullptr) raise_new("TypeError", "attribute name must be string, not '" + name_cut(type_of(a.pos(0))->name, 200) + "'");
     refuse_own_hash_name(a.pos(0));              // as the builtin getattr's (the str subclass sweep)
     refuse_name_beside_own_key(self, a.pos(0));
     if (is_kind(self, Kind::Class)) throw NotImplemented("object.__getattribute__ of a class");
@@ -1726,7 +1728,7 @@ void read_only_attribute(Obj obj, const Str* name, Obj found) {
     if (kind == "getset_descriptor" || kind == "member_descriptor")
         raise_new("AttributeError", not_writable(obj, name));
     if (!found.is_unset() || !kind.empty())
-        raise_new("AttributeError", "'" + type_of(obj)->name + "' object attribute '" + name->text + "' is read-only");
+        raise_new("AttributeError", "'" + name_cut(type_of(obj)->name, 100) + "' object attribute '" + name->text + "' is read-only");
 }
 }  // namespace
 
@@ -1740,7 +1742,7 @@ static void refuse_without_dict(Obj obj, const Str* name, const std::string& wha
     const ClassObject* cls = type_of(obj);
     for (const ClassObject* c : cls->mro) {
         if (!c->attrs.contains(name) || (c_type(c) && cpython_attribute_kind(c, name->text).empty())) continue;
-        raise_new("AttributeError", "'" + cls->name + "' object attribute '" + name->text + "' is read-only");
+        raise_new("AttributeError", "'" + name_cut(cls->name, 100) + "' object attribute '" + name->text + "' is read-only");
     }
     static const Str* const set = intern("__setattr__");
     static const Str* const del = intern("__delattr__");
@@ -1750,20 +1752,20 @@ static void refuse_without_dict(Obj obj, const Str* name, const std::string& wha
             if (cpython_attribute_kind(c, "__setattr__").empty() && cpython_attribute_kind(c, "__delattr__").empty()) continue;
             if (cpython_has("generic_setattro", c->name)) return;
         }
-        raise_attribute_error(obj, name, "'" + cls->name + "' object has no attribute '" + name->text + "'");
+        raise_attribute_error(obj, name, "'" + name_cut(cls->name, 100) + "' object has no attribute '" + name->text + "'");
     }
 }
 // a store the header refused, from setattr and from object.__setattr__ alike
 void raise_set_failed(Obj obj, const Str* name, const std::string& what) {
     refuse_without_dict(obj, name, what);
-    raise_attribute_error(obj, name, what.find(' ') == std::string::npos ? "'" + type_of(obj)->name + "' object has no attribute '" + name->text + "'" : what);
+    raise_attribute_error(obj, name, what.find(' ') == std::string::npos ? "'" + name_cut(type_of(obj)->name, 100) + "' object has no attribute '" + name->text + "'" : what);
 }
 // a delete the header refused: its own words when it has them; member_delete says the name alone, and that is all the error holds
 void raise_delete_failed(Obj obj, const Str* name, const std::string& what) {
     refuse_without_dict(obj, name, what);
     if (what.find(' ') != std::string::npos) raise_attribute_error(obj, name, what);
     if (is_kind(type_lookup(type_of(obj), name), Kind::SlotDescriptor)) raise_new("AttributeError", member_named(obj, name)->text);
-    raise_attribute_error(obj, name, "'" + type_of(obj)->name + "' object has no attribute '" + name->text + "'");
+    raise_attribute_error(obj, name, "'" + name_cut(type_of(obj)->name, 100) + "' object has no attribute '" + name->text + "'");
 }
 
 // PyMember_SetOne on a member with Py_READONLY: "readonly attribute", which names nothing and holds no object, for a store
@@ -1857,7 +1859,7 @@ void setattr_site(Obj obj, const Str* name, Obj value, Site* site) {
         return;
     }
     read_only_attribute(obj, name, found);
-    raise_attribute_error(obj, name, "'" + type_of(obj)->name + "' object has no attribute '" + name->text +
+    raise_attribute_error(obj, name, "'" + name_cut(type_of(obj)->name, 100) + "' object has no attribute '" + name->text +
                                          "' and no __dict__ for setting new attributes");
 }
 
@@ -1898,7 +1900,7 @@ void delattr(Obj obj, const Str* name) {
         if (bootstrap_hides(static_cast<Module*>(obj.object()), name) ||     // not an attribute of the module, as in CPython
             !dict_del(program_dict(static_cast<Module*>(obj.object())), Obj::of(name))) {
             refuse_absent_attribute(obj, name);  // one CPython's module has and the runtime's lacks: a stop, as a read is (RL-1065)
-            raise_attribute_error(obj, name, "'" + type_of(obj)->name + "' object has no attribute '" + name->text + "'");
+            raise_attribute_error(obj, name, "'" + name_cut(type_of(obj)->name, 100) + "' object has no attribute '" + name->text + "'");
         }
         return;
     }
@@ -1915,12 +1917,12 @@ void delattr(Obj obj, const Str* name) {
         if (type_lookup(type_of(obj), name).is_unset()) refuse_absent_data_descriptor(obj, name);
         Ref d = generic_getattr(obj, BELLA_NAME("__dict__"));
         if (!dict_del(static_cast<Dict*>(d.get().object()), Obj::of(name)))
-            raise_attribute_error(obj, name, "'" + type_of(obj)->name + "' object has no attribute '" + name->text + "'");
+            raise_attribute_error(obj, name, "'" + name_cut(type_of(obj)->name, 100) + "' object has no attribute '" + name->text + "'");
         return;
     }
     read_only_attribute(obj, name, type_lookup(type_of(obj), name));
     if (!is_kind(obj, Kind::PyFunction))
-        raise_attribute_error(obj, name, "'" + type_of(obj)->name + "' object has no attribute '" + name->text +
+        raise_attribute_error(obj, name, "'" + name_cut(type_of(obj)->name, 100) + "' object has no attribute '" + name->text +
                                              "' and no __dict__ for setting new attributes");
     throw NotImplemented("del of an attribute of a '" + type_of(obj)->name + "' object");
 }
@@ -1934,8 +1936,8 @@ std::int64_t index_number(Obj key, const char* what) {   // PyNumber_AsSsize_t(i
     if (!as_int(key, i)) {
         if (!is_int(key) && !has_index_method(key)) {
             if (std::string_view(what) == "string")
-                raise_new("TypeError", "string indices must be integers, not '" + type_of(key)->name + "'");
-            raise_new("TypeError", std::string(what) + " indices must be integers or slices, not " + type_of(key)->name);
+                raise_new("TypeError", "string indices must be integers, not '" + name_cut(type_of(key)->name, 200) + "'");
+            raise_new("TypeError", std::string(what) + " indices must be integers or slices, not " + name_cut(type_of(key)->name, 200));
         }
         i = index_value(key, "IndexError");
     }
@@ -2017,7 +2019,7 @@ Ref dict_subscript(Obj self, Obj key) {
 static Ref check_sequence_key(Obj obj, Obj key, const Str* name) {
     if (!sequence_slot_of(obj, name)) return Ref{};
     if (type_lookup(type_of(key), BELLA_NAME("__index__")).is_unset())
-        raise_new("TypeError", "sequence index must be integer, not '" + type_of(key)->name + "'");
+        raise_new("TypeError", "sequence index must be integer, not '" + name_cut(type_of(key)->name, 200) + "'");
     return int_from_i64(index_value(key, "IndexError"));
 }
 bool tuple_contains(Obj container, Obj item) { return tuple_items_contain(container, item); }
@@ -2080,7 +2082,7 @@ Ref getitem(Obj obj, Obj given) {
     if (is_kind(obj, Kind::Range)) {                 // range_subscript
         if (slice) return range_slice(obj, key);
         if (!is_int(key) && !has_index_method(key))
-            raise_new("TypeError", "range indices must be integers or slices, not " + type_of(key)->name);
+            raise_new("TypeError", "range indices must be integers or slices, not " + name_cut(type_of(key)->name, 200));
         return range_item(obj, int_index_of(key).get());
     }
     if (is_kind(obj, Kind::Dict) && !overridden(obj, "__getitem__")) return dict_subscript(obj, key);
@@ -2091,9 +2093,9 @@ Ref getitem(Obj obj, Obj given) {
         if (obj == Obj::of(types().type)) return generic_alias(obj, key);   // type[int], but not str[int]
         Ref meth = optional_getattr(obj, BELLA_NAME("__class_getitem__"));
         if (!meth.get().is_unset() && meth.get() != None()) return invoke(meth.get(), {key});
-        raise_new("TypeError", "type '" + static_cast<ClassObject*>(obj.object())->name + "' is not subscriptable");
+        raise_new("TypeError", "type '" + name_cut(static_cast<ClassObject*>(obj.object())->name, 200) + "' is not subscriptable");
     }
-    raise_new("TypeError", "'" + type_of(obj)->name + "' object is not subscriptable");
+    raise_new("TypeError", "'" + name_cut(type_of(obj)->name, 200) + "' object is not subscriptable");
 }
 
 Ref sequence_fast(Obj v, const char* message) {
@@ -2219,7 +2221,7 @@ void setitem(Obj obj, Obj given, Obj value) {
     // PyObject_SetItem: on a type with a sequence table and no such slot an index is converted first (its __index__ runs, and
     // one that does not fit is an IndexError), and PySequence_SetItem then says what follows (review A73, RL-1262)
     if (has_sequence_methods(obj) && (is_int(key) || has_index_method(key))) index_value(key, "IndexError");
-    raise_new("TypeError", "'" + type_of(obj)->name + "' object does not support item assignment");
+    raise_new("TypeError", "'" + name_cut(type_of(obj)->name, 200) + "' object does not support item assignment");
 }
 
 void delitem(Obj obj, Obj given) {
@@ -2244,9 +2246,9 @@ void delitem(Obj obj, Obj given) {
     // PyObject_DelItem: an index goes to PySequence_DelItem, which words it otherwise
     if (has_sequence_methods(obj) && (is_int(key) || has_index_method(key))) {
         index_value(key, "IndexError");
-        raise_new("TypeError", "'" + type_of(obj)->name + "' object doesn't support item deletion");
+        raise_new("TypeError", "'" + name_cut(type_of(obj)->name, 200) + "' object doesn't support item deletion");
     }
-    raise_new("TypeError", "'" + type_of(obj)->name + "' object does not support item deletion");
+    raise_new("TypeError", "'" + name_cut(type_of(obj)->name, 200) + "' object does not support item deletion");
 }
 
 // ---- iteration ----
@@ -2302,7 +2304,7 @@ Ref iter(Obj obj) {
     }
     // slot_tp_iter: __iter__ = None makes it not iterable, __getitem__ or not (G9 2.8)
     if (type_lookup(type_of(obj), BELLA_NAME("__iter__")) == None())
-        raise_new("TypeError", "'" + type_of(obj)->name + "' object is not iterable");
+        raise_new("TypeError", "'" + name_cut(type_of(obj)->name, 200) + "' object is not iterable");
     bool has = false;
     Ref r = call_special(obj, "__iter__", {}, &has);
     if (has) {
@@ -2312,7 +2314,7 @@ Ref iter(Obj obj) {
         return r;
     }
     if (has_sq_item(obj)) return own(new Iterator(Iterator::SeqIt, obj));
-    raise_new("TypeError", "'" + type_of(obj)->name + "' object is not iterable");
+    raise_new("TypeError", "'" + name_cut(type_of(obj)->name, 200) + "' object is not iterable");
 }
 
 namespace {
@@ -2464,7 +2466,7 @@ Ref iternext(Obj itv) {
     bool has = false;                            // slot_tp_iternext: __next__, whose StopIteration is the caller's to see
     Ref v = call_special(itv, "__next__", {}, &has);
     if (has) return v;
-    raise_new("TypeError", "'" + type_of(itv)->name + "' object is not an iterator");
+    raise_new("TypeError", "'" + name_cut(type_of(itv)->name, 200) + "' object is not an iterator");
 }
 
 Ref for_next(Obj itv) {                          // FOR_ITER: a StopIteration the iterator raised ends the loop as its end does
@@ -2638,7 +2640,7 @@ void unpack(Obj value, std::span<Ref> targets, int star) {
         } catch (const PyError& e) {
             if (isinstance(e.exc.get(), exception_class("TypeError")) && type_lookup(type_of(value), BELLA_NAME("__iter__")).is_unset()
                 && !sequence_check(value))
-                raise_new("TypeError", "cannot unpack non-iterable " + type_of(value)->name + " object");
+                raise_new("TypeError", "cannot unpack non-iterable " + name_cut(type_of(value)->name, 200) + " object");
             rethrow(e);
         }
         std::size_t limit = star < 0 ? targets.size() + 1 : static_cast<std::size_t>(star);
@@ -2863,7 +2865,7 @@ void dict_update(Obj target, Obj mapping) {
 
 void dict_merge(Obj target, Obj mapping, Obj func) {
     if (!is_kind(mapping, Kind::Dict) && type_lookup(type_of(mapping), BELLA_NAME("keys")).is_unset())
-        raise_new("TypeError", callable_name(func) + " argument after ** must be a mapping, not " + type_of(mapping)->name);
+        raise_new("TypeError", callable_name(func) + " argument after ** must be a mapping, not " + fully_qualified_name(type_of(mapping)));
     auto* d = static_cast<Dict*>(target.object());
     each_item(mapping, [&](Obj k, Obj v) {
         const Str* name = as_str(k);
@@ -2952,7 +2954,7 @@ void list_extend_star(Obj list, Obj value) {
         if (!isinstance(e.exc.get(), exception_class("TypeError"))) rethrow(e);
         if (is_kind(value, Kind::Iterator) || !type_lookup(type_of(value), BELLA_NAME("__iter__")).is_unset() || has_sq_item(value))
             rethrow(e);
-        raise_new("TypeError", "Value after * must be an iterable, not " + type_of(value)->name);
+        raise_new("TypeError", "Value after * must be an iterable, not " + name_cut(type_of(value)->name, 200));
     }
 }
 

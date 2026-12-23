@@ -38,6 +38,9 @@ try:
     _view_target                                 # noqa: B018  # a writable view's (bytearray, first octet, length), or None
     _raise_as_is                                 # noqa: B018  # a pending error goes on as it is, after work the C did meanwhile
 except NameError:
+    def _arg_type(value: object) -> str:
+        return "None" if value is None else _tp_name(value).encode()[:50].decode("utf-8", "ignore")
+
     def _buffer_export(value: object, delta: int) -> None:   # a stand-in for CPython's run of this file
         pass
 
@@ -76,8 +79,9 @@ except NameError:
     def _repr_text(value: object) -> str:        # a stand-in for CPython's run of this file
         return str.__str__(repr(value))
 
-    def _type_name(value: object) -> str:        # a stand-in for CPython's run of this file
-        return type(value).__name__
+    def _type_name(value: object, limit: int | None = None) -> str:        # a stand-in for CPython's run of this file
+        name = type(value).__name__
+        return name.encode()[:limit].decode("utf-8", "ignore")
 
     def _type_fullname(value: object) -> str:    # a stand-in for CPython's run of this file
         cls = type(value)
@@ -313,7 +317,7 @@ def _entry_method(name: str, args: tuple[object, ...]) -> DirEntry:   # a method
     if not args:
         raise TypeError("unbound method DirEntry." + name + "() needs an argument")
     if not issubclass(type(args[0]), DirEntry):
-        raise TypeError("descriptor '" + name + "' for 'posix.DirEntry' objects doesn't apply to a '" + _tp_name(args[0]) + "' object")
+        raise TypeError("descriptor '" + name + "' for 'posix.DirEntry' objects doesn't apply to a '" + _tp_name(args[0], 100) + "' object")
     return args[0]  # type: ignore[return-value]
 
 
@@ -396,7 +400,7 @@ class ScandirIterator:
         if not args:
             raise TypeError("unbound method ScandirIterator.__exit__() needs an argument")
         if not issubclass(type(args[0]), ScandirIterator):
-            raise TypeError("descriptor '__exit__' for 'posix.ScandirIterator' objects doesn't apply to a '" + _tp_name(args[0]) + "' object")
+            raise TypeError("descriptor '__exit__' for 'posix.ScandirIterator' objects doesn't apply to a '" + _tp_name(args[0], 100) + "' object")
         if kwds:
             raise TypeError("ScandirIterator.__exit__() takes no keyword arguments")
         _scandir_close(args[0])  # type: ignore[arg-type]
@@ -421,7 +425,7 @@ def _scandir_noargs(name: str, args: tuple[object, ...], kwds: dict[str, object]
     if not args:
         raise TypeError("unbound method ScandirIterator." + name + "() needs an argument")
     if not issubclass(type(args[0]), ScandirIterator):
-        raise TypeError("descriptor '" + name + "' for 'posix.ScandirIterator' objects doesn't apply to a '" + _tp_name(args[0]) + "' object")
+        raise TypeError("descriptor '" + name + "' for 'posix.ScandirIterator' objects doesn't apply to a '" + _tp_name(args[0], 100) + "' object")
     if kwds:
         raise TypeError("ScandirIterator." + name + "() takes no keyword arguments")
     if len(args) > 1:
@@ -573,7 +577,7 @@ def _id(kind: str, value: object) -> int:        # _Py_Uid_Converter, _Py_Gid_Co
     except BaseException:  # noqa: BLE001  # whatever __index__ raised is replaced, not chained
         failed = True
     if failed:
-        raise TypeError(kind + " should be integer, not " + _type_name(value))
+        raise TypeError(kind + " should be integer, not " + _type_name(value, 200))
     if -9223372036854775808 <= n <= 9223372036854775807:
         if n == -1:
             return -1
@@ -659,7 +663,7 @@ def _buffers(buffers: object, count: int, writable: bool) -> list[tuple[object, 
             elif _has_slot(item, "__buffer__"):
                 _refuse("os: a buffer that is not bytes or bytearray")
             else:
-                raise TypeError("a bytes-like object is required, not '" + _type_name(item) + "'")
+                raise TypeError("a bytes-like object is required, not '" + _tp_name(item, 100) + "'")
     except BaseException as e:
         failed = e
     if failed is not None:                       # iov_setup's fail: what was taken let go of, with no handler open (RL-812's
@@ -797,7 +801,7 @@ def _mapping_list(mapping: object, name: str) -> list[object]:   # PyMapping_Key
     except TypeError:
         pass
     if it is None:
-        raise TypeError(_tp_name(mapping) + "." + name + "() returned a non-iterable (type " + _tp_name(produced) + ")")
+        raise TypeError(_type_fullname(mapping) + "." + name + "() returned a non-iterable (type " + _type_fullname(produced) + ")")
     del produced                                 # method_output_as_list: let go of once its iterator is had (RL-857)
     return list(it)
 
@@ -974,10 +978,10 @@ def _fspath(path: object) -> object:             # PyOS_FSPath
         return path
     func = _special(path, "__fspath__")
     if func is None:
-        raise TypeError("expected str, bytes or os.PathLike object, not " + _tp_name(path))
+        raise TypeError("expected str, bytes or os.PathLike object, not " + _type_name(path, 200))
     result = func()  # type: ignore[operator]
     if not issubclass(type(result), (str, bytes)):
-        raise TypeError("expected " + _type_name(path) + ".__fspath__() to return str or bytes, not " + _type_name(result))
+        raise TypeError("expected " + _type_name(path, 200) + ".__fspath__() to return str or bytes, not " + _type_name(result, 200))
     return result
 
 
@@ -1008,10 +1012,10 @@ def _path(function: str, argument: str, value: object, allow_fd: bool = False, n
                 expected = "string, bytes, os.PathLike or None"
             else:
                 expected = "string, bytes or os.PathLike"
-            raise TypeError(function + ": " + argument + " should be " + expected + ", not " + _type_name(value))
+            raise TypeError(function + ": " + argument + " should be " + expected + ", not " + _type_name(value, 200))
         o = func()  # type: ignore[operator]
         if not issubclass(type(o), (str, bytes)):
-            raise TypeError("expected " + _type_name(value) + ".__fspath__() to return str or bytes, not " + _type_name(o))
+            raise TypeError("expected " + _type_name(value, 200) + ".__fspath__() to return str or bytes, not " + _type_name(o, 200))
     if is_index:
         return _fd_converter(o), o
     data = str.encode(o, "utf-8", "surrogateescape") if issubclass(type(o), str) else _buffer_bytes(o)  # type: ignore[arg-type]
@@ -1034,7 +1038,7 @@ def _dir_fd(value: object) -> int | None:        # dir_fd_converter: None for th
     if value is None or value is _ABSENT:
         return None
     if not _has_slot(value, "__index__"):
-        raise TypeError("argument should be integer or None, not " + _type_name(value))
+        raise TypeError("argument should be integer or None, not " + _type_name(value, 200))
     return _fd_converter(value)
 
 
@@ -1256,7 +1260,7 @@ def write(*args: object, **kwds: object) -> int:
     if not issubclass(type(data), (bytes, bytearray)):
         if _has_slot(data, "__buffer__"):
             _refuse("os.write() of a buffer that is not bytes or bytearray")
-        raise TypeError("a bytes-like object is required, not '" + _type_name(data) + "'")
+        raise TypeError("a bytes-like object is required, not '" + _tp_name(data, 100) + "'")
     _sys("look_lean")
     result = _sys("write", fd, data)
     if result < 0:
@@ -1412,7 +1416,7 @@ def register_at_fork(*args: object, **kwds: object) -> None:
         raise TypeError("At least one argument is required.")
     for value, name in ((before, "before"), (child, "after_in_child"), (parent, "after_in_parent")):
         if value is not _ABSENT and not callable(value):
-            raise TypeError("'" + name + "' must be callable, not " + _tp_name(value))
+            raise TypeError("'" + name + "' must be callable, not " + _type_name(value))
     if before is not _ABSENT:
         _before_forkers.append(before)
     if child is not _ABSENT:
@@ -1432,10 +1436,10 @@ def _pure_path(function: str, value: object) -> object:   # path_t(make_wide=Tru
         return value
     func = _special(value, "__fspath__")
     if func is None:
-        raise TypeError(function + ": path should be string, bytes or os.PathLike, not " + _type_name(value))
+        raise TypeError(function + ": path should be string, bytes or os.PathLike, not " + _type_name(value, 200))
     o = func()  # type: ignore[operator]
     if not issubclass(type(o), (str, bytes)):
-        raise TypeError("expected " + _type_name(value) + ".__fspath__() to return str or bytes, not " + _type_name(o))
+        raise TypeError("expected " + _type_name(value, 200) + ".__fspath__() to return str or bytes, not " + _type_name(o, 200))
     return o
 
 
@@ -1767,7 +1771,7 @@ def getgrouplist(*args: object, **kwds: object) -> list[int]:   # os_getgrouplis
     _positional("getgrouplist", args, kwds, 2)
     user = args[0]
     if not issubclass(type(user), str):
-        raise TypeError("getgrouplist() argument 1 must be str, not " + _tp_name(user))
+        raise TypeError("getgrouplist() argument 1 must be str, not " + _arg_type(user))
     name = str.encode(user, "utf-8")  # type: ignore[arg-type]
     if b"\0" in name:
         raise ValueError("embedded null character")
@@ -2113,7 +2117,7 @@ def pwrite(*args: object, **kwds: object) -> int:   # os_pwrite_impl
     elif not issubclass(type(data), (bytes, bytearray)):   # the Py_buffer converter
         if _has_slot(data, "__buffer__"):
             _refuse("os.pwrite() of a buffer that is not bytes or bytearray")
-        raise TypeError("a bytes-like object is required, not '" + _type_name(data) + "'")
+        raise TypeError("a bytes-like object is required, not '" + _tp_name(data, 100) + "'")
     _buffer_export(data, 1)                      # the Py_buffer held from the parsing to the call's end (RL-702)
     try:
         offset = _off(args[2])
@@ -2144,7 +2148,7 @@ def readinto(*args: object, **kwds: object) -> int:   # os_readinto_impl
         if not issubclass(type(buffer), bytearray):
             if not _is_view(buffer) and not issubclass(type(buffer), bytes) and _has_slot(buffer, "__buffer__"):
                 _refuse("os.readinto() into a buffer that is not a bytearray")
-            raise TypeError("readinto() argument 2 must be read-write bytes-like object, not " + _tp_name(buffer))
+            raise TypeError("readinto() argument 2 must be read-write bytes-like object, not " + _arg_type(buffer))
         target = (buffer, 0, bytearray.__len__(buffer))  # type: ignore[assignment, arg-type]
     data, first, length = target  # type: ignore[misc]
     _buffer_export(buffer, 1)
@@ -2414,7 +2418,7 @@ def setxattr(*args: object, **kwds: object) -> None:   # os_setxattr_impl
     elif not issubclass(type(value), (bytes, bytearray)):   # the Py_buffer converter
         if _has_slot(value, "__buffer__"):
             _refuse("os.setxattr() of a buffer that is not bytes or bytearray")
-        raise TypeError("a bytes-like object is required, not '" + _type_name(value) + "'")
+        raise TypeError("a bytes-like object is required, not '" + _tp_name(value, 100) + "'")
     bits = 0 if flags is _ABSENT else _int(flags)
     follows = _xattr_follow("setxattr", data, follow)
     code = _sys("xattr", b"set", data, follows, name, _buffer_bytes(value), bits)
@@ -2580,7 +2584,7 @@ def _timespec(value: object) -> tuple[int, int]:   # pytime_object_to_denominato
 def _split_ns(value: object) -> tuple[int, int]:   # split_py_long_to_s_and_ns: the object's own divmod by a billion
     pair = divmod(value, 1000000000)  # type: ignore[operator]
     if not issubclass(type(pair), tuple) or tuple.__len__(pair) != 2:
-        raise TypeError(_type_name(value) + ".__divmod__() must return a 2-tuple, not " + _type_name(pair))
+        raise TypeError(_type_name(value, 200) + ".__divmod__() must return a 2-tuple, not " + _type_name(pair, 200))
     seconds = _time_t(tuple.__getitem__(pair, 0))
     nanoseconds = _number_index(tuple.__getitem__(pair, 1))
     if not -(2**63) <= nanoseconds < 2**63:

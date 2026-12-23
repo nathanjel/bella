@@ -1436,6 +1436,14 @@ struct InitEntry {
     Obj init;
 };
 
+// PyErr_Format: the complete UTF-8 characters in the precision of %s.
+inline std::string name_cut(const std::string& name, std::size_t limit) {
+    if (name.size() <= limit) return name;
+    std::size_t end = limit;                     // a character the cut would split is left out
+    while (end > 0 && (static_cast<unsigned char>(name[end]) & 0xC0) == 0x80) --end;
+    return name.substr(0, end);
+}
+
 struct ClassObject : Object {
     std::string name;
     std::string qualname;                        // __qualname__ (the name unless the class body set one)
@@ -1859,7 +1867,7 @@ inline void hide_slots(ClassObject* c, const std::vector<const Str*>& names, con
 inline std::vector<ClassObject*> layout_order(ClassObject* c, bool mro_hook) {
     if (!mro_hook)                               // type.mro(): a base waiting for its MRO is refused (refmodel: _layout_order)
         for (ClassObject* b : c->bases)
-            if (b->mro.empty()) throw TypeError("Cannot extend an incomplete type '" + b->name + "'");
+            if (b->mro.empty()) throw TypeError("Cannot extend an incomplete type '" + name_cut(b->name, 100) + "'");
     try {
         return c3(c);
     } catch (const TypeError&) {
@@ -2526,7 +2534,7 @@ inline Obj& member_cell(T* obj, const SlotDescriptor* d) { return slot_cell(obj,
 // is neither has under a name is a TypeError for a read, a store and a delete alike (RL-563)
 inline void member_applies(const ClassObject* cls, const SlotDescriptor* d) {
     if (d->owner == nullptr || d->owner == cls || std::find(cls->mro.begin(), cls->mro.end(), d->owner) != cls->mro.end()) return;
-    throw TypeError("descriptor '" + d->name->text + "' for '" + d->owner->name + "' objects doesn't apply to a '" + cls->name + "' object");
+    throw TypeError("descriptor '" + d->name->text + "' for '" + name_cut(d->owner->name, 100) + "' objects doesn't apply to a '" + name_cut(cls->name, 100) + "' object");
 }
 struct CacheEntry {                // immutable once installed
     std::uint64_t version;         // names the class and its state: no class pointer is kept
@@ -2793,7 +2801,7 @@ inline Ref call_attribute(Obj hook, T* obj, const Str* name) {
             return Ref::steal(call(bound.get(), {Obj::of(name)}));
         }
         if (auto c = hc->lookup(BELLA_NAME("__call__"))) return Ref::steal(call(c->first, {hook, Obj::of(name)}));
-        throw TypeError("'" + hc->name + "' object is not callable");
+        throw TypeError("'" + name_cut(hc->name, 200) + "' object is not callable");
     }
     return Ref::steal(call(hook, {Obj::of(obj), Obj::of(name)}));
 }
@@ -3051,7 +3059,7 @@ inline void setattr_generic(T* obj, const Str* name, Obj value) {
         return;
     }
     if (!cls->has_dict)
-        throw AttributeError("'" + cls->name + "' object has no attribute '" + name->text + "' and no __dict__ for setting new attributes");
+        throw AttributeError("'" + name_cut(cls->name, 100) + "' object has no attribute '" + name->text + "' and no __dict__ for setting new attributes");
     if (obj->dict == nullptr) {
         if (cls->dict_kind != DictKind::Inline) {    // no values in the object: a dict of its own from the first write on
             settle(obj, cls->dict_kind == DictKind::Shared);
@@ -3236,7 +3244,7 @@ inline void delattr(T* obj, const Str* name) {
         return;
     }
     if (!cls->has_dict)
-        throw AttributeError("'" + cls->name + "' object has no attribute '" + name->text + "' and no __dict__ for setting new attributes");
+        throw AttributeError("'" + name_cut(cls->name, 100) + "' object has no attribute '" + name->text + "' and no __dict__ for setting new attributes");
     throw AttributeError(name->text);
 }
 
@@ -3246,7 +3254,7 @@ inline void delattr(T* obj, const Str* name) {
 template <class T>
 inline Ref expose_dict(T* obj) {
     ClassObject* cls = obj->cls;
-    if (!cls->has_dict) throw AttributeError("'" + cls->name + "' object has no attribute '__dict__'");
+    if (!cls->has_dict) throw AttributeError("'" + name_cut(cls->name, 100) + "' object has no attribute '__dict__'");
     if (obj->flags & DICT_DROPPED) detail::settle(obj, true);
     else if (obj->dict == nullptr && cls->dict_kind != DictKind::Inline) detail::settle(obj, cls->dict_kind == DictKind::Shared);
     if (obj->exposed()) return Ref::share(Obj::of(obj->dict));
@@ -3271,7 +3279,7 @@ inline Ref expose_dict(T* obj) {
 // after the new one is held.
 template <class T>
 inline void set_dict(T* obj, DictObject* d) {
-    if (!obj->cls->has_dict) throw AttributeError("'" + obj->cls->name + "' object has no attribute '__dict__'");
+    if (!obj->cls->has_dict) throw AttributeError("'" + name_cut(obj->cls->name, 100) + "' object has no attribute '__dict__'");
     expose_dict(obj);
     DictObject* old = obj->dict;
     if (old->embedded == obj) old->embedded = nullptr;   // its values are detached from obj
@@ -3287,7 +3295,7 @@ inline void set_dict(T* obj, DictObject* d) {
 // which is del_dict's own.
 template <class T>
 inline void drop_dict(T* obj) {
-    if (!obj->cls->has_dict) throw AttributeError("'" + obj->cls->name + "' object has no attribute '__dict__'");
+    if (!obj->cls->has_dict) throw AttributeError("'" + name_cut(obj->cls->name, 100) + "' object has no attribute '__dict__'");
     expose_dict(obj);
     DictObject* old = std::exchange(obj->dict, nullptr);
     if (old->embedded == obj) old->embedded = nullptr;   // its values are detached from obj
@@ -3303,7 +3311,7 @@ inline void drop_dict(T* obj) {
 // Runtime.del_dict; C-3-58, C-3-59).
 template <class T>
 inline void del_dict(T* obj) {
-    if (!obj->cls->has_dict) throw AttributeError("'" + obj->cls->name + "' object has no attribute '__dict__'");
+    if (!obj->cls->has_dict) throw AttributeError("'" + name_cut(obj->cls->name, 100) + "' object has no attribute '__dict__'");
     if (obj->cls->dict_kind == DictKind::Plain) throw TypeError("cannot delete __dict__");
     if (obj->cls->dict_kind == DictKind::Shared) {
         drop_dict(obj);

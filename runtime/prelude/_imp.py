@@ -25,6 +25,9 @@ try:
     _is_view                                     # noqa: B018  # the object is a memoryview, whatever builtins.memoryview is now
     _buffer_bytes                                # noqa: B018  # a bytes-like object's octets as an exact bytes: the runtime's
 except NameError:
+    def _arg_type(value: object) -> str:
+        return "None" if value is None else _tp_name(value).encode()[:50].decode("utf-8", "ignore")
+
 
     def _is_view(value: object) -> bool:         # a stand-in for CPython's run of this file
         return type(value) is memoryview
@@ -46,8 +49,9 @@ except NameError:
     _bella_is_builtin: Callable[..., Any] = _missing
     _bella_set_lazy_attributes: Callable[..., Any] = _missing
 
-    def _tp_name(o: object) -> str:
-        return type(o).__name__
+    def _tp_name(o: object, limit: int | None = None) -> str:
+        name = type(o).__name__
+        return name.encode()[:limit].decode("utf-8", "ignore")
 
     def _number_index(o: object) -> int:
         import operator
@@ -87,7 +91,7 @@ def _one(fname: str, args: tuple[object, ...], kwds: dict[str, object]) -> objec
 
 def _str_arg(fname: str, value: object) -> str:   # the clinic's `unicode` converter for a METH_O function
     if not issubclass(type(value), str):
-        raise TypeError(fname + "() argument must be str, not " + _tp_name(value))
+        raise TypeError(fname + "() argument must be str, not " + _arg_type(value))
     return value
 
 
@@ -135,7 +139,7 @@ def is_frozen_package(*args: object, **kwds: object) -> bool:
 def find_frozen(*args: object, **kwds: object) -> tuple[object, bool, str] | None:   # (data, is_package, origname) or None
     name, withdata = _unpack_keywords("find_frozen", ("name", "withdata"), 1, 1, 1, 0, args, kwds, _ABSENT)
     if not issubclass(type(name), str):
-        raise TypeError("find_frozen() argument 1 must be str, not " + _tp_name(name))
+        raise TypeError("find_frozen() argument 1 must be str, not " + _arg_type(name))
     if withdata is not _ABSENT and bool(withdata):
         _bella_refuse("_imp.find_frozen with withdata (the frozen module's marshalled code: a compiled program has none)")
     if name not in _FROZEN:
@@ -150,7 +154,7 @@ def get_frozen_object(*args: object, **kwds: object) -> object:
         raise TypeError("get_frozen_object expected " + ("at least 1 argument" if not args else "at most 2 arguments") + ", got " + str(len(args)))
     name = args[0]
     if not issubclass(type(name), str):
-        raise TypeError("get_frozen_object() argument 1 must be str, not " + _tp_name(name))
+        raise TypeError("get_frozen_object() argument 1 must be str, not " + _arg_type(name))
     if name not in _FROZEN:
         raise ImportError("No such frozen object named " + _repr_text(name), name=name)
     _bella_refuse("_imp.get_frozen_object (a frozen module's code object: a compiled program has none)")
@@ -178,7 +182,7 @@ def source_hash(*args: object, **kwds: object) -> bytes:
     if not issubclass(type(source), (bytes, bytearray)):
         if _has_slot(source, "__buffer__"):
             _bella_refuse("[P2+] the buffer protocol (__buffer__)")
-        raise TypeError("a bytes-like object is required, not '" + _tp_name(source) + "'")
+        raise TypeError("a bytes-like object is required, not '" + _tp_name(source, 100) + "'")
     return _source_hash(k, bytes(source))  # type: ignore[no-any-return]   # the C long's bits are the key's (a negative one wraps)
 
 
@@ -186,7 +190,7 @@ def create_builtin(*args: object, **kwds: object) -> object:
     spec = _one("create_builtin", args, kwds)
     name = spec.name                             # create_builtin reads the spec's name first: its AttributeError for anything else
     if not issubclass(type(name), str):          # PyUnicode_Check: the object's type, no hook of a class
-        raise TypeError("name must be string, not " + _tp_name(name))
+        raise TypeError("name must be string, not " + _tp_name(name, 200))
     if name not in sys.builtin_module_names:
         raise ModuleNotFoundError(name + " module not found", name=name)
     return _bella_create_builtin(name)
@@ -229,5 +233,5 @@ def _set_lazy_attributes(*args: object, **kwds: object) -> None:
     if len(args) != 2:
         raise TypeError("_set_lazy_attributes expected 2 arguments, got " + str(len(args)))
     if not issubclass(type(args[1]), str):
-        raise TypeError("_set_lazy_attributes() argument 2 must be str, not " + _tp_name(args[1]))
+        raise TypeError("_set_lazy_attributes() argument 2 must be str, not " + _arg_type(args[1]))
     _bella_set_lazy_attributes(args[0], args[1])

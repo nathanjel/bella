@@ -25,6 +25,9 @@ try:
     _is_c_type                                   # noqa: B018  # the object's type is CPython's, not a class of the program's
     _bella_holds                                 # noqa: B018  # the program holds a module of this name
 except NameError:                                # CPython runs this file: what stands for them
+    def _arg_type(value: object) -> str:
+        return "None" if value is None else _tp_name(value).encode()[:50].decode("utf-8", "ignore")
+
     _bella_new_instance = object.__new__
 
     def _is_c_type(value: object) -> bool:
@@ -50,8 +53,9 @@ except NameError:                                # CPython runs this file: what 
         mro = type.__dict__["__mro__"].__get__(type(value))
         return any(name in type.__dict__["__dict__"].__get__(k) for k in mro)
 
-    def _tp_name(obj: object) -> str:
-        return type(obj).__name__
+    def _tp_name(obj: object, limit: int | None = None) -> str:
+        name = type(obj).__name__
+        return name.encode()[:limit].decode("utf-8", "ignore")
 
     def _class_name(cls: type) -> str:
         return cls.__name__
@@ -434,7 +438,7 @@ def _take_source(value: object) -> tuple[object, str, int, int, int]:
         return value, "B", 0, 1, bytearray.__len__(value)  # type: ignore[arg-type]
     if _has_slot(value, "__buffer__"):
         _bella_refuse("[P2+] the buffer protocol of a type other than bytes, bytearray and memoryview (__buffer__)")
-    raise TypeError("a bytes-like object is required, not '" + _tp_name(value) + "'")
+    raise TypeError("a bytes-like object is required, not '" + _tp_name(value, 100) + "'")
 
 
 def _drop_source(value: object) -> None:         # PyBuffer_Release of what _take_source took
@@ -511,7 +515,7 @@ class memoryview:  # noqa: N801
             return self
         if _has_slot(source, "__buffer__"):
             _bella_refuse("[P2+] the buffer protocol of a type other than bytes, bytearray and memoryview (__buffer__)")
-        raise TypeError("memoryview: a bytes-like object is required, not '" + _tp_name(source) + "'")
+        raise TypeError("memoryview: a bytes-like object is required, not '" + _tp_name(source, 200) + "'")
 
     # ---- what it is --------------------------------------------------------------------------------------------------
     @property
@@ -750,7 +754,7 @@ Raises ValueError if the value is not present."""
         """Cast a memoryview to a new format or shape."""
         format, shape = _unpack_keywords("cast", ("format", "shape"), 0, 1, 2, 0, args, kwds, _ABSENT)
         if not issubclass(type(format), str):
-            raise TypeError("cast() argument 'format' must be str, not " + _tp_name(format))
+            raise TypeError("cast() argument 'format' must be str, not " + _arg_type(format))
         _exporter(self)
         if not _contiguous(self):
             raise TypeError("memoryview: casts are restricted to C-contiguous views")
@@ -851,7 +855,7 @@ Raises ValueError if the value is not present."""
             return view
         if _has_slot(source, "__buffer__"):
             _bella_refuse("[P2+] the buffer protocol of a type other than bytes, bytearray and memoryview (__buffer__)")
-        raise TypeError("memoryview: a bytes-like object is required, not '" + _tp_name(source) + "'")
+        raise TypeError("memoryview: a bytes-like object is required, not '" + _tp_name(source, 200) + "'")
 
     def tobytes(self, *args: object, **kwds: object) -> bytes:
         """Return the data in the buffer as a byte string.
@@ -870,7 +874,7 @@ to C first. order=None is the same as order='C'."""
         chars = b"C"
         if order is not None:                    # the clinic: PyUnicode_AsUTF8AndSize, and no NUL inside
             if not issubclass(type(order), str):
-                raise TypeError("tobytes() argument 'order' must be str or None, not " + _tp_name(order))
+                raise TypeError("tobytes() argument 'order' must be str or None, not " + _arg_type(order))
             chars = str.encode(order, "utf-8")  # type: ignore[arg-type]
             if bytes.__contains__(chars, 0):
                 raise ValueError("embedded null character")
