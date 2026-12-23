@@ -926,9 +926,9 @@ Decided 2026-12-20 (DECISIONS): wider typed code first, then imports and the gen
   compiler's warnings of the main program's text an error (C-8-19). CPython's compiler puts a `SyntaxError` in its place, with
   other words for an escape sequence and the place of the token (`_PyErr_EmitSyntaxWarning`, `warn_invalid_escape_sequence`);
   the start stops by name there today (`warn_as_the_compiler`, `runtime/src/call.cpp`).
-* A staged text that makes CPython's compiler warn stops by name (`_warned`, `pipeline/build.py`: "a warning is not replayed
-  yet"). The start now gives the main program's warnings from a table (C-8-19); the same table per staged compile, given each
-  time the program compiles the text, would end that stop.
+* ~~Replay a staged text's compiler warnings at each compile~~ (done 2026-12-23, RL-414, C-8-33). Each staged row holds
+  what the pinned compiler warned of and the error it raises for each. The program's filters at the call decide which
+  are shown and which ends the compile (`docs/staging.md` section 4).
 * The other variables of CPython's start-up that D-18's row names as ignored (the author, 2026-11-20; RL-527), each when a
   program needs it: `PYTHONDEVMODE` and `PYTHONWARNDEFAULTENCODING` go with `PYTHONWARNINGS` (they are warning filters and one
   warning more), `PYTHONOPTIMIZE` with D-09's build-profile switch. The record they would join is `StartUp`

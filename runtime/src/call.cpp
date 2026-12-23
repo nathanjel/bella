@@ -3395,12 +3395,18 @@ Ref i_set_tp_name(Obj, Args a) {
     c->name_prefix = dot + 1;
     return none_ref();
 }
+// INTRINSIC_PRINT in the module scope of compile(..., "single"). Read sys.displayhook after evaluating the expression.
+Ref i_displayhook(Obj, Args a) {
+    Ref hook = Ref::share(dict_get(native_modules()["sys"]->dict, Obj::of(BELLA_NAME("displayhook"))));
+    if (hook.get().is_unset()) raise_new("RuntimeError", "lost sys.displayhook");
+    return invoke(hook.get(), {a.pos(0)});
+}
 void register_intrinsics() {
     static bool done = false;
     if (done) return;
     done = true;
     for (auto [name, fn] : std::initializer_list<std::pair<const char*, NativeFn>>{
-             {"special", i_special}, {"set_add", i_set_add}, {"map_add", i_map_add}, {"genexpr", i_genexpr}, {"unpack", i_unpack},
+             {"displayhook", i_displayhook}, {"special", i_special}, {"set_add", i_set_add}, {"map_add", i_map_add}, {"genexpr", i_genexpr}, {"unpack", i_unpack},
              {"call_args_tuple", i_call_args_tuple}, {"super", i_super}, {"exception", i_exception}, {"eg_match", i_eg_match},
              {"raise_handled", i_raise_handled}, {"reraise_star", i_reraise_star},
              {"call_sites", i_call_sites}, {"traceback_frame", i_traceback_frame}, {"frame_code", i_frame_code}, {"stack", i_stack},

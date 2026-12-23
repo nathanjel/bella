@@ -89,6 +89,7 @@ from pipeline.l2.views import views  # noqa: E402
 from pipeline.l2.lower import to_l2  # noqa: E402
 from pipeline.l2.pretty import type_facts  # noqa: E402
 from pipeline.staging import annotations as annotation_entries  # noqa: E402
+from pipeline.staging.diagnostics import Failure, Table  # noqa: E402
 
 REFUSED = 70
 BUILD = ROOT / "build" / "compiled"
@@ -643,6 +644,9 @@ class StagedRow:
     why: str
     text: str
     future: frozenset[str]
+    warnings: Table
+    failure: Failure | None
+    parsed: int
 
 
 @dataclass(frozen=True)
@@ -666,8 +670,8 @@ class CompileRow:
     future: frozenset[str]
     code: tuple[Any, ...] | None         # (co_name, co_qualname, co_firstlineno, co_argcount, co_posonlyargcount,
                                          #  co_kwonlyargcount, co_varnames, co_cellvars, co_freevars, co_flags)
-    raises: str | None
-    raise_args: bytes
+    warnings: Table
+    failure: Failure | None
     group: int
 
 
@@ -710,22 +714,6 @@ def _program_artefact(program: Path) -> dict[str, Any] | None:
     return artefact
 
 
-def _warned(source: str, filename: str, mode: str, flags: int) -> str:
-    """What CPython's compiler warns of in a text (`1 is 1`, an invalid escape sequence), "" when nothing. It issues the warning
-    each time the program compiles the text, through the filters of that moment (under "error" the compile raises
-    SyntaxError); the runtime replays none, so such a text stops by name (review F17 #11)."""
-    with warnings.catch_warnings(record=True) as seen:
-        warnings.simplefilter("always")
-        try:
-            compile(source, filename, mode, flags & _FUTURE_MASK, dont_inherit=True)
-        except (SyntaxError, ValueError, OverflowError, RecursionError, MemoryError):
-            return ""                            # no code: what the text raises is its row's own matter
-    if not seen:
-        return ""
-    said = "; ".join(f"{w.category.__name__}: {w.message}" for w in seen)
-    return f"the staged text makes CPython's compiler warn ({said}), each time the program compiles it; a warning is not replayed yet"
-
-
 def _reachable(key: tuple[Any, ...]) -> bool:
     """Whether the runtime's compile() can reach this key: a call whose arguments CPython rejects before it compiles (a mode
     it does not know, a module that is not a str, a number beyond a C int) raises there, before any lookup, and the dry
@@ -736,24 +724,23 @@ def _reachable(key: tuple[Any, ...]) -> bool:
             and all(isinstance(n, int) and -(2 ** 31) <= n < 2 ** 31 for n in numbers) and -1 <= optimize <= 2)
 
 
-def _compile_row(key: tuple[Any, ...], outcome: tuple[Any, ...], groups: dict[Any, int]) -> CompileRow:
+def _compile_row(key: tuple[Any, ...], outcome: tuple[Any, ...], groups: dict[Any, int], warned: Table) -> CompileRow:
     """A staged compile's row: what the runtime matches (the key), and what it answers or why it cannot."""
     site, _, source, filename, mode, flags, optimize, module, feature_version = key
     given = source.encode("utf-8", "surrogatepass") if isinstance(source, str) else source
     future = features(flags)
-    text = source_text("exec", source)          # compile() strips nothing (eval() strips its own text's leading blanks)
-    why, namespace, code, raises, raise_args, group = "", None, None, None, b"", -1
+    why, namespace, code, text, group = "", None, None, "", -1
+    failure: Failure | None = None
     if outcome[0] == "raises":
         cls = getattr(builtins, outcome[1], None)
         if not (isinstance(cls, type) and issubclass(cls, BaseException)):
             why = f"E-01: compile at {site} raised {outcome[1]}, which is not a built-in exception"
         else:
             try:
-                raises, raise_args = outcome[1], encoded_value(tuple(outcome[2]))
+                encoded_value(tuple(outcome[2]))
+                failure = outcome[1], tuple(outcome[2]), outcome[3] if warned else None
             except TypeError as exc:
                 why = f"compile() at {site} raised {outcome[1]} with an argument the build cannot give (a {exc})"
-    elif mode not in ("exec", "eval"):
-        why = f"compile() at {site} in mode {mode!r} (an interactive statement prints its value)"
     elif flags & ~_FUTURE_MASK:
         why = f"compile() at {site} with flags {flags:#x}, beyond the __future__ features"
     elif optimize not in (-1, 0):
@@ -761,19 +748,16 @@ def _compile_row(key: tuple[Any, ...], outcome: tuple[Any, ...], groups: dict[An
     else:
         c = outcome[1]
         namespace = "bella::staged_compile_" + _key(mode.encode(), given, str(filename).encode(), " ".join(sorted(future)).encode())
-        warned = _warned(text, str(filename), mode, flags)
+        text = source_text("exec", source)      # compile() strips nothing
         try:
-            if warned:
-                namespace, why = None, f"compile() at {site}: {warned}"
-            else:
-                lowered_unit(text, filename, namespace, mode, future)
+            lowered_unit(text, filename, namespace, mode, future)
         except (L.Unsupported, L.DialectError, SyntaxError, wf2.WellFormednessError) as exc:
             namespace, why = None, f"compile() at {site}: the staged text does not lower yet: {type(exc).__name__}: {exc}"
         code = (c.co_name, c.co_qualname, c.co_firstlineno, c.co_argcount, c.co_posonlyargcount, c.co_kwonlyargcount,
                 c.co_varnames, c.co_cellvars, c.co_freevars, c.co_flags)
         group = groups.setdefault(c, len(groups))   # code_richcompare: code objects equal by value share a group
     return CompileRow(site, given, isinstance(source, bytes), str(filename), str(mode), flags, optimize, module, feature_version,
-                      namespace, why, text, future, code, raises, raise_args, group)
+                      namespace, why, text, future, code, warned, failure, group)
 
 
 def staged_tables(program: Path, modules: list[ProgramModule],
@@ -805,27 +789,51 @@ def staged_tables(program: Path, modules: list[ProgramModule],
     for artefact, whole in artefacts:
         for key, outcome in artefact["compiled"].items():
             if (whole or key[0].partition(":")[0] in names) and key not in compiles and _reachable(key):
-                compiles[key] = _compile_row(key, outcome, groups)
+                compiles[key] = _compile_row(key, outcome, groups, artefact["warnings"].get(key, ()))
         for (site, kind, source), (_code, flags) in artefact["texts"].items():
             if not (whole or site.partition(":")[0] in names) or (site, kind, source) in rows:
                 continue
             given = source.encode("utf-8", "surrogatepass") if isinstance(source, str) else source
             future = features(flags)
-            text = source_text(kind, source)
-            name = "bella::staged_" + _key(kind.encode(), given, " ".join(sorted(future)).encode())
-            warned = _warned(text, "<string>", kind, flags)
-            if warned:
-                rows[(site, kind, source)] = StagedRow(site, kind, given, isinstance(source, bytes), None, warned, text, future)
-                continue
-            try:
-                lowered_unit(text, "<string>", name, kind, future)
-                rows[(site, kind, source)] = StagedRow(site, kind, given, isinstance(source, bytes), name, "", text, future)
-            except (L.Unsupported, L.DialectError, SyntaxError, wf2.WellFormednessError) as exc:
-                rows[(site, kind, source)] = StagedRow(site, kind, given, isinstance(source, bytes), None,
-                                                       f"the staged text does not lower yet: {type(exc).__name__}: {exc}", text, future)
+            text_key = (site, kind, source)
+            warned = artefact["warnings"].get(text_key, ())
+            failure = artefact["failures"].get(text_key)
+            text, why = "", ""
+            name: str | None = None
+            if failure is None:
+                text = source_text(kind, source)
+                name = "bella::staged_" + _key(kind.encode(), given, " ".join(sorted(future)).encode())
+                try:
+                    lowered_unit(text, "<string>", name, kind, future)
+                except (L.Unsupported, L.DialectError, SyntaxError, wf2.WellFormednessError) as exc:
+                    name, why = None, f"the staged text does not lower yet: {type(exc).__name__}: {exc}"
+            rows[text_key] = StagedRow(site, kind, given, isinstance(source, bytes), name, why, text, future, warned, failure,
+                                       artefact["parsed"].get(text_key, 0))
         refused.update({s: m for s, m in artefact["refused"].items() if whole or s.partition(":")[0] in names})
         unstaged.update({s: m for s, m in artefact["unstaged"].items() if whole or s.partition(":")[0] in names})
     return list(rows.values()), refused, unstaged, list(compiles.values())
+
+
+def _failure_cpp(failure: Failure | None) -> str:
+    if failure is None:
+        return "{}"
+    cls, args, columns = failure
+    data = encoded_value(args) + (encoded_value(columns) if columns is not None else b"")
+    return f"{{{c_string(cls)}, {{{c_bytes(data)}, {len(data)}}}}}"
+
+
+def _warnings_cpp(records: list[str], name: str, table: Table, parsed: int = 0) -> str:
+    """One span for this compile and, where needed, a span for the tokenizer after a parser error."""
+    if not table:
+        return "{}"
+    items = []
+    for i, (category, message, line, failure, tail) in enumerate(table):
+        if parsed and i == parsed:
+            items.append("    {}")               # run_mod reads the module name again after the parser
+        after = _warnings_cpp(records, f"{name}_{i}", tail)
+        items.append(f"    {{{{{c_string(category)}, {c_string(message)}, {line}}}, {_failure_cpp(failure)}, {after}}}")
+    records.append(f"static const ::bella::StagedWarning {name}[] = {{\n" + ",\n".join(items) + "\n};")
+    return name
 
 
 def _compiles_cpp(compiles: list[CompileRow]) -> tuple[str, str]:
@@ -847,7 +855,7 @@ def _compiles_cpp(compiles: list[CompileRow]) -> tuple[str, str]:
                      f"{c_string(r.filename)}, {c_string(r.mode)}, {r.flags}, {r.optimize}, "
                      f"{c_string(r.module) if r.module is not None else 'nullptr'}, {r.feature_version}, {record}, "
                      f"{'::' + r.namespace + '::module_body' if r.namespace else 'nullptr'}, {c_string(r.why)}, "
-                     f"{c_string(r.raises) if r.raises else 'nullptr'}, {c_bytes(r.raise_args)}, {len(r.raise_args)}, {r.group}}}")
+                     f"{_warnings_cpp(records, f'COMPILE_WARNINGS_{i}', r.warnings)}, {_failure_cpp(r.failure)}, {r.group}}}")
     table = "static const ::bella::StagedCompile STAGED_COMPILES[] = {\n" + ",\n".join(items) + "\n};\n"
     return "\n".join(records) + "\n" + table, f"std::span<const ::bella::StagedCompile>(STAGED_COMPILES, {len(compiles)})"
 
@@ -859,7 +867,8 @@ def _staged_cpp(rows: list[StagedRow], refused: dict[str, str], unstaged: dict[s
     bodies: list[str | None] = [r.namespace for r in rows] + [c.namespace for c in compiles]
     decls = sorted({f"namespace {n} {{ ::bella::Ref module_body(::bella::Module* m); }}" for n in bodies if n})
     body = [f"    {{{c_string(r.site)}, {c_string(r.kind)}, {c_bytes(r.source)}, {len(r.source)}, {'true' if r.is_bytes else 'false'}, "
-            f"{'::' + r.namespace + '::module_body' if r.namespace else 'nullptr'}, {c_string(r.why)}}}" for r in rows]
+            f"{'::' + r.namespace + '::module_body' if r.namespace else 'nullptr'}, {c_string(r.why)}, "
+            f"{_warnings_cpp(decls, f'TEXT_WARNINGS_{i}', r.warnings, r.parsed)}, {_failure_cpp(r.failure)}}}" for i, r in enumerate(rows)]
     compile_tables, compiles_span = _compiles_cpp(compiles)
     def sites(name: str, table: dict[str, str]) -> tuple[str, str]:
         if not table:

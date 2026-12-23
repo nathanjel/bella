@@ -3027,7 +3027,7 @@ def _parse(source: str, filename: str, mode: str, inherit_future: frozenset[str]
     return tree
 
 
-def check_compile(tree: ast.Module | ast.Expression, filename: str, mode: str, inherit_future: frozenset[str]) -> CodeType:
+def check_compile(tree: ast.Module | ast.Expression | ast.Interactive, filename: str, mode: str, inherit_future: frozenset[str]) -> CodeType:
     """Every compile-time error of CPython 3.15.2, from its own compiler: the symbol table's and
     the code generator's (a nonlocal without a binding, a parameter declared global, `import *`
     outside a module, a lazy import in a try, `yield` in a comprehension, a repeated attribute in
@@ -3258,6 +3258,22 @@ def replace_functions(tree: ast.Module, filename: str) -> None:
         raise L.Unsupported(f"{source.name}: no class of CPython's for {sorted(tp_names)}")
 
 
+class _Interactive(ast.NodeVisitor):
+    """codegen_stmt_expr in single mode displays each expression statement in module scope, even under an if."""
+
+    def visit_Expr(self, node: ast.Expr) -> None:
+        node.value = ast.fix_missing_locations(_copy_loc(_call("displayhook", node.value), node))
+
+    def visit_FunctionDef(self, node: ast.FunctionDef) -> None:
+        pass
+
+    def visit_AsyncFunctionDef(self, node: ast.AsyncFunctionDef) -> None:
+        pass
+
+    def visit_ClassDef(self, node: ast.ClassDef) -> None:
+        pass
+
+
 def lower(source: str, filename: str = "<module>", mode: str = "exec",
           inherit_future: frozenset[str] = frozenset(), tree: ast.Module | None = None,
           frames: dict[str, dict[str, Any]] | None = None, class_lines: dict[str, int] | None = None,
@@ -3278,6 +3294,13 @@ def lower(source: str, filename: str = "<module>", mode: str = "exec",
         check_compile(expression, filename, mode, inherit_future)
         tree = ast.Module([ast.fix_missing_locations(ast.copy_location(ast.Expr(expression.body), expression.body))], [])
         tree.bella_eval = True  # type: ignore[attr-defined]
+    elif mode == "single":
+        interactive = _parse(source, filename, mode, inherit_future)
+        assert isinstance(interactive, ast.Interactive)
+        code = check_compile(interactive, filename, mode, inherit_future)
+        tree = ast.Module(interactive.body, [])
+        mark_looking_breaks(tree, code)
+        _Interactive().visit(tree)
     elif tree is not None:
         mark_looking_breaks(tree, check_compile(tree, filename, mode, inherit_future))
     else:

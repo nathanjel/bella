@@ -145,10 +145,18 @@ call it.
   top-level names are stored there; a `global` statement and the walrus of a comprehension bind in the globals; its list, set
   and dict comprehensions, which CPython inlines (PEP 709), read the locals before the globals, where a generator expression,
   a lambda, a function and a class body read the globals; an expression's text has no docstring; and `eval` or `exec` called
-  from the text with no namespaces gets the text's own. Two things stop by name: `eval` or `exec` asking for the frame's locals
-  from inside an inlined comprehension (its variables are that frame's, which a compiled helper cannot hand over), and a text
-  CPython's compiler warns of (`1 is 1`, an invalid escape: the warning would pass the program's filters at each compile, and
-  nothing replays it yet). The program's own artefact is taken whole, since a text run with globals of another `__name__` has
+  from the text with no namespaces gets the text's own. `eval` or `exec` asking for the frame's locals from inside an
+  inlined comprehension stops by name (its variables are that frame's, which a compiled helper cannot hand over).
+  In `single` mode the code calls `sys.displayhook` with the value of each expression statement at module level.
+  **The compiler's warnings** (RL-414, C-8-33). The dry run asks the pinned compiler what it warns of in each text under
+  `always`, then has it turn each warning in turn into an error (`pipeline/staging/diagnostics.py`). A row therefore holds
+  the code or the compile error independently of the filters of the first call. It holds the warnings in order, each with
+  the `SyntaxError` the compiler puts in its place and any warnings the tokenizer still gives after a parser error.
+  At each compile, before returning the code or running the text, the runtime gives them through `warn_explicit` with
+  the filters then in force. The module is `compile`'s `module` argument when given. For `exec` and `eval` the parser and
+  the code generator each take `__name__` from the globals. The compiler gives no registry, so `default` shows a warning
+  again on the next compile and `once` remembers it. Running the code object gives none of its compiler's warnings again.
+  The program's own artefact is taken whole, since a text run with globals of another `__name__` has
   sites of its own. A dry run that fails as a tool (its own exit status, `TOOL_FAILED`) fails the build; a program that ends
   the process there leaves nothing staged.
   **A program's module bodies run at build time, confined** (review F17 #7, RL-410; the author, 2026-11-10). Staging needs

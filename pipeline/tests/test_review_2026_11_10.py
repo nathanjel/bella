@@ -548,13 +548,11 @@ print(type(err.args).__name__, err.args)
 """
 
 # RL-409: a text that asks for the frame's locals from inside a comprehension would have to see the comprehension's variables
-# (PEP 709); RL-414: a text CPython's compiler warns of, whose warning the program's filters would see each time it is compiled;
+# (PEP 709); RL-414's two texts are compared with CPython in test_staged_warnings (plain.txt);
 # RL-415: a class's __qualname__ that is a str subclass's instance is kept as that object by CPython
 F17_STOPS = {
     "in a comprehension": "rows = [1, 2, 3]\nprint([eval('r * 10') for r in rows])",
     "in a comprehension, with": "print({k: eval('k.upper()') for k in 'ab'})",
-    "eval at __main__:<module>: the staged text makes CPython's compiler warn (SyntaxWarning": "print(eval('1 is 1'))",
-    "compile() at __main__:<module>: the staged text makes CPython's compiler warn (SyntaxWarning": "compile(chr(39) + chr(92) + 'd' + chr(39), '<w>', 'eval')",
     "__qualname__": "class S(str): pass\ntype('N', (), {'__qualname__': S('Q')})",
 }
 

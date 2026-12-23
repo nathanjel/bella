@@ -44,7 +44,7 @@ _FUTURE_MASK = 0x3FE0000          # every CO_FUTURE_* flag (Include/cpython/code
 PRELOADED = sorted(n for n, m in sys.modules.items() if m is not None)   # None: a D-20 block
 sys.dont_write_bytecode = True
 _bodies: list[str] = []            # the module bodies running, innermost last
-_texts: dict[tuple[str, str, str | bytes], tuple[set[str], int, Any]] = {}   # (site, kind, source) -> (by, flags, code)
+_texts: dict[tuple[str, str, str | bytes], tuple[set[str], int]] = {}   # (site, kind, source) -> (by, flags)
 _compiled: dict[tuple[Any, ...], tuple[set[str], tuple[Any, ...]]] = {}   # compile(): key -> (by, outcome)
 _inputs: dict[str, set[str]] = {}
 _compiles: dict[str, set[str]] = {}            # compile() calls not staged, by site with line
@@ -72,26 +72,30 @@ def _body() -> str:
     return _bodies[-1] if _bodies else "<start-up>"
 
 
-def _compile_as_builtin(kind: str, source: str | bytes, flags: int) -> Any:
-    """What exec or eval compiles a string or bytes source to, in the caller's context: its
-    __future__ flags, not this file's (review 2026-11-02 astra-low-06, A6-2), and the builtin's
-    preprocessing: eval strips leading spaces and tabs, and bytes are decoded by their PEP 263
-    declaration, as compile() decodes them (A6-3)."""
+def _prepared(kind: str, source: str | bytes) -> str | bytes:
+    """eval strips the leading spaces and tabs before compiling, including on a bytes source (A6-3)."""
     if kind == "eval":
         source = source.lstrip(b" \t") if isinstance(source, bytes) else source.lstrip(" \t")
-    return _REAL_COMPILE(source, "<string>", kind, flags, True)
+    return source
 
 
-def _staged_code(kind: str, source: Any, frame: FrameType) -> Any:
-    """The code exec or eval runs for `source` here, recorded under the original source (its
-    identity: str or bytes, before any preprocessing) when it is a string."""
+def _run_text(fn: Any, source: Any, g: Any, loc: Any) -> Any:
+    return fn(source, g, loc)
+
+
+def _stage(kind: str, source: Any, frame: FrameType, g: Any, loc: Any) -> Any:
+    """Keep the text even when a warning filter ends this compile. Run the builtin on the source itself, so that
+    it inserts __builtins__ and takes the module from the given globals at each phase, with the caller's future
+    flags instead of this file's (A6-2). The build obtains the code independently of the filters afterwards."""
+    fn = _REAL_EXEC if kind == "exec" else _REAL_EVAL
     if not isinstance(source, (str, bytes)):
-        return source
+        return fn(source, g, loc)
     flags = frame.f_code.co_flags & _FUTURE_MASK
-    code = _compile_as_builtin(kind, source, flags)
-    by, _, _ = _texts.setdefault((_site(frame), kind, source), (set(), flags, code))
-    by.add(_body())
-    return code
+    _texts.setdefault((_site(frame), kind, source), (set(), flags))[0].add(_body())
+    code = _run_text.__code__
+    function: Any = type(_run_text)
+    invoke = function(code.replace(co_flags=(code.co_flags & ~_FUTURE_MASK) | flags), globals())
+    return invoke(fn, source, g, loc)
 
 
 def _namespaces(frame: FrameType, g: Any, loc: Any) -> tuple[Any, Any]:
@@ -106,18 +110,17 @@ def _exec(source: Any, globals: Any = None, locals: Any = None, /, *, closure: A
     frame = sys._getframe(1)
     if closure is not None and isinstance(source, (str, bytes)):
         raise TypeError("closure can only be used when source is a code object")
-    code = _staged_code("exec", source, frame)
     g, loc = _namespaces(frame, globals, locals)
     if closure is None:
-        return _REAL_EXEC(code, g, loc)  # noqa: S102  # recorded, then run as CPython runs it
-    return _REAL_EXEC(code, g, loc, closure=closure)  # noqa: S102
+        _stage("exec", source, frame, g, loc)
+        return
+    return _REAL_EXEC(source, g, loc, closure=closure)  # noqa: S102
 
 
 def _eval(source: Any, globals: Any = None, locals: Any = None, /) -> Any:
     frame = sys._getframe(1)
-    code = _staged_code("eval", source, frame)
     g, loc = _namespaces(frame, globals, locals)
-    return _REAL_EVAL(code, g, loc)  # noqa: S307
+    return _stage("eval", source, frame, g, loc)
 
 
 def _ours() -> bool:
@@ -365,7 +368,7 @@ import tomllib  # noqa: E402
 from pathlib import Path  # noqa: E402
 
 from pipeline.staging import annotations as annotation_entries  # noqa: E402
-from pipeline.staging import TOOL_FAILED, intrinsics, scan  # noqa: E402
+from pipeline.staging import TOOL_FAILED, diagnostics, intrinsics, scan  # noqa: E402
 
 sys.path.remove(_REPO)
 
@@ -507,11 +510,11 @@ def main() -> int:
     # modules (asyncio, socket, ...) import here: ssl, selectors, concurrent.futures.
     wanted = set(lock_modules) | set(program) | {"<probe>"}
     texts = []
-    for (site, kind, text), (bodies, flags, code) in sorted(_texts.items(), key=lambda kv: (kv[0][0], kv[0][1], repr(kv[0][2]))):
+    for (site, kind, text), (bodies, flags) in sorted(_texts.items(), key=lambda kv: (kv[0][0], kv[0][1], repr(kv[0][2]))):
         by = sorted(b for b in bodies if b in wanted or (not lock_modules and not b.startswith("pipeline.")))
         if by:
-            texts.append((site, kind, text, by, flags, code))
-    staged_at = collections.Counter(site for site, _, _, _, _, _ in texts)
+            texts.append((site, kind, text, by, flags))
+    staged_at = collections.Counter(site for site, _, _, _, _ in texts)
     staged_at.update(key[0] for key, (bodies, _) in _compiled.items() if any(b in wanted for b in bodies) or not lock_modules)
     table = intrinsics.intrinsic_table(calls)
     compiled_kept = {key: (bodies, outcome) for key, (bodies, outcome) in _compiled.items()
@@ -529,7 +532,7 @@ def main() -> int:
         "texts": [{"site": site, "kind": kind,
                    "sha256": hashlib.sha256(text if isinstance(text, bytes) else text.encode()).hexdigest(),
                    "by": by, "flags": flags, "text": text if isinstance(text, str) else repr(text)}
-                  for site, kind, text, by, flags, _ in texts],
+                  for site, kind, text, by, flags in texts],
         "exec_sites": [{"site": s, "kind": k, "texts": staged_at.get(s.rsplit(":", 1)[0], 0)} for s, k in sorted(sites.items())],
         "compiles": [{"site": key[0], "text": key[2] if isinstance(key[2], str) else repr(key[2]),
                       "parameters": list(key[3:]), "outcome": outcome[0],
@@ -555,7 +558,7 @@ def main() -> int:
         f.write("\n")
     # (site, operation, text) -> (code, future flags): an eval never runs code staged for an exec
     # (review 2026-11-01 astra-low-05, A5-1), and the caller's flags are checked at runtime
-    compiled = {(site, kind, text): (code, flags) for site, kind, text, _, flags, code in texts}   # as the dry run ran it
+    compiled: dict[tuple[str, str, str | bytes], tuple[Any, int]] = {}
     intrinsic_code = {fields: _REAL_COMPILE(text, "<string>", "eval", dont_inherit=True) for fields, text in table.items()}
     manifest = tomllib.loads(Path(_REPO, "manifest.toml").read_text(encoding="utf-8"))
     unsupported: dict[str, list[str]] = {}
@@ -567,9 +570,36 @@ def main() -> int:
     if _confined:                                # the reason every miss of this program's carries: "*" is no site
         file, line, what = _confined[0]
         unstaged["*"] = f"the dry run stopped at {os.path.basename(file)}:{line} ({what}), so what the module body does after that line was not staged"
+    # Before writing the binary, its temporary file serves as the named source for the parser's column probes.
+    diagnostics.restore_recorder()
+    with open(binary_tmp, "wb") as scratch:
+        # A staged outcome is the code (or the compile error) under "always", with the warnings to pass through the
+        # program's filters at each call. The module is supplied at the call, so the recorder leaves it absent.
+        warned: dict[tuple[Any, ...], diagnostics.Table] = {}
+        text_failures: dict[tuple[str, str, str | bytes], diagnostics.Failure] = {}
+        parsed: dict[tuple[str, str, str | bytes], int] = {}
+        for site, kind, source, _, flags in texts:
+            text_key = (site, kind, source)
+            result, messages = diagnostics.recorded(_prepared(kind, source), "<string>", kind, flags, -1, -1, _REAL_COMPILE, scratch)
+            if messages:
+                warned[text_key] = messages
+                parsed[text_key] = diagnostics.parser_count(_prepared(kind, source), kind, flags, _REAL_COMPILE)
+            if result[0] == "raises":
+                if not messages and result[1] not in ("SyntaxError", "IndentationError", "TabError"):
+                    continue
+                text_failures[text_key] = (result[1], result[2], result[3] if messages else None)
+                compiled[text_key] = (None, flags)
+            else:
+                compiled[text_key] = (result[1], flags)
+        for call_key, (bodies, _outcome) in compiled_kept.items():
+            _, _, source, filename, mode, flags, level, _, version = call_key
+            result, messages = diagnostics.recorded(source, filename, mode, flags, level, version, _REAL_COMPILE, scratch)
+            if messages:
+                warned[call_key] = messages
+                compiled_kept[call_key] = (bodies, result)
     with open(binary_tmp, "wb") as binary:
         marshal.dump({"optimize": sys.flags.optimize, "texts": compiled, "compiled": {k: o for k, (_, o) in compiled_kept.items()},
-                      "confined": list(_confined),
+                      "confined": list(_confined), "warnings": warned, "failures": text_failures, "parsed": parsed,
                       "annotations": {k: (e.freevars, e.code) for k, e in evaluators.items()},
                       # compiler-generated functions without an entry point; one that matched no
                       # annotation owner is hand-written, which is not the compiler's to declare

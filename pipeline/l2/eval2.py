@@ -1170,7 +1170,7 @@ class Interpreter:
         if isinstance(source, types.CodeType):
             text = self.staged.code(source, kind, site)
         elif isinstance(source, (str, bytes)):
-            text = self.staged.text(site, kind, source, caller_flags)
+            text = self.staged.text(site, kind, source, caller_flags, frame.f_globals if g is None else g)
         else:
             raise Refused(f"E-01: {kind} of a {type(source).__name__} at {site}")
         if g is None:
@@ -1192,7 +1192,7 @@ class Interpreter:
         if site in self.staged.refused:
             raise Refused(self.staged.refused[site])
         inherited = 0 if dont_inherit else caller_flags
-        outcome = self.staged.compiled.get((site, "compile", source, str(filename), str(mode), flags | inherited, optimize,
+        outcome = self.staged.compile_outcome((site, "compile", source, str(filename), str(mode), flags | inherited, optimize,
                                             module, _feature_version))
         if outcome is None:
             raise Refused(self.staged.unstaged.get(site) or self.staged.not_staged(f"E-01: compile at {site} of a text the dry run did not stage"))
@@ -1223,6 +1223,8 @@ class Interpreter:
             return E1._map_add
         if name == "genexpr":
             return E1._genexpr
+        if name == "displayhook":
+            return lambda value: sys.displayhook(value)
         if name == "set_add":
             return set.add
         if name == "list_append":

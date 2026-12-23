@@ -63,7 +63,6 @@ STOPS = {
     "exec() of a function's code object": "def f():\n    pass\nexec(f.__code__, {})",
     "of a text the dry run did not stage": 'def later():\n    return compile("y", "<s>", "eval")\nif __name__ == "__main__":\n    later()',
     "compile() to an ast tree at ast:parse": 'import ast\nast.parse("x")',
-    "in mode 'single'": 'compile("1", "<s>", "single")',
 }
 
 

@@ -16,11 +16,13 @@ import __future__
 import io
 import marshal
 import tokenize
+import warnings
 from pathlib import Path
 from typing import Any
 
 from pipeline.l1 import grammar as L
 from pipeline.l1.frontend import lower
+from pipeline.staging.boot._staged_warnings import before_text, fail, replay
 from pipeline.l1.wf import WellFormednessError, check
 
 _FUTURE_MASK = 0x3FE0000
@@ -55,6 +57,9 @@ def source_text(kind: str, source: str | bytes) -> str:
 class Staged:
     def __init__(self, artefacts: list[Path]) -> None:
         self.texts: dict[tuple[str, str, str | bytes], tuple[int, L.Module | str]] = {}
+        self.diagnostics: dict[tuple[Any, ...], Any] = {}
+        self.parsed: dict[tuple[Any, ...], int] = {}
+        self.failures: dict[tuple[Any, ...], Any] = {}
         self.compiled: dict[tuple[Any, ...], tuple[Any, ...]] = {}
         self.code_texts: dict[int, tuple[Any, L.Module | str]] = {}     # id(code) -> (code, lowered)
         self.refused: dict[str, str] = {}
@@ -63,9 +68,12 @@ class Staged:
         for path in artefacts:
             with open(path, "rb") as f:
                 data = marshal.load(f)
+            self.diagnostics.update(data["warnings"])
+            self.failures.update(data["failures"])
+            self.parsed.update(data["parsed"])
             for key, (_code, flags) in data["texts"].items():
                 site, kind, source = key
-                self.texts[key] = (flags, self._lower(kind, source, flags))
+                self.texts[key] = (flags, "" if key in self.failures else self._lower(kind, source, flags))
             for key, outcome in data["compiled"].items():
                 self.compiled[key] = outcome
                 if outcome[0] == "code":
@@ -80,8 +88,9 @@ class Staged:
     def _lower(kind: str, source: str | bytes, flags: int) -> L.Module | str:
         """The text as L1, or why it does not lower (a refusal when it is reached)."""
         try:
-            module = lower(source_text(kind, source), "<string>", mode="eval" if kind == "eval" else "exec",
-                           inherit_future=features(flags))
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore", SyntaxWarning)   # given at the call
+                module = lower(source_text(kind, source), "<string>", mode=kind, inherit_future=features(flags))
             check(module, frozenset({"__file__"}), strict=False)
             return module
         except (L.Unsupported, L.DialectError, SyntaxError, WellFormednessError) as exc:
@@ -93,7 +102,15 @@ class Staged:
         confined = self.unstaged.get("*")
         return f"{what}; {confined}" if confined else what
 
-    def text(self, site: str, kind: str, source: str | bytes, caller_flags: int) -> L.Module:
+    def compile_outcome(self, key: tuple[Any, ...]) -> tuple[Any, ...] | None:
+        if key in self.diagnostics:
+            module = key[7]
+            replay(self.diagnostics[key], key[3], *(() if module is None else (module,)))
+            if self.compiled[key][0] == "raises":
+                fail(key[3], *self.compiled[key][1:])
+        return self.compiled.get(key)
+
+    def text(self, site: str, kind: str, source: str | bytes, caller_flags: int, namespace: dict[str, object]) -> L.Module:
         if site in self.refused:
             raise L.Refused(self.refused[site])
         entry = self.texts.get((site, kind, source))
@@ -102,6 +119,8 @@ class Staged:
         flags, lowered = entry
         if flags != caller_flags:
             raise L.Refused(f"E-01: {kind} at {site}: the caller's __future__ flags differ from the staged code's")
+        key = (site, kind, source)
+        before_text(self.diagnostics.get(key, ()), self.parsed.get(key, 0), self.failures.get(key), namespace)
         if isinstance(lowered, str):
             raise L.Refused(f"{kind} at {site}: the staged text does not lower yet: {lowered}")
         return lowered

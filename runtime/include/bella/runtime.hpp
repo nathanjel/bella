@@ -2377,6 +2377,21 @@ void gen_die(Object* o);
 void init_generator();
 std::vector<Obj>& handled_exceptions();          // the exceptions being handled, innermost last (exc_info)
 // ---- imports (runtime/src/imports.cpp; docs/emitter.md section 7) ----
+struct CompilerWarning {
+    const char* category;                        // the class's name among the builtins: SyntaxWarning
+    const char* message;
+    int line;
+};
+// Each warning has its own outcome under "error", including any warnings the tokenizer still gives after a parser error.
+struct StagedFailure {
+    const char* raises;
+    std::string_view args;                       // encoded_value, pipeline/build.py
+};
+struct StagedWarning {
+    CompilerWarning warning;
+    StagedFailure error;
+    std::span<const StagedWarning> after;
+};
 // A text the staging dry run recorded, compiled by the build (runtime/src/staged.cpp): `body` is null when it
 // does not lower yet, and `why` says so. A site's own refusals come from the artefact too.
 struct StagedText {
@@ -2387,6 +2402,8 @@ struct StagedText {
     bool bytes;
     Ref (*body)(Module*);
     const char* why;
+    std::span<const StagedWarning> warnings;
+    StagedFailure failure;
 };
 struct StagedSite {
     const char* site;
@@ -2395,7 +2412,7 @@ struct StagedSite {
 // A staged compile() (docs/staging.md section 4), keyed as the dry run keys it: the site, the source as given, and the
 // parameters (flags with the caller's __future__ flags merged unless dont_inherit; `module` null for None). Its outcome is
 // the code (`code` the names and counts of the one CPython made, `body` what runs it, null with `why` when it does not
-// lower) or the exception CPython raised (`raises` its built-in class, `raise_args` its arguments, encoded by
+// lower) or the exception CPython raised (its built-in class and arguments encoded by
 // pipeline/build.py encoded_value). Code objects of rows in one `group` compare equal, as CPython's do.
 struct StagedCompile {
     const char* site;
@@ -2411,9 +2428,8 @@ struct StagedCompile {
     const Code* code;
     Ref (*body)(Module*);
     const char* why;
-    const char* raises;
-    const char* raise_args;
-    std::size_t raise_args_length;
+    std::span<const StagedWarning> warnings;
+    StagedFailure failure;
     int group;
 };
 void register_staged(std::span<const StagedText> texts, std::span<const StagedSite> refused, std::span<const StagedSite> unstaged,
@@ -2565,11 +2581,6 @@ void look_if_lean();                             // look_if_noted() in a lean bu
 // What CPython's compiler warns of in the main program's text (pipeline/build.py, compiler_warnings: asked of CPython at the
 // build), in the order it warns. CPython compiles a main program at each start and gives them each time, before the first
 // statement; the compiled program's start does (RL-572, C-8-19). A build with --syntax-warnings=off has no table (D-29)
-struct CompilerWarning {
-    const char* category;                        // the class's name among the builtins: SyntaxWarning
-    const char* message;
-    int line;
-};
 void set_compiler_warnings(std::span<const CompilerWarning> warnings);
 // A decimal integer literal of the main program with more than 640 digits (pipeline/build.py, long_literals): CPython's
 // parser refuses one longer than the limit of digits at each start; the compiled program's start does (RL-555, C-8-18)

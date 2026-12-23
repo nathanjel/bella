@@ -1,0 +1,8 @@
+# mypy: ignore-errors
+print(eval('1 is 1'))
+compile(chr(39) + chr(92) + 'd' + chr(39), '<w>', 'eval')
+print(eval('1 is 1'))
+exec(compile("1", "<s>", "single"))
+import sys
+sys.modules["warnings"] = None
+print(eval("3 is not 4"))

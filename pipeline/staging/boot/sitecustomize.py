@@ -32,6 +32,9 @@ TYPE_CHECKING = False
 if TYPE_CHECKING:                  # nothing beyond start-up's modules is imported at runtime
     from types import FrameType
     from typing import Any, NoReturn
+    from pipeline.staging.boot._staged_warnings import before_text, fail, replay
+else:
+    from _staged_warnings import before_text, fail, replay
 
 _REAL_EXEC = builtins.exec
 _REAL_EVAL = builtins.eval
@@ -62,6 +65,9 @@ def _where(frame: FrameType) -> str:
 
 _texts: dict[tuple[str, str, str | bytes], Any] = {}   # (site, operation, source as given) -> (code, future flags)
 _compiled: dict[tuple[Any, ...], Any] = {}          # compile(): what it depends on -> outcome
+_diagnostics: dict[tuple[Any, ...], Any] = {}
+_parsed: dict[tuple[Any, ...], int] = {}
+_failures: dict[tuple[Any, ...], Any] = {}
 _staged_code: dict[int, Any] = {}                   # the code objects staged compile() handed out, by id (kept alive)
 _FUTURE_MASK = 0x3FE0000                            # every CO_FUTURE_* flag
 _AST_RESULT = 0x400 | 0x8000                        # PyCF_ONLY_AST, PyCF_OPTIMIZED_AST
@@ -84,7 +90,7 @@ def _miss(kind: str, frame: FrameType) -> NoReturn:
             + (f"; {confined}" if confined else ""))
 
 
-def _code_for(kind: str, source: Any, frame: FrameType) -> Any:
+def _code_for(kind: str, source: Any, frame: FrameType, g: Any) -> Any:
     site = _site(frame)
     if site in _refused:         # a phase policy, enforced whether or not the dry run staged the text
         _refuse(_refused[site])
@@ -106,6 +112,8 @@ def _code_for(kind: str, source: Any, frame: FrameType) -> Any:
     code, flags = staged
     if frame.f_code.co_flags & _FUTURE_MASK != flags:     # compiled in another context
         _refuse(f"E-01: {kind} at {_where(frame)}: the caller's __future__ flags differ from the staged code's")
+    key = (site, kind, source)
+    before_text(_diagnostics.get(key, ()), _parsed.get(key, 0), _failures.get(key), frame.f_globals if g is None else g)
     return code
 
 
@@ -121,7 +129,7 @@ def exec(source: Any, globals: Any = None, locals: Any = None, /, *, closure: An
     frame = sys._getframe(1)
     if closure is not None and not isinstance(source, _CodeType):
         raise TypeError("closure can only be used when source is a code object")   # as CPython's exec
-    code = _code_for("exec", source, frame)
+    code = _code_for("exec", source, frame, globals)
     g, loc = _namespaces(frame, globals, locals)
     if closure is None:
         _REAL_EXEC(code, g, loc)  # noqa: S102  # staged code, compiled at build time
@@ -131,7 +139,7 @@ def exec(source: Any, globals: Any = None, locals: Any = None, /, *, closure: An
 
 def eval(source: Any, globals: Any = None, locals: Any = None, /) -> Any:  # noqa: A001
     frame = sys._getframe(1)
-    code = _code_for("eval", source, frame)
+    code = _code_for("eval", source, frame, globals)
     g, loc = _namespaces(frame, globals, locals)
     return _REAL_EVAL(code, g, loc)  # noqa: S307
 
@@ -152,10 +160,15 @@ def compile(source: Any, filename: Any, mode: str, flags: int = 0, dont_inherit:
     if not isinstance(source, (str, bytes)) or flags & _AST_RESULT:
         _refuse(f"E-01: compile at {_where(frame)}")
     inherited = 0 if dont_inherit else frame.f_code.co_flags & _FUTURE_MASK
-    outcome = _compiled.get((site, "compile", source, str(filename), str(mode), flags | inherited, optimize, module, _feature_version))
+    key = (site, "compile", source, str(filename), str(mode), flags | inherited, optimize, module, _feature_version)
+    outcome = _compiled.get(key)
     if outcome is None:
         _miss("compile", frame)
+    if key in _diagnostics:
+        replay(_diagnostics[key], filename, *(() if module is None else (module,)))
     if outcome[0] == "raises":
+        if key in _diagnostics:
+            fail(filename, *outcome[1:])
         cls = getattr(builtins, outcome[1], None)
         if not (isinstance(cls, type) and issubclass(cls, BaseException)):
             _refuse(f"E-01: compile at {_where(frame)} raised {outcome[1]}, which is not a built-in exception")
@@ -325,6 +338,9 @@ def _install() -> None:
             _refuse(f"E-01: {path} was staged at optimisation level {data['optimize']}, not {sys.flags.optimize}")
         _texts.update(data["texts"])
         _compiled.update(data["compiled"])
+        _diagnostics.update(data["warnings"])
+        _failures.update(data["failures"])
+        _parsed.update(data["parsed"])
         _entry_points.update(data["annotations"])
         _declined.update(data["declined"])
         _refused.update(data["refused"])

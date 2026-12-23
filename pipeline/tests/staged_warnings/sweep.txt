@@ -1,0 +1,28 @@
+# mypy: ignore-errors
+import warnings
+
+cases = CASES
+for action in ("error", "default", "always", "once", "ignore", "module", "all"):
+    with warnings.catch_warnings(record=True) as seen:
+        warnings.simplefilter(action)
+        for mode, source in cases:
+            for repeat in range(2):
+                start = len(seen)
+                try:
+                    code = compile(source, "made.py", mode)
+                except SyntaxError as exc:
+                    print(action, mode, type(exc).__name__, exc.args, exc.__context__ is None)
+                else:
+                    print(action, mode, code.co_filename, code.co_name)
+                for w in seen[start:]:
+                    print(w.category.__name__, str(w.message), w.filename, w.lineno, w.module)
+
+# D-10 forbids running the body. Under error the compile already fails at the warning.
+with warnings.catch_warnings():
+    warnings.simplefilter("error")
+    for mode in ("exec", "single"):
+        for source in FINALLY:
+            try:
+                compile(source, "made.py", mode)
+            except SyntaxError as exc:
+                print(mode, type(exc).__name__, exc.args)

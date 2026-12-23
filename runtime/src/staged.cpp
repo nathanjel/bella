@@ -3,6 +3,9 @@
 // keyed by the function that makes the call, the operation and the source as given. A hit runs that code in the
 // namespaces it was given; anything else is the E-01 refusal, which no except clause sees.
 #include <algorithm>
+#include <cstdio>
+#include <cstring>
+#include <memory>
 #include <string_view>
 
 #include "bella/runtime.hpp"
@@ -24,7 +27,6 @@ Table& table() {
     static Table t;
     return t;
 }
-const Str* N(const char* s) { return intern(s); }
 
 // the function that makes the call, as the dry run names it: module:qualname. What CPython runs without a frame of
 // its own (the prelude) has no site.
@@ -58,7 +60,6 @@ const StagedText& find_text(const std::string& site, const char* kind, Obj sourc
     std::string data = bytes ? bytes_data(source) : name_arg(source)->text;
     for (const StagedText& t : table().texts)
         if (t.bytes == bytes && site == t.site && std::string_view(kind) == t.kind && std::string_view(t.source, t.length) == data) {
-            if (t.body == nullptr) refused(std::string(kind) + " at " + site + ": " + t.why);
             return t;
         }
     if (const StagedSite* r = site_row(table().unstaged, site)) refused(r->message);
@@ -71,6 +72,8 @@ Dict* builtins_of_globals(Dict* globals) {       // _PyEval_BuiltinsFromGlobals:
     if (is_kind(given, Kind::Dict)) return static_cast<Dict*>(given.object());
     throw NotImplemented("__builtins__ that is not a module or a dict, in exec or eval");
 }
+
+void compiled(std::span<const StagedWarning> warnings, StagedFailure failure, Obj filename, Obj module, Dict* globals = nullptr);
 
 // the source and the namespaces, once builtin_eval_impl and builtin_exec_impl have checked them; exec's closure (Unset
 // for eval), which a code object's free variables would take: a staged compile's code, a module's, has none
@@ -93,7 +96,12 @@ Ref run(const char* kind, const std::string& site, Obj source, Obj globals, Obj 
         if (has_closure) raise_new("TypeError", "closure can only be used when source is a code object");
         if (as_str(source) == nullptr && !is_bytes_like(source))
             raise_new("TypeError", std::string(kind) + "() arg 1 must be a string, bytes or code object");
-        body = find_text(site, kind, source).body;
+        const StagedText& t = find_text(site, kind, source);
+        if (!t.warnings.empty() || t.failure.raises != nullptr) {
+            compiled(t.warnings, t.failure, Obj::of(BELLA_NAME("<string>")), Obj{}, d);
+        }
+        if (t.body == nullptr) refused(std::string(kind) + " at " + site + ": " + t.why);
+        body = t.body;
     }
     if (locals.is_unset()) throw NotImplemented(std::string(kind) + "() in a function or class body, with the frame's locals (PEP 667; locals(): step 3b)");
     // LOAD_GLOBAL asks globals that are not an exact dict, and the builtins, by the mapping protocol, and LOAD_NAME, STORE_NAME and
@@ -253,6 +261,133 @@ Ref decoded(std::string_view& in) {
         default: throw NotImplemented("a staged compile's exception arguments the runtime cannot read");
     }
 }
+// _PyErr_RaiseSyntaxError reads the named file at the call. A compile's filename can name a different file
+// from the one at build time. Like err_programtext, keep at most 999 bytes, through the universal newline.
+Ref program_text(Obj filename, int line, Obj found) {
+    std::string path = utf8_with_errors(filename, "surrogateescape");
+    std::unique_ptr<std::FILE, decltype(&std::fclose)> file(std::fopen(path.c_str(), "rb"), std::fclose);
+    if (!file || line <= 0) return none_ref();
+    Ref encoding;
+    if (found == None()) {
+        Ref fd = int_from_i64(fileno(file.get()));
+        Obj io = dict_get(sys_modules(), Obj::of(BELLA_NAME("io")));
+        if (io.is_unset() || io == None()) io = Obj::of(native_module_create("_io"));
+        Obj given[] = {fd.get(), filename, io};
+        encoding = i_find_source_encoding(Obj{}, Args{given, 3});
+        found = static_cast<Tuple*>(encoding.get().object())->items[0];
+        if (std::fseek(file.get(), 0, SEEK_SET) != 0) return none_ref();
+    }
+    std::string text;
+    for (int i = 1; i <= line; ++i) {
+        text.clear();
+        for (;;) {
+            int c = std::fgetc(file.get());
+            if (c == EOF) {
+                if (text.empty() || i < line) return none_ref();
+                break;
+            }
+            if (c == '\r') {
+                int next = std::fgetc(file.get());
+                if (next != '\n' && next != EOF) std::ungetc(next, file.get());
+                c = '\n';
+            }
+            if (i == line) text += static_cast<char>(c);
+            if (c == '\n' || text.size() == 999) break;
+        }
+    }
+    if (line == 1 && text.starts_with("\xef\xbb\xbf")) text.erase(0, 3);
+    const std::string replace = "replace";
+    return unicode_decode(text, found == None() ? nullptr : &name_arg(found)->text, &replace);
+}
+
+// _PyPegen_byte_offset_to_character_offset_raw: decode the prefix with replacement, up to and including the NUL.
+Ref character_offset(Obj text, Obj offset) {
+    auto count = index_value(offset);
+    if (count <= 0) return Ref::share(offset);
+    const char* data = name_arg(text)->text.c_str();
+    std::size_t n = std::min(static_cast<std::size_t>(count), std::strlen(data) + 1);
+    const std::string replace = "replace";
+    Ref prefix = unicode_decode(std::string_view(data, n), nullptr, &replace);
+    return int_from_i64(name_arg(prefix.get())->length);
+}
+
+[[noreturn]] void compile_error(StagedFailure failure, Obj filename) {
+    Ref args = decoded(failure.args);
+    const std::vector<Obj>& items = static_cast<Tuple*>(args.get().object())->items;
+    Obj cls = Obj::of(exception_class(failure.raises));
+    if (items.size() == 1 && !failure.args.empty()) {  // PyErr_RangedSyntaxLocationObject (future.c)
+        Ref location = decoded(failure.args);
+        const auto& fields = static_cast<Tuple*>(location.get().object())->items;
+        Ref exc = invoke(cls, {items[0]});
+        set_exception_field(exc.get(), "filename", filename);
+        set_exception_field(exc.get(), "lineno", fields[0]);
+        set_exception_field(exc.get(), "offset", fields[1]);
+        set_exception_field(exc.get(), "end_lineno", fields[2]);
+        set_exception_field(exc.get(), "end_offset", fields[3]);
+        try {
+            Ref text = program_text(filename, static_cast<int>(index_value(fields[0])), None());
+            set_exception_field(exc.get(), "text", text.get());
+        } catch (const PyError&) {}              // PyErr_Clear on a failed lookup
+        raise(exc.get());
+    }
+    if (items.size() == 2 && is_kind(items[1], Kind::Tuple) &&
+        is_subclass(static_cast<ClassObject*>(cls.object()), exception_class("SyntaxError"))) {
+        const auto& where = static_cast<Tuple*>(items[1].object())->items;
+        if (where.size() == 6) {
+            // The parser's byte offsets follow the arguments when it consults the file. The tokenizer
+            // keeps its input line. _PyErr_RaiseSyntaxError keeps its offsets and uses the file or None.
+            Ref text, start = Ref::share(where[2]), end = Ref::share(where[5]);
+            Ref offsets;
+            if (!failure.args.empty()) offsets = decoded(failure.args);
+            auto* columns = offsets.get().is_unset() ? nullptr : static_cast<Tuple*>(offsets.get().object());
+            if ((where[3] == None() || columns != nullptr) && where[1] != None()) {
+                try {
+                    text = program_text(filename, static_cast<int>(index_value(where[1])), columns ? columns->items[2] : None());
+                } catch (const PyError&) {
+                    text = none_ref();
+                }
+            }
+            if (text.get().is_unset() || text.get() == None()) text = Ref::share(where[3]);
+            else if (columns != nullptr) {
+                start = character_offset(text.get(), columns->items[0]);
+                end = character_offset(text.get(), columns->items[1]);
+            }
+            Ref location = build_tuple({filename, where[1], start.get(), text.get(), where[4], end.get()});
+            Ref exc = invoke(cls, {items[0], location.get()});
+            raise(exc.get());
+        }
+    }
+    Ref exc = invoke(cls, Args{items.data(), items.size()});
+    raise(exc.get());
+}
+
+// PyErr_WarnExplicitObject: no registry. A missing module lets a filter match the filename. An explicit None
+// (exec or eval with __name__ set to None) suppresses the warning. Only a matching warning exception is converted.
+void compiled(std::span<const StagedWarning> warnings, StagedFailure failure, Obj filename, Obj module, Dict* globals) {
+    Ref owner;
+    if (globals != nullptr) {
+        owner = Ref::share(dict_get(globals, Obj::of(BELLA_NAME("__name__"))));
+        module = owner.get();
+    }
+    for (const StagedWarning& row : warnings) {
+        if (row.warning.category == nullptr) {   // pyrun_string released its module. run_mod reads it again.
+            owner = Ref{};
+            owner = Ref::share(dict_get(globals, Obj::of(BELLA_NAME("__name__"))));
+            module = owner.get();
+            continue;
+        }
+        Obj category = Obj::of(exception_class(row.warning.category));
+        try {
+            Ref message = str_new(row.warning.message), line = int_from_i64(row.warning.line);
+            Obj args[] = {message.get(), category, filename, line.get(), module};
+            invoke(warning_function(true), Args{args, module.is_unset() ? 4u : 5u});
+        } catch (const PyError& e) {
+            if (!exception_matches(e.exc.get(), category)) rethrow(e);
+            compiled(row.after, row.error, filename, module);
+        }
+    }
+    if (failure.raises != nullptr) compile_error(failure, filename);
+}
 }  // namespace
 
 void register_staged(std::span<const StagedText> texts, std::span<const StagedSite> refused_sites, std::span<const StagedSite> unstaged,
@@ -328,16 +463,7 @@ Ref b_compile(Obj, Args a) {
             mode->text != c.mode || merged != c.flags || optimize != c.optimize || feature_version != c.feature_version ||
             (module == nullptr) != (c.module == nullptr) || (module != nullptr && module->text != c.module))
             continue;
-        if (c.raises != nullptr) {
-            std::string_view encoded(c.raise_args, c.raise_args_length);
-            Ref args = decoded(encoded);
-            Obj cls = dict_get(builtins_module()->dict, Obj::of(intern(c.raises)));   // the class by its name, as the model's getattr(builtins, ...)
-            if (cls.is_unset() || !is_kind(cls, Kind::Class) || !is_subclass(static_cast<ClassObject*>(cls.object()), exception_class("BaseException")))
-                refused(std::string("E-01: compile at ") + site + " raised " + c.raises + ", which is not a built-in exception");
-            const std::vector<Obj>& items = static_cast<Tuple*>(args.get().object())->items;
-            Ref exc = invoke(cls, Args{items.data(), items.size()});
-            raise(exc.get());
-        }
+        compiled(c.warnings, c.failure, given[1], modname == None() ? Obj{} : modname);
         if (c.body == nullptr) refused(c.why);
         auto* code = new CodeObject(c.code);
         code->staged = &c;

@@ -1,0 +1,98 @@
+# mypy: ignore-errors
+import sys
+import warnings
+
+def observe(source, g):
+    try:
+        exec(source, g)
+    except SyntaxError as exc:
+        print(type(exc).__name__, exc.args, "__builtins__" in g)
+    print(g.get("ran"), "__warningregistry__" in g)
+
+for action in ("error", "default", "once", "always", "ignore"):
+    with warnings.catch_warnings(record=True) as seen:
+        warnings.simplefilter(action)
+        for g in ({}, {"__name__": "made"}, {"__name__": None}):
+            observe("ran = 1 is 1", g)
+            observe(r"ran = '\a\w'; if", g)
+            try:
+                print(eval(b" \t 1 is 1", g))
+                print(eval("  ('\\e', 2 is 2)", g))
+            except SyntaxError as exc:
+                print(exc.args)
+        for w in seen:
+            print(w.category.__name__, str(w.message), w.filename, w.lineno, w.module)
+
+def show(message, category, filename, lineno, file=None, line=None):
+    print("show", str(message), category.__name__, filename, lineno)
+    warnings.simplefilter("error")
+
+with warnings.catch_warnings():
+    warnings.simplefilter("always")
+    warnings.showwarning = show
+    observe("ran = (1 is 1, 2 is 2)", {})
+    observe("ran = 1 is 1\n'\\d'", {})
+    warnings.simplefilter("always")
+    warnings.filterwarnings("error", category=SyntaxWarning, lineno=1)
+    observe("'\\d'\nran = 1if 1 else 2", {})
+    warnings.simplefilter("error")
+    observe("'\\d'\nran = 1if 1 else 2", {})
+
+with warnings.catch_warnings(record=True) as seen:
+    warnings.simplefilter("always")
+    warnings.filterwarnings("ignore", module="^owner$")
+    for owner in (None, "owner", "other"):
+        obj = compile("1 is 1; 'hi'", "name.py", "single", module=owner)
+        sys.displayhook = lambda x: print("hook", x)
+        print(eval(obj, {}))
+        exec(obj, {})
+    print([(w.module, w.filename) for w in seen])
+    warnings.simplefilter("error")
+    try:
+        compile("1 is 1", "prog.py", "eval")
+    except SyntaxError as exc:
+        print(exc.args)
+
+# The parser and code generator each take __name__ once.
+space = {"__name__": "before"}
+with warnings.catch_warnings(record=True) as seen:
+    warnings.simplefilter("always")
+    def change(record):
+        print(record.module, record.lineno, str(record.message))
+        space["__name__"] = "after"
+    warnings._showwarnmsg_impl = change
+    exec("('\\q', '\\p', 1 is 1, 2 is 2)", space)
+
+with warnings.catch_warnings():
+    warnings.simplefilter("error")
+    for mode in ("exec", "eval", "single"):
+        for text in ("'\\d'", "1if 1 else 2", "1 is 1", "('\u00e9', '\\d')", "('\u2603\\d',)"):
+            try:
+                compile(text, "prog.py", mode)
+            except SyntaxError as exc:
+                print(mode, exc.args)
+
+# The dry run must take the same module filter, or it never sees the inner exec.
+with warnings.catch_warnings():
+    warnings.simplefilter("error")
+    warnings.filterwarnings("ignore", module="^allowed$")
+    scope = {"__name__": "allowed"}
+    exec("1 is 1; exec('made = 42')", scope)
+    print("made", scope["made"])
+
+with warnings.catch_warnings():
+    warnings.simplefilter("error")
+    for source in ("\n'\\z'", b"\n'\\z'", b"# coding: utf-8\n'\\z'", b"# coding: latin-1\n'\\z'", "\n1 is 1"):
+        try:
+            compile(source, "latin.py", "exec")
+        except SyntaxError as exc:
+            print(ascii(exc.text))
+
+# future.c attaches the location without putting it into args.
+for action in ("always", "error"):
+    with warnings.catch_warnings(record=True) as seen:
+        warnings.simplefilter(action)
+        try:
+            compile("'\\d'\nfrom __future__ import imaginary", "future.py", "exec")
+        except SyntaxError as exc:
+            print(len(seen), exc.args, exc.msg, exc.lineno, exc.offset, exc.text, exc.end_lineno, exc.end_offset)
