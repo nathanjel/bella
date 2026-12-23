@@ -150,6 +150,24 @@ static Ref f_fib(rt::PyFunction* fn, rt::Args args) {
   separately. On return or throw the helper releases unclaimed arguments backwards
   and then the callable. The method helper skips an empty receiver and shifts the mask
   with it. For a starred call the two bits are the tuple's and the dict's.
+* The control plan (`pipeline/l4/control.py`, Question 111, step 4) gives the blocks of
+  each boxed body, with the layout scopes above. An index names one L2 statement and
+  its ordinary row where it has one. A branch names a boxed truth, a machine bool or
+  the test for the end of iteration. The two arms have their own blocks. A loop gives
+  the holds, its turn in the third expression of the `for`, any look on leaving by
+  `break` and the flag that admits its `else` on exhaustion. The `else` belongs to the
+  surrounding block for jumps. On a direct return the inner loop's holds go first.
+* A window in a block accounts for the source statements on each path. The comparison
+  gives both sequences of releases, including the release of the comparison result
+  made only on the ordinary path. Both paths give the same machine truth or set the
+  same branch flag. Identity always answers directly. A counted loop gives the load
+  of `range`, the call, the argument limits and possible step signs, and the one
+  use of its counter. The tuple of flag and three words keeps the call's path even
+  in an inlined comprehension. The ordinary statements on a miss are the same rows
+  as before. Each typed splice gives the entry, misses and any jump past the loop.
+  No window may straddle a continuation. A nested `Region` can group ordinary rows
+  in their original order, without a new entry or a second loop. It has no other arm
+  and is used only in tests.
 * `BELLA_CHECK_LAYOUT=on` checks the plan the emitter will use (`validation/layout.py`).
   The switch defaults to `off` and accepts only `on` and `off`. The checker reconstructs
   code paths from the module root, takes resume positions from typed selection and checks
@@ -163,6 +181,11 @@ static Ref f_fib(rt::PyFunction* fn, rt::Args args) {
   and the literal comments of the typed body, region, entry guard and range.
   It checks the operations (`validation/operations.py`) against L2, the checked layout
   and the unit's settings, including the state fields supplied for prelude code.
+  The control check (`validation/control.py`) reads each block against its L2 list.
+  It checks the cover in order, the destinations at joins, the truth hooks and
+  releases, the loop edges and looks, and the uses of counters against the guards
+  and the helper's signature on both sides. The joins table supplies the actual
+  splice positions. It checks the shape even of a block that no path reaches.
   This checks which helper is called and what it receives. The helper's implementation
   and the spelling of the final C++ remain trusted.
 * A loop with a held iterator and a body that stores synthetic variables gets a cleanup catch
@@ -238,7 +261,7 @@ static Ref f_fib(rt::PyFunction* fn, rt::Args args) {
 
   A generator's own loops keep their iterators (visible among the generator's referents).
   Module and class bodies use a name load. Functions with a typed body and loops covered by a
-  loop region already have a fast path. The emitter also skips windows that span a region's
+  loop region already have a fast path. The control pass also skips windows that span a region's
   labels, so a jump cannot bypass the guard. `BELLA_COUNTED=off` disables both forms.
 * A function's entry (phase 2.5; `docs/design.md`, "A function's entry for the plain call"). Where
   every parameter of a shown function or lambda is positional (none starred, none keyword-only, at
@@ -390,21 +413,15 @@ These choices still belong to `pipeline/backend/cpp.py`.
   and view reads, orders parameters and encodes a public frame position as twice its index
   plus the cell bit, or −1. It binds arguments, cells and closures, sets up comprehension
   entries and places owners, references, guards, `StackValues`, `ret` and the implicit return.
-* It places braces, native declarations, labels and auxiliary storage around typed paths,
-  using the entries and joins from the unit table.
-  Comparison and counted-range windows can skip materialisation and releases, introduce
-  flags and counters or pass a counter into a comprehension. The counted hit drops moved
-  arguments in descending order before the callable.
-* It prints the operation rows for bound tests, move or share, stores and deletes,
-  omitted, held or ordinary releases, method helpers that may empty a receiver,
-  call masks, iterators and closures. It places the truth and end tests of branches.
-  It names the unpacking array and prints the source drop and target moves in source
-  order specified by the unpack row. It supplies counter variables to the iterator
-  step and inlined comprehension where the window selected them. It supplies the
-  active exception for `prep_reraise_star`. A raise borrows its operands through the throw.
+* It spells the braces, declarations and labels of the planned branches, loops
+  and typed paths and numbers their flags and counters. It prints the operation rows
+  for bound tests, move or share, stores and deletes, omitted, held or ordinary
+  releases, method helpers, call masks, iterators and closures. It names the unpacking
+  array, supplies the active exception for `prep_reraise_star` and borrows the operands
+  of a raise through the throw.
 * It prints native catches or flat rows from the plan and chooses their scopes,
-  parents and the loop and completion
-  flags. It follows exits inside out, preserving holds on continue, clearing match results,
+  parents and completion flags. It follows exits through them inside out, preserving
+  holds on continue, clearing match results,
   binding and deleting exception names, restoring handling state, and routing returns
   directly or through `ret` and a final jump. It reads the planned lists and chooses
   when to cancel a pending return and when to retain or rethrow an exception.
@@ -423,9 +440,9 @@ raise. No pass may remove a count on this evidence until the cuts distinguish th
 and conditional ownership is explicit. Replay shares wf2's premises and skips unreachable
 steps such as a loop `else` with no end edge. Declarations are checked there too.
 Where a temporary has no reached definition, every slot in that code object keeps
-its logical number. The operations check covers even such text. It cannot certify which
-copies execute, emitted names, auxiliary scopes, combined cleanups, helper internals or
-the release sequences of fused windows.
+its logical number. The operations and control checks cover even such text.
+Checking both arms of a window still leaves the choice of exceptional
+copy, emitted names, combined cleanups, helper internals and suspension edges to establish.
 Generator rows rely on empty inactive slots, nesting and D-10. Byte comparison tests only the
 chosen configuration.
 

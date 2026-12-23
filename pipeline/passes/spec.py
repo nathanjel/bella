@@ -48,6 +48,7 @@ class Fact(Enum):
     LAYOUT = "boxed locations, scopes and drop order for checked L2"
     JOINS = "typed entries, operands and boxed continuations"
     OPERATIONS = "boxed helper, operand, transfer and release witnesses"
+    CONTROL = "structured boxed tests, loop edges, windows and typed splices"
     RANGES = "integer ranges"
     ESCAPE = "escape and ownership"
     CYCLE_FREEDOM = "cycle-free classes"

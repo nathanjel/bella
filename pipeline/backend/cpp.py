@@ -23,7 +23,6 @@ The rules (docs/emitter.md):
 """
 from __future__ import annotations
 
-import dataclasses
 import math
 import os
 import struct
@@ -38,15 +37,18 @@ from pathlib import Path
 from pipeline.l1.grammar import Unsupported
 from pipeline.l2 import grammar as G
 from pipeline.l1.constants import constant_key
-from pipeline.l2.resolve import moved_on_use
-from pipeline.l2.views import lists as _view_lists
+from pipeline.l4 import control as C
+from pipeline.l4.control import (
+    _branch_on_order as _branch_on_order, _counted_range as _counted_range,
+    _range_loads as _range_loads, is_in_on as is_in_on,
+)
 from pipeline.l4 import joins as J
 from pipeline.l4 import operations as O
 from pipeline.l4.operations import Arg, H
 from pipeline.l4.joins import check_layout_on as check_layout_on
 from pipeline.l4 import grammar as _C
 from pipeline.l4 import layout as L
-from pipeline.l4.layout import _hidden, _truths as _truths, truths_on as truths_on
+from pipeline.l4.layout import _truths as _truths, truths_on as truths_on
 from pipeline.l4 import printer as _printer
 
 # The last three are macros in a unit. BELLA_LEAN is the command line's, and only a lean build's units have it
@@ -72,126 +74,6 @@ BELLA_LEAN BELLA_LOOK BELLA_IS_LEAN
 _COMPILER_NAME = re.compile(r"^(t\d+|e\d+|h\d+|u\d+|gen1|cur1|fin\d+|ended\d+|raised\d+|after\d+|broke\d+|taken\d+|K_\d+|S_\w*|code_\w*|f_\w*|py\w*"
                             r"|tv\d+|tvb\d+|tva\d+|tvp\d+|ctr_\w*|(?:site|fn|held|init|list)_tvb?\d+|hold_tvb?\d+_(?:f|\d+)|closure\d+"
                             r"|rng\d+_(?:on|at|step|left)|truth\d+)$")
-
-_ORDERINGS = frozenset({"<", "<=", "==", "!=", ">", ">="})
-_IDENTITY = {"is": "", "is-not": "!"}            # IS_OP: the two words, and nothing asked of either object
-_MEMBERSHIP = {"in": "false", "not-in": "true"}  # CONTAINS_OP: two exact strs first (rt::in_here), else the protocol
-
-
-def _branch_on_order(body: tuple[G.Stmt, ...], k: int, truths: frozenset[int] = frozenset()) -> int:
-    """How many statements from `body[k]` are a comparison whose answer only decides a branch, 0 where they are not that: an
-    ordering (or, with `is_in_on`, an identity or a membership test) made into a temporary, the releases of its operands, the temporary's truth, its release, and the `If` on that
-    truth (what a condition's comparison lowers to: COMPARE_OP, TO_BOOL, POP_JUMP_IF). Where the truth is one of `truths`
-    (a machine bool, `_truths`) the window ends with the release: what tests the bool comes after it, an `If` or the next
-    operand of an `and` or `or`."""
-    first = body[k]
-    if not (isinstance(first, G.Let) and isinstance(first.op, G.Compare)
-            and (first.op.op in _ORDERINGS or (is_in_on() and (first.op.op in _IDENTITY or first.op.op in _MEMBERSHIP)))):
-        return 0
-    j = k + 1
-    while j < len(body) and isinstance(r := body[j], G.Release) and r.t != first.t:
-        j += 1
-    if j + 1 >= len(body):
-        return 0
-    truth, release = body[j], body[j + 1]
-    if not (isinstance(truth, G.Let) and truth.op == G.Truth(first.t) and release == G.Release(first.t)):
-        return 0
-    if truth.t.n in truths:
-        return j + 2 - k
-    if j + 2 < len(body) and isinstance(test := body[j + 2], G.If) and test.test == truth.t:
-        return j + 3 - k
-    return 0
-
-def _mentions(x: object, n: int | str) -> int:
-    """How often a temporary number or name `n` stands in `x`: a statement, an operation or a tuple of them (code objects are not entered:
-    a temporary is its code's own)."""
-    if isinstance(x, G.Temp):
-        return int(x.n == n)
-    if isinstance(x, G.NameRef):
-        return int(x.id == n)
-    if isinstance(x, tuple):
-        return sum(_mentions(y, n) for y in x)
-    if dataclasses.is_dataclass(x) and not isinstance(x, (type, G.Code)):
-        return sum(_mentions(getattr(x, f.name), n) for f in dataclasses.fields(x))
-    return 0
-
-
-def _range_loads(code: G.Code) -> frozenset[int]:
-    """The temporaries of `code` that hold what the global name `range` gave: assigned once in the code, by that load."""
-    assigned: dict[int, int] = {}
-    loads: set[int] = set()
-    for body in _view_lists(code.body):
-        for s in body:
-            if isinstance(s, G.Let):
-                assigned[s.t.n] = assigned.get(s.t.n, 0) + 1
-                if isinstance(s.op, G.Load) and s.op.ref.kind == "global" and s.op.ref.id == "range":
-                    loads.add(s.t.n)
-            elif isinstance(s, G.Unpack):
-                for target in s.targets:
-                    assigned[target.n] = assigned.get(target.n, 0) + 1
-    return frozenset(n for n in loads if assigned[n] == 1)
-
-
-def _steps_once(loop: G.Loop, it: G.Temp) -> bool:
-    """The loop holds the iterator, and only its one ForNext reads it."""
-    steps = [s for s in loop.body if isinstance(s, G.Let) and s.op == G.ForNext(it)]
-    return loop.holds == (it,) and len(steps) == 1 and _mentions(loop, it.n) == 2
-
-
-def _first_iterator(code: G.Code) -> G.Temp | None:
-    """An inlined comprehension's one hidden parameter, loaded and deleted to start its outer loop.
-    Neither that name nor the temporary it gives may be observed in any other way."""
-    if not _direct(code) or len(code.params) != 1:
-        return None
-    name = code.params[0].name
-    if not moved_on_use(name, _hidden(code)) or name in code.cellvars:
-        return None
-    for i, loop in enumerate(code.body):
-        if isinstance(loop, G.Loop) and i >= 2:
-            load, delete = code.body[i - 2:i]
-            if (isinstance(load, G.Let) and isinstance(load.op, G.Load) and not load.op.view
-                    and load.op.ref.kind == "local" and load.op.ref.id == name and delete == G.Delete(load.op.ref)
-                    and _steps_once(loop, load.t) and _mentions(code.body, name) == 2 and _mentions(code.body, load.t.n) == 3):
-                return load.t
-            break
-    return None
-
-
-def _counted_range(body: tuple[G.Stmt, ...], k: int, loads: frozenset[int]) -> int:
-    """Number of statements from `k` for a loop over range, or zero. The same guard for an ordinary loop and
-    a comprehension: one global load earlier in this list, one to three positional arguments, the callable and
-    all argument temporaries handed over, iteration of the result and its release. The iterator goes straight
-    to the loop or through CallInlined, with only line changes and the closure's cells between."""
-    if not loads or k + 3 >= len(body):
-        return 0
-    call, it, release, loop = body[k:k + 4]
-    if not (isinstance(call, G.Let) and isinstance(call.op, G.Call) and isinstance(call.op.func, G.Temp)
-            and call.op.func.n in loads and not call.op.kw and not call.op.method and 1 <= len(call.op.args) <= 3
-            and -1 in call.op.moved and all(i in call.op.moved for i, x in enumerate(call.op.args) if isinstance(x, G.Temp))
-            and isinstance(it, G.Let) and release == G.Release(call.t)):
-        return 0
-    func = call.op.func
-    if not any(isinstance(s, G.Let) and s.t == func and isinstance(s.op, G.Load) for s in body[:k]):
-        return 0
-    if isinstance(loop, G.Loop):
-        return 4 if it.op == G.Iter(call.t) and _steps_once(loop, it.t) else 0
-    if it.op != G.Runtime("iter", (call.t,)):
-        return 0
-    cells: list[G.Temp] = []
-    for j in range(k + 3, len(body)):
-        s = body[j]
-        if isinstance(s, G.Line):
-            continue
-        if isinstance(s, G.Let) and isinstance(s.op, G.CellOf):
-            cells.append(s.t)
-            continue
-        if (isinstance(s, G.Let) and isinstance(s.op, G.CallInlined) and s.op.it == it.t
-                and s.op.closure == tuple(cells) and _first_iterator(s.op.code) is not None):
-            return j + 1 - k
-        break
-    return 0
-
-
 
 
 def typed_paths() -> bool:
@@ -241,18 +123,6 @@ def entries_on() -> bool:
     value = os.environ.get("BELLA_ENTRIES") or "on"
     if value not in ("on", "off"):
         raise ValueError(f"BELLA_ENTRIES is {value!r}: it is on or off")
-    return value == "on"
-
-
-def is_in_on() -> bool:
-    """Whether a build answers `is` and `is not` where they stand (the two words compared, `rt::is_here`) and asks two
-    exact strs' `in` and `not in` before the protocol (`rt::in_here`). `BELLA_IS_IN=off` writes `rt::compare` for all four,
-    as before: a program built both ways prints the same, but where the call's look at the native stack raised
-    RecursionError at an identity or at two strs' membership, which CPython's IS_OP and CONTAINS_OP do not (the depth a
-    compiled program reaches is D-17's; review A84). Internal, as BELLA_VIEWS is."""
-    value = os.environ.get("BELLA_IS_IN") or "on"
-    if value not in ("on", "off"):
-        raise ValueError(f"BELLA_IS_IN is {value!r}: it is on or off")
     return value == "on"
 
 
@@ -311,7 +181,7 @@ class _Exit:
     """An enclosing construct a `return`, `break` or `continue` passes through on its way out."""
     kind: str                                    # "finally", "cleanup" (except-as's e = None; del e) or "loop"
     body: tuple[G.Stmt, ...] = ()                # the finally block, or the cleanup
-    holds: tuple[G.Temp, ...] = ()               # a loop's held temporaries
+    holds: tuple[int, ...] = ()               # a loop's held temporaries
     ended: str | None = None                     # a loop's flag for running its else block
     broke: str = ""                              # a loop's flag for the look after it, when a break that looks may leave it
     flag: str = ""                               # a finally's completion variable
@@ -343,7 +213,7 @@ class _Function:
     cname: str
     entry: str
     lines: list[str] = field(default_factory=list)
-    first: G.Temp | None = None                 # a direct call hands a counter to this loop (_first_iterator)
+    first: C.Incoming | None = None             # checked counter ABI from the enclosing call
 
 
 class Emitter:
@@ -383,8 +253,8 @@ class Emitter:
         self.frames: dict[int, tuple[str, ...]] = {}
         self.joins: J.Joins
         self.layouts: dict[int, L.Layout]
-        self.range_loads: frozenset[int] = frozenset()   # the function's temporaries that hold the global `range` (_range_loads)
-        self.counted: dict[int, tuple[str, str, str, str]] = {}   # a counted loop's iterator: its flag and its counter (counted_range)
+        self.control: C.Plan
+        self.counters: dict[L.Path, int] = {}
 
     # ---- names and constants --------------------------------------------------------------
 
@@ -654,7 +524,6 @@ class Emitter:
         self.exception_copy = 0                  # inside a finally block's copy for the exception (exception_copy_of)
         self.flat = False
         self.marked = False                      # the frame is a MarkedFrameGuard: each return is marked (typed bodies)
-        self.range_loads = frozenset()
         # PEP 709: an inlined comprehension runs in its enclosing frame, so its lines are that frame's (a warning's stacklevel, a
         # traceback through the enclosing call); its own record is not on the frame chain (review G15 #2)
         self.inlined = bool(dict(c.meta).get("inlined", False)) and not (self.prelude or self.unseen)
@@ -676,6 +545,17 @@ class Emitter:
                 raise
             except Exception as exc:
                 raise RuntimeError(f"L4 operations checker failed for {c.qualname}") from exc
+        inputs = C.Inputs(self.context, self.operations, fragments, self.looks, counted_on(), fn.first)
+        self.control = C.control(inputs)
+        if check_layout_on():
+            from validation import control as validator
+            try:
+                validator.check(inputs, self.control)
+            except validator.InvalidControl:
+                raise
+            except Exception as exc:
+                raise RuntimeError(f"L4 control checker failed for {c.qualname}") from exc
+        self.counters = {fn.first.words.producer: 0} if fn.first else {}
         frame_locals = self.frames[id(c)] = self.plan.frame
         self.vars = fragments[0].locals if fragments else {n: cpp_name(n) for n in frame_locals}
         if c.kind == "module":
@@ -771,19 +651,12 @@ class Emitter:
                 return self.out
         if self.plan.pending:
             self.out.append("    Ref ret;                                   // a return's value while finally blocks run")
-        if not self.inlined:                     # PEP 709: an inlined comprehension has no RESUME
-            self.look(1)                         # RESUME: the frame is entered and its arguments are bound
-        if not fragments or fragments[0].region:
-            loops = {f.boundaries[0].at: (self.fragment(f), f.boundaries[1], f.boundaries[2]) for f in fragments}
-            if c.kind in ("function", "lambda") and counted_on():   # a generator's counter would live in the generator: later
-                self.range_loads = _range_loads(c)
-            if fn.first is not None:             # fresh() starts at 1, so inner clauses have their own counters
-                self.counted[fn.first.n] = ("rng0_on", "rng0_at", "rng0_step", "rng0_left")
-            self.region(c.body, 1, loops)
-            if fn.first is not None:
-                del self.counted[fn.first.n]
-        else:
+        if self.control.entry_look:
+            self.add(1, "BELLA_LOOK();")
+        if self.control.splices and self.control.splices[0].after is None:
             self.typed_region(c.body, fragments[0])
+        else:
+            self.region(c.body, 1, fragments)
         if G.falls_through(c.body):
             if self.marked:
                 self.out.append("    frame.returning();")
@@ -1095,48 +968,13 @@ class Emitter:
         if self.looks:
             self.add(indent, "BELLA_LOOK();")
 
-    def region(self, body: tuple[G.Stmt, ...], indent: int, loops: dict[int, tuple[list[str], J.Boundary, J.Boundary]] | None = None) -> None:
-        """A block that owns its temporaries: declared here, so unwinding destroys them. `loops`: a function body's loop
-        regions, by the statement each begins at (`loops`): the region's C++ there, which jumps past the boxed loop it stands
-        for to `after_<start>`, and the boxed loop labelled after its range load, where the region's guard resumes it; no
-        goto crosses a declaration, the temporaries being declared first."""
-        scope = self.plan.scope(body)
-        self.bools(body, indent)
-        if scope.refs and not scope.persistent:
-            self.add(indent, "Ref " + ", ".join(f"t{s}" for s in scope.refs) + ";")
-        if not loops:
-            self.block(body, indent)
-            return
-        ends = {end.at - 1: end.label for _, _, end in loops.values()}
-        misses = {m.at: m.label for _, m, _ in loops.values()}
-        k = 0
-        while k < len(body):
-            if k in loops:
-                self.out.extend(loops[k][0])
-            if k in misses:
-                self.add(0, f"{misses[k]}:;")
-            # a counted loop here too, where no label of the boxed body stands inside its statements and no region stands
-            # for it (a jump to such a label would pass the counter's making)
-            n = _counted_range(body, k, self.range_loads)
-            if (n and not any(j in loops or j in misses for j in range(k + 1, k + n))
-                    and not any(j in ends for j in range(k, k + n))):
-                self.counted_range(body[k:k + n], indent)
-                k += n
-                continue
-            # an identity or a membership test here too, where no label of the boxed body stands inside its statements (a
-            # truth whose span a label stands in is no machine bool, `_truths`' barriers; a `bool taken` has no
-            # initialiser, so a jump to a later label may pass its declaration, as it passes a counter's)
-            n = _branch_on_order(body, k, self.plan.truths)
-            first = body[k]
-            if (n and isinstance(first, G.Let) and isinstance(first.op, G.Compare) and first.op.op not in _ORDERINGS
-                    and not any(j in loops or j in misses for j in range(k + 1, k + n)) and not any(j in ends for j in range(k, k + n))):
-                self.branch_on_order(body[k:k + n], indent)
-                k += n
-                continue
-            self.stmt(body[k], indent)
-            if k in ends:
-                self.add(0, f"{ends[k]}:;")
-            k += 1
+    def region(self, body: L.Body, indent: int, fragments: tuple[J.Fragment, ...] = ()) -> None:
+        if body and self.control.blocks[self.plan.index[id(body)]].owns:
+            scope = self.plan.scope(body)
+            self.bools(body, indent)
+            if scope.refs and not scope.persistent:
+                self.add(indent, "Ref " + ", ".join(f"t{s}" for s in scope.refs) + ";")
+        self.block(body, indent, fragments)
 
     # ---- typed bodies (phase 2, the integer-loop slice; docs/typed-slice.md) ----
 
@@ -1167,14 +1005,8 @@ class Emitter:
         if declare and not entry_only:
             self.add(1, declare)
         self.out.extend(self.fragment(fragment))
-        resumes = {b.at: b.label for b in fragment.boundaries[1:]}
         self.add(1, "// the boxed body: what runs when a guard of the typed body does not hold")
-        for k, st in enumerate(body):
-            if k in resumes:
-                self.add(0, f"{resumes[k]}:;")
-            if k == 0 and declare and entry_only:
-                self.add(1, declare)
-            self.stmt(st, 1)
+        self.block(body, 1, (fragment,), declare if declare and entry_only else "")
 
     def exception_copy_of(self, body: tuple[G.Stmt, ...], indent: int) -> None:
         """A finally block's copy for the exception. CPython has one too, laid out with the code only an exception
@@ -1185,121 +1017,128 @@ class Emitter:
         self.region(body, indent)
         self.exception_copy -= 1
 
-    def block(self, body: tuple[G.Stmt, ...], indent: int) -> None:
-        k = 0
-        while k < len(body):
-            n = _branch_on_order(body, k, self.plan.truths)
-            if n:
-                self.branch_on_order(body[k:k + n], indent)
-            elif n := _counted_range(body, k, self.range_loads):
-                self.counted_range(body[k:k + n], indent)
-            elif isinstance(s := body[k], G.Let) and isinstance(s.op, G.Load) and s.t.n in self.counted:
-                # The hidden iterator is empty when counted. Only the ordinary path loads and deletes it.
-                assert body[k + 1] == G.Delete(s.op.ref)
-                self.add(indent, f"if (!{self.counted[s.t.n][0]}) {{")
-                self.stmt(s, indent + 1)
-                self.stmt(body[k + 1], indent + 1)
+    def block(self, body: L.Body, indent: int, fragments: tuple[J.Fragment, ...] = (), declare: str = "") -> None:
+        if not body:
+            return
+        path = self.plan.index[id(body)]
+        block = self.control.blocks[path]
+        starts: dict[int, list[str]] = {}
+        ends: dict[int, str] = {}
+        misses: dict[int, str] = {}
+        if fragments:
+            for splice, fragment in zip(self.control.splices, fragments, strict=True):
+                if splice.after is not None:
+                    starts[splice.at] = self.fragment(fragment)
+                    ends[splice.after[0]] = splice.after[1]
+                misses.update(splice.miss)
+        for node in block.nodes:
+            k = node if isinstance(node, int) else node.at
+            if k in ends:
+                self.add(0, f"{ends[k]}:;")
+            if k in starts:
+                self.out.extend(starts[k])
+            if k in misses:
+                self.add(0, f"{misses[k]}:;")
+            if k == 0 and declare:
+                self.add(indent, declare)
+            s = body[k]
+            if isinstance(node, int):
+                self.stmt(s, indent)
+            elif isinstance(node, C.Region):
+                for i in node.ordinary:
+                    self.stmt(body[i], indent)
+            elif isinstance(node, C.Test):
+                assert isinstance(s, (G.If, G.IfEnd))
+                if node.kind == "bool":
+                    test = self.cn(node.value)
+                else:
+                    helper = "is_end" if node.kind == "end" else "test"
+                    test = f"rt::{helper}({self.tn(node.value)})"
+                self.branch(test, s.body, s.orelse, indent)
+            elif isinstance(node, C.Fusion):
+                self.branch_on_order(body, node, indent)
+            elif isinstance(node, C.Count):
+                self.counted_range(body, node, indent)
+            elif isinstance(node, C.Receive):
+                assert self.control.incoming
+                self.add(indent, f"if (!{self.words(self.control.incoming.words)[0]}) {{")
+                for i in node.miss:
+                    self.stmt(body[i], indent + 1)
                 self.add(indent, "}")
-                n = 2
+            elif isinstance(node, C.Use):
+                self.stmt(s, indent, self.words(node.words) if node.words else ())
+            elif isinstance(node, C.Loop):
+                assert isinstance(s, G.Loop)
+                self.loop(node, s, indent)
+            elif node.kind == "return":
+                self.stmt(s, indent, returning=node.drops)
             else:
-                self.stmt(body[k], indent)
-            k += n or 1
+                loop = self.exits[-1]
+                for n in node.drops:
+                    self.add(indent, f"{self.tn(n)} = Ref{{}};")
+                if node.run_else:
+                    self.add(indent, f"{loop.ended} = true;")
+                if node.look and not self.exception_copy:
+                    self.add(indent, f"{loop.broke} = true;")
+                self.add(indent, "continue;" if node.kind == "continue" else "break;")
+        if len(body) in ends:
+            self.add(0, f"{ends[len(body)]}:;")
 
-    def counted_range(self, window: tuple[G.Stmt, ...], indent: int) -> None:
-        """A `for` over a call of `range` written in the statement (`_counted_range`): where the object the name gave is the
-        built-in type and each argument an immediate int, the loop runs on a counter (rt::range_here, rt::range_step) and
-        neither the range nor its iterator is made. On a miss emit the call, iteration and release as written.
-        For a comprehension the direct call takes the flag and counter alongside the iterator (empty on a hit). The loop itself is written once, as it is: only its `ForNext` asks which (`op`), so its exits, its `else`,
-        its looks and the release of the iterator's temporary, empty when counted, are the ones every loop has. What the
-        call would have taken is let go of where it would have been taken, in the hand-over's order: the arguments'
-        temporaries last to first, then the callable (rt::Handed). The counter's variables have no initialiser, so a jump
-        may pass their declaration (a `finally` block's, a loop region's)."""
-        call, it, release = window[:3]
-        last = window[-1]
-        assert isinstance(call, G.Let) and isinstance(call.op, G.Call) and isinstance(call.op.func, G.Temp)
-        assert isinstance(it, G.Let)
-        number = self.fresh()
-        counted, at, step, left = (f"rng{number}_{part}" for part in ("on", "at", "step", "left"))
-        assert all(_COMPILER_NAME.match(name) for name in (counted, at, step, left))
+    def words(self, words: C.Words) -> tuple[str, ...]:
+        return tuple(f"rng{self.counters[words.producer]}_{part}" for part in words.fields)
+
+    def counted_range(self, body: L.Body, count: C.Count, indent: int) -> None:
+        call = body[count.at]
+        assert isinstance(call, G.Let) and isinstance(call.op, G.Call)
+        self.counters[count.words.producer] = self.fresh()
+        counted, at, step, left = self.words(count.words)
         self.add(indent, f"bool {counted};")
         self.add(indent, f"std::int64_t {at}, {step}, {left};")
         given = ", ".join(self.atom(x) for x in call.op.args)
         self.add(indent, f"{counted} = rt::range_here({self.atom(call.op.func)}, {{{given}}}, {at}, {step}, {left});")
         self.add(indent, f"if ({counted}) {{")
-        for i in sorted((i for i in self.plan.moves[self.plan.index[id(call.op)]] if i >= 0), reverse=True):
-            x = call.op.args[i]
-            if isinstance(x, G.Temp):
-                self.add(indent + 1, f"{self.tn(x.n)} = Ref{{}};")
-        self.add(indent + 1, f"{self.tn(call.op.func.n)} = Ref{{}};")
+        for n in count.drops:
+            self.add(indent + 1, f"{self.tn(n)} = Ref{{}};")
         self.add(indent, "} else {")
-        for s in (call, it, release):
-            self.stmt(s, indent + 1)
-        if isinstance(last, G.Let):
-            # A comprehension takes the three words by value even on a miss. range_here left them unset there.
-            assert isinstance(last.op, G.CallInlined)
+        for i in count.miss:
+            self.stmt(body[i], indent + 1)
+        if count.child:
+            last = body[count.use]
+            assert isinstance(last, G.Let) and isinstance(last.op, G.CallInlined)
             self.add(indent + 1, f"{at} = {step} = {left} = 0;")
-            # collect places the enclosing code before its helpers, and emit writes declarations after the bodies.
-            self.by_code[id(last.op.code)].first = _first_iterator(last.op.code)
+            self.by_code[id(last.op.code)].first = count.child
         self.add(indent, "}")
-        self.counted[it.t.n] = (counted, at, step, left)
-        for s in window[3:]:
-            self.stmt(s, indent)
-        del self.counted[it.t.n]
 
-    def branch_on_order(self, window: tuple[G.Stmt, ...], indent: int) -> None:
-        """A comparison whose answer only decides a branch (`_branch_on_order`): two plain numbers' order is the branch
-        (rt::order_here: two immediate ints or two floats in the word, whose answer would be True or False itself, with no
-        truth to ask and nothing to let go of); for any other operands the statements as they are, from the start. The
-        operands' releases are written in both arms, where they are, so a temporary is the same after either."""
-        first = window[0]
-        assert isinstance(first, G.Let) and isinstance(first.op, G.Compare)
-        if first.op.op in _IDENTITY:             # IS_OP: the answer is the two words compared, and the operands' releases
-            same = f"{_IDENTITY[first.op.op]}rt::is_here({self.atom(first.op.a)}, {self.atom(first.op.b)})"
-            if not isinstance(window[-1], G.If):
-                truth = window[-2]
-                assert isinstance(truth, G.Let)
-                self.add(indent, f"{self.cn(truth.t.n)} = {same};")
-                for r in window[1:-2]:
-                    self.stmt(r, indent)
-                return
-            test = window[-1]
-            taken = self.aux("taken")
-            self.add(indent, f"bool {taken};")   # no initialiser, as an ordering's: a goto to a label below may cross it
-            self.add(indent, f"{taken} = {same};")
-            for r in window[1:-3]:
-                self.stmt(r, indent)
-            self.branch(taken, test.body, test.orelse, indent)
-            return
-        asked = (f"rt::in_here<{_MEMBERSHIP[first.op.op]}>" if first.op.op in _MEMBERSHIP
-                 else f"rt::order_here<rt::CmpOp::{O.COMPARE[first.op.op]}>")
-        if not isinstance(window[-1], G.If):     # the truth is a machine bool, which the comparison answers itself
-            compare, releases, truth = window[0], window[1:-2], window[-2]
-            assert isinstance(compare, G.Let) and isinstance(compare.op, G.Compare) and isinstance(truth, G.Let)
-            here = f"{asked}({self.atom(compare.op.a)}, {self.atom(compare.op.b)}, {self.cn(truth.t.n)})"
-            if any(not (isinstance(r, G.Release) and r.t.n in self.plan.views) for r in releases):
-                self.add(indent, f"if ({here}) {{")
-                for r in releases:
-                    self.stmt(r, indent + 1)
+    def branch_on_order(self, body: L.Body, f: C.Fusion, indent: int) -> None:
+        row = self.operations.rows[(*self.plan.index[id(body)], f.at)]
+        a, b = row.args
+        assert isinstance(a, Arg) and isinstance(b, Arg)
+        args = f"{self.argument(a, '')}, {self.argument(b, '')}"
+        assert f.hit.writes is not None
+        taken = self.cn(f.hit.writes) if f.hit.writes else self.aux("taken")
+        if f.branch:
+            self.add(indent, f"bool {taken};")
+        if f.kind == "identity":
+            self.add(indent, f"{taken} = {'!' if f.op == 'is-not' else ''}rt::is_here({args});")
+            for i in f.hit.run:
+                self.stmt(body[i], indent)
+        else:
+            helper = (f"rt::in_here<{'true' if f.op == 'not-in' else 'false'}>" if f.kind == "membership"
+                      else f"rt::order_here<rt::CmpOp::{row.operator}>")
+            self.add(indent, f"if ({'!' if f.inverted else ''}{helper}({args}, {taken})) {{")
+            if not f.inverted:
+                for i in f.hit.run:
+                    self.stmt(body[i], indent + 1)
                 self.add(indent, "} else {")
-            else:                                # nothing to let go of where the comparison answered
-                self.add(indent, f"if (!{here}) {{")
-            for st in window:
-                self.stmt(st, indent + 1)
+            for i in f.miss.run:
+                self.stmt(body[i], indent + 1)
+            if f.branch:
+                self.add(indent + 1, f"{taken} = rt::test({self.tn(f.branch.value)});")
             self.add(indent, "}")
-            return
-        compare, releases, test = window[0], window[1:-3], window[-1]
-        assert isinstance(compare, G.Let) and isinstance(compare.op, G.Compare) and isinstance(test, G.If)
-        taken = self.aux("taken")
-        self.add(indent, f"bool {taken};")
-        self.add(indent, f"if ({asked}({self.atom(compare.op.a)}, {self.atom(compare.op.b)}, {taken})) {{")
-        for r in releases:
-            self.stmt(r, indent + 1)
-        self.add(indent, "} else {")
-        for st in window[:-1]:
-            self.stmt(st, indent + 1)
-        self.add(indent + 1, f"{taken} = rt::test({self.tn(test.test.n)});")
-        self.add(indent, "}")
-        self.branch(taken, test.body, test.orelse, indent)
+        if f.branch:
+            test = body[f.branch.at]
+            assert isinstance(test, G.If)
+            self.branch(taken, test.body, test.orelse, indent)
 
     def branch(self, test: str, body: tuple[G.Stmt, ...], orelse: tuple[G.Stmt, ...], indent: int) -> None:
         self.add(indent, f"if ({test}) {{")
@@ -1309,7 +1148,51 @@ class Emitter:
             self.block(orelse, indent + 1)
         self.add(indent, "}")
 
-    def stmt(self, s: G.Stmt, indent: int) -> None:
+    def loop(self, node: C.Loop, s: G.Loop, indent: int) -> None:
+        edge = self.plan.loops[self.plan.index[id(s)]]
+        ended = self.aux("ended") if node.otherwise else None
+        if ended and self.flat:
+            self.int_slots.append(ended)
+            self.add(indent, f"{ended} = 0;")
+        elif ended:
+            self.add(indent, f"bool {ended} = false;")
+        turns = node.turn == "increment"
+        loop = _Exit("loop", holds=node.holds, ended=ended)
+        # a break CPython compiles backward looks after the unwinding, at the jump; here that is after the loop,
+        # outside the handler's catch, before the else test and what follows (the flag says which break left).
+        # A loop in a finally block has two copies here as in CPython; in the exception's, its breaks jump forward
+        if node.looking_break and not self.exception_copy:
+            self.brokes += 1
+            loop.broke = f"broke{self.brokes}"
+            if self.flat:
+                self.int_slots.append(loop.broke)
+                self.add(indent, f"{loop.broke} = 0;")
+            else:
+                self.add(indent, f"bool {loop.broke} = false;")
+        inner = indent
+        if edge.unwind and not edge.folded:
+            self.add(indent, "try {")
+            inner += 1
+        self.add(inner, "for (;; BELLA_LOOK()) {" if turns else "for (;;) {")
+        self.exits.append(loop)
+        self.block(s.body, inner + 1)
+        self.exits.pop()
+        self.add(inner, "}")
+        if edge.folded:
+            self.drops.setdefault(self.cur, _Drops()).loops.extend(edge.unwind)
+        elif edge.unwind:
+            self.add(indent, "} catch (...) {")
+            self.out.extend(self.clear_slots(edge.unwind, indent + 1))
+            self.add(indent + 1, "throw;")
+            self.add(indent, "}")
+        if loop.broke:
+            self.add(indent, f"if ({loop.broke}) BELLA_LOOK();")
+        if ended:
+            self.add(indent, f"if ({ended}) {{")
+            self.block(s.orelse, indent + 1)
+            self.add(indent, "}")
+
+    def stmt(self, s: G.Stmt, indent: int, words: tuple[str, ...] = (), returning: tuple[int, ...] | None = None) -> None:
         path = self.operations.index.get(id(s))
         if path is not None:
             row = self.operations.rows[path]
@@ -1325,7 +1208,7 @@ class Emitter:
                     self.add(indent + 1, f"{self.argument(t, '')} = std::move({arr}[{i}]);")
                 self.add(indent, "}")
             elif row.helper is not H.OMIT:
-                self.add(indent, self.boxed(row))
+                self.add(indent, self.boxed(row, words=words))
             return
         a = self.atom
         match s:
@@ -1346,63 +1229,6 @@ class Emitter:
                 self.add(indent, self.store(ref, self.take(value)))
             case G.Delete(ref):
                 self.add(indent, self.boxed(O.Row(*O.binding(self.context, ref, "delete"))))
-            case G.If(test, body, orelse) if test.n in self.plan.truths:
-                self.branch(self.cn(test.n), body, orelse, indent)
-            case G.If(test, body, orelse):
-                self.branch(f"rt::test({self.tn(test.n)})", body, orelse, indent)
-            case G.IfEnd(t, body, orelse):
-                self.add(indent, f"if (rt::is_end({self.tn(t.n)})) {{")
-                self.block(body, indent + 1)
-                if orelse:
-                    self.add(indent, "} else {")
-                    self.block(orelse, indent + 1)
-                self.add(indent, "}")
-            case G.Loop(body, _, orelse):
-                edge = self.plan.loops[self.plan.index[id(s)]]
-                ended = self.aux("ended") if orelse else None
-                if ended and self.flat:
-                    self.int_slots.append(ended)
-                    self.add(indent, f"{ended} = 0;")
-                elif ended:
-                    self.add(indent, f"bool {ended} = false;")
-                # JUMP_BACKWARD looks: after the body and at `continue`, never before the first turn or on the way
-                # out, and outside every try of the body: a for statement's third expression, exactly. A body that
-                # always returns, raises or breaks has no jump back
-                turns = self.looks and (G.falls_through(body) or G.leaves_by(body, G.Continue))
-                loop = _Exit("loop", holds=edge.holds, ended=ended)
-                # a break CPython compiles backward looks after the unwinding, at the jump; here that is after the loop,
-                # outside the handler's catch, before the else test and what follows (the flag says which break left).
-                # A loop in a finally block has two copies here as in CPython; in the exception's, its breaks jump forward
-                if self.looks and not self.exception_copy and _looking_break(body):
-                    self.brokes += 1
-                    loop.broke = f"broke{self.brokes}"
-                    if self.flat:
-                        self.int_slots.append(loop.broke)
-                        self.add(indent, f"{loop.broke} = 0;")
-                    else:
-                        self.add(indent, f"bool {loop.broke} = false;")
-                inner = indent
-                if edge.unwind and not edge.folded:
-                    self.add(indent, "try {")
-                    inner += 1
-                self.add(inner, "for (;; BELLA_LOOK()) {" if turns else "for (;;) {")
-                self.exits.append(loop)
-                self.block(body, inner + 1)
-                self.exits.pop()
-                self.add(inner, "}")
-                if edge.folded:
-                    self.drops.setdefault(self.cur, _Drops()).loops.extend(edge.unwind)
-                elif edge.unwind:
-                    self.add(indent, "} catch (...) {")
-                    self.out.extend(self.clear_slots(edge.unwind, indent + 1))
-                    self.add(indent + 1, "throw;")
-                    self.add(indent, "}")
-                if loop.broke:
-                    self.add(indent, f"if ({loop.broke}) BELLA_LOOK();")
-                if ended:
-                    self.add(indent, f"if ({ended}) {{")
-                    self.block(orelse, indent + 1)
-                    self.add(indent, "}")
             case G.EndLoop():
                 self.leave(_ENDLOOP, len(self.exits) - 1, indent)
             case G.Break(looks):
@@ -1415,12 +1241,16 @@ class Emitter:
                     self.add(indent, f"ret = {self.take(value)};")
                     self.leave(_RETURN, len(self.exits) - 1, indent)
                 else:
-                    for ex in reversed(self.exits):
-                        if ex.kind == "loop":
-                            for h in ex.holds:
-                                self.add(indent, f"{self.tn(h.n)} = Ref{{}};")
-                        else:
-                            self.cleanup_inline(ex, indent)
+                    if returning is not None:
+                        for n in returning:
+                            self.add(indent, f"{self.tn(n)} = Ref{{}};")
+                    else:
+                        for ex in reversed(self.exits):
+                            if ex.kind == "loop":
+                                for h in ex.holds:
+                                    self.add(indent, f"{self.tn(h)} = Ref{{}};")
+                            else:
+                                self.cleanup_inline(ex, indent)
                     if self.flat:
                         self.gen_return(self.take(value), indent)
                     else:
@@ -1457,11 +1287,11 @@ class Emitter:
             # a loop
             if kind == _RETURN:
                 for h in ex.holds:
-                    self.add(indent, f"{self.tn(h.n)} = Ref{{}};")
+                    self.add(indent, f"{self.tn(h)} = Ref{{}};")
                 continue
             if kind in (_BREAK, _LOOKBREAK, _ENDLOOP):
                 for h in ex.holds:
-                    self.add(indent, f"{self.tn(h.n)} = Ref{{}};")
+                    self.add(indent, f"{self.tn(h)} = Ref{{}};")
             if kind == _ENDLOOP and ex.ended:
                 self.add(indent, f"{ex.ended} = true;")
             if kind == _LOOKBREAK:
@@ -1689,7 +1519,7 @@ class Emitter:
                 return self.name(key)
         raise AssertionError(arg)
 
-    def boxed(self, row: O.Row, caught: str = "") -> str:
+    def boxed(self, row: O.Row, caught: str = "", words: tuple[str, ...] = ()) -> str:
         """Print the chosen ABI. Number pool entries in the original discovery order."""
         h = row.helper
         if h in (H.LINE, H.ENCLOSING):
@@ -1726,16 +1556,11 @@ class Emitter:
         fn = h.value.name
         match h:
             case H.INLINED:
-                it = row.args[2]
-                assert isinstance(it, Arg)
-                extra = self.counted.get(it.logical, ())
-                expr = f"{args[0]}({', '.join([*args[1:], *extra])})"
+                expr = f"{args[0]}({', '.join([*args[1:], *words])})"
             case H.NEXT:
-                it = row.args[0]
-                assert isinstance(it, Arg)
                 expr = f"rt::{fn}({text})"
-                if it.logical in self.counted:
-                    counted, at, step, left = self.counted[it.logical]
+                if words:
+                    counted, at, step, left = words
                     expr = f"({counted} ? rt::range_step({at}, {step}, {left}) : {expr})"
             case H.SHARE:
                 expr = f"Ref::share({text})"
@@ -1801,7 +1626,8 @@ def _direct_parameters(fn: _Function) -> str:
     """The module, the iterator, the cells of the closure and, for a counted first clause, the guard and counter."""
     params = ["[[maybe_unused]] rt::Module* M", "Ref&& handed", *(f"Obj closure{i}" for i in range(len(fn.code.freevars)))]
     if fn.first is not None:
-        params += ["bool rng0_on", "std::int64_t rng0_at", "std::int64_t rng0_step", "std::int64_t rng0_left"]
+        params.extend(f"{'bool' if i == 0 else 'std::int64_t'} rng0_{field}"
+                      for i, field in enumerate(fn.first.words.fields))
     return ", ".join(params)
 
 
@@ -1816,20 +1642,6 @@ def _nested_codes(body: tuple[G.Stmt, ...]) -> Iterator[G.Code]:
             for h in s.handlers:
                 yield from _nested_codes(h.match)
                 yield from _nested_codes(h.body)
-
-
-def _looking_break(stmts: tuple[G.Stmt, ...]) -> bool:
-    """A break that looks (Break.looks) belongs to the loop these statements are the body of (as G.leaves_by)."""
-    for s in stmts:
-        if isinstance(s, G.Break) and s.looks:
-            return True
-        if isinstance(s, (G.If, G.IfEnd)) and (_looking_break(s.body) or _looking_break(s.orelse)):
-            return True
-        if isinstance(s, G.Loop) and _looking_break(s.orelse):
-            return True
-        if isinstance(s, G.Try) and any(_looking_break(b) for b in (s.body, s.orelse, s.finalbody, *(h.body for h in s.handlers))):
-            return True
-    return False
 
 
 def _has_try(body: tuple[G.Stmt, ...]) -> bool:
