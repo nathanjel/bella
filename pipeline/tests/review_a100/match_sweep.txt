@@ -1,0 +1,25 @@
+# mypy: ignore-errors
+events = []
+class R:
+    __match_args__ = ("a", "b", "c")
+    def __init__(self, name):
+        self.name = name
+    def __del__(self):
+        events.append("-" + self.name)
+    def __eq__(self, other):
+        events.append("eq")
+        del self, other
+        raise ValueError
+    @property
+    def a(self):
+        return R("a")
+    @property
+    def b(self):
+        return R("b")
+    @property
+    def c(self):
+        return R("c")
+
+def guard():
+    events.append("guard")
+    raise ValueError

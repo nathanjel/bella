@@ -425,17 +425,18 @@ class _Code:
                 if shown:
                     self.at(t.line)              # STORE_FAST/NAME/GLOBAL/DEREF at the target's position (RL-1226)
                 self.emit(G.Store(store, result))
-            # SWAP puts the result below the owner (and key) before STORE_ATTR or STORE_SUBSCR.
-            # Number it there so a failing store drops the same operands first as a successful one.
+            # STORE_ATTR and STORE_SUBSCR have the result below the owner and key (codegen's SWAPs).
+            # Reserve that number now, leaving it empty until the in-place operation returns. On a
+            # failing store the ordinary exception edge then agrees with the explicit releases.
             case L.AttrTarget(obj=obj, name=name):
                 result = self.temp()
                 o = self.expr(obj)
                 saved, self.expr_line = self.expr_line, t.line   # LOAD_ATTR at the target's position (RL-1161)
                 cur = self.let(G.GetAttr(o, name))
                 self.expr_line = saved
-                rhs = self.expr(value)
+                inplace = G.InPlace(op, cur, self.expr(value))
                 self.at(self.expr_line)
-                self.emit(G.Let(result, G.InPlace(op, cur, rhs)))
+                self.emit(G.Let(result, inplace))
                 self.at(t.line)
                 self.emit(G.Do(G.SetAttr(o, name, result)))
             case L.ItemTarget(obj=obj, key=key):
@@ -445,9 +446,9 @@ class _Code:
                 saved, self.expr_line = self.expr_line, t.line
                 cur = self.let(G.GetItem(o, k))
                 self.expr_line = saved
-                rhs = self.expr(value)
+                inplace = G.InPlace(op, cur, self.expr(value))
                 self.at(self.expr_line)
-                self.emit(G.Let(result, G.InPlace(op, cur, rhs)))
+                self.emit(G.Let(result, inplace))
                 self.at(t.line)
                 self.emit(G.Do(G.SetItem(o, k, result)))
             case _:
@@ -631,6 +632,10 @@ class _Code:
                         self.types.setdefault(numbered.n, self.types[v.n])
                     v = numbered
                 self.expression_temps[name.value] = v       # a stack value: no variable at all
+                return v
+            if isinstance(v, G.Const) and v.value is None and name.value in self.scope.synthetic:
+                # The normal __exit__ call clears its saved callable while passing None.
+                self.emit(G.Store(self.ref(name.value, "store"), v))
                 return v
             stored = self.let(G.Copy(v))                    # COPY; STORE: the value stays the result
             self.emit(G.Store(self.ref(name.value, "store"), stored))
@@ -852,7 +857,7 @@ def _retyped[X](x: X, types: dict[int, str]) -> X:
     ),
     discharge=Discharge.TESTED, status="tested",
     evidence=("pipeline/tests/test_l2.py", "pipeline/tests/test_l2_resolve.py", "pipeline/tests/test_comprehension_direct_call.py",
-              "pipeline/tests/test_chain_operands.py", "conformance/cases/C-2-08", "conformance/cases/C-2-09",
+              "pipeline/tests/test_review_2026_12_23_a100.py", "pipeline/tests/test_chain_operands.py", "conformance/cases/C-2-08", "conformance/cases/C-2-09",
               "make eval2-corpus", "make targets-eval2", "make compiled-corpus"),
 ))
 def to_l2(m: L.Module) -> G.Module:

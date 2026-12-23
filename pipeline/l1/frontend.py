@@ -1672,8 +1672,6 @@ class _Match(ast.NodeTransformer):
     are popped, newest first: once a pattern has matched and stored its captures (before the
     guard), and right after the case on the paths where it failed (review 2026-11-02)."""
 
-    _CLEAR = "__bella_clear_pattern_temporaries__"
-
     def tmp(self, prefix: str) -> str:
         name = _tmp(prefix)
         self.case_temps.append(name)
@@ -1712,17 +1710,30 @@ class _Match(ast.NodeTransformer):
                 success.append(let_go(case.body[0].lineno))
             success += case.body
             then: list[ast.stmt] = self._stores(case.pattern, names)
-            if i == last:                        # consumed by the pattern, before its captures' stores and the guard
-                then.insert(0, _at_line(_assign(subj, ast.Constant(None)), case.pattern.lineno))
-            then.append(ast.Expr(ast.Constant(self._CLEAR)))
+            before, after = ast.Pass(), ast.Pass()
+            self.mapping_temps: set[str] = set()
+            consume = None
+            if i == last:
+                drop = _at_line(_assign(subj, ast.Constant(None)), case.pattern.lineno)
+                if isinstance(case.pattern, ast.MatchClass):
+                    consume = drop                 # MATCH_CLASS pops before trying its subpatterns
+                else:
+                    then[:0] = [before, drop]
+            then.append(after)
             then += [ast.If(test=case.guard, body=success, orelse=[])] if case.guard is not None else success
-            tested = self.pattern(case.pattern, ast.Name(id=subj, ctx=ast.Load()), then)
-            clear = [_at_line(_assign(t, ast.Constant(None)), 0) for t in reversed(self.case_temps)]
+            self.subject = ast.Name(id=subj, ctx=ast.Load())
+            tested = self.pattern(case.pattern, self.subject, then, consume)
+            # MATCH_KEYS' results and keys are above the subject. Captures stay for
+            # their stores. Earlier cases work on a copy and retain the subject.
+            early = self.mapping_temps if i == last else set()
+            clear: dict[ast.stmt, list[str]] = {before: [], after: []}
+            for t in reversed(self.case_temps):
+                clear[before if t in early else after].append(t)
             for st in tested:
                 ast.fix_missing_locations(_copy_loc(st, case.pattern))
             out.append(unless_done(self._place(tested, clear)))
             out += [_at_line(_assign(t, ast.Constant(None)), 0) for t in reversed(self.case_temps)]   # the failed paths
-            if i == last:                        # where it failed: consumed in its pattern (its guard's line if that failed)
+            if i == last and consume is None:    # where it failed: consumed in its pattern (its guard's line if that failed)
                 out.append(unless_done([let_go(case.pattern.lineno if case.guard is None else 0)]))
         out.append(_at_line(ast.Delete(targets=[ast.Name(id=done, ctx=ast.Del())]), 0))
         return [ast.fix_missing_locations(o) for o in out]
@@ -1746,13 +1757,12 @@ class _Match(ast.NodeTransformer):
         stores.bella_captures = plan  # type: ignore[attr-defined]
         return [stores]
 
-    def _place(self, stmts: list[ast.stmt], clear: list[ast.stmt]) -> list[ast.stmt]:
-        """The marker in the success path becomes the clearing statements."""
+    def _place(self, stmts: list[ast.stmt], clear: dict[ast.stmt, list[str]]) -> list[ast.stmt]:
+        """Replace the two markers on success with the clears at each point."""
         out: list[ast.stmt] = []
         for st in stmts:
-            if isinstance(st, ast.Expr) and isinstance(st.value, ast.Constant) and st.value.value == self._CLEAR:
-                out += [_assign(t.targets[0].id, ast.Constant(None)) for t in clear if isinstance(t, ast.Assign)
-                        and isinstance(t.targets[0], ast.Name)]
+            if st in clear:
+                out += [_assign(t, ast.Constant(None)) for t in clear[st]]
                 continue
             for fld in ("body", "orelse"):
                 if isinstance(getattr(st, fld, None), list):
@@ -1763,7 +1773,8 @@ class _Match(ast.NodeTransformer):
     def capture(self, name: str | None, value: ast.expr) -> list[ast.stmt]:
         return [] if name is None else [_assign(self.captures[name], value)]
 
-    def pattern(self, p: ast.pattern, subj: ast.expr, then: list[ast.stmt]) -> list[ast.stmt]:
+    def pattern(self, p: ast.pattern, subj: ast.expr, then: list[ast.stmt],
+                consume: ast.stmt | None = None) -> list[ast.stmt]:
         if isinstance(p, ast.MatchValue):
             return [ast.If(test=ast.Compare(left=subj, ops=[ast.Eq()], comparators=[p.value]), body=then, orelse=[])]
         if isinstance(p, ast.MatchSingleton):
@@ -1792,6 +1803,7 @@ class _Match(ast.NodeTransformer):
             return [_assign(cls, p.cls),
                     _assign(attrs, _call("match_class", ast.Name(id=cls, ctx=ast.Load()), subj, ast.Constant(len(p.patterns)),
                                          ast.Constant(tuple(p.kwd_attrs)))),  # type: ignore[arg-type]  # a tuple constant
+                    *([consume] if consume is not None else []),
                     ast.If(test=_is_not_none(attrs), body=inner, orelse=[])]
         raise L.Unsupported(f"pattern {type(p).__name__} (line {p.lineno})")
 
@@ -1840,9 +1852,12 @@ class _Match(ast.NodeTransformer):
         if not size and p.rest is None:
             body = then
         else:
+            start = len(self.case_temps)
             keys, values = self.tmp("keys"), self.tmp("values")
             rest = self.capture(p.rest, _call("mapping_rest", subj, ast.Name(id=keys, ctx=ast.Load()))) if p.rest else []
             inner = self.chain([(sub, _item(values, i)) for i, sub in enumerate(p.patterns)], [*rest, *then])
+            if subj is self.subject:  # including alternatives of an OR, excluding nested subjects
+                self.mapping_temps.update(self.case_temps[start:])
             body = [_assign(keys, ast.Tuple(elts=list(p.keys), ctx=ast.Load())),
                     _assign(values, _call("match_keys", subj, ast.Name(id=keys, ctx=ast.Load()))),
                     ast.If(test=_is_not_none(values), body=inner, orelse=[])]
@@ -1874,7 +1889,7 @@ def _is_not_none(name: str) -> ast.expr:
         Obligation("terminates", "one rewrite per match statement and per pattern node"),
     ),
     discharge=Discharge.TESTED, status="tested",
-    evidence=("pipeline/tests/test_l1_match.py", "pipeline/tests/test_match_stores.py", "conformance/cases/C-3-66", "make eval1-corpus", "make targets-eval1", "make compiled-corpus"),
+    evidence=("pipeline/tests/test_review_2026_12_23_a100.py", "pipeline/tests/test_l1_match.py", "pipeline/tests/test_match_stores.py", "conformance/cases/C-3-66", "make eval1-corpus", "make targets-eval1", "make compiled-corpus"),
 ))
 def desugar_match(tree: ast.Module) -> ast.Module:
     return _as_module(ast.fix_missing_locations(_Match().visit(tree)))
@@ -1940,6 +1955,8 @@ class _With(ast.NodeTransformer):
         # the exception goes on (review 2026-11-02, A8-3). The names are set to None rather than
         # deleted, so that each path can release them whether or not it had bound them. The
         # handler's BaseException is the builtin, whatever the program binds to the name (A8-8).
+        # Normal CALL takes the saved callable: clear its slot after loading it, as we give
+        # the last None. WITH_EXCEPT_START instead retains it through the truth test.
         src = f"""
 {mgr} = None
 {exit_} = None
@@ -1965,10 +1982,9 @@ try:
         if not {exit_}(type({err}), {err}, {err}.__traceback__):
             raise
 finally:
-    try:
-        if {exc}:
-            {exit_}(None, None, None)
-    finally:
+    if {exc}:
+        {exit_}(None, None, ({exit_} := None))
+    else:
         {exit_} = None
 """
         stmts = ast.parse(src).body
@@ -2008,7 +2024,7 @@ finally:
         Obligation("terminates", "one expansion per with-item"),
     ),
     discharge=Discharge.TESTED, status="tested",
-    evidence=("pipeline/tests/test_frontend_eval1.py", "conformance/cases/C-3-13", "conformance/cases/C-3-41", "make eval1-corpus", "make targets-eval1", "make compiled-corpus"),
+    evidence=("pipeline/tests/test_review_2026_12_23_a100.py", "pipeline/tests/test_frontend_eval1.py", "conformance/cases/C-3-13", "conformance/cases/C-3-41", "make eval1-corpus", "make targets-eval1", "make compiled-corpus"),
 ))
 def desugar_with(tree: ast.Module) -> ast.Module:
     return _as_module(ast.fix_missing_locations(_With().visit(tree)))

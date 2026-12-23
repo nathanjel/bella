@@ -9,10 +9,10 @@ of every temporary live there, but a method load's: its object, made before it, 
 lets go of the object first, as CPython's method form does (RL-1208); and but a chained comparison's middle operand's, which
 to-anf numbers before the comparison's left operand: its slot is above the older temporaries live there and below the newer
 ones, the left operand among them, so that unwinding lets go of the left operand first, as CPython does of the value it
-keeps above (RL-1297). The same check applies to an augmented store's result, below its owner and key.
-So two temporaries live together never share a slot,
+keeps above (RL-1297). So two temporaries live together never share a slot,
 and, a region declaring its slots in order, unwinding still lets go of the newest first, a method call's object before its
-function and a chain's left operand before its middle one. A generator keeps a slot for each temporary (its slots are the
+function and a chain's left operand before its middle one. An augmented store reserves its result below the owner and key the same way.
+A generator keeps a slot for each temporary (its slots are the
 generator's, and its rows clear them by number). And the frame's size: a function of eighty statements of the same shape has
 the slots of one.
 
@@ -47,23 +47,21 @@ class _Check(wf2._Checker):
     """wf2's walk with its lifetimes; at each assignment, the slot against what is live right there."""
 
     def __init__(self, slots: dict[int, dict[int, int]], pairs: dict[int, dict[int, int]],
-                 swapped: dict[int, set[int]]) -> None:
+                 middles: dict[int, set[int]]) -> None:
         super().__init__(lifetimes=True)
         self.slots = slots
         self.pairs = pairs                       # each code's method loads: the load's temporary, its object's
-        self.swapped = swapped                   # a chain's middle operands and the results of in-place operations
-        self.inplace: set[int] = set()
+        self.middles = middles                   # each code's reserved slots, including augmented stores
         self.wrong: list[str] = []
         self.counted = 0
         self.methods = 0
         self.chains = 0
+        self.stores: set[tuple[int, int]] = set()
 
-    def code(self, code: G.Code) -> None:
-        previous = self.inplace
-        self.inplace = {s.t.n for block in wf2._statement_lists(code.body) for s in block
-                        if isinstance(s, G.Let) and isinstance(s.op, G.InPlace)}
-        super().code(code)
-        self.inplace = previous
+    def stmt(self, code: G.Code, s: G.Stmt, live: set[int], loops: list[wf2._Loop]) -> set[int] | None:
+        if isinstance(s, G.Let) and isinstance(s.op, G.InPlace):
+            self.stores.add((id(code), s.t.n))
+        return super().stmt(code, s, live, loops)
 
     def define(self, code: G.Code, live: set[int], t: G.Temp) -> None:
         names = self.slots.get(id(code))
@@ -76,8 +74,9 @@ class _Check(wf2._Checker):
                 if names[owner] <= mine:
                     self.wrong.append(f"{code.qualname}: method load t{t.n} (slot {mine}) not below its object t{owner} "
                                       f"(slot {names[owner]})")
-            if t.n in self.swapped[id(code)]:    # above the older ones, below the newer ones: the newest goes first
-                self.chains += t.n not in self.inplace and any(a > t.n for a in live)
+            if t.n in self.middles[id(code)]:    # above the older ones, below the newer ones: the newest goes first
+                if (id(code), t.n) not in self.stores:
+                    self.chains += any(a > t.n for a in live)
                 clash = sorted(a for a in live if (names[a] >= mine if a < t.n else names[a] <= mine))
             else:
                 clash = sorted(a for a in live if names[a] >= mine and not (a == owner and names[a] > mine))
@@ -115,18 +114,18 @@ def check_module(source: str, filename: str) -> tuple[list[str], int, int, int, 
     assert not walk.errors, walk.errors
     slots: dict[int, dict[int, int]] = {}
     pairs: dict[int, dict[int, int]] = {}
-    swapped: dict[int, set[int]] = {}
+    middles: dict[int, set[int]] = {}
     temps = used = 0
     for code in _codes(module.code):
         pairs[id(code)] = cpp._method_pairs(code.body)
-        swapped[id(code)] = cpp._swapped_results(code.body)
+        middles[id(code)] = cpp._reserved_temps(code.body)
         if code.kind == "generator":
             continue
         names = cpp._temp_slots(code, walk.at.get(id(code), {}))
         slots[id(code)] = names
         temps += len(names)
         used += len(set(names.values()))
-    check = _Check(slots, pairs, swapped)
+    check = _Check(slots, pairs, middles)
     check.code(module.code)
     return [f"{filename}: {w}" for w in check.wrong], check.counted, temps, used, check.methods, check.chains
 

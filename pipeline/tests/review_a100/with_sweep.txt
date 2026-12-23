@@ -1,0 +1,23 @@
+# mypy: ignore-errors
+events = []
+class R:
+    def __init__(self, name):
+        self.name = name
+    def __del__(self):
+        events.append("-" + self.name)
+    def __enter__(self):
+        return None
+    def __exit__(self, typ, val, tb):
+        name = self.name
+        events.append("exit" + name)
+        del self, typ, val, tb
+        events.append("after" + name)
+        if mode == "exit":
+            raise ValueError
+        return R("answer" + name)
+    def __bool__(self):
+        events.append("test")
+        if mode == "test":
+            del self
+            raise ValueError
+        return mode == "yes"

@@ -1,0 +1,19 @@
+# mypy: ignore-errors
+class Recording:
+    def __init__(self, name):
+        self.name = name
+    def __del__(self):
+        print(self.name)
+    @property
+    def a(self):
+        return Recording("a")
+    @property
+    def b(self):
+        return Recording("b")
+
+try:
+    match Recording("subject"):
+        case Recording(a=_, b=_) if 1/0:
+            pass
+except ZeroDivisionError:
+    print("handler")

@@ -1,0 +1,258 @@
+# mypy: ignore-errors
+events = []
+def mark(s):
+    events.append(s)
+
+def fail():
+    raise ValueError
+
+class Recording:
+    def __init__(self, name, mode=""):
+        self.name = name
+        self.mode = mode
+    def __del__(self):
+        mark("-"+self.name)
+    def __enter__(self):
+        mark("+"+self.name)
+        if self.mode == "enter":
+            del self
+            fail()
+        if self.mode == "stay":
+            fail()
+        return 1
+    def __exit__(self, typ, val, tb):
+        mark("exit"+self.name)
+        if self.mode == "exit":
+            del self, typ, val, tb
+            fail()
+        if self.mode == "hold":
+            fail()
+        return self.mode == "yes"
+
+import sys
+def ignored(args):
+    mark("ignored")
+sys.unraisablehook = ignored
+
+class Raising(Recording):
+    def __del__(self):
+        mark("-"+self.name)
+        raise KeyError
+    def __hash__(self):
+        del self
+        fail()
+def stepping():
+    try:
+        yield 0
+        yield 1
+    finally:
+        mark("finish")
+import weakref
+refs = []
+def listen(name):
+    def gone(ref):
+        mark("w"+name)
+    return gone
+
+def watch(name, mode=""):
+    obj = Recording(name, mode)
+    refs.append(weakref.ref(obj, listen(name)))
+    return obj
+
+
+
+events.clear()
+
+def observe21():
+    try:
+        for itemi in [0, Recording("i")]:
+            (watch("pre"), {watch("k") if a==0 else Raising("h"): watch("v") for a in stepping()})
+            break
+    except BaseException:
+        mark("H")
+try:
+    observe21()
+except BaseException:
+    mark("H")
+
+print("21 comp2-0", " ".join(events))
+
+events.clear()
+
+try:
+    for itemi in [0, Recording("i")]:
+        (watch("pre"), {watch("k") if a==0 else Raising("h"): watch("v") for a in stepping()})
+        break
+except BaseException:
+    mark("H")
+
+print("22 comp2-1", " ".join(events))
+
+events.clear()
+
+try:
+    class Observing23:
+        try:
+            for itemi in [0, Recording("i")]:
+                (watch("pre"), {watch("k") if a==0 else Raising("h"): watch("v") for a in stepping()})
+                break
+        except BaseException:
+            mark("H")
+except BaseException:
+    mark("H")
+
+print("23 comp2-2", " ".join(events))
+
+events.clear()
+
+def observe24():
+    try:
+        for itemi in [0, Recording("i")]:
+            match watch("s"):
+                case _ if (watch("pre"), {watch("k") if a==0 else Raising("h"): watch("v") for a in stepping()}):
+                    pass
+                case 1:
+                    pass
+            break
+    except BaseException:
+        mark("H")
+try:
+    observe24()
+except BaseException:
+    mark("H")
+
+print("24 comp2-3", " ".join(events))
+
+events.clear()
+
+def observe25():
+    try:
+        for itemi in [0, Recording("i")]:
+            with Recording("M", "yes"):
+                (watch("pre"), {watch("k") if a==0 else Raising("h"): watch("v") for a in stepping()})
+            break
+    except BaseException:
+        mark("H")
+try:
+    observe25()
+except BaseException:
+    mark("H")
+
+print("25 comp2-4", " ".join(events))
+
+events.clear()
+
+def observe26():
+    try:
+        for itemi in [0, Recording("i")]:
+            try:
+                return watch("R")
+            finally:
+                (watch("pre"), {watch("k") if a==0 else Raising("h"): watch("v") for a in stepping()})
+            break
+    except BaseException:
+        mark("H")
+try:
+    observe26()
+except BaseException:
+    mark("H")
+
+print("26 comp2-5", " ".join(events))
+
+events.clear()
+
+def observe27():
+    try:
+        for itemi in [0, Recording("i")]:
+            try:
+                yield 0
+                return watch("R")
+            finally:
+                (watch("pre"), {watch("k") if a==0 else Raising("h"): watch("v") for a in stepping()})
+            break
+    except BaseException:
+        mark("H")
+stream = observe27()
+try:
+    next(stream)
+    mark("pause")
+    stream.send(2)
+except BaseException:
+    mark("H")
+mark("out")
+del stream
+
+print("27 comp2-6", " ".join(events))
+
+events.clear()
+
+def observe28():
+    for itemi in [0, Recording("i")]:
+        try:
+            yield 0
+            return watch("R")
+        finally:
+            (watch("pre"), {watch("k") if a==0 else Raising("h"): watch("v") for a in stepping()})
+        break
+stream = observe28()
+try:
+    next(stream)
+    mark("pause")
+    stream.send(2)
+except BaseException:
+    mark("H")
+mark("out")
+del stream
+
+print("28 comp2-7", " ".join(events))
+
+events.clear()
+
+def observe29():
+    try:
+        for itemi in [0, Recording("i")]:
+            try:
+                yield 0
+                return watch("R")
+            finally:
+                (watch("pre"), {watch("k") if a==0 else Raising("h"): watch("v") for a in stepping()})
+            break
+    except BaseException:
+        mark("H")
+stream = observe29()
+try:
+    next(stream)
+    mark("pause")
+    stream.send(2)
+except BaseException:
+    mark("H")
+mark("out")
+del stream
+
+print("29 comp2-8", " ".join(events))
+
+events.clear()
+
+def observe30():
+    try:
+        for itemi in [0, Recording("i")]:
+            try:
+                yield 0
+                return watch("R")
+            finally:
+                (watch("pre"), {watch("k") if a==0 else Raising("h"): watch("v") for a in stepping()})
+            break
+    except BaseException:
+        mark("H")
+stream = observe30()
+try:
+    next(stream)
+    mark("pause")
+    stream.send(2)
+except BaseException:
+    mark("H")
+mark("out")
+del stream
+
+print("30 comp2-9", " ".join(events))
+

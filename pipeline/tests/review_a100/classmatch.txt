@@ -1,0 +1,19 @@
+# mypy: ignore-errors
+class Recording:
+    def __init__(self, name):
+        self.name = name
+    def __del__(self):
+        print(self.name)
+    @property
+    def item(self):
+        return Recording("item")
+    def __eq__(self, other):
+        del self
+        raise ValueError
+
+try:
+    match Recording("subject"):
+        case Recording(item=1):
+            pass
+except ValueError:
+    print("handler")

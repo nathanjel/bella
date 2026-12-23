@@ -1,0 +1,24 @@
+# mypy: ignore-errors
+events = []
+class R:
+    def __init__(self, name):
+        self.name = name
+    def __del__(self):
+        events.append("-" + self.name)
+    def __hash__(self):
+        events.append("hash")
+        if mode == "hash" and self.name.endswith("1"):
+            del self
+            raise ValueError
+        return 0
+    def __eq__(self, other):
+        events.append("eq")
+        del self, other
+        if mode == "eq":
+            raise ValueError
+        return mode == "same"
+
+def make(name, i):
+    if i and mode == name:
+        raise ValueError
+    return R(name + str(i))

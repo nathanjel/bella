@@ -1,0 +1,18 @@
+# mypy: ignore-errors
+class Recording:
+    def __init__(self, name):
+        self.name = name
+    def __del__(self):
+        print(self.name)
+    def __getitem__(self, key):
+        return 0
+    def __radd__(self, left):
+        return self
+    def __setitem__(self, key, value):
+        del self, key, value
+        raise ValueError
+
+try:
+    Recording("box")[Recording("key")] += Recording("value")
+except ValueError:
+    print("handler")

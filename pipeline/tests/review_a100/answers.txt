@@ -1,0 +1,349 @@
+# mypy: ignore-errors
+events = []
+def mark(s):
+    events.append(s)
+
+def fail():
+    raise ValueError
+
+class Recording:
+    def __init__(self, name, mode=""):
+        self.name = name
+        self.mode = mode
+    def __del__(self):
+        mark("-"+self.name)
+    def __enter__(self):
+        mark("+"+self.name)
+        if self.mode == "enter":
+            del self
+            fail()
+        if self.mode == "stay":
+            fail()
+        return 1
+    def __exit__(self, typ, val, tb):
+        mark("exit"+self.name)
+        if self.mode == "exit":
+            del self, typ, val, tb
+            fail()
+        if self.mode == "hold":
+            fail()
+        return self.mode == "yes"
+
+class Deciding(Recording):
+    def __exit__(self,typ,val,tb):
+        mark("exit"+self.name)
+        return Deciding("ans", self.mode)
+    def __bool__(self):
+        mark("test")
+        if self.mode == "bad":
+            del self
+            fail()
+        if self.mode == "keep":
+            fail()
+        return self.mode == "yes"
+import weakref
+refs = []
+def listen(name):
+    def gone(ref):
+        mark("w"+name)
+    return gone
+
+def watch(name, mode=""):
+    obj = Recording(name, mode)
+    refs.append(weakref.ref(obj, listen(name)))
+    return obj
+
+
+
+events.clear()
+
+try:
+    class Observing5:
+        try:
+            with Recording("out", ""):
+                for itemi in [0, Recording("i")]:
+                    with Deciding("A","bad"):
+                        pass
+                    break
+        except BaseException:
+            mark("H")
+except BaseException:
+    mark("H")
+
+print("5 w1-0-bad", " ".join(events))
+
+events.clear()
+
+try:
+    for itemi in [0, Recording("i")]:
+        with Recording("out", "yes"):
+            with Deciding("A","bad"):
+                pass
+        break
+except BaseException:
+    mark("H")
+
+print("6 w1-1-bad", " ".join(events))
+
+events.clear()
+
+def observe7():
+    try:
+        for itemi in [0, Recording("i")]:
+            try:
+                return watch("R")
+            finally:
+                with Deciding("A","bad"):
+                    pass
+            break
+    except BaseException:
+        mark("H")
+try:
+    observe7()
+except BaseException:
+    mark("H")
+
+print("7 w1-2-bad", " ".join(events))
+
+events.clear()
+
+def observe8():
+    try:
+        for itemi in [0, Recording("i")]:
+            with Deciding("A","bad"):
+                yield 0
+                pass
+            break
+    except BaseException:
+        mark("H")
+stream = observe8()
+try:
+    next(stream)
+    mark("pause")
+    stream.send(2)
+except BaseException:
+    mark("H")
+mark("out")
+del stream
+
+print("8 w1-3-bad", " ".join(events))
+
+events.clear()
+
+try:
+    class Observing29:
+        try:
+            with Recording("out", ""):
+                for itemi in [0, Recording("i")]:
+                    with Deciding("A","keep"):
+                        pass
+                    break
+        except BaseException:
+            mark("H")
+except BaseException:
+    mark("H")
+
+print("29 w1-0-keep", " ".join(events))
+
+events.clear()
+
+try:
+    for itemi in [0, Recording("i")]:
+        with Recording("out", "yes"):
+            with Deciding("A","keep"):
+                pass
+        break
+except BaseException:
+    mark("H")
+
+print("30 w1-1-keep", " ".join(events))
+
+events.clear()
+
+def observe31():
+    try:
+        for itemi in [0, Recording("i")]:
+            try:
+                return watch("R")
+            finally:
+                with Deciding("A","keep"):
+                    pass
+            break
+    except BaseException:
+        mark("H")
+try:
+    observe31()
+except BaseException:
+    mark("H")
+
+print("31 w1-2-keep", " ".join(events))
+
+events.clear()
+
+def observe32():
+    try:
+        for itemi in [0, Recording("i")]:
+            with Deciding("A","keep"):
+                yield 0
+                pass
+            break
+    except BaseException:
+        mark("H")
+stream = observe32()
+try:
+    next(stream)
+    mark("pause")
+    stream.send(2)
+except BaseException:
+    mark("H")
+mark("out")
+del stream
+
+print("32 w1-3-keep", " ".join(events))
+
+events.clear()
+
+try:
+    class Observing53:
+        try:
+            with Recording("out", ""):
+                for itemi in [0, Recording("i")]:
+                    with Deciding("A","yes"):
+                        pass
+                    break
+        except BaseException:
+            mark("H")
+except BaseException:
+    mark("H")
+
+print("53 w1-0-yes", " ".join(events))
+
+events.clear()
+
+try:
+    for itemi in [0, Recording("i")]:
+        with Recording("out", "yes"):
+            with Deciding("A","yes"):
+                pass
+        break
+except BaseException:
+    mark("H")
+
+print("54 w1-1-yes", " ".join(events))
+
+events.clear()
+
+def observe55():
+    try:
+        for itemi in [0, Recording("i")]:
+            try:
+                return watch("R")
+            finally:
+                with Deciding("A","yes"):
+                    pass
+            break
+    except BaseException:
+        mark("H")
+try:
+    observe55()
+except BaseException:
+    mark("H")
+
+print("55 w1-2-yes", " ".join(events))
+
+events.clear()
+
+def observe56():
+    try:
+        for itemi in [0, Recording("i")]:
+            with Deciding("A","yes"):
+                yield 0
+                pass
+            break
+    except BaseException:
+        mark("H")
+stream = observe56()
+try:
+    next(stream)
+    mark("pause")
+    stream.send(2)
+except BaseException:
+    mark("H")
+mark("out")
+del stream
+
+print("56 w1-3-yes", " ".join(events))
+
+events.clear()
+
+try:
+    class Observing77:
+        try:
+            with Recording("out", ""):
+                for itemi in [0, Recording("i")]:
+                    with Deciding("A","no"):
+                        pass
+                    break
+        except BaseException:
+            mark("H")
+except BaseException:
+    mark("H")
+
+print("77 w1-0-no", " ".join(events))
+
+events.clear()
+
+try:
+    for itemi in [0, Recording("i")]:
+        with Recording("out", "yes"):
+            with Deciding("A","no"):
+                pass
+        break
+except BaseException:
+    mark("H")
+
+print("78 w1-1-no", " ".join(events))
+
+events.clear()
+
+def observe79():
+    try:
+        for itemi in [0, Recording("i")]:
+            try:
+                return watch("R")
+            finally:
+                with Deciding("A","no"):
+                    pass
+            break
+    except BaseException:
+        mark("H")
+try:
+    observe79()
+except BaseException:
+    mark("H")
+
+print("79 w1-2-no", " ".join(events))
+
+events.clear()
+
+def observe80():
+    try:
+        for itemi in [0, Recording("i")]:
+            with Deciding("A","no"):
+                yield 0
+                pass
+            break
+    except BaseException:
+        mark("H")
+stream = observe80()
+try:
+    next(stream)
+    mark("pause")
+    stream.send(2)
+except BaseException:
+    mark("H")
+mark("out")
+del stream
+
+print("80 w1-3-no", " ".join(events))
+

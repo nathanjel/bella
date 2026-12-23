@@ -1,0 +1,40 @@
+# mypy: ignore-errors
+events = []
+class R:
+    def __init__(self, name):
+        self.name = name
+    def __del__(self):
+        events.append("-" + self.name)
+    def __getitem__(self, key):
+        events.append("get")
+        return R("old")
+    def __add__(self, value):
+        events.append("add")
+        return R("new")
+    def __setitem__(self, key, value):
+        events.append("store")
+        del self, key, value
+        if bad:
+            raise ValueError
+    def __delitem__(self, key):
+        events.append("delete")
+        del self, key
+        if bad:
+            raise ValueError
+    @property
+    def attr(self):
+        return R("old")
+    @attr.setter
+    def attr(self, value):
+        events.append("setattr")
+        del self, value
+        if bad:
+            raise ValueError
+    @attr.deleter
+    def attr(self):
+        del self
+        if bad:
+            raise ValueError
+
+def fail():
+    raise ValueError

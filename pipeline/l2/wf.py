@@ -463,14 +463,30 @@ class _Checker:
         """The live set after the block, or None when the block does not fall through."""
         state: set[int] | None = set(live)
         before: G.Stmt | None = None       # the last statement that is no release
+        store_order: list[int] = []
         for s in body:
             if state is None:
                 self.fail(code, f"unreachable statement {type(s).__name__}")
                 return None
             if not isinstance(s, G.Release):
                 before = s
-            elif s.held:
-                self.held(code, s.t, before, state)
+                if self.lifetimes and isinstance(s, G.Do) and isinstance(s.op, (G.SetAttr, G.SetItem)):
+                    # STORE_ATTR and STORE_SUBSCR pop the owner (and key above it) before
+                    # the stored value. The exception edge pops by decreasing number.
+                    op = s.op
+                    stack = [op.value, op.obj]
+                    if isinstance(op, G.SetItem):
+                        stack.append(op.key)
+                    store_order = [a.n for a in stack if isinstance(a, G.Temp)]
+                    if store_order != sorted(store_order):
+                        self.fail(code, "store unwind: value must be below owner and key")
+                elif store_order:
+                    store_order = []
+            else:
+                if store_order and store_order.pop() != s.t.n:
+                    self.fail(code, "store release: expected key, owner, then value")
+                if s.held:
+                    self.held(code, s.t, before, state)
             state = self.stmt(code, s, state, loops)
         return state
 

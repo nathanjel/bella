@@ -1,0 +1,1308 @@
+# mypy: ignore-errors
+events = []
+def mark(s):
+    events.append(s)
+
+def fail():
+    raise ValueError
+
+class Recording:
+    def __init__(self, name, mode=""):
+        self.name = name
+        self.mode = mode
+    def __del__(self):
+        mark("-"+self.name)
+    def __enter__(self):
+        mark("+"+self.name)
+        if self.mode == "enter":
+            del self
+            fail()
+        if self.mode == "stay":
+            fail()
+        return 1
+    def __exit__(self, typ, val, tb):
+        mark("exit"+self.name)
+        if self.mode == "exit":
+            del self, typ, val, tb
+            fail()
+        if self.mode == "hold":
+            fail()
+        return self.mode == "yes"
+
+class Raising(Recording):
+    def __eq__(self, value):
+        mark("compare")
+        if self.mode == "bad":
+            del self, value
+        fail()
+    @property
+    def a(self):
+        return Recording("a")
+    @property
+    def b(self):
+        return Raising("b",self.mode)
+    @property
+    def c(self):
+        return Recording("c")
+
+import weakref
+refs = []
+def listen(name):
+    def gone(ref):
+        mark("w"+name)
+    return gone
+
+def watch(name, mode=""):
+    obj = Recording(name, mode)
+    refs.append(weakref.ref(obj, listen(name)))
+    return obj
+
+
+
+events.clear()
+
+def observe1():
+    try:
+        for itemi in [0, Recording("i")]:
+            match Raising("S","bad"):
+                case Raising(b=1) if (watch("T"),fail()):
+                    pass
+            break
+    except BaseException:
+        mark("H")
+try:
+    observe1()
+except BaseException:
+    mark("H")
+
+print("1 p0-0-bad", " ".join(events))
+
+events.clear()
+
+try:
+    for itemi in [0, Recording("i")]:
+        match Raising("S","bad"):
+            case Raising(b=1) if (watch("T"),fail()):
+                pass
+            case 2:
+                pass
+        break
+except BaseException:
+    mark("H")
+
+print("2 p0-1-bad", " ".join(events))
+
+events.clear()
+
+try:
+    class Observing3:
+        try:
+            for itemi in [0, Recording("i")]:
+                match Raising("S","bad"):
+                    case Raising(b=1) if (watch("T"),fail()):
+                        pass
+                break
+        except BaseException:
+            mark("H")
+except BaseException:
+    mark("H")
+
+print("3 p0-2-bad", " ".join(events))
+
+events.clear()
+
+def observe4():
+    try:
+        for itemi in [0, Recording("i")]:
+            match Raising("S","bad"):
+                case Raising(b=1) if (watch("T"),fail()):
+                    pass
+                case 2:
+                    pass
+            break
+    except BaseException:
+        mark("H")
+try:
+    observe4()
+except BaseException:
+    mark("H")
+
+print("4 p0-3-bad", " ".join(events))
+
+events.clear()
+
+try:
+    for itemi in [0, Recording("i")]:
+        with Recording("M", ""):
+            match Raising("S","bad"):
+                case Raising(b=1) if (watch("T"),fail()):
+                    pass
+        break
+except BaseException:
+    mark("H")
+
+print("5 p0-4-bad", " ".join(events))
+
+events.clear()
+
+try:
+    class Observing6:
+        try:
+            for itemi in [0, Recording("i")]:
+                with Recording("M", ""):
+                    match Raising("S","bad"):
+                        case Raising(b=1) if (watch("T"),fail()):
+                            pass
+                        case 2:
+                            pass
+                break
+        except BaseException:
+            mark("H")
+except BaseException:
+    mark("H")
+
+print("6 p0-5-bad", " ".join(events))
+
+events.clear()
+
+def observe7():
+    try:
+        for itemi in [0, Recording("i")]:
+            match Raising("S","bad"):
+                case Raising(a=_, b=1) if (watch("T"),fail()):
+                    pass
+            break
+    except BaseException:
+        mark("H")
+try:
+    observe7()
+except BaseException:
+    mark("H")
+
+print("7 p1-0-bad", " ".join(events))
+
+events.clear()
+
+try:
+    for itemi in [0, Recording("i")]:
+        match Raising("S","bad"):
+            case Raising(a=_, b=1) if (watch("T"),fail()):
+                pass
+            case 2:
+                pass
+        break
+except BaseException:
+    mark("H")
+
+print("8 p1-1-bad", " ".join(events))
+
+events.clear()
+
+try:
+    class Observing9:
+        try:
+            for itemi in [0, Recording("i")]:
+                match Raising("S","bad"):
+                    case Raising(a=_, b=1) if (watch("T"),fail()):
+                        pass
+                break
+        except BaseException:
+            mark("H")
+except BaseException:
+    mark("H")
+
+print("9 p1-2-bad", " ".join(events))
+
+events.clear()
+
+def observe10():
+    try:
+        for itemi in [0, Recording("i")]:
+            match Raising("S","bad"):
+                case Raising(a=_, b=1) if (watch("T"),fail()):
+                    pass
+                case 2:
+                    pass
+            break
+    except BaseException:
+        mark("H")
+try:
+    observe10()
+except BaseException:
+    mark("H")
+
+print("10 p1-3-bad", " ".join(events))
+
+events.clear()
+
+try:
+    for itemi in [0, Recording("i")]:
+        with Recording("M", ""):
+            match Raising("S","bad"):
+                case Raising(a=_, b=1) if (watch("T"),fail()):
+                    pass
+        break
+except BaseException:
+    mark("H")
+
+print("11 p1-4-bad", " ".join(events))
+
+events.clear()
+
+try:
+    class Observing12:
+        try:
+            for itemi in [0, Recording("i")]:
+                with Recording("M", ""):
+                    match Raising("S","bad"):
+                        case Raising(a=_, b=1) if (watch("T"),fail()):
+                            pass
+                        case 2:
+                            pass
+                break
+        except BaseException:
+            mark("H")
+except BaseException:
+    mark("H")
+
+print("12 p1-5-bad", " ".join(events))
+
+events.clear()
+
+def observe13():
+    try:
+        for itemi in [0, Recording("i")]:
+            match Raising("S","bad"):
+                case Raising(a=Recording(), b=1, c=_) if (watch("T"),fail()):
+                    pass
+            break
+    except BaseException:
+        mark("H")
+try:
+    observe13()
+except BaseException:
+    mark("H")
+
+print("13 p2-0-bad", " ".join(events))
+
+events.clear()
+
+try:
+    for itemi in [0, Recording("i")]:
+        match Raising("S","bad"):
+            case Raising(a=Recording(), b=1, c=_) if (watch("T"),fail()):
+                pass
+            case 2:
+                pass
+        break
+except BaseException:
+    mark("H")
+
+print("14 p2-1-bad", " ".join(events))
+
+events.clear()
+
+try:
+    class Observing15:
+        try:
+            for itemi in [0, Recording("i")]:
+                match Raising("S","bad"):
+                    case Raising(a=Recording(), b=1, c=_) if (watch("T"),fail()):
+                        pass
+                break
+        except BaseException:
+            mark("H")
+except BaseException:
+    mark("H")
+
+print("15 p2-2-bad", " ".join(events))
+
+events.clear()
+
+def observe16():
+    try:
+        for itemi in [0, Recording("i")]:
+            match Raising("S","bad"):
+                case Raising(a=Recording(), b=1, c=_) if (watch("T"),fail()):
+                    pass
+                case 2:
+                    pass
+            break
+    except BaseException:
+        mark("H")
+try:
+    observe16()
+except BaseException:
+    mark("H")
+
+print("16 p2-3-bad", " ".join(events))
+
+events.clear()
+
+try:
+    for itemi in [0, Recording("i")]:
+        with Recording("M", ""):
+            match Raising("S","bad"):
+                case Raising(a=Recording(), b=1, c=_) if (watch("T"),fail()):
+                    pass
+        break
+except BaseException:
+    mark("H")
+
+print("17 p2-4-bad", " ".join(events))
+
+events.clear()
+
+try:
+    class Observing18:
+        try:
+            for itemi in [0, Recording("i")]:
+                with Recording("M", ""):
+                    match Raising("S","bad"):
+                        case Raising(a=Recording(), b=1, c=_) if (watch("T"),fail()):
+                            pass
+                        case 2:
+                            pass
+                break
+        except BaseException:
+            mark("H")
+except BaseException:
+    mark("H")
+
+print("18 p2-5-bad", " ".join(events))
+
+events.clear()
+
+def observe19():
+    try:
+        for itemi in [0, Recording("i")]:
+            match Raising("S","bad"):
+                case Raising(a=_, c=_) if (watch("T"),fail()):
+                    pass
+            break
+    except BaseException:
+        mark("H")
+try:
+    observe19()
+except BaseException:
+    mark("H")
+
+print("19 p3-0-bad", " ".join(events))
+
+events.clear()
+
+try:
+    for itemi in [0, Recording("i")]:
+        match Raising("S","bad"):
+            case Raising(a=_, c=_) if (watch("T"),fail()):
+                pass
+            case 2:
+                pass
+        break
+except BaseException:
+    mark("H")
+
+print("20 p3-1-bad", " ".join(events))
+
+events.clear()
+
+try:
+    class Observing21:
+        try:
+            for itemi in [0, Recording("i")]:
+                match Raising("S","bad"):
+                    case Raising(a=_, c=_) if (watch("T"),fail()):
+                        pass
+                break
+        except BaseException:
+            mark("H")
+except BaseException:
+    mark("H")
+
+print("21 p3-2-bad", " ".join(events))
+
+events.clear()
+
+def observe22():
+    try:
+        for itemi in [0, Recording("i")]:
+            match Raising("S","bad"):
+                case Raising(a=_, c=_) if (watch("T"),fail()):
+                    pass
+                case 2:
+                    pass
+            break
+    except BaseException:
+        mark("H")
+try:
+    observe22()
+except BaseException:
+    mark("H")
+
+print("22 p3-3-bad", " ".join(events))
+
+events.clear()
+
+try:
+    for itemi in [0, Recording("i")]:
+        with Recording("M", ""):
+            match Raising("S","bad"):
+                case Raising(a=_, c=_) if (watch("T"),fail()):
+                    pass
+        break
+except BaseException:
+    mark("H")
+
+print("23 p3-4-bad", " ".join(events))
+
+events.clear()
+
+try:
+    class Observing24:
+        try:
+            for itemi in [0, Recording("i")]:
+                with Recording("M", ""):
+                    match Raising("S","bad"):
+                        case Raising(a=_, c=_) if (watch("T"),fail()):
+                            pass
+                        case 2:
+                            pass
+                break
+        except BaseException:
+            mark("H")
+except BaseException:
+    mark("H")
+
+print("24 p3-5-bad", " ".join(events))
+
+events.clear()
+
+def observe25():
+    try:
+        for itemi in [0, Recording("i")]:
+            match Raising("S","bad"):
+                case Raising(a=Recording(), c=Recording()) if (watch("T"),fail()):
+                    pass
+            break
+    except BaseException:
+        mark("H")
+try:
+    observe25()
+except BaseException:
+    mark("H")
+
+print("25 p4-0-bad", " ".join(events))
+
+events.clear()
+
+try:
+    for itemi in [0, Recording("i")]:
+        match Raising("S","bad"):
+            case Raising(a=Recording(), c=Recording()) if (watch("T"),fail()):
+                pass
+            case 2:
+                pass
+        break
+except BaseException:
+    mark("H")
+
+print("26 p4-1-bad", " ".join(events))
+
+events.clear()
+
+try:
+    class Observing27:
+        try:
+            for itemi in [0, Recording("i")]:
+                match Raising("S","bad"):
+                    case Raising(a=Recording(), c=Recording()) if (watch("T"),fail()):
+                        pass
+                break
+        except BaseException:
+            mark("H")
+except BaseException:
+    mark("H")
+
+print("27 p4-2-bad", " ".join(events))
+
+events.clear()
+
+def observe28():
+    try:
+        for itemi in [0, Recording("i")]:
+            match Raising("S","bad"):
+                case Raising(a=Recording(), c=Recording()) if (watch("T"),fail()):
+                    pass
+                case 2:
+                    pass
+            break
+    except BaseException:
+        mark("H")
+try:
+    observe28()
+except BaseException:
+    mark("H")
+
+print("28 p4-3-bad", " ".join(events))
+
+events.clear()
+
+try:
+    for itemi in [0, Recording("i")]:
+        with Recording("M", ""):
+            match Raising("S","bad"):
+                case Raising(a=Recording(), c=Recording()) if (watch("T"),fail()):
+                    pass
+        break
+except BaseException:
+    mark("H")
+
+print("29 p4-4-bad", " ".join(events))
+
+events.clear()
+
+try:
+    class Observing30:
+        try:
+            for itemi in [0, Recording("i")]:
+                with Recording("M", ""):
+                    match Raising("S","bad"):
+                        case Raising(a=Recording(), c=Recording()) if (watch("T"),fail()):
+                            pass
+                        case 2:
+                            pass
+                break
+        except BaseException:
+            mark("H")
+except BaseException:
+    mark("H")
+
+print("30 p4-5-bad", " ".join(events))
+
+events.clear()
+
+def observe31():
+    try:
+        for itemi in [0, Recording("i")]:
+            match Raising("S","bad"):
+                case Raising(b=1, c=_) if (watch("T"),fail()):
+                    pass
+            break
+    except BaseException:
+        mark("H")
+try:
+    observe31()
+except BaseException:
+    mark("H")
+
+print("31 p5-0-bad", " ".join(events))
+
+events.clear()
+
+try:
+    for itemi in [0, Recording("i")]:
+        match Raising("S","bad"):
+            case Raising(b=1, c=_) if (watch("T"),fail()):
+                pass
+            case 2:
+                pass
+        break
+except BaseException:
+    mark("H")
+
+print("32 p5-1-bad", " ".join(events))
+
+events.clear()
+
+try:
+    class Observing33:
+        try:
+            for itemi in [0, Recording("i")]:
+                match Raising("S","bad"):
+                    case Raising(b=1, c=_) if (watch("T"),fail()):
+                        pass
+                break
+        except BaseException:
+            mark("H")
+except BaseException:
+    mark("H")
+
+print("33 p5-2-bad", " ".join(events))
+
+events.clear()
+
+def observe34():
+    try:
+        for itemi in [0, Recording("i")]:
+            match Raising("S","bad"):
+                case Raising(b=1, c=_) if (watch("T"),fail()):
+                    pass
+                case 2:
+                    pass
+            break
+    except BaseException:
+        mark("H")
+try:
+    observe34()
+except BaseException:
+    mark("H")
+
+print("34 p5-3-bad", " ".join(events))
+
+events.clear()
+
+try:
+    for itemi in [0, Recording("i")]:
+        with Recording("M", ""):
+            match Raising("S","bad"):
+                case Raising(b=1, c=_) if (watch("T"),fail()):
+                    pass
+        break
+except BaseException:
+    mark("H")
+
+print("35 p5-4-bad", " ".join(events))
+
+events.clear()
+
+try:
+    class Observing36:
+        try:
+            for itemi in [0, Recording("i")]:
+                with Recording("M", ""):
+                    match Raising("S","bad"):
+                        case Raising(b=1, c=_) if (watch("T"),fail()):
+                            pass
+                        case 2:
+                            pass
+                break
+        except BaseException:
+            mark("H")
+except BaseException:
+    mark("H")
+
+print("36 p5-5-bad", " ".join(events))
+
+events.clear()
+
+def observe37():
+    try:
+        for itemi in [0, Recording("i")]:
+            match Raising("S","keep"):
+                case Raising(b=1) if (watch("T"),fail()):
+                    pass
+            break
+    except BaseException:
+        mark("H")
+try:
+    observe37()
+except BaseException:
+    mark("H")
+
+print("37 p0-0-keep", " ".join(events))
+
+events.clear()
+
+try:
+    for itemi in [0, Recording("i")]:
+        match Raising("S","keep"):
+            case Raising(b=1) if (watch("T"),fail()):
+                pass
+            case 2:
+                pass
+        break
+except BaseException:
+    mark("H")
+
+print("38 p0-1-keep", " ".join(events))
+
+events.clear()
+
+try:
+    class Observing39:
+        try:
+            for itemi in [0, Recording("i")]:
+                match Raising("S","keep"):
+                    case Raising(b=1) if (watch("T"),fail()):
+                        pass
+                break
+        except BaseException:
+            mark("H")
+except BaseException:
+    mark("H")
+
+print("39 p0-2-keep", " ".join(events))
+
+events.clear()
+
+def observe40():
+    try:
+        for itemi in [0, Recording("i")]:
+            match Raising("S","keep"):
+                case Raising(b=1) if (watch("T"),fail()):
+                    pass
+                case 2:
+                    pass
+            break
+    except BaseException:
+        mark("H")
+try:
+    observe40()
+except BaseException:
+    mark("H")
+
+print("40 p0-3-keep", " ".join(events))
+
+events.clear()
+
+try:
+    for itemi in [0, Recording("i")]:
+        with Recording("M", ""):
+            match Raising("S","keep"):
+                case Raising(b=1) if (watch("T"),fail()):
+                    pass
+        break
+except BaseException:
+    mark("H")
+
+print("41 p0-4-keep", " ".join(events))
+
+events.clear()
+
+try:
+    class Observing42:
+        try:
+            for itemi in [0, Recording("i")]:
+                with Recording("M", ""):
+                    match Raising("S","keep"):
+                        case Raising(b=1) if (watch("T"),fail()):
+                            pass
+                        case 2:
+                            pass
+                break
+        except BaseException:
+            mark("H")
+except BaseException:
+    mark("H")
+
+print("42 p0-5-keep", " ".join(events))
+
+events.clear()
+
+def observe43():
+    try:
+        for itemi in [0, Recording("i")]:
+            match Raising("S","keep"):
+                case Raising(a=_, b=1) if (watch("T"),fail()):
+                    pass
+            break
+    except BaseException:
+        mark("H")
+try:
+    observe43()
+except BaseException:
+    mark("H")
+
+print("43 p1-0-keep", " ".join(events))
+
+events.clear()
+
+try:
+    for itemi in [0, Recording("i")]:
+        match Raising("S","keep"):
+            case Raising(a=_, b=1) if (watch("T"),fail()):
+                pass
+            case 2:
+                pass
+        break
+except BaseException:
+    mark("H")
+
+print("44 p1-1-keep", " ".join(events))
+
+events.clear()
+
+try:
+    class Observing45:
+        try:
+            for itemi in [0, Recording("i")]:
+                match Raising("S","keep"):
+                    case Raising(a=_, b=1) if (watch("T"),fail()):
+                        pass
+                break
+        except BaseException:
+            mark("H")
+except BaseException:
+    mark("H")
+
+print("45 p1-2-keep", " ".join(events))
+
+events.clear()
+
+def observe46():
+    try:
+        for itemi in [0, Recording("i")]:
+            match Raising("S","keep"):
+                case Raising(a=_, b=1) if (watch("T"),fail()):
+                    pass
+                case 2:
+                    pass
+            break
+    except BaseException:
+        mark("H")
+try:
+    observe46()
+except BaseException:
+    mark("H")
+
+print("46 p1-3-keep", " ".join(events))
+
+events.clear()
+
+try:
+    for itemi in [0, Recording("i")]:
+        with Recording("M", ""):
+            match Raising("S","keep"):
+                case Raising(a=_, b=1) if (watch("T"),fail()):
+                    pass
+        break
+except BaseException:
+    mark("H")
+
+print("47 p1-4-keep", " ".join(events))
+
+events.clear()
+
+try:
+    class Observing48:
+        try:
+            for itemi in [0, Recording("i")]:
+                with Recording("M", ""):
+                    match Raising("S","keep"):
+                        case Raising(a=_, b=1) if (watch("T"),fail()):
+                            pass
+                        case 2:
+                            pass
+                break
+        except BaseException:
+            mark("H")
+except BaseException:
+    mark("H")
+
+print("48 p1-5-keep", " ".join(events))
+
+events.clear()
+
+def observe49():
+    try:
+        for itemi in [0, Recording("i")]:
+            match Raising("S","keep"):
+                case Raising(a=Recording(), b=1, c=_) if (watch("T"),fail()):
+                    pass
+            break
+    except BaseException:
+        mark("H")
+try:
+    observe49()
+except BaseException:
+    mark("H")
+
+print("49 p2-0-keep", " ".join(events))
+
+events.clear()
+
+try:
+    for itemi in [0, Recording("i")]:
+        match Raising("S","keep"):
+            case Raising(a=Recording(), b=1, c=_) if (watch("T"),fail()):
+                pass
+            case 2:
+                pass
+        break
+except BaseException:
+    mark("H")
+
+print("50 p2-1-keep", " ".join(events))
+
+events.clear()
+
+try:
+    class Observing51:
+        try:
+            for itemi in [0, Recording("i")]:
+                match Raising("S","keep"):
+                    case Raising(a=Recording(), b=1, c=_) if (watch("T"),fail()):
+                        pass
+                break
+        except BaseException:
+            mark("H")
+except BaseException:
+    mark("H")
+
+print("51 p2-2-keep", " ".join(events))
+
+events.clear()
+
+def observe52():
+    try:
+        for itemi in [0, Recording("i")]:
+            match Raising("S","keep"):
+                case Raising(a=Recording(), b=1, c=_) if (watch("T"),fail()):
+                    pass
+                case 2:
+                    pass
+            break
+    except BaseException:
+        mark("H")
+try:
+    observe52()
+except BaseException:
+    mark("H")
+
+print("52 p2-3-keep", " ".join(events))
+
+events.clear()
+
+try:
+    for itemi in [0, Recording("i")]:
+        with Recording("M", ""):
+            match Raising("S","keep"):
+                case Raising(a=Recording(), b=1, c=_) if (watch("T"),fail()):
+                    pass
+        break
+except BaseException:
+    mark("H")
+
+print("53 p2-4-keep", " ".join(events))
+
+events.clear()
+
+try:
+    class Observing54:
+        try:
+            for itemi in [0, Recording("i")]:
+                with Recording("M", ""):
+                    match Raising("S","keep"):
+                        case Raising(a=Recording(), b=1, c=_) if (watch("T"),fail()):
+                            pass
+                        case 2:
+                            pass
+                break
+        except BaseException:
+            mark("H")
+except BaseException:
+    mark("H")
+
+print("54 p2-5-keep", " ".join(events))
+
+events.clear()
+
+def observe55():
+    try:
+        for itemi in [0, Recording("i")]:
+            match Raising("S","keep"):
+                case Raising(a=_, c=_) if (watch("T"),fail()):
+                    pass
+            break
+    except BaseException:
+        mark("H")
+try:
+    observe55()
+except BaseException:
+    mark("H")
+
+print("55 p3-0-keep", " ".join(events))
+
+events.clear()
+
+try:
+    for itemi in [0, Recording("i")]:
+        match Raising("S","keep"):
+            case Raising(a=_, c=_) if (watch("T"),fail()):
+                pass
+            case 2:
+                pass
+        break
+except BaseException:
+    mark("H")
+
+print("56 p3-1-keep", " ".join(events))
+
+events.clear()
+
+try:
+    class Observing57:
+        try:
+            for itemi in [0, Recording("i")]:
+                match Raising("S","keep"):
+                    case Raising(a=_, c=_) if (watch("T"),fail()):
+                        pass
+                break
+        except BaseException:
+            mark("H")
+except BaseException:
+    mark("H")
+
+print("57 p3-2-keep", " ".join(events))
+
+events.clear()
+
+def observe58():
+    try:
+        for itemi in [0, Recording("i")]:
+            match Raising("S","keep"):
+                case Raising(a=_, c=_) if (watch("T"),fail()):
+                    pass
+                case 2:
+                    pass
+            break
+    except BaseException:
+        mark("H")
+try:
+    observe58()
+except BaseException:
+    mark("H")
+
+print("58 p3-3-keep", " ".join(events))
+
+events.clear()
+
+try:
+    for itemi in [0, Recording("i")]:
+        with Recording("M", ""):
+            match Raising("S","keep"):
+                case Raising(a=_, c=_) if (watch("T"),fail()):
+                    pass
+        break
+except BaseException:
+    mark("H")
+
+print("59 p3-4-keep", " ".join(events))
+
+events.clear()
+
+try:
+    class Observing60:
+        try:
+            for itemi in [0, Recording("i")]:
+                with Recording("M", ""):
+                    match Raising("S","keep"):
+                        case Raising(a=_, c=_) if (watch("T"),fail()):
+                            pass
+                        case 2:
+                            pass
+                break
+        except BaseException:
+            mark("H")
+except BaseException:
+    mark("H")
+
+print("60 p3-5-keep", " ".join(events))
+
+events.clear()
+
+def observe61():
+    try:
+        for itemi in [0, Recording("i")]:
+            match Raising("S","keep"):
+                case Raising(a=Recording(), c=Recording()) if (watch("T"),fail()):
+                    pass
+            break
+    except BaseException:
+        mark("H")
+try:
+    observe61()
+except BaseException:
+    mark("H")
+
+print("61 p4-0-keep", " ".join(events))
+
+events.clear()
+
+try:
+    for itemi in [0, Recording("i")]:
+        match Raising("S","keep"):
+            case Raising(a=Recording(), c=Recording()) if (watch("T"),fail()):
+                pass
+            case 2:
+                pass
+        break
+except BaseException:
+    mark("H")
+
+print("62 p4-1-keep", " ".join(events))
+
+events.clear()
+
+try:
+    class Observing63:
+        try:
+            for itemi in [0, Recording("i")]:
+                match Raising("S","keep"):
+                    case Raising(a=Recording(), c=Recording()) if (watch("T"),fail()):
+                        pass
+                break
+        except BaseException:
+            mark("H")
+except BaseException:
+    mark("H")
+
+print("63 p4-2-keep", " ".join(events))
+
+events.clear()
+
+def observe64():
+    try:
+        for itemi in [0, Recording("i")]:
+            match Raising("S","keep"):
+                case Raising(a=Recording(), c=Recording()) if (watch("T"),fail()):
+                    pass
+                case 2:
+                    pass
+            break
+    except BaseException:
+        mark("H")
+try:
+    observe64()
+except BaseException:
+    mark("H")
+
+print("64 p4-3-keep", " ".join(events))
+
+events.clear()
+
+try:
+    for itemi in [0, Recording("i")]:
+        with Recording("M", ""):
+            match Raising("S","keep"):
+                case Raising(a=Recording(), c=Recording()) if (watch("T"),fail()):
+                    pass
+        break
+except BaseException:
+    mark("H")
+
+print("65 p4-4-keep", " ".join(events))
+
+events.clear()
+
+try:
+    class Observing66:
+        try:
+            for itemi in [0, Recording("i")]:
+                with Recording("M", ""):
+                    match Raising("S","keep"):
+                        case Raising(a=Recording(), c=Recording()) if (watch("T"),fail()):
+                            pass
+                        case 2:
+                            pass
+                break
+        except BaseException:
+            mark("H")
+except BaseException:
+    mark("H")
+
+print("66 p4-5-keep", " ".join(events))
+
+events.clear()
+
+def observe67():
+    try:
+        for itemi in [0, Recording("i")]:
+            match Raising("S","keep"):
+                case Raising(b=1, c=_) if (watch("T"),fail()):
+                    pass
+            break
+    except BaseException:
+        mark("H")
+try:
+    observe67()
+except BaseException:
+    mark("H")
+
+print("67 p5-0-keep", " ".join(events))
+
+events.clear()
+
+try:
+    for itemi in [0, Recording("i")]:
+        match Raising("S","keep"):
+            case Raising(b=1, c=_) if (watch("T"),fail()):
+                pass
+            case 2:
+                pass
+        break
+except BaseException:
+    mark("H")
+
+print("68 p5-1-keep", " ".join(events))
+
+events.clear()
+
+try:
+    class Observing69:
+        try:
+            for itemi in [0, Recording("i")]:
+                match Raising("S","keep"):
+                    case Raising(b=1, c=_) if (watch("T"),fail()):
+                        pass
+                break
+        except BaseException:
+            mark("H")
+except BaseException:
+    mark("H")
+
+print("69 p5-2-keep", " ".join(events))
+
+events.clear()
+
+def observe70():
+    try:
+        for itemi in [0, Recording("i")]:
+            match Raising("S","keep"):
+                case Raising(b=1, c=_) if (watch("T"),fail()):
+                    pass
+                case 2:
+                    pass
+            break
+    except BaseException:
+        mark("H")
+try:
+    observe70()
+except BaseException:
+    mark("H")
+
+print("70 p5-3-keep", " ".join(events))
+
+events.clear()
+
+try:
+    for itemi in [0, Recording("i")]:
+        with Recording("M", ""):
+            match Raising("S","keep"):
+                case Raising(b=1, c=_) if (watch("T"),fail()):
+                    pass
+        break
+except BaseException:
+    mark("H")
+
+print("71 p5-4-keep", " ".join(events))
+
+events.clear()
+
+try:
+    class Observing72:
+        try:
+            for itemi in [0, Recording("i")]:
+                with Recording("M", ""):
+                    match Raising("S","keep"):
+                        case Raising(b=1, c=_) if (watch("T"),fail()):
+                            pass
+                        case 2:
+                            pass
+                break
+        except BaseException:
+            mark("H")
+except BaseException:
+    mark("H")
+
+print("72 p5-5-keep", " ".join(events))

@@ -1,0 +1,13 @@
+# mypy: ignore-errors
+class Recording:
+    def __init__(self, name):
+        self.name = name
+    def __del__(self):
+        print(self.name)
+
+try:
+    match {"x": Recording("x"), "y": Recording("y")}:
+        case {"x": _} if 1/0:
+            pass
+except ZeroDivisionError:
+    print("handler")

@@ -1,0 +1,304 @@
+# mypy: ignore-errors
+events = []
+def mark(s):
+    events.append(s)
+
+def fail():
+    raise ValueError
+
+class Recording:
+    def __init__(self, name, mode=""):
+        self.name = name
+        self.mode = mode
+    def __del__(self):
+        mark("-"+self.name)
+    def __enter__(self):
+        mark("+"+self.name)
+        if self.mode == "enter":
+            del self
+            fail()
+        if self.mode == "stay":
+            fail()
+        return 1
+    def __exit__(self, typ, val, tb):
+        mark("exit"+self.name)
+        if self.mode == "exit":
+            del self, typ, val, tb
+            fail()
+        if self.mode == "hold":
+            fail()
+        return self.mode == "yes"
+
+events.clear()
+
+def observe113():
+    try:
+        for itemi in [0, Recording("i")]:
+            with Recording("M", ""):
+                match {"p": Recording("S"),"r": Recording("R")}:
+                    case {"p": Recording()} if (Recording("T"), fail()):
+                        pass
+            break
+    except BaseException:
+        mark("H")
+try:
+    observe113()
+except BaseException:
+    mark("H")
+
+print("113 8-bad-0-fn", " ".join(events))
+
+events.clear()
+
+try:
+    for x in []:
+        pass
+    else:
+        for itemi in [0, Recording("i")]:
+            match {"p": Recording("S"),"r": Recording("R")}:
+                case {"p": Recording()} if (Recording("T"), fail()):
+                    pass
+            break
+except BaseException:
+    mark("H")
+
+print("114 8-bad-1-module", " ".join(events))
+
+events.clear()
+
+try:
+    class Observing115:
+        try:
+            while True:
+                for itemi in [0, Recording("i")]:
+                    match {"p": Recording("S"),"r": Recording("R")}:
+                        case {"p": Recording()} if (Recording("T"), fail()):
+                            pass
+                    break
+                break
+        except BaseException:
+            mark("H")
+except BaseException:
+    mark("H")
+
+print("115 8-bad-2-class", " ".join(events))
+
+events.clear()
+
+def observe116():
+    try:
+        for itemi in [0, Recording("i")]:
+            while True:
+                match {"p": Recording("S"),"r": Recording("R")}:
+                    case {"p": Recording()} if (Recording("T"), fail()):
+                        pass
+                break
+            break
+    except BaseException:
+        mark("H")
+try:
+    observe116()
+except BaseException:
+    mark("H")
+
+print("116 8-bad-3-fn", " ".join(events))
+
+events.clear()
+
+try:
+    try:
+        raise KeyError
+    except KeyError:
+        for itemi in [0, Recording("i")]:
+            match {"p": Recording("S"),"r": Recording("R")}:
+                case {"p": Recording()} if (Recording("T"), fail()):
+                    pass
+            break
+except BaseException:
+    mark("H")
+
+print("117 8-bad-4-module", " ".join(events))
+
+events.clear()
+
+try:
+    class Observing118:
+        try:
+            try:
+                raise KeyError
+            finally:
+                for itemi in [0, Recording("i")]:
+                    match {"p": Recording("S"),"r": Recording("R")}:
+                        case {"p": Recording()} if (Recording("T"), fail()):
+                            pass
+                    break
+        except BaseException:
+            mark("H")
+except BaseException:
+    mark("H")
+
+print("118 8-bad-5-class", " ".join(events))
+
+events.clear()
+
+def observe119():
+    try:
+        for itemi in [0, Recording("i")]:
+            try:
+                match {"p": Recording("S"),"r": Recording("R")}:
+                    case {"p": Recording()} if (Recording("T"), fail()):
+                        pass
+            except BaseException:
+                mark("H")
+            mark("inside")
+            break
+    except BaseException:
+        mark("H")
+try:
+    observe119()
+except BaseException:
+    mark("H")
+
+print("119 8-bad-6-fn", " ".join(events))
+
+events.clear()
+
+try:
+    for itemi in [0, Recording("i")]:
+        with Recording("M", ""):
+            match {"p": Recording("S"),"r": Recording("R")}:
+                case {"p": Recording()} if (Recording("T"), fail()):
+                    pass
+                case _:
+                    mark("miss")
+        break
+except BaseException:
+    mark("H")
+
+print("120 9-bad-0-module", " ".join(events))
+
+events.clear()
+
+try:
+    class Observing121:
+        try:
+            for x in []:
+                pass
+            else:
+                for itemi in [0, Recording("i")]:
+                    match {"p": Recording("S"),"r": Recording("R")}:
+                        case {"p": Recording()} if (Recording("T"), fail()):
+                            pass
+                        case _:
+                            mark("miss")
+                    break
+        except BaseException:
+            mark("H")
+except BaseException:
+    mark("H")
+
+print("121 9-bad-1-class", " ".join(events))
+
+events.clear()
+
+def observe122():
+    try:
+        while True:
+            for itemi in [0, Recording("i")]:
+                match {"p": Recording("S"),"r": Recording("R")}:
+                    case {"p": Recording()} if (Recording("T"), fail()):
+                        pass
+                    case _:
+                        mark("miss")
+                break
+            break
+    except BaseException:
+        mark("H")
+try:
+    observe122()
+except BaseException:
+    mark("H")
+
+print("122 9-bad-2-fn", " ".join(events))
+
+events.clear()
+
+try:
+    for itemi in [0, Recording("i")]:
+        while True:
+            match {"p": Recording("S"),"r": Recording("R")}:
+                case {"p": Recording()} if (Recording("T"), fail()):
+                    pass
+                case _:
+                    mark("miss")
+            break
+        break
+except BaseException:
+    mark("H")
+
+print("123 9-bad-3-module", " ".join(events))
+
+events.clear()
+
+try:
+    class Observing124:
+        try:
+            try:
+                raise KeyError
+            except KeyError:
+                for itemi in [0, Recording("i")]:
+                    match {"p": Recording("S"),"r": Recording("R")}:
+                        case {"p": Recording()} if (Recording("T"), fail()):
+                            pass
+                        case _:
+                            mark("miss")
+                    break
+        except BaseException:
+            mark("H")
+except BaseException:
+    mark("H")
+
+print("124 9-bad-4-class", " ".join(events))
+
+events.clear()
+
+def observe125():
+    try:
+        try:
+            raise KeyError
+        finally:
+            for itemi in [0, Recording("i")]:
+                match {"p": Recording("S"),"r": Recording("R")}:
+                    case {"p": Recording()} if (Recording("T"), fail()):
+                        pass
+                    case _:
+                        mark("miss")
+                break
+    except BaseException:
+        mark("H")
+try:
+    observe125()
+except BaseException:
+    mark("H")
+
+print("125 9-bad-5-fn", " ".join(events))
+
+events.clear()
+
+try:
+    for itemi in [0, Recording("i")]:
+        try:
+            match {"p": Recording("S"),"r": Recording("R")}:
+                case {"p": Recording()} if (Recording("T"), fail()):
+                    pass
+                case _:
+                    mark("miss")
+        except BaseException:
+            mark("H")
+        mark("inside")
+        break
+except BaseException:
+    mark("H")
+
+print("126 9-bad-6-module", " ".join(events))
+

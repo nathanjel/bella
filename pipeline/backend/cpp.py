@@ -2337,7 +2337,7 @@ def _temp_slots(code: G.Code, live_at: dict[int, frozenset[int]]) -> dict[int, i
     shares their storage."""
     slots: dict[int, int] = {}
     method_pairs = _method_pairs(code.body)
-    swapped = _swapped_results(code.body)
+    reserved = _reserved_temps(code.body)
 
     def region(body: tuple[G.Stmt, ...], base: int) -> int:
         own = _assigned(body)
@@ -2359,8 +2359,9 @@ def _temp_slots(code: G.Code, live_at: dict[int, frozenset[int]]) -> dict[int, i
         # (SWAP 2, COPY 2). It takes its slot above the older temporaries live where it is assigned and below the newer ones:
         # the left operand, and the operands of the operation that makes it, which are let go of as it is assigned and
         # stand above the left one already
-        # The same SWAP puts an augmented store's result below its owner and key.
-        for m in swapped:
+        # An augmented store reserves the same lower slot for the result of InPlace, below
+        # the owner and key. Its slot stays empty if evaluating the right operand raises.
+        for m in reserved:
             if m in before:
                 newer = {p for p in before[m] if p > m}
                 before[m] = before[m] - newer
@@ -2412,24 +2413,24 @@ def _method_pairs(body: object) -> dict[int, int]:
     return out
 
 
-def _swapped_results(body: object) -> set[int]:
-    """The temporaries numbered below earlier operands: an augmented store's result or the right operand of a
-    comparison whose number is below its left operand's, which only to-anf's numbering of a chain gives (number_chain; any
-    other comparison's right operand is made, and numbered, after its left one). Code objects inside are not entered."""
+def _reserved_temps(body: object) -> set[int]:
+    """Temporaries numbered before operands made earlier. A chain reserves its middle
+    operand before the left one, and an augmented attribute or item store its result
+    before loading the target. Nested code objects have their own numbering."""
     out: set[int] = set()
     if isinstance(body, G.Code):
         return out
     if isinstance(body, G.Let) and isinstance(body.op, G.Compare) and isinstance(body.op.a, G.Temp) \
             and isinstance(body.op.b, G.Temp) and body.op.b.n < body.op.a.n:
         out.add(body.op.b.n)
-    if isinstance(body, G.Let) and isinstance(body.op, G.InPlace):
+    if isinstance(body, G.Let) and isinstance(body.op, G.InPlace) and isinstance(body.op.a, G.Temp) and body.t.n < body.op.a.n:
         out.add(body.t.n)
     if isinstance(body, tuple):
         for x in body:
-            out |= _swapped_results(x)
+            out |= _reserved_temps(x)
     elif dataclasses.is_dataclass(body) and not isinstance(body, type):
         for f in dataclasses.fields(body):
-            out |= _swapped_results(getattr(body, f.name))
+            out |= _reserved_temps(getattr(body, f.name))
     return out
 
 

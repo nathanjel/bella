@@ -1,0 +1,14 @@
+# mypy: ignore-errors
+class Recording:
+    def __init__(self, name):
+        self.name = name
+    def __del__(self):
+        print(self.name)
+    def __hash__(self):
+        del self
+        raise ValueError
+
+try:
+    {Recording("key"): Recording("value") for x in [0]}
+except ValueError:
+    print("handler")

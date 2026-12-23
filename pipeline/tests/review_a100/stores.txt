@@ -1,0 +1,163 @@
+# mypy: ignore-errors
+events = []
+def mark(s):
+    events.append(s)
+
+def fail():
+    raise ValueError
+
+class Recording:
+    def __init__(self, name, mode=""):
+        self.name = name
+        self.mode = mode
+    def __del__(self):
+        mark("-"+self.name)
+    def __enter__(self):
+        mark("+"+self.name)
+        if self.mode == "enter":
+            del self
+            fail()
+        if self.mode == "stay":
+            fail()
+        return 1
+    def __exit__(self, typ, val, tb):
+        mark("exit"+self.name)
+        if self.mode == "exit":
+            del self, typ, val, tb
+            fail()
+        if self.mode == "hold":
+            fail()
+        return self.mode == "yes"
+
+class Operating(Recording):
+    def __getitem__(self, key):
+        mark("get")
+        return Operating("old")
+    def __add__(self, value):
+        mark("add")
+        return Recording("new")
+    def __setitem__(self, key, value):
+        mark("store"+self.name)
+        if self.mode == "bad":
+            del self, key, value
+            fail()
+        if self.mode == "keep":
+            fail()
+
+events.clear()
+
+try:
+    class Observing15:
+        try:
+            for itemi in [0, Recording("i")]:
+                with Recording("M", ""):
+                    Operating("b", 'bad')[Recording("j")] += Recording("v")
+                break
+        except BaseException:
+            mark("H")
+except BaseException:
+    mark("H")
+
+print("15 1-bad-0-class", " ".join(events))
+
+events.clear()
+
+def observe16():
+    try:
+        for x in []:
+            pass
+        else:
+            for itemi in [0, Recording("i")]:
+                Operating("b", 'bad')[Recording("j")] += Recording("v")
+                break
+    except BaseException:
+        mark("H")
+try:
+    observe16()
+except BaseException:
+    mark("H")
+
+print("16 1-bad-1-fn", " ".join(events))
+
+events.clear()
+
+try:
+    while True:
+        for itemi in [0, Recording("i")]:
+            Operating("b", 'bad')[Recording("j")] += Recording("v")
+            break
+        break
+except BaseException:
+    mark("H")
+
+print("17 1-bad-2-module", " ".join(events))
+
+events.clear()
+
+try:
+    class Observing18:
+        try:
+            for itemi in [0, Recording("i")]:
+                while True:
+                    Operating("b", 'bad')[Recording("j")] += Recording("v")
+                    break
+                break
+        except BaseException:
+            mark("H")
+except BaseException:
+    mark("H")
+
+print("18 1-bad-3-class", " ".join(events))
+
+events.clear()
+
+def observe19():
+    try:
+        try:
+            raise KeyError
+        except KeyError:
+            for itemi in [0, Recording("i")]:
+                Operating("b", 'bad')[Recording("j")] += Recording("v")
+                break
+    except BaseException:
+        mark("H")
+try:
+    observe19()
+except BaseException:
+    mark("H")
+
+print("19 1-bad-4-fn", " ".join(events))
+
+events.clear()
+
+try:
+    try:
+        raise KeyError
+    finally:
+        for itemi in [0, Recording("i")]:
+            Operating("b", 'bad')[Recording("j")] += Recording("v")
+            break
+except BaseException:
+    mark("H")
+
+print("20 1-bad-5-module", " ".join(events))
+
+events.clear()
+
+try:
+    class Observing21:
+        try:
+            for itemi in [0, Recording("i")]:
+                try:
+                    Operating("b", 'bad')[Recording("j")] += Recording("v")
+                except BaseException:
+                    mark("H")
+                mark("inside")
+                break
+        except BaseException:
+            mark("H")
+except BaseException:
+    mark("H")
+
+print("21 1-bad-6-class", " ".join(events))
+

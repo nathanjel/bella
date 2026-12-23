@@ -1,0 +1,13 @@
+# mypy: ignore-errors
+class Recording:
+    def __init__(self, name):
+        self.name = name
+    def __del__(self):
+        print(self.name)
+    def __enter__(self):
+        pass
+    def __exit__(self, typ, val, tb):
+        return Recording("answer")
+
+with Recording("manager"):
+    pass
