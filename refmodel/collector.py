@@ -6,9 +6,9 @@ What a collection does (every collection is a full one; ``gc.collect(generation)
 
 1. ``trial_deletion``: the candidates the buffer holds are the roots (``GcState.possible_root``: an object a release
    left above nought), in the order buffered, and the buffer is emptied. From each root, every tracked object it
-   reaches has its count lessened by each reference among them (``mark_gray``); what still has a count above nought
-   is held from outside, and so is all it reaches, which gets its counts back (``scan``, ``scan_black``); the rest is
-   unreachable: it is taken, from each root in turn, in the order a walk of the references first meets it
+   reaches has its trial count lessened by each reference among them (``mark_gray``). The black scan starts at every
+   object with a positive trial count, held from outside, and visits everything those objects reach. The remaining
+   objects are unreachable. They are taken, from each root in turn, in the order a walk of the references first meets them
    (``collect_white``). A group nothing outside holds always has a candidate: the release that cut it off left the
    member it was made to with a count above nought. (The one release that makes none, ``release_held``, cuts nothing off:
    when it runs, the container that has just taken the object is held by a reference of its own from outside, so the object
@@ -92,55 +92,45 @@ def _children(gc: GcState, obj: Any) -> list[Any]:
 def trial_deletion(gc: GcState, roots: list[Any]) -> GcList:
     """mark_gray, scan and collect_white from the roots: the list of what nothing outside holds, in the order taken."""
     counts: dict[int, int] = {}
-    color: dict[int, str] = {}
-    for root in roots:                           # mark_gray: each reference among the reached lessens a count once
-        if id(root) in color:
-            continue
+    marked: list[Any] = []
+    edges: dict[int, list[Any]] = {}
+
+    def mark(obj: Any) -> None:
+        if id(obj) not in counts:
+            counts[id(obj)] = obj.refs
+            marked.append(obj)
+
+    for root in roots:
         if root.refs <= 0:
             raise ModelError(f"{root!r} is a candidate with no count")
-        counts[id(root)] = root.refs
-        color[id(root)] = "gray"
-        stack = [root]
-        while stack:
-            for child in _children(gc, stack.pop()):
-                if id(child) not in counts:
-                    counts[id(child)] = child.refs
-                counts[id(child)] -= 1
-                if id(child) not in color:
-                    color[id(child)] = "gray"
-                    stack.append(child)
+        mark(root)
+    for obj in marked:                           # work queue grows as children are first seen
+        edges[id(obj)] = _children(gc, obj)
+        for child in edges[id(obj)]:
+            mark(child)
+            counts[id(child)] -= 1
 
-    def scan_black(obj: Any) -> None:            # held from outside: it and all it reaches get their counts back
-        color[id(obj)] = "black"
-        stack = [obj]
-        while stack:
-            for child in _children(gc, stack.pop()):
-                counts[id(child)] += 1
-                if color[id(child)] != "black":
-                    color[id(child)] = "black"
-                    stack.append(child)
+    # Every remaining count comes from outside the marked graph. Start the
+    # black scan at all such objects. The rest are white once that scan ends.
+    stack = [obj for obj in marked if counts[id(obj)] > 0]
+    black = {id(obj) for obj in stack}
+    while stack:
+        for child in edges[id(stack.pop())]:
+            if id(child) not in black:
+                black.add(id(child))
+                stack.append(child)
 
-    for root in roots:                           # scan
-        stack = [root]
-        while stack:
-            obj = stack.pop()
-            if color.get(id(obj)) != "gray":
-                continue
-            if counts[id(obj)] > 0:
-                scan_black(obj)
-            else:
-                color[id(obj)] = "white"
-                stack.extend(reversed(_children(gc, obj)))
+    # Nothing can change the edges during the trial. Take the white objects
+    # in the original depth-first order, independent of the order of marking.
     unreachable = GcList("unreachable")
-    for root in roots:                           # collect_white: from each root, in the order a walk first meets them
-        stack = [root]
+    for root in roots:
+        stack.append(root)
         while stack:
             obj = stack.pop()
-            if color.get(id(obj)) != "white":
+            if id(obj) in black or id(obj) in gc.where:
                 continue
-            color[id(obj)] = "taken"
             gc.move(obj, unreachable)
-            stack.extend(reversed(_children(gc, obj)))
+            stack.extend(reversed(edges[id(obj)]))
     return unreachable
 
 

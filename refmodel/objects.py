@@ -261,6 +261,10 @@ class GcState:
     object, and is not tracked). A collection's own lists (the unreachable objects, the callbacks to call, the survivors)
     are ``GcList``s, and ``where`` says which one holds an object while a collection runs.
 
+    The trial can reuse the children of a tracked object from marking through the black scan and the taking of
+    white objects. No code runs in between. The second reachability check, after callbacks and finalisers, must
+    traverse the objects again.
+
     A candidate is a tracked object that a release left with a count above nought: only such an object can have become
     the way into a group that nothing outside holds. The buffer keeps each once, in the order buffered, until a collection
     takes them all as its roots; an object that dies leaves it. A collection is scheduled, for the next look, when the

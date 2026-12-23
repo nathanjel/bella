@@ -162,7 +162,7 @@ enum Flag : std::uint16_t { IMMORTAL = 1u << 0, DEAD = 1u << 1, DICT_EXPOSED = 1
                             BUFFERED = 1u << 10,   // a candidate root of the cycle collector: in its buffer, once (detail::possible_root)
                             TOMBSTONE = 1u << 11,  // what is left of an object that died while buffered: its header, freed when the buffer is walked
                             LISTED = 1u << 12,     // in one of a running collection's lists, which it leaves when it dies
-                            GC_GRAY = 1u << 13,    // the colours of trial deletion, while a collection marks: gray, black, both for white
+                            GC_GRAY = 1u << 13,    // trial deletion: marked, and reached from outside (a marked object left without black is white)
                             GC_BLACK = 1u << 14 };
 
 // The kinds the cycle collector tracks: an object that can hold others (Py_TPFLAGS_HAVE_GC). A plain number, text or code object
@@ -4260,8 +4260,7 @@ inline void list_release(GcList& l) {
     for (Object* o : list_items(l)) unlist(o);
 }
 
-// A walk's stack, or its list of what it marked: a push inline and the growth out of line (std::vector's push_back stayed a call
-// in trial_deletion, two at each object marked gray). Its memory is only ever pointers; nothing runs while it is used
+// A walk's stack: a push inline and the growth out of line. Nothing runs while it is used.
 class WalkStack {
 public:
     WalkStack() = default;
@@ -4281,8 +4280,6 @@ public:
     void push_reversed(const std::vector<Object*>& v) {   // the last first: popped in v's order
         for (auto it = v.rbegin(); it != v.rend(); ++it) push(*it);
     }
-    Object* const* begin() const { return items_; }
-    Object* const* end() const { return items_ + size_; }
 private:
     [[gnu::noinline]] void grow() {
         std::size_t capacity = capacity_ == 0 ? 256 : 2 * capacity_;
@@ -4296,77 +4293,83 @@ private:
     std::size_t size_ = 0, capacity_ = 0;
 };
 
-// mark_gray, scan and collect_white from the roots (collector.trial_deletion): what nothing outside holds, in the order taken.
-// The trial counts are the objects' own counts, lessened in place and given back, every one, before anything runs (gc.c's
-// way, update_refs and subtract_refs on its own copy); the colours are two of the header's bits (GC_GRAY, GC_BLACK, both for
-// white), cleared at the end. No code runs between the first lessening and the last giving back.
+// mark_gray, scan and collect_white from the roots (collector.trial_deletion). Nothing runs during the trial, so each
+// object's children, in order and with duplicates, are the same in all three walks. A single flat buffer keeps the first
+// complete ranges that fit. Beyond it we walk the object again, so e.g. a list with a million references to one child
+// needs no second copy for the black scan. Nothing is reused across a callback or finaliser.
 inline void trial_deletion(const std::vector<Object*>& roots, GcList& unreachable) {
-    constexpr std::uint16_t GRAY = GC_GRAY, BLACK = GC_BLACK, WHITE = GC_GRAY | GC_BLACK, COLOR = GC_GRAY | GC_BLACK;
-    auto color = [](const Object* o) { return static_cast<std::uint16_t>(o->flags & COLOR); };
-    auto paint = [](Object* o, std::uint16_t c) { o->flags = static_cast<std::uint16_t>((o->flags & ~(GC_GRAY | GC_BLACK)) | c); };
-    std::vector<Object*> kids, sub;
-    WalkStack marked, stack, todo;
-    for (Object* root : roots) {                 // mark_gray: each reference among the reached lessens a count once
-        if (color(root) != 0) continue;
-        paint(root, GRAY);
-        marked.push(root);
-        stack.restart(root);
-        while (!stack.empty()) {
-            Object* o = stack.pop();
-            each_child(o, kids, [&](Object* k) {
-                --k->refs;
-                if (color(k) == 0) {
-                    paint(k, GRAY);
-                    marked.push(k);
-                    stack.push(k);
-                }
-            });
-        }
-    }
-    auto scan_black = [&](Object* from) {        // held from outside: it and all it reaches get their counts back
-        paint(from, BLACK);
-        todo.restart(from);
-        while (!todo.empty()) {
-            Object* o = todo.pop();
-            each_child(o, sub, [&](Object* k) {
-                ++k->refs;
-                if (color(k) != BLACK) {
-                    paint(k, BLACK);
-                    todo.push(k);
-                }
-            });
-        }
+    struct Mark {
+        Object* object;
+        std::uint32_t refs;                      // the true count, saved before the first subtraction
+        std::uint32_t end;                       // the range starts at the preceding mark's end
     };
-    for (Object* root : roots) {                 // scan
+    constexpr std::size_t limit = 32768;         // at most 256 KiB of edges, independent of the heap's fan-out
+    std::vector<Mark> marked;
+    marked.reserve(roots.size() + 1);
+    marked.push_back({nullptr, 0, 0});           // index zero means no saved range
+    std::vector<Object*> edges, kids;
+    auto mark = [&](Object* o) {
+        if (o->flags & GC_GRAY) return;
+        marked.push_back({o, o->refs, 0});
+        o->flags |= GC_GRAY;
+    };
+    for (Object* root : roots) mark(root);
+    for (std::size_t i = 1; i < marked.size(); ++i) {   // mark_gray: marked itself is the queue, growing at the back
+        Object* o = marked[i].object;
+        each_child(o, kids, [&](Object* k) {
+            mark(k);
+            --k->refs;
+            if (edges.size() < limit) edges.push_back(k);
+        });
+        marked[i].end = static_cast<std::uint32_t>(edges.size());
+    }
+
+    // Every remaining count is from outside the marked graph. Start the scan at all such objects. The trial count
+    // has served its purpose: until restoration, its word can name the object's child range in constant time (walked never
+    // consults the count). Bound the index too, even if all the ranges are empty.
+    WalkStack stack;
+    auto blacken = [&](Object* o) {
+        if (o->flags & GC_BLACK) return;
+        o->flags |= GC_BLACK;
+        stack.push(o);
+    };
+    for (std::size_t i = 1; i < marked.size(); ++i) {
+        Object* o = marked[i].object;
+        if (o->refs > 0) blacken(o);
+        o->refs = i <= limit && marked[i].end < limit ? static_cast<std::uint32_t>(i) : 0;
+    }
+    auto saved = [&](std::uint32_t i) {
+        auto first = marked[i - 1].end;
+        return std::span<Object* const>(edges).subspan(first, marked[i].end - first);
+    };
+    while (!stack.empty()) {
+        Object* o = stack.pop();
+        if (o->refs == 0) each_child(o, kids, blacken);
+        else for (Object* k : saved(o->refs)) blacken(k);
+    }
+
+    // What is not black is white. Only this walk decides the order of the unreachable list: the original roots and
+    // the original children, depth first, even where an object was first marked through another parent.
+    for (Object* root : roots) {
         stack.restart(root);
         while (!stack.empty()) {
             Object* o = stack.pop();
-            if (color(o) != GRAY) continue;
-            if (o->refs > 0) {
-                scan_black(o);
-            } else {
-                paint(o, WHITE);
+            if (o->flags & (GC_BLACK | LISTED)) continue;
+            list_move(o, unreachable);
+            if (o->refs == 0) {
                 children_of(o, kids);
                 stack.push_reversed(kids);
+            } else {
+                auto range = saved(o->refs);
+                for (auto it = range.rbegin(); it != range.rend(); ++it) stack.push(*it);
             }
         }
     }
-    for (Object* o : marked)                     // the white objects' references given back: every count is the true one again
-        if (color(o) == WHITE) {
-            children_of(o, kids);
-            for (Object* k : kids) ++k->refs;
-        }
-    for (Object* root : roots) {                 // collect_white: from each root, in the order a walk first meets them
-        stack.restart(root);
-        while (!stack.empty()) {
-            Object* o = stack.pop();
-            if (color(o) != WHITE || (o->flags & LISTED)) continue;
-            list_move(o, unreachable);
-            children_of(o, kids);
-            stack.push_reversed(kids);
-        }
+    for (std::size_t i = 1; i < marked.size(); ++i) {
+        Object* o = marked[i].object;
+        o->refs = marked[i].refs;
+        o->flags &= static_cast<std::uint16_t>(~(GC_GRAY | GC_BLACK));
     }
-    for (Object* o : marked) paint(o, 0);
 }
 
 // gc.c's update_refs, subtract_refs and move_unreachable over a collection's own list (collector.deduce_unreachable): `base`

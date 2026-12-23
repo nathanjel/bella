@@ -1,0 +1,105 @@
+# mypy: ignore-errors
+import gc
+import weakref
+
+gc.disable()
+events = []
+saved = []
+
+
+class Node:
+    def method(self):
+        return self
+
+    def __del__(self):
+        events.append(("final", plain() is self, callback() is None))
+        if revive:
+            saved.append(self)
+
+
+class Box(list):
+    pass
+
+
+class Table(dict):
+    pass
+
+
+def gen(x):
+    yield x
+
+
+def caught(x):
+    try:
+        raise ValueError()
+    except ValueError as exc:
+        return exc
+
+
+def configure(x):
+    def f():
+        pass
+    f.attr = x
+    return f
+
+
+class Anchor:
+    pass
+
+
+anchor = Anchor()
+
+
+def watch(ref):
+    events.append(("weak", ref() is None))
+
+
+def observe(phase, info):
+    events.append((phase, info["generation"], info["uncollectable"]))
+
+
+# factories
+
+
+def make(factory):
+    x = Node()
+    x.edge = factory(x)
+    return [x, x], weakref.ref(x), weakref.ref(x, watch)
+
+
+def run(label, factory):
+    global plain, callback
+    events.clear()
+    held, plain, callback = make(factory)
+    # A second root that survives must blacken the whole ring.
+    gc.collect()
+    print(label, revive, events, plain() is held[0], callback() is held[1])
+    held.clear()
+    gc.callbacks.append(observe)
+    gc.collect()
+    gc.callbacks.remove(observe)
+    print(events, len(saved), plain() is None, callback() is None)
+    if saved:
+        print(gc.is_finalized(saved[0]), plain() is saved[0])
+    saved.clear()
+    gc.collect()
+    print(len(events), plain() is None, callback() is None)
+
+
+gc.collect()
+for revive in (False, True):
+    # cases
+
+# Count only isolated rings whose representation is the same on both sides.
+def rings(n):
+    for i in range(n):
+        d = {}
+        l = [d, d]
+        d[i] = l
+        d["again"] = l
+
+
+gc.collect()
+for n in (0, 1, 7, 257):
+    rings(n)
+    print(n, gc.collect(), gc.collect(), len(gc.get_count()))

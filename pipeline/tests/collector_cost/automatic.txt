@@ -1,0 +1,44 @@
+# mypy: ignore-errors
+import gc
+
+died = 0
+
+
+class N:
+    def __del__(self):
+        global died
+        died += 1
+
+
+def discard(count):
+    for i in range(count):
+        obj = N()
+        obj.edges = [obj] * 128
+
+
+gc.disable()
+gc.collect()
+print(gc.get_threshold(), gc.isenabled())
+gc.set_threshold(17, 7, 3)
+discard(8000)
+print(gc.get_threshold(), gc.isenabled(), died)
+gc.enable()
+gc.collect()
+print(gc.isenabled(), died)
+gc.set_threshold(0)
+discard(8000)
+print(gc.get_threshold(), died)
+gc.collect()
+print(died)
+gc.set_threshold(17)
+discard(50000)
+print(gc.get_threshold(), died > 16000)
+gc.collect()
+print(died)
+gc.set_threshold(2000, 10, 10)
+# Over 300 MiB of list storage alone if garbage accumulates.
+for batch in range(6):
+    discard(50000)
+    print(batch, died > 66000 + batch * 50000)
+gc.collect()
+print(died)
