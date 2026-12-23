@@ -86,6 +86,14 @@ print(type(C.__dict__.get("__annotate_func__")).__name__)"""])
     for name, body in bad.items():
         pieces.extend([f"print('bad', {name!r})", "try:", indent(body, "    "),
                        "except Exception as exc:\n    print(type(exc).__name__)\nelse:\n    raise AssertionError"])
+    pieces.append((HERE / "construction.txt").read_text())
+    for size in (0, 1, 4, 8, 16, 32):
+        pieces.extend(["class Chain(A): pass"] + ["class Chain(Chain): pass"] * size)
+        pieces.append("print([b.__name__ for b in Chain.__mro__], Chain.mro() == list(Chain.__mro__))")
+        for slots in ("", "    __slots__ = ('z', 'a')"):
+            pieces.extend(["class C(Chain):", "    head = Descriptor()", slots])
+            pieces.extend(f"    x{i} = {i}" for i in range(size))
+            pieces.extend(["    tail = Descriptor()", "print(list(C.__dict__))"])
     return "\n".join(pieces) + "\n"
 
 

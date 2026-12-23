@@ -1034,9 +1034,12 @@ Ref type_new(ClassObject* meta, Obj name_obj, Obj bases_obj, Obj ns_obj, Args kw
     if (!is_kind(ns_obj, Kind::Dict))
         raise_new("TypeError", "type.__new__() argument 3 must be dict or frozendict, not " + fully_qualified_name(type_of(ns_obj)));   // %T
     ClassObject* best = types().object;          // best_base: one instance layout must extend the others; the base that has it
-    {
+    const auto& base_items = static_cast<Tuple*>(bases_obj.object())->items;
+    if (base_items.size() == 1) {
+        best = as_class(base_items.front());     // validated below, no other layout to compare with
+    } else {
         ClassObject* winner = nullptr;
-        for (Obj b : static_cast<Tuple*>(bases_obj.object())->items) {
+        for (Obj b : base_items) {
             ClassObject* bc = as_class(b);
             if (bc == nullptr) continue;         // "bases must be types", below
             ClassObject* candidate = solid_base(bc);
@@ -1048,7 +1051,7 @@ Ref type_new(ClassObject* meta, Obj name_obj, Obj bases_obj, Obj ns_obj, Args kw
     }
     std::vector<ClassObject*> bases;
     std::string duplicate;                       // a base named twice: the MRO's error, when type_ready makes it (below)
-    for (Obj b : static_cast<Tuple*>(bases_obj.object())->items) {
+    for (Obj b : base_items) {
         ClassObject* bc = as_class(b);
         if (bc == nullptr) raise_new("TypeError", "bases must be types");
         if (std::find(bases.begin(), bases.end(), bc) != bases.end() && duplicate.empty())   // A9-9
@@ -1072,26 +1075,33 @@ Ref type_new(ClassObject* meta, Obj name_obj, Obj bases_obj, Obj ns_obj, Args kw
     Ref slot_names;                              // ht_slots, where a name is an object of a str subclass's (RL-939)
     std::string qualname = name->text;
     Obj qualname_obj = name_obj;                 // ht_qualname: the namespace's __qualname__, else the name itself
-    Obj classcell, classdictcell;
-    std::vector<std::pair<const Str*, Obj>> entries;   // borrowed from ns, which outlives this call
-    bool has_eq = false, has_hash = false;
+    // ns owns the values through the hooks below. Its keys must be exact strs, so one
+    // scan can also find the special entries. Process their values at the usual steps.
+    Obj classcell, classdictcell, slots_value, doc, static_attrs;
+    bool has_eq = false, has_hash = false, has_module = false, has_member = false, needs_wrap = false;
+    spec.attrs.reserve(ns->used);
     for (auto& e : ns->entries) {
         if (e.key.is_unset()) continue;
         const Str* k = as_str(e.key);
         if (k != nullptr && !is_exact_str(e.key)) throw NotImplemented("a subclass of str as a name in a class's namespace (CPython has it; the runtime does not yet)");
         if (k == nullptr) throw NotImplemented("a class namespace with a key that is not a str");
-        if (k->text == "__qualname__") {         // looked at when the attributes are set (type_new_set_ht_name, below)
-            qualname_obj = e.value;
-            continue;
+        std::string_view key = k->text;
+        if (key.starts_with("__")) {
+            if (key == "__qualname__") { qualname_obj = e.value; continue; }
+            if (key == "__classcell__") { classcell = e.value; continue; }
+            if (key == "__classdictcell__") { classdictcell = e.value; continue; }
+            if (key == "__slots__") slots_value = e.value;
+            else if (key == "__doc__") doc = e.value;
+            else if (key == "__static_attributes__") static_attrs = e.value;
+            else if (key == "__module__") has_module = true;
+            else if (key == "__eq__") has_eq = true;
+            else if (key == "__hash__") has_hash = true;
+            else if (key == "__new__" || key == "__init_subclass__" || key == "__class_getitem__") needs_wrap = true;
         }
-        if (k->text == "__classcell__") { classcell = e.value; continue; }
-        if (k->text == "__classdictcell__") { classdictcell = e.value; continue; }
-        has_eq |= k->text == "__eq__";
-        has_hash |= k->text == "__hash__";
-        entries.emplace_back(k, e.value);
+        has_member |= is_kind(e.value, Kind::SlotDescriptor);
+        spec.attrs.emplace_back(k->text, e.value);
     }
     // __slots__: a str or an iterable of str; private names mangled; __dict__ and __weakref__ special
-    Obj slots_value = dict_get(ns, Obj::of(BELLA_NAME("__slots__")));
     if (!slots_value.is_unset()) {
         std::vector<std::string> slots;
         // a str is a tuple of one, anything else goes through PySequence_Tuple; the tuple is what holds the names while they
@@ -1131,7 +1141,7 @@ Ref type_new(ClassObject* meta, Obj name_obj, Obj bases_obj, Obj ns_obj, Args kw
             if (m == s->text && !is_exact_str(item)) {
                 held = !dict_get(ns, item).is_unset() && m != "__qualname__" && m != "__classcell__" && m != "__classdictcell__";
             } else {
-                for (auto& [k, v] : entries) held |= k->text == m;
+                for (auto& [k, v] : spec.attrs) held |= k == m;
             }
             if (held) raise_new("ValueError", "'" + m + "' in __slots__ conflicts with class variable");
             if (std::find(slots.begin(), slots.end(), m) == slots.end()) slots.push_back(m);   // A9-18
@@ -1179,9 +1189,9 @@ Ref type_new(ClassObject* meta, Obj name_obj, Obj bases_obj, Obj ns_obj, Args kw
         qualname = q->text;
     }
     std::optional<std::string> made_doc;
-    if (Obj d = dict_get(ns, Obj::of(BELLA_NAME("__doc__"))); !d.is_unset())
-        if (const Str* s = as_str(d)) {
-            if (!s->ascii) require_utf8(d);
+    if (!doc.is_unset())
+        if (const Str* s = as_str(doc)) {
+            if (!s->ascii) require_utf8(doc);
             std::string_view text(s->text);
             text = text.substr(0, text.find('\0'));
             if (text.find(")\n--\n\n") != std::string_view::npos) made_doc = std::string(text);   // only such a doc has a signature
@@ -1194,28 +1204,29 @@ Ref type_new(ClassObject* meta, Obj name_obj, Obj bases_obj, Obj ns_obj, Args kw
         raise_new("TypeError", "__classcell__ must be a nonlocal cell, not " + prefix);
     }
     if (!duplicate.empty() && meta == types().type) raise_new("TypeError", "duplicate base class " + duplicate);   // a metaclass's mro() is asked first
-    for (auto& [k, v] : entries) spec.attrs.emplace_back(k->text, v);
-    if (Obj sa = dict_get(ns, Obj::of(BELLA_NAME("__static_attributes__"))); is_kind(sa, Kind::Tuple))
-        for (Obj s : static_cast<Tuple*>(sa.object())->items)
+    if (is_kind(static_attrs, Kind::Tuple))
+        for (Obj s : static_cast<Tuple*>(static_attrs.object())->items)
             if (const Str* t = as_str(s); t != nullptr && !(t->flags & HAS_ATTRIBUTES))   // PyUnicode_CheckExact
                 spec.static_attributes.push_back(t->text);
     // __new__ is a static method, __init_subclass__ and __class_getitem__ class methods
     std::vector<Ref> wrapped;                    // held until make_class takes its counts
-    for (auto& [k, v] : spec.attrs) {
+    if (needs_wrap) for (auto& [k, v] : spec.attrs) {
         const char* wrapper = k == "__new__" ? "staticmethod"
                               : k == "__init_subclass__" || k == "__class_getitem__" ? "classmethod" : nullptr;
         if (wrapper != nullptr && is_kind(v, Kind::PyFunction) && !presents_as_builtin(v)) {
             wrapped.push_back(invoke(builtin(wrapper).get(), {v}));
             v = wrapped.back().get();
+            has_member |= is_kind(v, Kind::SlotDescriptor);
         }
     }
     // type_new_set_module: __module__ from the globals of the frame calling type() (a class statement's
     // namespace has its own)
     Ref module_name;
-    if (dict_get(ns, Obj::of(BELLA_NAME("__module__"))).is_unset())
+    if (!has_module)
         if (detail::FrameRecord* frame = detail::current_frame(); frame != nullptr && frame->module != nullptr) {
             module_name = Ref::share(dict_get(frame->module->dict, Obj::of(BELLA_NAME("__name__"))));
             if (!module_name.get().is_unset()) spec.attrs.emplace_back("__module__", module_name.get());
+            has_member |= is_kind(module_name.get(), Kind::SlotDescriptor);
         }
     // A metaclass of the program's with a finaliser runs it at each of its classes' deaths (slot_tp_finalize on the class): not
     // written, so a stop before the class exists
@@ -1244,14 +1255,18 @@ Ref type_new(ClassObject* meta, Obj name_obj, Obj bases_obj, Obj ns_obj, Args kw
     // ht_name and ht_qualname: the objects given, read back as they are; one intern has (a literal's) is found by its text
     if (!interned_str(name_obj)) given_names()[c] = Ref::share(name_obj);
     if (!interned_str(qualname_obj)) given_qualnames()[c] = Ref::share(qualname_obj);
-    if (!static_cast<Tuple*>(bases_obj.object())->items.empty()) {   // type_new keeps the tuple it is given as tp_bases
+    if (!base_items.empty()) {                  // type_new keeps the tuple it is given as tp_bases
         incref(bases_obj);
         c->bases_tuple = bases_obj;
     }
+    if (bases.size() == 1) c->layout_base = best;   // tp_base has the same sole choice
+    DictKind initial_kind = c->dict_kind;
     c->dict_kind = dict_kind_of(c);
     // the instance attributes' layout (RefClass.promote): the static attributes the shared keys took are kept in the object until
     // its dict is exposed, where that dict is CPython's inline values; before the first code that can see the class
-    promote(c, std::vector<const Str*>(c->keys->names));
+    // make_class already laid out these fields. Only a different dict kind or
+    // additional keys can change the layout before the class becomes visible.
+    if (initial_kind != c->dict_kind || !c->keys->names.empty()) promote(c, c->keys->names);
     // type_ready_set_new: a class with no __new__ of its own takes its base's tp_new, which is NULL for a base still making its
     // MRO (its type_ready has not reached that step) and for a class that took it so: "cannot create 'D' instances" (RL-1043)
     if (!c->attrs.contains(BELLA_NAME("__new__")) && best->heap_type && !c_type(best) && (best->mro.empty() || best->disallow_instantiation))
@@ -1263,8 +1278,9 @@ Ref type_new(ClassObject* meta, Obj name_obj, Obj bases_obj, Obj ns_obj, Args kw
     // type_ready's order: the getsets (__dict__, __weakref__) and only then the members. The room for weak
     // references comes by itself unless the object has a variable size, as an int's has; a slot asks for it there
     std::vector<std::pair<const Str*, Ref>> members;
-    for (auto& [k, v] : c->attrs.items())
-        if (is_kind(v, Kind::SlotDescriptor)) members.emplace_back(k, Ref::steal(c->attrs.pop(k)));
+    if (c->slots || has_member)                  // make_class's members or one supplied by the namespace
+        for (auto& [k, v] : c->attrs.items())
+            if (is_kind(v, Kind::SlotDescriptor)) members.emplace_back(k, Ref::steal(c->attrs.pop(k)));
     bool slots_refuse_dict = c->slots && std::any_of(bases.begin(), bases.end(), [](ClassObject* b) { return b->dict_without_getset; }) &&
                              std::find(c->slots->begin(), c->slots->end(), BELLA_NAME("__dict__")) == c->slots->end();
     c->dict_without_getset = slots_refuse_dict;
@@ -1302,10 +1318,14 @@ Ref type_new(ClassObject* meta, Obj name_obj, Obj bases_obj, Obj ns_obj, Args kw
     for (std::size_t i = 1; i < c->mro.size() && c->collection_flags == 0; ++i) c->collection_flags = collection_flags_of(c->mro[i]);
     // type_new_set_names: __set_name__, in the order of the class's attributes; what it raises gets a note
     for (auto& [k, v] : c->attrs.items()) {
-        bool found = false;
         Ref hold = Ref::share(v);
         try {
-            Ref r = call_special(v, "__set_name__", {Obj::of(c), Obj::of(k)}, &found);
+            // Only the name is constant. An earlier hook can change the next value's type.
+            Obj f = type_lookup(type_of(v), BELLA_NAME("__set_name__"));
+            if (!f.is_unset()) {
+                Obj args[]{Obj::of(c), Obj::of(k)};
+                call_as_method(f, v, args);
+            }
         } catch (const PyError& e) {
             Ref key = repr_of(Obj::of(k));
             add_note(e.exc.get(), "Error calling __set_name__ on '" + name_cut(type_of(v)->name, 100) + "' instance " + name_arg(key.get())->text + " in '" + name_cut(c->name, 100) + "'");

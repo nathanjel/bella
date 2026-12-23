@@ -1,0 +1,95 @@
+class Watching:
+    def __set_name__(self, owner, name):
+        print("snapshot", name, list(owner.__dict__))
+        if name == "first":
+            del owner.second
+            owner.late = Watching()
+
+class Owner:
+    "owner doc"
+    first = Watching()
+    second = Watching()
+    __slots__ = ("z", "__private", "a", "__dict__", "__weakref__")
+    def __eq__(self, other): return self is other
+
+print(Owner.__name__, Owner.__doc__, Owner.__slots__, list(Owner.__dict__), Owner.__hash__ is None)
+class Borrowed:
+    other = Owner.z
+    tail = 42
+
+print(Borrowed.other is Owner.z)
+class SlotSource:
+    def __iter__(self):
+        namespace.clear()
+        namespace["late"] = Watching()
+        return iter(("x",))
+
+namespace = {"before": Watching(), "__slots__": SlotSource(), "__doc__": "doc"}
+Made = type("Made", (), namespace)
+print(list(namespace), list(Made.__dict__), Made.__doc__)
+
+class Order(type):
+    def mro(cls):
+        print("ordering", cls.__name__, cls.__mro__ is None)
+        return super().mro()
+
+class Root(metaclass=Order):
+    __slots__ = ("s",)
+class Middle(Root): pass
+class Bottom(Middle):
+    def __init__(self):
+        self.s = 10
+        self.extra = 20
+
+item = Bottom()
+print(item.s, item.extra, list(vars(item)))
+print([x.__name__ for x in Bottom.__mro__], [x.__name__ for x in Bottom.__bases__])
+print([x.__name__ for x in Root.__subclasses__()])
+class Wrapped:
+    def __new__(cls): return object.__new__(cls)
+    def __class_getitem__(cls, key): return key
+    def __init_subclass__(cls, *, tag):
+        print(cls.__name__, tag)
+
+class Derived(Wrapped, tag=9): pass
+print([type(Wrapped.__dict__[k]).__name__ for k in ("__new__", "__class_getitem__", "__init_subclass__")])
+print(type(Derived()).__name__, Derived[5])
+try:
+    class Failing:
+        x = Fails()
+except ValueError as exc:
+    print(exc.__notes__)
+
+class Later: pass
+def installed(self, owner, name):
+    print("installed", owner.__name__, name)
+class Installer:
+    def __set_name__(self, owner, name):
+        Later.__set_name__ = installed
+class Changed:
+    before = Later()
+    change = Installer()
+    after = Later()
+
+class Journal:
+    def __del__(self): print("released")
+class ClearSource:
+    def __iter__(self):
+        saved.clear()
+        print("cleared")
+        return iter(("bad slot",))
+saved = {"obj": Journal(), "__slots__": ClearSource()}
+try:
+    type("Rejected", (), saved)
+except TypeError:
+    print("rejected", list(saved))
+
+class Fields:
+    __slots__ = ("value",)
+class Inherited(Fields):
+    def store(self): self.extra = 3
+class Leaf(Inherited): pass
+leaf = Leaf()
+leaf.store()
+leaf.value = 6
+print(leaf.value, leaf.extra, list(leaf.__dict__), list(Leaf.__dict__))

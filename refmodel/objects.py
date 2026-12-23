@@ -605,6 +605,12 @@ def _clear_weak_list(obj: Any) -> None:
 
 def _c3(cls: RefClass) -> list[RefClass]:
     """C3 linearisation (the same algorithm CPython uses)."""
+    if len(cls.bases) == 1:
+        base = cls.bases[0]
+        # A normal base heads its own linearisation, so the direct-bases list
+        # is consumed with that head. Keep the merge for custom or pending MROs.
+        if not base.unversioned and base.mro and base.mro[0] is base:
+            return [cls, *base.mro]
     seqs = [[cls]] + [list(b.mro) for b in cls.bases] + [list(cls.bases)]
     result: list[RefClass] = []
     while True:

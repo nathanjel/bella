@@ -1832,6 +1832,26 @@ def test_a_base_that_keeps_its_own_weak_references_clears_them_after_the_dict() 
     assert model(False) == cpython(list)
 
 
+def test_one_base_inherits_the_whole_diamond_order() -> None:
+    """Each step after the merge prepends a class and keeps the base's tuple intact."""
+    from refmodel.objects import Heap
+
+    heap = Heap()
+    root = RefClass("Root", heap=heap)
+    left = RefClass("Left", (root,), heap=heap)
+    right = RefClass("Right", (root,), heap=heap)
+    base = RefClass("Both", (left, right), heap=heap)
+    expected: tuple[RefClass, ...] = (base, left, right, root)
+    assert base.mro == expected
+    for i in range(12):
+        order = base.mro
+        child = RefClass(f"Child{i}", (base,), heap=heap)
+        expected = (child, *expected)
+        assert child.mro == expected
+        assert base.mro is order
+        base = child
+
+
 def test_a_class_keeps_one_mro_and_one_bases_object_until_its_bases_are_assigned() -> None:
     """tp_mro and tp_bases are objects: each read gives the same one. `__bases__` is the tuple the class was made with, or
     the one assigned to it; assigning the bases makes the class and every subclass a new MRO tuple, equal to the old one.

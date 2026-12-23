@@ -1741,6 +1741,19 @@ inline Marker::Marker(std::string t) : Object(Kind::Marker), text(std::move(t)) 
 
 // C3 linearisation (the algorithm CPython uses)
 inline std::vector<ClassObject*> c3(ClassObject* cls) {
+    // RefClass's _c3: a sole ordinary base heads its own linearisation,
+    // consuming the direct-bases list with it. Keep the general merge for
+    // a metaclass's order or a base still waiting for its MRO.
+    if (cls->bases.size() == 1) {
+        ClassObject* base = cls->bases.front();
+        if (!base->unversioned && !base->mro.empty() && base->mro.front() == base) {
+            std::vector<ClassObject*> out;
+            out.reserve(1 + base->mro.size());
+            out.push_back(cls);
+            out.insert(out.end(), base->mro.begin(), base->mro.end());
+            return out;
+        }
+    }
     std::vector<std::vector<ClassObject*>> seqs{{cls}};
     for (ClassObject* b : cls->bases) seqs.push_back(b->mro);
     seqs.push_back(cls->bases);
