@@ -105,3 +105,80 @@ def test_handler_shared_between_tries() -> None:
     first, second = (s for s in m.code.body if isinstance(s, G.Try))
     with pytest.raises(wf.WellFormednessError, match="handler"):
         wf.check(_change(m, second, replace(second, handlers=first.handlers)))
+
+
+@pytest.mark.parametrize("number", [True, 1.0, 0, -1])
+def test_exact_temporary_numbers(number: Any) -> None:
+    m = _module("f()")
+    body = m.code.body
+    s = next(s for s in body if isinstance(s, G.Let) and isinstance(s.op, G.Call))
+    assert isinstance(s.op, G.Call) and s.op.func == G.Temp(1) and s.op.moved == (-1,)
+    with pytest.raises(wf.WellFormednessError, match="temporary number"):
+        wf.check(_change(m, s, replace(s, op=replace(s.op, func=G.Temp(number)))))
+    t = G.Temp(number)
+    for statements in ((G.Let(t, G.Copy(G.Const(1))), G.Release(t)),
+                       (G.Let(t, G.Copy(G.Const(1))), G.Do(G.Call(G.Const(None), (), (("x", t),), (0,))))):
+        for program in (statements, (G.Loop((G.Break(),), (), statements),)):
+            with pytest.raises(wf.WellFormednessError, match="temporary number"):
+                wf.check(replace(m, code=replace(m.code, body=program)))
+
+
+@pytest.mark.parametrize("source", ["f(x)", "x.f()", "x.f(y.g(z) if b else h(), k=w.m())"])
+def test_method_pair(source: str) -> None:
+    before = to_l2(lower(source, "pair.py"))
+    for m in (before, lifetimes(before)):
+        after = m is not before
+        wf.check(m, lifetimes=after)
+        for s in m.code.body:
+            if isinstance(s, G.Let) and isinstance(s.op, (G.Call, G.GetAttr)):
+                flag: Any
+                for flag in (not s.op.method, int(s.op.method)):
+                    wrong = replace(s.op, method=flag)
+                    with pytest.raises(wf.WellFormednessError, match="method"):
+                        wf.check(_change(m, s, replace(s, op=wrong)), lifetimes=after)
+
+
+def test_method_receiver_and_only_use() -> None:
+    m = _module("x.f(y)")
+    s = next(s for s in m.code.body if isinstance(s, G.Let) and isinstance(s.op, G.Call))
+    assert isinstance(s.op, G.Call)
+    with pytest.raises(wf.WellFormednessError, match="method"):
+        wf.check(_change(m, s, replace(s, op=replace(s.op, args=s.op.args[::-1]))))
+    body = m.code.body
+    i = body.index(s)
+    extra = G.Do(G.Copy(s.op.func))
+    for use in (extra, G.If(G.Temp(3), (extra,))):
+        with pytest.raises(wf.WellFormednessError, match="method"):
+            wf.check(replace(m, code=replace(m.code, body=(*body[:i], use, *body[i:]))), lifetimes=False)
+
+
+@pytest.mark.parametrize("exit_stmt", [G.Break(), G.EndLoop(), G.Return(G.Const(None)), G.Raise()])
+def test_loop_hold_through_exits(exit_stmt: G.Stmt) -> None:
+    m = _module("for x in y: break")
+    loop = next(s for s in m.code.body if isinstance(s, G.Loop))
+    branch = next(s for s in loop.body if isinstance(s, G.IfEnd))
+    release = G.Release(loop.holds[0])
+    for tail in ((release, exit_stmt), (G.Try((release, exit_stmt), finalbody=(G.Line(2),)),),
+                 (G.Try((G.Break(),), finalbody=(release, exit_stmt)),)):
+        broken = replace(branch, orelse=(*branch.orelse[:-1], *tail))
+        body = tuple(broken if s is branch else s for s in loop.body)
+        with pytest.raises(wf.WellFormednessError, match="loop hold"):
+            wf.check(_change(m, loop, replace(loop, body=body)))
+
+
+@pytest.mark.parametrize("source", ["a,b=x", "*a,b=x", "a,*b=x"])
+def test_star_index(source: str) -> None:
+    m = _module(source)
+    s = next(s for s in m.code.body if isinstance(s, G.Unpack))
+    wrong: Any
+    for wrong in (False, True, 0.0, -2, len(s.targets)):
+        with pytest.raises(wf.WellFormednessError, match="star"):
+            wf.check(_change(m, s, replace(s, star=wrong)))
+
+
+def test_bare_match() -> None:
+    m = _module("try: pass\nexcept: pass")
+    s = next(s for s in m.code.body if isinstance(s, G.Try))
+    bare, = s.handlers
+    with pytest.raises(wf.WellFormednessError, match="bare handler"):
+        wf.check(_change(m, s, replace(s, handlers=(replace(bare, match=(G.Line(99),)),))))

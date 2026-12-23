@@ -174,6 +174,17 @@ def test_checked_emission_of_preludes_and_examples() -> None:
             validate.reset_mock()
 
 
+def test_unreached_loop_else_keeps_logical_numbers() -> None:
+    c = _function("while True:\n    break\nelse:\n    a+b")
+    loop = next(s for s in c.body if isinstance(s, G.Loop))
+    body = tuple(replace(s, orelse=(G.Break(),)) if isinstance(s, G.If) else s for s in loop.body)
+    c = replace(c, body=tuple(replace(loop, body=body) if s is loop else s for s in c.body))
+    plan = _accepted(c)
+    x, y, _ = (s.t.n for s in loop.orelse if isinstance(s, G.Let))
+    slots = {**plan.slots, x: y, y: x}
+    _reject(c, replace(plan, slots=slots), "unreached")
+
+
 if __name__ == "__main__":
     test_lifetimes_and_stack_order()
     test_missing_unused_and_misplaced_declarations()
@@ -184,3 +195,4 @@ if __name__ == "__main__":
     test_generator_row_spanning_a_native_handler()
     test_checked_build_has_its_own_lowering_keys()
     test_checked_emission_of_preludes_and_examples()
+    test_unreached_loop_else_keeps_logical_numbers()

@@ -112,6 +112,18 @@ static Ref f_fib(rt::PyFunction* fn, rt::Args args) {
   frame variables and physical slots. The emitter reads the split signatures and the
   checked L4 trees. It assigns pool numbers in the same order as for boxed operations.
   A split entry can remain even when its implementation ends up entirely boxed.
+* A fragment gives its pool keys in order of first discovery in L3. Keep the first
+  visit to each pair of kind and spelling. Walk each list in statement order, an
+  `If`'s then arm before its else arm. Visit a `RangeLoop`'s global `range` first,
+  then its prelude, start, stop and body. A global (also `LoadGlobal`) gives the
+  cell index key `@g` before the intern key `@s`. Staged code needs only `@s`.
+  An object string constant gives `@k` where the operand stands.
+  At a `Let`, visit the operation's operands from left to right, the receiver
+  before the attribute's `@s` for `GetAttr` and `LoadMethod`, the arguments of
+  `Call` and `CallMethod` in tuple order after the callable. Visit `SetAttr`'s
+  object, name (`@s`) and value, `SetItem`'s object, key and value, and the value
+  of `SetLocal` or `Return`. No other statement adds keys. This order gives the
+  first of two names with one C++ spelling its unsuffixed symbol.
 * A typed body precedes the boxed body. A loop region stands just before the load of
   `range`. The table gives each boxed continuation its label and statement index.
   On a miss after loading `range`, the typed code hands the value to the boxed slot
@@ -125,7 +137,9 @@ static Ref f_fib(rt::PyFunction* fn, rt::Args args) {
   Otherwise it inherits the incoming frame line. The two copies of a `finally` use the
   same rows. Each printed cache macro still makes a site of its own.
 * A helper has a signature, result kind, failure phase and effects on the frame and
-  owners, including possible re-entry. Its arguments name the actual slots, views,
+  owners, including possible re-entry. The helper record states `raises`, `reenters`,
+  `ownership` and `frame`. No check derives them and no pass may rely on them until
+  a later step checks them. Its arguments name the actual slots, views,
   frame variables, literals or pool keys. A literal keeps the original constant, down to
   the sign of a zero and the identity of a NaN. The groups of a call or display say
   which values go together in braces. Pool discovery order can differ from their order
@@ -145,6 +159,8 @@ static Ref f_fib(rt::PyFunction* fn, rt::Args args) {
   Checked lowerings have separate keys and a cache hit reuses the checked text.
   The same switch checks the joins (`validation/joins.py`) against L2, including
   the guards, proof hypotheses, direct targets and transfers (`docs/typed-slice.md`).
+  A guard is its occurrence path and test value. The check derives the pool order
+  and the literal comments of the typed body, region, entry guard and range.
   It checks the operations (`validation/operations.py`) against L2, the checked layout
   and the unit's settings, including the state fields supplied for prelude code.
   This checks which helper is called and what it receives. The helper's implementation
@@ -392,7 +408,9 @@ control edges. A method load can empty its receiver,
 a counted loop can omit its iterator, and delegation clears its source before a step that can
 raise. No pass may remove a count on this evidence until the cuts distinguish these states
 and conditional ownership is explicit. Replay shares wf2's premises and skips unreachable
-steps such as a loop `else` with no end edge. The operations check covers even such text. It cannot certify which
+steps such as a loop `else` with no end edge. Declarations are checked there too.
+Where a temporary has no reached definition, every slot in that code object keeps
+its logical number. The operations check covers even such text. It cannot certify which
 copies execute, emitted names, auxiliary scopes, combined cleanups, helper internals or
 the release sequences of fused windows.
 Generator rows rely on empty inactive slots, nesting and D-10. Byte comparison tests only the

@@ -59,6 +59,7 @@ class _Replay(wf._Checker):
         self.methods: dict[int, int] = {}
         self.unpack: set[int] = set()
         self.seen: set[Path] = set()
+        self.defined: set[int] = set()
         self.paths: dict[int, Path] = {}
         self.path: Path = ()
 
@@ -75,6 +76,7 @@ class _Replay(wf._Checker):
 
     def define(self, code: G.Code, live: set[int], t: G.Temp) -> None:
         n = t.n
+        self.defined.add(n)
         slots = self.plan.slots
         for other in live:
             a, b = slots[n], slots[other]
@@ -426,5 +428,9 @@ def check(code: G.Code, plan: Layout, barriers: frozenset[int], paths: CodePaths
     replay.code(code)
     _require(replay.seen == p.steps.keys(), (), "unexpected step")
     _require(not replay.errors, (), str(replay.errors[:1]))
+    # A temporary with no reached definition has no live order. The allocator
+    # then forgoes reuse for the whole code object, including its dead text.
+    if replay.defined != defined:
+        _require(all(t == slot for t, slot in p.slots.items()), (), "unreached definition numbering")
     for path, correct in declarations_ok.items():
         _require(correct, path, "declaration order or set")

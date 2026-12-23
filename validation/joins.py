@@ -16,7 +16,7 @@ from typing import Any, TypeAliasType, get_args, get_origin, get_type_hints
 from pipeline.l2 import grammar as G
 from pipeline.l4 import grammar as C, wf
 from pipeline.l4.layout import Body, Path, blocks
-from pipeline.l4.joins import Boundary, Guard, Fragment, Inputs, Joins
+from pipeline.l4.joins import Boundary, Entry, Guard, Fragment, Inputs, Joins
 from pipeline.l3 import grammar as T
 from validation import certificates as V
 
@@ -541,7 +541,7 @@ I64 = "std::int64_t"
 
 class _Tree:
     """Closed L4 instruction contracts. Match exact trees (including const, masks,
-    transfer order and block boundaries), ignoring the text of single-line comments.
+    transfer order, comments and block boundaries).
     Only the declared join and method slots can start empty. A view of an append
     receiver needs the paired conditional owner on the miss arm."""
     def __init__(self, inputs: Inputs, f: Fragment, code: G.Code) -> None:
@@ -549,23 +549,32 @@ class _Tree:
         self.local = f.locals
         hidden = dict(code.meta).get("hidden")
         self.hidden = hidden if isinstance(hidden, frozenset) else frozenset()
-        self.targets = {id(g.test): f.edges[g.path] for g in f.guards if g.path in f.edges}
+        self.qualname = code.qualname
+        # _Source checked the guard occurrences in statement order. At a method
+        # load keep that occurrence's target across the evaluation of arguments.
+        self.direct = (g for g in f.guards if g.path in f.edges)
+        self.method_targets: dict[int, Entry] = {}
         self.declared: set[int] = set()
         self.views: set[int] = set()
         self.append_views: set[int] = set()
         self.methods: dict[int, T.LoadMethod] = {}
-        self.pool: set[tuple[str, str]] = set()
+        self.pool: dict[tuple[str, str], None] = {}
         self.cleanup: dict[Path, tuple[str, ...]] = {}
 
+    def target(self, op: T.Call | T.LoadMethod) -> Entry:
+        guard = next(self.direct)
+        need(guard.test == op, "direct guard occurrence")
+        return self.f.edges[guard.path]
+
     def external(self, kind: str, value: str) -> C.CName:
-        self.pool.add((kind, value))
+        self.pool[kind, value] = None
         return C.CName(kind + value)
 
     def global_read(self, name: str) -> C.CExpr:
-        sym = self.external("@s", name)
         if self.inputs.namespace.startswith("bella::staged"):
-            return _call("rt::load_global", C.CName("M"), sym)
-        return _call("rt::load_global_cell", C.CName("M"), C.CName("GLOBALS"), self.external("@g", name), sym)
+            return _call("rt::load_global", C.CName("M"), self.external("@s", name))
+        return _call("rt::load_global_cell", C.CName("M"), C.CName("GLOBALS"),
+                     self.external("@g", name), self.external("@s", name))
 
     def word(self, a: T.Atom) -> C.CExpr:
         if isinstance(a, T.Counter):
@@ -599,6 +608,7 @@ class _Tree:
         local = self.local[r.var]
         counter = "ctr_" + local
         rng, stop = counter + "_range", counter + "_stop"
+        load = self.global_read("range")
         prelude = self.sequence(r.prelude)
         tests: list[C.CExpr] = [C.CNot(_call("rt::is_range_type", _get(rng)))]
         bounds: list[C.CExpr] = []
@@ -615,7 +625,9 @@ class _Tree:
             steps += (_call("BELLA_LOOK"),)
         turn = (C.CAssign("frame.line", C.CInt(r.line)), C.CIf(C.CNot(cond), (C.CBreak(),)),
                 C.CAssign(local, _call("Ref::share", _call("Obj::small", C.CName(counter)))), *self.sequence(r.body))
-        return C.CBlock((C.CComment(""), C.CDecl(OWN, rng, self.global_read("range")), *prelude,
+        comment = (f"for {r.var} in range(...): {r.var} a machine int in {list(r.cert.bounds[r.var])} (certificate); "
+                   "when range is not the builtin or a bound no immediate, the boxed loop")
+        return C.CBlock((C.CComment(comment), C.CDecl(OWN, rng, load), *prelude,
                          C.CIf(_either(tests), (hand, C.CGoto(f"boxed_{r.deopt}"))), C.CRelease(rng),
                          C.CDecl(I64, stop, bounds[1], True), C.CFor(C.CDecl(I64, counter, bounds[0]), steps, turn)))
 
@@ -641,7 +653,8 @@ class _Tree:
             lookup = _call("rt::load_method_owned", slot, attr, site)
             return (C.CAssign(name, lookup),) if not prefix else (C.CDecl(OWN, name, lookup),)
         found, cache = C.CName("fn_" + name), C.CName("site_" + name)
-        guard = _call("rt::method_at", _get(receiver), attr, cache, C.CAddr(self.targets[id(op)].record))
+        dest = self.method_targets[t.n] = self.target(op)
+        guard = _call("rt::method_at", _get(receiver), attr, cache, C.CAddr(dest.record))
         return (C.CDecl("rt::Site*", cache.id, site), C.CDecl("rt::PyFunction*", found.id, guard), *prefix,
                 C.CIf(found, (C.CAssign(name, _call("rt::Owned::share", _call("Obj::of", found))),),
                       (C.CAssign(name, _call("rt::load_method_owned", slot, attr, cache)),)))
@@ -680,11 +693,11 @@ class _Tree:
             elif lookup.direct:
                 guard = C.CName("fn_" + callee)
                 hit = (C.CBlock((C.CDecl(OWN, "held_" + name, _call("std::move", C.CName(callee))),
-                                 C.CAssign(name, _call(self.targets[id(lookup)].body or "", guard, *direct)))),)
+                                 C.CAssign(name, _call(self.method_targets[fn.n].body or "", guard, *direct)))),)
             else:
                 return (*prefix, slow)
         elif op.init:
-            dest = self.targets[id(op)]
+            dest = self.target(op)
             guard = C.CName("init_" + name)
             prefix += (C.CDecl("rt::PyFunction*", guard.id, _call("rt::init_function", _get(callee), C.CAddr(dest.record))),)
             holders: list[C.CStmt] = []
@@ -696,7 +709,7 @@ class _Tree:
             hit = (C.CBlock((*holders, C.CAssign(name, _call("rt::construct_direct", *ctor)))),)
         else:
             if op.direct:
-                dest = self.targets[id(op)]
+                dest = self.target(op)
                 guard = _call("rt::is_function_of", _get(callee), C.CAddr(dest.record))
                 result = _call(dest.body or "", _call("rt::as_function", _get(callee)), *direct)
                 releases = ()
@@ -764,7 +777,8 @@ class _Tree:
             match st:
                 case T.EnterGuard(params):
                     cond = _either([C.CNot(_call("rt::is_exact_int", _get(self.local[p]))) for p in params])
-                    out.extend((C.CComment(""), C.CIf(cond, (C.CGoto("boxed_0"),))))
+                    comment = "int admits bool and subclasses: they take the boxed body (the author, 2026-11-03)"
+                    out.extend((C.CComment(comment), C.CIf(cond, (C.CGoto("boxed_0"),))))
                 case T.Line(line):
                     out.append(C.CAssign("frame.line", C.CInt(line)))
                 case T.Declare(t):
@@ -799,6 +813,7 @@ class _Tree:
                 self.cleanup[here] = stack[::-1]
             match s, rule:
                 case C.CComment(text), C.CComment():
+                    need(s == rule, f"comment at {here}")
                     need("\n" not in text and "\r" not in text and not text.rstrip().endswith("\\"), "multiline comment")
                 case C.CIf(), C.CIf():
                     need(s.cond == rule.cond, f"guard at {here}")
@@ -820,14 +835,18 @@ class _Tree:
     def verify(self) -> None:
         src = self.f.source
         if isinstance(src, T.Region):
-            spec: Tree = (C.CComment(""), self.loop(src.loop), C.CGoto(f"after_{src.start}"))
+            comment = (f"loop region of {self.qualname} (phase 2): the loop at line {src.loop.line} typed, "
+                       "the boxed loop below it when its guard does not hold")
+            spec: Tree = (C.CComment(comment), self.loop(src.loop), C.CGoto(f"after_{src.start}"))
         else:
             body = self.sequence(src.body)
             if not src.body or not isinstance(src.body[-1], T.Return):
                 body += self.returning(_call("rt::none_ref"))
-            spec = C.CComment(""), C.CBlock(body)
+            comment = (f"typed body of {self.qualname} (phase 2): what its guards prove, entered directly; "
+                       "the boxed body below runs otherwise")
+            spec = C.CComment(comment), C.CBlock(body)
         self.match(self.f.tree, spec)
-        need(self.pool == set(self.f.pool) and len(self.pool) == len(self.f.pool), "pool operands")
+        need(tuple(self.pool) == self.f.pool, "pool operands or discovery order")
         need(self.cleanup == self.f.cleanup, "owner scope exit")
         names = {*self.local.values(), *self.f.slots.values(), "frame", "M", "GLOBALS", *(k + n for k, n in self.pool)}
         calls = {e.body: len(e.params) + 1 for e in self.f.edges.values() if e.body}

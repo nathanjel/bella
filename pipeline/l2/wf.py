@@ -120,6 +120,8 @@ def _mentions(node: object, counts: dict[int, int]) -> None:
     by path: the release discipline walks the paths, and a place no path reaches (a loop's `else` where nothing ends the
     loop) is none of its concern, while a view's temporary may stand nowhere but in its span (review A77)."""
     if isinstance(node, G.Temp):
+        if type(node.n) is not int or node.n <= 0:
+            raise WellFormednessError(f"invalid temporary number {node.n!r}")
         counts[node.n] = counts.get(node.n, 0) + 1
     elif isinstance(node, tuple):
         for x in node:
@@ -348,10 +350,6 @@ class _Checker:
             self.use(code, live, a)
         if isinstance(o, G.Yield) and self.lifetimes and isinstance(o.value, G.Temp):
             live.discard(o.value.n)        # YIELD_VALUE hands the value to the caller at the suspension
-        if isinstance(o, G.GetAttr) and o.method and not isinstance(o.obj, G.Temp):
-            self.fail(code, f"getattr {o.name!r}: a method load's object is no temporary it may keep or empty")
-        if isinstance(o, G.Call) and o.method and (not o.args or not isinstance(o.args[0], G.Temp)):
-            self.fail(code, "call: a method call's first argument is no method load's object")
         if isinstance(o, (G.Call, G.CallEx)):
             owners = self.transfers(code, o)
             if self.lifetimes:
@@ -407,14 +405,13 @@ class _Checker:
 
     # ---- views (the pass `views`; review A76) ---------------------------------------------------
 
-    def views(self, code: G.Code) -> None:
+    def views(self, code: G.Code, written: dict[int, int] | None = None) -> None:
         """Each load marked a view keeps the four rules: a fast local of a function's own (by the slot tables, not by the
         reference's kind alone: a captured parameter is in `varnames` and in `cellvars`, and its value is in the cell); the
         load, each use and the one release in one statement list, with only plain statements between; each use an operand
         that is read and nothing taken from; and no other assignment of the temporary, which stands nowhere in the code
         but in that span, a place no path reaches included."""
         every = _statement_lists(code.body)
-        written: dict[int, int] | None = None        # each temporary's places in the code, counted when a view asks
         assigned: dict[int, int] = {}
         for body in every:
             for s in body:
@@ -569,10 +566,8 @@ class _Checker:
             case G.Do(o):
                 self.op(code, live, o)
                 return live
-            case G.Unpack(targets, value, star):
+            case G.Unpack(targets, value):
                 self.consume(code, live, value)
-                if star >= len(targets):
-                    self.fail(code, f"unpack: star index {star} out of {len(targets)} targets")
                 for t in reversed(targets):      # the first target's value is the uppermost (UNPACK_SEQUENCE): the newest
                     self.define(code, live, t)
                 return live
@@ -717,21 +712,46 @@ class _Checker:
                 self.fail(code, f"parameters {missing} are not in varnames")
         handler_ids: set[int] = set()
         # Check the tuples as written, even in a loop else that flow never reaches.
+        written: dict[int, int] = {}
+        _mentions(code.body, written)
         for block in _statement_lists(code.body):
+            # The argument expressions may have branches and method calls of their
+            # own. Both ends of this pair stand in the same list. Only the load
+            # and the matching call may mention the callable, anywhere in the code.
+            methods: dict[int, G.Temp] = {}
             for s in block:
-                if isinstance(s, (G.Let, G.Do)) and isinstance(s.op, G.Load):
+                if isinstance(s, (G.Let, G.Do)) and isinstance(s.op, (G.GetAttr, G.Call)):
+                    op = s.op
+                    method: object = op.method
+                    if type(method) is not bool:
+                        self.fail(code, "invalid method mark")
+                    elif op.method and isinstance(op, G.GetAttr):
+                        if not isinstance(s, G.Let) or not isinstance(op.obj, G.Temp) or written[s.t.n] != 2:
+                            self.fail(code, "method load needs a receiver and a callable of its own")
+                        else:
+                            methods[s.t.n] = op.obj
+                    elif op.method and isinstance(op, G.Call):
+                        if (not isinstance(op.func, G.Temp) or not op.args
+                                or not isinstance(op.args[0], G.Temp) or methods.pop(op.func.n, None) != op.args[0]):
+                            self.fail(code, "method call without its load and receiver")
+                elif isinstance(s, (G.Let, G.Do)) and isinstance(s.op, G.Load):
                     for mark in ("view", "bound"):
                         if type(getattr(s.op, mark)) is not bool:
                             self.fail(code, f"invalid {mark} mark")
                 elif isinstance(s, G.Loop):
-                    if (type(s.holds) is not tuple or any(type(t.n) is not int or t.n <= 0 for t in s.holds)
-                            or len({t.n for t in s.holds}) != len(s.holds)):
+                    held = {t.n for t in s.holds} if type(s.holds) is tuple else set()
+                    if type(s.holds) is not tuple or len(held) != len(s.holds):
                         self.fail(code, "loop: invalid or repeated hold")
+                    if held and any(isinstance(st, G.Release) and st.t.n in held
+                                    for inner in _statement_lists(s.body) for st in inner):
+                        self.fail(code, "explicit release of a loop hold")
                 elif isinstance(s, G.Unpack):
                     # docs/l2.md section 2, RL-1333. The first target is uppermost.
-                    if (type(s.targets) is not tuple or any(type(t.n) is not int or t.n <= 0 for t in s.targets)
+                    if (type(s.targets) is not tuple
                             or any(a.n <= b.n for a, b in zip(s.targets, s.targets[1:], strict=False))):
                         self.fail(code, "unpack: targets must have distinct descending numbers")
+                    if type(s.star) is not int or not -1 <= s.star < len(s.targets):
+                        self.fail(code, f"unpack: invalid star index {s.star!r}")
                 elif isinstance(s, G.Try):
                     # Equal source clauses are legal. Reusing the same node would give
                     # its match and body two positions in the printer's identity index.
@@ -741,6 +761,10 @@ class _Checker:
                         self.fail(code, "try: invalid or shared handler")
                     if any(h.type is None for h in s.handlers[:-1]):
                         self.fail(code, "try: bare handler must be last")
+                    if any(h.type is None and h.match for h in s.handlers):
+                        self.fail(code, "try: bare handler has a match program")
+            if methods:
+                self.fail(code, "method load without its call")
         self.types.append({})
         try:
             end = self.block(code, code.body, set(), [])
@@ -748,7 +772,7 @@ class _Checker:
             self.types.pop()
         if end is not None and self.lifetimes and end:
             self.fail(code, f"the code ends with t{', t'.join(map(str, sorted(end)))} unreleased")
-        self.views(code)
+        self.views(code, written)
         self.bound(code)
 
 

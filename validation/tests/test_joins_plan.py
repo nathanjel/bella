@@ -1,6 +1,7 @@
 """Question 111, step 2. Change one contract of a real splice at a time."""
 from __future__ import annotations
 
+from collections.abc import Iterator
 from dataclasses import replace
 from unittest.mock import patch
 import pytest
@@ -261,3 +262,67 @@ def test_nested_record_shapes() -> None:
     for damaged in _damage(plan):
         with pytest.raises(InvalidJoin):
             check(inputs, damaged)
+
+
+def test_first_use_of_every_pool_key() -> None:
+    inputs, plan = _plan("""def f(x):
+    for i in range(1):
+        print("a", "b", x.a_b, x.a__b, "a")
+""")
+    f, = next(iter(plan.fragments.values()))
+    assert f.pool == (("@g", "range"), ("@s", "range"), ("@g", "print"), ("@s", "print"),
+                      ("@s", "a_b"), ("@s", "a__b"), ("@k", "a"), ("@k", "b"))
+    for i in range(len(f.pool)):
+        for j in range(i):
+            keys = list(f.pool)
+            keys[i], keys[j] = keys[j], keys[i]
+            _reject(inputs, plan, f, replace(f, pool=tuple(keys)))
+
+
+def test_guard_values_at_checked_occurrences() -> None:
+    inputs, plan = _plan("""class A:
+    def g(self): return 1
+def f(a):
+    return f(a) + a.g()
+""", Typed("NameExpr", "a", 4, 18, 4, 19, "__main__.A"))
+    fragments = {}
+    paths: set[tuple[str | int, ...]] = set()
+    for k, spans in plan.fragments.items():
+        copies = []
+        for f in spans:
+            paths.update(f.edges)
+            guards = tuple(replace(g, test=replace(g.test)) for g in f.guards)
+            copies.append(replace(f, guards=guards))
+        fragments[k] = tuple(copies)
+    assert len(paths) == 2
+    copy = replace(plan, fragments=fragments)
+    assert copy == plan
+    check(inputs, copy)
+
+
+def test_literal_comments() -> None:
+    inputs, plan = _plan("""def f(x):
+    for i in range(x):
+        return str(i)
+def g():
+    a = []
+    for i in range(2):
+        a.append(i)
+    return a
+""", Typed("NameExpr", "x", 2, 19, 2, 20, "int"))
+    seen = set()
+
+    def changed(tree: J.Tree) -> Iterator[J.Tree]:
+        for i, st in enumerate(tree):
+            if isinstance(st, C.CComment):
+                seen.add(st.text.split()[0])
+                yield (*tree[:i], replace(st, text=st.text + " "), *tree[i+1:])
+            if isinstance(st, C.CBlock):
+                for body in changed(st.body):
+                    yield (*tree[:i], replace(st, body=body), *tree[i+1:])
+
+    for v in plan.fragments.values():
+        for f in v:
+            for tree in changed(f.tree):
+                _reject(inputs, plan, f, replace(f, tree=tree))
+    assert seen == {"typed", "loop", "int", "for"}
