@@ -1,0 +1,16 @@
+class Token:
+    def __init__(self, value):
+        self.value = value
+
+    def __del__(self):
+        print(self.value)
+
+
+def compare():
+    Token(1) < Token(2) < Token(3)
+
+
+try:
+    compare()
+except TypeError:
+    print("caught")

@@ -87,15 +87,30 @@ static Ref f_fib(rt::PyFunction* fn, rt::Args args) {
   prelude units, which stand for CPython's C, nor in `_pydecimal` and `_pydatetime`, which stand
   for its C accelerators (`LOOK_FREE`). The macro tests one word and is nothing at all in a lean
   build (D-24).
-* Temporaries are `Ref`s declared at the top of their region (the function, a `try` body, a
-  handler, a `finally` block) in their number order, so C++ unwinding destroys them newest first:
-  L2's exception edge (`docs/l2.md` section 8, decision 1). Two are numbered before one made
-  earlier and take the slot below it: a method load's function below its object (RL-1208) and a
-  chained comparison's middle operand below the left operand of its comparison (RL-1297;
-  `_chain_middles`, `_temp_slots`). An unpacking's temporaries come numbered from the last
-  target's to the first's (RL-1333), and their slots follow with nothing done here: the first
-  target's value is in the uppermost. `release t` is `t = Ref{}`; a store
+* Each code object has a layout (`pipeline/l4/layout.py`, Question 111). Once the typed
+  paths have supplied their resume positions, the emitter reads the layout for the frame
+  variables, slots, declarations and lists of what to drop. The statements and their
+  operands have their places by field and index in L2, down through the code objects,
+  with the normal and exceptional copies of a `finally` distinguished. At a call the
+  live set before the effect includes what the call will take. After the handover those
+  references are gone, and on failure the result is still absent. The plan keeps both
+  cuts and the live set on success. A statement no path reaches still has a place.
+* A region (the function, a `try` body, a handler's match or body, the `else` or the
+  `finally`) declares its `Ref` slots in increasing order. Unwinding destroys them in
+  reverse order (L2's exception edge, `docs/l2.md` section 8, decision 1). A slot may be
+  taken again once emptied. A method load's function goes below its object (RL-1208),
+  a comparison's middle operand below its left (RL-1297), an augmented store's result
+  below the owner and key. Unpacking defines the targets from last to first (RL-1333).
+  A generator keeps distinct slots. Its frame clears them backwards, with the expressions
+  above the surrounding iterators and synthetic variables. A non-suspending region can
+  still have native declarations in a generator. `release t` is `t = Ref{}`. A store
   moves its value in, and the old value is released after the new one is stored.
+* `BELLA_CHECK_LAYOUT=on` checks the plan the emitter will use (`validation/layout.py`).
+  It checks each definition against the values live there, the declarations against
+  the definitions in scope, the orders above and the views and moves against L2.
+  A bad plan stops compilation. Checked lowerings have their own cache keys. The
+  wiring of jumps and handler rows, and the helpers chosen for the operations,
+  still belong to the emitter.
 * A loop with a held iterator and a body that stores synthetic variables gets a catch around the
   loop (RL-1334). The enclosing region still owns the body's temporary slots, so the catch empties
   those slots in reverse declaration order, skipping views and machine bools. It then clears the
@@ -106,8 +121,8 @@ static Ref f_fib(rt::PyFunction* fn, rt::Args args) {
   stood), each use of it reads the local (`n.get()`), and its `Release` is nothing. So the lines
   above with the check are written `rt::bound(n, "n"); t2 = rt::order<rt::CmpOp::Lt>(n.get(), Obj::small(2));`
   since phase 2.5, and the view takes no slot (a temporary's number may still name one: slots are
-  shared by temporaries that are never live together). The emitter takes the marks as `wf2` checked them
-  (`_views`, `pipeline/backend/cpp.py`) and counts two kinds all the same: a generator's, and a
+  shared by temporaries that are never live together). The layout takes the marks as `wf2` checked them
+  (`_views`, `pipeline/l4/layout.py`) and counts two kinds all the same: a generator's, and a
   top-level one whose span holds a label of the boxed body (the statements a typed body resumes at,
   and where a loop region stands, resumes and ends), since a jump to the label has not passed the
   test. `BELLA_VIEWS=off` builds with every load of a general body counted, in the program, the
@@ -457,6 +472,21 @@ report, the chain of causes and contexts first, each traceback with file and lin
 the type by its qualified name and a `str()` that raises as `<exception str() failed>`
 (RL-231, RL-250), and exits 1; a facility Bella lacks yet stops with
 `bella: not implemented: ...` and exit 70, as the evaluators refuse.
+
+### Comparing emitted text
+
+Before a change of emitter, `make emitted-text ARCHIVE=before.zip ACTION=save` writes a new archive
+in this checkout. Afterwards `make emitted-text ARCHIVE=before.zip` lowers the current sources with
+the saved types and own-module paths. With `ACTION=check` it discovers the modules and runs the
+oracle again too. Keep the checkout path, compiler and switches the same. Use a fresh archive per
+configuration, kept locally. The workers take their number from `BELLA_JOBS`.
+
+The comparison is by name and byte for byte, final newline included, over the preludes, the examples,
+the conformance cases and each program's own modules in its context, including the oracle inputs and
+the text of refusals. Additions and losses fail too. Differences with the six kept examples are reported
+separately. This calls `build.to_cpp` afresh, without the lowered-text cache. It leaves out the separate
+annotation entries, staged strings, library closure and the driver's registration and main unit.
+It neither builds nor runs the programs.
 
 ## 4a. Imports (step 3b; case C-8-10, and C-8-01 and C-8-04 compiled)
 

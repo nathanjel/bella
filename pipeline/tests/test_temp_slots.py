@@ -1,5 +1,5 @@
 """Question 70's cost item: a frame the size of its deepest expression. The emitter names each temporary by a slot
-(pipeline/backend/cpp.py, `_temp_slots`), a slot being taken again once whatever had it is released, so a function of eighty
+(pipeline/l4/layout.py, `_temp_slots`), a slot being taken again once whatever had it is released, so a function of eighty
 statements has the frame of one.
 
 Two things make that safe, and both are held here over every code object of the preludes, the conformance corpus, the
@@ -26,6 +26,7 @@ import warnings
 from pathlib import Path
 
 from pipeline.backend import cpp
+from pipeline.l4 import layout
 from pipeline.l1 import grammar as L
 from pipeline.l1.frontend import lower
 from pipeline.l2 import grammar as G
@@ -109,7 +110,7 @@ def check_module(source: str, filename: str) -> tuple[list[str], int, int, int, 
         module = _l2(source, filename)
     except (L.Unsupported, L.DialectError, SyntaxError):
         return None
-    walk = cpp._LiveAtDefs()
+    walk = layout._LiveAtDefs()
     walk.code(module.code)
     assert not walk.errors, walk.errors
     slots: dict[int, dict[int, int]] = {}
@@ -117,11 +118,11 @@ def check_module(source: str, filename: str) -> tuple[list[str], int, int, int, 
     middles: dict[int, set[int]] = {}
     temps = used = 0
     for code in _codes(module.code):
-        pairs[id(code)] = cpp._method_pairs(code.body)
-        middles[id(code)] = cpp._reserved_temps(code.body)
+        pairs[id(code)] = layout._method_pairs(code.body)
+        middles[id(code)] = layout._reserved_temps(code.body)
         if code.kind == "generator":
             continue
-        names = cpp._temp_slots(code, walk.at.get(id(code), {}))
+        names = layout._temp_slots(code, walk.at.get(id(code), {}))
         slots[id(code)] = names
         temps += len(names)
         used += len(set(names.values()))
@@ -167,10 +168,10 @@ def test_a_long_function_has_the_slots_of_one_statement() -> None:
 
     def slots(n: int) -> int:
         module = _l2(text(n), "prog.py")
-        walk = cpp._LiveAtDefs()
+        walk = layout._LiveAtDefs()
         walk.code(module.code)
         f = next(c for c in _codes(module.code) if c.name == "f")
-        return len(set(cpp._temp_slots(f, walk.at[id(f)]).values()))
+        return len(set(layout._temp_slots(f, walk.at[id(f)]).values()))
 
     assert slots(80) == slots(1) <= 12, (slots(1), slots(80))
 

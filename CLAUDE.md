@@ -62,6 +62,7 @@ make verify             the pinned CPython reproduces every recorded expectation
                         table of CPython's names (tools/cpython_names.py; fails closed)
 make check-conformance  RUNNER="python3 {case}" today; the compiled runner later
 make slice              CPython == eval1 == C++ on pipeline/examples
+make emitted-text       replay ARCHIVE=... against fresh C++ (ACTION=save or check for fresh oracle inputs)
 make int-test           int.hpp vs CPython with UBSan
 make float-diff         libstdc++'s float digits (to_chars/from_chars) vs CPython; FLOAT_CASES=3000000 on a GCC bump
 make object-test        runtime/include/bella/object.hpp vs the reference model and CPython in lockstep (and under ASan/UBSan)

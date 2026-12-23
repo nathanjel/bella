@@ -14,7 +14,7 @@ XDIST    = $(shell $(PY) -c "import xdist" 2>/dev/null && echo "-n $(JOBS)")
 CHECKS   = lint test verify probes slice int-test float-diff object-test targets-check staging-check \
            eval1-corpus eval2-corpus compiled-corpus targets-eval1 targets-eval2 targets-compiled
 
-.PHONY: help prune-builds test selftest closure record verify check-conformance probes slice int-test float-diff object-test \
+.PHONY: help prune-builds test selftest closure record verify check-conformance probes slice emitted-text int-test float-diff object-test \
         object-test-lockstep object-test-sanitized object-test-reentrancy targets-record targets-check targets-closure \
         staging-check eval1-corpus eval2-corpus compiled-corpus targets-eval1 targets-eval2 targets-compiled lint check checks clean \
         bench
@@ -27,6 +27,7 @@ help:
 	@echo "make check-conformance run the corpus through RUNNER and compare with expected/"
 	@echo "make probes            compile the C++26 feature probes       -> toolchain-probes.md"
 	@echo "make slice             the toy end-to-end slice: python == eval1 == emitted C++"
+	@echo "make emitted-text      replay ARCHIVE=... (ACTION=save or check for fresh oracle inputs)"
 	@echo "make int-test          differential test of runtime/include/bella/int.hpp vs CPython"
 	@echo "make float-diff        libstdc++ to_chars/from_chars vs CPython's float digits (FLOAT_CASES=3000000 on a GCC bump)"
 	@echo "make object-test       object.hpp against the reference model and CPython in lockstep (also under ASan/UBSan)"
@@ -110,6 +111,11 @@ check-conformance:
 
 probes:
 	$(PY) tools/probe_toolchain.py --cxx $(CXX) --std $(CXXSTD) --out toolchain-probes.md
+
+ACTION ?= replay
+emitted-text:
+	@test -n "$(ARCHIVE)" || { echo "set ARCHIVE=path.zip"; exit 2; }
+	PYTHONHASHSEED=0 $(PY) tools/emitted_text.py $(ACTION) "$(ARCHIVE)"
 
 slice:
 	$(PY) -m pipeline.slice --cxx $(CXX) --std $(CXXSTD) pipeline/examples/*.py

@@ -1,20 +1,15 @@
 """The C++ emitter: one L2 module into one C++26 translation unit against bella/runtime.hpp.
 
 Readable output is a design goal (CLAUDE.md): a Python function becomes a C++ function of its
-name, its locals keep their Python names, each L2 statement becomes one C++ statement in the same
-order, and `frame.line = n` marks the source lines. The rules (docs/emitter.md):
+name, its locals keep their Python names, and `frame.line = n` marks the source lines.
+The rules (docs/emitter.md):
 
-* Temporaries are `Ref`s declared at the top of their region (a function, a `try` body, a
-  handler), in their number order, so C++ unwinding destroys them newest first: L2's exception
-  edge (docs/l2.md section 8, decision 1). `release t` is `t = Ref{}`; a store moves its value in
-  and releases the old one after the new one is stored.
+* The L4 layout supplies boxed locations, declarations and cleanup lists. A region's
+  Refs unwind in reverse declaration order. A store moves its value in and releases
+  the old one after the new one is stored.
 * A frame is a record and a guard (decision 5): `FrameGuard frame(code_f, M, a, b)` after the locals.
-* C++ has no `finally`: the block is written out on every way out of the `try`, as CPython's
-  compiler does: the normal end, the exception edge (`catch (...)`, then rethrow), and before each
-  `return`, `break` or `continue` that leaves it, innermost first, with a loop's held iterator
-  released where L2 says (after the `finally` blocks nested in the loop).
-* What L2 has that the runtime lacks yet compiles to a refusal where it would run (P-1):
-  generators and class bodies until steps 3b and 3a.2.
+* A finally has a shared normal copy with completion dispatch and a separate exception
+  copy. A loop's iterator is released after the finally blocks nested in the loop.
 * Where CPython's eval loop looks for signals, the text says `BELLA_LOOK()` (runtime.hpp, an expression;
   nothing in a lean build): when a frame starts, its arguments bound (RESUME: a function, a lambda, a
   class or module body, a generator's first resume and each resume after a plain `yield`), and at a
@@ -43,13 +38,14 @@ from pathlib import Path
 from pipeline.l1.grammar import Unsupported
 from pipeline.l2 import grammar as G
 from pipeline.l1.constants import constant_key
-from pipeline.l2 import wf as _wf2
 from pipeline.l2.resolve import moved_on_use
 from pipeline.l2.views import fast_locals, lists as _view_lists
 from pipeline.l3 import grammar as L3
 from pipeline.l3.grammar import TypedBody
 from pipeline.l3.lower import loop_regions, typed_body
 from pipeline.l4 import grammar as _C
+from pipeline.l4 import layout as L
+from pipeline.l4.layout import _hidden, _truths as _truths, truths_on as truths_on
 from pipeline.l4 import printer as _printer
 from pipeline.l4 import wf as _wf4
 from pipeline.l4.lower import Unit, region_cpp, typed_cpp
@@ -258,15 +254,6 @@ def entries_on() -> bool:
     return value == "on"
 
 
-def truths_on() -> bool:
-    """Whether a build holds a truth that only decides branches in a machine bool (`_truths`). `BELLA_TRUTHS=off` writes
-    every truth as the bool object, as before: a program built both ways prints the same. Internal, as BELLA_VIEWS is."""
-    value = os.environ.get("BELLA_TRUTHS") or "on"
-    if value not in ("on", "off"):
-        raise ValueError(f"BELLA_TRUTHS is {value!r}: it is on or off")
-    return value == "on"
-
-
 def is_in_on() -> bool:
     """Whether a build answers `is` and `is not` where they stand (the two words compared, `rt::is_here`) and asks two
     exact strs' `in` and `not in` before the protocol (`rt::in_here`). `BELLA_IS_IN=off` writes `rt::compare` for all four,
@@ -347,9 +334,9 @@ class _Exit:
 class _Drops:
     """Cleanup-only rows folded into the generator handler they precede (0 for escape from the frame).
     Generator slots are never reused, so inactive siblings have nothing to drop. No change of cur1 on entry or exit."""
-    finals: list[str] = field(default_factory=list)
+    finals: list[int | str] = field(default_factory=list)
     flags: list[str] = field(default_factory=list)
-    loops: list[str] = field(default_factory=list)
+    loops: list[int | str] = field(default_factory=list)
 
 
 @dataclass
@@ -357,7 +344,7 @@ class _Row:
     """A generator's handler table: where an exception arriving under this row goes on, and what it drops first."""
     pc: int
     parent: int
-    clears: tuple[str, ...] = ()
+    clears: L.Drops = ()
 
 
 @dataclass
@@ -402,10 +389,9 @@ class Emitter:
         self.nested: dict[int, bool] = {}           # CO_NESTED: an enclosing code is a function's (a generic's parameter scope too)
         self.by_code: dict[int, _Function] = {}
         self.used: set[str] = set()
-        self.live_at: dict[int, dict[int, frozenset[int]]] = {}   # what is live where each temporary is assigned (emit)
-        self.tnames: dict[int, int] = {}            # the function's temporaries' slots (_temp_slots)
-        self.views: dict[int, str] = {}             # the function's views, each temporary's local (_views)
-        self.truths: frozenset[int] = frozenset()   # the function's temporaries held as machine bools (_truths)
+        self.plan: L.Layout
+        self.frames: dict[int, tuple[str, ...]] = {}
+        self.paths: dict[int, L.Path] = {id(module.code): ()}
         self.range_loads: frozenset[int] = frozenset()   # the function's temporaries that hold the global `range` (_range_loads)
         self.counted: dict[int, tuple[str, str, str, str]] = {}   # a counted loop's iterator: its flag and its counter (counted_range)
 
@@ -479,15 +465,15 @@ class Emitter:
         return self.consts[key]
 
     def tn(self, n: int) -> str:
-        """A temporary's C++ variable: its slot's (_temp_slots), or its own number in a generator."""
-        assert n not in self.views, f"a view's temporary t{n} asked for as a variable in {self.code.qualname}"
-        assert n not in self.truths, f"a truth's temporary t{n} asked for as an object in {self.code.qualname}"
-        return f"t{self.tnames.get(n, n)}"
+        """A temporary's C++ variable: its L4 slot, its own number in a generator."""
+        assert n not in self.plan.views, f"a view's temporary t{n} asked for as a variable in {self.code.qualname}"
+        assert n not in self.plan.truths, f"a truth's temporary t{n} asked for as an object in {self.code.qualname}"
+        return f"t{self.plan.slots[n]}"
 
     def cn(self, n: int) -> str:
         """A truth's C++ variable (`_truths`): a bool named by the temporary's slot, a name of the emitter's own."""
-        assert n in self.truths
-        name = f"truth{self.tnames.get(n, n)}"
+        assert n in self.plan.truths
+        name = f"truth{self.plan.slots[n]}"
         assert _COMPILER_NAME.match(name), name
         return name
 
@@ -495,13 +481,13 @@ class Emitter:
         """The machine bool an operation gives a truth's temporary: a truth asked (rt::truth_here: TO_BOOL, a bool its own),
         a `not` of a bool, or the copy of another truth."""
         match o:
-            case G.Truth(G.Temp(n)) | G.Copy(G.Temp(n)) if n in self.truths:
+            case G.Truth(G.Temp(n)) | G.Copy(G.Temp(n)) if n in self.plan.truths:
                 return self.cn(n)
             case G.Truth(G.Const(value)) if isinstance(value, bool):
                 return "true" if value else "false"
             case G.Truth(x):
                 return f"rt::truth_here({self.atom(x)})"
-            case G.Not(G.Temp(n)) if n in self.truths:
+            case G.Not(G.Temp(n)) if n in self.plan.truths:
                 return f"!{self.cn(n)}"
             case G.Not(x):
                 return f"!rt::is_true_obj({self.atom(x)})"
@@ -511,8 +497,8 @@ class Emitter:
         if a is None:
             return "Obj{}"
         if isinstance(a, G.Temp):
-            if a.n in self.views:                # a view: the local itself, which holds the object for the whole span
-                return f"{self.vars[self.views[a.n]]}.get()"
+            if a.n in self.plan.views:                # a view: the local itself, which holds the object for the whole span
+                return f"{self.vars[self.plan.views[a.n]]}.get()"
             return f"{self.tn(a.n)}.get()"
         return self.const(a.value)
 
@@ -534,9 +520,6 @@ class Emitter:
     def emit(self) -> str:
         self.collect(self.module.code)
         self.plan_direct()
-        walk = _LiveAtDefs()
-        walk.code(self.module.code)
-        self.live_at = {} if walk.errors else walk.at  # a code wf2 refuses keeps a slot per temporary
         bodies = [self.function(fn) for fn in self.functions]
         out = [f"// {self.filename}, compiled by Bella (L2 -> C++26). Generated: do not edit.",
                '#include "bella/runtime.hpp"', "", f"namespace {self.namespace} {{",
@@ -629,7 +612,7 @@ class Emitter:
         # -1 for a name with no variable (never bound). A cell of the frame need not be one of co_cellvars: a variable that
         # only an inlined comprehension reads or assigns is a cell here (the comprehension is a function of its own) and a
         # fast local in CPython (PEP 709).
-        frame_locals = _frame_locals(c)
+        frame_locals = self.frames[id(c)]
         frame_cells = {*c.cellvars, *c.freevars}
         internal = {public[p.name]: p.name for p in params}
         named = [*names, *(n for n in cellvars if n not in names), *freevars]
@@ -674,21 +657,32 @@ class Emitter:
         # the exception each enclosing handler holds, innermost last: a catch's PyError, or a generator's row; None for a
         # finally's exception edge. PREP_RERAISE_STAR lets go of its handler's (RL-1225)
         self.handling: list[str | None] = []
-        self.hidden = _hidden(c)
         self.counter = 0
         self.brokes = 0                          # the flags of a break that looks: their own numbers, the others keep theirs
         self.exception_copy = 0                  # inside a finally block's copy for the exception (exception_copy_of)
         self.flat = False
         self.marked = False                      # the frame is a MarkedFrameGuard: each return is marked (typed bodies)
-        self.tnames = {} if c.kind == "generator" else _temp_slots(c, self.live_at.get(id(c), {}))
-        self.views = {}
-        self.truths = frozenset()
         self.range_loads = frozenset()
         # PEP 709: an inlined comprehension runs in its enclosing frame, so its lines are that frame's (a warning's stacklevel, a
         # traceback through the enclosing call); its own record is not on the frame chain (review G15 #2)
         self.inlined = bool(dict(c.meta).get("inlined", False)) and not (self.prelude or self.unseen)
         params = [p.name for p in self.param_order(c)]
-        frame_locals = _frame_locals(c)
+        # Select the existing L3 spans first. Their resume points constrain physical storage.
+        tb: TypedBody | None = None
+        regions: tuple[L3.Region, ...] = ()
+        if (not self.prelude and not self.unseen and not self.inlined and c.kind == "function" and not _direct(c)
+                and c.qualname not in self.refuse and typed_paths()):
+            tb = typed_body(c, self.direct_arity, self.method_arity, self.init_arity, entry=id(c) in self.entered)
+            if tb is None:
+                regions = loop_regions(c, self.direct_arity, self.method_arity, self.init_arity)
+        barriers = tb.resumes if tb else frozenset(k for r in regions for k in (r.start, r.start + 1, r.end + 1))
+        self.plan = L.layout(c, barriers, code_path=self.paths[id(c)])
+        if os.environ.get("BELLA_CHECK_LAYOUT") == "on":
+            from validation.layout import check
+            check(c, self.plan, barriers)
+        for child in _nested_codes(c.body):
+            self.paths[id(child)] = (*self.plan.code_path, *self.plan.index[id(child)], "op", "code")
+        frame_locals = self.frames[id(c)] = self.plan.frame
         self.vars = {n: cpp_name(n) for n in frame_locals}
         if c.kind == "module":
             head = f"rt::Ref {fn.entry}(rt::Module* m) {{"
@@ -749,12 +743,11 @@ class Emitter:
             # no entry for this function in its traceback and nothing of the call kept by one (RL-482)
             self.out.append(f"    {self.binding(c)}(fn, args, {{{', '.join('&' + self.vars[n] for n in params)}}});")
         guard = ", ".join(["", *(self.vars[n] for n in frame_locals)])
-        arguments = set() if c.kind == "generator" else {p.name for p in c.params}
-        stack = sorted((_synthetic_stored(c.body, self.hidden) | arguments) & self.hidden, key=_creation, reverse=True)
+        stack = self.plan.stack
         # a function with no try or with statement (one with a typed body has none): the emitter writes its every normal exit
         # and marks it (MarkedFrameGuard, runtime.hpp: no std::uncaught_exceptions at entry and exit); the frontend's stack
         # values have a guard of their own that asks, so a function with any keeps FrameGuard
-        typed = self.typed(c, marked=not stack)
+        typed = self.typed(c, tb, marked=not stack) if tb else None
         self.marked = not stack and (typed is not None or (entries_on() and c.kind in ("function", "lambda") and self._shown(c)
                                                            and not _has_try(c.body)))
         self.out.append(f"    rt::{'MarkedFrameGuard' if self.marked else 'FrameGuard'} frame({fn.cname}, M{guard});")
@@ -783,14 +776,12 @@ class Emitter:
                 self.out.append(f"    throw rt::NotImplemented({c_string(f'running the {c.kind} {c.qualname} (step 3b: generators)')});")
                 self.out.append("}")
                 return self.out
-        if _returns_through_finally(c.body):
+        if self.plan.pending:
             self.out.append("    Ref ret;                                   // a return's value while finally blocks run")
         if not self.inlined:                     # PEP 709: an inlined comprehension has no RESUME
             self.look(1)                         # RESUME: the frame is entered and its arguments are bound
         if typed is None:
-            loops = self.loops(c)
-            self.views = _views(c, {p for start, (_, end) in loops.items() for p in (start, start + 1, end + 1)})
-            self.truths = _truths(c, {p for start, (_, end) in loops.items() for p in (start, start + 1, end + 1)})
+            loops = self.loops(c, regions)
             if c.kind in ("function", "lambda") and counted_on():   # a generator's counter would live in the generator: later
                 self.range_loads = _range_loads(c)
             if fn.first is not None:             # fresh() starts at 1, so inner clauses have their own counters
@@ -799,8 +790,6 @@ class Emitter:
             if fn.first is not None:
                 del self.counted[fn.first.n]
         else:
-            self.views = _views(c, set(typed[1]))
-            self.truths = _truths(c, set(typed[1]))
             self.typed_region(c.body, *typed)
         if G.falls_through(c.body):
             if self.marked:
@@ -811,7 +800,7 @@ class Emitter:
 
     # ---- generators: the state machine (design section 10.3; docs/emitter.md) --------------------------
 
-    def generator(self, fn: _Function, frame_locals: list[str], params: list[str]) -> list[str]:
+    def generator(self, fn: _Function, frame_locals: tuple[str, ...], params: list[str]) -> list[str]:
         """Two functions. The one the program calls binds the arguments into a new generator, as RETURN_GENERATOR leaves
         them. The other is one resume: a `switch` on where the last one stopped, with `case` labels at the yields. A case
         label may sit inside an `if` or a loop, and nothing a yield crosses lives on the C++ stack, but C++ cannot jump
@@ -820,17 +809,12 @@ class Emitter:
         exception goes on, as CPython's exception table does. A try that does not yield is emitted as in any function."""
         c = fn.code
         self.flat = True
-        self.slots: dict[str, int] = {}
+        slots = {self.place(key): i for i, key in enumerate(self.plan.generator)}
         self.int_slots: list[str] = []
         self.rows: dict[int, _Row] = {}
         self.drops: dict[int, _Drops] = {}
-        self.synthetic_names: set[str] = set()
         self.next_pc = 0
         self.cur = 0
-        for n in frame_locals:
-            self.slot(self.vars[n])
-        if _returns_through_finally(c.body):
-            self.slot("ret")
         self.region(c.body, 4)
         if G.falls_through(c.body):
             self.add(4, "gen1->pc = rt::GEN_RETURNED;")
@@ -839,16 +823,14 @@ class Emitter:
         # a generator expression's iterator comes in as a parameter and is a value of CPython's stack: an exception that
         # leaves the frame before the loop has taken it (one thrown into a generator not yet started) drops it with the
         # other stack values, before the frame's variables are kept for the traceback (review A39, RL-875)
-        moved = {p.name for p in c.params if moved_on_use(p.name, self.hidden)}
-        stack = sorted((_synthetic_stored(c.body, self.hidden) | moved) & self.hidden, key=_creation, reverse=True)
-        temps = sorted((n for n in self.slots if _TEMP.match(n)), key=lambda n: int(n[1:]), reverse=True)
-        self.order_slots(frame_locals, temps)
+        stack = self.plan.stack
+        temps = (self.tn(n) for n in self.plan.escape)
         guard = ", ".join(["", *(self.vars[n] for n in frame_locals)])
         out = [f"// generator {c.qualname}  ({self.filename}:{c.first_line}): one resume",
                f"static Ref {fn.entry}_resume(rt::Generator* gen1) {{",
                *([self._segment(f"{fn.entry}_resume, gen1")] if self._shown(c) else []),
                "    [[maybe_unused]] rt::Module* M = gen1->module;"]
-        out += [f"    Ref& {name} = gen1->slots[{i}];" for name, i in self.slots.items()]
+        out += [f"    Ref& {name} = gen1->slots[{i}];" for name, i in slots.items()]
         out += [f"    int& {name} = gen1->ints[{i}];" for i, name in enumerate(self.int_slots)]
         out += ["    [[maybe_unused]] int& cur1 = gen1->handler;",
                 f"    rt::FrameGuard frame({fn.cname}, M{guard});",
@@ -888,9 +870,9 @@ class Emitter:
                 f"// the generator function {c.qualname}: its call makes the generator",
                 f"static Ref {fn.entry}(rt::PyFunction* fn, rt::Args args) {{",
                 "    [[maybe_unused]] rt::Module* M = fn->module;",
-                f"    Ref made = rt::make_generator(fn, {fn.cname}, {fn.entry}_resume, {len(self.slots)}, {len(self.int_slots)}, {len(self.rows) + 1});",
+                f"    Ref made = rt::make_generator(fn, {fn.cname}, {fn.entry}_resume, {len(slots)}, {len(self.int_slots)}, {len(self.rows) + 1});",
                 "    auto* gen1 = static_cast<rt::Generator*>(made.get().object());"]
-        out += [f"    Ref& {self.vars[n]} = gen1->slots[{self.slots[self.vars[n]]}];" for n in frame_locals]
+        out += [f"    Ref& {self.vars[n]} = gen1->slots[{slots[self.vars[n]]}];" for n in frame_locals]
         out.append(f"    rt::bind(fn, args, {{{', '.join('&' + self.vars[n] for n in params)}}});   // before the frame, as for a function (RL-482)")
         out.append(f"    rt::FrameGuard frame({fn.cname}, M);")
         out += [f"    {self.vars[n]} = fn->closure[{i}];" for i, n in enumerate(c.freevars)]
@@ -899,59 +881,23 @@ class Emitter:
         out += ["    return made;", "}"]
         return out
 
-    def order_slots(self, frame_locals: list[str], temps: list[str]) -> None:
-        """clear_frame walks backwards. A statement can suspend with the enclosing loops' holds and synthetic
-        variables below its expression temporaries. Enter those holds in nesting order, each synthetic at its
-        first store (later stores include its cleanup). Siblings never have live holds together. D-10 forbids a
-        return inside a finally, so no loop in a finally can enclose a new pending return: all such blocks fit
-        above the one ret slot. The two copies of a finally use the same slots."""
-        stack: dict[str, bool] = {}
-
-        def walk(body: tuple[G.Stmt, ...], final: bool) -> None:
-            for s in body:
-                if isinstance(s, G.Store) and s.ref.id in self.hidden:
-                    stack.setdefault(self.vars[s.ref.id], final)
-                elif isinstance(s, (G.If, G.IfEnd, G.Loop)):
-                    if isinstance(s, G.Loop):
-                        for h in s.holds:
-                            if self.tn(h.n) in self.slots:
-                                stack[self.tn(h.n)] = final
-                    walk(s.body, final)
-                    walk(s.orelse, final)
-                elif isinstance(s, G.Try):
-                    walk(s.body, final)
-                    for handler in s.handlers:
-                        walk(handler.match, final)
-                        walk(handler.body, final)
-                    walk(s.orelse, final)
-                    walk(s.finalbody, True)
-
-        walk(self.code.body, False)
-        order = [self.vars[n] for n in frame_locals if self.vars[n] not in stack]
-        order.extend(name for name, final in stack.items() if not final)
-        if "ret" in self.slots:
-            order.append("ret")
-        order.extend(name for name, final in stack.items() if final)
-        order.extend(name for name in reversed(temps) if name not in stack)
-        assert len(order) == len(self.slots) and set(order) == self.slots.keys()
-        self.slots = {name: i for i, name in enumerate(order)}
-
-    def slot(self, name: str) -> str:
-        self.slots.setdefault(name, len(self.slots))
-        return name
+    def place(self, key: str | int | None) -> str:
+        if key is None:
+            return "ret"
+        return f"t{key}" if isinstance(key, int) else self.vars[key]
 
     def new_pc(self) -> int:
         self.next_pc += 1
         return self.next_pc
 
-    def new_row(self, parent: int, clears: tuple[str, ...]) -> int:
+    def new_row(self, parent: int, clears: L.Drops) -> int:
         k = len(self.rows) + 1
         self.rows[k] = _Row(self.new_pc(), parent, clears)
         return k
 
-    def clear_slots(self, names: Iterable[str], indent: int) -> list[str]:
-        return ["    " * indent + name + (" = rt::none_ref();" if name in self.synthetic_names else " = Ref{};")
-                for name in names]
+    def clear_slots(self, names: L.Drops, indent: int) -> list[str]:
+        return ["    " * indent + self.place(key) + (" = rt::none_ref();" if isinstance(key, str) else " = Ref{};")
+                for key in names]
 
     def row_drops(self, row: int, indent: int) -> list[str]:
         drops = self.drops.get(row)
@@ -959,21 +905,11 @@ class Emitter:
             return []
         # A returning finally cannot enclose another (D-10). Clear all such blocks of this row before the one
         # possible pending return, then the loops around them. A handler inside a block has a different row.
-        out = self.clear_slots(drops.finals, indent)
+        out = self.clear_slots(tuple(drops.finals), indent)
         if drops.flags:
             returning = " || ".join(f"{flag} == {_RETURN}" for flag in drops.flags)
             out.append("    " * indent + f"if ({returning}) ret = Ref{{}};")
-        return out + self.clear_slots(drops.loops, indent)
-
-    def clears_of(self, body: tuple[G.Stmt, ...]) -> tuple[str, ...]:
-        """What an exception leaving these statements drops, as unwinding would: the temporaries newest first, then the
-        frontend's variables for what CPython keeps on its stack (review log RL-186)."""
-        for n in _all_assigned(body):
-            self.slot(f"t{n}")
-        temps = [f"t{n}" for n in sorted(_all_assigned(body), reverse=True)]
-        synthetic = [self.vars[n] for n in sorted(_synthetic_stored(body, self.hidden), key=_creation, reverse=True)]
-        self.synthetic_names |= set(synthetic)
-        return (*temps, *synthetic)
+        return out + self.clear_slots(tuple(drops.loops), indent)
 
     def yield_(self, value: G.Atom, after: str, indent: int) -> None:
         pc = self.new_pc()
@@ -1018,12 +954,12 @@ class Emitter:
         flag = self.aux("fin")
         self.int_slots.append(flag)
         after = self.aux("after")
-        row = self.new_row(parent, self.clears_of(s.body + tuple(st for h in s.handlers for st in (*h.match, *h.body)) + s.orelse))
+        row = self.new_row(parent, self.plan.finals[self.plan.index[id(s)]])
         ex = _Exit("finally", body=s.finalbody, flag=flag, restore=parent)
         self.add(indent, f"{flag} = 0;")
         self.enter_row(row, indent)
         self.exits.append(ex)
-        self.flat_handlers(G.Try(s.body, s.handlers, s.orelse), indent)
+        self.flat_handlers(s, indent)
         self.exits.pop()
         self.add(indent, f"{flag}_end:;")
         self.cur = parent
@@ -1036,7 +972,7 @@ class Emitter:
         if drops:
             drops.finals.extend(drops.loops[start:])
             del drops.loops[start:]
-            drops.finals.extend(self.clears_of(s.finalbody))
+            drops.finals.extend(self.plan.scope(s.finalbody).clears)
             drops.flags.append(flag)
         for kind in sorted(ex.completions):
             self.add(indent, f"if ({flag} == {kind}) {{")
@@ -1045,7 +981,7 @@ class Emitter:
         self.add(indent, f"goto {after};")
         # the exception edge
         self.add(indent, f"case {self.rows[row].pc}:;")
-        inner = self.new_row(parent, self.clears_of(s.finalbody))
+        inner = self.new_row(parent, self.plan.scope(s.finalbody).clears)
         self.add(indent, f"rt::gen_handling_push(gen1, {row});")
         self.enter_row(inner, indent)
         self.exits.append(_Exit("handling", row=row, restore=parent))
@@ -1071,7 +1007,7 @@ class Emitter:
             return
         parent = self.cur
         after = self.aux("after")
-        row = self.new_row(parent, self.clears_of(s.body))
+        row = self.new_row(parent, self.plan.scope(s.body).clears)
         self.enter_row(row, indent)
         self.exits.append(_Exit("flat", restore=parent))
         self.add(indent, "{")
@@ -1087,8 +1023,7 @@ class Emitter:
         self.add(indent, f"goto {after};")
         # an exception arrived: the handlers run with it as the one being handled
         self.add(indent, f"case {self.rows[row].pc}:;")
-        matching = tuple(f"t{n}" for n in sorted({n for h in s.handlers for n in _assigned(h.match)}, reverse=True))
-        inner = self.new_row(parent, (*matching, *self.clears_of(tuple(st for h in s.handlers for st in h.body))))
+        inner = self.new_row(parent, self.plan.handlers[self.plan.index[id(s)]])
         self.add(indent, f"rt::gen_handling_push(gen1, {row});")
         self.enter_row(inner, indent)
         self.exits.append(_Exit("handling", row=row, restore=parent))
@@ -1113,8 +1048,6 @@ class Emitter:
             return
         h = handlers[i]
         self.add(indent, "{")
-        for n in _assigned(h.match):             # a case label may follow in this block: nothing on the C++ stack
-            self.slot(f"t{n}")
         self.block(h.match, indent + 1)
         if h.type is not None:
             self.add(indent + 1, f"if (rt::exception_matches({exc}.get(), {self.tn(h.type.n)}.get())) {{")
@@ -1125,7 +1058,7 @@ class Emitter:
             cleanup = (G.Store(h.name, G.Const(None)), G.Delete(h.name))
             self.add(indent + 2, self.store(h.name, f"Ref::share({exc}.get())"))
             parent = self.cur
-            named = self.new_row(parent, self.clears_of(h.body))
+            named = self.new_row(parent, self.plan.scope(h.body).clears)
             self.enter_row(named, indent + 2)
             self.exits.append(_Exit("flat", restore=parent))
             self.exits.append(_Exit("cleanup", body=cleanup))
@@ -1174,13 +1107,10 @@ class Emitter:
         regions, by the statement each begins at (`loops`): the region's C++ there, which jumps past the boxed loop it stands
         for to `after_<start>`, and the boxed loop labelled after its range load, where the region's guard resumes it; no
         goto crosses a declaration, the temporaries being declared first."""
-        temps = sorted(n for n in _assigned(body) if n not in self.views and n not in self.truths)
+        scope = self.plan.scope(body)
         self.bools(body, indent)
-        if temps and self.flat and _yields(body):
-            for n in temps:
-                self.slot(f"t{n}")
-        elif temps:
-            self.add(indent, "Ref " + ", ".join(f"t{s}" for s in sorted({self.tnames.get(n, n) for n in temps})) + ";")
+        if scope.refs and not scope.persistent:
+            self.add(indent, "Ref " + ", ".join(f"t{s}" for s in scope.refs) + ";")
         if not loops:
             self.block(body, indent)
             return
@@ -1202,7 +1132,7 @@ class Emitter:
             # an identity or a membership test here too, where no label of the boxed body stands inside its statements (a
             # truth whose span a label stands in is no machine bool, `_truths`' barriers; a `bool taken` has no
             # initialiser, so a jump to a later label may pass its declaration, as it passes a counter's)
-            n = _branch_on_order(body, k, self.truths)
+            n = _branch_on_order(body, k, self.plan.truths)
             first = body[k]
             if (n and isinstance(first, G.Let) and isinstance(first.op, G.Compare) and first.op.op not in _ORDERINGS
                     and not any(j in loops or j - 1 in loops for j in range(k + 1, k + n)) and not any(j in ends for j in range(k, k + n))):
@@ -1216,27 +1146,18 @@ class Emitter:
 
     # ---- typed bodies (phase 2, the integer-loop slice; docs/typed-slice.md) ----
 
-    def typed(self, c: G.Code, marked: bool = False) -> tuple[list[str], frozenset[int]] | None:
+    def typed(self, c: G.Code, tb: TypedBody, marked: bool) -> tuple[list[str], frozenset[int]]:
         """A function's typed body as C++ lines (pipeline/l3, pipeline/l4; wf4 checked), and the boxed body's statements its
-        guards resume at; None where it has none (most code: the slice types integer loops)."""
-        if (self.prelude or self.unseen or self.inlined or c.kind != "function" or _direct(c) or c.qualname in self.refuse
-                or not typed_paths()):
-            return None
-        tb = typed_body(c, self.direct_arity, self.method_arity, self.init_arity, entry=id(c) in self.entered)
-        if tb is None:
-            return None
+        guards resume at."""
         tree = typed_cpp(tb, self.unit(c, marked))
         _wf4.check(tree, self.typed_known(tb.handed_temps), {f"boxed_{k}" for k in tb.resumes}, self.typed_bodies(), marked=marked)
         return _printer.stmts(tree, 1), tb.resumes
 
-    def loops(self, c: G.Code) -> dict[int, tuple[list[str], int]]:
+    def loops(self, c: G.Code, regions: tuple[L3.Region, ...]) -> dict[int, tuple[list[str], int]]:
         """A function with no typed body: its loop regions (pipeline/l3, the pass loop-regions; C3, Question 89's 1 B) as C++
         lines (wf4 checked), by the statement each begins at, with the statement of the loop each stands for."""
-        if (self.prelude or self.unseen or self.inlined or c.kind != "function" or _direct(c) or c.qualname in self.refuse
-                or not typed_paths()):
-            return {}
         out: dict[int, tuple[list[str], int]] = {}
-        for r in loop_regions(c, self.direct_arity, self.method_arity, self.init_arity):
+        for r in regions:
             tree = region_cpp(r, self.unit(c, self.marked), c.qualname)
             _wf4.check(tree, self.typed_known(r.handed_temps), {f"boxed_{r.start + 1}", f"after_{r.start}"}, self.typed_bodies(),
                        marked=self.marked)
@@ -1383,7 +1304,7 @@ class Emitter:
 
     def bools(self, body: tuple[G.Stmt, ...], indent: int) -> None:
         """A region's truths (`_truths`), declared where its temporaries are: machine bools, each assigned before it is read."""
-        names = sorted({self.tnames.get(n, n) for n in _assigned(body) if n in self.truths})
+        names = self.plan.scope(body).bools
         if names:
             self.add(indent, "bool " + ", ".join(f"truth{s}" for s in names) + ";")
 
@@ -1392,10 +1313,10 @@ class Emitter:
         the typed body resumes it. A goto may cross no declaration, so the boxed body's temporaries are declared before the
         typed body where a guard resumes inside the boxed body (a loop's), and after the entry's label where none does: then a
         typed return lets go of no empty temporary (each `Ref`'s destructor is a call in the boxed code)."""
-        temps = sorted(n for n in _assigned(body) if n not in self.views and n not in self.truths)
+        refs = self.plan.scope(body).refs
         self.bools(body, 1)                      # no initialiser: a goto may cross them
-        declare = "Ref " + ", ".join(f"t{s}" for s in sorted({self.tnames.get(n, n) for n in temps})) + ";" if temps else None
-        entry_only = resumes <= {0}
+        declare = "Ref " + ", ".join(f"t{s}" for s in refs) + ";" if refs else None
+        entry_only = self.plan.entry_only
         if declare and not entry_only:
             self.add(1, declare)
         self.out.extend(typed)
@@ -1419,7 +1340,7 @@ class Emitter:
     def block(self, body: tuple[G.Stmt, ...], indent: int) -> None:
         k = 0
         while k < len(body):
-            n = _branch_on_order(body, k, self.truths)
+            n = _branch_on_order(body, k, self.plan.truths)
             if n:
                 self.branch_on_order(body[k:k + n], indent)
             elif n := _counted_range(body, k, self.range_loads):
@@ -1457,7 +1378,7 @@ class Emitter:
         given = ", ".join(self.atom(x) for x in call.op.args)
         self.add(indent, f"{counted} = rt::range_here({self.atom(call.op.func)}, {{{given}}}, {at}, {step}, {left});")
         self.add(indent, f"if ({counted}) {{")
-        for i in sorted((i for i in call.op.moved if i >= 0), reverse=True):
+        for i in sorted((i for i in self.plan.moves[self.plan.index[id(call.op)]] if i >= 0), reverse=True):
             x = call.op.args[i]
             if isinstance(x, G.Temp):
                 self.add(indent + 1, f"{self.tn(x.n)} = Ref{{}};")
@@ -1507,7 +1428,7 @@ class Emitter:
             compare, releases, truth = window[0], window[1:-2], window[-2]
             assert isinstance(compare, G.Let) and isinstance(compare.op, G.Compare) and isinstance(truth, G.Let)
             here = f"{asked}({self.atom(compare.op.a)}, {self.atom(compare.op.b)}, {self.cn(truth.t.n)})"
-            if any(not (isinstance(r, G.Release) and r.t.n in self.views) for r in releases):
+            if any(not (isinstance(r, G.Release) and r.t.n in self.plan.views) for r in releases):
                 self.add(indent, f"if ({here}) {{")
                 for r in releases:
                     self.stmt(r, indent + 1)
@@ -1553,16 +1474,16 @@ class Emitter:
                 self.yield_from(value, f"{self.tn(t.n)} = std::move(gen1->sent);", indent)
             case G.Do(G.YieldFrom(value)) if self.flat:
                 self.yield_from(value, "gen1->sent = Ref{};", indent)
-            case G.Let(t, G.Load(ref, bound=bound)) if t.n in self.views:
-                if not bound:                    # the test stays at the load, before any effects in the span
+            case G.Let(t, G.Load(ref) as load) if t.n in self.plan.views:
+                if self.plan.index[id(load)] not in self.plan.bound:  # the test stays at the load
                     self.add(indent, f"rt::bound({self.vars[ref.id]}, {c_string(ref.id)});")
-            case G.Let(t, op) if t.n in self.truths:
+            case G.Let(t, op) if t.n in self.plan.truths:
                 self.add(indent, f"{self.cn(t.n)} = {self.truth(op)};")
             case G.Let(t, op):
                 self.add(indent, f"{self.tn(t.n)} = {self.op(op)};")
             case G.Do(op):
                 self.add(indent, f"{self.op(op)};")
-            case G.Release(t, _) if t.n in self.views or t.n in self.truths:
+            case G.Release(t, _) if t.n in self.plan.views or t.n in self.plan.truths:
                 pass                             # a view took nothing, and a truth holds nothing
             case G.Release(t, held):
                 self.add(indent, f"rt::release_held({self.tn(t.n)});" if held else f"{self.tn(t.n)} = Ref{{}};")
@@ -1580,7 +1501,7 @@ class Emitter:
                 for i, t in enumerate(targets):
                     self.add(indent + 1, f"{self.tn(t.n)} = std::move({arr}[{i}]);")
                 self.add(indent, "}")
-            case G.If(test, body, orelse) if test.n in self.truths:
+            case G.If(test, body, orelse) if test.n in self.plan.truths:
                 self.branch(self.cn(test.n), body, orelse, indent)
             case G.If(test, body, orelse):
                 self.branch(f"rt::test({self.tn(test.n)})", body, orelse, indent)
@@ -1591,7 +1512,8 @@ class Emitter:
                     self.add(indent, "} else {")
                     self.block(orelse, indent + 1)
                 self.add(indent, "}")
-            case G.Loop(body, holds, orelse):
+            case G.Loop(body, _, orelse):
+                edge = self.plan.loops[self.plan.index[id(s)]]
                 ended = self.aux("ended") if orelse else None
                 if ended and self.flat:
                     self.int_slots.append(ended)
@@ -1602,7 +1524,7 @@ class Emitter:
                 # out, and outside every try of the body: a for statement's third expression, exactly. A body that
                 # always returns, raises or breaks has no jump back
                 turns = self.looks and (G.falls_through(body) or G.leaves_by(body, G.Continue))
-                loop = _Exit("loop", holds=holds, ended=ended)
+                loop = _Exit("loop", holds=edge.holds, ended=ended)
                 # a break CPython compiles backward looks after the unwinding, at the jump; here that is after the loop,
                 # outside the handler's catch, before the else test and what follows (the flag says which break left).
                 # A loop in a finally block has two copies here as in CPython; in the exception's, its breaks jump forward
@@ -1614,10 +1536,8 @@ class Emitter:
                         self.add(indent, f"{loop.broke} = 0;")
                     else:
                         self.add(indent, f"bool {loop.broke} = false;")
-                synthetic = _synthetic_stored(body, self.hidden) if holds and self.hidden else set()
-                flat_loop = self.flat and bool(synthetic) and _yields(body)
                 inner = indent
-                if synthetic and not flat_loop:
+                if edge.unwind and not edge.folded:
                     self.add(indent, "try {")
                     inner += 1
                 self.add(inner, "for (;; BELLA_LOOK()) {" if turns else "for (;;) {")
@@ -1625,22 +1545,11 @@ class Emitter:
                 self.block(body, inner + 1)
                 self.exits.pop()
                 self.add(inner, "}")
-                if flat_loop:
-                    # Append after the inner loops, before the enclosing row drops its own values.
-                    drops = self.drops.setdefault(self.cur, _Drops())
-                    drops.loops.extend(self.clears_of(body))
-                    drops.loops.extend(self.tn(h.n) for h in holds)
-                elif synthetic:
+                if edge.folded:
+                    self.drops.setdefault(self.cur, _Drops()).loops.extend(edge.unwind)
+                elif edge.unwind:
                     self.add(indent, "} catch (...) {")
-                    # The enclosing region still owns these slots. As in region(), omit views and bools, and
-                    # use the actual declaration order, since several temporaries may share one slot.
-                    slots = {self.tnames.get(n, n) for n in _assigned(body) if n not in self.views and n not in self.truths}
-                    for slot in sorted(slots, reverse=True):
-                        self.add(indent + 1, f"t{slot} = Ref{{}};")
-                    for name in sorted(synthetic, key=_creation, reverse=True):
-                        self.add(indent + 1, f"{self.vars[name]} = rt::none_ref();")
-                    for h in holds:
-                        self.add(indent + 1, f"{self.tn(h.n)} = Ref{{}};")
+                    self.out.extend(self.clear_slots(edge.unwind, indent + 1))
                     self.add(indent + 1, "throw;")
                     self.add(indent, "}")
                 if loop.broke:
@@ -1732,7 +1641,7 @@ class Emitter:
             self.add(indent, f"cur1 = {ex.restore};")
 
     def try_(self, s: G.Try, indent: int) -> None:
-        if self.flat and _yields((s,)):
+        if self.flat and id(s) in self.plan.index:
             self.flat_try(s, indent)
             return
         if self.flat:                            # a case label may follow: what it declares stays in a block of its own
@@ -1762,7 +1671,7 @@ class Emitter:
         e = self.aux("e")
         self.add(indent + 1, f"}} catch (rt::PyError& {e}) {{")
         self.add(indent + 2, f"frame.arrived({e});                     // recorded where it arrived (RL-221)")
-        for name in sorted(_synthetic_stored(s.body, self.hidden), key=_creation, reverse=True):
+        for name in self.plan.scope(s.body).hidden:
             self.add(indent + 2, f"{self.vars[name]} = rt::none_ref();")   # stack values (RL-186)
         self.add(indent + 2, f"rt::Handling {self.aux('h')}({e}.exc);")
         self.handling.append(None)
@@ -1779,7 +1688,7 @@ class Emitter:
         if returning:
             # Only an exception leaving the block cancels the return. The block's Refs have unwound already.
             self.add(indent + 1, "} catch (...) {")
-            for name in sorted(_synthetic_stored(s.finalbody, self.hidden), key=_creation, reverse=True):
+            for name in self.plan.scope(s.finalbody).hidden:
                 self.add(indent + 2, f"{self.vars[name]} = rt::none_ref();")
             self.add(indent + 2, f"if ({flag} == {_RETURN}) ret = Ref{{}};")
             self.add(indent + 2, "throw;")
@@ -1804,7 +1713,7 @@ class Emitter:
         self.region(s.body, indent + 1)
         self.add(indent, f"}} catch (rt::PyError& {e}) {{")
         self.add(indent + 1, f"frame.arrived({e});                     // recorded where it arrived (RL-221)")
-        synthetic = sorted(_synthetic_stored(s.body, self.hidden), key=_creation, reverse=True)
+        synthetic = self.plan.scope(s.body).hidden
         for name in synthetic:                   # stack values die during unwinding (RL-186)
             self.add(indent + 1, f"{self.vars[name]} = rt::none_ref();")
         if s.orelse:
@@ -1949,7 +1858,7 @@ class Emitter:
     def op(self, o: G.Op) -> str:
         a = self.atom
         match o:
-            case G.Load(ref, bound=True):
+            case G.Load(ref) if self.plan.index[id(o)] in self.plan.bound:
                 return f"Ref::share({self.vars[ref.id]}.get())"
             case G.Load(ref):
                 return self.load(ref)
@@ -1971,9 +1880,9 @@ class Emitter:
                 return f"rt::inplace(rt::BinOp::{_BINARY[op.rstrip('=')]}, {a(x)}, {a(y)})"
             case G.Unary(op, x):
                 return f"rt::{_UNARY[op]}({a(x)})"
-            case G.Not(G.Temp(n)) if n in self.truths:
+            case G.Not(G.Temp(n)) if n in self.plan.truths:
                 return f"Ref::steal(rt::boolean(!{self.cn(n)}))"
-            case G.Truth(G.Temp(n)) if n in self.truths:
+            case G.Truth(G.Temp(n)) if n in self.plan.truths:
                 return f"Ref::steal(rt::boolean({self.cn(n)}))"
             case G.Not(x):
                 return f"Ref::steal(rt::boolean(!rt::is_true_obj({a(x)})))"
@@ -2014,7 +1923,8 @@ class Emitter:
                     counted, at, step, left = self.counted[it.n]
                     return f"({counted} ? rt::range_step({at}, {step}, {left}) : rt::for_next({a(it)}))"
                 return f"rt::for_next({a(it)})"
-            case G.Call(f, args, kw, moved, method):
+            case G.Call(f, args, kw, _, method):
+                moved = self.plan.moves[self.plan.index[id(o)]]
                 # a moved argument is handed over (its Ref emptied), the call taking it or letting go of it (Question 30)
                 given = [f"{self.tn(x.n)}.release()" if i in moved and isinstance(x, G.Temp) else a(x)
                          for i, x in enumerate([*args, *(v for _, v in kw)])]
@@ -2035,7 +1945,8 @@ class Emitter:
                 if mask or callable_handed:      # the positional arguments, then the keywords' values
                     return f"rt::invoke_kw_moving({callee}, {{{', '.join(given)}}}, {{{names}}}{tail})"
                 return f"rt::invoke_kw({a(f)}, {{{', '.join(given)}}}, {{{names}}})"
-            case G.CallEx(f, args, kwargs, moved):
+            case G.CallEx(f, args, kwargs):
+                moved = self.plan.moves[self.plan.index[id(o)]]
                 def ex(i: int, x: G.Atom | None) -> str:   # a moved tuple or dict is handed over (Question 30)
                     return f"{self.tn(x.n)}.release()" if i in moved and isinstance(x, G.Temp) else a(x)
                 handed = sum(1 << i for i in moved)
@@ -2150,26 +2061,6 @@ def _nested_codes(body: tuple[G.Stmt, ...]) -> Iterator[G.Code]:
                 yield from _nested_codes(h.body)
 
 
-_TEMP = re.compile(r"^t\d+$")
-
-
-def _yields(body: tuple[G.Stmt, ...]) -> bool:
-    """These statements suspend the generator somewhere, a function they make being another's."""
-    for s in body:
-        match s:
-            case G.Let(_, G.Yield() | G.YieldFrom()) | G.Do(G.Yield() | G.YieldFrom()):
-                return True
-            case G.If() | G.IfEnd() | G.Loop():
-                if _yields(s.body) or _yields(s.orelse):
-                    return True
-            case G.Try():
-                if _yields(s.body) or _yields(s.orelse) or _yields(s.finalbody):
-                    return True
-                if any(_yields(h.match) or _yields(h.body) for h in s.handlers):
-                    return True
-    return False
-
-
 def _looking_break(stmts: tuple[G.Stmt, ...]) -> bool:
     """A break that looks (Break.looks) belongs to the loop these statements are the body of (as G.leaves_by)."""
     for s in stmts:
@@ -2184,300 +2075,6 @@ def _looking_break(stmts: tuple[G.Stmt, ...]) -> bool:
     return False
 
 
-def _all_assigned(body: tuple[G.Stmt, ...]) -> set[int]:
-    """The temporaries these statements assign that live in a generator's slots, a region that does not yield being its
-    own (its temporaries are on the C++ stack, and unwinding drops them)."""
-    if not _yields(body):
-        return set()
-    out = _assigned(body)
-    for s in body:
-        if isinstance(s, (G.If, G.IfEnd, G.Loop)):
-            out |= _all_assigned(s.body) | _all_assigned(s.orelse)
-        elif isinstance(s, G.Try):
-            out |= _all_assigned(s.body) | _all_assigned(s.orelse) | _all_assigned(s.finalbody)
-            for h in s.handlers:
-                out |= _all_assigned(h.match) | _all_assigned(h.body)
-    return out
-
-
-def _assigned(body: tuple[G.Stmt, ...]) -> set[int]:
-    """The temporaries a region assigns, nested regions excluded (a try body, a handler and a
-    finally block own theirs); if-branches and loops belong to the region."""
-    out: set[int] = set()
-    for s in body:
-        if isinstance(s, G.Let):
-            out.add(s.t.n)
-        elif isinstance(s, G.Unpack):
-            out.update(t.n for t in s.targets)
-        if isinstance(s, (G.If, G.IfEnd, G.Loop)):
-            out |= _assigned(s.body) | _assigned(s.orelse)
-    return out
-
-
-def _views(code: G.Code, barriers: set[int]) -> dict[int, str]:
-    """Each temporary the pass `views` marked (`Load.view`, pipeline/l2/views.py; wf2 checked), with its local: written as
-    the local itself where it is used. A mark is a leave, not a duty, and two kinds are written as loads that count: one
-    in a code that is no function's or lambda's (a generator's temporaries are the generator's slots; the pass marks none
-    there), and one whose span a label of the boxed body stands in (`barriers`: the statements of the body a typed body
-    resumes at, and where a loop region stands, resumes and ends), since a jump to that label has not passed the load's
-    test."""
-    if code.kind not in ("function", "lambda"):
-        return {}
-    found: dict[int, str] = {}
-    for body in _view_lists(code.body):
-        top = body is code.body
-        for i, s in enumerate(body):
-            if isinstance(s, G.Let) and isinstance(s.op, G.Load) and s.op.view:
-                end = next((j for j in range(i + 1, len(body)) if isinstance(r := body[j], G.Release) and r.t.n == s.t.n), len(body))
-                if not (top and any(i < p <= end for p in barriers)):
-                    found[s.t.n] = s.op.ref.id
-    return found
-
-
-def _truths(code: G.Code, barriers: set[int]) -> frozenset[int]:
-    """The temporaries of `code` that are a truth and nothing else, each held in a machine bool: every assignment of one is
-    a truth asked (`Truth`), a `not` (`Not`) or a copy of another such temporary (`Copy`: the operand that decided an `and`
-    or `or` of a condition), and every use is an `If`'s test, a `Truth` or `Not` operand, such a copy's source, or its
-    release. Such a temporary holds True or False and only branches read it: the bool object's truth is itself and runs
-    nothing, and letting go of it lets go of nothing. None in a generator (its temporaries are the generator's slots), and
-    none whose span a label of the boxed body stands in (`barriers`, as for `_views`): a jump to that label would not have
-    passed its assignment."""
-    if code.kind == "generator" or not truths_on():
-        return frozenset()
-    made: set[int] = set()
-    spoiled: set[int] = set()                    # assigned or used as an object
-    copies: list[tuple[int, int]] = []           # (the copy, its source)
-    where: dict[int, list[int]] = {}             # the statements of the body, by index, in which each temporary stands
-
-    def objects(x: object) -> None:
-        if isinstance(x, G.Temp):
-            spoiled.add(x.n)
-        elif isinstance(x, tuple):
-            for y in x:
-                objects(y)
-        elif dataclasses.is_dataclass(x) and not isinstance(x, (type, G.Code)):
-            for f in dataclasses.fields(x):
-                objects(getattr(x, f.name))
-
-    def walk(body: tuple[G.Stmt, ...], top: int | None) -> None:
-        for i, s in enumerate(body):
-            at = i if top is None else top
-            mentioned: list[int] = []
-            match s:
-                case G.Let(t, G.Truth(a)) | G.Let(t, G.Not(a)):
-                    made.add(t.n)
-                    mentioned = [t.n] + ([a.n] if isinstance(a, G.Temp) else [])
-                case G.Let(t, G.Copy(a)) if isinstance(a, G.Temp):
-                    made.add(t.n)
-                    copies.append((t.n, a.n))
-                    mentioned = [t.n, a.n]
-                case G.Release(t, _):
-                    mentioned = [t.n]
-                case G.If(test, inner, orelse):
-                    mentioned = [test.n]
-                    walk(inner, at)
-                    walk(orelse, at)
-                case G.IfEnd(t, inner, orelse):
-                    spoiled.add(t.n)
-                    walk(inner, at)
-                    walk(orelse, at)
-                case G.Loop(inner, holds, orelse):
-                    objects(holds)
-                    walk(inner, at)
-                    walk(orelse, at)
-                case G.Try(inner, handlers, orelse, finalbody):
-                    for part in (inner, orelse, finalbody):
-                        walk(part, at)
-                    for h in handlers:
-                        walk(h.match, at)
-                        walk(h.body, at)
-                        objects(h.type)
-                case _:                          # a Let of anything else and every other statement: objects
-                    objects(s)
-            for n in mentioned:
-                where.setdefault(n, []).append(at)
-
-    walk(code.body, None)
-    found = {n for n in made - spoiled if not any(min(where[n]) < p <= max(where[n]) for p in barriers)}
-    while True:                                  # a copy is a truth where its source is one, and a source copied into an
-        gone = ({c for c, a in copies if c in found and a not in found}       # object's temporary is an object too
-                | {a for c, a in copies if a in found and c not in found})
-        if not gone:
-            return frozenset(found)
-        found -= gone
-
-
-class _LiveAtDefs(_wf2._Checker):
-    """wf2's walk with its lifetimes, keeping what is live where each temporary is assigned: per code object, the
-    temporaries live just before the assignment (an operation's operands among them, which it releases after). A
-    temporary may be assigned in more than one place (a conditional expression's value, in each branch): what is live at
-    any of them."""
-
-    def __init__(self) -> None:
-        super().__init__(lifetimes=True)
-        self.at: dict[int, dict[int, frozenset[int]]] = {}
-
-    def define(self, code: G.Code, live: set[int], t: G.Temp) -> None:
-        seen = self.at.setdefault(id(code), {})
-        seen[t.n] = seen.get(t.n, frozenset()) | live
-        super().define(code, live, t)
-
-
-class _NoReuse(Exception):
-    """The live sets do not order a region's temporaries (wf2 would have refused the code): each keeps a slot of its own."""
-
-
-def _temp_slots(code: G.Code, live_at: dict[int, frozenset[int]]) -> dict[int, int]:
-    """Each temporary's slot, the number its C++ variable is named by (Question 70's cost item: a frame the size of its deepest
-    expression, not of its length). A region (`_assigned`: a function's body, a try body, a handler's match and body, an
-    `else` block, a `finally` block) declares its slots at its start, so unwinding destroys the later declared first; a
-    temporary takes the slot after the highest one live where it is assigned, so that the temporaries live together are
-    declared in the order they were made, and unwinding still lets go of the newest first. A slot is taken again only
-    once whatever had it was released or consumed, which empties its Ref. A region inside another numbers its slots after
-    those of the regions around it, so no name is hidden; regions side by side share their numbers, as the C++ compiler
-    shares their storage."""
-    slots: dict[int, int] = {}
-    method_pairs = _method_pairs(code.body)
-    reserved = _reserved_temps(code.body)
-
-    def region(body: tuple[G.Stmt, ...], base: int) -> int:
-        own = _assigned(body)
-        before: dict[int, frozenset[int]] = {}
-        for t in own:
-            seen = live_at.get(t)
-            if seen is None:                     # not walked: no ordering known
-                raise _NoReuse
-            before[t] = seen & own
-        # a method load's function before its object, which is made first: the object takes the slot above the function's,
-        # so unwinding lets go of it first, as CPython's method form does (RL-1208). The function's slot is free when its
-        # load fills it (above every other temporary live there), and whatever is made while the two are live goes above both
-        for m, o in method_pairs.items():
-            if m in before and o in before[m]:
-                before[m] = before[m] - {o}
-                before[o] = before[o] | {m}
-        # a chain's middle operand below the left operand of its comparison, which is made first (to-anf numbers the middle
-        # one's temporary before it: RL-1297), so unwinding lets go of the left one first, as CPython does of the value above
-        # (SWAP 2, COPY 2). It takes its slot above the older temporaries live where it is assigned and below the newer ones:
-        # the left operand, and the operands of the operation that makes it, which are let go of as it is assigned and
-        # stand above the left one already
-        # An augmented store reserves the same lower slot for the result of InPlace, below
-        # the owner and key. Its slot stays empty if evaluating the right operand raises.
-        for m in reserved:
-            if m in before:
-                newer = {p for p in before[m] if p > m}
-                before[m] = before[m] - newer
-                for p in newer:
-                    before[p] = before[p] | {m}
-        # each after every temporary live where it is assigned (the lowest number first among those ready); a temporary
-        # assigned in two branches may come after one made later than its number says
-        local: dict[int, int] = {}
-        waiting = set(own)
-        while waiting:
-            ready = [t for t in waiting if before[t] <= local.keys()]
-            if not ready:                        # a cycle: wf2 would have refused it
-                raise _NoReuse
-            t = min(ready)
-            local[t] = 1 + max((local[p] for p in before[t]), default=0)
-            waiting.discard(t)
-        count = max(local.values(), default=0)
-        slots.update((t, base + s) for t, s in local.items())
-        for s in _tries(body):
-            inner = base + count
-            for part in (s.body, s.orelse, s.finalbody):
-                region(part, inner)
-            for h in s.handlers:                 # a handler's body, and the next handler, are inside its match's block
-                inner += region(h.match, inner)
-                region(h.body, inner)
-        return count
-
-    try:
-        region(code.body, 0)
-    except _NoReuse:
-        return {}
-    return slots
-
-
-def _method_pairs(body: object) -> dict[int, int]:
-    """Each method load's temporary and its object's (L2's GetAttr.method), in a body and the blocks inside it; code objects
-    inside are not entered, their temporaries being their own."""
-    out: dict[int, int] = {}
-    if isinstance(body, G.Code):
-        return out
-    if isinstance(body, G.Let) and isinstance(body.op, G.GetAttr) and body.op.method and isinstance(body.op.obj, G.Temp):
-        out[body.t.n] = body.op.obj.n
-    if isinstance(body, tuple):
-        for x in body:
-            out.update(_method_pairs(x))
-    elif dataclasses.is_dataclass(body) and not isinstance(body, type):
-        for f in dataclasses.fields(body):
-            out.update(_method_pairs(getattr(body, f.name)))
-    return out
-
-
-def _reserved_temps(body: object) -> set[int]:
-    """Temporaries numbered before operands made earlier. A chain reserves its middle
-    operand before the left one, and an augmented attribute or item store its result
-    before loading the target. Nested code objects have their own numbering."""
-    out: set[int] = set()
-    if isinstance(body, G.Code):
-        return out
-    if isinstance(body, G.Let) and isinstance(body.op, G.Compare) and isinstance(body.op.a, G.Temp) \
-            and isinstance(body.op.b, G.Temp) and body.op.b.n < body.op.a.n:
-        out.add(body.op.b.n)
-    if isinstance(body, G.Let) and isinstance(body.op, G.InPlace) and isinstance(body.op.a, G.Temp) and body.t.n < body.op.a.n:
-        out.add(body.t.n)
-    if isinstance(body, tuple):
-        for x in body:
-            out |= _reserved_temps(x)
-    elif dataclasses.is_dataclass(body) and not isinstance(body, type):
-        for f in dataclasses.fields(body):
-            out |= _reserved_temps(getattr(body, f.name))
-    return out
-
-
-def _tries(body: tuple[G.Stmt, ...]) -> Iterator[G.Try]:
-    """The try statements of a region, those in its ifs and loops included (`_assigned`'s walk)."""
-    for s in body:
-        if isinstance(s, G.Try):
-            yield s
-        elif isinstance(s, (G.If, G.IfEnd, G.Loop)):
-            yield from _tries(s.body)
-            yield from _tries(s.orelse)
-
-
-def _synthetic_stored(body: tuple[G.Stmt, ...], hidden: frozenset[str]) -> set[str]:
-    out: set[str] = set()
-    for s in body:
-        if isinstance(s, G.Store) and s.ref.id in hidden:
-            out.add(s.ref.id)
-        for name in ("body", "orelse", "finalbody"):
-            out |= _synthetic_stored(getattr(s, name, ()), hidden)
-        if isinstance(s, G.Try):
-            for h in s.handlers:
-                out |= _synthetic_stored(h.match, hidden) | _synthetic_stored(h.body, hidden)
-    return out
-
-
-def _creation(name: str) -> int:
-    digits = len(name) - len(name.rstrip("0123456789"))
-    return int(name[-digits:]) if digits else -1
-
-
-def _frame_locals(c: G.Code) -> list[str]:
-    names = [*c.varnames, *(n for n in c.cellvars if n not in c.varnames), *c.freevars]
-    if c.kind == "generator":
-        # A suspended frame object takes the physical slots, a running one the guard's. Keep the same
-        # prefix for the code record's local indices in both, including the generator expression's .0.
-        stack = _hidden(c) - {p.name for p in c.params if p.public}
-        names.sort(key=stack.__contains__)
-    return names
-
-
-def _hidden(code: G.Code) -> frozenset[str]:
-    hidden = dict(code.meta).get("hidden", frozenset())
-    return frozenset(n for n in hidden if isinstance(n, str)) if isinstance(hidden, frozenset) else frozenset()
-
-
 def _has_try(body: tuple[G.Stmt, ...]) -> bool:
     """Whether a `try` stands anywhere in a code's statements (a `with` is one), the code objects inside left out."""
     for s in body:
@@ -2485,24 +2082,6 @@ def _has_try(body: tuple[G.Stmt, ...]) -> bool:
             return True
         if isinstance(s, (G.If, G.IfEnd, G.Loop)) and (_has_try(s.body) or _has_try(s.orelse)):
             return True
-    return False
-
-
-def _returns_through_finally(body: tuple[G.Stmt, ...], in_finally: bool = False) -> bool:
-    for s in body:
-        if isinstance(s, G.Return) and in_finally:
-            return True
-        if isinstance(s, G.Try):
-            inside = in_finally or bool(s.finalbody)
-            if _returns_through_finally(s.body, inside) or _returns_through_finally(s.orelse, inside):
-                return True
-            if any(_returns_through_finally(h.body, inside) for h in s.handlers):
-                return True
-            if _returns_through_finally(s.finalbody, in_finally):
-                return True
-        elif isinstance(s, (G.If, G.IfEnd, G.Loop)):
-            if _returns_through_finally(s.body, in_finally) or _returns_through_finally(s.orelse, in_finally):
-                return True
     return False
 
 

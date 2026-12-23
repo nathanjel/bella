@@ -332,7 +332,7 @@ def lowered_unit(source: str, filename: str, namespace: str, mode: str = "exec",
     the same for every program that imports them, and lowering them takes seconds each time. The
     compiler's macros are part of it: they decide which names the emitter escapes; and the oracle's types of a module of the
     program's own (C1), which the passes check (wf2) and the emitter will read."""
-    key = _key(source.encode(), filename.encode(), namespace.encode(), mode.encode(), " ".join(sorted(future)).encode(), *_pipeline_bytes(),
+    key = _key(source.encode(), filename.encode(), namespace.encode(), mode.encode(), " ".join(sorted(future)).encode(), *_lowering_inputs(),
                " ".join(sorted(header_macros())).encode(), b"looks" if looks else b"no looks", b"unseen" if unseen else b"seen",
                repr(refuse).encode(), repr(typed or ()).encode(), _compiler_identity(CXX), b"typed" if typed_paths() else b"boxed",
                *_ways())
@@ -390,7 +390,7 @@ def annotate_entries(source: str, filename: str, namespace: str) -> tuple[list[E
     finds its entry point by its code's file, qualified name and first line, which CPython's positions disambiguate and this
     key does not: an evaluator whose key another code object of the module has is declined. Kept under build/compiled/entries
     by what decides it, as a lowered unit is."""
-    key = _key(source.encode(), filename.encode(), namespace.encode(), *_pipeline_bytes(), " ".join(sorted(header_macros())).encode(),
+    key = _key(source.encode(), filename.encode(), namespace.encode(), *_lowering_inputs(), " ".join(sorted(header_macros())).encode(),
                b"typed" if typed_paths() else b"boxed", *_ways())      # the switches that decide a unit's text (review A82)
     kept = BUILD / "entries" / f"{namespace.replace('::', '_')}-{key}.json"
     if kept.exists():
@@ -451,6 +451,12 @@ def _key(*parts: bytes) -> str:
     for p in parts:
         h.update(_digest(p))
     return h.hexdigest()[:16]
+
+
+def _lowering_inputs() -> tuple[bytes, ...]:
+    """A checked build may reuse a checked lowering. Native objects depend on the very same text."""
+    parts = _pipeline_bytes()
+    return (*parts, b"checked L4 layout") if os.environ.get("BELLA_CHECK_LAYOUT") == "on" else parts
 
 
 @cache
@@ -541,7 +547,7 @@ def _prelude_key(p: Path) -> str:
     Another prelude's edit that leaves the set as it was lowers none again."""
     return _key(p.read_bytes(), p.name.encode(), json.dumps(bootstrap_frames().get(p.name), sort_keys=True).encode(),
                 json.dumps(bootstrap_class_lines().get(p.name), sort_keys=True).encode(), " ".join(sorted(prelude_state())).encode(),
-                " ".join(sorted(header_macros())).encode(), *_pipeline_bytes(), *_ways())
+                " ".join(sorted(header_macros())).encode(), *_lowering_inputs(), *_ways())
 
 
 def _kept_prelude(p: Path) -> Path:
