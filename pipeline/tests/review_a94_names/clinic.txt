@@ -1,0 +1,134 @@
+import _json
+import _thread
+import _warnings
+import json
+import json.scanner
+import time
+import warnings
+import zlib
+
+
+class Index:
+    def __init__(self, value):
+        self.value = value
+
+    def __index__(self):
+        events.append("index")
+        if self.value is None:
+            raise ZeroDivisionError
+        return self.value
+
+
+events = []
+scanner = json.scanner.c_make_scanner(json.JSONDecoder())
+
+
+def check(name, call, *args):
+    events.clear()
+    try:
+        result = type(call(*args)).__name__
+    except Exception as exc:
+        result = type(exc).__name__ + " " + ascii(str(exc))
+    print(name, events, result)
+
+
+check("get_clock_info", lambda: time.get_clock_info(None))
+check("pthread", lambda: time.pthread_getcpuclockid(None))
+check("encoder.key", lambda: _json.make_encoder(None, 5, None, None, None, None, None, None, None))
+check("encoder.item", lambda: _json.make_encoder(None, 5, None, None, ":", None, None, None, None))
+check("scanner", lambda: scanner(None, 0))
+check("warn_explicit", lambda: _warnings.warn_explicit("m", UserWarning, None, 1))
+check("warn", lambda: _warnings.warn("m", skip_file_prefixes=None))
+check("crc32_combine", lambda: zlib.crc32_combine(5, 5, None))
+check("adler32_combine", lambda: zlib.adler32_combine(5, 5, None))
+check("clock_getres", lambda: time.clock_getres(2**63))
+check("pthread.failure", lambda: time.pthread_getcpuclockid(Index(None)))
+check("pthread.ident", lambda: time.pthread_getcpuclockid(Index(_thread.get_ident())))
+
+# "k" accepts __index__, masks to unsigned long and warns for values that do not fit.
+# Only the live thread's ID may reach pthread_getcpuclockid.
+ident = _thread.get_ident()
+with warnings.catch_warnings():
+    warnings.simplefilter("error", DeprecationWarning)
+    for offset in (-2**64, 0, 2**64):
+        for value in (ident + offset, Index(ident + offset)):
+            check("pthread.mask", time.pthread_getcpuclockid, value)
+check("pthread.invalid", time.pthread_getcpuclockid, Index("invalid"))
+
+
+# Make the warning category and message observable on both sides.
+warnings.simplefilter("error")
+
+
+def sweep(calls, bounds):
+    for name, call in calls:
+        for i, value in enumerate((None, Index(None), Index("invalid"), Index(2**63), Index(-2**63-1),
+                                   -2**63-1, 2**63, 2**100, *bounds)):
+            check(name + "." + str(i), call, value)
+
+
+# PyLong_AsInt and PyArg_ParseTuple "i" differ at a C long overflow. The clock
+# setters receive only invalid arguments, before any system call.
+ints = (-2**31-1, 2**31)
+sweep([
+    ("clock_gettime", time.clock_gettime),
+    ("clock_gettime_ns", time.clock_gettime_ns),
+    ("clock_getres", time.clock_getres),
+    ("clock_settime", lambda v: time.clock_settime(v, None)),
+    ("clock_settime_ns", lambda v: time.clock_settime_ns(v, None)),
+    ("warn_explicit.lineno", lambda v: _warnings.warn_explicit("m", UserWarning, "x", v)),
+    ("compress.level", lambda v: zlib.compress(b"", v)),
+    ("compress.wbits", lambda v: zlib.compress(b"", wbits=v)),
+    ("decompress.wbits", lambda v: zlib.decompress(b"", v)),
+    ("compressobj.level", lambda v: zlib.compressobj(level=v)),
+    ("compressobj.method", lambda v: zlib.compressobj(method=v)),
+    ("compressobj.wbits", lambda v: zlib.compressobj(wbits=v)),
+    ("compressobj.memLevel", lambda v: zlib.compressobj(memLevel=v)),
+    ("compressobj.strategy", lambda v: zlib.compressobj(strategy=v)),
+    ("compress.flush", lambda v: zlib.compressobj().flush(v)),
+    ("decompressobj.wbits", lambda v: zlib.decompressobj(v)),
+    ("_ZlibDecompressor.wbits", lambda v: zlib._ZlibDecompressor(v)),
+], ints)
+
+# gettmarg parses nine C ints and, for struct_time, a long offset.
+fields = (2000, 1, 1, 0, 0, 0, 5, 1, 0)
+for label, convert in (("asctime", time.asctime), ("strftime", lambda t: time.strftime("%Y", t)),
+                       ("mktime", time.mktime)):
+    for pos in range(9):
+        sweep([(label + str(pos), lambda v: convert(fields[:pos] + (v,) + fields[pos+1:]))], ints)
+    sweep([(label + ".offset", lambda v: convert(time.struct_time(fields + (None, v))))], ())
+
+sweep([
+    ("clock_settime_ns.time", lambda v: time.clock_settime_ns(-1, v)),
+    ("clock_settime.time", lambda v: time.clock_settime(-1, v)),
+    ("sleep", time.sleep),
+    ("ctime", time.ctime),
+    ("localtime", time.localtime),
+    ("gmtime", time.gmtime),
+], ())
+
+# Py_ssize_t and the lengths of the two combine functions. Include in-range
+# negative lengths to distinguish a value check from a conversion overflow.
+encoder = _json.make_encoder(None, None, _json.encode_basestring, None, ":", ",", False, False, False)
+sweep([
+    ("warn.stacklevel", lambda v: _warnings.warn("m", stacklevel=v)),
+    ("scanstring.end", lambda v: _json.scanstring('""', v)),
+    ("scanner.idx", lambda v: scanner("1", v)),
+    ("encoder.level", lambda v: encoder(1, v)),
+    ("decompress.bufsize", lambda v: zlib.decompress(b"", bufsize=v)),
+    ("decompress.max_length", lambda v: zlib.decompressobj().decompress(b"", v)),
+    ("decompress.flush", lambda v: zlib.decompressobj().flush(v)),
+    ("_ZlibDecompressor.max_length", lambda v: zlib._ZlibDecompressor().decompress(b"", v)),
+    ("adler32_combine.length", lambda v: zlib.adler32_combine(0, 0, v)),
+    ("crc32_combine.length", lambda v: zlib.crc32_combine(0, 0, v)),
+], (-1, Index(-1)))
+
+# unsigned_int(bitwise=True)
+sweep([
+    ("adler32.value", lambda v: zlib.adler32(b"", v)),
+    ("crc32.value", lambda v: zlib.crc32(b"", v)),
+    ("adler32_combine.a", lambda v: zlib.adler32_combine(v, 0, 1)),
+    ("adler32_combine.b", lambda v: zlib.adler32_combine(0, v, 1)),
+    ("crc32_combine.a", lambda v: zlib.crc32_combine(v, 0, 1)),
+    ("crc32_combine.b", lambda v: zlib.crc32_combine(0, v, 1)),
+], (-2**31-1, 2**32))

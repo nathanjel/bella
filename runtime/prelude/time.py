@@ -19,6 +19,7 @@ try:
     _sys                                         # noqa: B018  # posix.cpp: one C library call by name
     _bella_module_set                            # noqa: B018  # PyModule_Add on the module itself, once imported (tzset)
     _number_index                                # noqa: B018  # PyNumber_Index
+    _warn                                        # noqa: B018  # PyErr_WarnEx(category, message, 1)
     _as_double                                   # noqa: B018  # PyFloat_AsDouble
     _has_slot                                    # noqa: B018  # a slot of the type, by its own MRO and dicts: the runtime's (RL-644)
 except NameError:
@@ -40,6 +41,7 @@ except NameError:
     _bella_bootstrap: Callable[..., Any] = _missing
     _structseq: Callable[..., Any] = _missing
     _sys: Callable[..., Any] = _missing
+    _warn: Callable[..., Any] = _missing
     _bella_module_set: Callable[..., Any] = _missing
 
     def _tp_name(o: object) -> str:
@@ -332,10 +334,13 @@ def pthread_getcpuclockid(*args: object, **kwds: object) -> int:
 
 Return the clk_id of a thread's CPU time clock."""
     _varargs("pthread_getcpuclockid", args, kwds, 1, 1)
-    if not issubclass(type(args[0]), int):        # "k": an int (no __index__), masked to unsigned long
+    # PyArg_ParseTuple "k": PyIndex_Check before PyLong_AsNativeBytes with ALLOW_INDEX and UNSIGNED_BUFFER.
+    if not _has_slot(args[0], "__index__"):
         raise TypeError(_parsed_argument_message("pthread_getcpuclockid() argument 1 must be int, not ", args[0]))
-    thread_id = int.__index__(args[0]) & (2**64 - 1)  # type: ignore[arg-type]
-    result = _sys("pthread_getcpuclockid", thread_id)
+    thread_id = _index(args[0])
+    if not -(2**63) <= thread_id < 2**64:
+        _warn("integer value out of range", "DeprecationWarning")
+    result = _sys("pthread_getcpuclockid", thread_id & (2**64 - 1))
     if type(result) is int:
         _fail(-result)
     return result[0]

@@ -18,6 +18,66 @@ class Borrowed:
     tail = 42
 
 print(Borrowed.other is Owner.z)
+class SlottedBorrower:
+    __slots__ = ("own", "__dict__", "__weakref__")
+    other = Owner.z
+    tail = 42
+
+class SubOwner(Owner):
+    other = Owner.z
+    tail = 42
+
+class SubBorrowed(Borrowed):
+    pass
+
+for cls in (Borrowed, SlottedBorrower, SubOwner, SubBorrowed):
+    print(cls.__name__, list(cls.__dict__), list(vars(cls)), dir(cls))
+    print(cls.other is Owner.z, cls.other.__objclass__ is Owner)
+
+for obj in (Owner(), Borrowed(), SlottedBorrower(), SubOwner(), SubBorrowed()):
+    print(type(obj).__name__)
+    member = Borrowed.other
+    for operation in ("get", "set", "read", "write", "again"):
+        try:
+            if operation == "get":
+                print(operation, member.__get__(obj))
+            elif operation == "set":
+                member.__set__(obj, 7)
+                print(operation, obj.z)
+            elif operation == "read":
+                print(operation, obj.other)
+            elif operation == "write":
+                obj.other = 9
+                print(operation, obj.other)
+            else:
+                print(operation, member.__get__(obj))
+        except Exception as exc:
+            print(operation, type(exc).__name__)
+
+try:
+    class Conflict:
+        __slots__ = ("other",)
+        other = Owner.z
+except ValueError as exc:
+    print("conflict", type(exc).__name__)
+else:
+    raise AssertionError
+
+del Borrowed.other
+print(list(Borrowed.__dict__), list(vars(Borrowed)), dir(Borrowed))
+print(hasattr(Borrowed, "other"), hasattr(SubBorrowed, "other"), SubOwner.other is Owner.z)
+
+for base in (object, Owner):
+    for slots in (None, (), ("mine",)):
+        for place in range(4):
+            ns = {}
+            if slots is not None:
+                ns["__slots__"] = slots
+            for i in range(4):
+                ns["v" + str(i)] = Owner.z if i == place else i
+            made = type("Made", (base,), ns)
+            print(base.__name__, slots, place, list(vars(made)))
+
 class SlotSource:
     def __iter__(self):
         namespace.clear()

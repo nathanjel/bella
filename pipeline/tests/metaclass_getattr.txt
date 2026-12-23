@@ -1,0 +1,160 @@
+# mypy: ignore-errors
+events = []
+
+
+class Missing(AttributeError):
+    pass
+
+
+def produced():
+    return "called"
+
+
+def fallback():
+    return "fallback"
+
+
+def answer(source, mode):
+    events.append(source)
+    if mode == "attribute":
+        raise Missing(source)
+    if mode == "other":
+        raise ValueError(source)
+    return produced
+
+
+class NonData:
+    def __get__(self, obj, owner):
+        return answer("class" if obj is None else "meta", outcome)
+
+
+class SetOnly:
+    def __set__(self, obj, value):
+        raise AssertionError
+
+
+class Data(NonData, SetOnly):
+    pass
+
+
+def prop(cls):
+    return answer("property", outcome)
+
+
+def hook(cls, name):
+    events.append(("hook", cls.__name__, name))
+    if action == "raise":
+        raise AttributeError("hook")
+    if action == "error":
+        raise KeyError("hook")
+    return fallback
+
+
+def read(cls, way, name):
+    if way == "dot":
+        return cls.x if name == "x" else cls.__abstractmethods__
+    if way == "get":
+        return getattr(cls, name)
+    if way == "default":
+        return getattr(cls, name, "absent")
+    if way == "has":
+        return hasattr(cls, name)
+    if way == "call":
+        return cls.x() if name == "x" else cls.__abstractmethods__()
+    return cls.via_super(name)
+
+
+def observe(cls, way, name):
+    events.clear()
+    try:
+        value = read(cls, way, name)
+        if type(value) is SetOnly:
+            return "setonly"
+        if value is produced or value is fallback:
+            return value.__name__
+        return value
+    except Exception as exc:
+        # Distinguish the descriptor's exception from the hook's, including chaining.
+        return (type(exc).__name__, exc.__context__ is None,
+                isinstance(exc, AttributeError) and exc.name == name and exc.obj is cls)
+
+
+for where in ("absent", "base", "own"):
+    for kind in ("data", "property", "nondata", "class", "baseclass", "classdata",
+                 "shadow", "setonly", "annotations", "miss", "getset", "alias"):
+        class Parent(type):
+            pass
+
+        class Meta(Parent):
+            def via_super(cls, name):
+                return getattr(super(), name)
+
+        class Base(metaclass=Meta):
+            pass
+
+        class C(Base):
+            __annotations__ = NonData()
+
+        if where == "base":
+            Parent.__getattr__ = hook
+        if where == "own":
+            Meta.__getattr__ = hook
+        if kind == "data":
+            C.x = produced
+            Parent.x = Data()
+        elif kind == "property":
+            Parent.x = property(prop)
+        elif kind == "nondata":
+            Parent.x = NonData()
+        elif kind == "class":
+            C.x = NonData()
+        elif kind == "baseclass":
+            Base.x = NonData()
+        elif kind == "classdata":
+            C.x = Data()
+        elif kind == "shadow":
+            Parent.x = NonData()
+            C.x = produced
+        elif kind == "setonly":
+            C.x = NonData()
+            Parent.x = SetOnly()
+        elif kind == "annotations":
+            Parent.x = type.__dict__["__annotations__"]
+        elif kind == "alias":
+            Parent.x = type.__dict__["__abstractmethods__"]
+
+        name = "__abstractmethods__" if kind == "getset" else "x"
+        outcomes = ("attribute", "other", "value")
+        if kind in ("getset", "alias"):
+            outcomes = ("attribute", "value")
+        if kind == "miss":
+            outcomes = ("attribute",)
+        for outcome in outcomes:
+            if kind in ("getset", "alias") and outcome == "value":
+                C.__abstractmethods__ = produced
+            for action in (("return",) if where == "absent" else ("return", "raise", "error")):
+                for way in ("dot", "get", "default", "has", "call", "super"):
+                    result = observe(C, way, name)
+                    print(where, kind, outcome, action, way, events, result)
+
+
+class Replace(type):
+    def __getattr__(cls, name):
+        events.append("original")
+        return 42
+
+    @property
+    def x(cls):
+        events.append("replace")
+        Replace.__getattr__ = hook
+        raise AttributeError("replace")
+
+
+class Target(metaclass=Replace):
+    pass
+
+
+action = "return"
+for way in ("dot", "call"):
+    result = observe(Target, way, "x")
+    print("replacement", way, events, result)

@@ -1,8 +1,11 @@
 """RL-1302. Compare the argument errors with CPython, including which name each formatter prints.
 
-Each call runs on None, an int, a float subclass, a dotted name, two 60-character names
+The name sweep runs on None, an int, a float subclass, a dotted name, two 60-character names
 and names straddling four more UTF-8 byte limits. The module and qualified name differ
 from tp_name. PyArg_Parse can itself fail decoding an incomplete character.
+
+RL-477 (clinic) also exercises the integer converters in time, zlib, _json and _warnings,
+including exceptions from __index__ and the C type named on overflow.
 """
 from __future__ import annotations
 
@@ -18,7 +21,7 @@ from pipeline.build import build
 
 HERE = Path(__file__).with_name("review_a94_names")
 ROWS = {"core": 1300, "modules": 1480, "extra": 630, "paths": 380,
-        "protocols": 550, "subclasses": 290, "edges": 90}
+        "protocols": 550, "subclasses": 290, "edges": 90, "clinic": 691}
 
 
 def _run(command: list[str], folder: Path) -> list[str]:

@@ -389,38 +389,42 @@ Ref getset_delete(Obj self, Args a) {
 // ---- attribute access on classes (type_getattro) ----
 namespace {
 Ref optional_type_get(GetSet* g, Obj self);
-}
-// With suppress, a name nothing provides is Unset and no AttributeError is made (_Py_type_getattro_impl's
-// suppress_missing_attribute, which PyObject_GetOptionalAttr asks for; RL-1082); a metaclass's __getattr__ is still called
-Ref type_getattr(ClassObject* cls, const Str* name, bool suppress) {
-    ClassObject* meta = type_of(Obj::of(cls));
+// _Py_type_getattro_impl. Only a read without a hook may suppress a missing value here (RL-1082).
+Ref type_getattribute(ClassObject* cls, ClassObject* meta, const Str* name, bool suppress) {
     Obj meta_attr = type_lookup(meta, name);
-    if (!meta_attr.is_unset() && is_data_descriptor(meta_attr)) {
+    if (is_data_descriptor(meta_attr) && is_descriptor(meta_attr)) {
         Obj self = Obj::of(cls);
         if (suppress && is_kind(meta_attr, Kind::GetSet)) {
             auto* g = static_cast<GetSet*>(meta_attr.object());
-            if (g->owner == types().type && (!meta->heap_type || type_lookup(meta, BELLA_NAME("__getattr__")).is_unset()))
-                return optional_type_get(g, self);
+            if (g->owner == types().type) return optional_type_get(g, self);
         }
-        return descr_get(meta_attr, self, Obj::of(meta));
+        return bind_found(meta_attr, self, Obj::of(meta));
     }
     Obj attr = type_lookup(cls, name);
     if (!attr.is_unset()) {
         refuse_shadowed(cls->mro, 0, name);
-        Ref hold = Ref::share(attr);
-        return descr_get(attr, None(), Obj::of(cls));
+        return bind_found(attr, None(), Obj::of(cls));
     }
-    if (!meta_attr.is_unset()) return descr_get(meta_attr, Obj::of(cls), Obj::of(meta));
+    if (!meta_attr.is_unset()) return bind_found(meta_attr, Obj::of(cls), Obj::of(meta));
     refuse_absent_attribute(Obj::of(cls), name);
-    // a metaclass's __getattr__ (slot_tp_getattr_hook): after type.__getattribute__ found nothing
-    if (meta->heap_type)
-        if (Obj hook = type_lookup(meta, BELLA_NAME("__getattr__")); !hook.is_unset()) {
-            Ref h = Ref::share(hook);
-            Ref bound = descr_get(h.get(), Obj::of(cls), Obj::of(meta));
-            return invoke(bound.get(), {Obj::of(name)});
-        }
     if (suppress) return Ref{};
-    raise_attribute_error(Obj::of(cls), name, "type object '" + name_cut(cls->name, 100) + "' has no attribute '" + name->text + "'");
+    raise_new("AttributeError", "type object '" + name_cut(cls->name, 100) + "' has no attribute '" + name->text + "'");
+}
+}  // namespace
+
+// slot_tp_getattr_hook keeps the hook it found before a descriptor could replace it. As in
+// bella::execute, drop the AttributeError before calling the hook. optional_getattr handles its own errors.
+Ref type_getattr(ClassObject* cls, const Str* name, bool suppress) {
+    ClassObject* meta = type_of(Obj::of(cls));
+    Obj found = meta->heap_type ? type_lookup(meta, BELLA_NAME("__getattr__")) : Obj{};
+    if (found.is_unset()) return type_getattribute(cls, meta, name, suppress);
+    Ref hook = Ref::share(found);
+    try {
+        return type_getattribute(cls, meta, name, false);
+    } catch (const PyError& e) {
+        if (!is_attribute_error(e)) rethrow(e);
+    }
+    return call_attribute(hook.get(), cls, name);
 }
 
 namespace {
@@ -1090,7 +1094,7 @@ Ref type_new(ClassObject* meta, Obj name_obj, Obj bases_obj, Obj ns_obj, Args kw
     // ns owns the values through the hooks below. Its keys must be exact strs, so one
     // scan can also find the special entries. Process their values at the usual steps.
     Obj classcell, classdictcell, slots_value, doc, static_attrs;
-    bool has_eq = false, has_hash = false, has_module = false, has_member = false, needs_wrap = false;
+    bool has_eq = false, has_hash = false, has_module = false, needs_wrap = false;
     spec.attrs.reserve(ns->used);
     for (auto& e : ns->entries) {
         if (e.key.is_unset()) continue;
@@ -1110,7 +1114,6 @@ Ref type_new(ClassObject* meta, Obj name_obj, Obj bases_obj, Obj ns_obj, Args kw
             else if (key == "__hash__") has_hash = true;
             else if (key == "__new__" || key == "__init_subclass__" || key == "__class_getitem__") needs_wrap = true;
         }
-        has_member |= is_kind(e.value, Kind::SlotDescriptor);
         spec.attrs.emplace_back(k->text, e.value);
     }
     // __slots__: a str or an iterable of str; private names mangled; __dict__ and __weakref__ special
@@ -1228,7 +1231,6 @@ Ref type_new(ClassObject* meta, Obj name_obj, Obj bases_obj, Obj ns_obj, Args kw
         if (wrapper != nullptr && is_kind(v, Kind::PyFunction) && !presents_as_builtin(v)) {
             wrapped.push_back(invoke(builtin(wrapper).get(), {v}));
             v = wrapped.back().get();
-            has_member |= is_kind(v, Kind::SlotDescriptor);
         }
     }
     // type_new_set_module: __module__ from the globals of the frame calling type() (a class statement's
@@ -1238,7 +1240,6 @@ Ref type_new(ClassObject* meta, Obj name_obj, Obj bases_obj, Obj ns_obj, Args kw
         if (detail::FrameRecord* frame = detail::current_frame(); frame != nullptr && frame->module != nullptr) {
             module_name = Ref::share(dict_get(frame->module->dict, Obj::of(BELLA_NAME("__name__"))));
             if (!module_name.get().is_unset()) spec.attrs.emplace_back("__module__", module_name.get());
-            has_member |= is_kind(module_name.get(), Kind::SlotDescriptor);
         }
     // A metaclass of the program's with a finaliser runs it at each of its classes' deaths (slot_tp_finalize on the class): not
     // written, so a stop before the class exists
@@ -1290,9 +1291,11 @@ Ref type_new(ClassObject* meta, Obj name_obj, Obj bases_obj, Obj ns_obj, Args kw
     // type_ready's order: the getsets (__dict__, __weakref__) and only then the members. The room for weak
     // references comes by itself unless the object has a variable size, as an int's has; a slot asks for it there
     std::vector<std::pair<const Str*, Ref>> members;
-    if (c->slots || has_member)                  // make_class's members or one supplied by the namespace
+    // Only make_class's own members come later. A borrowed descriptor keeps its namespace position.
+    if (c->slots)
         for (auto& [k, v] : c->attrs.items())
-            if (is_kind(v, Kind::SlotDescriptor)) members.emplace_back(k, Ref::steal(c->attrs.pop(k)));
+            if (is_kind(v, Kind::SlotDescriptor) && static_cast<SlotDescriptor*>(v.object())->owner == c)
+                members.emplace_back(k, Ref::steal(c->attrs.pop(k)));
     bool slots_refuse_dict = c->slots && std::any_of(bases.begin(), bases.end(), [](ClassObject* b) { return b->dict_without_getset; }) &&
                              std::find(c->slots->begin(), c->slots->end(), BELLA_NAME("__dict__")) == c->slots->end();
     c->dict_without_getset = slots_refuse_dict;
@@ -1412,7 +1415,8 @@ Ref optional_abstractmethods(Obj self) {
 }
 Ref type_abstractmethods_get(Obj self) {
     Ref v = optional_abstractmethods(self);
-    if (v.get().is_unset()) raise_attribute_error(self, BELLA_NAME("__abstractmethods__"), "__abstractmethods__");
+    // The outer attribute read supplies name and obj, including through an alias or super().
+    if (v.get().is_unset()) raise_new("AttributeError", "__abstractmethods__");
     return v;
 }
 void type_abstractmethods_set(Obj self, Obj value) {

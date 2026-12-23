@@ -1500,7 +1500,7 @@ void fill_struct(Module* m) {
 void fill_time(Module* m) {
     fill_in_python(m, "time", "time", prelude_time::module_body,
                    {{"_bella_refuse", i_bella_refuse}, {"_bella_bootstrap", i_bella_bootstrap}, {"_tp_name", i_tp_name}, {"_structseq", i_structseq},
-                    {"_sys", i_posix_sys}});
+                    {"_sys", i_posix_sys}, {"_warn", i_bella_import_warning}});
 }
 void fill_math_integer(Module* m) {
     // The built-in module `_math_integer`, whose own name is `math.integer` (its PyModuleDef's): the import system makes it
