@@ -1,0 +1,157 @@
+# mypy: ignore-errors
+import weakref
+
+refs = []
+
+
+def watch(value, label):
+    def gone(ref):
+        print("weak", label)
+    refs.append(weakref.ref(value, gone))
+    return value
+
+
+class Token:
+    def __init__(self, label):
+        self.label = label
+        watch(self, label)
+
+    def __del__(self):
+        print("del", self.label)
+
+
+class Cursor(Token):
+    def __iter__(self):
+        self.started = False
+        return self
+
+    def __next__(self):
+        if self.started:
+            raise StopIteration(73)
+        self.started = True
+        return 1
+
+
+def send(self, value):
+    print("send", value)
+    del self
+    if mode == "fail":
+        raise KeyError
+    if mode == "stop":
+        raise StopIteration(74)
+    return 2
+
+
+def throw(self, typ):
+    print("throw", typ.__name__)
+    del self
+    if mode == "fail":
+        raise KeyError
+    if mode == "again":
+        raise typ
+    if mode == "stop":
+        raise StopIteration(75)
+    return 3
+
+
+def close(self):
+    print("close")
+    del self
+    if mode == "fail":
+        raise KeyError
+    return Token("close answer")
+
+
+def inner():
+    try:
+        value = yield 4
+        print("received", value)
+        if mode == "fail":
+            raise KeyError
+    except ValueError:
+        print("inside")
+        if mode == "again":
+            raise
+        if mode == "fail":
+            raise KeyError
+        if mode == "answer":
+            yield 5
+    finally:
+        print("inner finally")
+    return 76
+
+
+def outer(make, depth, held):
+    if depth:
+        try:
+            result = yield from watch(outer(make, depth - 1, held), depth)
+            print("return", depth, result)
+            return result
+        finally:
+            print("finally", depth)
+    try:
+        if held:
+            other = make()
+            result = (Token("left"), (yield from other))[1]
+        else:
+            result = (Token("left"), (yield from make()))[1]
+        print("after", result)
+    except (ValueError, KeyError, AttributeError) as error:
+        print("caught", type(error).__name__)
+        if action in ("close", "del", "exit"):
+            return 77
+        yield 6
+    finally:
+        print("finally", depth)
+    yield from (Token("second"),)
+    print("finished")
+    return 78
+
+
+def show(g):
+    while True:
+        receiver = g.gi_yieldfrom
+        print("from", type(receiver).__name__)
+        if type(receiver) is not type(g):
+            break
+        g = receiver
+
+
+def output(value):
+    if isinstance(value, Token):
+        print("item", value.label)
+    else:
+        print("value", value)
+
+
+def run(make, depth, held):
+    g = outer(make, depth, held)
+    show(g)
+    output(next(g))
+    show(g)
+    if action == "del":
+        del g
+        print("deleted")
+        return
+    try:
+        if action == "send":
+            output(g.send(42))
+        elif action == "throw":
+            output(g.throw(ValueError))
+        elif action == "exit":
+            output(g.throw(GeneratorExit))
+        elif action == "close":
+            output(g.close())
+        else:
+            output(next(g))
+        show(g)
+        while True:
+            output(next(g))
+            show(g)
+    except StopIteration as stop:
+        print("stop", stop.value)
+    except GeneratorExit:
+        print("exit")
+    show(g)
+    del g
+    print("done")

@@ -1,0 +1,135 @@
+# mypy: ignore-errors
+print("ROW 1")
+class Recording:
+    def __del__(self):
+        print("del")
+
+def forwarding():
+    try:
+        yield from iter([0, Recording()])
+    except ValueError:
+        print("caught")
+
+g=forwarding()
+next(g)
+try:
+    g.throw(ValueError)
+except StopIteration:
+    pass
+
+print("ROW 2")
+def finishing():
+    yield from [Recording()]
+    print("after")
+
+for item in finishing():
+    del item
+
+print("ROW 3")
+def closing():
+    try:
+        yield from [0, Recording()]
+    finally:
+        print("finally")
+
+g=closing()
+next(g)
+g.close()
+
+print("ROW 4")
+def ending():
+    yield from (Recording(),)
+    print("after")
+
+for item in ending():
+    del item
+
+print("ROW 5")
+def failing():
+    try:
+        yield from [0, Recording()]
+    except ValueError:
+        print("caught")
+        yield 1
+g=failing()
+next(g)
+g.throw(ValueError)
+print("back")
+g.close()
+
+print("ROW 6")
+class Watching:
+    def __iter__(self):
+        return self
+    def __next__(self):
+        return 0
+    def __del__(self):
+        print("iterator")
+
+def catching():
+    try:
+        yield from Watching()
+    except ValueError:
+        print("caught")
+        yield 1
+
+g=catching()
+next(g)
+g.throw(ValueError)
+g.close()
+
+print("ROW 7")
+class Raising(Watching):
+    def throw(self,typ):
+        del self, typ
+        raise ValueError
+
+def intercepting():
+    try:
+        yield from Raising()
+    except ValueError:
+        print("caught")
+        yield 1
+
+g=intercepting()
+next(g)
+g.throw(ValueError)
+g.close()
+
+print("ROW 8")
+def exiting():
+    try:
+        yield from Watching()
+    finally:
+        print("finally")
+g=exiting()
+next(g)
+try:
+    g.throw(GeneratorExit)
+except GeneratorExit:
+    pass
+
+print("ROW 9")
+def inner():
+    yield 1
+
+def outer():
+    try:
+        yield from inner()
+    except KeyError:
+        print("caught")
+        yield 1
+
+import weakref
+g=outer()
+next(g)
+ref=weakref.ref(g.gi_yieldfrom,lambda r:print("gone"))
+g.throw(KeyError)
+g.close()
+
+print("ROW 10")
+def consuming():
+    yield from iter([Recording()])
+    print("after")
+for item in consuming():
+    del item

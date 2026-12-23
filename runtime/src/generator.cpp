@@ -14,6 +14,13 @@ void wrapper_args(Args a, const char* name, std::size_t n) {     // wrapper_call
         raise_new("TypeError", "expected " + std::to_string(n) + " argument" + (n == 1 ? "" : "s") + ", got " + std::to_string(a.npos));
 }
 
+// The iterator and (for an indexed receiver) the iterable together represent one stack entry,
+// above the temporaries of the suspended statement. END_SEND and exception unwinding both pop it.
+void pop_delegate(Generator* g) {
+    g->delegate = Ref{};
+    g->delegate_shown = Ref{};
+}
+
 void clear_frame(Generator* g) {                 // gen_clear_frame: the frame's values last to first, then its function
     g->state = GenState::Finished;
     // _PyFrame_ClearExceptCode: a frame object held by something else takes the frame's values, its stack values with them
@@ -24,19 +31,23 @@ void clear_frame(Generator* g) {                 // gen_clear_frame: the frame's
         if (held.get().object()->refs > 1) {
             std::vector<Ref*> values;
             try {
-                values.reserve(g->slots.size());
+                values.reserve(g->slots.size() + 2);
                 for (Ref& r : g->slots) values.push_back(&r);
+                // A finalizer can get here still delegating if the generator ignored GeneratorExit.
+                if (!g->delegate.get().is_unset()) {
+                    values.push_back(&g->delegate_shown);
+                    values.push_back(&g->delegate);
+                }
             } catch (...) {
                 values.clear();
             }
             detail::take_ownership(static_cast<FrameObject*>(held.get().object()), values.data(), values.size(), Obj{}, nullptr);
         }
     }
+    pop_delegate(g);
     for (auto it = g->slots.rbegin(); it != g->slots.rend(); ++it) *it = Ref{};
     g->sent = Ref{};
     g->pending = Ref{};
-    g->delegate = Ref{};
-    g->delegate_shown = Ref{};
     for (Obj e : g->handled) decref(e);
     g->handled.clear();
     g->errors.clear();
@@ -224,6 +235,7 @@ Ref gen_throw_impl(Generator* g, Obj typ, Obj val = Obj{}, Obj tb = Obj{}) {   /
             g->pending = e.exc;
             failed = true;
         }
+        yf = Ref{};
         if (!failed) pend_exception(g, GenState::Suspended, typ, val, tb);
         g->state = GenState::Suspended;
         return throw_current(g);
@@ -254,6 +266,10 @@ Ref gen_throw_impl(Generator* g, Obj typ, Obj val = Obj{}, Obj tb = Obj{}) {   /
         g->pending = e.exc;
         failed = true;
     }
+    // _gen_throw releases the bound method and its receiver while still executing. Only
+    // the frame's stack entry should survive into throw_current, even on a missing throw.
+    meth = Ref{};
+    yf = Ref{};
     if (failed) {
         g->state = GenState::Suspended;
         return throw_current(g);
@@ -410,12 +426,13 @@ void gen_raise_pending(Generator* g) {
     Ref exc = std::move(g->pending);
     g->pending = Ref{};
     if (!g->delegate.get().is_unset()) {          // CLEANUP_THROW: its StopIteration is the delegation's end
-        g->delegate = Ref{};
         if (isinstance(exc.get(), exception_class("StopIteration"))) {
-            g->sent = stop_iteration_value(exc.get());
+            g->sent = stop_iteration_value(exc.get());   // the receiver's finalizer can change exc.value
             g->delegate_ended = true;
+            pop_delegate(g);
             return;
         }
+        pop_delegate(g);
     }
     g->thrown_unstarted = g->state_before_resume == GenState::Created;   // no try of the frame's covers its first instruction
     if (g->handling != 0) raise(exc.get());       // _PyErr_ChainStackItem: this frame's own exception only
@@ -424,7 +441,8 @@ void gen_raise_pending(Generator* g) {
 void gen_delegate_to(Generator* g, Obj iterable) {   // GET_YIELD_FROM_ITER
     g->delegate = iter(iterable);
     // _PyEval_GetIter: exact list, tuple, str and bytes stay on the stack with an index, with no iterator to show
-    bool virtual_iterator = is_exact_list(iterable) || is_exact_tuple(iterable) || is_kind(iterable, Kind::Str) || is_kind(iterable, Kind::Bytes);
+    bool virtual_iterator = is_exact_list(iterable) || is_exact_tuple(iterable) || is_exact_str(iterable) ||
+                            (is_kind(iterable, Kind::Bytes) && !has_attributes(iterable.object()));
     g->delegate_shown = virtual_iterator ? Ref::share(iterable) : Ref{};
     g->sent = none_ref();
 }
@@ -434,40 +452,33 @@ Ref gen_delegate_step(Generator* g) {
         g->delegate_ended = false;
         return Ref{};
     }
-    Ref sent = std::move(g->sent);
-    g->sent = Ref{};
-    Ref yf = g->delegate;
-    Ref value;
-    if (is_kind(yf.get(), Kind::Generator)) {     // PyIter_Send: gen_am_send
-        bool returned = false;
-        value = send_ex(gen_self(yf.get()), sent.get(), returned);
-        if (returned) {
-            g->sent = std::move(value);
-            g->delegate = Ref{};
-            return Ref{};
-        }
-        return value;
-    }
-    if (is_kind(yf.get(), Kind::Iterator) && sent.get() == None()) {   // tp_iternext, which says no value
-        value = for_next(yf.get());
-        if (!is_end(value)) return value;
-        g->sent = none_ref();
-        g->delegate = Ref{};
-        return Ref{};
-    }
     try {
-        if (sent.get() == None() && !type_lookup(type_of(yf.get()), BELLA_NAME("__next__")).is_unset()) value = call_special(yf.get(), "__next__", {});
-        else value = invoke(getattr(g->delegate_shown.get().is_unset() ? yf.get() : g->delegate_shown.get(), BELLA_NAME("send")).get(), {sent.get()});
+        Ref sent = std::move(g->sent);
+        Obj yf = g->delegate.get();              // the executing frame owns it until END_SEND or unwind
+        if (is_kind(yf, Kind::Generator)) {       // PyIter_Send: gen_am_send
+            bool returned = false;
+            Ref value = send_ex(gen_self(yf), sent.get(), returned);
+            if (!returned) return value;
+            g->sent = std::move(value);
+        } else if (is_kind(yf, Kind::Iterator) && sent.get() == None()) {   // tp_iternext, which says no value
+            Ref value = for_next(yf);
+            if (!is_end(value)) return value;
+            g->sent = none_ref();
+        } else {
+            if (sent.get() == None() && !type_lookup(type_of(yf), BELLA_NAME("__next__")).is_unset())
+                return call_special(yf, "__next__", {});
+            Obj receiver = g->delegate_shown.get().is_unset() ? yf : g->delegate_shown.get();
+            return invoke(getattr(receiver, BELLA_NAME("send")).get(), {sent.get()});
+        }
     } catch (const PyError& e) {                  // _PyGen_FetchStopIterationValue
         if (!isinstance(e.exc.get(), exception_class("StopIteration"))) {
-            g->delegate = Ref{};
+            pop_delegate(g);
             rethrow(e);
         }
         g->sent = stop_iteration_value(e.exc.get());
-        g->delegate = Ref{};
-        return Ref{};
     }
-    return value;
+    pop_delegate(g);
+    return Ref{};
 }
 [[noreturn]] void gen_uncaught(Generator* g, PyError& e) {   // INTRINSIC_STOPITERATION_ERROR: PEP 479
     if (g->thrown_unstarted || !isinstance(e.exc.get(), exception_class("StopIteration"))) throw;

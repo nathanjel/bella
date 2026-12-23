@@ -1,0 +1,238 @@
+# mypy: ignore-errors
+import weakref
+
+refs = []
+saved = []
+
+
+class Item:
+    def __init__(self, label):
+        self.label = label
+        refs.append(weakref.ref(self, lambda ref: print("weak", label)))
+
+    def __del__(self):
+        print("del", self.label)
+
+
+def retained():
+    local = Item("local")
+    try:
+        raise LookupError
+    except LookupError as error:
+        saved.append(error)
+    (Item("left"), (yield from [0, Item("right")]))
+
+
+for action in ("close", "throw", "del"):
+    print("ROW saved", action)
+    g = retained()
+    print(next(g))
+    if action == "close":
+        g.close()
+    if action == "throw":
+        try:
+            g.throw(ValueError)
+        except ValueError:
+            print("raised")
+    del g
+    print("release")
+    saved.clear()
+    print("released")
+
+
+def reenter(label):
+    print(label, g.gi_running, g.gi_yieldfrom is None)
+    try:
+        next(g)
+    except ValueError:
+        print("busy")
+
+
+class Method(Item):
+    def __call__(self, typ):
+        reenter("call")
+        del self
+        raise typ
+
+    def __del__(self):
+        reenter("method gone")
+
+
+class Reentrant(Item):
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        reenter("next")
+        return 1
+
+    def send(self, value):
+        reenter("send")
+        return value
+
+    def close(self):
+        reenter("close")
+
+    @property
+    def throw(self):
+        reenter("lookup")
+        return Method("method")
+
+    def __del__(self):
+        reenter("delegate gone")
+
+
+def check():
+    try:
+        yield from Reentrant("delegate")
+    except ValueError:
+        print("caught")
+        yield 2
+    finally:
+        print("finally")
+
+
+for action in ("throw", "close", "exit"):
+    print("ROW reentrant", action)
+    g = check()
+    print(next(g), g.send(3))
+    if action == "throw":
+        print(g.throw(ValueError))
+    if action == "exit":
+        try:
+            g.throw(GeneratorExit)
+        except GeneratorExit:
+            print("exit")
+    g.close()
+    print(g.gi_yieldfrom)
+
+
+class Sequence(Item):
+    def __getitem__(self, index):
+        del self
+        if index:
+            raise ValueError
+        return index
+
+
+def failing():
+    try:
+        (Item("older"), (yield from Sequence("seq")))
+    except ValueError:
+        print("handler")
+        yield 1
+
+
+print("ROW sequence")
+g = failing()
+print(next(g), type(g.gi_yieldfrom).__name__)
+print(next(g), g.gi_yieldfrom is None)
+g.close()
+
+
+class FailingLookup(Item):
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        return 2
+
+    @property
+    def throw(self):
+        raise KeyError
+
+
+def lookup():
+    yield from FailingLookup("lookup")
+
+
+print("ROW lookup")
+g = lookup()
+print(next(g))
+try:
+    g.throw(ValueError)
+except KeyError:
+    print("still there", type(g.gi_yieldfrom).__name__)
+print(next(g))
+g.close()
+print(g.gi_yieldfrom)
+
+
+class Text(str):
+    def __iter__(self):
+        return iter([Item("text")])
+
+    def __del__(self):
+        print("del text source")
+
+
+class Data(bytes):
+    def __iter__(self):
+        return iter([Item("data")])
+
+    def __del__(self):
+        print("del data source")
+
+
+def source(value):
+    yield from value
+    print("after")
+
+
+for make in (Text, Data):
+    print("ROW", make.__name__)
+    g = source(make())
+    print(next(g).label, type(g.gi_yieldfrom).__name__)
+    g.close()
+    print(g.gi_yieldfrom)
+
+import sys
+def report(info):
+    print("ignored", info.exc_type.__name__)
+sys.unraisablehook=report
+def stubborn(keep):
+    local = Item("local")
+    if keep:
+        try:
+            raise LookupError
+        except LookupError as error:
+            saved.append(error)
+    try:
+        yield from [0, Item("first")]
+    except GeneratorExit as e:
+        e.__traceback__ = None
+        (Item("older"), (yield from [1, Item("last")]))
+
+for keep in (False, True):
+    print("ROW ignored", keep)
+    g = stubborn(keep)
+    print(next(g))
+    del g
+    print("release")
+    saved.clear()
+    print("released")
+
+
+class Mutating:
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        return 0
+
+    def __del__(self):
+        print("changing stop")
+        thrown.value = 42
+
+
+def receive():
+    result = yield from Mutating()
+    yield result
+
+
+print("ROW stop value")
+thrown = StopIteration(23)
+g = receive()
+print(next(g))
+print(g.throw(thrown), thrown.value, g.gi_yieldfrom)
+g.close()

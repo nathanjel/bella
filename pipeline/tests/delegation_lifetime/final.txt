@@ -1,0 +1,177 @@
+# mypy: ignore-errors
+import weakref
+import gc
+gc.disable()
+refs=[]
+class Recording:
+    def __init__(self, label):
+        self.label=label
+        self.n=0
+        def gone(ref):
+            print("weak",label)
+        refs.append(weakref.ref(self,gone))
+    def __del__(self):
+        print("del",self.label)
+    def __enter__(self):
+        print("enter",self.label)
+        return Recording("as"+self.label)
+    def __exit__(self,*args):
+        print("exit",self.label)
+        return Recording("answer"+self.label)
+    def __bool__(self):
+        return False
+    def __iter__(self):
+        return self
+    def __next__(self):
+        self.n+=1
+        if self.n<=2:
+            return Recording("item"+self.label+str(self.n))
+        raise StopIteration
+    def __call__(self,f):
+        print("apply",self.label)
+        return f
+    def __getitem__(self,k):
+        return Recording("old")
+    def __setitem__(self,k,v):
+        print("store",self.label)
+    def __iadd__(self,v):
+        return Recording("result")
+    def close(self):
+        print("closing",self.label)
+
+def run(fn,action):
+    g=fn(Recording("arg"),[],Recording("param"))
+    refs.append(weakref.ref(g,lambda r:print("gone")))
+    next(g)
+    print("pause")
+    try:
+        g.throw(ValueError)
+        print("thrown")
+    except StopIteration:
+        print("stop")
+    except ValueError:
+        print("raised")
+    print("deleting")
+    del g
+    print("done")
+
+class Delegating(Recording):
+    def close(self):
+        print("call close")
+        if mode==1:
+            del self
+            raise ValueError
+        if mode==2:
+            raise ValueError
+        return Recording("close answer")
+    def throw(self,typ):
+        print("call throw")
+        if mode==1:
+            del self, typ
+            raise ValueError
+        if mode==2:
+            raise ValueError
+        return Recording("throw answer")
+
+print("ROW 4")
+mode=1
+def forwarding4(arg,cycle,param):
+    value=Recording("local")
+    for x in Recording("outer"):
+        yield from Delegating("plain")
+        break
+run(forwarding4,"throw")
+print("ROW 7")
+mode=1
+def forwarding7(arg,cycle,param):
+    try:
+        value=Recording("local")
+        for x in Recording("outer"):
+            yield from Delegating("plain")
+            break
+    except ValueError:
+        print("caught")
+        return Recording("returned")
+run(forwarding7,"catch")
+print("ROW 8")
+mode=2
+def forwarding8(arg,cycle,param):
+    try:
+        value=Recording("local")
+        for x in Recording("outer"):
+            yield from Delegating("plain")
+            break
+    except ValueError:
+        print("caught")
+        return Recording("returned")
+run(forwarding8,"catch")
+print("ROW 10")
+mode=1
+def forwarding10(arg,cycle,param):
+    try:
+        value=Recording("local")
+        for x in Recording("outer"):
+            yield from Delegating("plain")
+            break
+    except ValueError:
+        print("caught")
+        yield Recording("again")
+run(forwarding10,"again")
+print("ROW 47")
+def forwarding47(arg,cycle,param):
+    first=Recording("local")
+    Recording("obj")[Recording("k")] += (yield from Recording("it"))
+run(forwarding47,"throw")
+
+print("ROW 48")
+def forwarding48(arg,cycle,param):
+    first=Recording("local")
+    (Recording("a"), (yield from Recording("it")))
+run(forwarding48,"throw")
+
+print("ROW 49")
+def forwarding49(arg,cycle,param):
+    first=Recording("local")
+    match Recording("s"):
+        case _ if (Recording("g"),(yield from Recording("it")))[1]: pass
+        case 1: pass
+run(forwarding49,"throw")
+
+print("ROW 50")
+def forwarding50(arg,cycle,param):
+    first=Recording("local")
+    with Recording("outer"), Recording("inner"):
+        yield from Recording("it")
+run(forwarding50,"throw")
+
+print("ROW 51")
+def forwarding51(arg,cycle,param):
+    first=Recording("local")
+    @Recording("deco")
+    def inner(a=Recording("a"),b=(yield from Recording("it"))): pass
+run(forwarding51,"throw")
+
+print("ROW 52")
+def forwarding52(arg,cycle,param):
+    first=Recording("local")
+    try:
+        return Recording("ret")
+    finally:
+        yield from Recording("it")
+run(forwarding52,"throw")
+
+print("ROW 53")
+def forwarding53(arg,cycle,param):
+    first=Recording("local")
+    for x in Recording("outer"):
+        for y in Recording("inner"):
+            yield from Recording("it")
+            break
+        break
+run(forwarding53,"throw")
+
+print("ROW 54")
+def forwarding54(arg,cycle,param):
+    first=Recording("local")
+    with Recording("mgr") as Recording("box")[(yield from Recording("it"))]: pass
+run(forwarding54,"throw")

@@ -1,0 +1,22 @@
+# mypy: ignore-errors
+import weakref
+
+refs = []
+
+
+class Item:
+    def __init__(self):
+        refs.append(weakref.ref(self, lambda ref: print("weak")))
+
+    def __del__(self):
+        print("del")
+
+
+def run(fn):
+    print("ROW", fn.__name__)
+    g = fn()
+    print(next(g))
+    try:
+        g.throw(KeyError)
+    except KeyError:
+        print("raised")
