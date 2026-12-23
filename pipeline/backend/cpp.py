@@ -41,6 +41,8 @@ from pipeline.l1.constants import constant_key
 from pipeline.l2.resolve import moved_on_use
 from pipeline.l2.views import lists as _view_lists
 from pipeline.l4 import joins as J
+from pipeline.l4 import operations as O
+from pipeline.l4.operations import Arg, H
 from pipeline.l4.joins import check_layout_on as check_layout_on
 from pipeline.l4 import grammar as _C
 from pipeline.l4 import layout as L
@@ -71,9 +73,6 @@ _COMPILER_NAME = re.compile(r"^(t\d+|e\d+|h\d+|u\d+|gen1|cur1|fin\d+|ended\d+|ra
                             r"|tv\d+|tvb\d+|tva\d+|tvp\d+|ctr_\w*|(?:site|fn|held|init|list)_tvb?\d+|hold_tvb?\d+_(?:f|\d+)|closure\d+"
                             r"|rng\d+_(?:on|at|step|left)|truth\d+)$")
 
-_BINARY = {"+": "Add", "-": "Sub", "*": "Mul", "/": "TrueDiv", "//": "FloorDiv", "%": "Mod", "**": "Pow",
-           "<<": "LShift", ">>": "RShift", "&": "And", "|": "Or", "^": "Xor", "@": "MatMul"}
-_HERE = frozenset({"Add", "Sub", "Mul", "TrueDiv", "FloorDiv", "Mod", "Pow"})   # the operations rt::arith makes in place for two plain numbers
 _ORDERINGS = frozenset({"<", "<=", "==", "!=", ">", ">="})
 _IDENTITY = {"is": "", "is-not": "!"}            # IS_OP: the two words, and nothing asked of either object
 _MEMBERSHIP = {"in": "false", "not-in": "true"}  # CONTAINS_OP: two exact strs first (rt::in_here), else the protocol
@@ -193,12 +192,6 @@ def _counted_range(body: tuple[G.Stmt, ...], k: int, loads: frozenset[int]) -> i
     return 0
 
 
-_COMPARE = {"<": "Lt", "<=": "Le", "==": "Eq", "!=": "Ne", ">": "Gt", ">=": "Ge", "in": "In", "not in": "NotIn",
-            "is": "Is", "is not": "IsNot", "not-in": "NotIn", "is-not": "IsNot"}
-_UNARY = {"-": "unary_neg", "+": "unary_pos", "~": "unary_invert"}
-# the intrinsics rt::runtime_call answers itself, with the namespace and the module (an import, a class body's __name__,
-# SETUP_ANNOTATIONS); every other one is a callable found by its name, once for its site (rt::intrinsic_call, D8)
-_RUNTIME_WITH_NAMESPACE = frozenset({"import_name", "import_from", "class_module", "import_star", "setup_annotations"})
 
 
 def typed_paths() -> bool:
@@ -475,22 +468,6 @@ class Emitter:
         assert _COMPILER_NAME.match(name), name
         return name
 
-    def truth(self, o: G.Op) -> str:
-        """The machine bool an operation gives a truth's temporary: a truth asked (rt::truth_here: TO_BOOL, a bool its own),
-        a `not` of a bool, or the copy of another truth."""
-        match o:
-            case G.Truth(G.Temp(n)) | G.Copy(G.Temp(n)) if n in self.plan.truths:
-                return self.cn(n)
-            case G.Truth(G.Const(value)) if isinstance(value, bool):
-                return "true" if value else "false"
-            case G.Truth(x):
-                return f"rt::truth_here({self.atom(x)})"
-            case G.Not(G.Temp(n)) if n in self.plan.truths:
-                return f"!{self.cn(n)}"
-            case G.Not(x):
-                return f"!rt::is_true_obj({self.atom(x)})"
-        raise AssertionError(f"no truth: {o}")
-
     def atom(self, a: G.Atom | None) -> str:
         if a is None:
             return "Obj{}"
@@ -685,6 +662,20 @@ class Emitter:
         entry = self.joins.entries.get(id(c))
         params = list(entry.params) if entry else [p.name for p in self.param_order(c)]
         self.plan = self.layouts[id(c)]
+        # A free name in a comprehension can be local to its enclosing frame.
+        frame = c
+        while dict(frame.meta).get("inlined", False) and id(frame) in self.parent_code:
+            frame = self.parent_code[id(frame)]
+        self.context = O.Context(c, self.plan, frame, self.cells, self.inlined, is_in_on(), self.state)
+        self.operations = O.operations(self.context)
+        if check_layout_on():
+            from validation.operations import InvalidOperation, check
+            try:
+                check(self.context, self.operations)
+            except InvalidOperation:
+                raise
+            except Exception as exc:
+                raise RuntimeError(f"L4 operations checker failed for {c.qualname}") from exc
         frame_locals = self.frames[id(c)] = self.plan.frame
         self.vars = fragments[0].locals if fragments else {n: cpp_name(n) for n in frame_locals}
         if c.kind == "module":
@@ -1280,7 +1271,7 @@ class Emitter:
             self.branch(taken, test.body, test.orelse, indent)
             return
         asked = (f"rt::in_here<{_MEMBERSHIP[first.op.op]}>" if first.op.op in _MEMBERSHIP
-                 else f"rt::order_here<rt::CmpOp::{_COMPARE[first.op.op]}>")
+                 else f"rt::order_here<rt::CmpOp::{O.COMPARE[first.op.op]}>")
         if not isinstance(window[-1], G.If):     # the truth is a machine bool, which the comparison answers itself
             compare, releases, truth = window[0], window[1:-2], window[-2]
             assert isinstance(compare, G.Let) and isinstance(compare.op, G.Compare) and isinstance(truth, G.Let)
@@ -1319,10 +1310,25 @@ class Emitter:
         self.add(indent, "}")
 
     def stmt(self, s: G.Stmt, indent: int) -> None:
+        path = self.operations.index.get(id(s))
+        if path is not None:
+            row = self.operations.rows[path]
+            if row.helper is H.UNPACK:
+                source, star, targets = row.args
+                assert isinstance(source, Arg) and isinstance(star, Arg) and not isinstance(targets, Arg)
+                arr = self.aux("u")
+                obj = self.argument(source, "")
+                self.add(indent, f"{{ Ref {arr}[{len(targets)}]; rt::unpack({obj}, {arr}, {star.key});")
+                if source.mode == "unpack":
+                    self.add(indent + 1, f"t{source.key} = Ref{{}};")
+                for i, t in enumerate(targets):
+                    self.add(indent + 1, f"{self.argument(t, '')} = std::move({arr}[{i}]);")
+                self.add(indent, "}")
+            elif row.helper is not H.OMIT:
+                self.add(indent, self.boxed(row))
+            return
         a = self.atom
         match s:
-            case G.Line(n):
-                self.add(indent, f"frame.line = {n};" + (" rt::detail::enclosing_line(frame, frame.line);" if self.inlined else ""))
             case G.Let(t, G.Yield(value)) if self.flat:
                 self.yield_(value, f"{self.tn(t.n)} = std::move(gen1->sent);", indent)
             case G.Do(G.Yield(value)) if self.flat:
@@ -1331,33 +1337,15 @@ class Emitter:
                 self.yield_from(value, f"{self.tn(t.n)} = std::move(gen1->sent);", indent)
             case G.Do(G.YieldFrom(value)) if self.flat:
                 self.yield_from(value, "gen1->sent = Ref{};", indent)
-            case G.Let(t, G.Load(ref) as load) if t.n in self.plan.views:
-                if self.plan.index[id(load)] not in self.plan.bound:  # the test stays at the load
-                    self.add(indent, f"rt::bound({self.vars[ref.id]}, {c_string(ref.id)});")
-            case G.Let(t, op) if t.n in self.plan.truths:
-                self.add(indent, f"{self.cn(t.n)} = {self.truth(op)};")
             case G.Let(t, op):
                 self.add(indent, f"{self.tn(t.n)} = {self.op(op)};")
             case G.Do(op):
                 self.add(indent, f"{self.op(op)};")
-            case G.Release(t, _) if t.n in self.plan.views or t.n in self.plan.truths:
-                pass                             # a view took nothing, and a truth holds nothing
-            case G.Release(t, held):
-                self.add(indent, f"rt::release_held({self.tn(t.n)});" if held else f"{self.tn(t.n)} = Ref{{}};")
+            # Synthetic exception target cleanup has no L2 statement occurrence.
             case G.Store(ref, value):
                 self.add(indent, self.store(ref, self.take(value)))
             case G.Delete(ref):
-                self.add(indent, self.delete(ref))
-            case G.Unpack(targets, value, star):
-                # UNPACK_SEQUENCE pops its source: it dies after the unpack, before the targets
-                # are used (review 2026-11-03, A9-7)
-                arr = self.aux("u")
-                self.add(indent, f"{{ Ref {arr}[{len(targets)}]; rt::unpack({self.atom(value)}, {arr}, {star});")
-                if isinstance(value, G.Temp):
-                    self.add(indent + 1, f"{self.tn(value.n)} = Ref{{}};")
-                for i, t in enumerate(targets):
-                    self.add(indent + 1, f"{self.tn(t.n)} = std::move({arr}[{i}]);")
-                self.add(indent, "}")
+                self.add(indent, self.boxed(O.Row(*O.binding(self.context, ref, "delete"))))
             case G.If(test, body, orelse) if test.n in self.plan.truths:
                 self.branch(self.cn(test.n), body, orelse, indent)
             case G.If(test, body, orelse):
@@ -1640,229 +1628,138 @@ class Emitter:
             return f"std::move({self.tn(a.n)})"
         return f"Ref::share({self.const(a.value)})"
 
-    def _free_in_frame(self, name: str) -> bool:
-        """A free variable of the code being emitted is free in the frame it runs in, unless the code is an inlined
-        comprehension (PEP 709), whose frame is its first enclosing code that is not one: there the variable is that frame's own
-        local or cell (CPython's LOAD_FAST_CHECK, LOAD_DEREF of a cell: UnboundLocalError) unless it is free there too (a free
-        variable's NameError, with its name)."""
-        c = self.code
-        while dict(c.meta).get("inlined", False) and id(c) in self.parent_code:
-            c = self.parent_code[id(c)]
-        return c is self.code or name in c.freevars
+    def store(self, ref: G.NameRef, value: str) -> str:
+        """A synthetic handler binding, including its implicit cleanup."""
+        return self.boxed(O.Row(*O.binding(self.context, ref, "store", Arg("caught"))), value)
 
-    def load(self, r: G.NameRef) -> str:
-        match r.kind:
-            case "local":
-                return f"rt::load_fast({self.vars[r.id]}, {c_string(r.id)})"
-            case "cell":
-                return f"rt::load_deref({self.vars[r.id]}, {c_string(r.id)}, false)"
-            case "free":
-                return f"rt::load_deref({self.vars[r.id]}, {c_string(r.id)}, {'true' if self._free_in_frame(r.id) else 'false'})"
-            case "global" if self.cells:
-                return f"rt::load_global(M, {self.cell(r.id)})"
-            case "global":
-                return f"rt::load_global(M, {self.name(r.id)})"
-            case "name" if self.cells and (r.mapping == "module" or self.code.kind == "module"):   # the module's own names
-                return f"rt::load_module_name(M, {self.cell(r.id)})"
-            case "name" if r.mapping == "module":    # in a comprehension inlined into the module's code
-                return f"rt::load_module_name(M, {self.name(r.id)})"
-            case "name":
-                return f"rt::load_name(ns, M, {self.name(r.id)})"
-            case "classdict":
-                # LOAD_FROM_DICT_OR_GLOBALS / _OR_DEREF: the class namespace first
-                mapping = "ns" if r.mapping == "locals" else f"rt::cell_contents({self.vars['__classdict__']})"
-                if r.then == "global":
-                    return f"rt::load_classdict({mapping}, M, {self.name(r.id)})"
-                return f"rt::load_classdict_free({mapping}, {self.name(r.id)}, {self.vars[r.id]}, {c_string(r.id)})"
-        raise Unsupported(f"the C++ emitter: a {r.kind} load of {r.id}")
-
-    def store(self, r: G.NameRef, value: str) -> str:
-        match r.kind:
-            case "local":
-                return f"{self.vars[r.id]} = {value};"
-            case "cell" | "free":
-                return f"rt::store_deref({self.vars[r.id]}, {value});"
-            case "global" if self.cells:
-                return f"rt::store_global(M, {self.cell(r.id)}, {value});"
-            case "global":
-                return f"rt::store_global(M, {self.name(r.id)}, {value});"
-            case "name" if self.cells and self.code.kind == "module":
-                return f"rt::store_module_name(M, {self.cell(r.id)}, {value});"
-            case "name":
-                return f"rt::store_name(ns, {self.name(r.id)}, {value});"
-        raise Unsupported(f"the C++ emitter: a {r.kind} store to {r.id}")
-
-    def delete(self, r: G.NameRef) -> str:
-        match r.kind:
-            case "local":
-                return f"rt::delete_fast({self.vars[r.id]}, {c_string(r.id)});"
-            case "cell":
-                return f"rt::delete_deref({self.vars[r.id]}, {c_string(r.id)}, false);"
-            case "free":   # DELETE_DEREF's _PyEval_FormatExcUnbound: a free variable's NameError, a cell's UnboundLocalError
-                return f"rt::delete_deref({self.vars[r.id]}, {c_string(r.id)}, {'true' if self._free_in_frame(r.id) else 'false'});"
-            case "global" if self.cells:
-                return f"rt::delete_global(M, {self.cell(r.id)});"
-            case "global":
-                return f"rt::delete_global(M, {self.name(r.id)});"
-            case "name" if self.cells and self.code.kind == "module":
-                return f"rt::delete_module_name(M, {self.cell(r.id)});"
-            case "name":
-                return f"rt::delete_name(ns, {self.name(r.id)});"
-        raise Unsupported(f"the C++ emitter: a {r.kind} delete of {r.id}")
-
-    # ---- operations ------------------------------------------------------------------------------
-
-    def op(self, o: G.Op) -> str:
-        a = self.atom
-        match o:
-            case G.Load(ref) if self.plan.index[id(o)] in self.plan.bound:
-                return f"Ref::share({self.vars[ref.id]}.get())"
-            case G.Load(ref):
-                return self.load(ref)
-            case G.Copy(x):
-                return f"Ref::share({a(x)})"
-            case G.Locals():
-                return "Ref::share(ns)"
-            case G.CellOf(ref):
-                return f"Ref::share({self.vars[ref.id]}.get())"
-            case G.Builtin(name):
-                return f"rt::builtin({c_string(name)})"
-            case G.Binary(op, x, y):
-                if _BINARY[op] in _HERE:
-                    return f"rt::arith<rt::BinOp::{_BINARY[op]}>({a(x)}, {a(y)})"
-                return f"rt::binary(rt::BinOp::{_BINARY[op]}, {a(x)}, {a(y)})"
-            case G.InPlace(op, x, y):
-                if _BINARY[op.rstrip("=")] in _HERE:
-                    return f"rt::arith<rt::BinOp::{_BINARY[op.rstrip('=')]}, true>({a(x)}, {a(y)})"
-                return f"rt::inplace(rt::BinOp::{_BINARY[op.rstrip('=')]}, {a(x)}, {a(y)})"
-            case G.Unary(op, x):
-                return f"rt::{_UNARY[op]}({a(x)})"
-            case G.Not(G.Temp(n)) if n in self.plan.truths:
-                return f"Ref::steal(rt::boolean(!{self.cn(n)}))"
-            case G.Truth(G.Temp(n)) if n in self.plan.truths:
-                return f"Ref::steal(rt::boolean({self.cn(n)}))"
-            case G.Not(x):
-                return f"Ref::steal(rt::boolean(!rt::is_true_obj({a(x)})))"
-            case G.Truth(x):
-                return f"rt::truth_ref({a(x)})"
-            case G.Compare(op, x, y):
-                if op in ("<", "<=", "==", "!=", ">", ">="):
-                    return f"rt::order<rt::CmpOp::{_COMPARE[op]}>({a(x)}, {a(y)})"
-                if op in _IDENTITY and is_in_on():
-                    return f"Ref::steal(rt::boolean({_IDENTITY[op]}rt::is_here({a(x)}, {a(y)})))"
-                return f"rt::compare(rt::CmpOp::{_COMPARE[op]}, {a(x)}, {a(y)})"
-            case G.GetAttr(obj, name, _, True) if isinstance(obj, G.Temp):
-                # LOAD_ATTR's method form: the object's temporary kept for the call, or emptied (rt::load_method); a prelude's
-                # own field is read as one, and the object let go of as LOAD_ATTR does
-                if name in self.state:
-                    return f"rt::state_get_load({self.tn(obj.n)}, {self.name(name)})"
-                return f"rt::load_method({self.tn(obj.n)}, {self.name(name)}, BELLA_SITE())"
-            case G.GetAttr(obj, name):
-                if name in self.state:
-                    return f"rt::state_get({a(obj)}, {self.name(name)})"
-                return f"rt::getattr({a(obj)}, {self.name(name)}, BELLA_SITE())"   # the place's inline cache (Question 82)
-            case G.SetAttr(obj, name, value):
-                if name in self.state:
-                    return f"rt::state_set({a(obj)}, {self.name(name)}, {a(value)})"
-                return f"rt::setattr({a(obj)}, {self.name(name)}, {a(value)}, BELLA_SITE())"   # the store's site (C-3-105)
-            case G.DelAttr(obj, name):
-                return f"rt::{'state_del' if name in self.state else 'delattr'}({a(obj)}, {self.name(name)})"
-            case G.GetItem(obj, key):
-                return f"rt::subscript({a(obj)}, {a(key)})"
-            case G.SetItem(obj, key, value):
-                return f"rt::store_subscript({a(obj)}, {a(key)}, {a(value)})"
-            case G.DelItem(obj, key):
-                return f"rt::delitem({a(obj)}, {a(key)})"
-            case G.Iter(x):
-                return f"rt::iter({a(x)})"
-            case G.ForNext(it):
-                if isinstance(it, G.Temp) and it.n in self.counted:      # a counted loop's step, or the iterator's
-                    counted, at, step, left = self.counted[it.n]
-                    return f"({counted} ? rt::range_step({at}, {step}, {left}) : rt::for_next({a(it)}))"
-                return f"rt::for_next({a(it)})"
-            case G.Call(f, args, kw, _, method):
-                moved = self.plan.moves[self.plan.index[id(o)]]
-                # a moved argument is handed over (its Ref emptied), the call taking it or letting go of it (Question 30)
-                given = [f"{self.tn(x.n)}.release()" if i in moved and isinstance(x, G.Temp) else a(x)
-                         for i, x in enumerate([*args, *(v for _, v in kw)])]
-                mask = sum(1 << i for i in moved if i >= 0)
-                callable_handed = -1 in moved and isinstance(f, G.Temp)   # the callable handed over too (a bound method's self)
-                callee = f"{self.tn(f.n)}.release()" if callable_handed and isinstance(f, G.Temp) else a(f)
-                tail = f", {mask:#x}, true" if callable_handed else f", {mask:#x}"
-                if method:                       # after rt::load_method: its object first, unless it emptied it
-                    if not kw:
-                        return f"rt::invoke_method_moving({callee}, {{{', '.join(given)}}}{tail})"
-                    names = ", ".join(self.name(k) for k, _ in kw)
-                    return f"rt::invoke_kw_method_moving({callee}, {{{', '.join(given)}}}, {{{names}}}{tail})"
-                if not kw:
-                    if mask or callable_handed:
-                        return f"rt::invoke_moving({callee}, {{{', '.join(given)}}}{tail})"
-                    return f"rt::invoke({a(f)}, {{{', '.join(given)}}})"
-                names = ", ".join(self.name(k) for k, _ in kw)
-                if mask or callable_handed:      # the positional arguments, then the keywords' values
-                    return f"rt::invoke_kw_moving({callee}, {{{', '.join(given)}}}, {{{names}}}{tail})"
-                return f"rt::invoke_kw({a(f)}, {{{', '.join(given)}}}, {{{names}}})"
-            case G.CallEx(f, args, kwargs):
-                moved = self.plan.moves[self.plan.index[id(o)]]
-                def ex(i: int, x: G.Atom | None) -> str:   # a moved tuple or dict is handed over (Question 30)
-                    return f"{self.tn(x.n)}.release()" if i in moved and isinstance(x, G.Temp) else a(x)
-                handed = sum(1 << i for i in moved)
-                tail = f", {handed:#x}" if handed else ""
-                return f"rt::call_ex({a(f)}, {ex(0, args)}, {ex(1, kwargs)}{tail})"
-            case G.Runtime("slice", (start, stop, step), ()):
-                return f"rt::build_slice({a(start)}, {a(stop)}, {a(step)})"   # BUILD_SLICE: PySlice_New, the type not called (D8)
-            case G.Runtime("prep_reraise_star", (orig, raised), ()):
-                # PREP_RERAISE_STAR consumes the original: the handler that caught it lets go of it here, the handler being
-                # the innermost (the desugaring's own, desugar-try-star), named by the emitter (RL-1225)
+    def argument(self, arg: Arg, caught: str) -> str:
+        key = arg.key
+        match arg.mode:
+            case "slot":
+                return f"t{key}"
+            case "bool":
+                return f"truth{key}"
+            case "read" | "unpack":
+                return f"t{key}.get()"
+            case "hand":
+                return f"t{key}.release()"
+            case "move":
+                return f"std::move(t{key})"
+            case "share" | "constant":
+                assert isinstance(key, G.Const)
+                value = self.const(key.value)
+                return f"Ref::share({value})" if arg.mode == "share" else value
+            case "entry":
+                assert isinstance(key, int)
+                return self.by_code[key].entry
+            case "function":
+                assert isinstance(key, int)
+                fn = self.by_code[key]
+                return f"{fn.cname}, {fn.entry}"
+            case "handler":
                 if not self.handling or self.handling[-1] is None:
                     raise AssertionError("prep_reraise_star outside the handler of a try/except*")
-                return f"rt::prep_reraise_star_from({self.handling[-1]}, {a(orig)}, {a(raised)})"
-            case G.Runtime(name, args, kw):
-                tail = ""
-                if kw:
-                    tail = (f", {{{', '.join(self.name(k) for k, _ in kw)}}}, {{{', '.join(a(v) for _, v in kw)}}}")
-                if name not in _RUNTIME_WITH_NAMESPACE:  # found once for the site (D8)
-                    return f"rt::intrinsic_call(BELLA_INTRINSIC(), {c_string(name)}, {{{', '.join(map(a, args))}}}{tail})"
-                ns = "ns" if self.code.kind in ("module", "classbody") else "Obj{}"
-                return f"rt::runtime_call({c_string(name)}, {ns}, M, {{{', '.join(map(a, args))}}}{tail})"
-            case G.BuildList(items):
-                return f"rt::build_list({{{', '.join(map(a, items))}}})"
-            case G.BuildTuple(items):
-                return f"rt::build_tuple({{{', '.join(map(a, items))}}})"
-            case G.BuildMap(keys, values):
-                texts = {k.value for k in keys if isinstance(k, G.Const) and type(k.value) is str}
-                at = "_at(BELLA_DICT_SHAPE(), " if keys and len(texts) == len(keys) else "("   # the table kept at the place
-                return f"rt::build_map{at}{{{', '.join(map(a, keys))}}}, {{{', '.join(map(a, values))}}})"
-            case G.BuildSet(items, folded):
-                return f"rt::{'build_folded_set' if folded else 'build_set'}({{{', '.join(map(a, items))}}})"
-            case G.SetAdd(t, v):
-                return f"rt::set_add({a(t)}, {a(v)})"
-            case G.SetUpdate(t, v):
-                return f"rt::set_update({a(t)}, {a(v)})"
-            case G.ListAppend(t, v):
-                return f"rt::list_append({a(t)}, {a(v)})"
-            case G.ListExtend(t, v):
-                return f"rt::list_extend_star({a(t)}, {a(v)})"
-            case G.ListToTuple(x):
-                return f"rt::list_to_tuple({a(x)})"
-            case G.DictUpdate(t, v):
-                return f"rt::dict_update({a(t)}, {a(v)})"
-            case G.DictMerge(t, v, f):
-                return f"rt::dict_merge({a(t)}, {a(v)}, {a(f)})"
-            case G.MapAdd(t, k, v):
-                return f"rt::store_subscript({a(t)}, {a(k)}, {a(v)})"
-            case G.CallInlined(code, closure, it):
-                fn = self.by_code[id(code)]
-                iterator = f"std::move({self.tn(it.n)})" if isinstance(it, G.Temp) else f"Ref::share({a(it)})"
-                counter = self.counted.get(it.n, ()) if isinstance(it, G.Temp) else ()
-                return f"{fn.entry}(M, {', '.join([iterator, *map(a, closure), *counter])})"
-            case G.MakeFunction(code, defaults, kwdefaults, closure, annotate):
-                fn = self.by_code[id(code)]
-                cells = ", ".join(map(a, closure))
-                return (f"rt::make_function({fn.cname}, {fn.entry}, M, {a(defaults)}, {a(kwdefaults)}, "
-                        f"{{{cells}}}, {a(annotate)})")
-            case G.Yield() | G.YieldFrom():
-                raise Unsupported(f"yield outside a generator in {self.code.qualname}")
+                return self.handling[-1]
+            case "caught":
+                return caught
+            case "module":
+                return "M"
+            case "namespace":
+                return "ns"
+            case "unset":
+                return "Obj{}"
+            case "true" | "false":
+                return arg.mode
+        assert isinstance(key, str)
+        match arg.mode:
+            case "text":
+                return c_string(key)
+            case "local":
+                return self.vars[key]
+            case "view" | "get":
+                return f"{self.vars[key]}.get()"
+            case "contents":
+                return f"rt::cell_contents({self.vars[key]})"
+            case "cell":
+                return self.cell(key)
+            case "intern":
+                return self.name(key)
+        raise AssertionError(arg)
+
+    def boxed(self, row: O.Row, caught: str = "") -> str:
+        """Print the chosen ABI. Number pool entries in the original discovery order."""
+        h = row.helper
+        if h in (H.LINE, H.ENCLOSING):
+            return f"frame.line = {row.line};" + (" rt::detail::enclosing_line(frame, frame.line);" if h is H.ENCLOSING else "")
+
+        def render(part: Arg | tuple[Arg, ...]) -> str:
+            if isinstance(part, Arg):
+                return self.argument(part, caught)
+            return "{" + ", ".join(self.argument(x, caught) for x in part) + "}"
+
+        if row.order:
+            args = [""] * len(row.args)
+            for i in row.order:
+                args[i] = render(row.args[i])
+        else:
+            args = list(map(render, row.args))
+        if h is H.STORE:
+            return f"{args[0]} = {args[1]};"
+        if h is H.RESET:
+            return f"{args[0]} = Ref{{}};"
+        if row.site is not None:
+            if h is H.INTRINSIC:
+                args.insert(0, "BELLA_INTRINSIC()")
+            elif h is H.MAP_AT:
+                args.insert(0, "BELLA_DICT_SHAPE()")
+            else:
+                args.append("BELLA_SITE()")
+        if h in (H.MOVING, H.KW_MOVING, H.METHOD_CALL, H.KW_METHOD) or (h is H.EX and row.mask):
+            assert row.mask is not None
+            args.append(f"{row.mask:#x}")
+            if row.callable:
+                args.append("true")
+        text = ", ".join(args)
+        fn = h.value.name
+        match h:
+            case H.INLINED:
+                it = row.args[2]
+                assert isinstance(it, Arg)
+                extra = self.counted.get(it.logical, ())
+                expr = f"{args[0]}({', '.join([*args[1:], *extra])})"
+            case H.NEXT:
+                it = row.args[0]
+                assert isinstance(it, Arg)
+                expr = f"rt::{fn}({text})"
+                if it.logical in self.counted:
+                    counted, at, step, left = self.counted[it.logical]
+                    expr = f"({counted} ? rt::range_step({at}, {step}, {left}) : {expr})"
+            case H.SHARE:
+                expr = f"Ref::share({text})"
+            case H.ARITH | H.IARITH:
+                inplace = ", true" if h is H.IARITH else ""
+                expr = f"rt::arith<rt::BinOp::{row.operator}{inplace}>({text})"
+            case H.BINARY | H.INPLACE:
+                expr = f"rt::{fn}(rt::BinOp::{row.operator}, {text})"
+            case H.ORDER:
+                expr = f"rt::order<rt::CmpOp::{row.operator}>({text})"
+            case H.COMPARE:
+                expr = f"rt::compare(rt::CmpOp::{row.operator}, {text})"
+            case H.IS | H.IS_NOT | H.BOX | H.BOX_NOT | H.BOX_NOT_OBJ | H.BOOL | H.NOT | H.NOT_OBJ:
+                if h in (H.IS, H.IS_NOT):
+                    text = f"rt::is_here({text})"
+                if h in (H.NOT_OBJ, H.BOX_NOT_OBJ):
+                    text = f"rt::is_true_obj({text})"
+                if h in (H.IS_NOT, H.BOX_NOT, H.BOX_NOT_OBJ, H.NOT, H.NOT_OBJ):
+                    text = "!" + text
+                expr = text if h.value.result == "bool" else f"Ref::steal(rt::boolean({text}))"
+            case _:
+                expr = f"rt::{fn}({text})"
+        return (self.argument(row.dest, caught) + " = " if row.dest else "") + expr + ";"
+
+    def op(self, o: G.Op) -> str:
+        if isinstance(o, (G.Yield, G.YieldFrom)):
+            raise Unsupported(f"yield outside a generator in {self.code.qualname}")
         return f"(throw rt::NotImplemented({c_string(f'the operation {type(o).__name__} in compiled code')}), Ref{{}})"
 
 

@@ -1,0 +1,24 @@
+# mypy: ignore-errors
+from math import copysign
+
+class Box:
+    def __init__(self, x):
+        self.x = x
+    def add(self, y, *, z):
+        self.x[0] += y
+        return self.x[0] * z
+
+def run(b):
+    f = b.add
+    a = f(2, z=3)
+    c = b.add(*(4,), **{"z": 2})
+    d = b.add(1, z=5)
+    print(a, c, d, b.x[0] < d, bool(b.x), copysign(1, -0.0))
+    print(len({a, c, d}), {"a": a, "b": c}["b"], b.x[:1])
+    del b.x[0]
+    del b.x
+    try:
+        f(1, z=0)
+    except AttributeError:
+        print("missing")
+run(Box([1]))

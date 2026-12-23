@@ -118,6 +118,24 @@ static Ref f_fib(rt::PyFunction* fn, rt::Args args) {
   and jumps to the following statement. A second lookup could call a key's `__eq__`
   twice. On success a region jumps past the loop. Each boundary records which
   temporaries are live and which local bindings the splice can rely on.
+* Each ordinary boxed statement has a row in the code object's table
+  (`pipeline/l4/operations.py`, Question 111, step 3). The key is its L2 field and index
+  path within the code. A `Line` sets the frame line and, in an inlined comprehension,
+  the enclosing line as well. A row knows the last such line in the straight stretch.
+  Otherwise it inherits the incoming frame line. The two copies of a `finally` use the
+  same rows. Each printed cache macro still makes a site of its own.
+* A helper has a signature, result kind, failure phase and effects on the frame and
+  owners, including possible re-entry. Its arguments name the actual slots, views,
+  frame variables, literals or pool keys. A literal keeps the original constant, down to
+  the sign of a zero and the identity of a NaN. The groups of a call or display say
+  which values go together in braces. Pool discovery order can differ from their order
+  in the text. The row also gives the result slot and the following releases in order.
+  Each release has its own row, even one that writes nothing.
+* A moving call hands over the marked owners before dispatch. Argument bits run from
+  the first positional value through the last keyword value. The callable travels
+  separately. On return or throw the helper releases unclaimed arguments backwards
+  and then the callable. The method helper skips an empty receiver and shifts the mask
+  with it. For a starred call the two bits are the tuple's and the dict's.
 * `BELLA_CHECK_LAYOUT=on` checks the plan the emitter will use (`validation/layout.py`).
   The switch defaults to `off` and accepts only `on` and `off`. The checker reconstructs
   code paths from the module root, takes resume positions from typed selection and checks
@@ -127,6 +145,10 @@ static Ref f_fib(rt::PyFunction* fn, rt::Args args) {
   Checked lowerings have separate keys and a cache hit reuses the checked text.
   The same switch checks the joins (`validation/joins.py`) against L2, including
   the guards, proof hypotheses, direct targets and transfers (`docs/typed-slice.md`).
+  It checks the operations (`validation/operations.py`) against L2, the checked layout
+  and the unit's settings, including the state fields supplied for prelude code.
+  This checks which helper is called and what it receives. The helper's implementation
+  and the spelling of the final C++ remain trusted.
 * A loop with a held iterator and a body that stores synthetic variables gets a cleanup catch
   (RL-1334) unless its body yields. In that case the generator folds cleanup into a row
   or the escape path. In the native case the enclosing region still owns the body's temporary
@@ -343,15 +365,15 @@ These choices still belong to `pipeline/backend/cpp.py`.
   plus the cell bit, or −1. It binds arguments, cells and closures, sets up comprehension
   entries and places owners, references, guards, `StackValues`, `ret` and the implicit return.
 * It places braces, native declarations, labels and auxiliary storage around typed paths,
-  selects direct entries and joins, and decides which boxed temporaries can cross them.
+  using the entries and joins from the unit table.
   Comparison and counted-range windows can skip materialisation and releases, introduce
   flags and counters or pass a counter into a comprehension. The counted hit drops moved
   arguments in descending order before the callable.
-* It chooses bound tests, move or share, stores and deletes, truth and end-test consumption,
-  and omitted, held or ordinary releases. Unpacking uses a temporary array, clears the source
-  and moves targets in source order. The emitter chooses method helpers that may empty a
-  receiver, encodes call masks, passes iterators and closures and selects the active exception
-  for `prep_reraise_star`. A raise borrows its operands through the throw.
+* It places the truth and end tests of branches. It names the unpacking array and
+  prints the source drop and target moves specified by the unpack row. It supplies
+  counter variables to the iterator step and inlined comprehension where the window
+  selected them. It supplies the active exception for `prep_reraise_star`. A raise
+  borrows its operands through the throw.
 * It chooses native catches or flat rows, their scopes and parents, and loop and completion
   flags. It follows exits inside out, preserving holds on continue, clearing match results,
   binding and deleting exception names, restoring handling state, and routing returns
@@ -364,12 +386,15 @@ These choices still belong to `pipeline/backend/cpp.py`.
   clearing and the step result, and updates the program counter.
 
 **What the plan may not yet be used for.** Logical live sets bound the occupied locations
-from above. They give no ordered trace of actual owners. A method load can empty its receiver,
+from above. Step 3 checks explicit transfers and the corresponding cleanup contracts
+within ordinary statements. The plans still lack an ordered trace of actual owners across
+control edges. A method load can empty its receiver,
 a counted loop can omit its iterator, and delegation clears its source before a step that can
 raise. No pass may remove a count on this evidence until the cuts distinguish these states
 and conditional ownership is explicit. Replay shares wf2's premises and skips unreachable
-steps such as a loop `else` with no end edge. It does not certify occurrence enumeration,
-accessors, emitted names, auxiliary scopes, combined cleanups, helper actions or release sites.
+steps such as a loop `else` with no end edge. The operations check covers even such text. It cannot certify which
+copies execute, emitted names, auxiliary scopes, combined cleanups, helper internals or
+the release sequences of fused windows.
 Generator rows rely on empty inactive slots, nesting and D-10. Byte comparison tests only the
 chosen configuration.
 

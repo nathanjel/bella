@@ -47,6 +47,7 @@ class Fact(Enum):
     TYPES = "expression types from the oracle"
     LAYOUT = "boxed locations, scopes and drop order for checked L2"
     JOINS = "typed entries, operands and boxed continuations"
+    OPERATIONS = "boxed helper, operand, transfer and release witnesses"
     RANGES = "integer ranges"
     ESCAPE = "escape and ownership"
     CYCLE_FREEDOM = "cycle-free classes"
