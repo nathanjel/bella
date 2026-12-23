@@ -1,0 +1,32 @@
+# mypy: disable-error-code="no-untyped-def,no-untyped-call"
+absent: int
+value = 1
+again = 2
+
+
+def typed(i: int) -> object:
+    # A range loop makes this function eligible for a typed body.
+    for j in range(1):
+        pass
+    if i == 0:
+        return value
+    if i == 1:
+        return str(3)
+    if i == 2:
+        return absent
+    return again
+
+
+def boxed(i):
+    if i == 0:
+        return value
+    if i == 1:
+        return str(3)
+    if i == 2:
+        return absent
+    return again
+
+
+def write():
+    global again
+    again = 19

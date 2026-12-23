@@ -1703,6 +1703,20 @@ class RefNamespace(RefDict):
                 raise ModelError(f"{self!r}: the cell of {name!r} {'refers' if self.cells[i] else 'does not refer'} to an entry")
 
     # ---- the dict's changes of keys keep the cells ----
+    def update_(self, other: dict[Any, Any]) -> None:
+        """dict_dict_merge from a clean dict. An empty namespace can take the whole table
+        (RefTable.update), but the cells belong to this namespace's layout."""
+        if other is self:
+            return
+        if not self:
+            dict.update(self, other)
+            for key, value in self.items():
+                incref(value)
+                self._entered(key)
+            return
+        for key, value in other.items():
+            self.store(key, value)
+
     def store(self, key: Any, value: Any) -> None:
         new = key not in self
         super().store(key, value)

@@ -1,0 +1,139 @@
+
+import helper
+import io
+import json
+import sys
+
+
+class Mapping:
+    def __init__(self, data):
+        self.data = data
+
+    def keys(self):
+        return self.data.keys()
+
+    def __getitem__(self, key):
+        return self.data[key]
+
+
+class Key(str):
+    pass
+
+
+class Collision:
+    def __init__(self, events):
+        self.events = events
+
+    def __hash__(self):
+        self.events.append("hash")
+        return 42
+
+    def __eq__(self, other):
+        self.events.append("eq")
+        return self is other
+
+
+def changed(n):
+    return "changed"
+
+
+def show(readers):
+    row = []
+    for read in readers:
+        for i in range(4):
+            try:
+                row.append(read(i))
+            except NameError as err:
+                row.append(err.name)
+    print(row)
+
+
+def fill(kind, d, src, peer, shadow, mapping=Mapping, stream=io.StringIO, binary=io.BytesIO, loads=json.loads):
+    # FILLS
+
+
+def attributes(module):
+    print(module.value, module.str(3), module.again)
+
+
+def run(kind, mode, d, readers, store, module, peer):
+    print(kind, mode)
+    saved = d.copy()
+    check = show
+    attrs = attributes
+    apply = fill
+    shadow = changed
+    src: dict[object, object] = {"value": 7, "absent": 8, "again": 9}
+    if mode == "int":
+        src[42] = 10
+    src[Key("str") if mode == "subclass" else "str"] = shadow
+    try:
+        check(readers)
+        del d["again"]
+        check(readers)
+        d.clear()
+        check(readers)
+        it = iter(d)
+        apply(kind, d, src, peer, shadow)
+        try:
+            print("walk", next(it, None))
+        except RuntimeError:
+            print("resized")
+        print([k for k in d if k in src], d["str"](3))
+        check(readers)
+        attrs(module)
+        it = iter(d)
+        store()
+        print("replaced", next(it))
+        check(readers)
+        d.pop("str")
+        check(readers)
+        d.setdefault("str", shadow)
+        d.setdefault("str", None)
+        check(readers)
+        print("last", d.popitem()[0])
+        check(readers)
+        del d["again"]
+        store()
+        check(readers)
+        # Rebuild with tombstones, then compact. Keep the shadow alive across moves.
+        d["str"] = shadow
+        for i in range(100):
+            d["pad" + repr(i)] = i
+        for i in range(90):
+            del d["pad" + repr(i)]
+        d.update({"more" + repr(i): i for i in range(200)})
+        check(readers)
+        # Empty without clear, then replace the entire table again.
+        while d:
+            d.popitem()
+        d.update({"str": shadow, "again": 4, "value": 6})
+        check(readers)
+        attrs(module)
+    finally:
+        d.clear()
+        d.update(saved)
+    check(readers)
+
+
+def sweep(mode):
+    main = sys.modules[__name__]
+    for kind in KINDS:
+        run(kind, mode, globals(), (typed, boxed), write, main, helper)
+        run(kind, mode, vars(helper), (helper.typed, helper.boxed), helper.write, helper, main)
+    # A clean general table is cloned without asking any key to hash or compare again.
+    for d, read in ((globals(), typed), (helper.__dict__, helper.typed)):
+        saved = d.copy()
+        events: list[str] = []
+        src = {"str": changed, Collision(events): 1, Collision(events): 2}
+        events.clear()
+        try:
+            d.clear()
+            d.update(src)  # type: ignore[arg-type]
+            print("clone", events, read(1))
+        finally:
+            d.clear()
+            d.update(saved)
+
+
+sweep(sys.argv[1] if __name__ == "__main__" else "plain")

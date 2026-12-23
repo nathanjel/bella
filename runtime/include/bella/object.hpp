@@ -849,6 +849,14 @@ inline void cells_entered(DictObject* d, Obj key, std::int64_t hash, std::size_t
     }
     if (std::int32_t i = c.layout->find(key, hash); i >= 0) c.at[static_cast<std::size_t>(i)] = static_cast<std::int64_t>(ix);
 }
+// An existing table has become the contents of a namespace with empty cells (RefNamespace.update_).
+// Use its own layout and the entries' stored hashes. No key's __hash__ or __eq__ runs.
+inline void fill_cells(DictObject* d) {
+    for (std::size_t ix = 0; ix < d->entries.size(); ++ix) {
+        const auto& e = d->entries[ix];
+        if (!e.key.is_unset()) cells_entered(d, e.key, e.hash, ix);
+    }
+}
 inline void cells_left(DictObject* d, Obj key, std::int64_t hash) {
     Cells& c = *d->cells;
     if (c.general) return;
@@ -1219,7 +1227,7 @@ inline void dict_unsplit(DictObject* d) {
 }
 // clone_combined_dict_keys (and copy_values for a split dict): `to`, empty, takes from's table as
 // it stands, deleted entries and all; no key is compared. A split dict's copy shares its keys.
-inline void dict_clone_into(DictObject* to, const DictObject* from) {   // `to` a new dict: a copy has no cells
+inline void dict_clone_into(DictObject* to, const DictObject* from) {
     to->entries = from->entries;
     for (auto& e : to->entries)
         if (!e.key.is_unset()) {
@@ -1231,6 +1239,7 @@ inline void dict_clone_into(DictObject* to, const DictObject* from) {   // `to` 
     to->taken = from->taken;                     // the keys object is copied whole, dk_usable and its kind with it
     to->general = from->general;
     to->split = from->split;
+    if (to->cells) [[unlikely]] detail::fill_cells(to);   // update into an empty namespace, unlike a fresh copy
     ++to->version;
     ++to->layout;
 }
@@ -1288,8 +1297,7 @@ inline std::int32_t Layout::add(const Str* name) {
 // A dict becomes a module's namespace: a cell for each name of the layout, each referring to its entry if the dict has one
 inline void namespace_cells(DictObject* d, Layout* layout) {
     d->cells = std::make_unique<Cells>(Cells{layout, std::vector<std::int64_t>(layout->names.size(), -1)});
-    for (std::size_t ix = 0; ix < d->entries.size(); ++ix)
-        if (!d->entries[ix].key.is_unset()) detail::cells_entered(d, d->entries[ix].key, d->entries[ix].hash, ix);
+    detail::fill_cells(d);
 }
 // The cell for a name in a namespace whose layout grows (the builtins'), made the first time code asks for it, referring to
 // the name's entry if the dict has one (a lookup of an exact str in a table of exact strs: nothing but text is compared)

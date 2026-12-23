@@ -133,6 +133,12 @@ REGRESSIONS: list[list[tuple[Any, ...]]] = [
     # asked for; the names it lacks find the keys full, and its values still go in the keys' order
     [("attribute_run", 0, 0, (("x", ("T", "t901")), ("y", ("T", "t902"))), "drop"),
      ("attribute_run", 0, 30, (("y", ("T", "t903")), ("x", ("T", "t904")), ("=", None), ("k", None), ("w", None), ("s", None)), "drop")],
+    # Cloning into an empty namespace fills its own cells, including a builtin's shadow.
+    # A str subclass in the next clone makes it general, even across a subsequent clear.
+    [("ns_new", 0), ("ns_read", 0, 3), ("ns_clear", 0), ("ns_update", 0, ("b", "abs", "a"), (7, 8, 9)),
+     ("ns_read", 0, 3), ("ns_delete", 0, 3), ("ns_read", 0, 3), ("ns_clear", 0),
+     ("ns_update", 0, ("a", ("S", "abs")), (10, 11)), ("ns_read", 0, 3),
+     ("ns_clear", 0), ("ns_update", 0, ("abs",), (12,)), ("ns_read", 0, 3)],
 ]
 
 

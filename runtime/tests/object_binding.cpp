@@ -272,13 +272,20 @@ struct World {
                 Obj key = ns_key(k);
                 return "('value', " + lit(dict_setdefault(ns, key, detail::key_hash(key), value_.get())) + ")";
             }
-            if (op == "ns_update") {             // each key in turn; the values the program held let go of first to last
+            if (op == "ns_update") {             // RefNamespace.update_: a clean table into an empty namespace is cloned
                 std::string ks, vs;
                 in >> ks >> vs;
                 std::vector<std::string> keys = split(ks), values = split(vs);
                 std::vector<Obj> made;
                 for (const auto& v : values) made.push_back(value(v));
-                for (std::size_t k = 0; k < keys.size(); ++k) dict_store(ns, ns_key(keys[k]), made[k]);
+                if (ns->used == 0) {
+                    auto* other = new DictObject();
+                    Ref held = Ref::share(Obj::of(other));
+                    for (std::size_t k = 0; k < keys.size(); ++k) dict_store(other, ns_key(keys[k]), made[k]);
+                    dict_clone_into(ns, other);
+                } else {
+                    for (std::size_t k = 0; k < keys.size(); ++k) dict_store(ns, ns_key(keys[k]), made[k]);
+                }
                 for (Obj v : made) decref(v);
                 return "('value', None)";
             }

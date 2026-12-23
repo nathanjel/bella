@@ -1599,8 +1599,7 @@ class World:
         pairs = [self.value(v) for v in values]
 
         def model() -> None:
-            for k, (vm, _) in zip(keys, pairs, strict=True):
-                m.store(self._ns_key(k), vm)
+            m.update_({self._ns_key(k): vm for k, (vm, _) in zip(keys, pairs, strict=True)})
 
         other = {self._ns_key(k): vr for k, (_, vr) in zip(keys, pairs, strict=True)}
         out = _outcome(model), _outcome(lambda: r.update(other))
