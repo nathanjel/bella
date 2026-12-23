@@ -7,6 +7,7 @@ C-2-06_nested_and_or_as_values.py
 C-2-07_a_truth_that_only_branches_read.py
 C-2-08_when_a_chains_operands_die.py
 C-2-09_what_an_exception_lets_go_of_first.py
+C-2-10_try_parts_hidden.py
 C-3-01_dict_outlives_owner.py
 C-3-02_dict_replacement.py
 C-3-03_dict_sharing.py
