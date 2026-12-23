@@ -33,6 +33,7 @@ C-3-119_sum_over_a_list_or_a_tuple_and_the_iterator_it_leaves.py
 C-3-120_a_reflected_method_that_is_no_function.py
 C-3-121_a_set_looked_for_in_a_set.py
 C-3-122_a_keywords_name_from_a_mapping.py
+C-3-124_an_integer_taken_through_index.py
 C-3-20_copy_protocol.py
 C-3-25_calls_and_parameters.py
 C-3-26_function_objects.py
@@ -142,6 +143,7 @@ C-7-109_the_escape_codecs.py
 C-7-110_the_character_map_codecs.py
 C-7-111_utf_7.py
 C-7-112_the_codecs_written_in_python.py
+C-7-113_a_buffer_over_a_raw_of_the_programs.py
 C-7-10_files_and_os.py
 C-7-11_process_signals_gc.py
 C-7-12_zlib.py
@@ -245,4 +247,5 @@ C-9-18_the_order_of_an_instances_attributes.py
 C-9-19_rings_through_containers.py
 C-9-21_operands_read_while_their_local_holds_them.py
 C-9-25_paired_reads_of_locals.py
+C-9-27_a_local_that_is_always_assigned.py
 X-4-01_eval_rejected.py

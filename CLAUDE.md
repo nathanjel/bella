@@ -121,7 +121,7 @@ Without pytest, every test module runs directly: `python3 -m refmodel.tests.test
   rules (annotations everywhere, no `Any`, no `eval`) apply to `conformance/cases` and
   `pipeline/examples`, which are dialect programs.
 * C++26 on GCC only; `__int128` and `__builtin_*_overflow` are allowed (GCC-only project).
-* Names: `bella.toml` (project policy), `bella-lint` (the dialect linter, not written yet),
+* Names: `bella.toml` (project policy), `bella-lint` (the dialect linter: `python -m tools.bella_lint`, a first increment),
   `bella-plugin-<name>` (intent plugins). The spec calls deviations D-nn, exclusions E-nn,
   conformance clauses C-<section>-<nn>.
 * Commit messages name the clause or finding they address (`C-3-05`, `round-3/finding-2`).
