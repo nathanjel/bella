@@ -48,7 +48,7 @@ def test_a_preludes_key_holds_the_slot_names_and_not_the_other_preludes(monkeypa
 
 def test_a_preludes_key_holds_each_internal_switch(monkeypatch: pytest.MonkeyPatch) -> None:
     """A prelude is lowered by the passes a program's module is (to_cpp), so what a switch changes in a module it changes in
-    a prelude: the key of the kept text holds each switch that is off, or the first build to lower a prelude would decide
+    a prelude: the key of the kept text holds each switch away from its default, or the first build to lower a prelude would decide
     what every later build of the other setting links (review A77, RL-1274). Held for each switch of the table by itself,
     for the kept file's place, and on a prelude's own text for the two switches whose passes reach a prelude's code."""
     first = B.PRELUDE[0][0]
@@ -58,9 +58,10 @@ def test_a_preludes_key_holds_each_internal_switch(monkeypatch: pytest.MonkeyPat
     assert len(B.SWITCH_NAMES) == len(B.SWITCHES)
     seen = {key}
     for name, on in B.SWITCH_NAMES:
-        assert on() is True
-        monkeypatch.setenv(name, "off")
-        assert on() is False
+        default = name != "BELLA_CHECK_LAYOUT"
+        assert on() is default
+        monkeypatch.setenv(name, "off" if default else "on")
+        assert on() is not default
         assert B._prelude_key(first) not in seen, name
         assert B._kept_prelude(first) != kept and B._kept_prelude(first).name == kept.name, name
         seen.add(B._prelude_key(first))
@@ -83,7 +84,7 @@ def test_a_preludes_key_holds_each_internal_switch(monkeypatch: pytest.MonkeyPat
 
 def test_an_annotate_units_key_holds_each_internal_switch(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     """The entry points of a module's annotate functions are lowered by the passes the module is (to_cpp) and kept under
-    build/compiled/entries: the kept text's key holds each switch that is off and whether the typed paths are, or the first
+    build/compiled/entries: the kept text's key holds each switch away from its default and whether the typed paths are, or the first
     build to lower them decides what a build of the other setting links (review A82, RL-1282: lowered with the entries on
     and asked again with them off, the kept text came back, and the other way round). Held for each switch by the kept
     file, and for the entries' switch by the text, in both orders."""
@@ -116,7 +117,7 @@ def test_an_annotate_units_key_holds_each_internal_switch(monkeypatch: pytest.Mo
     monkeypatch.setattr(B, "BUILD", folder)
     unit()
     for count, name in enumerate([name for name, _ in B.SWITCH_NAMES] + ["BELLA_TYPED"], start=2):
-        monkeypatch.setenv(name, "off")
+        monkeypatch.setenv(name, "on" if name == "BELLA_CHECK_LAYOUT" else "off")
         unit()
         monkeypatch.delenv(name)
         assert len(kept(folder)) == count, name
@@ -146,7 +147,7 @@ def test_a_modules_kept_text_and_a_binarys_key_hold_each_internal_switch(monkeyp
     link, text = B._link_key(objs, lib, [], "exact"), unit()
     assert kept() == 1 and unit() == text
     for count, (name, _) in enumerate(B.SWITCH_NAMES, start=2):
-        monkeypatch.setenv(name, "off")
+        monkeypatch.setenv(name, "on" if name == "BELLA_CHECK_LAYOUT" else "off")
         assert B._link_key(objs, lib, [], "exact") != link, name
         off = unit()
         assert kept() == count and unit() == off, name
@@ -201,3 +202,17 @@ def test_a_prelude_lowers_to_one_text_whatever_the_hash_seed(name: str) -> None:
                               capture_output=True, text=True, check=True, env={**os.environ, "PYTHONHASHSEED": seed})
         texts.add(proc.stdout)
     assert len(texts) == 1
+
+
+def test_layout_switch(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("BELLA_CHECK_LAYOUT", raising=False)
+    default = B._pointer(Path("x.py"), "exact", settings=B._switches())
+    monkeypatch.setenv("BELLA_CHECK_LAYOUT", "on")
+    assert B._pointer(Path("x.py"), "exact", settings=B._switches()) != default
+    for value in ("ON", "0", "yes", "", "off "):
+        monkeypatch.setenv("BELLA_CHECK_LAYOUT", value)
+        with pytest.raises(ValueError, match="BELLA_CHECK_LAYOUT"):
+            B._prelude_key(B.PRELUDE[0][0])
+        with pytest.raises(ValueError, match="BELLA_CHECK_LAYOUT"):
+            B.to_cpp("pass", "prog.py", "bella::m_main")
+    assert dict(B.SWITCH_NAMES)["BELLA_CHECK_LAYOUT"] in dict(B.SWITCHES)

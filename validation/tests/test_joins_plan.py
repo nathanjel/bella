@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 from unittest.mock import patch
+import pytest
 
 from pipeline.backend.cpp import Emitter
 from pipeline.l1.frontend import lower
@@ -211,3 +212,52 @@ def test_scope_exit_only_destroys_its_own_slots() -> None:
             assert "ctr_i_range" not in slots
         if slots:
             _reject(inputs, plan, f, replace(f, cleanup={**f.cleanup, key: slots[1:]}))
+
+
+def test_exact_shapes_and_coverage() -> None:
+    inputs, plan = _plan("def f(x):\n    for i in range(3):\n        return str(i)\n")
+    k, = plan.entries
+    e = plan.entries[k]
+    f, = plan.fragments[k]
+    assert isinstance(f.source, T.TypedBody)
+    zero, *cuts = f.boundaries
+    for damaged in (J.Joins({}, {}), replace(plan, entries={k: replace(e, marked=int(e.marked))}),  # type: ignore[arg-type]
+                    replace(plan, entries={k: replace(e, params="x")})):  # type: ignore[arg-type]
+        with pytest.raises(InvalidJoin):
+            check(inputs, damaged)
+    # Equal under Python comparison, different types and printed spellings.
+    for bad in (replace(f, boundaries=(replace(zero, at=False), *cuts)),
+                replace(f, source=replace(f.source, resumes=set(f.source.resumes))),  # type: ignore[arg-type]
+                replace(f, boundaries=(replace(zero, bound="x"), *cuts)),  # type: ignore[arg-type]
+                replace(f, tree=list(f.tree)), replace(f, pool=(*f.pool, f.pool[0]))):  # type: ignore[arg-type]
+        with pytest.raises(InvalidJoin):
+            check(inputs, replace(plan, fragments={k: (bad,)}))
+
+
+def test_guard_multiplicity() -> None:
+    inputs, plan = _plan("def f(x):\n    for i in range(x):\n        return str(i)\n",
+                         Typed("NameExpr", "x", 2, 19, 2, 20, "int"))
+    k, = plan.entries
+    f, = plan.fragments[k]
+    assert isinstance(f.source, T.TypedBody)
+    guard, *body = f.source.body
+    assert isinstance(guard, T.EnterGuard)
+    changed = replace(f.source, body=(replace(guard, params=guard.params * 2), *body))
+    duplicate = replace(inputs, selected={k: (changed,)})
+    with pytest.raises(InvalidJoin):
+        check(duplicate, J.joins(duplicate))
+
+
+def test_checker_failure() -> None:
+    from pipeline import build
+    with patch.dict("os.environ", BELLA_CHECK_LAYOUT="on"), patch("validation.joins.check", side_effect=RecursionError):
+        with pytest.raises(RuntimeError, match="joins checker"):
+            build.to_cpp("pass", "plant.py", "bella::staged_plant")
+
+
+def test_nested_record_shapes() -> None:
+    from validation.tests.test_layout_inputs import _damage
+    inputs, plan = _plan("def f(x):\n    for i in range(3):\n        return str(i)\n")
+    for damaged in _damage(plan):
+        with pytest.raises(InvalidJoin):
+            check(inputs, damaged)

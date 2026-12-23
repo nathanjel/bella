@@ -18,7 +18,7 @@ from pipeline.l2.lifetimes import lifetimes
 from pipeline.l2.lower import to_l2
 from pipeline.l2.views import views
 from pipeline.l4 import layout as L
-from validation.layout import InvalidLayout, check
+from validation.layout import CodePaths, InvalidLayout, check
 
 
 def _function(body: str, *, marks: bool = False) -> G.Code:
@@ -32,13 +32,13 @@ def _function(body: str, *, marks: bool = False) -> G.Code:
 
 def _accepted(c: G.Code, barriers: frozenset[int] = frozenset()) -> L.Layout:
     plan = L.layout(c, barriers)
-    check(c, plan, barriers)
+    check(c, plan, barriers, CodePaths(c))
     return plan
 
 
 def _reject(c: G.Code, plan: L.Layout, reason: str, barriers: frozenset[int] = frozenset()) -> None:
     try:
-        check(c, plan, barriers)
+        check(c, plan, barriers, CodePaths(c))
     except InvalidLayout as error:
         assert reason in str(error), error
     else:

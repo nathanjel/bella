@@ -41,6 +41,7 @@ from pipeline.l1.constants import constant_key
 from pipeline.l2.resolve import moved_on_use
 from pipeline.l2.views import lists as _view_lists
 from pipeline.l4 import joins as J
+from pipeline.l4.joins import check_layout_on as check_layout_on
 from pipeline.l4 import grammar as _C
 from pipeline.l4 import layout as L
 from pipeline.l4.layout import _hidden, _truths as _truths, truths_on as truths_on
@@ -525,9 +526,14 @@ class Emitter:
         inputs = self.prepare()
         self.layouts = inputs.layouts
         self.joins = J.joins(inputs)
-        if os.environ.get("BELLA_CHECK_LAYOUT") == "on":
-            from validation.joins import check
-            check(inputs, self.joins)
+        if check_layout_on():
+            from validation.joins import InvalidJoin, check
+            try:
+                check(inputs, self.joins)
+            except InvalidJoin:
+                raise
+            except Exception as exc:
+                raise RuntimeError(f"L4 joins checker failed for {self.filename}") from exc
         bodies = [self.function(fn) for fn in self.functions]
         out = [f"// {self.filename}, compiled by Bella (L2 -> C++26). Generated: do not edit.",
                '#include "bella/runtime.hpp"', "", f"namespace {self.namespace} {{",

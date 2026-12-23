@@ -387,7 +387,7 @@ def test_the_analysis_by_itself() -> None:
             (G.Let(t[4], G.Call(t[2], ())), G.Release(t[2]), G.Release(t[4])),
             (G.Let(t[4], G.Builtin("print")), G.Let(t[5], G.Call(t[4], (t[2],))), G.Release(t[2]), G.Release(t[4]), G.Release(t[5])),
             (G.Let(t[4], G.Binary("+", t[2], t[2])), G.Release(t[2]), G.Release(t[4])),
-            (G.Unpack((t[4], t[5]), t[2]), G.Release(t[4]), G.Release(t[5])))
+            (G.Unpack((t[5], t[4]), t[2]), G.Release(t[5]), G.Release(t[4])))
         for use in uses:
             assert truths(*asked, *use) == frozenset(), use
         # an `and`'s first operand decides it: its truth is asked again, and copied where it is the answer

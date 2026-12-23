@@ -7,12 +7,13 @@ live set on that particular edge, after operands have been taken over.
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from pipeline.l2 import grammar as G
 from pipeline.l2 import wf
 from pipeline.l2.resolve import moved_on_use
-from pipeline.l4.layout import Body, Drops, Layout, Path
+from pipeline.l4.layout import Body, Drops, Layout, Loop, Path, Scope, Step
 
 
 class InvalidLayout(Exception):
@@ -121,11 +122,96 @@ class _Replay(wf._Checker):
         return result
 
 
-def check(code: G.Code, plan: Layout, barriers: frozenset[int] | None = None) -> None:
-    """Check a single code. The actual splice positions come from the caller, independently of the plan."""
+class CodePaths:
+    """One independent traversal per checked unit. Keep the root alive for the identity keys."""
+
+    def __init__(self, root: G.Code) -> None:
+        self.root = root
+        self._paths: dict[int, Path] = {id(root): ()}
+        self._visit(root.body, ("body",))
+
+    def _visit(self, body: Body, path: Path) -> None:
+        for i, s in enumerate(body):
+            here = (*path, i)
+            if isinstance(s, (G.Let, G.Do)) and isinstance(s.op, (G.MakeFunction, G.CallInlined)):
+                child = s.op.code
+                prefix = (*here, "op", "code")
+                _require(id(child) not in self._paths, prefix, "code object at multiple origins")
+                self._paths[id(child)] = prefix
+                self._visit(child.body, (*prefix, "body"))
+            elif isinstance(s, (G.If, G.IfEnd, G.Loop, G.Try)):
+                self._visit(s.body, (*here, "body"))
+                self._visit(s.orelse, (*here, "orelse"))
+                if isinstance(s, G.Try):
+                    self._visit(s.finalbody, (*here, "finalbody"))
+                    for j, handler in enumerate(s.handlers):
+                        self._visit(handler.match, (*here, "handlers", j, "match"))
+                        self._visit(handler.body, (*here, "handlers", j, "body"))
+
+    def verify(self, code: G.Code, prefix: Path) -> None:
+        _require(self._paths.get(id(code)) == prefix, prefix, "wrong code origin")
+
+
+def _number(n: object) -> bool:
+    return type(n) is int and n > 0
+
+
+def _name(n: object) -> bool:
+    return type(n) is str
+
+
+def _path(path: Path) -> bool:
+    return type(path) is tuple and all(type(k) is str or (type(k) is int and k >= 0) for k in path)
+
+
+def _numbers(values: frozenset[int]) -> bool:
+    return type(values) is frozenset and all(map(_number, values))
+
+
+def _drop(key: object) -> bool:
+    return _number(key) or _name(key)
+
+
+def _distinct[T](items: tuple[T, ...], valid: Callable[[T], bool]) -> bool:
+    return type(items) is tuple and all(map(valid, items)) and len(set(items)) == len(items)
+
+
+def _shape(p: Layout, barriers: frozenset[int], length: int) -> None:
+    """Guard keys as well as values before even a lookup. True and 1 name different C++ slots."""
+    _require(type(p) is Layout and _path(p.code_path), (), "layout or code path")
+    for cuts in (barriers, p.barriers):
+        _require(type(cuts) is frozenset and all(type(i) is int and 0 <= i <= length for i in cuts), (), "resume locations")
+    _require(type(p.slots) is dict and all(_number(k) and _number(v) for k, v in p.slots.items()), (), "slot number")
+    _require(type(p.views) is dict and all(_number(k) and _name(v) for k, v in p.views.items()), (), "view")
+    _require(_numbers(p.truths) and type(p.pending) is bool, (), "truths or pending")
+    _require(_distinct(p.frame, _name) and _distinct(p.stack, _name), (), "frame or hidden guard")
+    _require(_distinct(p.generator, lambda k: k is None or _drop(k)) and _distinct(p.escape, _number), (), "generator slots")
+    _require(type(p.index) is dict and all(_number(k) and _path(v) for k, v in p.index.items()), (), "source index")
+    _require(type(p.bound) is frozenset and all(map(_path, p.bound)), (), "bound marks")
+    for table in (p.moves, p.scopes, p.loops, p.finals, p.handlers, p.steps):
+        _require(type(table) is dict and all(map(_path, table)), (), "layout paths")
+    for path, positions in p.moves.items():
+        _require(_distinct(positions, lambda i: type(i) is int and -1 <= i < 64), path, "move positions")
+    for path, scope in p.scopes.items():
+        _require(type(scope) is Scope and _numbers(scope.temps) and _distinct(scope.refs, _number)
+                 and _distinct(scope.bools, _number) and _distinct(scope.hidden, _name)
+                 and type(scope.persistent) is bool and _distinct(scope.clears, _drop), path, "scope declarations")
+    for path, loop in p.loops.items():
+        _require(type(loop) is Loop and type(loop.folded) is bool and _distinct(loop.unwind, _drop)
+                 and _distinct(loop.holds, lambda t: type(t) is G.Temp and _number(t.n) and _name(t.type)), path, "loop holds or drops")
+    for rows in (p.finals, p.handlers):
+        for path, drops in rows.items():
+            _require(_distinct(drops, _drop), path, "generator exception rows")
+    for path, step in p.steps.items():
+        _require(type(step) is Step and _numbers(step.before) and _numbers(step.handed)
+                 and (step.success is None or _numbers(step.success)) and _distinct(step.unwind, _number), path, "step or unwind")
+
+
+def check(code: G.Code, plan: Layout, barriers: frozenset[int], paths: CodePaths) -> None:
+    """The caller supplies actual splice positions (empty for untyped code) and the unit's origins."""
     p = plan
-    if barriers is None:
-        barriers = p.barriers
+    _shape(p, barriers, len(code.body))
+    paths.verify(code, p.code_path)
     replay = _Replay(code, p)
     gen = replay.gen
     raw = dict(code.meta).get("hidden")

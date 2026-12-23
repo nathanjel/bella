@@ -243,8 +243,18 @@ def _targets(bodies: Iterable[TypedBody]) -> tuple[set[tuple[str, str]], set[str
     return methods, inits
 
 
+def check_layout_on() -> bool:
+    value = os.environ.get("BELLA_CHECK_LAYOUT", "off")
+    if value not in ("on", "off"):
+        raise ValueError(f"BELLA_CHECK_LAYOUT is {value!r}: it is on or off")
+    return value == "on"
+
+
 def prepare(module: G.Module, symbols: dict[int, Symbol], namespace: str, enabled: bool, refuse: frozenset[str],
             looks: bool, views: bool, entries: bool, local: Callable[[str], str], body_name: Callable[[str], str]) -> Inputs:
+    from validation import layout as validator
+    checking = check_layout_on()
+    checked_paths = None
     select = _Select(module, namespace, symbols, refuse, enabled, body_name)
     args = select.direct_arity, select.method_arity, select.init_arity
     paths: dict[int, L.Path] = {id(module.code): ()}
@@ -262,9 +272,16 @@ def prepare(module: G.Module, symbols: dict[int, Symbol], namespace: str, enable
                 selected[key] = regions
                 barriers = frozenset(k for r in regions for k in (r.start, r.start + 1, r.end + 1))
         plan = layouts[key] = L.layout(c, barriers, code_path=paths[key])
-        if os.environ.get("BELLA_CHECK_LAYOUT") == "on":
-            from validation.layout import check
-            check(c, plan, barriers)
+        if checking:
+            try:
+                if checked_paths is None:
+                    checked_paths = validator.CodePaths(module.code)
+                validator.check(c, plan, barriers, checked_paths)
+            except validator.InvalidLayout:
+                raise
+            except Exception as exc:
+                # The staged-text and source-depth handlers must never swallow checker faults.
+                raise RuntimeError(f"L4 layout checker failed for {c.qualname}") from exc
         for child, path in plan.index.items():
             if child in symbols:
                 paths[child] = (*plan.code_path, *path, "op", "code")

@@ -9,7 +9,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass, fields, is_dataclass
 from collections.abc import Iterator
-from typing import Any
+from functools import cache
+from types import UnionType
+from typing import Any, TypeAliasType, get_args, get_origin, get_type_hints
 
 from pipeline.l2 import grammar as G
 from pipeline.l4 import grammar as C, wf
@@ -26,6 +28,48 @@ class InvalidJoin(Exception):
 def need(ok: bool, why: str) -> None:
     if not ok:
         raise InvalidJoin(why)
+
+
+@cache
+def _schema(cls: type) -> dict[str, Any]:
+    return get_type_hints(cls)
+
+
+def _exact(value: Any, schema: Any) -> None:
+    """Check the closed record grammar before equality, indexing or set conversion.
+    In particular True and 1 compare equal even inside a certificate or a CInt.
+    The unions here are disjoint by concrete class."""
+    if isinstance(schema, TypeAliasType):
+        schema = schema.__value__
+    origin = get_origin(schema)
+    if origin is UnionType:
+        for option in get_args(schema):
+            if type(value) is (get_origin(option) or option):
+                _exact(value, option)
+                return
+        raise InvalidJoin("variant")
+    elif origin is dict:
+        need(type(value) is dict, "dictionary")
+        key, item = get_args(schema)
+        for k, v in value.items():
+            _exact(k, key)
+            _exact(v, item)
+        return
+    elif origin in (tuple, frozenset):
+        need(type(value) is origin, "sequence")
+        args = get_args(schema)
+        if origin is frozenset or args[-1] is Ellipsis:
+            for v in value:
+                _exact(v, args[0])
+        else:
+            need(len(args) == len(value), "tuple size")
+            for v, field in zip(value, args, strict=True):
+                _exact(v, field)
+        return
+    need(type(value) is schema, "record or scalar")
+    if is_dataclass(value):
+        for name, field in _schema(schema).items():
+            _exact(getattr(value, name), field)
 
 
 def nodes(x: object) -> Iterator[Any]:
@@ -371,7 +415,7 @@ class _Source:
             if body and isinstance(body[0], T.EnterGuard):
                 self.guards.append(Guard(layout.code_path, body[0]))
                 guarded.update(body[0].params)
-                need(bool(guarded) and guarded <= params, "entry guard")
+                need(bool(guarded) and len(guarded) == len(body[0].params) and guarded <= params, "entry guard")
                 body = body[1:]
             source = code.body
         else:
@@ -422,10 +466,15 @@ def check(inputs: Inputs, plan: Joins) -> None:
 
 
 def _check(inputs: Inputs, plan: Joins) -> None:
+    _exact(plan, Joins)
+    need(plan.entries.keys() == inputs.selected.keys() | inputs.bodies.keys(), "entry coverage")
+    need(plan.fragments.keys() == inputs.selected.keys(), "fragment coverage")
     need(plan.fragments.keys() <= plan.entries.keys() and (inputs.enabled or not plan.entries), "missing or disabled entry")
     names = {n for sym in inputs.symbols.values() for n in (sym.cname, sym.entry)}
     for k, entry in plan.entries.items():
         sym, layout = inputs.symbols[k], inputs.layouts[k]
+        need(entry.body == inputs.bodies.get(k), "split body")
+        need(tuple(f.source for f in plan.fragments.get(k, ())) == inputs.selected.get(k, ()), "selected sources")
         c = sym.code
         need(c.kind == "function" and not c.cellvars and not c.freevars and not dict(c.meta).get("inlined")
              and c.qualname not in inputs.refuse, "entry eligibility")

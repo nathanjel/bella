@@ -49,6 +49,29 @@ def _operands(o: G.Op) -> list[G.Atom]:
     return out
 
 
+def _transfers(call: G.Call | G.CallEx) -> list[G.Temp]:
+    """One distinct position and one owner per bit of rt::Handed. The callable travels separately."""
+    if isinstance(call, G.Call):
+        given: list[G.Atom | None] = [*call.args, *(v for _, v in call.kw)]
+    else:
+        given = [call.args, call.kwargs]
+    if type(call.moved) is not tuple or any(type(i) is not int for i in call.moved):
+        raise WellFormednessError("call: malformed moved positions")
+    if len(set(call.moved)) != len(call.moved):
+        raise WellFormednessError("call: repeated moved position")
+    numbers = [g.n for g in (call.func, *given) if isinstance(g, G.Temp)]
+    owners = []
+    for i in call.moved:
+        if i == -1 and isinstance(call, G.Call):
+            moved: G.Atom | None = call.func
+        else:
+            moved = given[i] if 0 <= i < min(64, len(given)) else None
+        if not isinstance(moved, G.Temp) or numbers.count(moved.n) != 1:
+            raise WellFormednessError(f"call: place {i} is moved but is no temporary given once within the mask")
+        owners.append(moved)
+    return owners
+
+
 @dataclass
 class _Loop:
     holds: frozenset[int]
@@ -307,6 +330,15 @@ class _Checker:
         elif isinstance(v, G.Temp) and v.type != G.OBJECT and not subtype(v.type, r.type):
             self.fail(code, f"{r.id!r} has type {r.type!r}, but is given t{v.n} of type {v.type!r}")
 
+    def transfers(self, code: G.Code, call: G.Call | G.CallEx) -> list[G.Temp]:
+        if type(call.moved) is tuple and not call.moved:
+            return []
+        try:
+            return _transfers(call)
+        except WellFormednessError as exc:
+            self.fail(code, str(exc))
+            return []
+
     def op(self, code: G.Code, live: set[int], o: G.Op) -> None:
         if isinstance(o, (G.Load, G.CellOf)):
             self.ref(code, o.ref)
@@ -320,21 +352,11 @@ class _Checker:
             self.fail(code, f"getattr {o.name!r}: a method load's object is no temporary it may keep or empty")
         if isinstance(o, G.Call) and o.method and (not o.args or not isinstance(o.args[0], G.Temp)):
             self.fail(code, "call: a method call's first argument is no method load's object")
-        if isinstance(o, (G.Call, G.CallEx)) and o.moved:
-            given = [*o.args, *(v for _, v in o.kw)] if isinstance(o, G.Call) else [o.args, o.kwargs]
-            for i in o.moved:
-                if i == -1 and isinstance(o, G.Call):     # the callable, given nowhere else
-                    if not isinstance(o.func, G.Temp) or any(isinstance(g, G.Temp) and g.n == o.func.n for g in given):
-                        self.fail(code, "call: the callable is moved but is no temporary of its own")
-                    elif self.lifetimes:
-                        live.discard(o.func.n)
-                    continue
-                moved = given[i] if 0 <= i < len(given) else None
-                if not isinstance(moved, G.Temp) or [isinstance(g, G.Temp) and g.n == moved.n for g in given].count(True) != 1 \
-                        or (isinstance(o.func, G.Temp) and o.func.n == moved.n):
-                    self.fail(code, f"call: place {i} is moved but is no temporary given once")
-                elif self.lifetimes:
-                    live.discard(moved.n)  # the call takes it over
+        if isinstance(o, (G.Call, G.CallEx)):
+            owners = self.transfers(code, o)
+            if self.lifetimes:
+                for owner in owners:
+                    live.discard(owner.n)
         if isinstance(o, G.MakeFunction):
             if len(o.closure) != len(o.code.freevars):
                 self.fail(code, f"make_function {o.code.qualname}: {len(o.closure)} cells for freevars {list(o.code.freevars)}")
@@ -374,6 +396,8 @@ class _Checker:
                             if isinstance(st, (G.Let, G.Do)):
                                 if isinstance(st.op, G.Load) and st.op.bound:
                                     self.fail(code, f"bound mark on {st.op.ref.id!r} in unreachable loop else")
+                                elif isinstance(st.op, (G.Call, G.CallEx)):
+                                    self.transfers(code, st.op)
                                 elif isinstance(st.op, (G.MakeFunction, G.CallInlined)):
                                     self.code(st.op.code)
         if marked:
@@ -691,6 +715,32 @@ class _Checker:
             missing = [p for p in params if p not in code.varnames]
             if missing:
                 self.fail(code, f"parameters {missing} are not in varnames")
+        handler_ids: set[int] = set()
+        # Check the tuples as written, even in a loop else that flow never reaches.
+        for block in _statement_lists(code.body):
+            for s in block:
+                if isinstance(s, (G.Let, G.Do)) and isinstance(s.op, G.Load):
+                    for mark in ("view", "bound"):
+                        if type(getattr(s.op, mark)) is not bool:
+                            self.fail(code, f"invalid {mark} mark")
+                elif isinstance(s, G.Loop):
+                    if (type(s.holds) is not tuple or any(type(t.n) is not int or t.n <= 0 for t in s.holds)
+                            or len({t.n for t in s.holds}) != len(s.holds)):
+                        self.fail(code, "loop: invalid or repeated hold")
+                elif isinstance(s, G.Unpack):
+                    # docs/l2.md section 2, RL-1333. The first target is uppermost.
+                    if (type(s.targets) is not tuple or any(type(t.n) is not int or t.n <= 0 for t in s.targets)
+                            or any(a.n <= b.n for a, b in zip(s.targets, s.targets[1:], strict=False))):
+                        self.fail(code, "unpack: targets must have distinct descending numbers")
+                elif isinstance(s, G.Try):
+                    # Equal source clauses are legal. Reusing the same node would give
+                    # its match and body two positions in the printer's identity index.
+                    previous = len(handler_ids)
+                    handler_ids.update(map(id, s.handlers))
+                    if type(s.handlers) is not tuple or len(handler_ids) != previous + len(s.handlers):
+                        self.fail(code, "try: invalid or shared handler")
+                    if any(h.type is None for h in s.handlers[:-1]):
+                        self.fail(code, "try: bare handler must be last")
         self.types.append({})
         try:
             end = self.block(code, code.body, set(), [])

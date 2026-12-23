@@ -73,7 +73,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from pipeline.backend.cpp import (  # noqa: E402
-    bound_on, c_bytes, c_string, counted_on, emit_module, entries_on, header_macros, is_in_on, truths_on, typed_paths, views_on)
+    bound_on, c_bytes, c_string, check_layout_on, counted_on, emit_module, entries_on, header_macros, is_in_on, truths_on, typed_paths, views_on)
 from pipeline.closed_world import FROZEN, STDLIB, ProgramModule, find_program_modules, namespace_of, omitted_modules, program_main_stack, read_source, unbuilt_submodules  # noqa: E402
 from pipeline.exclusions import excluded_uses  # noqa: E402
 from pipeline.l1 import grammar as L  # noqa: E402
@@ -332,7 +332,7 @@ def lowered_unit(source: str, filename: str, namespace: str, mode: str = "exec",
     the same for every program that imports them, and lowering them takes seconds each time. The
     compiler's macros are part of it: they decide which names the emitter escapes; and the oracle's types of a module of the
     program's own (C1), which the passes check (wf2) and the emitter will read."""
-    key = _key(source.encode(), filename.encode(), namespace.encode(), mode.encode(), " ".join(sorted(future)).encode(), *_lowering_inputs(),
+    key = _key(source.encode(), filename.encode(), namespace.encode(), mode.encode(), " ".join(sorted(future)).encode(), *_pipeline_bytes(),
                " ".join(sorted(header_macros())).encode(), b"looks" if looks else b"no looks", b"unseen" if unseen else b"seen",
                repr(refuse).encode(), repr(typed or ()).encode(), _compiler_identity(CXX), b"typed" if typed_paths() else b"boxed",
                *_ways())
@@ -390,7 +390,7 @@ def annotate_entries(source: str, filename: str, namespace: str) -> tuple[list[E
     finds its entry point by its code's file, qualified name and first line, which CPython's positions disambiguate and this
     key does not: an evaluator whose key another code object of the module has is declined. Kept under build/compiled/entries
     by what decides it, as a lowered unit is."""
-    key = _key(source.encode(), filename.encode(), namespace.encode(), *_lowering_inputs(), " ".join(sorted(header_macros())).encode(),
+    key = _key(source.encode(), filename.encode(), namespace.encode(), *_pipeline_bytes(), " ".join(sorted(header_macros())).encode(),
                b"typed" if typed_paths() else b"boxed", *_ways())      # the switches that decide a unit's text (review A82)
     kept = BUILD / "entries" / f"{namespace.replace('::', '_')}-{key}.json"
     if kept.exists():
@@ -451,12 +451,6 @@ def _key(*parts: bytes) -> str:
     for p in parts:
         h.update(_digest(p))
     return h.hexdigest()[:16]
-
-
-def _lowering_inputs() -> tuple[bytes, ...]:
-    """A checked build may reuse a checked lowering. Native objects depend on the very same text."""
-    parts = _pipeline_bytes()
-    return (*parts, b"checked L4 layout") if os.environ.get("BELLA_CHECK_LAYOUT") == "on" else parts
 
 
 @cache
@@ -542,12 +536,12 @@ def _member_key(text: bytes, headers: tuple[bytes, ...], flags: list[str], cxx: 
 def _prelude_key(p: Path) -> str:
     """What decides a prelude module's lowered text: its own, its name, its CPython frames and class lines (bootstrap's two),
     the names every prelude declares as `__slots__` (prelude_state, the set and not the files it is read from), the
-    headers' macros, the pipeline, and the internal switches that are off (`_ways`: a prelude is lowered by the passes a
+    headers' macros, the pipeline, and the non-default internal switches (`_ways`: a prelude is lowered by the passes a
     program's module is, so a build with one off has preludes, and with them a library, of its own; review A77, RL-1274).
     Another prelude's edit that leaves the set as it was lowers none again."""
     return _key(p.read_bytes(), p.name.encode(), json.dumps(bootstrap_frames().get(p.name), sort_keys=True).encode(),
                 json.dumps(bootstrap_class_lines().get(p.name), sort_keys=True).encode(), " ".join(sorted(prelude_state())).encode(),
-                " ".join(sorted(header_macros())).encode(), *_lowering_inputs(), *_ways())
+                " ".join(sorted(header_macros())).encode(), *_pipeline_bytes(), *_ways())
 
 
 def _kept_prelude(p: Path) -> Path:
@@ -1268,34 +1262,36 @@ def _link_key(objs: list[Path], lib: Path, strip: list[str], fidelity: str) -> s
                 " ".join(RUNTIME_FIRST).encode(), b"typed" if typed_paths() else b"boxed", *_ways())
 
 
-# The internal switches of a build, each on unless its variable says off, and what a key holds where one is off: the key of
+# Internal switches default on except layout checking, which defaults off. Record deviations in the key of
 # every text the passes lower (a module's, a library unit's, a prelude's) and of what is linked from them.
 SWITCHES: tuple[tuple[typing.Callable[[], bool], bytes], ...] = ((views_on, b"no views"), (counted_on, b"no counted loops"),
                                                                  (entries_on, b"no plain entries"), (truths_on, b"no machine truths"),
-                                                                 (is_in_on, b"no is and in here"), (bound_on, b"no bound marks"))
+                                                                 (is_in_on, b"no is and in here"), (bound_on, b"no bound marks"),
+                                                                 (check_layout_on, b"checked L4 layout"))
 SWITCH_NAMES: tuple[tuple[str, typing.Callable[[], bool]], ...] = (("BELLA_VIEWS", views_on), ("BELLA_COUNTED", counted_on),
                                                                    ("BELLA_ENTRIES", entries_on), ("BELLA_TRUTHS", truths_on),
-                                                                   ("BELLA_IS_IN", is_in_on), ("BELLA_BOUND", bound_on))
+                                                                   ("BELLA_IS_IN", is_in_on), ("BELLA_BOUND", bound_on),
+                                                                   ("BELLA_CHECK_LAYOUT", check_layout_on))
+_SWITCH_DEFAULTS = tuple(on is not check_layout_on for on, _ in SWITCHES)
 
 
 def _switches() -> tuple[bool, ...]:
     """The build's own settings of the internal switches (BELLA_VIEWS, BELLA_COUNTED, BELLA_ENTRIES, BELLA_TRUTHS, BELLA_IS_IN,
-    BELLA_BOUND), in SWITCHES' order."""
+    BELLA_BOUND, BELLA_CHECK_LAYOUT), in SWITCHES' order."""
     return tuple(on() for on, _ in SWITCHES)
 
 
 def _ways(settings: tuple[bool, ...] | None = None) -> list[bytes]:
-    """What a key holds for the internal switches that are off: nothing for a build with all of them on, so its keys are
-    what they were before there was a choice. Asked without an argument, the build's own settings."""
+    """Each non-default setting contributes a distinct marker to the key."""
     settings = _switches() if settings is None else settings
-    return [words for (_, words), on in zip(SWITCHES, settings, strict=True) if not on]
+    return [words for (_, words), on, default in zip(SWITCHES, settings, _SWITCH_DEFAULTS, strict=True) if on != default]
 
 
 def _pointer(program: Path, fidelity: str, syntax_warnings: bool = True, typed: bool = True,
-             settings: tuple[bool, ...] = (True,) * len(SWITCHES)) -> Path:
+             settings: tuple[bool, ...] = _SWITCH_DEFAULTS) -> Path:
     """Where a program's current binary is noted, one note per fidelity, per --syntax-warnings, per typed or boxed
     build (BELLA_TYPED) and per setting of the internal switches (`_ways`): built each way, a program keeps each binary.
-    The note of an exact, typed build that warns, with every switch on, is where it was before there was a choice, so the
+    The note of an exact, typed build that warns, with default switches, is where it was before there was a choice, so the
     binary a program had is still replaced."""
     return BUILD / "last" / _key(str(program.resolve()).encode(), *([] if fidelity == "exact" else [fidelity.encode()]),
                                  *([] if syntax_warnings else [b"syntax-warnings=off"]), *([] if typed else [b"boxed"]),

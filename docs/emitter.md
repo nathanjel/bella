@@ -75,8 +75,8 @@ static Ref f_fib(rt::PyFunction* fn, rt::Args args) {
   names (`t3`, `fin2`, `S_x`, `code_f`, `py…`), is escaped injectively: `py`, then the name with
   `_` written `_1` and a non-ASCII character `_2` and its code point (RL-207, RL-219). Runtime
   calls are qualified (`rt::`), so no Python name shadows them.
-* One C++ statement per L2 statement, in L2's order (a view's load is at most its test and its
-  release nothing, below); `frame.line = n` for L2's `line n`.
+* The general body follows L2 order. A view can omit a load or release and the comparison
+  and counted-loop forms below can combine statements. L2's `line n` sets `frame.line = n`.
 * `BELLA_LOOK()` (`bella/runtime.hpp`) where CPython's evaluation loop looks for a pending signal
   (docs/DECISIONS.md, 2026-11-11): at a frame's start once its arguments are bound (RESUME: a
   function, a lambda, a class or module body, a generator's first resume and each resume after a
@@ -101,9 +101,10 @@ static Ref f_fib(rt::PyFunction* fn, rt::Args args) {
   taken again once emptied. A method load's function goes below its object (RL-1208),
   a comparison's middle operand below its left (RL-1297), an augmented store's result
   below the owner and key. Unpacking defines the targets from last to first (RL-1333).
-  A generator keeps distinct slots. Its frame clears them backwards, with the expressions
-  above the surrounding iterators and synthetic variables. A non-suspending region can
-  still have native declarations in a generator. `release t` is `t = Ref{}`. A store
+  A generator keeps distinct temporary numbers. Its frame clears saved slots backwards,
+  with expressions above the surrounding iterators and synthetic variables. A region
+  without suspensions can still have native declarations. An ordinary release writes `t = Ref{}`,
+  a held release uses `release_held`, and views and machine bools need no release. A store
   moves its value in, and the old value is released after the new one is stored.
 * The unit has a table of typed entries and joins (`pipeline/l4/joins.py`, Question 111,
   step 2). Selection runs before any body is printed. The typed paths supply layout's
@@ -117,16 +118,19 @@ static Ref f_fib(rt::PyFunction* fn, rt::Args args) {
   and jumps to the following statement. A second lookup could call a key's `__eq__`
   twice. On success a region jumps past the loop. Each boundary records which
   temporaries are live and which local bindings the splice can rely on.
-* `BELLA_CHECK_LAYOUT=on` checks the layout the emitter will use (`validation/layout.py`).
-  It checks each definition against the values live there, the declarations against
-  the definitions in scope, the orders above and the views and moves against L2.
+* `BELLA_CHECK_LAYOUT=on` checks the plan the emitter will use (`validation/layout.py`).
+  The switch defaults to `off` and accepts only `on` and `off`. The checker reconstructs
+  code paths from the module root, takes resume positions from typed selection and checks
+  reached definitions against live values, declarations against definitions in scope,
+  the orders above and the view, bound and move marks against L2. Violations detected
+  during checked lowering stop compilation. A checker failure is a compiler error.
+  Checked lowerings have separate keys and a cache hit reuses the checked text.
   The same switch checks the joins (`validation/joins.py`) against L2, including
   the guards, proof hypotheses, direct targets and transfers (`docs/typed-slice.md`).
-  A bad plan stops compilation. Checked lowerings have their own cache keys. The
-  remaining boxed operations, control flow and handler rows still belong to the emitter.
-* A loop with a held iterator and a body that stores synthetic variables gets a catch around the
-  loop (RL-1334). The enclosing region still owns the body's temporary slots, so the catch empties
-  those slots in reverse declaration order, skipping views and machine bools. It then clears the
+* A loop with a held iterator and a body that stores synthetic variables gets a cleanup catch
+  (RL-1334) unless its body yields. In that case the generator folds cleanup into a row
+  or the escape path. In the native case the enclosing region still owns the body's temporary
+  slots, so the catch empties them in reverse declaration order, skipping views and machine bools. It then clears the
   synthetic variables the body stored, newest first, releases the iterator and rethrows. The loop's
   `else` is outside the catch. A loop without either kind of value needs no catch.
 * A view (`Load.view`, `docs/l2.md` section 5, "A load that takes no count") has no temporary: its
@@ -275,8 +279,9 @@ static Ref f_fib(rt::PyFunction* fn, rt::Args args) {
   regions the forms are written at the top level too, wherever no label stands among the
   window's statements. `BELLA_IS_IN=off` writes `rt::compare` for all four operators.
 * The frame record and guard of decision 5: `FrameGuard frame(code_f, locals...)` after the
-  locals. An exception is recorded where it arrives in the frame (D-12, RL-221): every catch the
-  emitter writes starts with `frame.arrived(e)`, which prepends `(code, frame.line)` to the
+  locals. An exception is recorded where it arrives in the frame (D-12, RL-221): each catch that
+  records a Python exception starts with `frame.arrived(e)`. Cleanup-only catch-all blocks omit it.
+  The call prepends `(code, frame.line)` to the
   exception's `__traceback__` unless this frame has already recorded that throw (the `PyError`
   carries the recording frame's id) or re-raises it bare; the guard records an exception that no
   catch of the frame saw, and clears the mark so that the caller records the call. Each entry
@@ -327,6 +332,46 @@ static Ref f_fib(rt::PyFunction* fn, rt::Args args) {
 * Constants: small ints are immediates (`Obj::small(2)`), strings are interned, tuples of those
   are made when the module first runs. A float is a C++ hexadecimal literal, its exact bits. A constant the runtime
   cannot make yet is refused where it is used, never when the module starts (P-1).
+
+### What later steps of the L4 port still have to move
+
+The plan gives individual lists. There is no complete sequence of drops for every edge.
+These choices still belong to `pipeline/backend/cpp.py`.
+
+* The emitter escapes names, allocates globals, constants and interned names, spells slots
+  and view reads, orders parameters and encodes a public frame position as twice its index
+  plus the cell bit, or −1. It binds arguments, cells and closures, sets up comprehension
+  entries and places owners, references, guards, `StackValues`, `ret` and the implicit return.
+* It places braces, native declarations, labels and auxiliary storage around typed paths,
+  selects direct entries and joins, and decides which boxed temporaries can cross them.
+  Comparison and counted-range windows can skip materialisation and releases, introduce
+  flags and counters or pass a counter into a comprehension. The counted hit drops moved
+  arguments in descending order before the callable.
+* It chooses bound tests, move or share, stores and deletes, truth and end-test consumption,
+  and omitted, held or ordinary releases. Unpacking uses a temporary array, clears the source
+  and moves targets in source order. The emitter chooses method helpers that may empty a
+  receiver, encodes call masks, passes iterators and closures and selects the active exception
+  for `prep_reraise_star`. A raise borrows its operands through the throw.
+* It chooses native catches or flat rows, their scopes and parents, and loop and completion
+  flags. It follows exits inside out, preserving holds on continue, clearing match results,
+  binding and deleting exception names, restoring handling state, and routing returns
+  directly or through `ret` and a final jump. It chooses the hidden list on each path,
+  when to cancel a pending return and when to retain or rethrow an exception.
+* It numbers generator aliases, integer slots and rows. It partitions loop drops around
+  final blocks, combines final clears, conditional return cancellation and loop cleanup
+  before row clears or escape and stack drops, and chooses None or an empty reference.
+  It also handles yield transfer, assignment or discard of sent values, delegation source
+  clearing and the step result, and updates the program counter.
+
+**What the plan may not yet be used for.** Logical live sets bound the occupied locations
+from above. They give no ordered trace of actual owners. A method load can empty its receiver,
+a counted loop can omit its iterator, and delegation clears its source before a step that can
+raise. No pass may remove a count on this evidence until the cuts distinguish these states
+and conditional ownership is explicit. Replay shares wf2's premises and skips unreachable
+steps such as a loop `else` with no end edge. It does not certify occurrence enumeration,
+accessors, emitted names, auxiliary scopes, combined cleanups, helper actions or release sites.
+Generator rows rely on empty inactive slots, nesting and D-10. Byte comparison tests only the
+chosen configuration.
 
 ## 3. Classes (step 3a.2)
 
@@ -496,7 +541,8 @@ configuration, kept locally. The workers take their number from `BELLA_JOBS`.
 
 The comparison is by name and byte for byte, final newline included, over the preludes, the examples,
 the conformance cases and each program's own modules in its context, including the oracle inputs and
-the text of refusals. Additions and losses fail too. Differences with the six kept examples are reported
+the text of refusals. A refused unit leaves the other discovered units to be compared.
+Incomplete discovery, duplicate names, additions and losses fail the run. Differences with the six kept examples are reported
 separately. This calls `build.to_cpp` afresh, without the lowered-text cache. It leaves out the separate
 annotation entries, staged strings, library closure and the driver's registration and main unit.
 It neither builds nor runs the programs.
@@ -643,13 +689,14 @@ nine strings and nine substrings with eight pairs of bounds, and each argument e
   handled exceptions leave the stack at each yield and return at each resume (`gi_exc_state`), and what a suspended frame
   holds dies when `gen_die` closes it, as `gen_dealloc` does.
   A yielding loop's cleanup and the cancellation of a return in a flat `finally` go into the
-  enclosing handler row, or the frame's escape path. Each generator temporary has its own slot,
-  so inactive blocks have nothing to release. Inner loops go first. Loops in the returning
+  enclosing handler row, or the frame's escape path. Each generator temporary has its own
+  number. A native region without a suspension can use automatic storage. Row cleanup
+  relies on inactive slots being empty. Inner loops go first. Loops in the returning
   `finally` block and the block's own values go before the pending return, loops around it
   afterwards. D-10 allows at most one pending return. This adds no writes to `cur1` on normal paths.
   A close that clears the suspended frame without resuming walks its slots last to first.
   After the locals come the iterators and synthetic variables in nesting order, then `ret`,
-  then the holds in `finally` blocks, then the expression temporaries in number order.
+  then the holds and synthetic values in `finally` blocks, then the expression temporaries in number order.
   Siblings have no live holds together and D-10 rules out a loop in a `finally` enclosing a
   new pending return. One layout serves every yield. A frame object that takes ownership
   takes the slots in the same order.
