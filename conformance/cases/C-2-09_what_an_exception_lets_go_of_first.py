@@ -10,7 +10,7 @@ on, not from the last. A `for` loop's iterator lies below everything its body ma
 expression that raised in a `try` statement's `else` block, in a handler or in its `finally` block die before the `finally`
 block runs or the exception goes on; and a comprehension's loop variable is let go of before the exception reaches a
 handler around the comprehension."""
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator, Iterator
 
 LOG: list[str] = []
 
@@ -437,3 +437,79 @@ show("a set comprehension", a_set_comprehension)
 show("a dict comprehension", a_dict_comprehension)
 show("a comprehension, handled by the caller", a_comprehension_not_handled_here)
 show("a comprehension in a comprehension", a_comprehension_in_a_comprehension)
+
+
+# ---- the stack under a statement and under a finally block ----
+
+def as_object(value: object) -> object:
+    return value
+
+
+def subject_in_two_loops() -> None:
+    for _outer in [None, Ending("outer")]:
+        for _inner in [None, Ending("inner")]:
+            match as_object(Ending("subject")):
+                case Ending() if both(Ending("guard"), fails()):
+                    pass
+                case None:
+                    pass
+
+
+def assignment_in_a_loop() -> None:
+    data = Holder()
+    for _item in [None, Ending("iterator")]:
+        data[fails()] = data[0] = Ending("value")
+
+
+def interrupted_here() -> object:
+    try:
+        try:
+            return Ending("returned")
+        finally:
+            data = Holder()
+            data[fails()] = data[0] = Ending("value")
+    except ValueError:
+        LOG.append("handled")
+    return None
+
+
+def caught_inside() -> object:
+    try:
+        return Ending("returned")
+    finally:
+        try:
+            fails()
+        except ValueError:
+            LOG.append("handled")
+        LOG.append("still returning")
+
+
+def interrupted_in_a_generator() -> None:
+    def body() -> Generator[int, None, object]:
+        try:
+            try:
+                return Ending("returned")
+            finally:
+                for _item in [None, Ending("iterator")]:
+                    match as_object(Ending("subject")):
+                        case Ending() if both(Ending("guard"), (yield 1)):
+                            pass
+                        case None:
+                            pass
+        except ValueError:
+            LOG.append("handled")
+        return None
+
+    stream = body()
+    next(stream)
+    try:
+        stream.throw(ValueError)
+    except StopIteration:
+        LOG.append("stop")
+
+
+show("a match in two loops", subject_in_two_loops)
+show("a chained assignment in a loop", assignment_in_a_loop)
+show("a return cancelled before the handler", interrupted_here)
+show("a return past an inner handler", caught_inside)
+show("a return cancelled by throw", interrupted_in_a_generator)

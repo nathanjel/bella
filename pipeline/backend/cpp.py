@@ -303,6 +303,15 @@ class _Exit:
 
 
 @dataclass
+class _Drops:
+    """Cleanup-only rows folded into the generator handler they precede (0 for escape from the frame).
+    Generator slots are never reused, so inactive siblings have nothing to drop. No change of cur1 on entry or exit."""
+    finals: list[str] = field(default_factory=list)
+    flags: list[str] = field(default_factory=list)
+    loops: list[str] = field(default_factory=list)
+
+
+@dataclass
 class _Row:
     """A generator's handler table: where an exception arriving under this row goes on, and what it drops first."""
     pc: int
@@ -768,6 +777,7 @@ class Emitter:
         self.slots: dict[str, int] = {}
         self.int_slots: list[str] = []
         self.rows: dict[int, _Row] = {}
+        self.drops: dict[int, _Drops] = {}
         self.synthetic_names: set[str] = set()
         self.next_pc = 0
         self.cur = 0
@@ -813,12 +823,14 @@ class Emitter:
             out.append("            switch (cur1) {")
             for k, row in sorted(self.rows.items()):
                 out.append(f"            case {k}:")
-                out += [f"                {name} = rt::none_ref();" if name in self.synthetic_names else f"                {name} = Ref{{}};" for name in row.clears]
+                out += self.row_drops(k, 4)
+                out += self.clear_slots(row.clears, 4)
                 out += [f"                rt::gen_caught(gen1, {k}, e1);",
                         f"                gen1->pc = {row.pc};",
                         f"                cur1 = {row.parent};",
                         "                continue;"]
             out += ["            default:", "                break;", "            }"]
+        out += self.row_drops(0, 3)
         out += [f"            {name} = Ref{{}};" for name in temps]
         out += [f"            {self.vars[name]} = Ref{{}};" for name in stack]
         out += ["            gen1->pc = rt::GEN_RETURNED;",
@@ -852,6 +864,22 @@ class Emitter:
         k = len(self.rows) + 1
         self.rows[k] = _Row(self.new_pc(), parent, clears)
         return k
+
+    def clear_slots(self, names: Iterable[str], indent: int) -> list[str]:
+        return ["    " * indent + name + (" = rt::none_ref();" if name in self.synthetic_names else " = Ref{};")
+                for name in names]
+
+    def row_drops(self, row: int, indent: int) -> list[str]:
+        drops = self.drops.get(row)
+        if drops is None:
+            return []
+        # A returning finally cannot enclose another (D-10). Clear all such blocks of this row before the one
+        # possible pending return, then the loops around them. A handler inside a block has a different row.
+        out = self.clear_slots(drops.finals, indent)
+        if drops.flags:
+            returning = " || ".join(f"{flag} == {_RETURN}" for flag in drops.flags)
+            out.append("    " * indent + f"if ({returning}) ret = Ref{{}};")
+        return out + self.clear_slots(drops.loops, indent)
 
     def clears_of(self, body: tuple[G.Stmt, ...]) -> tuple[str, ...]:
         """What an exception leaving these statements drops, as unwinding would: the temporaries newest first, then the
@@ -916,9 +944,16 @@ class Emitter:
         self.add(indent, f"{flag}_end:;")
         self.cur = parent
         self.add(indent, f"cur1 = {parent};")
+        drops = self.drops.setdefault(parent, _Drops()) if _RETURN in ex.completions else None
+        start = len(drops.loops) if drops else 0
         self.add(indent, "{")
         self.region(s.finalbody, indent + 1)
         self.add(indent, "}")
+        if drops:
+            drops.finals.extend(drops.loops[start:])
+            del drops.loops[start:]
+            drops.finals.extend(self.clears_of(s.finalbody))
+            drops.flags.append(flag)
         for kind in sorted(ex.completions):
             self.add(indent, f"if ({flag} == {kind}) {{")
             self.leave(kind, len(self.exits) - 1, indent + 1)
@@ -1478,11 +1513,35 @@ class Emitter:
                         self.add(indent, f"{loop.broke} = 0;")
                     else:
                         self.add(indent, f"bool {loop.broke} = false;")
-                self.add(indent, "for (;; BELLA_LOOK()) {" if turns else "for (;;) {")
+                synthetic = _synthetic_stored(body, self.hidden) if holds and self.hidden else set()
+                flat_loop = self.flat and bool(synthetic) and _yields(body)
+                inner = indent
+                if synthetic and not flat_loop:
+                    self.add(indent, "try {")
+                    inner += 1
+                self.add(inner, "for (;; BELLA_LOOK()) {" if turns else "for (;;) {")
                 self.exits.append(loop)
-                self.block(body, indent + 1)
+                self.block(body, inner + 1)
                 self.exits.pop()
-                self.add(indent, "}")
+                self.add(inner, "}")
+                if flat_loop:
+                    # Append after the inner loops, before the enclosing row drops its own values.
+                    drops = self.drops.setdefault(self.cur, _Drops())
+                    drops.loops.extend(self.clears_of(body))
+                    drops.loops.extend(self.tn(h.n) for h in holds)
+                elif synthetic:
+                    self.add(indent, "} catch (...) {")
+                    # The enclosing region still owns these slots. As in region(), omit views and bools, and
+                    # use the actual declaration order, since several temporaries may share one slot.
+                    slots = {self.tnames.get(n, n) for n in _assigned(body) if n not in self.views and n not in self.truths}
+                    for slot in sorted(slots, reverse=True):
+                        self.add(indent + 1, f"t{slot} = Ref{{}};")
+                    for name in sorted(synthetic, key=_creation, reverse=True):
+                        self.add(indent + 1, f"{self.vars[name]} = rt::none_ref();")
+                    for h in holds:
+                        self.add(indent + 1, f"{self.tn(h.n)} = Ref{{}};")
+                    self.add(indent + 1, "throw;")
+                    self.add(indent, "}")
                 if loop.broke:
                     self.add(indent, f"if ({loop.broke}) BELLA_LOOK();")
                 if ended:
@@ -1613,8 +1672,16 @@ class Emitter:
         self.add(indent + 2, f"rt::rethrow({e});")
         self.add(indent + 1, "}")
         self.add(indent + 1, f"{flag}_end:")
-        self.add(indent + 1, "{")
+        returning = _RETURN in ex.completions
+        self.add(indent + 1, "try {" if returning else "{")
         self.region(s.finalbody, indent + 2)
+        if returning:
+            # Only an exception leaving the block cancels the return. The block's Refs have unwound already.
+            self.add(indent + 1, "} catch (...) {")
+            for name in sorted(_synthetic_stored(s.finalbody, self.hidden), key=_creation, reverse=True):
+                self.add(indent + 2, f"{self.vars[name]} = rt::none_ref();")
+            self.add(indent + 2, f"if ({flag} == {_RETURN}) ret = Ref{{}};")
+            self.add(indent + 2, "throw;")
         self.add(indent + 1, "}")
         for kind in sorted(ex.completions):
             self.add(indent + 1, f"if ({flag} == {kind}) {{")

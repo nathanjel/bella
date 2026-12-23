@@ -96,6 +96,11 @@ static Ref f_fib(rt::PyFunction* fn, rt::Args args) {
   target's to the first's (RL-1333), and their slots follow with nothing done here: the first
   target's value is in the uppermost. `release t` is `t = Ref{}`; a store
   moves its value in, and the old value is released after the new one is stored.
+* A loop with a held iterator and a body that stores synthetic variables gets a catch around the
+  loop (RL-1334). The enclosing region still owns the body's temporary slots, so the catch empties
+  those slots in reverse declaration order, skipping views and machine bools. It then clears the
+  synthetic variables the body stored, newest first, releases the iterator and rethrows. The loop's
+  `else` is outside the catch. A loop without either kind of value needs no catch.
 * A view (`Load.view`, `docs/l2.md` section 5, "A load that takes no count") has no temporary: its
   `Let`, when checked, is written as the test alone, `rt::bound(n, "n");` (an UnboundLocalError where the load
   stood), each use of it reads the local (`n.get()`), and its `Release` is nothing. So the lines
@@ -269,6 +274,9 @@ static Ref f_fib(rt::PyFunction* fn, rt::Args args) {
   `rt::rethrow`s it (RL-192, RL-193). A loop's held iterator is released where L2 says.
   `except ... as e`'s `e = None; del e` cannot raise and is written inline on every way out of
   the handler. Without a `finally` on the way, `return` releases the loops' holds and returns.
+  When a return can reach the normal copy of the `finally` block, a catch there clears the block's
+  synthetic variables after its temporaries have unwound, then empties `ret` if the completion
+  was a return (RL-1331). A handler inside the block can catch a raise and let the return continue.
 * The frontend's synthetic variables are what CPython keeps on its stack (a `with` statement's
   manager, a match subject, an inlined comprehension's iterator and result): when an exception
   leaves the function, a `StackValues` guard drops them, newest first, after the temporaries and
@@ -577,6 +585,11 @@ nine strings and nine substrings with eight pairs of bounds, and each argument e
   and pushed on the handled stack explicitly. A `try` with no yield in it is emitted as in any function. The frame's
   handled exceptions leave the stack at each yield and return at each resume (`gi_exc_state`), and what a suspended frame
   holds dies when `gen_die` closes it, as `gen_dealloc` does.
+  A yielding loop's cleanup and the cancellation of a return in a flat `finally` go into the
+  enclosing handler row, or the frame's escape path. Each generator temporary has its own slot,
+  so inactive blocks have nothing to release. Inner loops go first. Loops in the returning
+  `finally` block and the block's own values go before the pending return, loops around it
+  afterwards. D-10 allows at most one pending return. This adds no writes to `cur1` on normal paths.
 * 3c: the cycle collector and weak references, model first: C-3-12, which closes task 3; with it,
   a caught exception keeps its frame's locals (RL-222, D-12; done 2026-11-23).
 * Lines: a frame's line is its statement's first line; CPython gives the failing instruction's,

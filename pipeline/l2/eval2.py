@@ -325,8 +325,7 @@ class _Runtime:
                 raise AuditError(f"{fr.f_code.co_qualname}: the translation's {name} still holds "
                                  f"{type(obj).__name__} after its release")
 
-    @staticmethod
-    def strip(exc: BaseException) -> None:
+    def strip(self, exc: BaseException) -> None:
         """CPython's instructions keep no frame: an operation that fails releases its operands
         before any handler runs. The helpers the translation calls do have frames, and a
         traceback would keep their arguments alive, so where generated code catches an exception
@@ -344,7 +343,10 @@ class _Runtime:
             prev, tb = None, e.__traceback__
             while tb is not None:
                 nxt = tb.tb_next
-                if tb.tb_frame.f_code.co_filename in _IMPLEMENTATION:
+                # MATCH_CLASS's helpers run as L2 in the match prelude. If a property raises, their frames would
+                # otherwise keep the subject past even the loop's iterator. A program too can be called match.py.
+                if (tb.tb_frame.f_code.co_filename in _IMPLEMENTATION or
+                        (tb.tb_frame.f_globals is self.interp.match_globals and self.G is not self.interp.match_globals)):
                     if prev is None:
                         e.__traceback__ = nxt
                     else:
@@ -825,8 +827,17 @@ class _Translator:
                 if holds:
                     # left by Break, EndLoop or Return the loop lets go of what it holds; on an exception they die by the
                     # unwinding rule, like any temporary: after what the body made, which is newer (review A93, RL-1328)
-                    add(indent, f"except {RESERVED}BE:", line)
-                    add(indent + 1, f"{left} = False", line)
+                    synthetic = _synthetic_stored(body, _hidden(code))
+                    if synthetic:
+                        # The iterator is below the body's stack values. Empty them here and let the existing
+                        # finally release the iterator, before the enclosing region unwinds (RL-1334).
+                        add(indent, f"except {RESERVED}BE as {RESERVED}u:", line)
+                        add(indent + 1, f"{RESERVED}R.strip({RESERVED}u)", line)
+                        self.unwind(sorted(_assigned(body)), indent + 1, line)
+                        self.unwind_synthetic(synthetic, indent + 1, line)
+                    else:
+                        add(indent, f"except {RESERVED}BE:", line)
+                        add(indent + 1, f"{left} = False", line)
                     add(indent + 1, "raise", line)
                     add(indent, "finally:", line)
                     add(indent + 1, f"if {left}:", line)
@@ -1059,6 +1070,7 @@ class Interpreter:
         self.builtins = dict(vars(builtins)) if builtins_ is None else builtins_
         self.audit = audit
         self.prelude: dict[str, Any] | None = None
+        self.match_globals: dict[str, Any] | None = None
         self.staged: Any = None          # pipeline.l1.staged.Staged, when the program has artefacts
         self.stage: Any = None           # what makes it at the first staged call, where the run has none at its start
                                          # (run.py's `--modules program`: the program's own dry run)
@@ -1262,7 +1274,10 @@ class Interpreter:
             loaded: dict[str, Any] = {}
             for module in ("build_class", "match"):
                 lowered = E1._lowered(E1._PRELUDE / f"{module}.py")
-                loaded.update(self.run_in(bound(views(lifetimes(to_l2(lowered)))), {"__name__": f"bella.{module}", **E1._PRIMITIVES}))
+                namespace = self.run_in(bound(views(lifetimes(to_l2(lowered)))), {"__name__": f"bella.{module}", **E1._PRIMITIVES})
+                if module == "match":
+                    self.match_globals = namespace
+                loaded.update(namespace)
             self.prelude = loaded
         return self.prelude[name]
 

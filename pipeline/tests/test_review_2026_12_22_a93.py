@@ -20,14 +20,12 @@ Fixed, and held to CPython's answer on every row:
   `intersection` let go of first when a comparison ends them. cached, nestedfrozen (RL-1336): two frozensets that both
   keep a hash. identity (RL-1340): an exact frozenset finds the key itself before it compares hashes. scatter: 6,000
   generated rows of two actions on a set of colliding keys, where two rows showed the cursor.
+* closing, unwind (A93 finding 4, RL-1331): the end of a return cancelled by a raising finally block.
+* subjects, held, stack (A93 finding 7, RL-1334): the loop's iterator dies after the stack values of its body.
 
 Open, with the author (Questions 104 and 105), and held to the rows that differ today, so that a change shows:
 
 * reduced, structures (A93 finding 2, RL-1329): the items a sequence pattern takes apart die together, the last first.
-* closing, unwind (finding 4, RL-1331): a `return` that a raising `finally` block ends lives into a handler of the same
-  function. eval2 agrees with CPython on every row since the review.
-* subjects, held, stack (finding 7, RL-1334): a loop's iterator dies before the `match` subject, the decorator or the
-  chained assignment's value its body holds.
 * construct, displayerror (A94 finding 9, RL-1341, and D-43's own rows): a set display whose add raises or finds a
   duplicate.
 * twice, trim (A94 findings 5 and 6, RL-1338; D-58's class): a set whose table is replaced without being emptied; a
@@ -58,20 +56,13 @@ ROWS = {"cached": 1, "cleanup": 12, "closing": 125, "comps": 114, "construct": 7
 OPEN = {
     "reduced": [4, 5],
     "structures": [63, 64, 65],
-    "closing": [1, 5, 6, 7, 8, 18, 19, 23, 24, 25, 26, 119, 120, 122, 123],
-    "unwind": [3, 4, 5, 6, 10, 11, 12, 13, 17, 18, 19, 20, 24, 25, 26, 27, 31, 32, 33, 34, 38, 39, 40, 41, 45, 46, 47, 48,
-               *range(52, 63), 112],
-    "subjects": [10, 11, 12, 13, 31, 32, 33, 34, 52, 53, 54, 55, 73, 74, 75, 76, 94, 95, 96, 97, 115, 116, 117, 118, 128, 129],
-    "held": [10, 11, 12, 13, 66, 67, 68, 69, 94, 95, 96, 97, 108, 109, 110, 111],
-    "stack": [2, 3, 8, 9],
     "displayerror": [0, 1],
 }
 ANOTHER_TABLE = ("twice", "trim")
 AGREEING = sorted(set(ROWS) - set(OPEN) - set(ANOTHER_TABLE) - {"construct"})
 # under eval2: the programs of A93, and the unpacking's sweep. The cancelled return's rows agree there (closing, unwind)
 EVAL2 = {"cleanup": [], "control": [], "comps": [], "resume": [], "closing": [], "unwind": [], "unpacking": [],
-         "reduced": OPEN["reduced"], "structures": OPEN["structures"], "subjects": OPEN["subjects"], "held": OPEN["held"],
-         "stack": OPEN["stack"]}
+         "reduced": OPEN["reduced"], "structures": OPEN["structures"], "subjects": [], "held": [], "stack": []}
 
 
 def _run(command: list[str], folder: Path, limit: int = 300) -> tuple[int, str]:
