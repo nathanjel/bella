@@ -1,0 +1,160 @@
+# mypy: ignore-errors
+import builtins
+import weakref
+
+
+class Whole(int):
+    def __index__(self):
+        print("override")
+        return 17
+
+
+class Limit:
+    def __init__(self, value):
+        self.value = value
+
+    def __index__(self):
+        print("index", self.value)
+        if self.value == 9:
+            raise LookupError
+        return self.value
+
+    def __del__(self):
+        print("drop", self.value)
+
+
+def element(i, fail):
+    if i == fail:
+        raise ArithmeticError
+    return i
+
+
+def other(*args):
+    print("called", args)
+    return iter((4, 2))
+
+
+def rows(a, b, c):
+    return [(i, j) for i in
+            range(a, b, c) if i for j in range(i)]
+
+
+def repeated():
+    saved = builtins.range
+    try:
+        print(rows(1, 4, 1))
+        builtins.range = other
+        print(rows(1, 4, 1))
+        del builtins.range
+        try:
+            print(rows(1, 4, 1))
+        except NameError as exc:
+            print(type(exc).__name__, exc.name)
+    finally:
+        builtins.range = saved
+    print(rows(1, 4, 1))
+
+
+repeated()
+
+
+class Replacement:
+    def __call__(self, n):
+        print("replacement", n)
+        return iter((7, 8))
+
+    def __del__(self):
+        print("callable gone")
+
+
+def vanish(fail):
+    del globals()["range"]
+    if fail:
+        raise LookupError
+    return 3
+
+
+def call(fail):
+    globals()["range"] = Replacement()
+    try:
+        print([element(i, 8) for i in range(vanish(fail))])
+    except (LookupError, ArithmeticError) as exc:
+        print(type(exc).__name__)
+
+
+call(False)
+call(True)
+
+
+def bounds():
+    refs = []
+
+    def make(n):
+        item = Limit(n)
+        refs.append(weakref.ref(item))
+        return item
+
+    def read(i):
+        print("alive", [r() is not None for r in refs])
+        return i
+
+    print([read(i) for i in range(make(0), make(3), make(1))])
+
+
+bounds()
+
+
+def both(a, b, c):
+    print([i for i in range(a, b, c)])
+    print([i for _ in (1,) for i in range(a, b, c)])
+
+
+end = 2 ** 62
+both(-end, end - 1, end - 1)
+both(end - 1, -end, -end)
+both(-end + 1, -end, -end)
+both(end - 2, end - 1, end - 1)
+both(2 ** 80, 2 ** 80 + 3, 1)
+
+
+def regions(n):
+    total = 0
+    for i in range(n):
+        total += i
+    found = [i + total for i in range(len([j for j in range(n)]))]
+    for k in range(n):
+        total += k * 2
+    return found, total
+
+
+print(regions(5))
+
+
+def final(n):
+    try:
+        if n == 1:
+            raise KeyError
+        return [i for i in range(n)]
+    finally:
+        print([[i + j for j in range(i)] for i in range(n)])
+
+
+for n in (1, 4):
+    try:
+        print(final(n))
+    except KeyError:
+        print("key")
+
+
+class Table:
+    n = 3
+    d = {i: i + 1 for i in range(n)}
+
+
+def generated(n):
+    yield [i for i in range(n)]
+    yield from (i for i in range(n))
+
+
+print(list(Table.d.items()), [i for i in range(3)], list(generated(3)))
+print((lambda n: {i: i + n for i in range(n)})(3))

@@ -8,7 +8,7 @@ here:
 
 * which loops are written that way: one, two and three positional arguments, nested loops, loops with `break`, `else`, a
   `finally` and a `return`; and which are not: any other callable or iterable, a starred or keyword argument, a `range`
-  that is a parameter, a local or an enclosing function's, a generator's loop, a comprehension's, the module's and a class
+  that is a parameter, a local or an enclosing function's, a generator's loop, the module's and a class
   body's;
 * how it is written: the loop once, its `ForNext` the only place that asks which; in the counted arm what the call would
   have taken is let go of in the hand-over's order, and in the other arm the statements stand as `BELLA_COUNTED=off`
@@ -182,7 +182,7 @@ for i in range(3):
 
 COUNTED = {"one": 1, "two": 1, "three": 1, "computed": 1, "nested": 2, "ways_out": 2}
 NOT_COUNTED = ("starred", "keyword", "other_callable", "other_iterable", "named", "parameter", "local", "enclosing",
-               "enclosing.<locals>.inner", "comprehension", "comprehension.<locals>._comp52", "Body")
+               "enclosing.<locals>.inner", "Body")
 
 
 @contextmanager
@@ -225,7 +225,10 @@ def test_which_loops_run_on_a_counter() -> None:
         assert body.count("rt::range_step(") == loops, (name, body)
     for name in NOT_COUNTED:
         assert _body(on, name) == _body(off, name), name
-    assert on.count("rt::range_here(") == sum(COUNTED.values())          # the generator's and the module's own are none either
+    # The comprehension's guard and its loop stand in different bodies (C-6-45).
+    assert _body(on, "comprehension").count("rt::range_here(") == 1
+    assert _body(on, "comprehension.<locals>._comp52").count("rt::range_step(") == 1
+    assert on.count("rt::range_here(") == sum(COUNTED.values()) + 1          # the generator's and the module's own are none either
     assert "rt::for_next(" in on[on.index("// generator generator  ("):on.index("// function comprehension.__annotate__")]
 
 
@@ -328,7 +331,8 @@ def test_the_recogniser_refuses_a_window_changed_by_hand() -> None:
     found = list(_windows(SAMPLE))
     # every loop of the sample that is a call of the global `range` with positional arguments, in any code: a generator's is
     # one too, and is left out by its code's kind (Emitter.function), as the module's and a class body's are by their load
-    assert len(found) == sum(COUNTED.values()) + 1
+    assert sum(isinstance(b[i + 3], G.Loop) for b, i, _ in found) == sum(COUNTED.values()) + 1
+    assert sum(isinstance(it := b[i + 1], G.Let) and isinstance(it.op, G.Runtime) for b, i, _ in found) == 1
     body, k, loads = found[0]
     call, it, release, loop = body[k:k + 4]
     assert isinstance(call, G.Let) and isinstance(call.op, G.Call) and isinstance(it, G.Let) and isinstance(loop, G.Loop)
@@ -368,12 +372,15 @@ def test_a_range_temporary_is_one_assigned_once_by_the_global_load() -> None:
     assert not cpp._range_loads(module.code)                                                 # a name load, not a global's
 
 
-_GUARD = re.compile(
+_START = (
     r"^(?P<pad> *)rng(?P<n>\d+)_on = rt::range_here\((?P<f>\w+)\.get\(\), \{(?P<args>[^{}]*)\}, "
     r"rng(?P<a>\d+)_at, rng(?P<s>\d+)_step, rng(?P<l>\d+)_left\);\n"
     r"(?P=pad)if \(rng(?P<c>\d+)_on\) \{\n(?P<gone>(?:(?P=pad)    \w+ = Ref\{\};\n)+)"
     r"(?P=pad)\} else \{\n"
     r"(?P<call>(?P=pad)    (?P<r>\w+) = rt::invoke_moving\((?P<f2>\w+)\.release\(\), \{(?P<args2>[^{}]*)\}, 0x(?P<mask>[0-9a-f]+), true\);)\n"
+)
+_GUARD = re.compile(
+    _START +
     r"(?P=pad)    (?P<it>\w+) = rt::iter\((?P<r2>\w+)\.get\(\)\);\n"
     r"(?P=pad)    (?P<r3>\w+) = Ref\{\};\n"
     r"(?P=pad)\}\n"
@@ -384,6 +391,31 @@ _GUARD = re.compile(
     r"rt::for_next\((?P<it2>\w+)\.get\(\)\)\);\n", re.M)
 
 
+_HANDED = re.compile(
+    _START +
+    r'(?P=pad)    (?P<it>\w+) = rt::intrinsic_call\(BELLA_INTRINSIC\(\), "iter", \{(?P<r2>\w+)\.get\(\)\}\);\n'
+    r"(?P=pad)    (?P<r3>\w+) = Ref\{\};\n"
+    r"(?P=pad)    rng(?P<a2>\d+)_at = rng(?P<s2>\d+)_step = rng(?P<l2>\d+)_left = 0;\n"
+    r"(?P=pad)\}\n"
+    r"(?:(?P=pad)(?:frame\.line = .*|\w+ = Ref::share\(.*\);)\n)*"
+    r"(?P=pad)\w+ = (?P<entry>\w+)\(M, std::move\((?P<it2>\w+)\)(?:, \w+\.get\(\))*, "
+    r"rng(?P<o>\d+)_on, rng(?P<ha>\d+)_at, rng(?P<hs>\d+)_step, rng(?P<hl>\d+)_left\);", re.M)
+
+
+def _handed_step(on: str, entry: str) -> None:
+    """One direct definition per comprehension, even when called from both copies of a finally."""
+    start = on.index(f"static Ref {entry}(", on.index("// the module body"))
+    helper = on[start:on.index("\n}", start)]
+    assert "bool rng0_on, std::int64_t rng0_at, std::int64_t rng0_step, std::int64_t rng0_left) {" in helper
+    hidden = re.search(r" (\w+) = std::move\(handed\);", helper)
+    assert hidden
+    take = re.search(r"if \(!rng0_on\) \{\n +(?P<it>\w+) = (?:Ref::share|rt::load_fast)\((?P<arg>\w+).*\n"
+                     r" +rt::delete_fast\((?P=arg), .*\n +\}\n +for \(;; BELLA_LOOK\(\)\) \{", helper)
+    assert take and take["arg"] == hidden[1], helper
+    step = f"(rng0_on ? rt::range_step(rng0_at, rng0_step, rng0_left) : rt::for_next({take['it']}.get()))"
+    assert helper.count(step) == 1, helper
+
+
 def _counters_whole(on: str, off: str) -> int:
     """How many counted loops `on` holds, each read whole (review A81: a step that reads another loop's counter, bounds
     given to the guard in another order than to the call, and a temporary not let go of each passed the counts above):
@@ -392,7 +424,14 @@ def _counters_whole(on: str, off: str) -> int:
     the mask naming just the temporaries; and the step, the loop's first statement, reading the iterator the other arm
     made."""
     found = 0
-    for m in _GUARD.finditer(on):
+    entries: set[str] = set()
+    handed = 0
+    for m in (*_GUARD.finditer(on), *_HANDED.finditer(on)):
+        if m.re is _HANDED:
+            assert m["ha"] == m["hs"] == m["hl"] == m["n"], m[0]
+            _handed_step(on, m["entry"])
+            entries.add(m["entry"])
+            handed += 1
         found += 1
         assert len({m[k] for k in ("n", "a", "s", "l", "c", "o", "a2", "s2", "l2")}) == 1, m[0]
         assert m["f"] == m["f2"] and m["r"] == m["r2"] == m["r3"] and m["it"] == m["it2"], m[0]
@@ -403,7 +442,8 @@ def _counters_whole(on: str, off: str) -> int:
         gone = re.findall(r"(\w+) = Ref\{\};", m["gone"])
         assert gone == [t for _, t in reversed(temporaries)] + [m["f"]], m[0]
         assert m["call"].strip() in {line.strip() for line in off.split("\n")}, m["call"]
-    assert found == on.count("rt::range_here(") == on.count("rt::range_step(") == len(re.findall(r"\bbool rng\d+_on;", on))
+    assert found - handed + len(entries) == on.count("rt::range_step(")
+    assert found == on.count("rt::range_here(") == len(re.findall(r"\bbool rng\d+_on;", on))
     return found
 
 

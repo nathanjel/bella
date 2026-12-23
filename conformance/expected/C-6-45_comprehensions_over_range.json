@@ -1,0 +1,12 @@
+{
+ "case": "C-6-45_comprehensions_over_range.py",
+ "clause": "C-6-45",
+ "spec": "section 6 (range), section 2 (comprehensions)",
+ "status": "P1",
+ "source": "Objects/rangeobject.c (range_from_array, range_iter), Python/codegen.c (codegen_comprehension, codegen_sync_comprehension_generator)",
+ "recorded_with": "3.15.2",
+ "authoritative": true,
+ "stdout": "module [0, 1, 4, 9]\nclass [(1, -1), (2, -2), (3, -3)]\nlist [] [] [0]\nset [] [] [0]\ndict [] [] [(0, 0)]\nnested [] -1\nlambda []\ngenerator [[], []]\nlist [0, 1, 2, 3] [1, 2, 3] [4, 2, 0]\nset [0, 1, 2] [1, 2, 3] [0, 2, 4]\ndict [(0, 1), (1, 2), (2, 3), (3, 4)] [(1, 1), (2, 2), (3, 3)] [(4, -4), (2, -2), (0, 0)]\nnested [(1, 0), (3, 0), (3, 2)] 2\nlambda [4, 5, 6, 7]\ngenerator [[0, 1, 2, 3], [0, 0, 1, 0, 1, 2]]\nelement 0\nelement 1\nelement 2\ncaught LookupError 81\nbefore [0, 1, 2]\nother 0\nother 1\nduring [(0, 8), (0, 9), (1, 8), (1, 9)]\nother 3\nafter [8, 9]\nrestored [0, 1, 2]\nvalues [0]\nvalues [1, 3]\nvalues [1208925819614629174706176, 1208925819614629174706177, 1208925819614629174706178, 1208925819614629174706179]\nerror ValueError\nbound 1\nbound 5\nbound 0\nindex 1\nindex 5\nindex 0\nerror ValueError\nbound 0\nbound -1\nbound 0\nindex 0\nindex -1\nerror LookupError\nbound 3\nbound 0\nerror TypeError\nbound 3\nindex 3\nbound gone [(0, True), (1, True), (2, True)]\n",
+ "stderr": "",
+ "exit_code": 0
+}

@@ -109,11 +109,14 @@ def _branch_on_order(body: tuple[G.Stmt, ...], k: int, truths: frozenset[int] = 
     if j + 2 < len(body) and isinstance(test := body[j + 2], G.If) and test.test == truth.t:
         return j + 3 - k
     return 0
-def _mentions(x: object, n: int) -> int:
-    """How often the temporary `n` stands in `x`: a statement, an operation or a tuple of them (code objects are not entered:
+
+def _mentions(x: object, n: int | str) -> int:
+    """How often a temporary number or name `n` stands in `x`: a statement, an operation or a tuple of them (code objects are not entered:
     a temporary is its code's own)."""
     if isinstance(x, G.Temp):
         return int(x.n == n)
+    if isinstance(x, G.NameRef):
+        return int(x.id == n)
     if isinstance(x, tuple):
         return sum(_mentions(y, n) for y in x)
     if dataclasses.is_dataclass(x) and not isinstance(x, (type, G.Code)):
@@ -137,26 +140,64 @@ def _range_loads(code: G.Code) -> frozenset[int]:
     return frozenset(n for n in loads if assigned[n] == 1)
 
 
-def _counted_range(body: tuple[G.Stmt, ...], k: int, loads: frozenset[int]) -> bool:
-    """Whether `body[k:k + 4]` is a `for` over a call of `range` written in the statement, which may run on a counter
-    (Emitter.counted_range): the call of what the global name `range` gave (`loads`; its load stands earlier in this
-    statement list, the arguments' statements between), with one to three positional arguments and nothing else, taking the
-    callable and every argument temporary over (so no release of theirs follows it); the `Iter` of its result; that
-    result's release; and the `Loop` that holds the iterator, which nothing but the loop's one `ForNext` uses."""
-    if k + 3 >= len(body):
-        return False
+def _steps_once(loop: G.Loop, it: G.Temp) -> bool:
+    """The loop holds the iterator, and only its one ForNext reads it."""
+    steps = [s for s in loop.body if isinstance(s, G.Let) and s.op == G.ForNext(it)]
+    return loop.holds == (it,) and len(steps) == 1 and _mentions(loop, it.n) == 2
+
+
+def _first_iterator(code: G.Code) -> G.Temp | None:
+    """An inlined comprehension's one hidden parameter, loaded and deleted to start its outer loop.
+    Neither that name nor the temporary it gives may be observed in any other way."""
+    if not _direct(code) or len(code.params) != 1:
+        return None
+    name = code.params[0].name
+    if not moved_on_use(name, _hidden(code)) or name in code.cellvars:
+        return None
+    for i, loop in enumerate(code.body):
+        if isinstance(loop, G.Loop) and i >= 2:
+            load, delete = code.body[i - 2:i]
+            if (isinstance(load, G.Let) and isinstance(load.op, G.Load) and not load.op.view
+                    and load.op.ref.kind == "local" and load.op.ref.id == name and delete == G.Delete(load.op.ref)
+                    and _steps_once(loop, load.t) and _mentions(code.body, name) == 2 and _mentions(code.body, load.t.n) == 3):
+                return load.t
+            break
+    return None
+
+
+def _counted_range(body: tuple[G.Stmt, ...], k: int, loads: frozenset[int]) -> int:
+    """Number of statements from `k` for a loop over range, or zero. The same guard for an ordinary loop and
+    a comprehension: one global load earlier in this list, one to three positional arguments, the callable and
+    all argument temporaries handed over, iteration of the result and its release. The iterator goes straight
+    to the loop or through CallInlined, with only line changes and the closure's cells between."""
+    if not loads or k + 3 >= len(body):
+        return 0
     call, it, release, loop = body[k:k + 4]
     if not (isinstance(call, G.Let) and isinstance(call.op, G.Call) and isinstance(call.op.func, G.Temp)
             and call.op.func.n in loads and not call.op.kw and not call.op.method and 1 <= len(call.op.args) <= 3
             and -1 in call.op.moved and all(i in call.op.moved for i, x in enumerate(call.op.args) if isinstance(x, G.Temp))
-            and isinstance(it, G.Let) and it.op == G.Iter(call.t) and release == G.Release(call.t)
-            and isinstance(loop, G.Loop) and loop.holds == (it.t,)):
-        return False
+            and isinstance(it, G.Let) and release == G.Release(call.t)):
+        return 0
     func = call.op.func
     if not any(isinstance(s, G.Let) and s.t == func and isinstance(s.op, G.Load) for s in body[:k]):
-        return False
-    steps = [s for s in loop.body if isinstance(s, G.Let) and s.op == G.ForNext(it.t)]
-    return len(steps) == 1 and _mentions(loop, it.t.n) == 2          # the loop's `holds`, and its ForNext
+        return 0
+    if isinstance(loop, G.Loop):
+        return 4 if it.op == G.Iter(call.t) and _steps_once(loop, it.t) else 0
+    if it.op != G.Runtime("iter", (call.t,)):
+        return 0
+    cells: list[G.Temp] = []
+    for j in range(k + 3, len(body)):
+        s = body[j]
+        if isinstance(s, G.Line):
+            continue
+        if isinstance(s, G.Let) and isinstance(s.op, G.CellOf):
+            cells.append(s.t)
+            continue
+        if (isinstance(s, G.Let) and isinstance(s.op, G.CallInlined) and s.op.it == it.t
+                and s.op.closure == tuple(cells) and _first_iterator(s.op.code) is not None):
+            return j + 1 - k
+        break
+    return 0
 
 
 _COMPARE = {"<": "Lt", "<=": "Le", "==": "Eq", "!=": "Ne", ">": "Gt", ">=": "Ge", "in": "In", "not in": "NotIn",
@@ -325,6 +366,7 @@ class _Function:
     cname: str
     entry: str
     lines: list[str] = field(default_factory=list)
+    first: G.Temp | None = None                 # a direct call hands a counter to this loop (_first_iterator)
 
 
 class Emitter:
@@ -513,7 +555,7 @@ class Emitter:
         out.append("")
         for fn in self.functions:
             if _direct(fn.code):
-                out.append(f"static Ref {fn.entry}({_direct_parameters(fn.code)});")
+                out.append(f"static Ref {fn.entry}({_direct_parameters(fn)});")
             elif fn.code.kind != "module":
                 out.append(f"static Ref {fn.entry}(rt::PyFunction* fn, rt::Args args);")
             if id(fn.code) in self.direct_bodies:
@@ -668,7 +710,7 @@ class Emitter:
             # PEP 709: an inlined comprehension runs where it stands, so its code is called directly (CallInlined): the module
             # it runs in, the iterator handed over and the cells of its closure; no function object (D12's B)
             self.out += [f"// {c.kind} {c.qualname}  ({self.filename}:{c.first_line}): an inlined comprehension, called directly",
-                         f"static Ref {fn.entry}({_direct_parameters(c)}) {{",
+                         f"static Ref {fn.entry}({_direct_parameters(fn)}) {{",
                          *([f"    throw rt::NotImplemented({c_string(self.refuse[c.qualname])});"] if c.qualname in self.refuse else [])]
         elif id(c) in self.direct_bodies:
             # a function a typed body's call may enter directly (phase 2, docs/typed-slice.md): its entry binds the arguments
@@ -751,7 +793,11 @@ class Emitter:
             self.truths = _truths(c, {p for start, (_, end) in loops.items() for p in (start, start + 1, end + 1)})
             if c.kind in ("function", "lambda") and counted_on():   # a generator's counter would live in the generator: later
                 self.range_loads = _range_loads(c)
+            if fn.first is not None:             # fresh() starts at 1, so inner clauses have their own counters
+                self.counted[fn.first.n] = ("rng0_on", "rng0_at", "rng0_step", "rng0_left")
             self.region(c.body, 1, loops)
+            if fn.first is not None:
+                del self.counted[fn.first.n]
         else:
             self.views = _views(c, set(typed[1]))
             self.truths = _truths(c, set(typed[1]))
@@ -1109,10 +1155,11 @@ class Emitter:
                 self.add(0, f"boxed_{k}:;")
             # a counted loop here too, where no label of the boxed body stands inside its statements and no region stands
             # for it (a jump to such a label would pass the counter's making)
-            if (_counted_range(body, k, self.range_loads) and not any(j in loops or j - 1 in loops for j in range(k + 1, k + 4))
-                    and not any(j in ends for j in range(k, k + 4))):
-                self.counted_range(body[k:k + 4], indent)
-                k += 4
+            n = _counted_range(body, k, self.range_loads)
+            if (n and not any(j in loops or j - 1 in loops for j in range(k + 1, k + n))
+                    and not any(j in ends for j in range(k, k + n))):
+                self.counted_range(body[k:k + n], indent)
+                k += n
                 continue
             # an identity or a membership test here too, where no label of the boxed body stands inside its statements (a
             # truth whose span a label stands in is no machine bool, `_truths`' barriers; a `bool taken` has no
@@ -1336,9 +1383,16 @@ class Emitter:
             n = _branch_on_order(body, k, self.truths)
             if n:
                 self.branch_on_order(body[k:k + n], indent)
-            elif _counted_range(body, k, self.range_loads):
-                n = 4
+            elif n := _counted_range(body, k, self.range_loads):
                 self.counted_range(body[k:k + n], indent)
+            elif isinstance(s := body[k], G.Let) and isinstance(s.op, G.Load) and s.t.n in self.counted:
+                # The hidden iterator is empty when counted. Only the ordinary path loads and deletes it.
+                assert body[k + 1] == G.Delete(s.op.ref)
+                self.add(indent, f"if (!{self.counted[s.t.n][0]}) {{")
+                self.stmt(s, indent + 1)
+                self.stmt(body[k + 1], indent + 1)
+                self.add(indent, "}")
+                n = 2
             else:
                 self.stmt(body[k], indent)
             k += n or 1
@@ -1346,15 +1400,16 @@ class Emitter:
     def counted_range(self, window: tuple[G.Stmt, ...], indent: int) -> None:
         """A `for` over a call of `range` written in the statement (`_counted_range`): where the object the name gave is the
         built-in type and each argument an immediate int, the loop runs on a counter (rt::range_here, rt::range_step) and
-        neither the range nor its iterator is made; for anything else the call, the `Iter` and the release as they are
-        written. The loop itself is written once, as it is: only its `ForNext` asks which (`op`), so its exits, its `else`,
+        neither the range nor its iterator is made. On a miss emit the call, iteration and release as written.
+        For a comprehension the direct call takes the flag and counter alongside the iterator (empty on a hit). The loop itself is written once, as it is: only its `ForNext` asks which (`op`), so its exits, its `else`,
         its looks and the release of the iterator's temporary, empty when counted, are the ones every loop has. What the
         call would have taken is let go of where it would have been taken, in the hand-over's order: the arguments'
         temporaries last to first, then the callable (rt::Handed). The counter's variables have no initialiser, so a jump
         may pass their declaration (a `finally` block's, a loop region's)."""
-        call, it, release, loop = window
+        call, it, release = window[:3]
+        last = window[-1]
         assert isinstance(call, G.Let) and isinstance(call.op, G.Call) and isinstance(call.op.func, G.Temp)
-        assert isinstance(it, G.Let) and isinstance(loop, G.Loop)
+        assert isinstance(it, G.Let)
         number = self.fresh()
         counted, at, step, left = (f"rng{number}_{part}" for part in ("on", "at", "step", "left"))
         assert all(_COMPILER_NAME.match(name) for name in (counted, at, step, left))
@@ -1371,9 +1426,16 @@ class Emitter:
         self.add(indent, "} else {")
         for s in (call, it, release):
             self.stmt(s, indent + 1)
+        if isinstance(last, G.Let):
+            # A comprehension takes the three words by value even on a miss. range_here left them unset there.
+            assert isinstance(last.op, G.CallInlined)
+            self.add(indent + 1, f"{at} = {step} = {left} = 0;")
+            # collect places the enclosing code before its helpers, and emit writes declarations after the bodies.
+            self.by_code[id(last.op.code)].first = _first_iterator(last.op.code)
         self.add(indent, "}")
         self.counted[it.t.n] = (counted, at, step, left)
-        self.stmt(loop, indent)
+        for s in window[3:]:
+            self.stmt(s, indent)
         del self.counted[it.t.n]
 
     def branch_on_order(self, window: tuple[G.Stmt, ...], indent: int) -> None:
@@ -1985,7 +2047,8 @@ class Emitter:
             case G.CallInlined(code, closure, it):
                 fn = self.by_code[id(code)]
                 iterator = f"std::move({self.tn(it.n)})" if isinstance(it, G.Temp) else f"Ref::share({a(it)})"
-                return f"{fn.entry}(M, {', '.join([iterator, *map(a, closure)])})"
+                counter = self.counted.get(it.n, ()) if isinstance(it, G.Temp) else ()
+                return f"{fn.entry}(M, {', '.join([iterator, *map(a, closure), *counter])})"
             case G.MakeFunction(code, defaults, kwdefaults, closure, annotate):
                 fn = self.by_code[id(code)]
                 cells = ", ".join(map(a, closure))
@@ -2027,9 +2090,12 @@ def _direct(c: G.Code) -> bool:
     return c.kind == "function" and bool(dict(c.meta).get("inlined", False))
 
 
-def _direct_parameters(c: G.Code) -> str:
-    """The parameters of an inlined comprehension's code: the module, the iterator handed over, the cells of its closure."""
-    return ", ".join(["[[maybe_unused]] rt::Module* M", "Ref&& handed", *(f"Obj closure{i}" for i in range(len(c.freevars)))])
+def _direct_parameters(fn: _Function) -> str:
+    """The module, the iterator, the cells of the closure and, for a counted first clause, the guard and counter."""
+    params = ["[[maybe_unused]] rt::Module* M", "Ref&& handed", *(f"Obj closure{i}" for i in range(len(fn.code.freevars)))]
+    if fn.first is not None:
+        params += ["bool rng0_on", "std::int64_t rng0_at", "std::int64_t rng0_step", "std::int64_t rng0_left"]
+    return ", ".join(params)
 
 
 def _nested_codes(body: tuple[G.Stmt, ...]) -> Iterator[G.Code]:

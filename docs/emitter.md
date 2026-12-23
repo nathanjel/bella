@@ -151,12 +151,20 @@ static Ref f_fib(rt::PyFunction* fn, rt::Args args) {
   statements as they are, from the start: of the four nothing has run. What the call would have
   taken is let go of where it would have been, in the hand-over's order (the argument temporaries
   last to first, then the callable). The counter's variables have no initialiser, so a jump may
-  pass their declaration. Not counted: a loop of a generator (its counter would be the generator's
-  state; a coroutine's and an async generator's bodies are not lowered yet), the first clause of
-  an inlined comprehension (its iterable is `runtime iter`'s; its later clauses are counted), of
-  the module and of a class body (a name load), a function with a typed body, and a loop a loop
-  region stands for or whose statements hold one of its labels (the region is that loop's fast
-  path, and the boxed loop it leaves to keeps its labels). `BELLA_COUNTED=off` builds with none.
+  pass their declaration.
+
+  An inlined comprehension's later clauses have the same form. In its first clause the enclosing
+  code takes the iterator with `Runtime("iter")` and hands it to `CallInlined` after the release,
+  any line changes and the closure's cells. Where `_first_iterator` finds the hidden parameter's
+  load and deletion feeding just the loop above, the direct call also takes the flag and counter
+  by value. On success the iterator is empty and the helper skips that load and deletion. On
+  failure the iterator is passed as usual and the three unused words are set to zero. Counter
+  zero belongs to the first clause in the helper, with later counters numbered from one.
+
+  A generator's own loops keep their iterators (visible among the generator's referents).
+  Module and class bodies use a name load. Functions with a typed body and loops covered by a
+  loop region already have a fast path. The emitter also skips windows that span a region's
+  labels, so a jump cannot bypass the guard. `BELLA_COUNTED=off` disables both forms.
 * A function's entry (phase 2.5; `docs/design.md`, "A function's entry for the plain call"). Where
   every parameter of a shown function or lambda is positional (none starred, none keyword-only, at
   most 64) the binding is `rt::bind_here(fn, args, {&a, &b})` (`Emitter.binding`): a call that gives
@@ -249,8 +257,9 @@ static Ref f_fib(rt::PyFunction* fn, rt::Args args) {
   depth (spec D-17: `RecursionError` past 1000).
   An inlined comprehension's code is a C++ function of its own signature,
   `f_...(rt::Module* M, Ref&& handed, Obj closure0, ...)`, which L2's `CallInlined` calls by
-  name: the iterator handed over becomes its parameter, the cells its free variables; no
-  `rt::make_function`, no `rt::bind` (D12's B, 2026-12-06).
+  name. The iterator handed over becomes its parameter and the cells its free variables.
+  A counted first clause adds a bool and three `std::int64_t` arguments after the cells.
+  The call needs neither `rt::make_function` nor `rt::bind` (D12's B, 2026-12-06).
 * Exceptions are C++ exceptions (decision 4): `rt::PyError` carries the Python exception. An
   `except` clause is a `catch (rt::PyError&)` that matches its clauses in order and rethrows when
   none matches; a `Handling` scope makes the exception the one being handled, for a bare `raise`
