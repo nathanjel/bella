@@ -1,0 +1,12 @@
+# mypy: ignore-errors
+def fail():
+    raise ValueError("uncaught")
+
+
+for i in range(3):
+    try:
+        fail()
+    except ValueError:
+        if i == 2:
+            raise
+        print("handled")

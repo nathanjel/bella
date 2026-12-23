@@ -1,0 +1,12 @@
+# mypy: ignore-errors
+import sys
+
+for i in range(3):
+    try:
+        sys.exit(12)
+    except SystemExit as exc:
+        print(exc.code)
+        if i == 2:
+            raise
+    finally:
+        print("finally")

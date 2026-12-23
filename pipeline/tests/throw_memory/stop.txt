@@ -1,0 +1,7 @@
+# mypy: ignore-errors
+class Custom:
+    def __getattribute__(self, key):
+        return 42
+
+
+print(Custom().value)

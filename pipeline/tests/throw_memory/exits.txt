@@ -1,0 +1,122 @@
+# mypy: ignore-errors
+import sys
+
+
+class Manager:
+    def __init__(self, suppress):
+        self.suppress = suppress
+
+    def __enter__(self):
+        print("enter")
+
+    def __exit__(self, cls, value, tb):
+        print("exit", cls.__name__, value is sys.exception())
+        return self.suppress
+
+
+def leaf(depth):
+    if depth:
+        return leaf(depth - 1)
+    raise ValueError("first")
+
+
+def route(depth, action):
+    try:
+        try:
+            leaf(depth)
+        except KeyError:
+            print("wrong handler")
+        except ValueError as first:
+            print("handler", first is sys.exception())
+            if action == 0:
+                return "returned"
+            if action == 1:
+                raise
+            if action == 2:
+                raise first
+            if action == 3:
+                raise TypeError("second") from first
+            try:
+                raise LookupError("nested")
+            except LookupError as second:
+                print("nested", second.__context__ is first)
+            print("outer", sys.exception() is first)
+            raise
+    finally:
+        print("finally", type(sys.exception()).__name__)
+        if action == 5:
+            raise OSError("replacement")
+
+
+def run():
+    for depth in (0, 1, 5):
+        for action in range(6):
+            for suppress in (False, True):
+                try:
+                    if action == 0:
+                        print(route(depth, action))
+                    else:
+                        with Manager(suppress):
+                            route(depth, action)
+                except Exception as exc:
+                    print("caught", type(exc).__name__, type(exc.__context__).__name__, type(exc.__cause__).__name__)
+                print("after", sys.exception() is None)
+
+
+class Last:
+    def __del__(self):
+        print("dropped")
+        raise ArithmeticError("finaliser")
+
+
+def report(args):
+    print("unraisable", args.exc_type.__name__)
+
+
+def consume(a, b):
+    print("unexpected")
+
+
+def finalise():
+    try:
+        consume(Last(), leaf(0))
+    except ValueError:
+        print("original")
+
+
+class Old:
+    def __getitem__(self, index):
+        if index:
+            raise IndexError
+        return index
+
+
+def gen():
+    try:
+        yield 1
+    except KeyError:
+        yield 2
+    finally:
+        print("closing", type(sys.exception()).__name__)
+
+
+def recurse():
+    return recurse()
+
+
+sys.unraisablehook = report
+for _ in range(3):
+    run()
+    finalise()
+    g = gen()
+    print(next(g), g.throw(KeyError()))
+    g.close()
+    print(list(Old()))
+    try:
+        next(g)
+    except StopIteration:
+        print("exhausted")
+    try:
+        recurse()
+    except RecursionError:
+        print("recursion")
