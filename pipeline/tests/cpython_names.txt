@@ -1,0 +1,21 @@
+# mypy: ignore-errors
+import sys
+
+class Items(list):
+    pass
+
+for obj in (object(), 3, "", [], Items(), list, sys):
+    for name in ("", "append_", "__isabstractmethod__", "__path__", "__class__\0", "é", "list:append"):
+        for i in range(2):
+            try:
+                getattr(obj, name)
+            except AttributeError as exc:
+                print(type(obj).__name__, ascii(name), exc.name == name, exc.obj is obj)
+
+for i in range(3):
+    obj = Items()
+    obj.append = i
+    print(obj.append, obj.__class__.__name__)
+    del obj.append
+    obj.append(i)
+    print(obj[0])

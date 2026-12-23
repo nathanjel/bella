@@ -9,6 +9,7 @@
 #include <csignal>
 #include <cstring>
 #include <algorithm>
+#include <bit>
 #include <cstdio>
 #include <cstdlib>
 #include <string_view>
@@ -2313,10 +2314,7 @@ std::unordered_map<std::string, Module*>& native_modules() {
 // the table knows a built-in type by its tp_name, which is the runtime's name for it
 std::string_view table_name(const ClassObject* c) { return c->name; }
 namespace {
-// The entries of one scope: the keys that begin with "scope:", one run of the sorted table (a scope has no colon, so every key
-// with that beginning sorts together). Found once per scope and kept, by the scope's text, looked up without a copy: the
-// refusals ask at every first store of an attribute and at every miss, and a search of the whole table with a key built for
-// each was most of their cost (review F48, RL-1084; and of the start's, RL-1087).
+// data_descriptor_names needs the whole run beginning with "scope:" (RL-1084).
 struct ScopeHash {
     using is_transparent = void;
     std::size_t operator()(std::string_view s) const noexcept { return std::hash<std::string_view>{}(s); }
@@ -2336,11 +2334,44 @@ std::span<const CPythonName> scope_entries(std::string_view scope) {
     return found.emplace(std::string(scope), std::span<const CPythonName>(first, last)).first->second;
 }
 }  // namespace
+
+// Single names (RL-1084, RL-1087): index the generated rows at compile time. Most questions at startup are
+// distinct, even in an empty program. FNV-1a lets us hash the same bytes in one piece here and three at lookup,
+// including for a dynamically named class. Only the complete key decides a match.
+constexpr std::uint32_t name_hash(std::uint32_t h, std::string_view text) {
+    for (unsigned char byte : text) h = (h ^ byte) * 16777619u;
+    return h;
+}
+struct NameIndex {
+    static constexpr std::uint32_t seed = 2166136261u;
+    static constexpr std::size_t capacity = std::bit_ceil(2 * std::size(CPYTHON_NAMES));
+    static_assert(std::size(CPYTHON_NAMES) <= UINT16_MAX);
+    std::uint16_t rows[capacity]{};   // one-based, zero ends a probe
+    std::size_t longest = 0;
+
+    constexpr NameIndex() {
+        for (std::size_t i = 0; i < std::size(CPYTHON_NAMES); ++i) {
+            std::string_view key = CPYTHON_NAMES[i].key;
+            longest = std::max(longest, key.size());
+            std::size_t slot = name_hash(seed, key) % capacity;
+            while (rows[slot]) slot = (slot + 1) % capacity;
+            rows[slot] = i + 1;
+        }
+    }
+};
+constexpr NameIndex NAME_INDEX;
+
 const CPythonName* cpython_find(std::string_view scope, std::string_view name) {
-    std::span<const CPythonName> run = scope_entries(scope);
-    std::size_t skip = scope.size() + 1;
-    auto it = std::lower_bound(run.begin(), run.end(), name, [&](const CPythonName& e, std::string_view n) { return e.key.substr(skip) < n; });
-    return it != run.end() && it->key.substr(skip) == name ? &*it : nullptr;
+    if (scope.size() >= NAME_INDEX.longest || name.size() > NAME_INDEX.longest - scope.size() - 1) return nullptr;
+    auto h = name_hash(name_hash(NameIndex::seed, scope), ":");
+    std::size_t slot = name_hash(h, name) % NameIndex::capacity;
+    while (auto row = NAME_INDEX.rows[slot]) {
+        const auto& e = CPYTHON_NAMES[row - 1];
+        if (e.key.size() == scope.size() + 1 + name.size() && e.key[scope.size()] == ':' &&
+            e.key.starts_with(scope) && e.key.ends_with(name)) return &e;
+        slot = (slot + 1) % NameIndex::capacity;
+    }
+    return nullptr;
 }
 std::unordered_set<const ClassObject*>& prelude_classes() {     // the prelude's builtins (property, ...)
     static std::unordered_set<const ClassObject*> classes;
