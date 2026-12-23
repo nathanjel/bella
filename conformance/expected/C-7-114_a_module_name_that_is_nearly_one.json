@@ -1,0 +1,12 @@
+{
+ "case": "C-7-114_a_module_name_that_is_nearly_one.py",
+ "clause": "C-7-114",
+ "spec": "sections 7 and 8 (sys.excepthook, uncaught exceptions), D-28",
+ "status": "P1",
+ "source": "RL-493, RL-495, Lib/traceback.py and Python/pythonrun.c (_PyErr_Display)",
+ "recorded_with": "3.15.2",
+ "authoritative": true,
+ "stdout": "ModuleNotFoundError jsn\n",
+ "stderr": "Traceback (most recent call last):\n  File \"C-7-114_a_module_name_that_is_nearly_one.py\", line 11, in <module>\nModuleNotFoundError: No module named 'jsn'. Did you mean: 'json'?\nTraceback (most recent call last):\n  File \"C-7-114_a_module_name_that_is_nearly_one.py\", line 16, in <module>\nModuleNotFoundError: integer name\n",
+ "exit_code": 1
+}

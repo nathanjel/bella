@@ -1067,7 +1067,7 @@ Ref list_index_m(Obj self, Args a) {              // list_index_impl: start and 
     auto bound = [&](std::size_t k, std::int64_t dflt) {   // _PyEval_SliceIndexNotNone, the clinic's, before the body runs
         if (a.npos <= k) return dflt;
         Obj v = a.pos(k);
-        if (!is_int(v) && (!is_kind(v, Kind::Instance) || type_lookup(type_of(v), BELLA_NAME("__index__")).is_unset()))
+        if (!is_int(v) && type_lookup(type_of(v), BELLA_NAME("__index__")).is_unset())
             raise_new("TypeError", "slice indices must be integers or have an __index__ method");
         return clipped_index(v);
     };

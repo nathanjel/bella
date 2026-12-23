@@ -362,8 +362,10 @@ def _pack_item(code: str, kind: str, size: int, value: object, little: bool) -> 
         return int.to_bytes(n, size, "little" if little else "big")
     if kind == "pointer":                        # np_void_p: PyLong_AsVoidPtr, negative through a long
         n = _get_pylong(value)
-        if n < -(1 << 63) or n >= (1 << 64):
-            raise error("int too large to convert")
+        if n < -(1 << 63):
+            raise OverflowError("Python int too large to convert to C long")
+        if n >= (1 << 64):
+            raise OverflowError("Python int too large to convert to C unsigned long")
         return int.to_bytes(n & ((1 << 64) - 1), 8, "little")
     if kind == "bool":
         return b"\x01" if value else b"\x00"
@@ -440,15 +442,20 @@ def _pack_into(codes: list[_Code], size: int, length: int, little: bool, values:
                 if n > 0:
                     bytearray.__setitem__(out, at, n)
             else:
-                too_large = False
+                failure: error | None = None
                 try:
                     bytearray.__setitem__(out, slice(at, at + code.size), _pack_item(code.code, code.kind, code.size, v, little))
                 except OverflowError:
-                    if not issubclass(type(v), int):
+                    # Integer packers replace overflow even from get_pylong, except bp_longlong and
+                    # bp_ulonglong. The little-endian table uses the native packers for q and Q here.
+                    if code.kind in ("int", "uint") and (little or code.code not in ("q", "Q")):
+                        failure = _range_error(code.code, code.size, code.kind == "uint")
+                    elif issubclass(type(v), int):   # s_pack_internal tests the original argument (including P)
+                        failure = error("int too large to convert")
+                    else:
                         raise
-                    too_large = True             # PyErr_SetString over the pending error: raised outside the handler
-                if too_large:
-                    raise error("int too large to convert")
+                if failure is not None:          # replace the pending error without chaining it
+                    raise failure
             at += code.size
 
 

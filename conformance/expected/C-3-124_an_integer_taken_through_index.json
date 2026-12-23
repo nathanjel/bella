@@ -1,0 +1,12 @@
+{
+ "case": "C-3-124_an_integer_taken_through_index.py",
+ "clause": "C-3-124",
+ "spec": "section 3",
+ "status": "P1",
+ "source": "review S22, RL-466 to RL-469; Objects/abstract.c, Objects/floatobject.c, Modules/_struct.c",
+ "recorded_with": "3.15.2",
+ "authoritative": true,
+ "stdout": "i None error 1\ni 1180591620717411303424 error 1\ni -1180591620717411303424 error 1\nQ None error 1\nQ 1180591620717411303424 error 1\nQ -1180591620717411303424 error 1\n>q None OverflowError 1\n>q 1180591620717411303424 error 1\n>q -1180591620717411303424 error 1\nP None OverflowError 1\nP 1180591620717411303424 OverflowError 1\nP -1180591620717411303424 OverflowError 1\n4.0 1\nread always 4 1 ['DeprecationWarning']\n[3, 4]\nstore always None 1 ['DeprecationWarning']\n[3, 7]\ndelete always None 1 ['DeprecationWarning']\n[3]\ntuple always TypeError 1 ['DeprecationWarning']\nstr always TypeError 1 ['DeprecationWarning']\nbytes always TypeError 1 ['DeprecationWarning']\nrange always TypeError 1 ['DeprecationWarning']\nmatch always TypeError 1 ['DeprecationWarning']\nread error DeprecationWarning 1 []\n[3, 4]\nstore error DeprecationWarning 1 []\n[3, 4]\ndelete error DeprecationWarning 1 []\n[3, 4]\ntuple error DeprecationWarning 1 []\nstr error DeprecationWarning 1 []\nbytes error DeprecationWarning 1 []\nrange error DeprecationWarning 1 []\nmatch error DeprecationWarning 1 []\n",
+ "stderr": "",
+ "exit_code": 0
+}

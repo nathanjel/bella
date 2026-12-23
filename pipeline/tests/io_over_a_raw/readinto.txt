@@ -1,0 +1,34 @@
+# mypy: ignore-errors
+# RL-476: what a raw's readinto() answers when it is no size the buffer has, under read, readall, each buffered read and a
+# TextIOWrapper: the answer once, then the end of the stream.
+import io
+
+
+class Raw(io.RawIOBase):
+    def __init__(self, answer: object) -> None:
+        self.answer = answer
+
+    def readable(self) -> bool:
+        return True
+
+    def readinto(self, b: object) -> object:
+        answer, self.answer = self.answer, 0
+        return answer
+
+
+def show(label: str, call: object) -> None:
+    try:
+        print(label, repr(call()))  # type: ignore[operator]
+    except BaseException as e:
+        print(label, type(e).__name__, e.args)
+
+
+for answer in (2**70, -(2**70), 2**63, 2**63 - 1, -1, 5, 3, "x", 1.5, None):
+    show(f"read {answer!r}", lambda: Raw(answer).read(4))
+    show(f"readall {answer!r}", lambda: Raw(answer).readall())
+    show(f"buffered read {answer!r}", lambda: io.BufferedReader(Raw(answer)).read(4))
+    show(f"buffered read1 {answer!r}", lambda: io.BufferedReader(Raw(answer)).read1(4))
+    show(f"buffered readinto {answer!r}", lambda: io.BufferedReader(Raw(answer)).readinto(bytearray(4)))
+    show(f"buffered peek {answer!r}", lambda: io.BufferedReader(Raw(answer)).peek(1))
+    show(f"buffered readline {answer!r}", lambda: io.BufferedReader(Raw(answer)).readline())
+    show(f"text read {answer!r}", lambda: io.TextIOWrapper(io.BufferedReader(Raw(answer))).read(1))

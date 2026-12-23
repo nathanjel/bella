@@ -3,7 +3,8 @@
 frontend puts its body there (pipeline/l1/frontend.py, replace_functions).
 
 _find_incompatible_extension_module looks for an extension module built for another Python version on sys.path, to
-suggest it when an import fails; a closed world has none, so it finds none.
+suggest it when an import fails. Keep the checks and the split before the search (RL-495). A closed world has no
+such extension module to find.
 
 A traceback is formatted from the source maps, file and line (D-06). Where CPython walks a traceback's frames and reads
 each one's code positions (co_positions, E-02), _walk_tb_with_full_positions gives for each entry the frame it stands for
@@ -30,6 +31,13 @@ own, where CPython's refuses to be cleared and clear_frames goes on."""
 
 
 def _find_incompatible_extension_module(module_name):  # type: ignore[no-untyped-def]
+    import importlib.machinery
+
+    if not module_name or not importlib.machinery.EXTENSION_SUFFIXES:
+        return None
+
+    _untagged_suffix = importlib.machinery.EXTENSION_SUFFIXES[-1]
+    _parent, _, _child = module_name.rpartition('.')
     return None
 
 

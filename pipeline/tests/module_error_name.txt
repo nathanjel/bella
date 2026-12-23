@@ -1,0 +1,41 @@
+# mypy: ignore-errors
+import importlib.machinery
+import traceback
+
+
+class Name:
+    def __init__(self, mode):
+        self.mode = mode
+
+    def __bool__(self):
+        calls.append("bool")
+        if self.mode == "truth":
+            raise ArithmeticError
+        return self.mode != "empty"
+
+    def rpartition(self, separator):
+        calls.append(("rpartition", separator))
+        if self.mode == "raise":
+            raise LookupError
+        if self.mode == "short":
+            return ()
+        return "", "", "never_a_module"
+
+
+names = (5, 0, None, False, 3.5, (1,), b"bad", b"", [], {}, "json", "never_a_module",
+         *(Name(mode) for mode in ("empty", "truth", "raise", "short", "ok")))
+suffixes = importlib.machinery.EXTENSION_SUFFIXES
+for enabled in (True, False):
+    importlib.machinery.EXTENSION_SUFFIXES = suffixes if enabled else []
+    for fmt in (traceback.format_exception_only, traceback.format_exception):
+        for i, name in enumerate(names):
+            calls = []
+            exc = ModuleNotFoundError("x", name=name)
+            try:
+                result = fmt(exc)
+            except Exception as e:
+                result = type(e).__name__, getattr(e, "name", None)
+            print(enabled, fmt.__name__, i, calls, result)
+importlib.machinery.EXTENSION_SUFFIXES = suffixes
+
+raise ModuleNotFoundError("uncaught", name=5)

@@ -1,0 +1,39 @@
+# mypy: ignore-errors
+import io
+
+
+class Raw(io.RawIOBase):
+    def writable(self):
+        return True
+
+    def readable(self):
+        return True
+
+    def seekable(self):
+        return False
+
+    def write(self, data):
+        return self.reply
+
+
+class NotASize:
+    def __index__(self):
+        raise ZeroDivisionError
+
+
+for reply in ("x", 1.0, 2**70, NotASize(), None):
+    raw = Raw()
+    raw.reply = reply
+    writer = io.BufferedWriter(raw, 8)
+    writer.write(b"abc")
+    try:
+        writer.flush()
+    except Exception as exc:
+        print(type(reply).__name__, type(exc).__name__, exc.args, type(exc.__context__).__name__,
+              getattr(exc, "errno", None), getattr(exc, "characters_written", None), writer.closed)
+    raw.close()
+
+try:
+    io.BufferedRandom(Raw())
+except Exception as exc:
+    print(type(exc).__name__, exc.args)

@@ -1,0 +1,230 @@
+# mypy: ignore-errors
+import io
+import itertools
+import math
+import operator
+import os
+import re
+import struct
+import time
+import warnings
+import zlib
+from collections import deque
+
+
+class Answer(int):
+    pass
+
+
+class Index:
+    def __init__(self, kind):
+        self.kind = kind
+        self.calls = 0
+
+    def __index__(self):
+        self.calls += 1
+        return answer(self.kind)
+
+
+class Text(str):
+    calls = 0
+
+    def __index__(self):
+        self.calls += 1
+        return answer(self.kind)
+
+
+class Real(float):
+    calls = 0
+
+    def __index__(self):
+        self.calls += 1
+        return answer(self.kind)
+
+
+class IntOnly:
+    calls = 0
+
+    def __int__(self):
+        return 9
+
+
+def answer(kind):
+    events.append("key")
+    if kind == "sub":
+        return Answer(1)
+    if kind == "bad":
+        return "1"
+    if kind == "value":
+        raise ValueError
+    if kind == "overflow":
+        raise OverflowError
+    if kind == "large":
+        return 2**70
+    if kind == "small":
+        return -(2**70)
+    return 1
+
+
+class Other:
+    def __index__(self):
+        events.append("other")
+        return 2
+
+
+events = []
+
+
+def row(label, op, cls=Index):
+    for kind in ("one", "sub", "bad", "value", "overflow", "large", "small", "int"):
+        key = IntOnly() if kind == "int" else Index(kind)
+        if cls != Index and kind != "int":
+            key = cls("12")
+            key.kind = kind
+        events.clear()
+        with warnings.catch_warnings(record=True) as seen:
+            warnings.simplefilter("always")
+            try:
+                result = op(key)
+            except Exception as exc:
+                result = "!" + type(exc).__name__
+        print(label, kind, repr(result), key.calls, [w.category.__name__ for w in seen], "".join(events))
+
+
+def item(make, action, k):
+    seq = make()
+    if action == "get":
+        return seq[k]
+    if action == "set":
+        seq[k] = 7
+    else:
+        del seq[k]
+    return list(seq)
+
+
+for name, factory in [
+    ("list", lambda: [1, 2]), ("tuple", lambda: (1, 2)), ("str", lambda: "ab"),
+    ("bytes", lambda: b"ab"), ("bytearray", lambda: bytearray(b"ab")), ("range", lambda: range(2)),
+    ("deque", lambda: deque([1, 2])), ("view", lambda: memoryview(bytearray(b"ab"))),
+    ("match", lambda: re.match("(a)", "ab")),
+]:
+    for action in ("get", "set", "del"):
+        row(name + "." + action, lambda x: item(factory, action, x))
+    if name not in ("deque", "match"):
+        row(name + ".start", lambda x: list(factory()[x:]))
+        row(name + ".stop", lambda x: list(factory()[:x]))
+        row(name + ".step", lambda x: list(factory()[::x]))
+
+
+for label, op in [
+    ("range", lambda x: range(x)), ("range-start", lambda x: range(x, 2)),
+    ("range-step", lambda x: range(1, 2, x)), ("bytes", lambda x: bytes(x)),
+    ("bytearray", lambda x: bytearray(x)), ("list*", lambda x: [3] * x),
+    ("*list", lambda x: x * [3]), ("str*", lambda x: "t" * x),
+    ("*str", lambda x: x * "t"), ("tuple*", lambda x: (3,) * x),
+    ("bytes*", lambda x: b"ab" * x), ("bytearray*", lambda x: bytearray(b"a") * x),
+    ("to_bytes", lambda x: (5).to_bytes(x)), ("from_bytes", lambda x: int.from_bytes([x])),
+    ("round", lambda x: round(1.25, x)),
+    ("factorial", math.factorial), ("comb", lambda x: math.comb(x, 1)),
+    ("comb-k", lambda x: math.comb(3, x)), ("perm", lambda x: math.perm(x, 1)),
+    ("perm-k", lambda x: math.perm(3, x)), ("isqrt", math.isqrt), ("ldexp", lambda x: math.ldexp(1.0, x)),
+    ("chr", chr), ("hex", hex), ("oct", oct), ("bin", bin), ("index", operator.index),
+    ("islice", lambda x: list(itertools.islice("abc", x))),
+    ("islice-start", lambda x: list(itertools.islice("abc", x, 3))),
+    ("islice-step", lambda x: list(itertools.islice("abc", 0, 3, x))),
+    ("repeat", lambda x: list(itertools.repeat("a", x))),
+    ("combinations", lambda x: list(itertools.combinations("abc", x))),
+    ("insert", lambda x: [2].insert(x, 3)), ("pop", lambda x: [1, 2].pop(x)),
+    ("center", lambda x: "".center(x)), ("ljust", lambda x: "".ljust(x)),
+    ("rjust", lambda x: "".rjust(x)), ("zfill", lambda x: "".zfill(x)),
+    ("expandtabs", lambda x: "\t".expandtabs(x)), ("split", lambda x: "a b c".split(maxsplit=x)),
+    ("hexsep", lambda x: b"ab".hex("-", x)), ("read", lambda x: os.read(-1, x)),
+    ("float", float), ("int", int), ("complex", complex),
+]:
+    row(label, op)
+
+for convert in (float, int, complex):
+    row("text-" + convert.__name__, convert, Text)
+
+for prefix in ("@", "=", "<", ">", "!"):
+    for code in ("bBhHiIlLqQnNP" if prefix == "@" else "bBhHiIlLqQ"):
+        row(prefix + code, lambda x: struct.pack(prefix + code, x))
+
+
+# Additional bounds, masked conversions, and ordering against another argument.
+for cls in (Index, Real, Text):
+    for name, seq in (("list", [1, 2]), ("tuple", (1, 2)), ("deque", deque([1, 2]))):
+        row(name + ".index-start-" + cls.__name__, lambda x: seq.index(2, x), cls)
+        row(name + ".index-stop-" + cls.__name__, lambda x: seq.index(1, 0, x), cls)
+
+
+def grow(key):
+    seq = [1]
+    class Growing:
+        def __index__(self):
+            seq.append(2)
+            return operator.index(key)
+    return seq[Growing()]
+
+
+def weekday(x):
+    return time.asctime((2000, 1, 1, 0, 0, 0, x, 1, 0))
+
+
+for label, op in [
+    ("weekday", weekday), ("crc32", lambda x: zlib.crc32(b"abc", x)),
+    ("adler32", lambda x: zlib.adler32(b"abc", x)), ("enumerate", lambda x: list(enumerate("a", x))),
+    ("slices", lambda x: slice(x, Other(), 1).indices(4)), ("slice-len", lambda x: slice(1).indices(x)),
+    ("int-base", lambda x: int("1", x)), ("gcd", lambda x: math.gcd(5, x)),
+    ("lcm", lambda x: math.lcm(5, x)), ("bytes-elem", lambda x: bytes([x])),
+    ("bytearray-elem", lambda x: bytearray([x])), ("bytearray-append", lambda x: bytearray().append(x)),
+    ("bytearray-set", lambda x: bytearray(b"ab").__setitem__(0, x)),
+    ("bytearray-insert", lambda x: bytearray().insert(0, x)),
+    ("bytearray-pop", lambda x: bytearray(b"ab").pop(x)),
+    ("view-value", lambda x: memoryview(bytearray(b"ab")).__setitem__(0, x)),
+    ("view-readonly", lambda x: memoryview(b"ab").__setitem__(x, 1)),
+    ("find", lambda x: "abc".find("b", x)), ("bytes-find", lambda x: b"abc".find(x)),
+    ("bytes-start", lambda x: b"abc".find(b"b", x)), ("deque-rotate", lambda x: deque("abc").rotate(x)),
+    ("deque-insert", lambda x: deque("abc").insert(x, 2)), ("deque-maxlen", lambda x: list(deque("abc", x))),
+    ("unpack-offset", lambda x: struct.unpack_from("b", b"ab", x)),
+    ("pack-offset", lambda x: struct.pack_into("b", bytearray(2), x, 0)),
+    ("bytesio", lambda x: io.BytesIO(b"abc").read(x)), ("stringio", lambda x: io.StringIO("abc").read(x)),
+    ("bytesio-seek", lambda x: io.BytesIO().seek(x)), ("stringio-seek", lambda x: io.StringIO().seek(x)),
+    ("islice-order", lambda x: list(itertools.islice("abc", x, Other()))),
+    ("range-order", lambda x: range(x, Other(), Other())), ("comb-order", lambda x: math.comb(x, Other())),
+    ("slice-order", lambda x: [1, 2][x:Other():Other()]), ("step-first", lambda x: [1, 2][Other():2:x]),
+    ("bytearray-order", lambda x: bytearray(b"abc").__setitem__(x, Other())),
+    ("struct-order", lambda x: struct.pack("ii", x, Other())),
+    ("empty-pop", lambda x: [].pop(x)), ("bad-sep", lambda x: b"abc".hex("", x)),
+    ("bad-fill", lambda x: "a".center(x, "xx")), ("bad-order", lambda x: (1).to_bytes(x, "unknown")),
+    ("bad-split", lambda x: "abc".split(42, x)), ("grow", grow),
+]:
+    row(label, op)
+
+
+for value in (2**31 - 2, 2**31 - 1, 2**31, -(2**31), -(2**31) - 1):
+    try:
+        print("weekday-boundary", value, weekday(value))
+    except Exception as exc:
+        print("weekday-boundary", value, type(exc).__name__)
+
+
+# P uses signed long below zero and unsigned long otherwise. The original argument
+# determines whether overflow is translated to struct.error.
+class Pointer:
+    def __init__(self, value):
+        self.value = value
+        self.calls = 0
+
+    def __index__(self):
+        self.calls += 1
+        return self.value
+
+
+for value in (-(2**63) - 1, -(2**63), -1, 0, 2**63, 2**64 - 1, 2**64):
+    key = Pointer(value)
+    for source in (value, key):
+        try:
+            print("P", value, struct.pack("P", source).hex(), key.calls)
+        except Exception as exc:
+            print("P", value, type(exc).__name__, key.calls, exc.__context__ is None)

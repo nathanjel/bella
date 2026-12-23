@@ -1,0 +1,162 @@
+# mypy: ignore-errors
+import io
+
+
+class Raw:
+    def __init__(self, label, calls, kind):
+        self.label = label
+        self.calls = calls
+        self.kind = kind
+        self.shut = False
+        self.written = b""
+        self.buffer = None
+        self.fault = ""
+        self.skip = 0
+
+    @property
+    def closed(self):
+        self.calls.append(self.label + "closed")
+        return self.shut
+
+    def answer(self, method, normal, arg=""):
+        self.calls.append(self.label + method + arg)
+        if method != self.fault:
+            return normal
+        if self.skip:
+            self.skip -= 1
+            return normal
+        self.fault = ""  # one call only, including when detach calls flush
+        if self.action == "str":
+            return "bad"
+        if self.action == "negative":
+            return -1
+        if self.action == "large":
+            return 100000
+        if self.action == "overflow":
+            return 1 << 100
+        if self.action == "none":
+            return None
+        if self.action == "raise":
+            raise LookupError(method)
+        if self.action == "shut":
+            self.shut = True
+        if self.action == "detach":
+            self.buffer.detach()
+        return normal
+
+    def readinto(self, view):
+        view[0] = 65
+        return self.answer("readinto", 1, str(len(view)))
+
+    def write(self, view):
+        data = bytes(view)
+        n = self.answer("write", min(1, len(data)), str(data))
+        if isinstance(n, int) and 0 < n <= len(data):
+            self.written += data[:n]
+        return n
+
+    def tell(self):
+        return self.answer("tell", 0)
+
+    def seek(self, pos, how=0):
+        return self.answer("seek", 0, str((pos, how)))
+
+    def readable(self):
+        return self.answer("readable", self.kind != "writer")
+
+    def writable(self):
+        return self.answer("writable", self.kind != "reader")
+
+    def seekable(self):
+        return self.answer("seekable", True)
+
+    def flush(self):
+        return self.answer("flush", None)
+
+    def close(self):
+        result = self.answer("close", None)
+        self.shut = True
+        return result
+
+    def fileno(self):
+        return self.answer("fileno", 12)
+
+
+def error(e):
+    return (type(e).__name__, getattr(e, "errno", None), getattr(e, "characters_written", None),
+            type(e.__cause__).__name__, type(e.__context__).__name__)
+
+
+def run(kind, text, method, action, op):
+    calls = []
+    a = Raw("a.", calls, kind)
+    b = Raw("b.", calls, kind) if kind == "pair" else a
+    f = None
+    target = b if method in ("write", "writable", "close") else a
+
+    def arm():
+        target.fault = method
+        target.action = action
+        target.skip = int(op == "partial")
+
+    try:
+        if op == "init":
+            arm()
+        if kind == "pair":
+            f = io.BufferedRWPair(a, b, 2)
+        else:
+            f = {"reader": io.BufferedReader, "writer": io.BufferedWriter, "random": io.BufferedRandom}[kind](a, 2)
+        a.buffer = b.buffer = f
+        if op == "wrap":
+            arm()
+        if text:
+            f = io.TextIOWrapper(f, encoding="ascii")
+        if op not in ("init", "wrap"):
+            arm()
+        if op in ("init", "wrap"):
+            result = "constructed"
+        elif op == "read":
+            result = f.read(1)
+        elif op == "seek":
+            result = f.seek(9)
+        elif op in ("write", "partial", "boundary", "drain", "finish"):
+            data = {"drain": "a", "finish": "a", "boundary": "ab"}.get(op, "abcde")
+            result = f.write(data if text else data.encode())
+            if op == "finish":
+                result = f.close()
+            elif text or op in ("drain", "boundary"):
+                result = f.flush()
+        else:
+            result = getattr(f, op)()
+    except Exception as exc:
+        result = error(exc)
+    try:
+        closed = f.closed if f is not None else "absent"
+    except Exception as exc:
+        closed = error(exc)
+    print(kind, text, method, action, op, result, b.written, closed, a.shut, b.shut, calls)
+    a.shut = b.shut = True
+    a.buffer = b.buffer = None
+
+
+def operations(method, text):
+    if method in ("readable", "writable", "seekable", "tell"):
+        yield "init"
+        if text:
+            yield "wrap"
+    if method == "write":
+        yield from ("write", "partial", "boundary", "drain", "finish")
+    elif method == "readinto":
+        yield "read"
+    else:
+        yield method
+
+
+for kind in ("reader", "writer", "random", "pair"):
+    for text in (False, True):
+        for method in ("readinto", "write", "seek", "tell", "readable", "writable", "seekable", "close", "flush"):
+            for action in ("str", "negative", "large", "overflow", "none", "raise", "shut", "detach"):
+                for op in operations(method, text):
+                    if op == "init" and action == "detach":
+                        continue  # the constructor hasn't handed us the buffer yet
+                    run(kind, text, method, action, op)

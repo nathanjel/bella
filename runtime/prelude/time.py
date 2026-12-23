@@ -439,7 +439,9 @@ def _gettmarg(value: object, message: str) -> list[object]:
     year = items[0]
     if year < _INT_MIN + 1900:
         raise OverflowError("year out of range")
-    out: list[object] = [year - 1900, items[1] - 1, items[2], items[3], items[4], items[5], _c_mod(items[6] + 1, 7), items[7] - 1, items[8], None, None]   # (tm_wday + 1) % 7 in C: negative stays negative
+    # gettmarg: (tm_wday + 1) % 7. The addition wraps in a C int before the signed remainder.
+    day = _INT_MIN if items[6] == _INT_MAX else items[6] + 1
+    out: list[object] = [year - 1900, items[1] - 1, items[2], items[3], items[4], items[5], _c_mod(day, 7), items[7] - 1, items[8], None, None]
     if type(value) is struct_time:
         zone = value.tm_zone  # type: ignore[attr-defined]
         if zone is not None:

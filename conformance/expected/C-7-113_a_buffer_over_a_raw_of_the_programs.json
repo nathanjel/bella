@@ -1,0 +1,12 @@
+{
+ "case": "C-7-113_a_buffer_over_a_raw_of_the_programs.py",
+ "clause": "C-7-113",
+ "spec": "section 7 (io, buffered streams)",
+ "status": "P1",
+ "source": "RL-474, RL-475, RL-478, Modules/_io/bufferedio.c",
+ "recorded_with": "3.15.2",
+ "authoritative": true,
+ "stdout": "OSError ('raw write() returned invalid length -1 (should have been between 0 and 3)',) None NoneType\n['writable', 'tell', 'write(3)'] False\nUnsupportedOperation ('File or stream is not seekable.',) ['seekable'] False\nBlockingIOError (0, 'write could not complete without blocking', 2) 0 2\n['writable', 'tell', 'write(3)'] False\n",
+ "stderr": "",
+ "exit_code": 0
+}
