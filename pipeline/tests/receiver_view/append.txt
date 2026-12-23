@@ -1,0 +1,144 @@
+# mypy: ignore-errors
+import weakref
+
+
+class Item:
+    def __init__(self, label):
+        self.label = label
+
+    def __del__(self):
+        print("end", self.label)
+
+
+def gone(r):
+    print("gone", r() is None)
+
+
+def effect(i):
+    print("item", i)
+    return i
+
+
+def param(seq, n):
+    for i in range(n):
+        seq.append(effect(i))
+    print("size", len(seq))
+
+
+def watched(label):
+    global watch
+    item = Item(label)
+    watch = weakref.ref(item, gone)
+    return item
+
+
+def loop():
+    for i in range(2):
+        seq = list()
+        seq.append(watched(i))
+        seq = None
+        print("rebound", i)
+
+
+def deleted():
+    seq = []
+    for i in range(1):
+        seq.append(watched("delete"))
+    del seq
+    print("deleted", watch() is None)
+
+
+def nested(seq):
+    for i in range(2):
+        seq.append(seq.append(i))
+    print(seq)
+
+
+def checked(flag):
+    if flag:
+        seq = []
+    for i in range(1):
+        seq.append(effect(i))
+    print(seq)
+
+
+def fail():
+    print("raising")
+    raise ValueError
+
+
+def argument(seq):
+    for i in range(1):
+        seq.append(fail())
+
+
+class Sub(list):
+    def append(self, item):
+        print("sub", item)
+        super().append(item)
+
+    def __del__(self):
+        print("end sub")
+
+
+class Raising(list):
+    def append(self, item):
+        print("reject", item)
+        raise ValueError
+
+
+class Redirect:
+    @property
+    def append(self):
+        print("lookup")
+        return print
+
+
+class Wide(int):
+    pass
+
+
+param([], 2)
+param([], Wide(1))
+param(Sub(), 2)
+loop()
+deleted()
+nested([])
+checked(True)
+try:
+    checked(False)
+except UnboundLocalError:
+    print("unbound")
+for subject in ([], Sub(), Redirect()):
+    try:
+        argument(subject)
+    except ValueError:
+        print("failed")
+try:
+    param(Raising(), 1)
+except ValueError:
+    print("rejected")
+
+
+def self_item(seq):
+    for i in range(1):
+        seq.append(seq)
+
+
+cycle = []
+self_item(cycle)
+print(cycle[0] is cycle)
+cycle.clear()
+
+
+def resize(seq):
+    for i in range(40_000_000):
+        seq.append(None)
+
+
+# The test caps each process's address space below the space all the pointers would take.
+partial = ["first"]
+try:
+    resize(partial)
+except MemoryError:
+    print("resize", partial[0], partial[-1] is None)

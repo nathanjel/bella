@@ -1,0 +1,72 @@
+# mypy: ignore-errors
+shared = []
+
+
+def replace():
+    global shared
+    shared = []
+    return 7
+
+
+def global_receiver():
+    for i in range(1):
+        shared.append(replace())
+
+
+def cell(seq):
+    def swap():
+        nonlocal seq
+        seq = []
+        return 9
+    for i in range(1):
+        seq.append(swap())
+    print(seq)
+
+
+def gen(seq):
+    for i in range(2):
+        seq.append(i)
+        yield len(seq)
+
+
+def walrus(seq, other):
+    for i in range(1):
+        seq.append(seq := other)
+    print(seq)
+
+
+def generic(d):
+    for i in range(1):
+        print(d.get(i, 0))
+
+
+def temporary():
+    for i in range(1):
+        list().append(i)
+
+
+old = shared
+global_receiver()
+print(old, shared)
+cell(old)
+print(old)
+print(list(gen(old)), old)
+walrus(old, [3])
+print(old)
+generic({0: 42})
+temporary()
+
+
+def branch(seq):
+    for i in range(2):
+        seq.append(1 if i < 1 else 2)
+
+
+def join(seq, other):
+    for i in range(2):
+        (seq if i < 1 else other).append(i)
+
+
+branch(old)
+join(old, shared)
+print(old, shared)

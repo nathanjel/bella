@@ -22,7 +22,7 @@ CALLS: dict[str, tuple[int, ...]] = {
     "Obj::of": (1,),
     # the specialised calls of a loop region (Question 89's 1 B) and a typed body (Question 90's 1 B)
     "rt::is_str_type": (1,), "rt::str_call_1": (1,), "rt::is_builtin_call": (1,), "rt::call_builtin_with": (2,),
-    "rt::is_exact_list": (1,), "rt::list_append_call": (2,), "rt::setitem": (3,),
+    "rt::is_exact_list": (1,), "rt::list_append_call": (2,), "rt::setitem": (3,), "rt::bound": (2,),
 }
 METHODS: dict[str, int] = {"get": 0, "is_small": 0, "small_value": 0, "release": 0, "reset": 0, "returning": 0}
 

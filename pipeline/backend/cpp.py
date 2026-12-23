@@ -45,7 +45,7 @@ from pipeline.l2 import grammar as G
 from pipeline.l1.constants import constant_key
 from pipeline.l2 import wf as _wf2
 from pipeline.l2.resolve import moved_on_use
-from pipeline.l2.views import lists as _view_lists
+from pipeline.l2.views import fast_locals, lists as _view_lists
 from pipeline.l3 import grammar as L3
 from pipeline.l3.grammar import TypedBody
 from pipeline.l3.lower import loop_regions, typed_body
@@ -1253,7 +1253,8 @@ class Emitter:
         return Unit(local=lambda n: self.vars[n], global_args=global_args, label=lambda k: f"boxed_{k}", looks=self.looks,
                     direct=self.direct_names.get, global_load="rt::load_global_cell" if self.cells else "rt::load_global",
                     returns="rt::Owned" if id(c) in self.direct_bodies else "Ref", marked=marked, boxed_temp=self.tn,
-                    attr=self.name, method=self.direct_methods.get, init=self.direct_inits.get, constant=self.const)
+                    attr=self.name, method=self.direct_methods.get, init=self.direct_inits.get, constant=self.const,
+                    receiver_locals=fast_locals(c) if views_on() else frozenset())
 
     def typed_known(self, handed: frozenset[int]) -> set[str]:
         """The names a typed body or region uses without declaring them (wf4)."""

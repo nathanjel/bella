@@ -111,8 +111,13 @@ static Ref f_fib(rt::PyFunction* fn, rt::Args args) {
   top-level one whose span holds a label of the boxed body (the statements a typed body resumes at,
   and where a loop region stands, resumes and ends), since a jump to the label has not passed the
   test. `BELLA_VIEWS=off` builds with every load of a general body counted, in the program, the
-  library and the preludes (the keys of each hold the setting); a typed body's reads and a loop
-  region's are their own lowering's and stay.
+  library and the preludes (the keys of each hold the setting).
+* A typed body's and a loop region's views are their own lowering's. One follows the switch too,
+  the receiver of an exact list's `append` (`_append_view`, `pipeline/l4/lower.py`). A fast local's
+  load, the method load and its call must stand in one block with no store or branch between.
+  The bound test, if needed, stays at the load. Both the guard and `rt::list_append_call` read
+  `const Obj tv7 = parts.get();`, a view checked by `wf4`. Only on a miss does `held_tv7` take a
+  count, before `rt::load_method_owned` can empty it. The generic call takes that slot as before.
 * With `Load.bound` (section 5 of `docs/l2.md`), a counted read is `Ref::share(n.get())` and
   a view needs only `n.get()` at each use, with no test at the load (`BELLA_BOUND=off` keeps it).
 * A `for` over a call of `range` written in the statement, in a function or a lambda, is four

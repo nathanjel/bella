@@ -17,6 +17,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from pipeline.l3 import grammar as T
+from pipeline.l3.lower import _uses
 from pipeline.l4 import grammar as C
 from pipeline.passes.spec import Discharge, Level, Obligation, PassSpec, register
 
@@ -47,6 +48,7 @@ class Unit:
     init: Callable[[str], tuple[str, str] | None] = lambda name: None
     # a constant's C++ name, the one the boxed body reads (K_...): the module's own object
     constant: Callable[[str], str] = lambda value: _no_constant(value)
+    receiver_locals: frozenset[str] = frozenset()  # views' fast locals, empty with BELLA_VIEWS=off
 
 
 def _no_constant(value: str) -> str:
@@ -60,6 +62,7 @@ class _Values:
     found: dict[int, tuple[str, str]] = field(default_factory=dict)   # a method load's direct target: its function's C++
                                                                       # variable (null: no hit) and the body to enter
     appends: dict[int, str] = field(default_factory=dict)   # an `o.append` load: the flag that its receiver is an exact list
+    fallback: dict[int, str] = field(default_factory=dict)  # a receiver view's owner on the generic arm alone
 
 
 def _name(a: T.T) -> str:
@@ -104,9 +107,31 @@ def _shared(a: T.Atom, unit: Unit, values: _Values) -> C.CExpr:
     return C.CCall("rt::Owned::share", (_obj(a, unit, values),))
 
 
+def _append_view(body: tuple[T.Stmt, ...], i: int, recv: T.T) -> bool:
+    """A load followed by CALL_LIST_APPEND's lookup and call in one straight stretch of typed code. L2's Load.view
+    cannot mark a method receiver: the generic lookup may empty it. Here the exact arm reads it and the other arm
+    takes its own count before lookup. No store (including a walrus), branch or guard resume may split the stretch.
+    wf2 checks consumption at the call, wf4 the view through its last read."""
+    method: T.T | None = None
+    for j in range(i + 1, len(body)):
+        s = body[j]
+        if isinstance(s, T.Line):
+            continue
+        if method is None:
+            if not (isinstance(s, T.Let) and isinstance(s.op, T.LoadMethod) and s.op.list_append and s.op.recv == recv):
+                return False
+            method = s.t
+        elif isinstance(s, T.Let) and isinstance(s.op, T.CallMethod) and s.op.method == method:
+            return (len(s.op.args) == 2 and s.op.args[0] == recv and s.op.args[1] != recv
+                    and 0 in s.op.moved and -1 in s.op.moved)
+        elif not isinstance(s, (T.Let, T.Release, T.Declare)) or _uses(s, recv.n) or _uses(s, method.n):
+            return False
+    return False
+
+
 def _stmts(body: tuple[T.Stmt, ...], unit: Unit, values: _Values) -> list[C.CStmt]:
     out: list[C.CStmt] = []
-    for s in body:
+    for i, s in enumerate(body):
         match s:
             case T.EnterGuard(params):
                 cond: C.CExpr = C.CNot(C.CCall("rt::is_exact_int", (C.CMethod(C.CName(unit.local(params[0])), "get"),)))
@@ -120,6 +145,13 @@ def _stmts(body: tuple[T.Stmt, ...], unit: Unit, values: _Values) -> list[C.CStm
                 out.append(C.CAssign(unit.local(name), _ref(value, unit, values)))
             case T.Return(value):
                 out.extend(_returning(C.CReturn(_ref(value, unit, values, unit.returns)), unit))
+            case T.Let(t, T.LoadLocal(local, checked, "obj")) if (
+                    local in unit.receiver_locals and t.n not in values.declared and _append_view(body, i, t)):
+                slot = C.CName(unit.local(local))
+                if checked:
+                    out.append(C.CExprStmt(C.CCall("rt::bound", (slot, C.CStr(local)))))
+                out.append(C.CDecl("Obj", _name(t), C.CMethod(slot, "get"), const=True))
+                values.fallback[t.n] = f"held_{_name(t)}"
             case T.Let(t, op):
                 out.extend(_let(t, op, unit, values))
             case T.Declare(t):
@@ -201,9 +233,18 @@ def _load_method(t: T.T, op: T.LoadMethod, unit: Unit, values: _Values, into: bo
         # CALL_LIST_APPEND's guard at the load: an exact list's append needs no load (list's type is immutable)
         flag = f"list_{name}"
         values.appends[t.n] = flag
+        guard = C.CCall("rt::is_exact_list", (_obj(op.recv, unit, values),))
+        out: list[C.CStmt] = [C.CDecl("bool", flag, guard, const=True)]
+        if not into:
+            out.append(C.CDecl("rt::Owned", name))
+        fallback: list[C.CStmt] = []
+        if op.recv.n in values.fallback:
+            owner = values.fallback[op.recv.n]
+            out.append(C.CDecl("rt::Owned", owner))   # after the method, before the arguments (RL-1208)
+            fallback.append(C.CAssign(owner, C.CCall("rt::Owned::share", (recv,))))
+            recv = C.CName(owner)
         load = C.CCall("rt::load_method_owned", (recv, C.CName(unit.attr(op.name)), C.CCall("BELLA_SITE")))
-        return [C.CDecl("bool", flag, C.CCall("rt::is_exact_list", (C.CMethod(recv, "get"),)), const=True),
-                *([] if into else [C.CDecl("rt::Owned", name)]), C.CIf(C.CNot(C.CName(flag)), (C.CAssign(name, load),))]
+        return [*out, C.CIf(C.CNot(C.CName(flag)), (*fallback, C.CAssign(name, load)))]
     if target is None:
         load = C.CCall("rt::load_method_owned", (recv, C.CName(unit.attr(op.name)), C.CCall("BELLA_SITE")))
         return [C.CAssign(name, load)] if into else [C.CDecl("rt::Owned", name, load)]
@@ -224,8 +265,8 @@ def _generic_args(args: tuple[T.Atom, ...], moved: set[int], unit: Unit, values:
     out: list[C.CExpr] = []
     mask = 0
     for i, a in enumerate(args):
-        if i in moved and isinstance(a, T.T) and a.n in values.owned:
-            out.append(C.CMethod(C.CName(_name(a)), "release"))
+        if i in moved and isinstance(a, T.T) and (a.n in values.owned or a.n in values.fallback):
+            out.append(C.CMethod(C.CName(values.fallback.get(a.n, _name(a))), "release"))
             mask |= 1 << i
         else:
             out.append(_obj(a, unit, values))
