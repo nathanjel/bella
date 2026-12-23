@@ -1,6 +1,7 @@
 # mypy: ignore-errors
 # RL-476: what a raw's readinto() answers when it is no size the buffer has, under read, readall, each buffered read and a
-# TextIOWrapper: the answer once, then the end of the stream.
+# TextIOWrapper: the answer once, then the end of the stream. Where the answer is a size the buffer has, the raw writes that many
+# bytes: a buffered reader's buffer is not cleared before it is filled, so bytes the raw never wrote would be whatever was there.
 import io
 
 
@@ -13,6 +14,8 @@ class Raw(io.RawIOBase):
 
     def readinto(self, b: object) -> object:
         answer, self.answer = self.answer, 0
+        if type(answer) is int and 0 < answer <= len(b):  # type: ignore[arg-type]
+            b[:answer] = b"abcde"[:answer]  # type: ignore[index]
         return answer
 
 
