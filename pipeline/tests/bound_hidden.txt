@@ -1,0 +1,71 @@
+# mypy: ignore-errors
+def hit(point, value):
+    if fault == point:
+        raise ValueError(point)
+    return value
+
+
+class Probe:
+    __match_args__ = ("field",)
+
+    def __enter__(self):
+        return hit("enter", 7)
+
+    def __exit__(self, kind, value, tb):
+        return hit("exit", False)
+
+    def __eq__(self, other):
+        return hit("equal", True)
+
+    @property
+    def field(self):
+        return hit("field", 7)
+
+    def __getitem__(self, key):
+        return hit("get", 4)
+
+    def __setitem__(self, key, value):
+        print("store", hit("store", value))
+
+
+def decorator(n):
+    def apply(f):
+        return hit("apply" + n, f)
+    return hit("dec" + n, apply)
+
+
+def suspended(obj):
+    with obj as x:
+        yield x
+        yield hit("resume", x + 1)
+
+
+def exercise(which, point, level):
+    global fault
+    obj = Probe()
+    for fault in (point, ""):
+        try:
+            try:
+                try:
+                    BODY
+                except ValueError as e:
+                    if level != 0:
+                        raise
+                    print("inner", e.args[0])
+            finally:
+                print("finally", which)
+        except ValueError as e:
+            if level != 1:
+                raise
+            print("outer", e.args[0])
+
+
+for which, points in ROWS:
+    for point in points:
+        for level in range(3):
+            print("run", which, point, level)
+            try:
+                exercise(which, point, level)
+            except ValueError as e:
+                print("caller", e.args[0])
+                exercise(which, "", level)

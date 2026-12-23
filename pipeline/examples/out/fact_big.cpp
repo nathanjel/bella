@@ -87,7 +87,7 @@ static Ref f_factorial_annotate(rt::PyFunction* fn, rt::Args args) {
     bool truth3;
     Ref t1, t2;
     frame.line = 4;
-    t1 = rt::load_fast(_format0, "_format0");
+    t1 = Ref::share(_format0.get());
     if (rt::order_here<rt::CmpOp::Gt>(t1.get(), Obj::small(2), truth3)) {
         t1 = Ref{};
     } else {
@@ -103,16 +103,16 @@ static Ref f_factorial_annotate(rt::PyFunction* fn, rt::Args args) {
     t1 = rt::build_map({}, {});
     _ann1 = std::move(t1);
     t1 = rt::load_global(M, GLOBALS, 2, S_int);
-    t2 = rt::load_fast(_ann1, "_ann1");
+    t2 = Ref::share(_ann1.get());
     rt::store_subscript(t2.get(), K_1, t1.get());
     t2 = Ref{};
     t1 = Ref{};
     t1 = rt::load_global(M, GLOBALS, 2, S_int);
-    t2 = rt::load_fast(_ann1, "_ann1");
+    t2 = Ref::share(_ann1.get());
     rt::store_subscript(t2.get(), K_2, t1.get());
     t2 = Ref{};
     t1 = Ref{};
-    t1 = rt::load_fast(_ann1, "_ann1");
+    t1 = Ref::share(_ann1.get());
     return std::move(t1);
 }
 
@@ -131,7 +131,6 @@ static Ref f_factorial(rt::PyFunction* fn, rt::Args args) {
     result = Ref::share(Obj::small(1));
     frame.line = 6;
     t1 = rt::load_global(M, GLOBALS, 3, S_range);
-    rt::bound(n, "n");
     t3 = rt::arith<rt::BinOp::Add>(n.get(), Obj::small(1));
     bool rng1_on;
     std::int64_t rng1_at, rng1_step, rng1_left;
@@ -153,14 +152,12 @@ static Ref f_factorial(rt::PyFunction* fn, rt::Args args) {
         } else {
             i = std::move(t3);
             frame.line = 7;
-            rt::bound(result, "result");
-            rt::bound(i, "i");
             t5 = rt::arith<rt::BinOp::Mul, true>(result.get(), i.get());
             result = std::move(t5);
         }
     }
     frame.line = 8;
-    t1 = rt::load_fast(result, "result");
+    t1 = Ref::share(result.get());
     frame.returning();
     return std::move(t1);
 }

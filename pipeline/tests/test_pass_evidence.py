@@ -9,6 +9,7 @@ import re
 from pathlib import Path
 
 import pipeline.l1.frontend  # noqa: F401  # registers the L0 passes and to-l1
+import pipeline.l2.bound  # noqa: F401  # registers bound
 import pipeline.l2.lifetimes  # noqa: F401  # registers lifetimes
 import pipeline.l2.lower  # noqa: F401  # registers to-anf
 import pipeline.l2.views  # noqa: F401  # registers views

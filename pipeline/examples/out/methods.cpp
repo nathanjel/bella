@@ -190,7 +190,7 @@ static Ref f_Point_init_annotate(rt::PyFunction* fn, rt::Args args) {
     bool truth3;
     Ref t1, t2;
     frame.line = 6;
-    t1 = rt::load_fast(_format0, "_format0");
+    t1 = Ref::share(_format0.get());
     if (rt::order_here<rt::CmpOp::Gt>(t1.get(), Obj::small(2), truth3)) {
         t1 = Ref{};
     } else {
@@ -206,19 +206,19 @@ static Ref f_Point_init_annotate(rt::PyFunction* fn, rt::Args args) {
     t1 = rt::build_map({}, {});
     _ann1 = std::move(t1);
     t1 = rt::load_classdict(rt::cell_contents(py_1_1classdict_1_1), M, S_int);
-    t2 = rt::load_fast(_ann1, "_ann1");
+    t2 = Ref::share(_ann1.get());
     rt::store_subscript(t2.get(), K_3, t1.get());
     t2 = Ref{};
     t1 = Ref{};
     t1 = rt::load_classdict(rt::cell_contents(py_1_1classdict_1_1), M, S_int);
-    t2 = rt::load_fast(_ann1, "_ann1");
+    t2 = Ref::share(_ann1.get());
     rt::store_subscript(t2.get(), K_4, t1.get());
     t2 = Ref{};
     t1 = Ref{};
-    t1 = rt::load_fast(_ann1, "_ann1");
+    t1 = Ref::share(_ann1.get());
     rt::store_subscript(t1.get(), K_5, rt::None());
     t1 = Ref{};
-    t1 = rt::load_fast(_ann1, "_ann1");
+    t1 = Ref::share(_ann1.get());
     return std::move(t1);
 }
 
@@ -259,12 +259,8 @@ static rt::Owned f_Point_init_body(rt::PyFunction* fn, Obj tva0, Obj tva1, Obj t
     // the boxed body: what runs when a guard of the typed body does not hold
 boxed_0:;
     frame.line = 7;
-    rt::bound(x, "x");
-    rt::bound(self, "self");
     rt::setattr(self.get(), S_x, x.get(), BELLA_SITE());
     frame.line = 8;
-    rt::bound(y, "y");
-    rt::bound(self, "self");
     rt::setattr(self.get(), S_y, y.get(), BELLA_SITE());
     frame.returning();
     return Ref::share(rt::None());
@@ -285,7 +281,7 @@ static Ref f_Point_moved_annotate(rt::PyFunction* fn, rt::Args args) {
     bool truth3;
     Ref t1, t2;
     frame.line = 10;
-    t1 = rt::load_fast(_format3, "_format3");
+    t1 = Ref::share(_format3.get());
     if (rt::order_here<rt::CmpOp::Gt>(t1.get(), Obj::small(2), truth3)) {
         t1 = Ref{};
     } else {
@@ -301,16 +297,16 @@ static Ref f_Point_moved_annotate(rt::PyFunction* fn, rt::Args args) {
     t1 = rt::build_map({}, {});
     _ann4 = std::move(t1);
     t1 = rt::load_classdict(rt::cell_contents(py_1_1classdict_1_1), M, S_int);
-    t2 = rt::load_fast(_ann4, "_ann4");
+    t2 = Ref::share(_ann4.get());
     rt::store_subscript(t2.get(), K_6, t1.get());
     t2 = Ref{};
     t1 = Ref{};
     t1 = rt::load_classdict(rt::cell_contents(py_1_1classdict_1_1), M, S_Point);
-    t2 = rt::load_fast(_ann4, "_ann4");
+    t2 = Ref::share(_ann4.get());
     rt::store_subscript(t2.get(), K_5, t1.get());
     t2 = Ref{};
     t1 = Ref{};
-    t1 = rt::load_fast(_ann4, "_ann4");
+    t1 = Ref::share(_ann4.get());
     return std::move(t1);
 }
 
@@ -367,14 +363,10 @@ boxed_0:;
     Ref t1, t3, t5, t7, t9;
     frame.line = 11;
     t1 = rt::load_global(M, GLOBALS, 0, S_Point);
-    rt::bound(self, "self");
     t3 = rt::getattr(self.get(), S_x, BELLA_SITE());
-    rt::bound(d, "d");
     t5 = rt::arith<rt::BinOp::Add>(t3.get(), d.get());
     t3 = Ref{};
-    rt::bound(self, "self");
     t7 = rt::getattr(self.get(), S_y, BELLA_SITE());
-    rt::bound(d, "d");
     t9 = rt::arith<rt::BinOp::Sub>(t7.get(), d.get());
     t7 = Ref{};
     t1 = rt::invoke_moving(t1.release(), {t5.release(), t9.release()}, 0x3, true);
@@ -395,7 +387,7 @@ static Ref f_walk_annotate(rt::PyFunction* fn, rt::Args args) {
     bool truth3;
     Ref t1, t2;
     frame.line = 14;
-    t1 = rt::load_fast(_format6, "_format6");
+    t1 = Ref::share(_format6.get());
     if (rt::order_here<rt::CmpOp::Gt>(t1.get(), Obj::small(2), truth3)) {
         t1 = Ref{};
     } else {
@@ -411,21 +403,21 @@ static Ref f_walk_annotate(rt::PyFunction* fn, rt::Args args) {
     t1 = rt::build_map({}, {});
     _ann7 = std::move(t1);
     t1 = rt::load_global(M, GLOBALS, 0, S_Point);
-    t2 = rt::load_fast(_ann7, "_ann7");
+    t2 = Ref::share(_ann7.get());
     rt::store_subscript(t2.get(), K_7, t1.get());
     t2 = Ref{};
     t1 = Ref{};
     t1 = rt::load_global(M, GLOBALS, 5, S_int);
-    t2 = rt::load_fast(_ann7, "_ann7");
+    t2 = Ref::share(_ann7.get());
     rt::store_subscript(t2.get(), K_8, t1.get());
     t2 = Ref{};
     t1 = Ref{};
     t1 = rt::load_global(M, GLOBALS, 0, S_Point);
-    t2 = rt::load_fast(_ann7, "_ann7");
+    t2 = Ref::share(_ann7.get());
     rt::store_subscript(t2.get(), K_5, t1.get());
     t2 = Ref{};
     t1 = Ref{};
-    t1 = rt::load_fast(_ann7, "_ann7");
+    t1 = Ref::share(_ann7.get());
     return std::move(t1);
 }
 
@@ -499,7 +491,7 @@ boxed_0:;
     frame.line = 15;
     t1 = rt::load_global(M, GLOBALS, 6, S_range);
 boxed_2:;
-    t2 = rt::load_fast(n, "n");
+    t2 = Ref::share(n.get());
     t1 = rt::invoke_moving(t1.release(), {t2.release()}, 0x1, true);
     t2 = rt::iter(t1.get());
     t1 = Ref{};
@@ -512,14 +504,14 @@ boxed_2:;
         } else {
             _ = std::move(t3);
             frame.line = 16;
-            t4 = rt::load_fast(p, "p");
+            t4 = Ref::share(p.get());
             t3 = rt::load_method(t4, S_moved, BELLA_SITE());
             t3 = rt::invoke_method_moving(t3.release(), {t4.release(), Obj::small(1)}, 0x1, true);
             p = std::move(t3);
         }
     }
     frame.line = 17;
-    t1 = rt::load_fast(p, "p");
+    t1 = Ref::share(p.get());
     frame.returning();
     return std::move(t1);
 }

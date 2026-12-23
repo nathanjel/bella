@@ -214,7 +214,7 @@ static Ref f_escape_time_annotate(rt::PyFunction* fn, rt::Args args) {
     bool truth3;
     Ref t1, t2;
     frame.line = 7;
-    t1 = rt::load_fast(_format0, "_format0");
+    t1 = Ref::share(_format0.get());
     if (rt::order_here<rt::CmpOp::Gt>(t1.get(), Obj::small(2), truth3)) {
         t1 = Ref{};
     } else {
@@ -230,26 +230,26 @@ static Ref f_escape_time_annotate(rt::PyFunction* fn, rt::Args args) {
     t1 = rt::build_map({}, {});
     _ann1 = std::move(t1);
     t1 = rt::load_global(M, GLOBALS, 14, S_int);
-    t2 = rt::load_fast(_ann1, "_ann1");
+    t2 = Ref::share(_ann1.get());
     rt::store_subscript(t2.get(), K_3, t1.get());
     t2 = Ref{};
     t1 = Ref{};
     t1 = rt::load_global(M, GLOBALS, 14, S_int);
-    t2 = rt::load_fast(_ann1, "_ann1");
+    t2 = Ref::share(_ann1.get());
     rt::store_subscript(t2.get(), K_4, t1.get());
     t2 = Ref{};
     t1 = Ref{};
     t1 = rt::load_global(M, GLOBALS, 14, S_int);
-    t2 = rt::load_fast(_ann1, "_ann1");
+    t2 = Ref::share(_ann1.get());
     rt::store_subscript(t2.get(), K_5, t1.get());
     t2 = Ref{};
     t1 = Ref{};
     t1 = rt::load_global(M, GLOBALS, 14, S_int);
-    t2 = rt::load_fast(_ann1, "_ann1");
+    t2 = Ref::share(_ann1.get());
     rt::store_subscript(t2.get(), K_6, t1.get());
     t2 = Ref{};
     t1 = Ref{};
-    t1 = rt::load_fast(_ann1, "_ann1");
+    t1 = Ref::share(_ann1.get());
     return std::move(t1);
 }
 
@@ -279,8 +279,6 @@ static Ref f_escape_time(rt::PyFunction* fn, rt::Args args) {
     frame.line = 11;
     for (;; BELLA_LOOK()) {
         frame.line = 11;
-        rt::bound(n, "n");
-        rt::bound(limit, "limit");
         if (!rt::order_here<rt::CmpOp::Lt>(n.get(), limit.get(), truth4)) {
             t3 = rt::order<rt::CmpOp::Lt>(n.get(), limit.get());
             truth4 = rt::truth_here(t3.get());
@@ -288,22 +286,16 @@ static Ref f_escape_time(rt::PyFunction* fn, rt::Args args) {
         }
         if (truth4) {
             frame.line = 12;
-            rt::bound(zr, "zr");
-            rt::bound(zr, "zr");
             t3 = rt::arith<rt::BinOp::Mul>(zr.get(), zr.get());
             t4 = rt::arith<rt::BinOp::FloorDiv>(t3.get(), Obj::small(4096));
             t3 = Ref{};
             zr2 = std::move(t4);
             frame.line = 13;
-            rt::bound(zi, "zi");
-            rt::bound(zi, "zi");
             t3 = rt::arith<rt::BinOp::Mul>(zi.get(), zi.get());
             t4 = rt::arith<rt::BinOp::FloorDiv>(t3.get(), Obj::small(4096));
             t3 = Ref{};
             zi2 = std::move(t4);
             frame.line = 14;
-            rt::bound(zr2, "zr2");
-            rt::bound(zi2, "zi2");
             t3 = rt::arith<rt::BinOp::Add>(zr2.get(), zi2.get());
             if (rt::order_here<rt::CmpOp::Gt>(t3.get(), Obj::small(16384), truth5)) {
                 t3 = Ref{};
@@ -315,32 +307,25 @@ static Ref f_escape_time(rt::PyFunction* fn, rt::Args args) {
             }
             if (truth5) {
                 frame.line = 15;
-                t1 = rt::load_fast(n, "n");
+                t1 = Ref::share(n.get());
                 frame.returning();
                 return std::move(t1);
             }
             frame.line = 16;
-            rt::bound(zr, "zr");
             t2 = rt::arith<rt::BinOp::Mul>(Obj::small(2), zr.get());
-            rt::bound(zi, "zi");
             t4 = rt::arith<rt::BinOp::Mul>(t2.get(), zi.get());
             t2 = Ref{};
             t5 = rt::arith<rt::BinOp::FloorDiv>(t4.get(), Obj::small(4096));
             t4 = Ref{};
-            rt::bound(ci, "ci");
             t7 = rt::arith<rt::BinOp::Add>(t5.get(), ci.get());
             t5 = Ref{};
             zi = std::move(t7);
             frame.line = 17;
-            rt::bound(zr2, "zr2");
-            rt::bound(zi2, "zi2");
             t3 = rt::arith<rt::BinOp::Sub>(zr2.get(), zi2.get());
-            rt::bound(cr, "cr");
             t5 = rt::arith<rt::BinOp::Add>(t3.get(), cr.get());
             t3 = Ref{};
             zr = std::move(t5);
             frame.line = 18;
-            rt::bound(n, "n");
             t2 = rt::arith<rt::BinOp::Add, true>(n.get(), Obj::small(1));
             n = std::move(t2);
         } else {
@@ -348,7 +333,7 @@ static Ref f_escape_time(rt::PyFunction* fn, rt::Args args) {
         }
     }
     frame.line = 19;
-    t1 = rt::load_fast(limit, "limit");
+    t1 = Ref::share(limit.get());
     frame.returning();
     return std::move(t1);
 }

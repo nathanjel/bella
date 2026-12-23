@@ -17,13 +17,15 @@ every type is "object" (phase 1).
 
 And the views (`Load.view`, the pass `views`): a load marked as taking no reference is a fast local's, its temporary is
 used only where an operation reads its operand, and the load, the uses and the release stand in one statement list with
-no statement between them that could store the local, branch or leave (`_Checker.views`).
+no statement between them that could store the local, branch or leave (`_Checker.views`). A bound mark has a separate
+proof, backwards from the load to the stores or parameters that supply it (`_Checker.bound`).
 """
 from __future__ import annotations
 
 from dataclasses import dataclass, field, is_dataclass
 
 from pipeline.l2 import grammar as G
+from pipeline.l2.resolve import moved_on_use
 from pipeline.typevocab import parse, subtype, well_formed
 from pipeline.typevocab import admits as type_admits
 
@@ -102,6 +104,112 @@ def _mentions(node: object, counts: dict[int, int]) -> None:
     elif is_dataclass(node) and not isinstance(node, (type, G.Code, G.Const)):
         for name in node.__dataclass_fields__:
             _mentions(getattr(node, name), counts)
+
+
+@dataclass(frozen=True)
+class _Need:
+    """Backward proof of Load.bound. These names must have a binding on entry to the block.
+    A demand that crossed a deletion can no longer be met, even by a store before that deletion."""
+    names: frozenset[str] = frozenset()
+    deleted: frozenset[str] = frozenset()
+
+    def __or__(self, other: _Need) -> _Need:
+        if not other.names and not other.deleted:
+            return self
+        return _Need(self.names | other.names, self.deleted | other.deleted)
+
+    def store(self, name: str) -> _Need:
+        return _Need(self.names - {name}, self.deleted)
+
+    def delete(self, name: str) -> _Need:
+        return _Need(self.names - {name}, self.deleted | (self.names & {name}))
+
+    def unwind(self, body: tuple[G.Stmt, ...], hidden: frozenset[str]) -> _Need:
+        """A handler cannot inherit a hidden binding across the region that clears it."""
+        wanted = self.names & hidden
+        if not wanted:
+            return self
+        lost = frozenset(s.ref.id for block in _statement_lists(body) for s in block
+                         if isinstance(s, G.Store) and s.ref.id in wanted)
+        return _Need(self.names - lost, self.deleted | lost)
+
+
+type _Destinations = dict[type[G.Stmt], _Need]
+
+
+def _may_delete(body: tuple[G.Stmt, ...], names: frozenset[str], hidden: frozenset[str]) -> bool:
+    for block in _statement_lists(body):
+        for s in block:
+            if isinstance(s, (G.Let, G.Do)) and isinstance(s.op, G.Load):
+                if s.op.ref.id in names and moved_on_use(s.op.ref.id, hidden):
+                    return True
+            if isinstance(s, G.Store) and s.ref.id in hidden and s.ref.id in names:
+                return True  # explicit clear or unwinding a nested region
+            if isinstance(s, G.Delete) and s.ref.id in names:
+                return True
+            if isinstance(s, G.Try) and any(h.name and h.name.id in names for h in s.handlers):
+                return True
+    return False
+
+
+def _needed(body: tuple[G.Stmt, ...], after: _Need, exits: _Destinations, hidden: frozenset[str]) -> _Need:
+    """Follow each marked read to a store or the parameters. A transfer takes its destination's
+    demands alone. An exception can leave before or after any statement, including a deletion."""
+    error = exits[G.Raise]
+    need = after | error
+    for s in reversed(body):
+        match s:
+            case G.Let(_, G.Load(r, bound=marked)) | G.Do(G.Load(r, bound=marked)):
+                if r.kind == "local" and moved_on_use(r.id, hidden):
+                    need = need.delete(r.id)  # a later demand cannot cross even an unmarked move
+                if marked:
+                    need |= _Need(frozenset({r.id}))
+            case G.Store(r, G.Const(None)) if r.kind == "local" and r.id in hidden:
+                need = need.delete(r.id)
+            case G.Store(r) if r.kind == "local":
+                need = need.store(r.id)
+            case G.Delete(r) if r.kind == "local":
+                need = need.delete(r.id)
+            case G.Break() | G.EndLoop() | G.Continue() | G.Return() | G.Raise():
+                need = exits.get(type(s), _Need())
+            case G.If() | G.IfEnd():
+                need = _needed(s.body, need, exits, hidden) | _needed(s.orelse, need, exits, hidden)
+            case G.Loop():
+                targets = {**exits, G.Break: need, G.EndLoop: _needed(s.orelse, need, exits, hidden)}
+                # First find what this turn needs. Sending those same demands around a
+                # backedge can only discover a deletion. A store discharges a demand,
+                # and a demand that reaches the head unchanged was already there.
+                targets[G.Continue] = _Need()
+                need = _needed(s.body, _Need(), targets, hidden)
+                if need.names and _may_delete(s.body, need.names, hidden):
+                    targets[G.Continue] = need
+                    need = _needed(s.body, need, targets, hidden)
+            case G.Try():
+                # Trace each continuation through its own copy of the finally. A requirement
+                # (even a failed one) goes back only along paths taking that continuation.
+                outer = exits
+                if s.finalbody:
+                    copies = {n: _needed(s.finalbody, n, exits, hidden) for n in {need, *exits.values()}}
+                    need = copies[need]
+                    outer = {dest: copies[n] for dest, n in exits.items()}
+                    # A generator's exceptional finally row clears the entire protected
+                    # region, including the handlers and else. Normal exits keep their slots.
+                    protected = s.body + s.orelse + tuple(st for h in s.handlers for st in (*h.match, *h.body))
+                    outer[G.Raise] = outer[G.Raise].unwind(protected, hidden)
+                success = _needed(s.orelse, need, outer, hidden)
+                unmatched = outer[G.Raise]
+                for h in reversed(s.handlers):
+                    if h.name and h.name.kind == "local":
+                        name = h.name.id
+                        cleanup = {dest: n.delete(name) for dest, n in outer.items()}
+                        caught = _needed(h.body, need.delete(name), cleanup, hidden).store(name)
+                    else:
+                        caught = _needed(h.body, need, outer, hidden)
+                    unmatched = _needed(h.match, caught | unmatched, outer, hidden)
+                unmatched = unmatched.unwind(s.body, hidden)
+                need = _needed(s.body, success, {**outer, G.Raise: unmatched}, hidden)
+        need |= error
+    return need
 
 
 class _Checker:
@@ -241,6 +349,37 @@ class _Checker:
             elif self.lifetimes:
                 live.discard(o.it.n)       # the comprehension takes it over, as its parameter
             self.code(o.code)
+
+    # ---- definite assignment ------------------------------------------------------------------
+
+    def bound(self, code: G.Code) -> None:
+        """Check eligibility in the text, then derive the binding obligations backwards."""
+        names = dict(code.meta).get("hidden")
+        hidden = names if isinstance(names, frozenset) else frozenset()
+        marked = False
+        for body in _statement_lists(code.body):
+            for s in body:
+                if isinstance(s, (G.Let, G.Do)) and isinstance(s.op, G.Load) and s.op.bound:
+                    marked = True
+                    r = s.op.ref
+                    synthetic = code.kind in ("module", "classbody") and r.id in hidden
+                    if ((code.kind not in ("function", "lambda", "generator") and not synthetic)
+                            or r.kind != "local" or r.id not in code.varnames
+                            or r.id in code.cellvars or r.id in code.freevars):
+                        self.fail(code, f"bound mark on {r.id!r}: not a fast local of the program")
+                if isinstance(s, G.Loop) and s.orelse and not G.leaves_by(s.body, G.EndLoop):
+                    # No path visits this list in either the release check or the backward proof.
+                    for block in _statement_lists(s.orelse):
+                        for st in block:
+                            if isinstance(st, (G.Let, G.Do)):
+                                if isinstance(st.op, G.Load) and st.op.bound:
+                                    self.fail(code, f"bound mark on {st.op.ref.id!r} in unreachable loop else")
+                                elif isinstance(st.op, (G.MakeFunction, G.CallInlined)):
+                                    self.code(st.op.code)
+        if marked:
+            need = _needed(code.body, _Need(), {G.Raise: _Need(), G.Return: _Need()}, hidden)
+            for name in sorted(need.deleted | (need.names - {p.name for p in code.params})):
+                self.fail(code, f"bound mark on {name!r}: a read can follow a deletion or miss its assignment")
 
     # ---- views (the pass `views`; review A76) ---------------------------------------------------
 
@@ -544,6 +683,7 @@ class _Checker:
         if end is not None and self.lifetimes and end:
             self.fail(code, f"the code ends with t{', t'.join(map(str, sorted(end)))} unreleased")
         self.views(code)
+        self.bound(code)
 
 
 def check(m: G.Module, lifetimes: bool = True) -> None:

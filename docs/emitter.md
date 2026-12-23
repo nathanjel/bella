@@ -75,7 +75,7 @@ static Ref f_fib(rt::PyFunction* fn, rt::Args args) {
   names (`t3`, `fin2`, `S_x`, `code_f`, `py…`), is escaped injectively: `py`, then the name with
   `_` written `_1` and a non-ASCII character `_2` and its code point (RL-207, RL-219). Runtime
   calls are qualified (`rt::`), so no Python name shadows them.
-* One C++ statement per L2 statement, in L2's order (a view's load is its test alone and its
+* One C++ statement per L2 statement, in L2's order (a view's load is at most its test and its
   release nothing, below); `frame.line = n` for L2's `line n`.
 * `BELLA_LOOK()` (`bella/runtime.hpp`) where CPython's evaluation loop looks for a pending signal
   (docs/DECISIONS.md, 2026-11-11): at a frame's start once its arguments are bound (RESUME: a
@@ -97,9 +97,9 @@ static Ref f_fib(rt::PyFunction* fn, rt::Args args) {
   target's value is in the uppermost. `release t` is `t = Ref{}`; a store
   moves its value in, and the old value is released after the new one is stored.
 * A view (`Load.view`, `docs/l2.md` section 5, "A load that takes no count") has no temporary: its
-  `Let` is written as the test alone, `rt::bound(n, "n");` (an UnboundLocalError where the load
+  `Let`, when checked, is written as the test alone, `rt::bound(n, "n");` (an UnboundLocalError where the load
   stood), each use of it reads the local (`n.get()`), and its `Release` is nothing. So the lines
-  above are written `rt::bound(n, "n"); t2 = rt::order<rt::CmpOp::Lt>(n.get(), Obj::small(2));`
+  above with the check are written `rt::bound(n, "n"); t2 = rt::order<rt::CmpOp::Lt>(n.get(), Obj::small(2));`
   since phase 2.5, and the view takes no slot (a temporary's number may still name one: slots are
   shared by temporaries that are never live together). The emitter takes the marks as `wf2` checked them
   (`_views`, `pipeline/backend/cpp.py`) and counts two kinds all the same: a generator's, and a
@@ -108,6 +108,8 @@ static Ref f_fib(rt::PyFunction* fn, rt::Args args) {
   test. `BELLA_VIEWS=off` builds with every load of a general body counted, in the program, the
   library and the preludes (the keys of each hold the setting); a typed body's reads and a loop
   region's are their own lowering's and stay.
+* With `Load.bound` (section 5 of `docs/l2.md`), a counted read is `Ref::share(n.get())` and
+  a view needs only `n.get()` at each use, with no test at the load (`BELLA_BOUND=off` keeps it).
 * A `for` over a call of `range` written in the statement, in a function or a lambda, is four
   statements in a row: the call of what the global name `range` gave (positional arguments only,
   one to three, the callable and every argument temporary handed over), the `Iter` of its result,

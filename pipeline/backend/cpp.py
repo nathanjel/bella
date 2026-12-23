@@ -188,6 +188,14 @@ def views_on() -> bool:
     return value == "on"
 
 
+def bound_on() -> bool:
+    """BELLA_BOUND=off keeps the bound test at every general body's fast local load."""
+    value = os.environ.get("BELLA_BOUND") or "on"
+    if value not in ("on", "off"):
+        raise ValueError(f"BELLA_BOUND is {value!r}: it is on or off")
+    return value == "on"
+
+
 def counted_on() -> bool:
     """Whether a build counts a `for` over `range(...)` where it stands (Emitter.counted_range). `BELLA_COUNTED=off` writes
     every such loop as the call and the iterator alone, as before: a program built both ways prints the same, and a
@@ -1409,9 +1417,9 @@ class Emitter:
                 self.yield_from(value, f"{self.tn(t.n)} = std::move(gen1->sent);", indent)
             case G.Do(G.YieldFrom(value)) if self.flat:
                 self.yield_from(value, "gen1->sent = Ref{};", indent)
-            case G.Let(t, G.Load(ref)) if t.n in self.views:
-                # LOAD_FAST_BORROW: bound or an UnboundLocalError, where the load stands (LOAD_FAST_CHECK's test), and no count
-                self.add(indent, f"rt::bound({self.vars[ref.id]}, {c_string(ref.id)});")
+            case G.Let(t, G.Load(ref, bound=bound)) if t.n in self.views:
+                if not bound:                    # the test stays at the load, before any effects in the span
+                    self.add(indent, f"rt::bound({self.vars[ref.id]}, {c_string(ref.id)});")
             case G.Let(t, op) if t.n in self.truths:
                 self.add(indent, f"{self.cn(t.n)} = {self.truth(op)};")
             case G.Let(t, op):
@@ -1773,6 +1781,8 @@ class Emitter:
     def op(self, o: G.Op) -> str:
         a = self.atom
         match o:
+            case G.Load(ref, bound=True):
+                return f"Ref::share({self.vars[ref.id]}.get())"
             case G.Load(ref):
                 return self.load(ref)
             case G.Copy(x):

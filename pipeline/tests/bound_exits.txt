@@ -1,0 +1,23 @@
+def probe_NUMBER(count: int) -> None:
+    print("probe", NUMBER, count)
+    x = 10
+    try:
+        for i in range(count):
+            print("head", i, x)
+            try:
+                raise KeyError
+            except KeyError as NAME:
+                print("caught", type(NAME).__name__)
+                ACTION
+            finally:
+                CLEANUP
+            print("body", x)
+        else:
+            print("else", x)
+        print("after", x)
+    except UnboundLocalError as exc:
+        print(type(exc).__name__, exc.name)
+
+
+for size in range(3):
+    probe_NUMBER(size)

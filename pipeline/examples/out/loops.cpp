@@ -266,7 +266,7 @@ static Ref f_gcd_annotate(rt::PyFunction* fn, rt::Args args) {
     bool truth3;
     Ref t1, t2;
     frame.line = 4;
-    t1 = rt::load_fast(_format0, "_format0");
+    t1 = Ref::share(_format0.get());
     if (rt::order_here<rt::CmpOp::Gt>(t1.get(), Obj::small(2), truth3)) {
         t1 = Ref{};
     } else {
@@ -282,21 +282,21 @@ static Ref f_gcd_annotate(rt::PyFunction* fn, rt::Args args) {
     t1 = rt::build_map({}, {});
     _ann1 = std::move(t1);
     t1 = rt::load_global(M, GLOBALS, 7, S_int);
-    t2 = rt::load_fast(_ann1, "_ann1");
+    t2 = Ref::share(_ann1.get());
     rt::store_subscript(t2.get(), K_8, t1.get());
     t2 = Ref{};
     t1 = Ref{};
     t1 = rt::load_global(M, GLOBALS, 7, S_int);
-    t2 = rt::load_fast(_ann1, "_ann1");
+    t2 = Ref::share(_ann1.get());
     rt::store_subscript(t2.get(), K_9, t1.get());
     t2 = Ref{};
     t1 = Ref{};
     t1 = rt::load_global(M, GLOBALS, 7, S_int);
-    t2 = rt::load_fast(_ann1, "_ann1");
+    t2 = Ref::share(_ann1.get());
     rt::store_subscript(t2.get(), K_10, t1.get());
     t2 = Ref{};
     t1 = Ref{};
-    t1 = rt::load_fast(_ann1, "_ann1");
+    t1 = Ref::share(_ann1.get());
     return std::move(t1);
 }
 
@@ -315,7 +315,6 @@ static Ref f_gcd(rt::PyFunction* fn, rt::Args args) {
     frame.line = 5;
     for (;; BELLA_LOOK()) {
         frame.line = 5;
-        rt::bound(b, "b");
         if (!rt::order_here<rt::CmpOp::Ne>(b.get(), Obj::small(0), truth3)) {
             t2 = rt::order<rt::CmpOp::Ne>(b.get(), Obj::small(0));
             truth3 = rt::truth_here(t2.get());
@@ -323,22 +322,20 @@ static Ref f_gcd(rt::PyFunction* fn, rt::Args args) {
         }
         if (truth3) {
             frame.line = 6;
-            rt::bound(a, "a");
-            rt::bound(b, "b");
             t3 = rt::arith<rt::BinOp::Mod>(a.get(), b.get());
             r = std::move(t3);
             frame.line = 7;
-            t1 = rt::load_fast(b, "b");
+            t1 = Ref::share(b.get());
             a = std::move(t1);
             frame.line = 8;
-            t1 = rt::load_fast(r, "r");
+            t1 = Ref::share(r.get());
             b = std::move(t1);
         } else {
             break;
         }
     }
     frame.line = 9;
-    t1 = rt::load_fast(a, "a");
+    t1 = Ref::share(a.get());
     frame.returning();
     return std::move(t1);
 }
@@ -356,7 +353,7 @@ static Ref f_signs_annotate(rt::PyFunction* fn, rt::Args args) {
     bool truth3;
     Ref t1, t2;
     frame.line = 12;
-    t1 = rt::load_fast(_format3, "_format3");
+    t1 = Ref::share(_format3.get());
     if (rt::order_here<rt::CmpOp::Gt>(t1.get(), Obj::small(2), truth3)) {
         t1 = Ref{};
     } else {
@@ -372,21 +369,21 @@ static Ref f_signs_annotate(rt::PyFunction* fn, rt::Args args) {
     t1 = rt::build_map({}, {});
     _ann4 = std::move(t1);
     t1 = rt::load_global(M, GLOBALS, 7, S_int);
-    t2 = rt::load_fast(_ann4, "_ann4");
+    t2 = Ref::share(_ann4.get());
     rt::store_subscript(t2.get(), K_8, t1.get());
     t2 = Ref{};
     t1 = Ref{};
     t1 = rt::load_global(M, GLOBALS, 7, S_int);
-    t2 = rt::load_fast(_ann4, "_ann4");
+    t2 = Ref::share(_ann4.get());
     rt::store_subscript(t2.get(), K_9, t1.get());
     t2 = Ref{};
     t1 = Ref{};
     t1 = rt::load_global(M, GLOBALS, 7, S_int);
-    t2 = rt::load_fast(_ann4, "_ann4");
+    t2 = Ref::share(_ann4.get());
     rt::store_subscript(t2.get(), K_10, t1.get());
     t2 = Ref{};
     t1 = Ref{};
-    t1 = rt::load_fast(_ann4, "_ann4");
+    t1 = Ref::share(_ann4.get());
     return std::move(t1);
 }
 
@@ -402,42 +399,26 @@ static Ref f_signs(rt::PyFunction* fn, rt::Args args) {
     Ref t1, t2, t3, t6, t7, t9, t11, t13, t15, t17, t20, t21, t24, t25;
     frame.line = 13;
     t1 = rt::load_global(M, GLOBALS, 5, S_print);
-    t2 = rt::load_fast(a, "a");
-    t3 = rt::load_fast(b, "b");
-    rt::bound(a, "a");
-    rt::bound(b, "b");
+    t2 = Ref::share(a.get());
+    t3 = Ref::share(b.get());
     t6 = rt::arith<rt::BinOp::FloorDiv>(a.get(), b.get());
-    rt::bound(a, "a");
-    rt::bound(b, "b");
     t9 = rt::arith<rt::BinOp::Mod>(a.get(), b.get());
-    rt::bound(a, "a");
     t11 = rt::unary_neg(a.get());
-    rt::bound(b, "b");
     t13 = rt::arith<rt::BinOp::FloorDiv>(t11.get(), b.get());
     t11 = Ref{};
-    rt::bound(a, "a");
     t15 = rt::unary_neg(a.get());
-    rt::bound(b, "b");
     t17 = rt::arith<rt::BinOp::Mod>(t15.get(), b.get());
     t15 = Ref{};
-    rt::bound(a, "a");
-    rt::bound(b, "b");
     t20 = rt::unary_neg(b.get());
     t21 = rt::arith<rt::BinOp::FloorDiv>(a.get(), t20.get());
     t20 = Ref{};
-    rt::bound(a, "a");
-    rt::bound(b, "b");
     t24 = rt::unary_neg(b.get());
     t25 = rt::arith<rt::BinOp::Mod>(a.get(), t24.get());
     t24 = Ref{};
     t1 = rt::invoke_moving(t1.release(), {t2.release(), t3.release(), t6.release(), t9.release(), t13.release(), t17.release(), t21.release(), t25.release()}, 0xff, true);
     t1 = Ref{};
     frame.line = 14;
-    rt::bound(a, "a");
-    rt::bound(b, "b");
     t3 = rt::arith<rt::BinOp::FloorDiv>(a.get(), b.get());
-    rt::bound(a, "a");
-    rt::bound(b, "b");
     t6 = rt::arith<rt::BinOp::Mod>(a.get(), b.get());
     t7 = rt::arith<rt::BinOp::Add>(t3.get(), t6.get());
     t6 = Ref{};

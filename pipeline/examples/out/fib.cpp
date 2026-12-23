@@ -100,7 +100,7 @@ static Ref f_fib_annotate(rt::PyFunction* fn, rt::Args args) {
     bool truth3;
     Ref t1, t2;
     frame.line = 4;
-    t1 = rt::load_fast(_format0, "_format0");
+    t1 = Ref::share(_format0.get());
     if (rt::order_here<rt::CmpOp::Gt>(t1.get(), Obj::small(2), truth3)) {
         t1 = Ref{};
     } else {
@@ -116,16 +116,16 @@ static Ref f_fib_annotate(rt::PyFunction* fn, rt::Args args) {
     t1 = rt::build_map({}, {});
     _ann1 = std::move(t1);
     t1 = rt::load_global(M, GLOBALS, 4, S_int);
-    t2 = rt::load_fast(_ann1, "_ann1");
+    t2 = Ref::share(_ann1.get());
     rt::store_subscript(t2.get(), K_2, t1.get());
     t2 = Ref{};
     t1 = Ref{};
     t1 = rt::load_global(M, GLOBALS, 4, S_int);
-    t2 = rt::load_fast(_ann1, "_ann1");
+    t2 = Ref::share(_ann1.get());
     rt::store_subscript(t2.get(), K_3, t1.get());
     t2 = Ref{};
     t1 = Ref{};
-    t1 = rt::load_fast(_ann1, "_ann1");
+    t1 = Ref::share(_ann1.get());
     return std::move(t1);
 }
 
@@ -189,23 +189,20 @@ static rt::Owned f_fib_body(rt::PyFunction* fn, Obj tva0) {
 boxed_0:;
     Ref t1, t2, t3, t4;
     frame.line = 5;
-    rt::bound(n, "n");
     t2 = rt::order<rt::CmpOp::Lt>(n.get(), Obj::small(2));
     truth3 = rt::truth_here(t2.get());
     t2 = Ref{};
     if (truth3) {
         frame.line = 6;
-        t1 = rt::load_fast(n, "n");
+        t1 = Ref::share(n.get());
         frame.returning();
         return std::move(t1);
     }
     frame.line = 7;
     t1 = rt::load_global(M, GLOBALS, 0, S_fib);
-    rt::bound(n, "n");
     t3 = rt::arith<rt::BinOp::Sub>(n.get(), Obj::small(1));
     t1 = rt::invoke_moving(t1.release(), {t3.release()}, 0x1, true);
     t2 = rt::load_global(M, GLOBALS, 0, S_fib);
-    rt::bound(n, "n");
     t4 = rt::arith<rt::BinOp::Sub>(n.get(), Obj::small(2));
     t2 = rt::invoke_moving(t2.release(), {t4.release()}, 0x1, true);
     t3 = rt::arith<rt::BinOp::Add>(t1.get(), t2.get());

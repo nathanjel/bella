@@ -67,14 +67,17 @@ def test_a_preludes_key_holds_each_internal_switch(monkeypatch: pytest.MonkeyPat
         monkeypatch.delenv(name)
         assert B._prelude_key(first) == key
     source = "def f(xs):\n    total = 0\n    for i in range(len(xs)):\n        total = total + xs[i]\n    return total\n"
+    # Include a view whose bound test survives definite assignment.
+    source += "def maybe(flag):\n    if flag: x = 1\n    return x + 1\n"
     texts: dict[str, str] = {}
-    for name in ("", "BELLA_VIEWS", "BELLA_COUNTED"):
+    for name in ("", "BELLA_VIEWS", "BELLA_COUNTED", "BELLA_BOUND"):
         if name:
             monkeypatch.setenv(name, "off")
         texts[name] = B.to_cpp(source, "<bella prelude sample.py>", "bella::prelude_sample", prelude=True)
         if name:
             monkeypatch.delenv(name)
     assert "rt::bound(" in texts[""] and "rt::bound(" not in texts["BELLA_VIEWS"]
+    assert texts["BELLA_BOUND"].count("rt::bound(") > texts[""].count("rt::bound(")
     assert "rt::range_here(" in texts[""] and "rt::range_here(" not in texts["BELLA_COUNTED"]
 
 
@@ -131,6 +134,7 @@ def test_a_modules_kept_text_and_a_binarys_key_hold_each_internal_switch(monkeyp
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr(B, "BUILD", tmp_path)
     source = "def f(xs: list[int]) -> int:\n    total = 0\n    for x in xs:\n        total = total + x\n    return total\n"
+    source += "def maybe(flag: bool) -> int:\n    if flag: x = 1\n    return x + 1\n"
     objs, lib = [tmp_path / "a-1.o", tmp_path / "b-2.o"], tmp_path / "lib-3" / "libbella.a"
 
     def unit() -> str:
@@ -146,6 +150,8 @@ def test_a_modules_kept_text_and_a_binarys_key_hold_each_internal_switch(monkeyp
         assert B._link_key(objs, lib, [], "exact") != link, name
         off = unit()
         assert kept() == count and unit() == off, name
+        if name == "BELLA_BOUND":
+            assert off.count("rt::bound(") > text.count("rt::bound(")
         if name == "BELLA_VIEWS":
             assert "rt::bound(" in text and "rt::bound(" not in off
         monkeypatch.delenv(name)

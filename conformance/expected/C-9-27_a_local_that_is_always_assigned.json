@@ -1,0 +1,12 @@
+{
+ "case": "C-9-27_a_local_that_is_always_assigned.py",
+ "clause": "C-9-27",
+ "spec": "section 9 (lifetimes of a frame's locals)",
+ "status": "P1",
+ "source": "Python/flowgraph.c (fast locals), Python/bytecodes.c (LOAD_FAST_CHECK and LOAD_FAST)",
+ "recorded_with": "3.15.2",
+ "authoritative": true,
+ "stdout": "paths False\nbranch UnboundLocalError None\nbody UnboundLocalError None\ntarget UnboundLocalError None\nbefore 4\ndeleted UnboundLocalError None\njoined 5\ncaught ValueError\ncleaned UnboundLocalError None\ninside 12\nentered 12\ncondition UnboundLocalError None\ncapture UnboundLocalError None\ninner [9, 10]\nouter UnboundLocalError None\nparameter UnboundLocalError None\naugmented UnboundLocalError None\nelse 13\nfinally 13\nafter 13\nyield 14\nresumed 15\nyield 16\ncell 17\npaths True\nbranch 2\nbody 3\ntarget 0\nbefore 4\ndeleted UnboundLocalError None\njoined UnboundLocalError None\ncaught ValueError\ncleaned UnboundLocalError None\nenter failed\nentered UnboundLocalError None\ntaken 6\ncondition 6\nmatched 7\ncapture 7\ninner [9, 10]\nouter 8\nparameter UnboundLocalError None\naugmented 11\nhandler UnboundLocalError None\nfinally UnboundLocalError None\nafter UnboundLocalError None\nyield 14\nthrown\nresumed UnboundLocalError None\nyield 16\ncell UnboundLocalError None\nturn 0 18\nnext turn UnboundLocalError None\n",
+ "stderr": "",
+ "exit_code": 0
+}

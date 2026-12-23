@@ -507,16 +507,12 @@ def handed(a: int) -> int:
 
 
 def _cpp(source: str, switch: str) -> str:
+    from unittest.mock import patch
+
     from pipeline.build import to_cpp
-    saved = os.environ.get("BELLA_VIEWS")
-    try:
-        os.environ["BELLA_VIEWS"] = switch
+    # Isolate the views pass. Its bound tests are independently removable by the bound pass.
+    with patch.dict(os.environ, BELLA_VIEWS=switch, BELLA_BOUND="off"):
         return to_cpp(source, "prog.py", "m_prog")
-    finally:
-        if saved is None:
-            os.environ.pop("BELLA_VIEWS", None)
-        else:
-            os.environ["BELLA_VIEWS"] = saved
 
 
 def _body(text: str, name: str) -> str:

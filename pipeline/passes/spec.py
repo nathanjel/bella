@@ -42,6 +42,7 @@ class Fact(Enum):
     NAMES_RESOLVED = "every name access is one of CPython's instructions; code objects carry CPython's slot tables"
     ANF = "A-normal form: every operand a constant or a temporary, every operation named, in evaluation order"
     LIFETIMES_EXPLICIT = "every reference a temporary holds ends at a Release or a consumer, where CPython drops it"
+    BOUND_MARKED = "a fast local marked bound is assigned on every path to that load"
     VIEWS_MARKED = "a load a local outlives is marked a view: its temporary takes no reference of its own"
     TYPES = "expression types from the oracle"
     RANGES = "integer ranges"

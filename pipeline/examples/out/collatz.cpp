@@ -144,7 +144,7 @@ static Ref f_steps_annotate(rt::PyFunction* fn, rt::Args args) {
     bool truth3;
     Ref t1, t2;
     frame.line = 4;
-    t1 = rt::load_fast(_format0, "_format0");
+    t1 = Ref::share(_format0.get());
     if (rt::order_here<rt::CmpOp::Gt>(t1.get(), Obj::small(2), truth3)) {
         t1 = Ref{};
     } else {
@@ -160,16 +160,16 @@ static Ref f_steps_annotate(rt::PyFunction* fn, rt::Args args) {
     t1 = rt::build_map({}, {});
     _ann1 = std::move(t1);
     t1 = rt::load_global(M, GLOBALS, 7, S_int);
-    t2 = rt::load_fast(_ann1, "_ann1");
+    t2 = Ref::share(_ann1.get());
     rt::store_subscript(t2.get(), K_3, t1.get());
     t2 = Ref{};
     t1 = Ref{};
     t1 = rt::load_global(M, GLOBALS, 7, S_int);
-    t2 = rt::load_fast(_ann1, "_ann1");
+    t2 = Ref::share(_ann1.get());
     rt::store_subscript(t2.get(), K_4, t1.get());
     t2 = Ref{};
     t1 = Ref{};
-    t1 = rt::load_fast(_ann1, "_ann1");
+    t1 = Ref::share(_ann1.get());
     return std::move(t1);
 }
 
@@ -189,7 +189,6 @@ static Ref f_steps(rt::PyFunction* fn, rt::Args args) {
     frame.line = 6;
     for (;; BELLA_LOOK()) {
         frame.line = 6;
-        rt::bound(n, "n");
         if (!rt::order_here<rt::CmpOp::Ne>(n.get(), Obj::small(1), truth3)) {
             t2 = rt::order<rt::CmpOp::Ne>(n.get(), Obj::small(1));
             truth3 = rt::truth_here(t2.get());
@@ -197,7 +196,6 @@ static Ref f_steps(rt::PyFunction* fn, rt::Args args) {
         }
         if (truth3) {
             frame.line = 7;
-            rt::bound(n, "n");
             t2 = rt::arith<rt::BinOp::Mod>(n.get(), Obj::small(2));
             if (rt::order_here<rt::CmpOp::Eq>(t2.get(), Obj::small(0), truth4)) {
                 t2 = Ref{};
@@ -209,19 +207,16 @@ static Ref f_steps(rt::PyFunction* fn, rt::Args args) {
             }
             if (truth4) {
                 frame.line = 8;
-                rt::bound(n, "n");
                 t2 = rt::arith<rt::BinOp::FloorDiv, true>(n.get(), Obj::small(2));
                 n = std::move(t2);
             } else {
                 frame.line = 10;
-                rt::bound(n, "n");
                 t2 = rt::arith<rt::BinOp::Mul>(Obj::small(3), n.get());
                 t3 = rt::arith<rt::BinOp::Add>(t2.get(), Obj::small(1));
                 t2 = Ref{};
                 n = std::move(t3);
             }
             frame.line = 11;
-            rt::bound(count, "count");
             t2 = rt::arith<rt::BinOp::Add, true>(count.get(), Obj::small(1));
             count = std::move(t2);
         } else {
@@ -229,7 +224,7 @@ static Ref f_steps(rt::PyFunction* fn, rt::Args args) {
         }
     }
     frame.line = 12;
-    t1 = rt::load_fast(count, "count");
+    t1 = Ref::share(count.get());
     frame.returning();
     return std::move(t1);
 }

@@ -80,6 +80,10 @@ class AuditError(AssertionError):
     """The checking mode found the translation holding an object after its Release."""
 
 
+class BrokenBound(BaseException):
+    """A load marked as definitely assigned reached an empty fast local slot."""
+
+
 class BrokenView(BaseException):
     """A temporary marked a view (`Load.view`, the pass `views`) was used when its local no longer held the object the load
     saw: the mark is wrong, since a reference taken at the load would have kept that object. No Exception, so that no
@@ -277,6 +281,13 @@ class _Runtime:
         snapshot = {k: v for k, v in frame_locals.items() if not k.startswith(RESERVED) and k not in hidden}
         return sorted(snapshot) if fn is builtins.dir else snapshot
 
+    unbound = UnboundLocalError
+
+    def broken_bound(self, name: str) -> None:
+        broken = BrokenBound(f"a load marked bound found the local {name!r} unbound")
+        self.interp.broken.append(broken)
+        raise broken from None
+
     def broken_view(self, name: str) -> None:
         broken = BrokenView(f"a view of the local {name!r} is used after the local was given another object")
         self.interp.broken.append(broken)
@@ -377,6 +388,7 @@ class _Translator:
         self.codes: dict[str, G.Code] = {}     # reserved def name -> its L2 code
         self.nest: list[G.Code] = []           # the codes whose bodies are being emitted, outermost first
         self.consts: list[Any] = []            # constants with no literal spelling (inf, frozenset)
+        self.hidden: frozenset[str] = frozenset()
         self.k = 0
 
     def fresh(self, prefix: str) -> str:
@@ -566,6 +578,9 @@ class _Translator:
         body_indent = indent + 1
         first = code.first_line or line
         param_names = {p.name for p in code.params}
+        hidden = _hidden(code)
+        for n in sorted(hidden):
+            self.out.add(body_indent, f"{RESERVED}live{n} = {n in param_names}", first)
         declared = [n for n in (*code.varnames, *code.cellvars) if n not in param_names]
         if declared:
             # dead assignments the symbol table sees: every local and cell of L2 is one for the
@@ -593,7 +608,9 @@ class _Translator:
         self.out.add(body_indent, "try:", first)
         sources: dict[int, G.Op] = {}
         self.nest.append(code)
+        outer, self.hidden = self.hidden, hidden
         self.block(code.body, code, body_indent + 1, first, sources)
+        self.hidden = outer
         self.nest.pop()
         if not code.body:
             self.out.add(body_indent + 1, "pass", first)
@@ -603,7 +620,6 @@ class _Translator:
         # a generator expression's iterable is a real frame's argument in CPython too, and its iterator, which comes in
         # as a second parameter, a stack value (RL-488, RL-875); the other helpers' iterators (PEP 709 inlines list, set
         # and dict comprehensions) are stack values
-        hidden = _hidden(code)
         arguments: set[str] = {p.name for p in code.params if code.kind != "generator" or moved_on_use(p.name, hidden)}
         self.unwind_synthetic((_synthetic_stored(code.body, hidden) | arguments) & hidden, body_indent + 1, first)
         if dict(code.meta).get("inlined", False):
@@ -654,6 +670,7 @@ class _Translator:
         they are made, after those of the constructs inside it (review 2026-11-02, RL-186)."""
         for n in sorted(names, key=_creation, reverse=True):
             self.out.add(indent, f"{n} = None", line)
+            self.out.add(indent, f"{RESERVED}live{n} = False", line)
 
     # statements --------------------------------------------------------------------------------
 
@@ -691,6 +708,26 @@ class _Translator:
         a = self.atom
         add = self.out.add
         match s:
+            case G.Let(_, G.Load(r, bound=marked)) | G.Do(G.Load(r, bound=marked)) if marked or moved_on_use(r.id, self.hidden):
+                # Catch only the read itself. Keep the host variable a fast local (a lambda would make a cell).
+                if isinstance(s, G.Let):
+                    sources[s.t.n] = s.op
+                read = (f"{a(s.t)} = " if isinstance(s, G.Let) else "") + self.load(r)
+                if r.id in self.hidden:
+                    # Cleanup writes None, which can also be the value of a live slot.
+                    # Track occupancy without keeping any extra reference to the value.
+                    if marked:
+                        add(indent, f"if not {RESERVED}live{r.id}: {RESERVED}R.broken_bound({r.id!r})", line)
+                    add(indent, read, line)
+                    if moved_on_use(r.id, self.hidden):
+                        add(indent, f"{RESERVED}live{r.id} = False", line)
+                else:
+                    add(indent, "try:", line)
+                    add(indent + 1, read, line)
+                    add(indent, f"except {RESERVED}R.unbound:", line)
+                    add(indent + 1, f"{RESERVED}R.broken_bound({r.id!r})", line)
+                if isinstance(s, G.Let):
+                    self.typed(s.t, code, indent, line)
             case G.Line(n):
                 return n
             case G.Let(t, G.Yield(G.Temp() as v)):
@@ -743,10 +780,15 @@ class _Translator:
                     add(indent, f"del {a(value)}", line)
             case G.Store(r, v):
                 add(indent, self.store(r, a(v)), line)
+                if r.kind == "local" and r.id in self.hidden:
+                    live = not (isinstance(v, G.Const) and v.value is None)
+                    add(indent, f"{RESERVED}live{r.id} = {live}", line)
                 if isinstance(v, G.Temp):
                     add(indent, f"del {a(v)}", line)
             case G.Delete(r):
                 add(indent, self.delete(r), line)
+                if r.kind == "local" and r.id in self.hidden:
+                    add(indent, f"{RESERVED}live{r.id} = False", line)
             case G.Release(t):
                 if self.audit:
                     add(indent, f"{RESERVED}ch = {a(t)}", line)
@@ -866,11 +908,15 @@ class _Translator:
                     add(body_indent, f"del {self.atom(h.type)}", line)
                 if h.name is not None:
                     add(body_indent, self.store(h.name, exc), line)
+                    if h.name.kind == "local" and h.name.id in self.hidden:
+                        add(body_indent, f"{RESERVED}live{h.name.id} = True", line)
                     add(body_indent, "try:", line)
                     self.region(h.body, code, body_indent + 1, line, sources, loop_flag)
                     add(body_indent, "finally:", line)
                     add(body_indent + 1, self.store(h.name, "None"), line)
                     add(body_indent + 1, self.delete(h.name), line)
+                    if h.name.kind == "local" and h.name.id in self.hidden:
+                        add(body_indent + 1, f"{RESERVED}live{h.name.id} = False", line)
                 else:
                     self.region(h.body, code, body_indent, line, sources, loop_flag)
                 add(inner, "else:", line)
@@ -1019,7 +1065,7 @@ class Interpreter:
         self.future: dict[int, frozenset[str]] = {}    # id(a module's globals) -> its __future__ features
         self.l2: dict[int, tuple[Any, G.Module]] = {}  # id(L1 module) -> (it, its L2), lowered once
         self.compiled: dict[tuple[int, tuple[tuple[str, str], ...]], tuple[G.Module, _Compiled]] = {}
-        self.broken: list[BrokenView] = []       # each view found broken: a run that had one ends with the first
+        self.broken: list[BrokenView | BrokenBound] = []  # a run ends with the first broken mark
 
     def run_module(self, m: G.Module, name: str = "__main__") -> dict[str, Any]:
         return self.run_in(m, {"__name__": name})
@@ -1065,8 +1111,9 @@ class Interpreter:
         if cached is None or cached[0] is not m:      # the L1 module is kept, so its id is never reused
             from pipeline.l2.lifetimes import lifetimes
             from pipeline.l2.lower import to_l2
+            from pipeline.l2.bound import bound
             from pipeline.l2.views import views
-            cached = (m, views(lifetimes(to_l2(m))))
+            cached = (m, bound(views(lifetimes(to_l2(m)))))
             self.l2[id(m)] = cached
         return cached[1]
 
@@ -1210,11 +1257,12 @@ class Interpreter:
         if self.prelude is None:
             from pipeline.l2.lifetimes import lifetimes
             from pipeline.l2.lower import to_l2
+            from pipeline.l2.bound import bound
             from pipeline.l2.views import views
             loaded: dict[str, Any] = {}
             for module in ("build_class", "match"):
                 lowered = E1._lowered(E1._PRELUDE / f"{module}.py")
-                loaded.update(self.run_in(views(lifetimes(to_l2(lowered))), {"__name__": f"bella.{module}", **E1._PRIMITIVES}))
+                loaded.update(self.run_in(bound(views(lifetimes(to_l2(lowered)))), {"__name__": f"bella.{module}", **E1._PRIMITIVES}))
             self.prelude = loaded
         return self.prelude[name]
 
