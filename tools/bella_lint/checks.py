@@ -1,0 +1,540 @@
+"""Syntax and binding checks. Qualified names use the compiler's lexical scopes."""
+
+import ast
+import builtins
+import encodings
+import encodings.aliases
+import tomllib
+from collections.abc import Callable
+from pathlib import Path
+from types import BuiltinFunctionType
+
+from pipeline.exclusions import _bindings, _Finder
+
+from .rules import ROOT
+
+_PHASE = tomllib.loads((ROOT / "manifest.toml").read_text())["phase1"]
+_RUNTIME = set(_PHASE["mapped"] + _PHASE["core"])
+_CODECS = {m.removeprefix("encodings.") for m in _PHASE["compiled"] if m.startswith("encodings.")}
+_OMITTED = {p.stem for p in Path(encodings.__file__).parent.glob("*.py")} - _CODECS - {"__init__"}
+_IMMUTABLE = {"builtins." + t for t in ("int", "float", "complex", "str", "bytes", "tuple", "frozenset")}
+_SETS = {"builtins.set", "builtins.frozenset"}
+_CONSUMERS = {"builtins." + name for name in ("any", "all", "set", "list", "tuple")}
+_BOOT = {"importlib._bootstrap", "_frozen_importlib"}
+_EXTERNAL = {"importlib._bootstrap_external", "_frozen_importlib_external", "importlib.machinery"}
+_LOCKS = set("""
+    _ModuleLock _ModuleLockManager _DummyModuleLock _BlockingOnManager _DeadlockError
+    _ImportLockContext _get_module_lock _has_deadlocked _module_locks _blocking_on
+    _WeakValueDictionary _List _thread _weakref _lock_unlock_module
+""".split())
+# D-34. Keep in step with the REFUSED and PART rows of test_import_text.
+_STOPPED = set("""
+    FileFinder._find_children _install _compile_bytecode _code_to_timestamp_pyc _code_to_hash_pyc
+    SourceLoader.path_mtime SourceLoader.path_stats SourceLoader._cache_bytecode SourceLoader.get_source
+    SourceLoader.source_to_code SourceLoader.get_code FileLoader.get_data FileLoader.get_resource_reader
+    SourceFileLoader.path_stats SourceFileLoader._cache_bytecode SourceFileLoader.set_data
+    SourcelessFileLoader.get_code ExtensionFileLoader.create_module ExtensionFileLoader.exec_module
+    NamespaceLoader.get_code NamespaceLoader.get_resource_reader PathFinder._path_hooks
+    PathFinder._path_importer_cache PathFinder._get_spec PathFinder.find_spec PathFinder.find_distributions
+    FileFinder.find_spec FileFinder._fill_cache AppleFrameworkLoader.create_module
+""".split())
+_READS = {
+    "sys.executable": "D-21",
+    "sys.implementation.name": "D-16", "sys.implementation.cache_tag": "D-16",
+    "builtins.__spec__.cached": "D-16", "builtins.__file__": "D-12", "builtins.__debug__": "D-09",
+    **{f"hashlib.{n}": "D-20" for n in ("pbkdf2_hmac", "scrypt", "algorithms_available")},
+    **{f"{m}.{n}": "D-33" for m in _BOOT for n in _LOCKS},
+    "ctypes.py_object": "E-05", "ctypes.pythonapi": "E-05",
+}
+_CALLS = {
+    "builtins.id": "D-01", "builtins.breakpoint": "D-11",
+    "sys.breakpointhook": "D-11", "sys.__breakpointhook__": "D-11",
+    "platform.python_implementation": "D-16", "importlib.util.cache_from_source": "D-16",
+    "sys.setrecursionlimit": "D-17", "shutil.get_archive_formats": "D-20", "shutil.get_unpack_formats": "D-20",
+    **{f"{m}.{n}": "D-34" for m in _EXTERNAL for n in _STOPPED},
+    **{f"{m}._exec": "D-34" for m in _BOOT},
+}
+_LIST_WRITES = {"append", "clear", "extend", "insert", "pop", "remove", "reverse", "sort",
+                "__setitem__", "__delitem__", "__iadd__", "__imul__"}
+_BYTECODE = {"co_code", "co_consts", "co_names", "co_lines", "co_positions", "co_lnotab",
+             "co_stacksize", "co_exceptiontable", "replace"}
+
+
+def string(node: ast.expr | None) -> str:
+    return node.value if isinstance(node, ast.Constant) and isinstance(node.value, str) else ""
+
+
+def integer(node: ast.expr | None) -> int | None:
+    if isinstance(node, ast.Constant) and isinstance(node.value, int):
+        return node.value
+    if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.UAdd, ast.USub)):
+        value = integer(node.operand)
+        if value is not None:
+            return -value if isinstance(node.op, ast.USub) else value
+    return None
+
+
+def argument(call: ast.Call, pos: int, name: str) -> ast.expr | None:
+    if pos < len(call.args):
+        return call.args[pos]
+    return next((kw.value for kw in call.keywords if kw.arg == name), None)
+
+
+def constant(node: ast.expr) -> bool:
+    return isinstance(node, ast.Constant) or isinstance(node, ast.Tuple) and all(map(constant, node.elts))
+
+
+def main_guard(test: ast.expr) -> bool:
+    return (isinstance(test, ast.Compare) and len(test.ops) == 1 and isinstance(test.ops[0], ast.Eq)
+            and any(isinstance(v, ast.Name) and v.id == "__name__" for v in (test.left, *test.comparators))
+            and any(string(v) == "__main__" for v in (test.left, *test.comparators)))
+
+
+def possible_staging_references(tree: ast.Module) -> set[str]:
+    # A helper reachable even indirectly from a decorator may have staged its text.
+    # Err on the side of missing calls here. Only the main guard is known to be skipped.
+    names = set()
+    pending: list[ast.AST] = [tree]
+    while pending:
+        node = pending.pop()
+        if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load):
+            names.add(node.id)
+        if isinstance(node, ast.If) and main_guard(node.test):
+            pending.extend(node.orelse)
+        else:
+            pending.extend(ast.iter_child_nodes(node))
+    return names
+
+
+class Checks(_Finder):
+    """Reuse the finder for imports and shadowing. excluded_uses supplies its findings separately."""
+
+    def __init__(self, tree: ast.Module, library: Callable[[str], bool],
+                 emit: Callable[[ast.AST, str], None], lean: bool) -> None:
+        super().__init__(tree, library, library)
+        self.emit = emit
+        self.lean = lean
+        self.handlers: list[ast.Call] = []
+        self.generators: list[ast.Call] = []
+        self.imports: set[str] = set()
+        self.guarded = False
+        self.unstaged = False
+        self.referenced = possible_staging_references(tree)
+        self.removed: set[str] = set()
+        self.explicit: set[ast.ExceptHandler] = set()
+        # A fact is local to the scope that binds a spelling. A new binding hides it.
+        self.facts: dict[tuple[int, str], str] = {}
+        self.metaclasses = {kw.value.id for c in ast.walk(tree) if isinstance(c, ast.ClassDef)
+                            for kw in c.keywords if kw.arg == "metaclass" and isinstance(kw.value, ast.Name)}
+
+    def run(self, tree: ast.Module) -> None:
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for a in node.names:
+                    parts = a.name.split(".")
+                    self.imports.update(".".join(parts[:i + 1]) for i in range(len(parts)))
+            elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
+                self.imports.add(node.module)
+                self.imports.update(f"{node.module}.{a.name}" for a in node.names)
+        self.visit(tree)
+        if self.handlers:
+            for call in self.handlers if self.lean else self.generators:
+                self.emit(call, "D-24" if self.lean else "D-25")
+
+    def qual(self, node: ast.expr) -> str:
+        """Return the resolved dotted spelling, or an empty string on ambiguity."""
+        if isinstance(node, ast.Attribute):
+            if base := self.qual(node.value):
+                return f"{base}.{node.attr}"
+        if isinstance(node, ast.Name) and (binding := self.resolve(node.id)):
+            if binding[0] == "builtin":
+                return "builtins." + node.id
+            if self.library(binding[1]):
+                return ".".join(binding[1:])
+        return ""
+
+    def fact(self, node: ast.expr) -> str:
+        if not isinstance(node, ast.Name):
+            return ""
+        for depth in range(len(self.stack), 0, -1):
+            scope = self.stack[depth - 1]
+            if scope.kind == "class" and depth != len(self.stack):
+                continue
+            if node.id in scope.bound:
+                return self.facts.get((depth, node.id), "")
+        return self.facts.get((0, node.id), "")
+
+    def annotation(self, node: ast.expr) -> str:
+        if isinstance(node, ast.Subscript):
+            node = node.value
+        return self.qual(node)
+
+    def _function(self, node: ast.FunctionDef | ast.AsyncFunctionDef | ast.Lambda, body: list[ast.AST]) -> None:
+        outer = self.facts.copy()
+        previous = self.unstaged
+        if not isinstance(node, ast.Lambda) and node.name not in self.referenced and not self.stack:
+            self.unstaged = True
+        args = node.args
+        for a in [*args.posonlyargs, *args.args, *args.kwonlyargs]:
+            if a.annotation:
+                self.facts[len(self.stack) + 1, a.arg] = self.annotation(a.annotation)
+        super()._function(node, body)
+        self.facts = outer
+        self.unstaged = previous
+
+    def visit_AnnAssign(self, node: ast.AnnAssign) -> None:
+        if isinstance(node.target, ast.Name):
+            self.facts[len(self.stack), node.target.id] = self.annotation(node.annotation)
+        self.generic_visit(node)
+
+    def visit_Assign(self, node: ast.Assign) -> None:
+        self.generic_visit(node)
+        for t in node.targets:
+            if isinstance(t, ast.Name):
+                key = len(self.stack), t.id
+                if isinstance(node.value, ast.Call) and self.qual(node.value.func) == "types.ModuleType":
+                    self.facts[key] = "types.ModuleType"
+                elif self.default_repr(node.value):
+                    self.facts[key] = "default repr"
+                elif self.is_set(node.value):
+                    self.facts[key] = "builtins.set"
+                elif self.is_gc(node.value):
+                    self.facts[key] = "gc"
+                elif self.facts.get(key) in _SETS | {"gc", "default repr", "plain class", "exception", "lookup", "types.ModuleType"}:
+                    del self.facts[key]
+
+    def visit_Import(self, node: ast.Import) -> None:
+        if any(a.name == "traceback" for a in node.names) and self.library("traceback"):
+            self.emit(node, "D-06")
+        if not self.stack and any(a.name in self.removed for a in node.names):
+            self.emit(node, "E-04")
+
+    def visit_ImportFrom(self, node: ast.ImportFrom) -> None:
+        if not node.module or node.level or not self.library(node.module):
+            return
+        if node.module == "traceback":
+            self.emit(node, "D-06")
+        for a in node.names:
+            if a.name == "__file__":
+                self.emit(a, "D-12")
+            elif code := _READS.get(f"{node.module}.{a.name}"):
+                self.emit(a, code)
+
+    def visit_Name(self, node: ast.Name) -> None:
+        if isinstance(node.ctx, ast.Load):
+            binding = self.resolve(node.id)
+            if binding and binding[0] == "builtin" and (code := _READS.get(self.qual(node))):
+                self.emit(node, code)
+        elif not self.stack and isinstance(node.ctx, ast.Store) and node.id in {"__class__", "__dict__"}:
+            self.emit(node, "D-38")
+
+    def visit_Attribute(self, node: ast.Attribute) -> None:
+        base = self.qual(node.value)
+        if isinstance(node.ctx, ast.Load):
+            if code := _READS.get(self.qual(node)):
+                self.emit(node, code)
+            if node.attr in {"__code__", "__globals__"} and any(
+                base.startswith(m + ".") for m in _BOOT | _EXTERNAL | {"importlib.util"}
+            ):
+                self.emit(node, "D-34")
+            if (node.attr in _BYTECODE and isinstance(node.value, ast.Attribute)
+                    and node.value.attr == "__code__"):
+                self.emit(node, "E-02")
+            if base in self.imports and node.attr == "__file__":
+                self.emit(node, "D-12")
+            if node.attr == "cached" and base.endswith(".__spec__") and base != "builtins.__spec__":
+                self.emit(node, "D-16")
+        else:
+            self.write(node, base, node.attr, namespace=False)
+        self.generic_visit(node)
+
+    def write(self, node: ast.AST, module: str, name: str, *, namespace: bool) -> None:
+        if module == "builtins" and name == "__import__":
+            self.emit(node, "D-35")
+        if module == "sys" and name in {"path", "meta_path"}:
+            self.emit(node, "D-18" if name == "path" else "E-04")
+        if module in {"<globals>", "<module>"} or module in self.imports:
+            if namespace and name in {"__class__", "__dict__"}:
+                self.emit(node, "D-38")
+            if name == "__builtins__":
+                self.emit(node, "E-06")
+        if not namespace and module.startswith("builtins.") and isinstance(getattr(builtins, module[9:], None), type):
+            self.emit(node, "E-06")
+
+    def module_name(self, node: ast.expr) -> str:
+        return "<module>" if self.fact(node) == "types.ModuleType" else self.qual(node)
+
+    def namespace(self, node: ast.expr) -> str:
+        if isinstance(node, ast.Call):
+            func = self.qual(node.func)
+            if func == "builtins.globals" or (func in {"builtins.vars", "builtins.locals"} and not node.args and not self.stack):
+                return "<globals>"
+            if func == "builtins.vars" and node.args:
+                return self.module_name(node.args[0])
+        if isinstance(node, ast.Attribute) and node.attr == "__dict__":
+            return self.module_name(node.value)
+        return ""
+
+    def module_read(self, node: ast.AST, key: ast.expr) -> None:
+        # These entries are present in both starts. Importing os also installs os.path.
+        name = string(key)
+        if name in {"sys", "builtins", "__main__", "_frozen_importlib", "_frozen_importlib_external"}:
+            return
+        if name == "os.path" and "os" in self.imports:
+            return
+        if name and name not in self.imports:
+            self.emit(node, "D-30")
+
+    def visit_Subscript(self, node: ast.Subscript) -> None:
+        base = self.qual(node.value)
+        if isinstance(node.ctx, ast.Load):
+            if base == "sys.modules":
+                self.module_read(node, node.slice)
+            if (integer(node.slice) == 0 and isinstance(node.value, ast.Attribute)
+                    and node.value.attr == "args" and self.fact(node.value.value) == "exception"):
+                self.emit(node, "D-08")
+        elif base == "sys.modules" and not self.stack:
+            name = string(node.slice)
+            if isinstance(node.ctx, ast.Del) and name in _RUNTIME and name in self.imports and self.library(name):
+                self.removed.add(name)
+            else:
+                self.removed.discard(name)
+        elif base in {"sys.path", "sys.meta_path"}:
+            self.emit(node, "D-18" if base == "sys.path" else "E-04")
+        elif namespace := self.namespace(node.value):
+            self.write(node, namespace, string(node.slice), namespace=True)
+        self.generic_visit(node)
+
+    def immutable(self, value: ast.expr) -> bool:
+        if isinstance(value, ast.Constant):
+            return type(value.value) in (str, bytes, int, float, complex)
+        return constant(value) or self.fact(value) in _IMMUTABLE
+
+    def visit_Compare(self, node: ast.Compare) -> None:
+        left = node.left
+        for op, right in zip(node.ops, node.comparators, strict=True):
+            singleton = any(isinstance(x, ast.Constant) and (x.value is None or x.value is ... or type(x.value) is bool)
+                            for x in (left, right))
+            if isinstance(op, (ast.Is, ast.IsNot)) and not singleton and (self.immutable(left) or self.immutable(right)):
+                self.emit(node, "D-03")
+            if isinstance(op, (ast.In, ast.NotIn)) and self.qual(right) == "sys.modules":
+                self.module_read(node, left)
+            left = right
+        self.generic_visit(node)
+
+    def visit_Try(self, node: ast.Try) -> None:
+        # An explicit constructor's payload is the program's, including inside a with statement.
+        body = node.body
+        while len(body) == 1 and isinstance(body[0], (ast.With, ast.AsyncWith)):
+            body = body[0].body
+        if len(body) == 1 and isinstance(body[0], ast.Raise) and isinstance(body[0].exc, ast.Call):
+            raised = self.qual(body[0].exc.func)
+            for h in node.handlers:
+                if h.type and raised and self.qual(h.type) in {raised, "builtins.Exception", "builtins.BaseException"}:
+                    self.explicit.add(h)
+        self.generic_visit(node)
+
+    def visit_ExceptHandler(self, node: ast.ExceptHandler) -> None:
+        outer = self.facts.copy()
+        if node.type:
+            types = node.type.elts if isinstance(node.type, ast.Tuple) else [node.type]
+            for t in types:
+                name = self.qual(t)
+                if name == "builtins.RecursionError":
+                    self.emit(node, "D-17")
+                if node.name and name.startswith("builtins.") and node not in self.explicit:
+                    cls = getattr(builtins, name[9:], None)
+                    if isinstance(cls, type) and issubclass(cls, BaseException) and not issubclass(
+                        cls, (KeyError, StopIteration, OSError, UnicodeError, SystemExit, Warning)
+                    ):
+                        self.facts[len(self.stack), node.name] = "exception" if cls is not LookupError else "lookup"
+        self.generic_visit(node)
+        self.facts = outer
+
+    def visit_If(self, node: ast.If) -> None:
+        test = node.test
+        if main_guard(test):
+            self.visit(test)
+            old, self.guarded = self.guarded, True
+            for st in node.body:
+                self.visit(st)
+            self.guarded = old
+            for st in node.orelse:
+                self.visit(st)
+        else:
+            self.generic_visit(node)
+
+    def runtime(self) -> bool:
+        return self.guarded or any(scope.kind == "function" for scope in self.stack)
+
+    def visit_ClassDef(self, node: ast.ClassDef) -> None:
+        meta = node.name in self.metaclasses or any(self.qual(b) in {"builtins.type", "abc.ABCMeta"} for b in node.bases)
+        if self.runtime():
+            for d in node.decorator_list:
+                if self.qual(d.func if isinstance(d, ast.Call) else d) == "dataclasses.dataclass":
+                    self.emit(d, "E-01")
+        methods = [m for m in node.body if isinstance(m, (ast.FunctionDef, ast.AsyncFunctionDef))]
+        for method in methods:
+            if meta and method.name == "mro":
+                self.emit(method, "D-49")
+            if method.name == "__del__" and any(
+                isinstance(a, ast.Assign) and isinstance(a.value, ast.Name) and a.value.id == "self"
+                and any(isinstance(t, ast.Attribute) and isinstance(t.value, ast.Name) and t.value.id == "self"
+                        for t in a.targets)
+                for m in methods for a in m.body
+            ):
+                self.emit(method, "D-04")
+        outer = self.facts.copy()
+        super().visit_ClassDef(node)
+        self.facts = outer
+        if not (node.bases or node.decorator_list or node.keywords) and not any(
+            name in {"__repr__", "__new__"} for name, _ in _bindings(list(node.body))
+        ):
+            self.facts[len(self.stack), node.name] = "plain class"
+
+    def default_repr(self, node: ast.expr) -> bool:
+        return self.fact(node) == "default repr" or isinstance(node, ast.Call) and (
+            self.qual(node.func) == "builtins.object" or self.fact(node.func) == "plain class"
+        )
+
+    def is_set(self, node: ast.expr) -> bool:
+        return (isinstance(node, (ast.Set, ast.SetComp)) or self.fact(node) in _SETS
+                or isinstance(node, ast.Call) and self.qual(node.func) in _SETS)
+
+    def is_gc(self, node: ast.expr) -> bool:
+        return (self.qual(node) == "gc.garbage" or self.fact(node) == "gc"
+                or isinstance(node, ast.Call) and self.qual(node.func) in {"gc.collect", "gc.get_stats", "gc.get_count"})
+
+    def output(self, node: ast.expr) -> None:
+        if self.is_gc(node):
+            self.emit(node, "D-04")
+        elif self.is_set(node) or self.fact(node) == "set item":
+            self.emit(node, "D-05")
+        elif isinstance(node, ast.Call):
+            func = self.qual(node.func)
+            if func == "builtins.object.__repr__" or (func == "builtins.repr" and node.args and self.default_repr(node.args[0])):
+                self.emit(node, "D-02")
+            elif func in {"builtins.list", "builtins.tuple", "builtins.str", "builtins.repr", "builtins.iter"}:
+                for arg in node.args:
+                    self.output(arg)
+        elif isinstance(node, ast.Subscript):
+            self.output(node.value)
+        elif isinstance(node, (ast.ListComp, ast.GeneratorExp)):
+            for gen in node.generators:
+                self.output(gen.iter)
+            self.output(node.elt)
+        elif isinstance(node, (ast.Tuple, ast.List, ast.JoinedStr, ast.FormattedValue, ast.Starred)):
+            for child in ast.iter_child_nodes(node):
+                if isinstance(child, ast.expr):
+                    self.output(child)
+
+    def visit_For(self, node: ast.For) -> None:
+        if isinstance(node.target, ast.Name) and self.is_set(node.iter):
+            outer = self.facts.copy()
+            self.facts[len(self.stack), node.target.id] = "set item"
+            self.generic_visit(node)
+            self.facts = outer
+        else:
+            self.generic_visit(node)
+
+    def encoding(self, node: ast.Call, func: str) -> None:
+        # Match literal names against the manifest, without loading an arbitrary codec.
+        pos: int | None = None
+        locale = False
+        if func in {"builtins.open", "io.open", "_io.open"}:
+            pos, locale = 3, True
+        elif func in {"io.TextIOWrapper", "_io.TextIOWrapper"}:
+            pos, locale = 1, True
+        elif func in {"codecs.open"}:
+            pos = 2
+        elif func in {"codecs.lookup", "codecs.getencoder", "codecs.getdecoder", "codecs.getreader", "codecs.getwriter",
+                      "codecs.getincrementaldecoder", "codecs.getincrementalencoder"}:
+            pos = 0
+        elif func in {"codecs.encode", "codecs.decode", "codecs.iterencode", "codecs.iterdecode",
+                      "builtins.str", "builtins.bytes", "builtins.bytearray"}:
+            pos = 1
+        elif isinstance(node.func, ast.Attribute) and node.func.attr in {"encode", "decode"}:
+            pos = 0
+        if pos is None:
+            return
+        value = string(argument(node, pos, "encoding"))
+        if value == "locale" and locale:
+            self.emit(node, "D-15")
+        elif value and value.isascii():
+            key = encodings.normalize_encoding(value).lower()
+            module = encodings.aliases.aliases.get(key, key)
+            if module in _OMITTED:
+                self.emit(node, "D-20")
+
+    def visit_Call(self, node: ast.Call) -> None:
+        func = self.qual(node.func)
+        if code := _CALLS.get(func):
+            self.emit(node, code)
+        if func in {"builtins.eval", "builtins.exec", "builtins.compile"} and (self.guarded or self.unstaged):
+            self.emit(node, "E-01")
+        if func == "dataclasses.make_dataclass" and self.runtime():
+            self.emit(node, "E-01")
+        if (func in {"importlib.import_module", "builtins.__import__"} and not self.stack
+                and node.args and string(node.args[0]) in self.removed):
+            self.emit(node, "E-04")
+        if func == "builtins.print" or func in {"sys.stdout.write", "sys.stderr.write"}:
+            for arg in node.args:
+                self.output(arg)
+        if func == "builtins.str" and node.args and self.fact(node.args[0]) in {"exception", "lookup"}:
+            self.emit(node, "D-08")
+        if func in {"signal.signal", "_signal.signal"} and len(node.args) >= 2:
+            handler = node.args[1]
+            if (self.qual(handler) not in {"signal.SIG_IGN", "signal.SIG_DFL", "_signal.SIG_IGN", "_signal.SIG_DFL"}
+                    and not isinstance(handler, ast.Constant)):
+                self.handlers.append(node)
+        if (func in _CONSUMERS
+                and len(node.args) == 1 and isinstance(node.args[0], ast.GeneratorExp) and not node.keywords):
+            self.generators.append(node)
+        if func == "sys.modules.get" and node.args:
+            self.module_read(node, node.args[0])
+        if func in {"marshal.dump", "marshal.dumps"}:
+            version = integer(argument(node, 2 if func == "marshal.dump" else 1, "version"))
+            if version is None or version > 2:
+                self.emit(node, "D-31")
+        if func in {"weakref.ref", "weakref.proxy", "_weakref.ref", "_weakref.proxy"} and node.args:
+            target = node.args[0]
+            name = self.qual(target)
+            owner, _, member = name.rpartition(".")
+            runtime_member = (isinstance(getattr(builtins, member, None), BuiltinFunctionType)
+                              if owner == "builtins" else owner in _RUNTIME)
+            if (name in _RUNTIME or runtime_member
+                    or isinstance(target, ast.Attribute) and target.attr == "__code__"):
+                self.emit(node, "D-19")
+        if func in {"builtins.getattr", "builtins.hasattr"} and len(node.args) >= 2:
+            if code := _READS.get(f"{self.qual(node.args[0])}.{string(node.args[1])}"):
+                self.emit(node, code)
+        if func in {"builtins.setattr", "builtins.delattr"} and len(node.args) >= 2:
+            self.write(node, self.qual(node.args[0]), string(node.args[1]), namespace=False)
+        if isinstance(node.func, ast.Attribute):
+            receiver, method = node.func.value, node.func.attr
+            if method in _LIST_WRITES and self.qual(receiver) in {"sys.path", "sys.meta_path"}:
+                self.emit(node, "D-18" if self.qual(receiver) == "sys.path" else "E-04")
+            if namespace := self.namespace(receiver):
+                if method in {"__setitem__", "__delitem__", "pop", "setdefault"} and node.args:
+                    self.write(node, namespace, string(node.args[0]), namespace=True)
+                if method == "update":
+                    for kw in node.keywords:
+                        self.write(node, namespace, kw.arg or "", namespace=True)
+                    if node.args and isinstance(node.args[0], ast.Dict):
+                        for key in node.args[0].keys:
+                            self.write(node, namespace, string(key), namespace=True)
+        for kw in node.keywords:
+            if kw.arg is None:
+                if func == "string.templatelib.Template":
+                    self.emit(node, "D-41")
+                if isinstance(kw.value, ast.Dict) and any(
+                    isinstance(k, ast.Tuple) or integer(k) is not None
+                    or isinstance(k, ast.Constant) and not isinstance(k.value, str) for k in kw.value.keys
+                ):
+                    self.emit(kw, "D-39")
+        if func in {"shutil.make_archive", "shutil.unpack_archive"}:
+            fmt = argument(node, 1 if func == "shutil.make_archive" else 2, "format")
+            if string(fmt) in {"bztar", "xztar", "zstdtar"}:
+                self.emit(node, "D-20")
+        self.encoding(node, func)
+        self.generic_visit(node)
