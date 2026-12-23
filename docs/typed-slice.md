@@ -105,9 +105,17 @@ boxed_4:;
   an exact int's load that takes no count) read once `n` was assigned, moved or let go of on any path (RL-1235: L3 gives a
   load a count of its own when its local is stored before the temporary's last use, as in `x + (x := 7)`), every `goto` to a
   label the boxed body has. The printer decides nothing. The pass is `typed-cpp`.
-* **The emitter** writes the typed body after the boxed body's temporaries are declared and before its statements, so a guard's
-  `goto` crosses no declaration, and labels the boxed body where a guard resumes it. The boxed body is the emitter's as before;
-  its port onto L4 comes later (the author's order).
+* **The joins** (Question 111, step 2, `pipeline/l4/joins.py`) give the emitter each selected tree, the split entry's
+  signature, the frame and temporary names and the labels at which to resume. A code object's identity is its path from
+  the module. Each direct call names the final entry of that code, with the method guard at the load. The emitter prints
+  the tree and places the labels, declaring the boxed slots before any jump that would cross their initialisation.
+* **Checking the joins** (`BELLA_CHECK_LAYOUT=on`, `validation/joins.py`). Match the selected statements to L2, including
+  the loads of the counter that take no instruction, the values both arms of an `if` assign and the releases. A local
+  read as an exact int needs a guard or only exact stores. An unchecked load needs a binding on every path. A range's
+  dynamic bounds each need the immediate test and its literal bounds and step must be the call's own. From those facts
+  derive the interval of the values taken, prove the step past the last value too and replay the certificates of the
+  machine operations and boxes. Check the L4 instruction patterns, including the guard before the use, the arguments
+  and mask of a miss, the marks on returns, and the order of the owners in scope if an operation raises.
 * **The runtime** (`runtime/include/bella/runtime.hpp`): `is_exact_int`, `is_range_type`, `py_mod`, `int_add_i64`, each giving
   what the generic operation gives for such values.
 * **No evaluator** for L3 or L4 yet: the slice's semantics is checked by the compiled leg against CPython
@@ -135,7 +143,7 @@ def fib(n: int) -> int:
     return n if n < 2 else fib(n - 1) + fib(n - 2)
 ```
 
-**Which calls.** The emitter's plan (`plan_direct` in `pipeline/backend/cpp.py`) takes a module-level `def` whose name the
+**Which calls.** The unit's plan (`_Select` in `pipeline/l4/joins.py`) takes a module-level `def` whose name the
 module's own code stores once, by that `def`, with positional parameters only and no cells, that has a typed body of its own
 (a typed body needs a range loop or a direct call, so the set is settled by dropping, until none drops, the functions whose
 body is typed only through a call of one dropped). A typed body's call of such a global with as many positional arguments as
@@ -241,7 +249,7 @@ again with it an object's), `None` as an atom, and four operations at sites of t
   the instance let go of on an error); the arguments stay the call's until it returns and are then let go of last to first,
   the class after them, as the generic call's hand-over does (D-45).
 
-**Which functions.** The emitter's plan (`plan_direct`, `class_methods`) takes, of a class the main module's code makes once at
+**Which functions.** The unit's plan (`_Select`, `class_methods`) takes, of a class the main module's code makes once at
 its top level whose bases are such classes, each function its body stores once by its `def` with positional parameters only
 and no cells. A method or `__init__` gets a typed body of its own when its statements lower and some typed body's call enters
 it (settled by a fixed point with the module's functions), so a method nothing enters directly stays boxed.

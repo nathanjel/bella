@@ -46,6 +46,7 @@ class Fact(Enum):
     VIEWS_MARKED = "a load a local outlives is marked a view: its temporary takes no reference of its own"
     TYPES = "expression types from the oracle"
     LAYOUT = "boxed locations, scopes and drop order for checked L2"
+    JOINS = "typed entries, operands and boxed continuations"
     RANGES = "integer ranges"
     ESCAPE = "escape and ownership"
     CYCLE_FREEDOM = "cycle-free classes"

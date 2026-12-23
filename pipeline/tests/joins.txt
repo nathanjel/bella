@@ -1,0 +1,21 @@
+# mypy: ignore-errors
+original = range
+
+def replacement(n):
+    print("call", n)
+    return original(n)
+
+class Key:
+    def __hash__(self):
+        return hash("range")
+    def __eq__(self, other):
+        print("lookup")
+        return other == "range"
+
+def f(n):
+    a = []
+    for i in range(n):
+        print(i)
+
+globals()[Key()] = replacement
+f(2)

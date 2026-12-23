@@ -67,8 +67,8 @@ static Ref f_fib(rt::PyFunction* fn, rt::Args args) {
         ...
 ```
 
-* One C++ function per code object (a function with a typed body has two, its entry and the body
-  typed callers enter directly: `docs/typed-slice.md`), named after its qualified name (`f_T_init` for `T.__init__`:
+* One C++ function per code object (a split function has two, its entry and the body
+  a typed caller can enter directly: `docs/typed-slice.md`), named after its qualified name (`f_T_init` for `T.__init__`:
   runs of `_` folded, since C++ reserves `__`; the same on every run); a module body is
   `module_body(Module*)`, and the function object is the parameter `fn`. Python locals keep
   their names. A name C++ reserves, or one that matches the single pattern of the emitter's own
@@ -105,12 +105,25 @@ static Ref f_fib(rt::PyFunction* fn, rt::Args args) {
   above the surrounding iterators and synthetic variables. A non-suspending region can
   still have native declarations in a generator. `release t` is `t = Ref{}`. A store
   moves its value in, and the old value is released after the new one is stored.
-* `BELLA_CHECK_LAYOUT=on` checks the plan the emitter will use (`validation/layout.py`).
+* The unit has a table of typed entries and joins (`pipeline/l4/joins.py`, Question 111,
+  step 2). Selection runs before any body is printed. The typed paths supply layout's
+  barriers, then the pass `joins` links the selected L3 with the final code records,
+  frame variables and physical slots. The emitter reads the split signatures and the
+  checked L4 trees. It assigns pool numbers in the same order as for boxed operations.
+  A split entry can remain even when its implementation ends up entirely boxed.
+* A typed body precedes the boxed body. A loop region stands just before the load of
+  `range`. The table gives each boxed continuation its label and statement index.
+  On a miss after loading `range`, the typed code hands the value to the boxed slot
+  and jumps to the following statement. A second lookup could call a key's `__eq__`
+  twice. On success a region jumps past the loop. Each boundary records which
+  temporaries are live and which local bindings the splice can rely on.
+* `BELLA_CHECK_LAYOUT=on` checks the layout the emitter will use (`validation/layout.py`).
   It checks each definition against the values live there, the declarations against
   the definitions in scope, the orders above and the views and moves against L2.
+  The same switch checks the joins (`validation/joins.py`) against L2, including
+  the guards, proof hypotheses, direct targets and transfers (`docs/typed-slice.md`).
   A bad plan stops compilation. Checked lowerings have their own cache keys. The
-  wiring of jumps and handler rows, and the helpers chosen for the operations,
-  still belong to the emitter.
+  remaining boxed operations, control flow and handler rows still belong to the emitter.
 * A loop with a held iterator and a body that stores synthetic variables gets a catch around the
   loop (RL-1334). The enclosing region still owns the body's temporary slots, so the catch empties
   those slots in reverse declaration order, skipping views and machine bools. It then clears the

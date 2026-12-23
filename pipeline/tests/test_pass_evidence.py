@@ -14,6 +14,7 @@ import pipeline.l2.lifetimes  # noqa: F401  # registers lifetimes
 import pipeline.l2.lower  # noqa: F401  # registers to-anf
 import pipeline.l2.views  # noqa: F401  # registers views
 import pipeline.l3.lower  # noqa: F401  # registers typed-bodies
+import pipeline.l4.joins  # noqa: F401  # registers joins
 import pipeline.l4.layout  # noqa: F401  # registers layout
 import pipeline.l4.lower  # noqa: F401  # registers typed-cpp
 from pipeline.passes.spec import REGISTRY
