@@ -425,21 +425,29 @@ class _Code:
                 if shown:
                     self.at(t.line)              # STORE_FAST/NAME/GLOBAL/DEREF at the target's position (RL-1226)
                 self.emit(G.Store(store, result))
+            # SWAP puts the result below the owner (and key) before STORE_ATTR or STORE_SUBSCR.
+            # Number it there so a failing store drops the same operands first as a successful one.
             case L.AttrTarget(obj=obj, name=name):
+                result = self.temp()
                 o = self.expr(obj)
                 saved, self.expr_line = self.expr_line, t.line   # LOAD_ATTR at the target's position (RL-1161)
                 cur = self.let(G.GetAttr(o, name))
                 self.expr_line = saved
-                result = self.let(G.InPlace(op, cur, self.expr(value)))
+                rhs = self.expr(value)
+                self.at(self.expr_line)
+                self.emit(G.Let(result, G.InPlace(op, cur, rhs)))
                 self.at(t.line)
                 self.emit(G.Do(G.SetAttr(o, name, result)))
             case L.ItemTarget(obj=obj, key=key):
+                result = self.temp()
                 o = self.expr(obj)
                 k = self.expr(key)
                 saved, self.expr_line = self.expr_line, t.line
                 cur = self.let(G.GetItem(o, k))
                 self.expr_line = saved
-                result = self.let(G.InPlace(op, cur, self.expr(value)))
+                rhs = self.expr(value)
+                self.at(self.expr_line)
+                self.emit(G.Let(result, G.InPlace(op, cur, rhs)))
                 self.at(t.line)
                 self.emit(G.Do(G.SetItem(o, k, result)))
             case _:

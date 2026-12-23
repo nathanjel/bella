@@ -1,0 +1,56 @@
+# mypy: ignore-errors
+import traceback
+
+
+class Token:
+    def __init__(self, label):
+        self.label = label
+
+    def __del__(self):
+        print("-", self.label)
+
+
+errors = []
+unique_loca = None
+del unique_loca
+
+
+def gen():
+    first = Token("first")
+    for item in [0, Token("outer")]:
+        try:
+            return Token("ret")
+        finally:
+            for inner in [0, Token("inner")]:
+                match Token("subject"):
+                    case _ if False:
+                        pass
+                    case _:
+                        pass
+                # A visible local after a hidden slot. Traceback suggestions read it after ownership changes.
+                unique_local = Token("local")
+                try:
+                    unique_loca
+                except NameError as exc:
+                    errors.append(exc)
+                print(locals()["unique_local"].label)
+                match Token("held"):
+                    case _ if (Token("left"), (yield 0))[1]:
+                        pass
+                    case 1:
+                        pass
+                break
+        break
+
+
+for clear in (False, True):
+    g = gen()
+    print(next(g))
+    g.close()
+    print("closed")
+    print("unique_local" in traceback.format_exception(errors[0])[-1])
+    if clear:
+        traceback.clear_frames(errors[0].__traceback__)
+        print("cleared")
+    errors.clear()
+    print("done")

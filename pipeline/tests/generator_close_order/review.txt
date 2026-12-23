@@ -1,0 +1,710 @@
+# mypy: ignore-errors
+events = []
+def mark(s):
+    events.append(s)
+
+def fail():
+    raise ValueError
+
+class Recording:
+    def __init__(self, name, mode=""):
+        self.name = name
+        self.mode = mode
+    def __del__(self):
+        mark("-"+self.name)
+    def __enter__(self):
+        mark("+"+self.name)
+        if self.mode == "enter":
+            del self
+            fail()
+        if self.mode == "stay":
+            fail()
+        return 1
+    def __exit__(self, typ, val, tb):
+        mark("exit"+self.name)
+        if self.mode == "exit":
+            del self, typ, val, tb
+            fail()
+        if self.mode == "hold":
+            fail()
+        return self.mode == "yes"
+class Raising(Recording):
+    def __del__(self):
+        mark("-"+self.name)
+        raise KeyError
+
+
+class Operating(Recording):
+    def __getitem__(self, key):
+        mark("get")
+        return Operating("old")
+    def __add__(self, value):
+        mark("add")
+        return Recording("new")
+    def __setitem__(self, key, value):
+        mark("store"+self.name)
+        if self.mode == "bad":
+            del self, key, value
+            fail()
+        if self.mode == "keep":
+            fail()
+    def __delitem__(self, key):
+        mark("del")
+        if self.mode == "bad":
+            del self, key
+            fail()
+        if self.mode == "keep":
+            fail()
+    def __call__(self, value):
+        mark("apply"+self.name)
+        if self.mode == "bad":
+            del self, value
+            fail()
+        if self.mode == "keep":
+            fail()
+        return value
+    @property
+    def first(self):
+        return Recording("first")
+    @property
+    def second(self):
+        if self.mode == "bad":
+            del self
+            fail()
+        if self.mode == "keep":
+            fail()
+        return Recording("second")
+
+
+import weakref
+refs = []
+def listen(name):
+    def gone(ref):
+        mark("w"+name)
+    return gone
+
+def watch(name, mode=""):
+    obj = Recording(name, mode)
+    refs.append(weakref.ref(obj, listen(name)))
+    return obj
+
+
+def run(fn, label, actions):
+    for action in actions:
+        events.clear()
+        stream = fn()
+        try:
+            next(stream)
+            mark("pause")
+            if action == "send":
+                stream.send(2)
+            elif action == "throw":
+                stream.throw(KeyError)
+            elif action == "close":
+                stream.close()
+            else:
+                stream = None
+        except BaseException:
+            mark("H")
+        mark("out")
+        del stream
+        print(label, action, " ".join(events))
+
+
+all_actions = ("send", "throw", "close", "drop")
+
+
+
+def cancel0_1():
+    for itemi in [0, Recording("i")]:
+        try:
+            return Recording("R")
+        finally:
+            for itemk in [0, Recording("k")]:
+                (Recording("T"), (yield 0), fail())
+                break
+        break
+
+
+run(cancel0_1, "cancel0_1", all_actions)
+
+
+def cancel0_13():
+    for itemi in [0, Recording("i")]:
+        try:
+            return Recording("R")
+        finally:
+            for itemk in [0, Recording("k")]:
+                match Recording("Q"):
+                    case _ if (Recording("T"), (yield 0), fail()):
+                        pass
+                    case _:
+                        pass
+                break
+        break
+
+
+run(cancel0_13, "cancel0_13", all_actions)
+
+
+def cancel0_17():
+    for itemi in [0, Recording("i")]:
+        try:
+            for itemj in [0, Recording("j")]:
+                with Recording("M", ""):
+                    return Recording("R")
+                break
+        finally:
+            for itemk in [0, Recording("k")]:
+                (Recording("T"), (yield 0), fail())
+                break
+        break
+
+
+run(cancel0_17, "cancel0_17", all_actions)
+
+
+def cancel0_29():
+    for itemi in [0, Recording("i")]:
+        try:
+            for itemj in [0, Recording("j")]:
+                with Recording("M", ""):
+                    return Recording("R")
+                break
+        finally:
+            for itemk in [0, Recording("k")]:
+                match Recording("Q"):
+                    case _ if (Recording("T"), (yield 0), fail()):
+                        pass
+                    case _:
+                        pass
+                break
+        break
+
+
+run(cancel0_29, "cancel0_29", all_actions)
+
+
+def cancel0_33():
+    for itemi in [0, Recording("i")]:
+        try:
+            try:
+                return Recording("R")
+            finally:
+                with Recording("M", ""):
+                    pass
+        finally:
+            for itemk in [0, Recording("k")]:
+                (Recording("T"), (yield 0), fail())
+                break
+        break
+
+
+run(cancel0_33, "cancel0_33", all_actions)
+
+
+def cancel0_45():
+    for itemi in [0, Recording("i")]:
+        try:
+            try:
+                return Recording("R")
+            finally:
+                with Recording("M", ""):
+                    pass
+        finally:
+            for itemk in [0, Recording("k")]:
+                match Recording("Q"):
+                    case _ if (Recording("T"), (yield 0), fail()):
+                        pass
+                    case _:
+                        pass
+                break
+        break
+
+
+run(cancel0_45, "cancel0_45", all_actions)
+
+
+def ignored_5():
+    for itemi in [0, Recording("i")]:
+        try:
+            return watch("R")
+        finally:
+            yield 0
+            Raising("D")
+        break
+
+
+run(ignored_5, "ignored_5", ("close",))
+
+
+def ignored_17():
+    for itemi in [0, Recording("i")]:
+        try:
+            return watch("R")
+        finally:
+            yield 0
+            Raising("D")
+            fail()
+        break
+
+
+run(ignored_17, "ignored_17", ("close",))
+
+
+def ignored_29():
+    for itemi in [0, Recording("i")]:
+        try:
+            return watch("R")
+        finally:
+            yield 0
+            (Raising("D"), fail())
+        break
+
+
+run(ignored_29, "ignored_29", ("close",))
+
+
+def ignored_41():
+    for itemi in [0, Recording("i")]:
+        try:
+            return watch("R")
+        finally:
+            yield 0
+            with watch("E","exit"):
+                Raising("D")
+        break
+
+
+run(ignored_41, "ignored_41", ("close",))
+
+
+def ignored_53():
+    for itemi in [0, Recording("i")]:
+        try:
+            return watch("R")
+        finally:
+            yield 0
+            with watch("S","yes"):
+                (Raising("D"),fail())
+        break
+
+
+run(ignored_53, "ignored_53", ("close",))
+
+
+def ignored_65():
+    for itemi in [0, Recording("i")]:
+        try:
+            return watch("R")
+        finally:
+            yield 0
+            try:
+                Raising("D")
+                fail()
+            except ValueError:
+                mark("caught")
+        break
+
+
+run(ignored_65, "ignored_65", ("close",))
+
+
+def escape_1():
+    for itemi in [0, Recording("i")]:
+        match watch("S"):
+            case _ if (watch("T"),(yield 0),fail()):
+                pass
+            case 1:
+                pass
+        break
+
+
+run(escape_1, "escape_1", all_actions)
+
+
+def escape_5():
+    for itemo in [0, Recording("o")]:
+        for itemi in [0, Recording("i")]:
+            match watch("S"):
+                case _ if (watch("T"),(yield 0),fail()):
+                    pass
+                case 1:
+                    pass
+            break
+        break
+
+
+run(escape_5, "escape_5", all_actions)
+
+
+def escape_9():
+    for itemo in [0, Recording("o")]:
+        try:
+            return watch("R")
+        finally:
+            for itemi in [0, Recording("i")]:
+                match watch("S"):
+                    case _ if (watch("T"),(yield 0),fail()):
+                        pass
+                    case 1:
+                        pass
+                break
+        break
+
+
+run(escape_9, "escape_9", all_actions)
+
+
+def escape_13():
+    try:
+        return watch("R")
+    finally:
+        for itemi in [0, Recording("i")]:
+            match watch("S"):
+                case _ if (watch("T"),(yield 0),fail()):
+                    pass
+                case 1:
+                    pass
+            break
+
+
+run(escape_13, "escape_13", all_actions)
+
+
+def escape_17():
+    for itemi in [0, Recording("i")]:
+        Operating("A")[0] = Operating("B")[(watch("T"), (yield 0),fail())] = watch("V")
+        break
+
+
+run(escape_17, "escape_17", all_actions)
+
+
+def escape_21():
+    for itemo in [0, Recording("o")]:
+        for itemi in [0, Recording("i")]:
+            Operating("A")[0] = Operating("B")[(watch("T"), (yield 0),fail())] = watch("V")
+            break
+        break
+
+
+run(escape_21, "escape_21", all_actions)
+
+
+def escape_25():
+    for itemo in [0, Recording("o")]:
+        try:
+            return watch("R")
+        finally:
+            for itemi in [0, Recording("i")]:
+                Operating("A")[0] = Operating("B")[(watch("T"), (yield 0),fail())] = watch("V")
+                break
+        break
+
+
+run(escape_25, "escape_25", all_actions)
+
+
+def escape_29():
+    try:
+        return watch("R")
+    finally:
+        for itemi in [0, Recording("i")]:
+            Operating("A")[0] = Operating("B")[(watch("T"), (yield 0),fail())] = watch("V")
+            break
+
+
+run(escape_29, "escape_29", all_actions)
+
+
+def escape_33():
+    for itemi in [0, Recording("i")]:
+        @Operating("D")
+        @Operating("X", (watch("T"), (yield 0),fail()))
+        def decorated():
+            pass
+        break
+
+
+run(escape_33, "escape_33", all_actions)
+
+
+def escape_37():
+    for itemo in [0, Recording("o")]:
+        for itemi in [0, Recording("i")]:
+            @Operating("D")
+            @Operating("X", (watch("T"), (yield 0),fail()))
+            def decorated():
+                pass
+            break
+        break
+
+
+run(escape_37, "escape_37", all_actions)
+
+
+def escape_41():
+    for itemo in [0, Recording("o")]:
+        try:
+            return watch("R")
+        finally:
+            for itemi in [0, Recording("i")]:
+                @Operating("D")
+                @Operating("X", (watch("T"), (yield 0),fail()))
+                def decorated():
+                    pass
+                break
+        break
+
+
+run(escape_41, "escape_41", all_actions)
+
+
+def escape_45():
+    try:
+        return watch("R")
+    finally:
+        for itemi in [0, Recording("i")]:
+            @Operating("D")
+            @Operating("X", (watch("T"), (yield 0),fail()))
+            def decorated():
+                pass
+            break
+
+
+run(escape_45, "escape_45", all_actions)
+
+
+def escape_49():
+    for itemi in [0, Recording("i")]:
+        @Operating("D")
+        @Operating("X", (watch("T"), (yield 0),fail()))
+        class Decorated:
+            pass
+        break
+
+
+run(escape_49, "escape_49", all_actions)
+
+
+def escape_53():
+    for itemo in [0, Recording("o")]:
+        for itemi in [0, Recording("i")]:
+            @Operating("D")
+            @Operating("X", (watch("T"), (yield 0),fail()))
+            class Decorated:
+                pass
+            break
+        break
+
+
+run(escape_53, "escape_53", all_actions)
+
+
+def escape_57():
+    for itemo in [0, Recording("o")]:
+        try:
+            return watch("R")
+        finally:
+            for itemi in [0, Recording("i")]:
+                @Operating("D")
+                @Operating("X", (watch("T"), (yield 0),fail()))
+                class Decorated:
+                    pass
+                break
+        break
+
+
+run(escape_57, "escape_57", all_actions)
+
+
+def escape_61():
+    try:
+        return watch("R")
+    finally:
+        for itemi in [0, Recording("i")]:
+            @Operating("D")
+            @Operating("X", (watch("T"), (yield 0),fail()))
+            class Decorated:
+                pass
+            break
+
+
+run(escape_61, "escape_61", all_actions)
+
+
+def escape_73():
+    for itemo in [0, Recording("o")]:
+        try:
+            return watch("R")
+        finally:
+            for itemi in [0, Recording("i")]:
+                Operating("a")[(yield 0)], Operating("b")[0], Operating("c")[0] = [watch("1"),watch("2"),watch("3")]
+                break
+        break
+
+
+run(escape_73, "escape_73", all_actions)
+
+
+def escape_89():
+    for itemo in [0, Recording("o")]:
+        try:
+            return watch("R")
+        finally:
+            for itemi in [0, Recording("i")]:
+                (watch("T"), (yield 0), fail())
+                break
+        break
+
+
+run(escape_89, "escape_89", all_actions)
+
+
+def paused0_5():
+    try:
+        for itemi in [0, watch("i")]:
+            Operating("b", "bad")[watch("K")] += ((yield 0), watch("V"))[1]
+            break
+    except BaseException:
+        mark("H")
+
+
+run(paused0_5, "paused0_5", all_actions)
+
+
+def paused0_21():
+    try:
+        for itemi in [0, watch("i")]:
+            @Operating("D")
+            @Operating("E","bad")
+            class Decorated((yield 0)):
+                pass
+            break
+    except BaseException:
+        mark("H")
+
+
+run(paused0_21, "paused0_21", all_actions)
+
+
+def paused0_25():
+    try:
+        for itemi in [0, watch("i")]:
+            @Operating("D")
+            @Operating("E","bad")
+            def decorated(x=(yield 0)):
+                pass
+            break
+    except BaseException:
+        mark("H")
+
+
+run(paused0_25, "paused0_25", all_actions)
+
+
+def paused1_5():
+    try:
+        for itemo in [0, watch("o")]:
+            try:
+                return watch("R")
+            finally:
+                for itemi in [0, watch("i")]:
+                    Operating("b", "bad")[watch("K")] += ((yield 0), watch("V"))[1]
+                    break
+            break
+    except BaseException:
+        mark("H")
+
+
+run(paused1_5, "paused1_5", all_actions)
+
+
+def paused1_21():
+    try:
+        for itemo in [0, watch("o")]:
+            try:
+                return watch("R")
+            finally:
+                for itemi in [0, watch("i")]:
+                    @Operating("D")
+                    @Operating("E","bad")
+                    class Decorated((yield 0)):
+                        pass
+                    break
+            break
+    except BaseException:
+        mark("H")
+
+
+run(paused1_21, "paused1_21", all_actions)
+
+
+def paused1_25():
+    try:
+        for itemo in [0, watch("o")]:
+            try:
+                return watch("R")
+            finally:
+                for itemi in [0, watch("i")]:
+                    @Operating("D")
+                    @Operating("E","bad")
+                    def decorated(x=(yield 0)):
+                        pass
+                    break
+            break
+    except BaseException:
+        mark("H")
+
+
+run(paused1_25, "paused1_25", all_actions)
+
+
+# The failing store of paused0 and paused1 without the generator.
+class Target(Operating):
+    @property
+    def x(self):
+        return Operating("old")
+
+    @x.setter
+    def x(self, value):
+        mark("store")
+        del self, value
+        fail()
+
+
+def check(fn):
+    events.clear()
+    try:
+        fn()
+    except ValueError:
+        mark("caught")
+    print("store", " ".join(events))
+
+
+def child():
+    try:
+        yield 1
+    finally:
+        mark("child")
+
+
+def delegate():
+    for item in [0, watch("it")]:
+        try:
+            return watch("ret")
+        finally:
+            match watch("subject"):
+                case _ if (watch("left"), (yield from child()))[1]:
+                    pass
+                case 1:
+                    pass
+        break
+
+
+events.clear()
+g = delegate()
+print(next(g), g.gi_yieldfrom is not None)
+g.close()
+print(g.gi_yieldfrom is None, " ".join(events))

@@ -599,6 +599,12 @@ nine strings and nine substrings with eight pairs of bounds, and each argument e
   so inactive blocks have nothing to release. Inner loops go first. Loops in the returning
   `finally` block and the block's own values go before the pending return, loops around it
   afterwards. D-10 allows at most one pending return. This adds no writes to `cur1` on normal paths.
+  A close that clears the suspended frame without resuming walks its slots last to first.
+  After the locals come the iterators and synthetic variables in nesting order, then `ret`,
+  then the holds in `finally` blocks, then the expression temporaries in number order.
+  Siblings have no live holds together and D-10 rules out a loop in a `finally` enclosing a
+  new pending return. One layout serves every yield. A frame object that takes ownership
+  takes the slots in the same order.
 * 3c: the cycle collector and weak references, model first: C-3-12, which closes task 3; with it,
   a caught exception keeps its frame's locals (RL-222, D-12; done 2026-11-23).
 * Lines: a frame's line is its statement's first line; CPython gives the failing instruction's,

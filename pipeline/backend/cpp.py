@@ -629,7 +629,7 @@ class Emitter:
         # -1 for a name with no variable (never bound). A cell of the frame need not be one of co_cellvars: a variable that
         # only an inlined comprehension reads or assigns is a cell here (the comprehension is a function of its own) and a
         # fast local in CPython (PEP 709).
-        frame_locals = [*c.varnames, *(n for n in c.cellvars if n not in c.varnames), *c.freevars]
+        frame_locals = _frame_locals(c)
         frame_cells = {*c.cellvars, *c.freevars}
         internal = {public[p.name]: p.name for p in params}
         named = [*names, *(n for n in cellvars if n not in names), *freevars]
@@ -688,7 +688,7 @@ class Emitter:
         # traceback through the enclosing call); its own record is not on the frame chain (review G15 #2)
         self.inlined = bool(dict(c.meta).get("inlined", False)) and not (self.prelude or self.unseen)
         params = [p.name for p in self.param_order(c)]
-        frame_locals = [*c.varnames, *(n for n in c.cellvars if n not in c.varnames), *c.freevars]
+        frame_locals = _frame_locals(c)
         self.vars = {n: cpp_name(n) for n in frame_locals}
         if c.kind == "module":
             head = f"rt::Ref {fn.entry}(rt::Module* m) {{"
@@ -842,6 +842,7 @@ class Emitter:
         moved = {p.name for p in c.params if moved_on_use(p.name, self.hidden)}
         stack = sorted((_synthetic_stored(c.body, self.hidden) | moved) & self.hidden, key=_creation, reverse=True)
         temps = sorted((n for n in self.slots if _TEMP.match(n)), key=lambda n: int(n[1:]), reverse=True)
+        self.order_slots(frame_locals, temps)
         guard = ", ".join(["", *(self.vars[n] for n in frame_locals)])
         out = [f"// generator {c.qualname}  ({self.filename}:{c.first_line}): one resume",
                f"static Ref {fn.entry}_resume(rt::Generator* gen1) {{",
@@ -897,6 +898,43 @@ class Emitter:
             out.append(f"    {self.vars[n]} = rt::make_cell({self.vars[n]}.get());" if n in params else f"    {self.vars[n]} = rt::make_cell();")
         out += ["    return made;", "}"]
         return out
+
+    def order_slots(self, frame_locals: list[str], temps: list[str]) -> None:
+        """clear_frame walks backwards. A statement can suspend with the enclosing loops' holds and synthetic
+        variables below its expression temporaries. Enter those holds in nesting order, each synthetic at its
+        first store (later stores include its cleanup). Siblings never have live holds together. D-10 forbids a
+        return inside a finally, so no loop in a finally can enclose a new pending return: all such blocks fit
+        above the one ret slot. The two copies of a finally use the same slots."""
+        stack: dict[str, bool] = {}
+
+        def walk(body: tuple[G.Stmt, ...], final: bool) -> None:
+            for s in body:
+                if isinstance(s, G.Store) and s.ref.id in self.hidden:
+                    stack.setdefault(self.vars[s.ref.id], final)
+                elif isinstance(s, (G.If, G.IfEnd, G.Loop)):
+                    if isinstance(s, G.Loop):
+                        for h in s.holds:
+                            if self.tn(h.n) in self.slots:
+                                stack[self.tn(h.n)] = final
+                    walk(s.body, final)
+                    walk(s.orelse, final)
+                elif isinstance(s, G.Try):
+                    walk(s.body, final)
+                    for handler in s.handlers:
+                        walk(handler.match, final)
+                        walk(handler.body, final)
+                    walk(s.orelse, final)
+                    walk(s.finalbody, True)
+
+        walk(self.code.body, False)
+        order = [self.vars[n] for n in frame_locals if self.vars[n] not in stack]
+        order.extend(name for name, final in stack.items() if not final)
+        if "ret" in self.slots:
+            order.append("ret")
+        order.extend(name for name, final in stack.items() if final)
+        order.extend(name for name in reversed(temps) if name not in stack)
+        assert len(order) == len(self.slots) and set(order) == self.slots.keys()
+        self.slots = {name: i for i, name in enumerate(order)}
 
     def slot(self, name: str) -> str:
         self.slots.setdefault(name, len(self.slots))
@@ -2055,7 +2093,7 @@ class Emitter:
                 return (f"rt::make_function({fn.cname}, {fn.entry}, M, {a(defaults)}, {a(kwdefaults)}, "
                         f"{{{cells}}}, {a(annotate)})")
             case G.Yield() | G.YieldFrom():
-                return 'throw rt::NotImplemented("yield (step 3b: generators)")'
+                raise Unsupported(f"yield outside a generator in {self.code.qualname}")
         return f"(throw rt::NotImplemented({c_string(f'the operation {type(o).__name__} in compiled code')}), Ref{{}})"
 
 
@@ -2299,7 +2337,7 @@ def _temp_slots(code: G.Code, live_at: dict[int, frozenset[int]]) -> dict[int, i
     shares their storage."""
     slots: dict[int, int] = {}
     method_pairs = _method_pairs(code.body)
-    middles = _chain_middles(code.body)
+    swapped = _swapped_results(code.body)
 
     def region(body: tuple[G.Stmt, ...], base: int) -> int:
         own = _assigned(body)
@@ -2321,7 +2359,8 @@ def _temp_slots(code: G.Code, live_at: dict[int, frozenset[int]]) -> dict[int, i
         # (SWAP 2, COPY 2). It takes its slot above the older temporaries live where it is assigned and below the newer ones:
         # the left operand, and the operands of the operation that makes it, which are let go of as it is assigned and
         # stand above the left one already
-        for m in middles:
+        # The same SWAP puts an augmented store's result below its owner and key.
+        for m in swapped:
             if m in before:
                 newer = {p for p in before[m] if p > m}
                 before[m] = before[m] - newer
@@ -2373,8 +2412,8 @@ def _method_pairs(body: object) -> dict[int, int]:
     return out
 
 
-def _chain_middles(body: object) -> set[int]:
-    """The temporaries of chained comparisons' middle operands, in a body and the blocks inside it: the right operand of a
+def _swapped_results(body: object) -> set[int]:
+    """The temporaries numbered below earlier operands: an augmented store's result or the right operand of a
     comparison whose number is below its left operand's, which only to-anf's numbering of a chain gives (number_chain; any
     other comparison's right operand is made, and numbered, after its left one). Code objects inside are not entered."""
     out: set[int] = set()
@@ -2383,12 +2422,14 @@ def _chain_middles(body: object) -> set[int]:
     if isinstance(body, G.Let) and isinstance(body.op, G.Compare) and isinstance(body.op.a, G.Temp) \
             and isinstance(body.op.b, G.Temp) and body.op.b.n < body.op.a.n:
         out.add(body.op.b.n)
+    if isinstance(body, G.Let) and isinstance(body.op, G.InPlace):
+        out.add(body.t.n)
     if isinstance(body, tuple):
         for x in body:
-            out |= _chain_middles(x)
+            out |= _swapped_results(x)
     elif dataclasses.is_dataclass(body) and not isinstance(body, type):
         for f in dataclasses.fields(body):
-            out |= _chain_middles(getattr(body, f.name))
+            out |= _swapped_results(getattr(body, f.name))
     return out
 
 
@@ -2418,6 +2459,16 @@ def _synthetic_stored(body: tuple[G.Stmt, ...], hidden: frozenset[str]) -> set[s
 def _creation(name: str) -> int:
     digits = len(name) - len(name.rstrip("0123456789"))
     return int(name[-digits:]) if digits else -1
+
+
+def _frame_locals(c: G.Code) -> list[str]:
+    names = [*c.varnames, *(n for n in c.cellvars if n not in c.varnames), *c.freevars]
+    if c.kind == "generator":
+        # A suspended frame object takes the physical slots, a running one the guard's. Keep the same
+        # prefix for the code record's local indices in both, including the generator expression's .0.
+        stack = _hidden(c) - {p.name for p in c.params if p.public}
+        names.sort(key=stack.__contains__)
+    return names
 
 
 def _hidden(code: G.Code) -> frozenset[str]:

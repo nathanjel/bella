@@ -1,0 +1,85 @@
+# mypy: ignore-errors
+import gc
+import sys
+import weakref
+
+exiting = False
+sys.last_value = []
+events = []
+refs = []
+shared = None
+
+
+def mark(s):
+    if exiting:
+        print(s)
+    else:
+        events.append(s)
+
+
+class Token:
+    def __init__(self, name):
+        self.name = name
+
+    def __del__(self):
+        mark("-" + self.name)
+
+    def __enter__(self):
+        mark("+" + self.name)
+
+    def __exit__(self, *args):
+        mark("exit" + self.name)
+
+    def __setitem__(self, key, value):
+        mark("store" + self.name)
+
+    def __call__(self, value):
+        mark("apply" + self.name)
+        return value
+
+
+def watch(name):
+    def gone(ref):
+        mark("w" + name)
+    obj = Token(name)
+    refs.append(weakref.ref(obj, gone))
+    return obj
+
+
+def run(fn, label, active):
+    global shared
+    for action in (("close",) if active else ("close", "del", "cycle", "throw", "send")):
+        events.clear()
+        shared = iter([0, watch("shared")])
+        cycle = []
+        stream = fn(cycle)
+        if action == "cycle":
+            cycle.append(stream)
+        del cycle
+        next(stream)
+        mark("pause")
+        if action == "close":
+            stream.close()
+        elif action == "throw":
+            try:
+                stream.throw(GeneratorExit)
+            except GeneratorExit:
+                mark("raised")
+        elif action == "send":
+            try:
+                stream.send(2)
+            except StopIteration:
+                mark("stop")
+        del stream
+        if action == "cycle":
+            gc.collect()
+        mark("out")
+        shared = None
+        print(label, action, " ".join(events))
+    # finalize_modules_delete_special releases this list while refs and the globals are still alive.
+    if not active:
+        shared = iter([0, watch("shared")])
+        stream = fn([])
+        next(stream)
+        sys.last_value.append((shared, stream))
+        shared = None

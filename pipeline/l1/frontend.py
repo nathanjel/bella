@@ -2594,8 +2594,11 @@ def _yields(body: list[ast.stmt]) -> bool:
     def walk(n: ast.AST) -> bool:
         if isinstance(n, (ast.Yield, ast.YieldFrom)):
             return True
-        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)):
-            return False
+        # Only the body belongs to the new frame. Decorators have already been lifted into assignments.
+        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+            return any(walk(d) for d in (*n.args.defaults, *n.args.kw_defaults) if d is not None)
+        if isinstance(n, ast.ClassDef):
+            return any(walk(b) for b in n.bases) or any(walk(k.value) for k in n.keywords)
         return any(walk(c) for c in ast.iter_child_nodes(n))
     return any(walk(s) for s in body)
 

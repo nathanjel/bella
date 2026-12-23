@@ -21,6 +21,45 @@ SHOW = """def show(f):
 """
 
 PROGRAMS: list[tuple[str, str]] = [
+    ("yield in a definition", r"""
+def base():
+    class C((yield "base")):
+        pass
+    return C.__base__ is object
+def keyword():
+    class C(metaclass=(yield "meta")):
+        pass
+    return type(C) is type
+def default():
+    def inner(x=(yield "pos")):
+        yield x
+    return next(inner())
+def kwdefault():
+    def inner(*, x=(yield "kw")):
+        return x
+    return inner()
+def anonymous():
+    return (lambda x=(yield "lambda"): x)()
+def delegated():
+    def inner(x=(yield from default())):
+        return x
+    return inner()
+for fn, value in ((base, object), (keyword, type), (default, 1), (kwdefault, 2), (anonymous, 3), (delegated, 4)):
+    g = fn()
+    print(next(g))
+    try:
+        g.send(value)
+    except StopIteration as e:
+        print(e.value)
+    g = fn()
+    print(next(g))
+    g.close()
+def nested():
+    def inner():
+        yield 1
+    return next(inner())
+print(nested())
+"""),
     ("messages", SHOW + r"""
 import types
 class E(Exception):
