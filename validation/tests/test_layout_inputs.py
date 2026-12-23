@@ -60,6 +60,7 @@ def _damage(value: Any) -> Iterator[Any]:
 
 @pytest.mark.parametrize("body", [
     "return a(b, k=c)",
+    "try:\n    a[0] = a[1] = b()\nexcept Exception as e:\n    b[0] = b[1] = c()\nfinally: c()",
     "if a and b: return a+b",
     "for i in a:\n    try:\n        b[0] = b[(yield i)] = c()\n    except Exception: yield b\n    finally: c()",
 ])
@@ -71,6 +72,30 @@ def test_shapes(body: str) -> None:
     for wrong in _damage(p):
         with pytest.raises(V.InvalidLayout):
             V.check(c, wrong, cuts, paths)
+
+
+def test_native_try_types_and_sources() -> None:
+    class Name(str):
+        pass
+
+    class Names(tuple[str, ...]):
+        pass
+
+    c = _function("try:\n    a[0] = a[1] = b()\nexcept Exception as e:\n    b[0] = b[1] = c()\nfinally: c()")
+    p = _accepted(c)
+    path, entry = next(iter(p.native.items()))
+    handler, = entry.before_delete
+    assert handler and entry.to_handlers and entry.to_finally
+    for wrong in (replace(entry, to_handlers=Names(entry.to_handlers)),
+                  replace(entry, to_finally=tuple(map(Name, entry.to_finally))),
+                  replace(entry, before_delete=(Names(handler),)),
+                  replace(entry, before_delete=(tuple(map(Name, handler)),))):
+        assert wrong == entry
+        with pytest.raises(V.InvalidLayout, match="native"):
+            V.check(c, replace(p, native={path: wrong}), frozenset(), V.CodePaths(c))
+    # A consistent omission from all lists must still disagree with the L2 stores.
+    with pytest.raises(V.InvalidLayout, match="native"):
+        V.check(c, replace(p, native={path: L.NativeTry((), (), ((),))}), frozenset(), V.CodePaths(c))
 
 
 def test_barrier_source() -> None:

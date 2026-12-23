@@ -1,0 +1,12 @@
+{
+ "case": "C-2-10_try_parts_hidden.py",
+ "clause": "C-2-10",
+ "spec": "section 2 (synchronous finalisation, in CPython's order, on leaving the parts of a try statement)",
+ "status": "P1",
+ "source": "Python/codegen.c (codegen_try_finally, codegen_try_except), Python/ceval.c (exception_unwind)",
+ "recorded_with": "3.15.2",
+ "authoritative": true,
+ "stdout": "body | -first handler finally\nelse | -second -first finally caught\nhandler | handler -class finally caught\ntest | -test finally caught\nmatch | -subject finally outer handler\nassignment | -value finally outer finally -target caught\nwith | enter exit -manager finally caught\nreturn | inner finally -decorator -return finally caught\naugmented | finally -key -container outer handler\ncaller | -unhandled caught\nloop | -in loop break caught\nclose | close -waiting finally\nthrow | throw -waiting finally caught\nexhaust | exhaust -waiting finally caught\n",
+ "stderr": "",
+ "exit_code": 0
+}

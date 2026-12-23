@@ -72,6 +72,13 @@ class Loop:
 
 
 @dataclass(frozen=True)
+class NativeTry:
+    to_handlers: tuple[str, ...]              # the body alone, before the first match
+    to_finally: tuple[str, ...]               # everything inside the outer catch
+    before_delete: tuple[tuple[str, ...], ...]  # per handler, before clearing a user name
+
+
+@dataclass(frozen=True)
 class Layout:
     code_path: Path
     barriers: frozenset[int]                   # from typed selection, top-level statement indices
@@ -87,6 +94,7 @@ class Layout:
     escape: tuple[int, ...]                    # uncaught generator error, before stack
     scopes: dict[Path, Scope]
     loops: dict[Path, Loop]
+    native: dict[Path, NativeTry]
     finals: dict[Path, Drops]                  # generator exception leaving try for finally
     handlers: dict[Path, Drops]                # generator exception leaving handler chain
     steps: dict[Path, Step]
@@ -162,7 +170,8 @@ def blocks(body: Body, path: Path = ("body",), scoped: bool = True) -> Iterator[
         Obligation("terminates", "Finite tree walks, decreasing sets of unplaced slots and candidate truths."),
     ), status="tested", discharge=Discharge.TESTED,
     evidence=("validation/tests/test_layout_plan.py", "refmodel/tests/test_layout.py", "pipeline/tests/test_temp_slots.py",
-              "pipeline/tests/test_generator_close_order.py", "pipeline/tests/test_loop_edge.py", "make slice"),
+              "pipeline/tests/test_generator_close_order.py", "pipeline/tests/test_loop_edge.py",
+              "pipeline/tests/test_try_parts_hidden.py", "make slice"),
 ))
 def layout_pass(code: G.Code) -> Layout:
     """The registry has no unit context or typed resumes."""
@@ -186,6 +195,7 @@ def layout(code: G.Code, barriers: frozenset[int] = frozenset(), *,
     pending = _returns_through_finally(code.body)
     scopes: dict[Path, Scope] = {}
     loops: dict[Path, Loop] = {}
+    native: dict[Path, NativeTry] = {}
     finals: dict[Path, Drops] = {}
     handlers: dict[Path, Drops] = {}
     steps: dict[Path, Step] = {}
@@ -241,16 +251,25 @@ def layout(code: G.Code, barriers: frozenset[int] = frozenset(), *,
                     drops = clears(s.body) if folded else (*reversed(refs(s.body)), *names)
                     drops += tuple(slots[h.n] for h in s.holds)
                 loops[here] = Loop(s.holds, drops, folded)
-            if gen and isinstance(s, G.Try) and _yields((s,)):
+            if isinstance(s, G.Try):
                 index[id(s)] = here
+                # The catch that runs finally encloses the handlers (their tests too) and else.
+                # Do one newest-first walk over the union, excluding the finally itself.
+                covered = s.body + tuple(st for h in s.handlers for st in (*h.match, *h.body)) + s.orelse if s.finalbody else ()
+                if not (gen and _yields((s,))):
+                    # A program can rebind an except-as name. The private name in the expansion
+                    # of with still holds the handled exception, so deleting it cannot end a value.
+                    cleanup = tuple(synthetic(h.body) if h.name and h.name.id not in hidden else () for h in s.handlers)
+                    native[here] = NativeTry(synthetic(s.body) if s.handlers else (), synthetic(covered), cleanup)
+                    continue
                 if s.finalbody:
-                    finals[here] = clears(s.body + tuple(st for h in s.handlers for st in (*h.match, *h.body)) + s.orelse)
+                    finals[here] = clears(covered)
                 if s.handlers:
                     matching = {n for h in s.handlers for n in _assigned(h.match)}
                     handlers[here] = (*sorted(matching, reverse=True), *clears(tuple(st for h in s.handlers for st in h.body)))
     order = _generator(code, frame, pending, persistent, hidden) if gen else ()
     return Layout(code_path, barriers, slots, views, truths, frozenset(bound), moves, frame, stack, pending, order,
-                  tuple(sorted(persistent, reverse=True)), scopes, loops, finals, handlers, steps, index)
+                  tuple(sorted(persistent, reverse=True)), scopes, loops, native, finals, handlers, steps, index)
 
 
 def _generator(code: G.Code, frame: tuple[str, ...], pending: bool, persistent: set[int],

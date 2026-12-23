@@ -358,10 +358,20 @@ static Ref f_fib(rt::PyFunction* fn, rt::Args args) {
   bare `raise` re-raises it, a new exception takes it as `__context__`) and then
   `rt::rethrow`s it (RL-192, RL-193). A loop's held iterator is released where L2 says.
   `except ... as e`'s `e = None; del e` cannot raise and is written inline on every way out of
-  the handler. Without a `finally` on the way, `return` releases the loops' holds and returns.
+  the handler. On exception its catch first clears the handler body's synthetic variables
+  where the name is the program's. The private exception name in the expansion of a `with`
+  still holds the handled exception, so deleting it cannot end a value.
+  Without a `finally` on the way, `return` releases the loops' holds and returns.
   When a return can reach the normal copy of the `finally` block, a catch there clears the block's
   synthetic variables after its temporaries have unwound, then empties `ret` if the completion
   was a return (RL-1331). A handler inside the block can catch a raise and let the return continue.
+* The two native catches of a `try` have their lists in `NativeTry` (C-2-10). Before testing
+  the first handler, clear the synthetic variables stored in the body. Before entering the
+  exceptional copy of `finally`, clear those of the whole statement up to that block, including
+  every handler's test and body and the `else`. The region's `Ref`s have unwound already.
+  Each list runs newest first, including stores in nested regions. A generator uses the same
+  catches where the statement cannot suspend. Where it can, the generator's rows give the
+  drops. The layout checker derives the extent and order of each list from the L2 stores.
 * The frontend's synthetic variables are what CPython keeps on its stack (a `with` statement's
   manager, a match subject, an inlined comprehension's iterator and result): when an exception
   leaves the function, a `StackValues` guard drops them, newest first, after the temporaries and
@@ -385,15 +395,18 @@ These choices still belong to `pipeline/backend/cpp.py`.
   Comparison and counted-range windows can skip materialisation and releases, introduce
   flags and counters or pass a counter into a comprehension. The counted hit drops moved
   arguments in descending order before the callable.
-* It places the truth and end tests of branches. It names the unpacking array and
-  prints the source drop and target moves specified by the unpack row. It supplies
-  counter variables to the iterator step and inlined comprehension where the window
-  selected them. It supplies the active exception for `prep_reraise_star`. A raise
-  borrows its operands through the throw.
-* It chooses native catches or flat rows, their scopes and parents, and loop and completion
+* It prints the operation rows for bound tests, move or share, stores and deletes,
+  omitted, held or ordinary releases, method helpers that may empty a receiver,
+  call masks, iterators and closures. It places the truth and end tests of branches.
+  It names the unpacking array and prints the source drop and target moves in source
+  order specified by the unpack row. It supplies counter variables to the iterator
+  step and inlined comprehension where the window selected them. It supplies the
+  active exception for `prep_reraise_star`. A raise borrows its operands through the throw.
+* It prints native catches or flat rows from the plan and chooses their scopes,
+  parents and the loop and completion
   flags. It follows exits inside out, preserving holds on continue, clearing match results,
   binding and deleting exception names, restoring handling state, and routing returns
-  directly or through `ret` and a final jump. It chooses the hidden list on each path,
+  directly or through `ret` and a final jump. It reads the planned lists and chooses
   when to cancel a pending return and when to retain or rethrow an exception.
 * It numbers generator aliases, integer slots and rows. It partitions loop drops around
   final blocks, combines final clears, conditional return cancellation and loop cleanup

@@ -1,0 +1,13 @@
+def f():
+    for _ in range(1):
+        try:
+            pass
+        except TypeError:
+            pass
+        else:
+            @D()
+            @(1 / 0)
+            def g():
+                pass
+        finally:
+            break

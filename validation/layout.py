@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from pipeline.l2 import grammar as G
 from pipeline.l2 import wf
 from pipeline.l2.resolve import moved_on_use
-from pipeline.l4.layout import Body, Drops, Layout, Loop, Path, Scope, Step
+from pipeline.l4.layout import Body, Drops, Layout, Loop, NativeTry, Path, Scope, Step
 
 
 class InvalidLayout(Exception):
@@ -190,7 +190,7 @@ def _shape(p: Layout, barriers: frozenset[int], length: int) -> None:
     _require(_distinct(p.generator, lambda k: k is None or _drop(k)) and _distinct(p.escape, _number), (), "generator slots")
     _require(type(p.index) is dict and all(_number(k) and _path(v) for k, v in p.index.items()), (), "source index")
     _require(type(p.bound) is frozenset and all(map(_path, p.bound)), (), "bound marks")
-    for table in (p.moves, p.scopes, p.loops, p.finals, p.handlers, p.steps):
+    for table in (p.moves, p.scopes, p.loops, p.native, p.finals, p.handlers, p.steps):
         _require(type(table) is dict and all(map(_path, table)), (), "layout paths")
     for path, positions in p.moves.items():
         _require(_distinct(positions, lambda i: type(i) is int and -1 <= i < 64), path, "move positions")
@@ -201,6 +201,10 @@ def _shape(p: Layout, barriers: frozenset[int], length: int) -> None:
     for path, loop in p.loops.items():
         _require(type(loop) is Loop and type(loop.folded) is bool and _distinct(loop.unwind, _drop)
                  and _distinct(loop.holds, lambda t: type(t) is G.Temp and _number(t.n) and _name(t.type)), path, "loop holds or drops")
+    for path, entry in p.native.items():
+        _require(type(entry) is NativeTry and _distinct(entry.to_handlers, _name)
+                 and _distinct(entry.to_finally, _name) and type(entry.before_delete) is tuple
+                 and all(_distinct(row, _name) for row in entry.before_delete), path, "native try entries")
     for rows in (p.finals, p.handlers):
         for path, drops in rows.items():
             _require(_distinct(drops, _drop), path, "generator exception rows")
@@ -227,6 +231,7 @@ def check(code: G.Code, plan: Layout, barriers: frozenset[int], paths: CodePaths
     declarations_ok: dict[Path, bool] = {}
     scopes: set[Path] = set()
     loops: set[Path] = set()
+    native: dict[Path, NativeTry] = {}
     finals: dict[Path, Drops] = {}
     handlers: dict[Path, Drops] = {}
     index: dict[int, Path] = {}
@@ -367,13 +372,18 @@ def check(code: G.Code, plan: Layout, barriers: frozenset[int], paths: CodePaths
                     chain.include(handler)
                 whole.include(other)
                 flat = gen and (whole.suspends or final.suspends)
+                index[id(s)] = here
                 if flat:
-                    index[id(s)] = here
                     if s.finalbody:
                         finals[here] = whole.drops()
                     if parts:
                         matches = {t for test, _ in parts for t in test.local}
                         handlers[here] = (*sorted(matches, reverse=True), *chain.drops())
+                else:
+                    cleanup = tuple(_newest(parts[j][1].stores) if h.name and h.name.id not in hidden else ()
+                                    for j, h in enumerate(s.handlers))
+                    native[here] = NativeTry(_newest(tried.stores) if parts else (),
+                                             _newest(whole.stores) if s.finalbody else (), cleanup)
                 for name, part in (("body", tried), ("orelse", other), ("finalbody", final)):
                     declarations((*here, name), part)
                     b.include(part, nested=True)
@@ -400,6 +410,7 @@ def check(code: G.Code, plan: Layout, barriers: frozenset[int], paths: CodePaths
         # A generator uses distinct logical numbers even in a native subregion.
         _require(numbers.isdisjoint(enclosing) and all(n > 0 for n in numbers), path, "declaration hides enclosing slot")
     _require(p.scopes.keys() == scopes and loops == p.loops.keys(), (), "unused scope or loop")
+    _require(p.native == native, (), "native try entries")
     _require(p.finals == finals and p.handlers == handlers, (), "generator exception rows")
     _require(p.index == index, (), "source index")
     _require(p.bound == bound, (), "bound marks")

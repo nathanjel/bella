@@ -1,0 +1,53 @@
+# mypy: ignore-errors
+events = []
+note = events.append
+
+
+class Token:
+    def __init__(self, name):
+        self.name = name
+
+    def __del__(self):
+        events.append("-" + self.name)
+
+    def __call__(self, obj):
+        return obj
+
+    def __enter__(self):
+        note("entered")
+
+    def __exit__(self, *args):
+        note("exit")
+
+    def __getitem__(self, key):
+        return Token("old")
+
+    def __setitem__(self, key, value):
+        del self, key, value
+        note("setter")
+        raise ValueError
+
+
+def fail():
+    raise ValueError
+
+
+def run(fn, label, action):
+    events.clear()
+    try:
+        if action == "call":
+            fn()
+        else:
+            stream = fn()
+            next(stream)
+            note("paused")
+            if action == "close":
+                stream.close()
+            elif action == "throw":
+                stream.throw(ValueError)
+            else:
+                for _ in stream:
+                    note("again")
+    except (ValueError, StopIteration):
+        note("caller")
+    print(label, action, "|", " ".join(events))

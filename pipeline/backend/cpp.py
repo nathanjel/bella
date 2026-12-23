@@ -1486,7 +1486,7 @@ class Emitter:
             self.add(indent, f"cur1 = {ex.restore};")
 
     def try_(self, s: G.Try, indent: int) -> None:
-        if self.flat and id(s) in self.plan.index:
+        if self.flat and self.plan.index[id(s)] not in self.plan.native:
             self.flat_try(s, indent)
             return
         if self.flat:                            # a case label may follow: what it declares stays in a block of its own
@@ -1511,12 +1511,12 @@ class Emitter:
         self.add(indent + 1, f"int {flag} = 0;                            // how the try was left")
         self.add(indent + 1, "try {")
         self.exits.append(ex)
-        self.try_handlers(G.Try(s.body, s.handlers, s.orelse), indent + 2)
+        self.try_handlers(s, indent + 2)
         self.exits.pop()
         e = self.aux("e")
         self.add(indent + 1, f"}} catch (rt::PyError& {e}) {{")
         self.add(indent + 2, f"frame.arrived({e});                     // recorded where it arrived (RL-221)")
-        for name in self.plan.scope(s.body).hidden:
+        for name in self.plan.native[self.plan.index[id(s)]].to_finally:
             self.add(indent + 2, f"{self.vars[name]} = rt::none_ref();")   # stack values (RL-186)
         self.add(indent + 2, f"rt::Handling {self.aux('h')}({e}.exc);")
         self.handling.append(None)
@@ -1558,14 +1558,14 @@ class Emitter:
         self.region(s.body, indent + 1)
         self.add(indent, f"}} catch (rt::PyError& {e}) {{")
         self.add(indent + 1, f"frame.arrived({e});                     // recorded where it arrived (RL-221)")
-        synthetic = self.plan.scope(s.body).hidden
+        synthetic = self.plan.native[self.plan.index[id(s)]].to_handlers
         for name in synthetic:                   # stack values die during unwinding (RL-186)
             self.add(indent + 1, f"{self.vars[name]} = rt::none_ref();")
         if s.orelse:
             self.add(indent + 1, f"{raised} = true;")
         self.add(indent + 1, f"rt::Handling {self.aux('h')}({e}.exc);")
         self.handling.append(e)
-        self.handlers(s.handlers, 0, e, indent + 1)
+        self.handlers(s, 0, e, indent + 1)
         self.handling.pop()
         self.add(indent, "}")
         if s.orelse:
@@ -1573,11 +1573,11 @@ class Emitter:
             self.region(s.orelse, indent + 1)
             self.add(indent, "}")
 
-    def handlers(self, handlers: tuple[G.Handler, ...], i: int, exc: str, indent: int) -> None:
-        if i == len(handlers):
+    def handlers(self, s: G.Try, i: int, exc: str, indent: int) -> None:
+        if i == len(s.handlers):
             self.add(indent, f"rt::rethrow({exc});")
             return
-        h = handlers[i]
+        h = s.handlers[i]
         self.add(indent, "{")
         self.region(h.match, indent + 1) if h.match else None
         matched = self.aux("h")
@@ -1596,6 +1596,9 @@ class Emitter:
             self.region(h.body, indent + 3)
             self.exits.pop()
             self.add(indent + 2, "} catch (...) {")
+            # The handler may have rebound its name. Unwind the stack before clearing that local.
+            for name in self.plan.native[self.plan.index[id(s)]].before_delete[i]:
+                self.add(indent + 3, f"{self.vars[name]} = rt::none_ref();")
             for st in cleanup:
                 self.stmt(st, indent + 3)
             self.add(indent + 3, "throw;")
@@ -1606,7 +1609,7 @@ class Emitter:
         else:
             self.region(h.body, indent + 2)
         self.add(indent + 1, "} else {")
-        self.handlers(handlers, i + 1, exc, indent + 2)
+        self.handlers(s, i + 1, exc, indent + 2)
         self.add(indent + 1, "}")
         self.add(indent, "}")
 

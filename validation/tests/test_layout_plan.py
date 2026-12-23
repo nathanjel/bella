@@ -137,6 +137,48 @@ def test_suspension_order_and_exception_rows() -> None:
         _reject(c, replace(plan, stack=()), "hidden guard")
 
 
+def test_native_try_entries() -> None:
+    # The same native catches are used inside a generator when this try cannot suspend.
+    for prefix in ("", "yield a\n"):
+        c = _function(prefix + """try:
+    @a()
+    @b()
+    def f(): pass
+except a as e:
+    b[0] = b[1] = c()
+except b:
+    @c()
+    def g(): pass
+else:
+    @a()
+    @c()
+    class C: pass
+finally:
+    @b()
+    def last(): pass""")
+        plan = _accepted(c)
+        path, entry = next(iter(plan.native.items()))
+        assert len(entry.to_handlers) == 2 and len(entry.to_finally) == 6
+        _reject(c, replace(plan, native={}), "native")
+        for field in ("to_handlers", "to_finally"):
+            names = getattr(entry, field)
+            damaged = [names[:i] + names[i + 1:] for i in range(len(names))]
+            damaged.extend(names[:i] + names[i:i + 2][::-1] + names[i + 2:] for i in range(len(names) - 1))
+            for drops in damaged:
+                wrong = replace(entry, **{field: drops})
+                _reject(c, replace(plan, native={path: wrong}), "native")
+        # A named handler uses its own scope before deleting the exception name.
+        body = (*path, "handlers", 0, "body")
+        assert entry.before_delete == (plan.scopes[body].hidden, ())
+        wrong = replace(entry, before_delete=((), ()))
+        _reject(c, replace(plan, native={path: wrong}), "native")
+        scope = replace(plan.scopes[body], hidden=())
+        _reject(c, replace(plan, scopes={**plan.scopes, body: scope}), "hidden exception order")
+    # A with statement's generated handler has no user name to clear.
+    plan = _accepted(_function("with a:\n    b()"))
+    assert all(not any(row.before_delete) for row in plan.native.values())
+
+
 def test_generator_row_spanning_a_native_handler() -> None:
     # C-3-15's closable. The combined row names even the inactive slots of the native handler.
     c = _function("try:\n    yield a\nexcept GeneratorExit:\n    b(c)\nfinally:\n    c()")
@@ -192,6 +234,7 @@ if __name__ == "__main__":
     test_loop_and_suspend()
     test_origins_and_failure_before_assignment()
     test_suspension_order_and_exception_rows()
+    test_native_try_entries()
     test_generator_row_spanning_a_native_handler()
     test_checked_build_has_its_own_lowering_keys()
     test_checked_emission_of_preludes_and_examples()
