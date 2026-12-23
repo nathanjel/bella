@@ -127,6 +127,7 @@ C-6-37_a_comparison_that_changes_the_dict.py
 C-6-38_floats_in_every_place.py
 C-6-40_strs_compared_and_walked.py
 C-6-42_float_power_and_an_int_with_a_float.py
+C-6-45_comprehensions_over_range.py
 C-7-01_hash_and_hmac_surface.py
 C-7-02_traceback_formats_module_not_found.py
 C-7-05_core_data_collections_itertools_functools.py
@@ -233,6 +234,7 @@ C-8-29_a_modules_globals.py
 C-8-30_a_modules_attributes.py
 C-8-31_a_sequence_repeated_to_a_size_no_host_has.py
 C-8-32_arguments_that_are_no_utf_8.py
+C-8-33_a_staged_texts_compiler_warnings.py
 C-9-01_cyclic_disposal_order.py
 C-9-02_cyclic_resurrection.py
 C-9-03_refcount_disposal_order.py

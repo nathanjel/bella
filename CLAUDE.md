@@ -92,7 +92,9 @@ CPUs (2026-11-13), of which the compiled corpus is 42 and pytest 24.
 Tests must not depend on their order or on running alone: one that does passes serially and
 fails on a worker.
 
-So the full set is not run per step (the author's decision, 2026-11-13; `docs/DECISIONS.md`). Per
+So the full set is not run per step (the author's decision, 2026-11-13, tightened 2026-12-23:
+the conformance corpus and the whole test suite run once a day, by CI, and not per batch;
+`docs/DECISIONS.md`). Per
 step: the new or changed case on the legs it should pass; the test modules of the area touched;
 `make lint` (and a cold mypy on a new case) and `make verify`; `python tools/missing_names.py` when
 a name was added, and then also the tests that hold a stop by name, since one of them may have
