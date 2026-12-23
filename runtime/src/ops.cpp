@@ -2959,9 +2959,9 @@ void dict_merge(Obj target, Obj mapping, Obj func) {
     });
 }
 
-void list_append(Obj list, Obj value) {
-    incref(value);
+void list_append(Obj list, Obj value) {          // _PyList_AppendTakeRef: a growth that fails leaves the item's count as it was (RL-1356)
     static_cast<List*>(list.object())->items.push_back(value);
+    incref(value);
 }
 // PyObject_LengthHint, for the generic extend (list(x), tuple(x)): __len__ (a TypeError from it
 // set aside), else __length_hint__ (a TypeError or NotImplemented: no hint); only an object of a
