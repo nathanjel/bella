@@ -385,14 +385,6 @@ Ref getset_delete(Obj self, Args a) {
 }
 }  // namespace
 
-// ---- attribute errors carry name and obj (CPython 3.10+) ----
-void raise_attribute_error(Obj obj, const Str* name, const std::string& message) {
-    Ref exc = invoke(Obj::of(exception_class("AttributeError")), {str_new(message).get()});
-    set_exception_field(exc.get(), "name", Obj::of(name));
-    set_exception_field(exc.get(), "obj", obj);
-    raise(exc.get());
-}
-
 // ---- attribute access on classes (type_getattro) ----
 // With suppress, a name nothing provides is Unset and no AttributeError is made (_Py_type_getattro_impl's
 // suppress_missing_attribute, which PyObject_GetOptionalAttr asks for; RL-1082); a metaclass's __getattr__ is still called

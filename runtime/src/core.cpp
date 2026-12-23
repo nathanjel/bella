@@ -1487,7 +1487,8 @@ Handling::~Handling() {
     decref(e);
 }
 
-void raise(Obj exc) {
+namespace {
+void chain_exception(Obj exc) {
     // _PyErr_SetObject: an exception raised while another is handled takes it as its context
     // (PEP 3134), replacing any it had; a link back to the new exception along the handled one's
     // chain is cut first, so that no cycle is made, while a cycle already there is left alone
@@ -1510,8 +1511,18 @@ void raise(Obj exc) {
             set_exception_field(exc, "__context__", handling.get());
         }
     }
+}
+
+// Keep the throw in the frame that owns the exception's temporary references. A separate
+// raise frame costs a native stack walk in both phases, even when there is no context.
+// Chain first, then take the same extra count and let unwinding release the originals.
+[[noreturn, gnu::always_inline]] inline void raise_here(Obj exc) {
+    chain_exception(exc);
     throw PyError{Ref::share(exc)};
 }
+}  // namespace
+
+void raise(Obj exc) { raise_here(exc); }
 
 void reraise() {
     if (handled().empty()) raise_new("RuntimeError", "No active exception to reraise");
@@ -1543,7 +1554,7 @@ Obj str_constant_cps(std::initializer_list<char32_t> cps) {
 // a SyntaxError's msg was None)
 void raise_no_memory() {
     Ref exc = new_exception(exception_class("MemoryError"), tuple_new({}));
-    raise(exc.get());
+    raise_here(exc.get());
 }
 // The host is asked for the bytes and gives them back untouched: a mapping, as an allocator's own request of that size
 // is, so that the answer is the kernel's and no compiler takes the request for one it may drop (RL-1295)
@@ -1554,13 +1565,31 @@ void no_memory_or_stop(std::size_t bytes, const char* what) {
     ::munmap(p, bytes);
     throw NotImplemented(what);
 }
-void raise_new(const char* type, const std::string& message) {
+namespace {
+[[noreturn, gnu::always_inline]] inline void raise_message(const char* type, const std::string& message) {
     Ref msg = str_new(message);
     ClassObject* cls = exception_class(type);
     Ref exc = new_exception(cls, tuple_new({msg.get()}));
     for (auto [base, field] : {std::pair{"ImportError", "msg"}, {"SyntaxError", "msg"}, {"SystemExit", "code"}, {"StopIteration", "value"}})
         if (is_subclass(cls, exception_class(base))) set_exception_field(exc.get(), field, msg.get());
-    raise(exc.get());
+    raise_here(exc.get());
+}
+}  // namespace
+
+void raise_new(const char* type, const std::string& message) { raise_message(type, message); }
+
+// index_in (ops.cpp): keep the string temporary here too, so its destruction shares
+// the landing pad of the exception and message instead of resuming the unwinder again.
+[[noreturn]] void raise_index_error(const char* what) {
+    raise_message("IndexError", std::string(what) + " index out of range");
+}
+
+// ---- attribute errors carry name and obj (CPython 3.10+) ----
+void raise_attribute_error(Obj obj, const Str* name, const std::string& message) {
+    Ref exc = invoke(Obj::of(exception_class("AttributeError")), {str_new(message).get()});
+    set_exception_field(exc.get(), "name", Obj::of(name));
+    set_exception_field(exc.get(), "obj", obj);
+    raise_here(exc.get());
 }
 
 bool is_subclass(ClassObject* c, ClassObject* base) {   // PyType_IsSubtype: is_subtype_with_mro
@@ -1604,7 +1633,7 @@ void raise_type(Obj value, Obj cause, bool has_cause) {
         set_exception_field(exc.get(), "__suppress_context__", boolean(true));
         set_exception_field(exc.get(), "__cause__", fixed.get());
     }
-    raise(exc.get());
+    raise_here(exc.get());
 }
 
 void check_except_type_valid(Obj spec) {         // _PyEval_CheckExceptTypeValid: a class, or a tuple whose items each are one

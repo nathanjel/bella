@@ -1,0 +1,99 @@
+# mypy: ignore-errors
+import sys
+
+
+def current():
+    return type(sys.exception()).__name__
+
+
+class Marker:
+    def __init__(self, tag):
+        self.tag = tag
+
+    def __del__(self):
+        print("drop", self.tag)
+
+
+def show(e):
+    while e is not None:
+        print(type(e).__name__, e.args, type(e.__cause__).__name__, e.__suppress_context__)
+        tb = e.__traceback__
+        while tb is not None:
+            print("line", tb.tb_lineno)
+            tb = tb.tb_next
+        e = e.__context__
+
+
+class Sequence:
+    def __getitem__(self, key):
+        held = Marker("item")
+        try:
+            return [][key]
+        except IndexError as e:
+            print("end", current(), key)
+            show(e)
+            raise
+
+
+class Missing:
+    def __getattr__(self, name):
+        held = Marker("attribute")
+        try:
+            raise AttributeError(name)
+        finally:
+            print("missing", current())
+
+
+class Manager:
+    def __enter__(self):
+        return self
+
+    def __exit__(self, cls, value, tb):
+        print("exit", current(), sys.exception() is value)
+        if tb is not None:
+            print(tb.tb_lineno)
+
+
+def use(a, b):
+    print("ok", b)
+
+
+def leaf(kind):
+    held = Marker("leaf")
+    # OPERATIONS
+
+
+def call(kind, depth):
+    held = Marker(depth)
+    if depth:
+        return call(kind, depth - 1)
+    return leaf(kind)
+
+
+def run(kind, depth, route):
+    print("case", kind, depth, route)
+    try:
+        raise LookupError("outer")
+    except LookupError as outer:
+        try:
+            if route == 0:
+                call(kind, depth)
+            elif route == 1:
+                try:
+                    call(kind, depth)
+                finally:
+                    print("finally", current())
+            else:
+                with Manager():
+                    call(kind, depth)
+        except Exception as e:
+            print("caught", current(), sys.exception() is e, e.__context__ is outer)
+            show(e)
+        print("back", sys.exception() is outer)
+    print("done", current())
+
+
+for k in range(COUNT):
+    for d in (0, 2, 9):
+        for r in range(3):
+            run(k, d, r)

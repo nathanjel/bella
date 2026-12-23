@@ -1,0 +1,85 @@
+# mypy: ignore-errors
+import sys
+import _weakref
+
+
+class Target:
+    def __init__(self, result):
+        self.result = result
+
+    def __hash__(self):
+        print("called", type(sys.exception()).__name__)
+        if self.result is None:
+            raise ValueError("retry")
+        return self.result
+
+    def __del__(self):
+        print("gone")
+
+
+class Derived(_weakref.ref):
+    __slots__ = ("_hash",)
+
+    def __getattr__(self, name):
+        print("lookup", name)
+        raise AttributeError(name)
+
+
+def report(r):
+    try:
+        print("hash", hash(r))
+    except Exception as exc:
+        print(type(exc).__name__, exc.args, type(exc.__context__).__name__)
+
+
+def callback(r):
+    print("dead")
+    report(r)
+
+
+def exercise(cls, value, cb):
+    x = Target(value)
+    r = cls(x, cb)
+    if cls is Derived:
+        r._hash = 444
+    try:
+        raise KeyError("outer")
+    except KeyError as e:
+        report(r)
+        print(sys.exception() is e)
+        x.result = 23
+        report(r)
+        print(sys.exception() is e)
+    del x
+    report(r)
+    if cls is Derived:
+        print("slot", r._hash)
+    x = Target(value)
+    r = cls(x, cb)
+    del x
+    report(r)
+
+
+for kind in (_weakref.ref, Derived):
+    for result in (None, 0, -1, 100000):
+        for hook in (None, callback):
+            exercise(kind, result, hook)
+
+
+class Meta(type):
+    def __hash__(cls):
+        print("class hash", cls.attempt)
+        cls.attempt += 1
+        if cls.attempt == 1:
+            raise TypeError("retry")
+        return 17
+
+
+class C(metaclass=Meta):
+    attempt = 0
+
+
+ref = _weakref.ref(C)
+report(ref)
+report(ref)
+report(ref)

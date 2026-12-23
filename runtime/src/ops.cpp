@@ -9,6 +9,7 @@
 #include <tuple>
 
 namespace bella {
+[[noreturn]] void raise_index_error(const char* what);   // core.cpp: index_in's message and throw in one frame
 bool ordered_double(CmpOp op, double a, double b);   // runtime/src/float.cpp: two doubles compared
 void refuse_own_hash_name(Obj v);                // runtime/src/call.cpp: a str subclass's name whose hash or equality is its own
 void refuse_name_beside_own_key(Obj obj, Obj name);   // the same file: one the object's __dict__ has a key of a program's class for (RL-1253)
@@ -1946,7 +1947,7 @@ std::int64_t index_number(Obj key, const char* what) {   // PyNumber_AsSsize_t(i
 std::size_t index_in(std::int64_t i, std::size_t size, const char* what, const char* range_what = nullptr) {
     if (i < 0) i += static_cast<std::int64_t>(size);
     if (i < 0 || i >= static_cast<std::int64_t>(size))
-        raise_new("IndexError", std::string(range_what != nullptr ? range_what : what) + " index out of range");
+        raise_index_error(range_what != nullptr ? range_what : what);
     return static_cast<std::size_t>(i);
 }
 std::size_t index_of(Obj key, std::size_t size, const char* what, const char* range_what = nullptr) {   // an immutable sequence's
