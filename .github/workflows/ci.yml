@@ -38,7 +38,9 @@ jobs:
           - part: the compiled corpus
             run: docker run --rm bella make compiled-corpus
           - part: the closures and the rest
-            run: docker run --rm bella make checks-rest
+            # the six targets' closures are built here from nothing, inside the target runner's limit per run (600 s
+            # otherwise: the night's first run in parts, 2026-12-24, timed one out)
+            run: docker run --rm -e BELLA_TARGET_TIMEOUT=3600 bella make checks-rest
             rest: true
     steps:
       - uses: actions/checkout@v4

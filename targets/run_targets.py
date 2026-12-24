@@ -60,7 +60,9 @@ def load_targets() -> dict[str, Target]:
                          packages=list(t["packages"]), stressors=list(t.get("stressors", []))) for name, t in data.items()}
 
 
-TIMEOUT = 600   # seconds per run: a hung program, or a hung compiled binary, fails instead of blocking
+# seconds per run: a hung program, or a hung compiled binary, fails instead of blocking. A compiled runner's run includes
+# its build, and a part of CI that builds the six closures from nothing on four cores needs longer (BELLA_TARGET_TIMEOUT)
+TIMEOUT = int(os.environ.get("BELLA_TARGET_TIMEOUT") or 600)
 
 
 def env_for(seed: int, phase1: bool = False) -> dict[str, str]:
