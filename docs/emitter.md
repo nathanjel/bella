@@ -744,7 +744,11 @@ and an import that never runs costs only its compilation. What the runtime provi
 `mapped`) is not compiled, and the manifest's omissions behave as not installed. Each module is
 emitted into a namespace of its own (`bella::mod_cycpkg_0a`), lowered once per content under
 `build/compiled/lowered/` and compiled once under `build/compiled/units/`, keyed by its text, the
-headers and the flags, so a change to the runtime's sources recompiles no unit. The standard
+headers and the flags, so a change to the runtime's sources recompiles no unit. A build takes its
+switches (`BELLA_VIEWS`, `BELLA_DOUBLE_LOCALS` and the others of `pipeline/build.py`) from its environment: the key is
+made from them at the start and each pass reads them again when it runs, so they are not to be changed inside the
+building process while a unit is being lowered, or that unit's text is kept under the other setting's key (a stated
+limit: the author, 2026-12-24; RL-1432). The standard
 library's units compile at `-O1` as the program's do (since 2026-12-21, Question 98: the level by run time; at `-O0`
 before). The main unit, generated last, holds `main()` and the registry (`ModuleEntry`) handed to
 `run_main`. A kept example's C++ is its module's unit, without the main unit's absolute paths.
