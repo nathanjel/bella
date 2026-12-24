@@ -5,13 +5,15 @@ import builtins
 import encodings
 import encodings.aliases
 import tomllib
+from collections import Counter
 from collections.abc import Callable
 from pathlib import Path
 from types import BuiltinFunctionType
 
 from pipeline.exclusions import _bindings, _Finder
 
-from .rules import ROOT
+from .rules import ROOT, SIZE_RULE
+from .scopes import captured_targets, yielding_lambdas
 
 _PHASE = tomllib.loads((ROOT / "manifest.toml").read_text())["phase1"]
 _RUNTIME = set(_PHASE["mapped"] + _PHASE["core"])
@@ -19,6 +21,7 @@ _CODECS = {m.removeprefix("encodings.") for m in _PHASE["compiled"] if m.startsw
 _OMITTED = {p.stem for p in Path(encodings.__file__).parent.glob("*.py")} - _CODECS - {"__init__"}
 _IMMUTABLE = {"builtins." + t for t in ("int", "float", "complex", "str", "bytes", "tuple", "frozenset")}
 _SETS = {"builtins.set", "builtins.frozenset"}
+_SET_FACTS = _SETS | {"small set", "constant display"}
 _CONSUMERS = {"builtins." + name for name in ("any", "all", "set", "list", "tuple")}
 _BOOT = {"importlib._bootstrap", "_frozen_importlib"}
 _EXTERNAL = {"importlib._bootstrap_external", "_frozen_importlib_external", "importlib.machinery"}
@@ -47,6 +50,7 @@ _READS = {
     "ctypes.py_object": "E-05", "ctypes.pythonapi": "E-05",
 }
 _CALLS = {
+    "sys.getsizeof": SIZE_RULE,
     "builtins.id": "D-01", "builtins.breakpoint": "D-11",
     "sys.breakpointhook": "D-11", "sys.__breakpointhook__": "D-11",
     "platform.python_implementation": "D-16", "importlib.util.cache_from_source": "D-16",
@@ -84,6 +88,14 @@ def constant(node: ast.expr) -> bool:
     return isinstance(node, ast.Constant) or isinstance(node, ast.Tuple) and all(map(constant, node.elts))
 
 
+def value_constant(node: ast.expr) -> bool:
+    if isinstance(node, ast.Tuple):
+        return all(map(value_constant, node.elts))
+    if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.UAdd, ast.USub)):
+        node = node.operand
+    return isinstance(node, ast.Constant) and (node.value is None or isinstance(node.value, (int, float)))
+
+
 def main_guard(test: ast.expr) -> bool:
     return (isinstance(test, ast.Compare) and len(test.ops) == 1 and isinstance(test.ops[0], ast.Eq)
             and any(isinstance(v, ast.Name) and v.id == "__name__" for v in (test.left, *test.comparators))
@@ -114,6 +126,9 @@ class Checks(_Finder):
         super().__init__(tree, library, library)
         self.emit = emit
         self.lean = lean
+        self.bindings = Counter(name for name, _ in _bindings(list(tree.body)))
+        self.in_index = False
+        self.broad = False
         self.handlers: list[ast.Call] = []
         self.generators: list[ast.Call] = []
         self.imports: set[str] = set()
@@ -136,6 +151,10 @@ class Checks(_Finder):
             elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
                 self.imports.add(node.module)
                 self.imports.update(f"{node.module}.{a.name}" for a in node.names)
+        for found in yielding_lambdas(tree):
+            self.emit(found, "D-67")
+        for comp in captured_targets(tree):
+            self.emit(comp, "D-68")
         self.visit(tree)
         if self.handlers:
             for call in self.handlers if self.lean else self.generators:
@@ -178,18 +197,37 @@ class Checks(_Finder):
         for a in [*args.posonlyargs, *args.args, *args.kwonlyargs]:
             if a.annotation:
                 self.facts[len(self.stack) + 1, a.arg] = self.annotation(a.annotation)
+        previous_bindings, previous_index, previous_broad = self.bindings, self.in_index, self.broad
+        self.bindings = Counter(name for name, _ in _bindings(body))
+        self.bindings.update(a.arg for a in [*args.posonlyargs, *args.args, *args.kwonlyargs])
+        self.in_index = not isinstance(node, ast.Lambda) and node.name == "__index__"
+        self.broad = False
         super()._function(node, body)
+        self.bindings, self.in_index, self.broad = previous_bindings, previous_index, previous_broad
         self.facts = outer
         self.unstaged = previous
 
     def visit_AnnAssign(self, node: ast.AnnAssign) -> None:
         if isinstance(node.target, ast.Name):
-            self.facts[len(self.stack), node.target.id] = self.annotation(node.annotation)
+            fact = self.annotation(node.annotation)
+            if node.value and self.is_set(node.value):
+                fact = self.set_fact(node.target, node.value)
+            self.facts[len(self.stack), node.target.id] = fact
         self.generic_visit(node)
 
     def visit_Assign(self, node: ast.Assign) -> None:
         self.generic_visit(node)
         for t in node.targets:
+            if (self.broad and isinstance(t, (ast.List, ast.Tuple)) and len(t.elts) == 3
+                    and isinstance(t.elts[1], ast.Name) and isinstance(node.value, ast.Call)
+                    and self.qual(node.value.func) == "sys.exc_info"):
+                self.facts[len(self.stack), t.elts[1].id] = "broad"
+            if isinstance(t, ast.Attribute) and t.attr == "__abstractmethods__":
+                value = node.value
+                if isinstance(value, ast.Call) and self.qual(value.func) in _SETS and value.args:
+                    value = value.args[0]
+                if isinstance(value, (ast.Set, ast.Tuple, ast.List)) and any(not isinstance(e, ast.Starred) for e in value.elts):
+                    self.emit(t, "D-47")
             if isinstance(t, ast.Name):
                 key = len(self.stack), t.id
                 if isinstance(node.value, ast.Call) and self.qual(node.value.func) == "types.ModuleType":
@@ -197,10 +235,12 @@ class Checks(_Finder):
                 elif self.default_repr(node.value):
                     self.facts[key] = "default repr"
                 elif self.is_set(node.value):
-                    self.facts[key] = "builtins.set"
+                    self.facts[key] = self.set_fact(t, node.value)
+                elif self.current_exception(node.value):
+                    self.facts[key] = "broad"
                 elif self.is_gc(node.value):
                     self.facts[key] = "gc"
-                elif self.facts.get(key) in _SETS | {"gc", "default repr", "plain class", "exception", "lookup", "types.ModuleType"}:
+                elif self.facts.get(key) in _SET_FACTS | {"broad", "gc", "default repr", "plain class", "exception", "lookup", "types.ModuleType"}:
                     del self.facts[key]
 
     def visit_Import(self, node: ast.Import) -> None:
@@ -249,6 +289,8 @@ class Checks(_Finder):
         self.generic_visit(node)
 
     def write(self, node: ast.AST, module: str, name: str, *, namespace: bool) -> None:
+        if self.in_index and name in {"__getitem__", "__setitem__", "__delitem__"}:
+            self.emit(node, "D-59")
         if module == "builtins" and name == "__import__":
             self.emit(node, "D-35")
         if module == "sys" and name in {"path", "meta_path"}:
@@ -291,7 +333,7 @@ class Checks(_Finder):
             if base == "sys.modules":
                 self.module_read(node, node.slice)
             if (integer(node.slice) == 0 and isinstance(node.value, ast.Attribute)
-                    and node.value.attr == "args" and self.fact(node.value.value) == "exception"):
+                    and node.value.attr == "args" and self.fact(node.value.value) in {"exception", "broad"}):
                 self.emit(node, "D-08")
         elif base == "sys.modules" and not self.stack:
             name = string(node.slice)
@@ -322,6 +364,21 @@ class Checks(_Finder):
             left = right
         self.generic_visit(node)
 
+    def nan(self, node: ast.expr) -> bool:
+        if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.UAdd, ast.USub)):
+            node = node.operand
+        return self.qual(node) == "math.nan" or (
+            isinstance(node, ast.Call) and self.qual(node.func) == "builtins.float" and len(node.args) == 1
+            and string(node.args[0]).strip().lower() in {"nan", "+nan", "-nan"}
+        )
+
+    def visit_BinOp(self, node: ast.BinOp) -> None:
+        if isinstance(node.op, (ast.Add, ast.Sub, ast.Mult, ast.Div, ast.FloorDiv, ast.Mod, ast.Pow)) and (
+            self.nan(node.left) and self.nan(node.right)
+        ):
+            self.emit(node, "D-57")
+        self.generic_visit(node)
+
     def visit_Try(self, node: ast.Try) -> None:
         # An explicit constructor's payload is the program's, including inside a with statement.
         body = node.body
@@ -330,26 +387,43 @@ class Checks(_Finder):
         if len(body) == 1 and isinstance(body[0], ast.Raise) and isinstance(body[0].exc, ast.Call):
             raised = self.qual(body[0].exc.func)
             for h in node.handlers:
-                if h.type and raised and self.qual(h.type) in {raised, "builtins.Exception", "builtins.BaseException"}:
+                if raised and (not h.type or self.qual(h.type) in {raised, "builtins.Exception", "builtins.BaseException"}):
                     self.explicit.add(h)
         self.generic_visit(node)
 
     def visit_ExceptHandler(self, node: ast.ExceptHandler) -> None:
         outer = self.facts.copy()
+        previous = self.broad
+        self.broad = node.type is None and node not in self.explicit
         if node.type:
             types = node.type.elts if isinstance(node.type, ast.Tuple) else [node.type]
             for t in types:
                 name = self.qual(t)
                 if name == "builtins.RecursionError":
                     self.emit(node, "D-17")
+                if name in {"builtins.Exception", "builtins.BaseException"} and node not in self.explicit:
+                    self.broad = True
                 if node.name and name.startswith("builtins.") and node not in self.explicit:
                     cls = getattr(builtins, name[9:], None)
                     if isinstance(cls, type) and issubclass(cls, BaseException) and not issubclass(
                         cls, (KeyError, StopIteration, OSError, UnicodeError, SystemExit, Warning)
                     ):
                         self.facts[len(self.stack), node.name] = "exception" if cls is not LookupError else "lookup"
+            if self.broad and node.name:
+                self.facts[len(self.stack), node.name] = "broad"
         self.generic_visit(node)
+        self.broad = previous
         self.facts = outer
+
+    def current_exception(self, node: ast.expr) -> bool:
+        if not self.broad:
+            return False
+        if isinstance(node, ast.Subscript) and integer(node.slice) == 1 and isinstance(node.value, ast.Call):
+            return self.qual(node.value.func) == "sys.exc_info"
+        return isinstance(node, ast.Call) and self.qual(node.func) == "sys.exception"
+
+    def broad_exception(self, node: ast.expr) -> bool:
+        return self.fact(node) == "broad" or self.current_exception(node)
 
     def visit_If(self, node: ast.If) -> None:
         test = node.test
@@ -398,7 +472,7 @@ class Checks(_Finder):
         )
 
     def is_set(self, node: ast.expr) -> bool:
-        return (isinstance(node, (ast.Set, ast.SetComp)) or self.fact(node) in _SETS
+        return (isinstance(node, (ast.Set, ast.SetComp)) or self.fact(node) in _SET_FACTS
                 or isinstance(node, ast.Call) and self.qual(node.func) in _SETS)
 
     def constant_display(self, node: ast.expr) -> bool:
@@ -407,14 +481,46 @@ class Checks(_Finder):
             if isinstance(e, ast.UnaryOp) and isinstance(e.op, (ast.USub, ast.UAdd)):
                 e = e.operand
             return isinstance(e, ast.Constant) or isinstance(e, ast.Tuple) and all(constant(x) for x in e.elts)
-        return isinstance(node, ast.Set) and len(node.elts) >= 3 and all(constant(e) for e in node.elts)
+        return self.fact(node) == "constant display" or (
+            isinstance(node, ast.Set) and len(node.elts) >= 3 and all(constant(e) for e in node.elts)
+        )
+
+    def small_set(self, node: ast.expr) -> bool:
+        if self.fact(node) == "small set":
+            return True
+        if isinstance(node, ast.Set):
+            return (len(node.elts) == 1 and not isinstance(node.elts[0], ast.Starred)
+                    or len(node.elts) == 2 and all(map(value_constant, node.elts)))
+        if isinstance(node, ast.Call) and self.qual(node.func) in _SETS:
+            if not node.args:
+                return True
+            arg = node.args[0]
+            if isinstance(arg, ast.Constant) and isinstance(arg.value, (str, bytes)):
+                return len(set(arg.value)) <= 1
+            if isinstance(arg, (ast.List, ast.Tuple, ast.Set)):
+                return not arg.elts or len(arg.elts) == 1 and not isinstance(arg.elts[0], ast.Starred)
+            if isinstance(arg, ast.Dict):
+                return not arg.keys or len(arg.keys) == 1 and arg.keys[0] is not None
+        return False
+
+    def set_fact(self, target: ast.Name, value: ast.expr) -> str:
+        if self.bindings[target.id] == 1 and (not self.stack or self.stack[-1].kind == "function"):
+            if isinstance(value, ast.Set) and self.constant_display(value):
+                return "constant display"
+            if self.small_set(value):
+                return "small set"
+        return "builtins.set"
 
     def is_gc(self, node: ast.expr) -> bool:
         return (self.qual(node) == "gc.garbage" or self.fact(node) == "gc"
                 or isinstance(node, ast.Call) and self.qual(node.func) in {"gc.collect", "gc.get_stats", "gc.get_count"})
 
     def output(self, node: ast.expr) -> None:
-        if self.is_gc(node):
+        if self.small_set(node):
+            return
+        if isinstance(node, ast.Attribute) and node.attr == "args" and self.broad_exception(node.value):
+            self.emit(node, "D-08")
+        elif self.is_gc(node):
             self.emit(node, "D-04")
         elif self.constant_display(node) or self.fact(node) == "display item":
             self.emit(node, "D-64")
@@ -422,11 +528,16 @@ class Checks(_Finder):
             self.emit(node, "D-05")
         elif isinstance(node, ast.Call):
             func = self.qual(node.func)
-            if func == "builtins.object.__repr__" or (func == "builtins.repr" and node.args and self.default_repr(node.args[0])):
+            if func in {"builtins.str", "builtins.repr"} and node.args and self.broad_exception(node.args[0]):
+                self.emit(node, "D-08")
+            elif func == "builtins.object.__repr__" or (func == "builtins.repr" and node.args and self.default_repr(node.args[0])):
                 self.emit(node, "D-02")
             elif func in {"builtins.list", "builtins.tuple", "builtins.str", "builtins.repr", "builtins.iter"}:
                 for arg in node.args:
                     self.output(arg)
+        elif isinstance(node, ast.BinOp) and isinstance(node.op, (ast.Add, ast.Mod)) and self.broad:
+            self.output(node.left)
+            self.output(node.right)
         elif isinstance(node, ast.Subscript):
             self.output(node.value)
         elif isinstance(node, (ast.ListComp, ast.GeneratorExp)):
@@ -439,7 +550,7 @@ class Checks(_Finder):
                     self.output(child)
 
     def visit_For(self, node: ast.For) -> None:
-        if isinstance(node.target, ast.Name) and self.is_set(node.iter):
+        if isinstance(node.target, ast.Name) and self.is_set(node.iter) and not self.small_set(node.iter):
             outer = self.facts.copy()
             self.facts[len(self.stack), node.target.id] = "display item" if self.constant_display(node.iter) else "set item"
             self.generic_visit(node)
@@ -490,7 +601,7 @@ class Checks(_Finder):
         if func == "builtins.print" or func in {"sys.stdout.write", "sys.stderr.write"}:
             for arg in node.args:
                 self.output(arg)
-        if func == "builtins.str" and node.args and self.fact(node.args[0]) in {"exception", "lookup"}:
+        if func == "builtins.str" and node.args and self.fact(node.args[0]) in {"exception", "lookup", "broad"}:
             self.emit(node, "D-08")
         if func in {"signal.signal", "_signal.signal"} and len(node.args) >= 2:
             handler = node.args[1]
@@ -522,6 +633,12 @@ class Checks(_Finder):
             self.write(node, self.qual(node.args[0]), string(node.args[1]), namespace=False)
         if isinstance(node.func, ast.Attribute):
             receiver, method = node.func.value, node.func.attr
+            if method == "__sizeof__":
+                self.emit(node, SIZE_RULE)
+            if isinstance(receiver, ast.Name) and method in {
+                "add", "update", "symmetric_difference_update", "__init__", "__ior__", "__ixor__"
+            } and self.fact(receiver) == "small set":
+                self.facts[len(self.stack), receiver.id] = "builtins.set"
             if method in _LIST_WRITES and self.qual(receiver) in {"sys.path", "sys.meta_path"}:
                 self.emit(node, "D-18" if self.qual(receiver) == "sys.path" else "E-04")
             if namespace := self.namespace(receiver):

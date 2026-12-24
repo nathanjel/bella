@@ -1,5 +1,5 @@
 # clause: C-6-38
-# spec: section 6
+# spec: section 6 (D-01)
 # status: P1
 # source: Objects/floatobject.c (float_add and its kin, float_rem, float_pow, float_richcompare, float_hash, float_repr), and what any
 #         object can be asked: Objects/object.c, Objects/abstract.c, Objects/dictobject.c (identity first)

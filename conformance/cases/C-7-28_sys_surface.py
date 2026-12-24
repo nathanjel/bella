@@ -1,5 +1,5 @@
 # clause: C-7-28
-# spec: section 7
+# spec: section 7 (D-17, D-21, D-66)
 # status: P1
 # source: dialect specification section 7, Python/sysmodule.c, Objects/floatobject.c, Objects/longobject.c
 """The sys surface the specification names, and what the library reads of it when it imports: the named tuples with everything they say of themselves,

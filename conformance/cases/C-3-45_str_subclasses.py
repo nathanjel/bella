@@ -1,5 +1,5 @@
 # clause: C-3-45
-# spec: section 3
+# spec: section 3 (D-05, D-39)
 # status: P1
 # source: Objects/unicodeobject.c (unicode_subtype_new, PyObject_Str, PyUnicode_Format), Objects/dictobject.c, Python/getargs.c
 """Subclasses of str: what they make, what the built-in operations read past a subclass's methods and what they ask it first; what

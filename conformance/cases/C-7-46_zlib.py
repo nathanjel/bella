@@ -1,5 +1,5 @@
 # clause: C-7-46
-# spec: section 7
+# spec: section 7 (D-08)
 # status: P1
 # source: dialect specification section 7, Modules/zlibmodule.c over zlib 1.3.2 (the pin's, licence entry L-02)
 """The zlib module over zlib 1.3.2 itself: the bytes compress makes at every level, window size and container (zlib, raw, gzip),

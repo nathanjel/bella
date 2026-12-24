@@ -1,5 +1,5 @@
 # clause: C-7-96
-# spec: section 7 (Text and data: secrets), D-20
+# spec: section 7 (Text and data: secrets), D-20 (D-05)
 # status: P1
 # source: Lib/secrets.py, Lib/random.py (SystemRandom), Lib/base64.py, Lib/hmac.py (compare_digest)
 """secrets: tokens from the operating system's randomness, so the case prints what holds of every draw, never a value: the

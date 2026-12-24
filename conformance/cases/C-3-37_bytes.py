@@ -1,5 +1,5 @@
 # clause: C-3-37
-# spec: section 3
+# spec: section 3 (E-06)
 # status: P1
 # source: dialect specification section 3 (bytes, bytearray), Objects/bytesobject.c, Objects/bytearrayobject.c
 """bytes and bytearray: literals, construction, the sequence protocol, comparison, hash, repr, the

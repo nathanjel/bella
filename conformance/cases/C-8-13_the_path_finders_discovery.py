@@ -1,5 +1,5 @@
 # clause: C-8-13
-# spec: section 8 (the closed world), section 7 (traceback)
+# spec: section 8 (the closed world), section 7 (traceback) (D-06)
 # status: P1
 # source: Lib/importlib/_bootstrap_external.py (PathFinder.discover, FileFinder.discover), Lib/traceback.py
 #         (_compute_suggestion_error), Python/suggestions.c (_suggestions._generate_suggestions)

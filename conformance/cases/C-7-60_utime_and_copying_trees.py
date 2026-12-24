@@ -1,5 +1,5 @@
 # clause: C-7-60
-# spec: section 7
+# spec: section 7 (D-08)
 # status: P1
 # source: dialect specification section 7 (os, shutil), Modules/posixmodule.c (os.utime), Python/pytime.c (_PyTime_ObjectToTimespec), Lib/shutil.py (copystat, copy2, copytree, move)
 """os.utime: the two times given as seconds (ints, or floats rounded down to the nanosecond), as nanoseconds, or left to be now;

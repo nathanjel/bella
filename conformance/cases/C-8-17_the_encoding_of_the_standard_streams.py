@@ -1,5 +1,5 @@
 # clause: C-8-17
-# spec: section 8 (Environment), D-15
+# spec: section 8 (Environment), D-15 (D-21)
 # status: P1
 # source: Python/initconfig.c (config_init_stdio_encoding), Objects/unicodeobject.c (init_stdio_encoding, config_get_codec_name),
 #         Python/pylifecycle.c (create_stdio, fatal_error, _Py_FatalError_PrintExc), Python/traceback.c (write_thread_id)

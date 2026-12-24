@@ -1,5 +1,5 @@
 # clause: C-8-15
-# spec: section 3 (PEP 667), section 6 (builtins)
+# spec: section 3 (PEP 667), section 6 (builtins) (D-03, D-12)
 # status: P1
 # source: Python/bltinmodule.c (builtin_locals_impl, builtin_vars, _dir_locals), Python/ceval.c (_PyEval_GetFrameLocals),
 #         Objects/frameobject.c (_PyFrame_GetLocals), PEP 667, the author's decision of 2026-11-14 (every function answers)

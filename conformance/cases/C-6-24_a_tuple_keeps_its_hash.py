@@ -1,5 +1,5 @@
 # clause: C-6-24
-# spec: section 6 (built-in types: tuple)
+# spec: section 6 (built-in types: tuple) (D-03)
 # status: P1
 # source: Objects/tupleobject.c (tuple_hash, ob_hash, tuple_alloc, tuple_subtype_new), Include/internal/pycore_tuple.h
 #         (_PyTuple_Recycle), Objects/enumobject.c (enum_next), Python/bltinmodule.c (zip_next), Modules/itertoolsmodule.c

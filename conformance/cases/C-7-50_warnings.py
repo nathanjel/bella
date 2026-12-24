@@ -1,5 +1,5 @@
 # clause: C-7-50
-# spec: section 7
+# spec: section 7 (D-08, D-12)
 # status: P1
 # source: dialect specification section 7, Python/_warnings.c, Lib/warnings.py, Lib/_py_warnings.py
 """The warnings machinery over its C half (_warnings), apart from what depends on the calling frame (C-7-51): the module's

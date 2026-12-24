@@ -1,5 +1,5 @@
 # clause: C-7-108
-# spec: section 7 (traceback, formatting from source maps), section 2 (statements)
+# spec: section 7 (traceback, formatting from source maps), section 2 (statements) (D-06)
 # status: P1
 # source: Python/codegen.c (the location each instruction of a statement is given: RETURN_VALUE, TO_BOOL and UNARY_NOT,
 #         LIST_EXTEND, LIST_APPEND, SET_UPDATE, SET_ADD, DICT_UPDATE, DICT_MERGE, MAP_ADD), Lib/traceback.py (extract_stack)

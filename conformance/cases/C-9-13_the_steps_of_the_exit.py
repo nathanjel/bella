@@ -1,5 +1,5 @@
 # clause: C-9-13
-# spec: section 9
+# spec: section 9 (D-21)
 # status: P1
 # source: Python/pylifecycle.c (_Py_Finalize, finalize_modules and its steps, finalize_interp_clear), Python/pystate.c
 #         (_PyInterpreterState_Clear), Objects/moduleobject.c (_PyModule_ClearDict, module_dealloc, module_clear), Python/gc.c

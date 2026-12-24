@@ -1,5 +1,5 @@
 # clause: C-7-77
-# spec: section 7 (gc), section 9
+# spec: section 7 (gc), section 9 (D-04, E-05)
 # status: P1
 # source: Modules/gcmodule.c and Modules/clinic/gcmodule.c.h (CPython 3.15.2); Lib/weakref.py (finalize._exitfunc imports gc)
 """What the gc module keeps and refuses without a collection running: whether automatic collection is on, the

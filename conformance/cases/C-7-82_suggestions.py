@@ -1,5 +1,5 @@
 # clause: C-7-82
-# spec: section 7 (traceback)
+# spec: section 7 (traceback) (D-06)
 # status: P1
 # source: Modules/_suggestions.c, Modules/clinic/_suggestions.c.h, Python/suggestions.c (levenshtein_distance,
 #         _Py_CalculateSuggestions), Lib/traceback.py (_compute_suggestion_error)

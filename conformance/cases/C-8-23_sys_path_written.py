@@ -1,5 +1,5 @@
 # clause: C-8-23
-# spec: section 8
+# spec: section 8 (D-12, D-18, D-30)
 # status: P1
 # source: the author's decision of 2026-11-28 (Question 56): writes to sys.path, and the search an import makes after one
 """sys.path written: the program's own directory inserted again, entries before it that hold nothing for the name (an

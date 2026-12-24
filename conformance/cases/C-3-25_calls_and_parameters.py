@@ -1,5 +1,5 @@
 # clause: C-3-25
-# spec: section 3
+# spec: section 3 (D-39)
 # status: P1
 # source: Gate 0 task 4, step A1 (the census of docs/measurements.md, 2026-11-02)
 """Parameter kinds and call unpacking: CPython's binding order, defaults read when the call

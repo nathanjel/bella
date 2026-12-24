@@ -1,5 +1,5 @@
 # clause: C-8-19
-# spec: section 8 (Environment)
+# spec: section 8 (Environment) (D-03, D-12, D-21, D-30)
 # status: P1
 # source: Python/pythonrun.c (pyrun_file), Parser/string_parser.c (warn_invalid_escape_sequence), Parser/lexer/lexer.c
 #         (verify_end_of_number, the f-string's "\{"), Python/codegen.c (codegen_check_compare, codegen_assert, check_caller,

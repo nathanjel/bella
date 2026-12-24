@@ -1,5 +1,5 @@
 # clause: C-6-15
-# spec: section 6
+# spec: section 6 (D-39)
 # status: P1
 # source: dialect specification section 6, Objects/unicode_formatter.c, Objects/stringlib/unicode_format.h, Python/pystrtod.c
 """The format mini-language on int, bool, float and str, through format(), f-strings and str.format; str.format's own

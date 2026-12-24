@@ -1,5 +1,5 @@
 # clause: C-7-87
-# spec: section 7 (traceback, signal), D-06, E-02
+# spec: section 7 (traceback, signal), D-06, E-02 (D-12)
 # status: P1
 # source: Lib/traceback.py (extract_stack, format_stack, print_stack, walk_stack), Modules/signalmodule.c (_PyErr_CheckSignalsTstate:
 #         the frame a handler is called with), Objects/frameobject.c (frame_repr), the author's decision of 2026-11-14

@@ -1,5 +1,5 @@
 # clause: C-3-75
-# spec: section 3 (generators), section 7 (warnings)
+# spec: section 3 (generators), section 7 (warnings) (D-06, D-12)
 # status: P1
 # source: Objects/genobject.c (gen_throw, _gen_throw, gen_set_exception), Python/errors.c (_PyErr_NormalizeException,
 #         _PyErr_CreateException), review of the runtime's stops 2026-11-13

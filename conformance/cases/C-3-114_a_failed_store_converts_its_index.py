@@ -1,5 +1,5 @@
 # clause: C-3-114
-# spec: section 3
+# spec: section 3 (D-08)
 # status: P1
 # source: Objects/abstract.c (PyObject_SetItem, PyObject_DelItem, PySequence_SetItem, PySequence_DelItem, PyNumber_InPlaceMultiply);
 #         review A73, RL-1262 (the author: Question 96, point 3: A)

@@ -1,5 +1,5 @@
 # clause: C-7-51
-# spec: section 7
+# spec: section 7 (D-08, D-12)
 # status: P1
 # source: dialect specification section 7, Python/_warnings.c, Lib/warnings.py, Lib/_py_warnings.py
 """Warnings charged to a frame, which warn() finds through the frame chain: stacklevel from 0 past the outermost frame (then

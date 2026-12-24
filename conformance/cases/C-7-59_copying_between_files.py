@@ -1,5 +1,5 @@
 # clause: C-7-59
-# spec: section 7
+# spec: section 7 (D-08)
 # status: P1
 # source: dialect specification section 7 (os, shutil), Modules/posixmodule.c (os.copy_file_range, os.sendfile, os.chmod, os.fchmod), Lib/shutil.py (copyfile and its fast paths, copymode, copy)
 """Copying between files: os.copy_file_range and os.sendfile between descriptors (what they return, which positions they move,

@@ -1,5 +1,5 @@
 # clause: C-3-50
-# spec: section 3
+# spec: section 3 (D-06)
 # status: P1
 # source: dialect specification section 3 (exception groups), PEP 654, Lib/traceback.py (TracebackException for groups)
 """traceback's format of an exception group that was never raised (no frames, so nothing machine-dependent): the nested boxes

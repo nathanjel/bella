@@ -1,5 +1,5 @@
 # clause: C-7-43
-# spec: section 7
+# spec: section 7 (D-08)
 # status: P1
 # source: dialect specification section 7, Modules/_randommodule.c, Lib/random.py
 """The _random module behind random: the Mersenne Twister's outputs for integer seeds of every width, a negative, a bool, a float and a

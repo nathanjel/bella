@@ -1,5 +1,5 @@
 # clause: C-7-83
-# spec: section 7 (traceback, formatting from source maps), D-06
+# spec: section 7 (traceback, formatting from source maps), D-06 (D-12)
 # status: P1
 # source: Lib/traceback.py (extract_tb, format_tb, StackSummary, FrameSummary, TracebackException, print_exc)
 """traceback formats a traceback entry by entry: the file, the line and the function of each, innermost last, with the

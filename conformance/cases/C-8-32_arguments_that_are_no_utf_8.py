@@ -1,5 +1,5 @@
 # clause: C-8-32
-# spec: section 6 (str: surrogateescape at OS boundaries), section 8 (Environment)
+# spec: section 6 (str: surrogateescape at OS boundaries), section 8 (Environment) (D-21)
 # status: P1
 # source: Python/preconfig.c and Python/initconfig.c (the arguments decoded as Py_DecodeLocale decodes them: UTF-8 with
 #         surrogateescape, D-15), Python/sysmodule.c (sys.argv, sys.orig_argv), Lib/os.py (fsencode, fsdecode)

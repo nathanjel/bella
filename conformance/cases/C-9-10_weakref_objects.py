@@ -1,5 +1,5 @@
 # clause: C-9-10
-# spec: section 9
+# spec: section 9 (D-19)
 # status: P1
 # source: dialect specification section 9, Objects/weakrefobject.c, Modules/_weakref.c
 """Weak references as objects: which are shared, the order of an object's list and of its callbacks, what

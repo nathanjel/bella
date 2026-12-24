@@ -1,5 +1,5 @@
 # clause: C-7-02
-# spec: section 7
+# spec: section 7 (D-06)
 # status: P1
 # source: review 2026-11-01 astra-low-03 (review log RL-60): traceback with its extension-module search replaced
 """traceback formats a ModuleNotFoundError for a module outside the closed world. On this path

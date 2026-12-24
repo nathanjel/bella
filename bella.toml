@@ -49,3 +49,9 @@ include = []
 # Per-package overrides go here once third-party dependencies exist, e.g.
 # [packages.numpy]
 # strategy = "map"
+
+[lint]
+# Defaults for python -m tools.bella_lint. Omit select to check every rule.
+# select = ["D-01", "D-05", "E-01"]
+ignore = []
+strict_types = false

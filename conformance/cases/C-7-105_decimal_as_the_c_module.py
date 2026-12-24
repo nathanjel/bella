@@ -1,5 +1,5 @@
 # clause: C-7-105
-# spec: section 7
+# spec: section 7 (D-66)
 # status: P1
 # source: Modules/_decimal/_decimal.c (PyDec_FromObject and the conversions, dec_addstatus and flags_as_list, getround,
 #         the context's setters, dec_hash, pydec_format, dec_as_long, as_tuple, as_integer_ratio, dec_richcompare and

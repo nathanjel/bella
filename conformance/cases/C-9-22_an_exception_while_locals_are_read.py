@@ -1,5 +1,5 @@
 # clause: C-9-22
-# spec: section 9 (lifetimes: an object is finalised when its last reference goes away, as under CPython)
+# spec: section 9 (lifetimes: an object is finalised when its last reference goes away, as under CPython) (D-06)
 # status: P1
 # source: Python/flowgraph.c (optimize_load_fast: LOAD_FAST_BORROW where the local outlives the reference on the stack),
 #         Python/bytecodes.c (LOAD_FAST_BORROW, LOAD_FAST_CHECK), Objects/frameobject.c (framelocalsproxy_setitem); phase 2.5

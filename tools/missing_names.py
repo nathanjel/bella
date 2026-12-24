@@ -111,6 +111,10 @@ def surplus() -> list[str]:
 
 @functools.cache
 def compare() -> tuple[list[str], list[str]]:
+    # the probe is no dialect program (it reads every name through getattr and has no annotations), so it is built as the
+    # tests build their ad-hoc programs: without the type oracle. Run as a command the tool was refused by the checker
+    # since the oracle became the build's first stage; under pytest conftest.py had set the switch (RL-1438)
+    os.environ.setdefault("BELLA_ORACLE", "off")
     from pipeline.build import build
     manifest = tomllib.loads((ROOT / "manifest.toml").read_text(encoding="utf-8"))["phase1"]
     # and the built-in modules a shim writes (_thread), which the table has as cpython_names.py takes them (review F48, RL-1064)

@@ -1,5 +1,5 @@
 # clause: C-3-106
-# spec: section 3
+# spec: section 3 (D-49)
 # status: P1
 # source: Objects/typeobject.c (type_call, object_new, object_init, slot_tp_new, slot_tp_init, update_one_slot, type_set_abstractmethods); Python/specialize.c (specialize_class_call); Python/bytecodes.c (CALL_ALLOC_AND_ENTER_INIT, EXIT_INIT_CHECK)
 """A class called at one place, run many times, makes its instances as the first call did only while nothing it depended

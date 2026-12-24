@@ -1,5 +1,5 @@
 # clause: C-8-21
-# spec: section 8 (Resources)
+# spec: section 8 (Resources) (D-17)
 # status: P1
 # source: Python/ceval.c (_Py_CheckRecursiveCall: the frames of Python calls are on the heap, a raised limit is reached),
 #         Objects/object.c (PyObject_Repr), Modules/_json.c (encoder_listencode_obj), decision 16 as changed on 2026-11-22

@@ -1,5 +1,5 @@
 # clause: C-3-52
-# spec: section 3
+# spec: section 3 (D-08)
 # status: P1
 # source: Objects/odictobject.c (collections.OrderedDict, the C type collections imports from _collections)
 """collections.OrderedDict as CPython's C type has it: construction and update (a mapping, keys(), pairs, keywords), the order

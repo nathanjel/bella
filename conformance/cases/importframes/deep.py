@@ -1,6 +1,6 @@
 import sys
 
-
+# spec: section 8 (D-17)
 def down(n: int) -> int:
     try:
         return down(n + 1)

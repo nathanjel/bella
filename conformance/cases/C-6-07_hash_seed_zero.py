@@ -1,5 +1,5 @@
 # clause: C-6-07
-# spec: section 6
+# spec: section 6 (D-64)
 # status: P1
 # source: deviation D-14 (seeding compatibility is a conformance clause); the harness sets PYTHONHASHSEED=0
 """With PYTHONHASHSEED=0 the hashes of str and bytes are CPython's fixed values, so a program

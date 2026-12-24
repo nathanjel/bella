@@ -1,5 +1,5 @@
 # clause: C-7-47
-# spec: section 7
+# spec: section 7 (D-08)
 # status: P1
 # source: dialect specification section 7, Modules/_opcode.c, Lib/opcode.py, Lib/dis.py
 """The _opcode module behind opcode and dis: the eight predicates over every opcode number (and the lists opcode builds from them),

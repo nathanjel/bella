@@ -6,8 +6,10 @@ import sys
 import tomllib
 from pathlib import Path
 
+import pytest
+
 from tools.bella_lint import lint
-from tools.bella_lint.rules import REGISTER, ROOT, RULES
+from tools.bella_lint.rules import REGISTER, ROOT, RULES, SIZE_RULE
 
 # Each snippet is a complete module. Check the actual site, including uses nested in a scope.
 PAIRS = {
@@ -23,7 +25,7 @@ PAIRS = {
     "D-02": (2, "class C: pass\nprint(repr(C()))", "class C:\n def __repr__(self): return 'c'\nprint(repr(C()))"),
     "D-03": (2, "x = f()\nprint(x is 0)", "x = f()\nprint(x is False)"),
     "D-04": (2, "import gc\nprint(gc.collect())", "import gc\ngc.collect()"),
-    "D-05": (2, "s = {1, 2}\nprint(list(s))", "s = {1, 2}\nprint(sorted(s))"),
+    "D-05": (2, "s = {'a', 'b'}\nprint(list(s))", "s = {1, 2}\nprint(list(s))"),
     "D-06": (2, "x = 0\nfrom traceback import print_exc", "from types import TracebackType"),
     "D-08": (3, "try: f()\nexcept ValueError as e:\n    print(str(e))", "try: f()\nexcept MyError as e:\n    print(str(e))"),
     "D-09": (2, "x = 1\nif __debug__: f()", "assert x"),
@@ -49,8 +51,15 @@ PAIRS = {
     "D-38": (2, "import sys\nvars(sys)['__class__'] = x", "import sys\nvars(sys)['name'] = x"),
     "D-39": (2, "x = 0\nf(**{1: x})", "f(**{'1': 0})"),
     "D-41": (2, "from string.templatelib import Template as T\nT(**{})", "from string.templatelib import Template as T\nT()"),
+    "D-47": (2, "class C: pass\nC.__abstractmethods__ = {'f'}", "C.__abstractmethods__ = frozenset()"),
     "D-49": (2, "class Meta(type):\n    def mro(cls): pass", "class C:\n    def mro(self): pass"),
+    "D-57": (2, "import math\nmath.nan + -math.nan", "import math\nmath.nan + 1"),
+    "D-59": (2, "def __index__(self):\n    C.__getitem__ = f", "def __index__(self): return self.__getitem__(1)"),
     "D-64": (2, "x = 0\nprint(list({16, 8, 0}))", "x = 0\nprint(sorted({16, 8, 0}))"),
+    SIZE_RULE: (2, "import sys\nsys.getsizeof(x)", "def f(sys): return sys.getsizeof(x)"),
+    "D-67": (2, "x = 0\ng = (lambda: (yield x))()", "def g():\n    yield (lambda: 0)"),
+    "D-68": (4, "def outer():\n    i = 70\n    def inner():\n        return [lambda: i for i in range(3)], i\n    return inner",
+             "def outer():\n    i = 70\n    def inner():\n        return [i for i in range(3)], i\n    return inner"),
 }
 
 
@@ -58,10 +67,12 @@ def test_table() -> None:
     data = tomllib.loads((ROOT / "docs/deviations.toml").read_text())["deviations"]
     exclusions = set(re.findall(r"^\| (E-\d+) \|", (ROOT / "docs/dialect-spec.md").read_text(), re.M))
     assert set(RULES) == set(data) | exclusions
+    assert SIZE_RULE in data
     assert {i for i, r in RULES.items() if r.message} == set(PAIRS)
-    for i, rule in RULES.items():
+    for i in set(data) | exclusions:
+        rule = RULES[i]
         assert rule.lint == (data[i]["lint"] if i in data else "exclusion")
-        if rule.lint == "no":
+        if rule.lint == "no" and i not in {"D-47", "D-57", "D-59"}:
             assert not rule.message
         elif not rule.message:
             assert rule.verdict == "needs types" and "type" in rule.pattern
@@ -76,6 +87,11 @@ def test_pairs() -> None:
         lean, off = code == "D-24", code == "D-29"
         assert sites(yes, lean=lean, off=off) == [(code, line)], code
         assert sites(no, lean=lean, off=off) == [], code
+        lines = yes.splitlines()
+        lines[line - 1] += f"  # bella: allow {code}"
+        assert sites("\n".join(lines), lean=lean, off=off) == [], code
+        unused = lint(f"pass  # bella: allow {code}", "p.py", lean=lean, syntax_warnings_off=off)
+        assert len(unused) == 1 and unused[0].id == code and "Unused" in unused[0].message
         if lean or off:
             assert sites(yes) == []
 
@@ -119,7 +135,7 @@ def test_additional_shapes() -> None:
         ("E-04", "import sys\nsys.meta_path.clear()"),
         ("E-06", "x = 1\nint.f = x"),
         ("D-04", "import gc\nprint(gc.garbage)"),
-        ("D-05", "for x in {1,2}:\n print(x)"),
+        ("D-05", "for x in {a,b}:\n print(x)"),
         ("D-08", "try: f()\nexcept TypeError as e: print(e.args[0])"),
         ("D-16", "import platform\nplatform.python_implementation()"),
         ("D-17", "import sys\nsys.setrecursionlimit(100)"),
@@ -175,83 +191,61 @@ def test_strict(tmp_path: Path) -> None:
     assert cli("--strict-types", str(path)).returncode == 0
 
 
-# These programs exercise a lint pattern without declaring its id. For example C-8-23
-# explicitly tests sys.path writes but its spec line says only "section 8". Keep the
-# discrepancies separate from declarations. Require the reviewed sites to be reported,
-# and fail on any other site. No case names or exemptions go into the linter.
-REVIEWED = {
-    "D-01": "C-6-38:101 C-7-20:123,124",
-    "D-03": ("C-3-92:57,58,62,63,64,65,66,67,68,69,70,71,73,80 C-6-24:119 C-8-15:24 "
-             "C-8-19:34,36,40,51,57 C-8-31:147"),
-    "D-04": "C-7-77:51 C-9-19:50",
-    "D-05": ("C-3-100:94,122 C-3-37:70 C-3-45:176,184,186 C-6-10:81 C-6-12:25 "
-             "C-6-13:30,32,34,41,45,52,61,63,70,75,79,82,86,90,92,95,97,99 C-6-17:266 C-6-26:48 "
-             "C-7-96:28,30 C-7-97:43,45"),
-    "D-64": "C-6-03:11 C-6-07:11",
-    "D-06": ("C-3-50:8 C-3-75:12 C-3-81:10 C-7-02:11 C-7-107:15 C-7-108:14 C-7-82:12 C-7-85:25 "
-             "C-7-88:13 C-8-13:14 C-9-11:14 C-9-22:12 importframes/show.py:2"),
-    "D-08": ("C-3-47:62 C-3-49:22 C-3-52:80 C-6-19:18,25 C-7-36:17 C-7-37:22 C-7-38:21 C-7-39:24 "
-             "C-7-40:20 C-7-41:19 C-7-42:20 C-7-43:18 C-7-44:22 C-7-45:18 C-7-46:18 C-7-47:19 "
-             "C-7-48:23 C-7-49:22 C-7-50:24 C-7-51:22 C-7-52:29 C-7-54:20 C-7-57:57 C-7-58:27 "
-             "C-7-59:22 C-7-60:25"),
-    "D-09": "C-3-69:81",
-    "D-11": "C-3-95:40",
-    "D-12": ("C-3-75:138 C-6-23:141,159 C-7-101:118 C-7-50:17,103 C-7-51:15,79 C-7-52:55 C-7-75:85 "
-             "C-7-83:13 C-7-84:16 C-7-86:30,31,32,91,94,96,101,106,107,110,111,114,120,124,131 "
-             "C-7-87:20 C-7-91:36 C-8-15:46 C-8-19:65,83,84 C-8-23:14"),
-    "D-15": "C-7-30:79",
-    "D-17": "C-7-28:32 C-8-20:65 C-8-21:20,48,55,57 importframes/deep.py:7,12,14",
-    "D-18": "C-8-23:23,24,25,26,27,28,36",
-    "D-19": "C-9-10:88",
-    "D-21": ("C-7-28:21 C-8-16:73 C-8-17:41 C-8-18:43 C-8-19:72 C-8-20:117 C-8-27:90 "
-             "C-8-32:51 C-9-13:191"),
-    "D-30": "C-7-86:136 C-7-94:27 C-8-19:18,61 C-8-23:16",
-    "D-39": "C-3-25:118 C-3-45:210 C-6-15:118",
-    "D-49": "C-3-103:19 C-3-105:259 C-3-106:320 C-3-99:76",
-    "E-05": "C-7-77:62,63",
-    "E-06": "C-3-37:176 C-3-55:220 C-6-11:93",
-}
-
-
-def sidecar_ids(directory: Path) -> dict[str, set[str]]:
-    ids: dict[str, set[str]] = {}
-    for path in directory.glob("*.D-*.json"):
-        stem, code = path.stem.rsplit(".", 1)
-        ids.setdefault(stem, set()).add(code)
-    return ids
-
-
-def test_sidecar_ids(tmp_path: Path) -> None:
-    for suffix in ("", ".D-20", ".D-28"):
-        (tmp_path / f"case{suffix}.json").touch()
-    assert sidecar_ids(tmp_path) == {"case": {"D-20", "D-28"}}
-
-
 def test_programs() -> None:
-    drivers = list((ROOT / "targets/drivers").glob("*.py"))
-    assert len(drivers) == 6
-    for path in drivers:
-        assert not lint(path.read_text(), str(path)), path
-    cases = ROOT / "conformance/cases"
-    sidecars = sidecar_ids(ROOT / "conformance/expected")
-    extra: set[tuple[str, str, int]] = set()
-    for path in sorted(cases.rglob("*.py")):
-        source = path.read_text()
-        header = "\n".join(line for line in source.split("\n")[:12]
-                           if line.startswith(("# spec:", "# status:", "# expect:", "# deviation:")))
-        declared = set(re.findall(r"[DE]-\d+", header))
-        declared.update(sidecars.get(path.stem, set()))
-        case = path.stem.partition("_")[0] if path.parent == cases else str(path.relative_to(cases))
-        findings = lint(source, str(path))
-        if case.startswith("X-"):
-            assert {f.id for f in findings} == declared, case
-        extra.update((case, f.id, f.line) for f in findings if f.id not in declared)
-    reviewed: set[tuple[str, str, int]] = set()
-    for code, rows in REVIEWED.items():
-        for row in rows.split():
-            case, numbers = row.split(":")
-            reviewed.update((case, code, int(n)) for n in numbers.split(","))
-    assert extra == reviewed, (sorted(extra - reviewed), sorted(reviewed - extra))
+    from tools.bella_lint.gate import check_programs
+
+    assert len(list((ROOT / "targets/drivers").glob("*.py"))) == 6
+    assert check_programs(ROOT) == 0
+
+
+def test_gate(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    from tools.bella_lint.gate import check_programs
+
+    cases = tmp_path / "conformance/cases"
+    expected = tmp_path / "conformance/expected"
+    drivers = tmp_path / "targets/drivers"
+    for folder in (cases, expected, drivers):
+        folder.mkdir(parents=True)
+    (drivers / "main.py").write_text("pass")
+    case = cases / "C-1.py"
+    case.write_text("# spec: section 2 (D-03)\nid(x)\n")
+    assert check_programs(tmp_path) == 1
+    out = capsys.readouterr().out
+    assert "C-1.py:2:1: D-01:" in out and "D-03:" not in out
+    case.write_text("# spec: section 2 (D-01 and D-02)\nid(x)\n")
+    assert check_programs(tmp_path) == 0
+    side = expected / "C-1.D-20.json"
+    side.touch()
+    assert check_programs(tmp_path) == 0
+    case.write_text("# spec: section 2 (D-01)\nid(x)\nimport hashlib\nhashlib.scrypt\n")
+    assert check_programs(tmp_path) == 0
+    (expected / "C-1.D-99.json").touch()
+    assert check_programs(tmp_path) == 1
+    assert "D-99: Unknown" in capsys.readouterr().out
+    (expected / "C-1.D-99.json").unlink()
+    (drivers / "main.py").write_text("# spec: D-01\nid(x)")
+    assert check_programs(tmp_path) == 1
+    case.write_text("return 1")
+    assert check_programs(tmp_path) == 2
+
+
+def test_header_measured_by_case(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    from tools.bella_lint.gate import EXTRA_DECLARATIONS, check_programs
+
+    ((name, code, reason),) = EXTRA_DECLARATIONS
+    assert name == "C-7-101_inspect_source.py" and code == "D-12"
+    assert reason == "the case measures its own header"
+    cases = tmp_path / "conformance/cases"
+    drivers = tmp_path / "targets/drivers"
+    cases.mkdir(parents=True)
+    drivers.mkdir(parents=True)
+    (drivers / "main.py").write_text("pass")
+    (cases / name).write_text("print(__file__)\nid(x)\npass  # bella: allow D-12")
+    (cases / "other.py").write_text("print(__file__)")
+    assert check_programs(tmp_path) == 1
+    out = capsys.readouterr().out
+    assert f"{name}:1:" not in out and f"{name}:2:1: D-01:" in out
+    assert f"{name}:3:7: D-12: Unused" in out and "other.py:1:7: D-12:" in out
 
 
 def test_staging_and_payloads() -> None:
@@ -340,3 +334,119 @@ def test_selection_and_allow() -> None:
     assert sites("import sys\nsys._getframe()  # bella: allow E-02") == []
     assert sites('s = """abc\n# bella: allow D-01\n"""') == []
     assert not lint("id(1)  # bella: allow D-11", "p.py", select={"D-12"})
+
+
+def test_set_outputs() -> None:
+    for display, code in (
+        ("{x}", ""), ("{*xs}", "D-05"), ("{1, -2.0}", ""), ("{False, (None, (+2,))}", ""),
+        ("{'a', 'b'}", "D-05"), ("{1, (b'a',)}", "D-05"), ("{0, a}", "D-05"),
+        ("{1, 2, a}", "D-05"), ("{1, -2, (+3, None)}", "D-64"), ("{'a', 'b', 'c'}", "D-64"),
+        ("set([x])", ""), ("frozenset()", ""), ("set('aa')", ""), ("set(xs)", "D-05"),
+    ):
+        for bind in ("", "s = ", "s: set = "):
+            name = "s" if bind else display
+            for use in (f"print(list({name}))", f"for item in {name}: print(item)"):
+                source = (bind + display if bind else "") + "\n" + use
+                assert sites(source) == ([(code, 2)] if code else []), source
+                assert sites("def f():\n " + source.replace("\n", "\n ")) == ([(code, 3)] if code else []), source
+            assert not sites(f"{bind}{display}\nprint(sorted({name}))")
+    assert sites("s = {1,2,3}\ndef f(): print(s)") == [("D-64", 2)]
+    assert not sites("s = {1,2,3}\ndef f(s): print(s)")
+    assert sites("s = {1,2,3}\ns = {4,5,6}\nprint(s)") == [("D-05", 3)]
+    assert sites("s = {1}\ns.add(x)\nprint(s)") == [("D-05", 3)]
+
+
+def test_broad_handlers() -> None:
+    for clause, value in ((" Exception as e", "e"), (" BaseException as e", "e"), ("", "sys.exception()"),
+                          ("", "sys.exc_info()[1]"), ("", "e")):
+        setup = " e = sys.exception()\n" if not clause and value == "e" else ""
+        for use in (f"repr({value})", f"str({value})", f"{value}.args", f"{value}.args[0]"):
+            s = f"import sys\ntry: f()\nexcept{clause}:\n{setup} print({use})"
+            assert sites(s) == [("D-08", len(s.splitlines()))], s
+            assert not sites(s + "  # bella: allow D-08")
+    assert not sites("try: f()\nexcept Exception as e: print(type(e).__name__, len(e.args))")
+    assert not sites("try: raise ValueError('mine')\nexcept Exception as e: print(repr(e), e.args)")
+    assert not sites("import sys\nprint(repr(sys.exception()))")
+    assert not sites("try: f()\nexcept Exception as e: pass\nprint(e.args)")
+
+
+def test_size_and_explain() -> None:
+    for call in ("object.__sizeof__(x)", "x.__sizeof__()", "from sys import getsizeof as size; size(x)"):
+        assert sites(call) == [(SIZE_RULE, 1)]
+    assert not sites("class C:\n def __sizeof__(self): return 1")
+    text = cli("--explain", SIZE_RULE).stdout
+    assert "compiled program's own" in text and "provisional" not in text.lower() and "C-3-94" in text   # the register's entry
+    text = cli("--explain", "D-33").stdout
+    assert "str subclass" in text and "typed" in text
+    assert tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["scripts"]["bella-lint"] == "tools.bella_lint.__main__:main"
+
+
+def test_project_policy(tmp_path: Path) -> None:
+    from pipeline.closed_world import program_includes, program_main_stack, program_policy
+
+    policy = tmp_path / "bella.toml"
+    nested = tmp_path / "pkg"
+    nested.mkdir()
+    path = nested / "example.py"
+    path.write_text("id(x); print(__file__)\n")
+    policy.write_text('[platform]\nmain_stack_mib = 8\n[closure]\ninclude = ["struct"]\n'
+                      '[lint]\nselect = ["D-01", "D-12"]\nignore = ["D-12"]\nstrict_types = false\n')
+    assert program_includes(nested) == ("struct",) and program_main_stack(nested) == 8 and program_policy(nested) == {}
+    result = cli(str(path))
+    assert result.returncode == 1 and "D-01:" in result.stdout and "D-12:" not in result.stdout
+    assert cli("--ignore", "D-01", str(path)).stdout.count("D-12:") == 1
+    assert cli("--select", "D-03", str(path)).returncode == 0
+    assert "D-12:" in cli("--select", "D-12", str(path)).stdout
+    other = tmp_path / "other.py"
+    other.write_text(path.read_text())
+    (nested / "bella.toml").write_text('[lint]\nselect = ["D-12"]\n')
+    result = cli(str(path), str(other))
+    assert result.returncode == 1
+    assert [line.split(": ")[1] for line in result.stdout.splitlines()] == ["D-12", "D-01"]
+    path.write_text("def f(x): return x\n")
+    (nested / "bella.toml").write_text("[lint]\nstrict_types = true\n")
+    assert cli(str(path)).returncode == 1
+    assert cli("--no-strict-types", str(path)).returncode == 0
+    for bad in ("select = 1", "ignore = [1]", 'select = ["D-99"]', "strict_types = 1", "select = ["):
+        (nested / "bella.toml").write_text("[lint]\n" + bad)
+        result = cli(str(path))
+        assert result.returncode == 2 and "bella.toml" in result.stderr
+
+
+def test_declarations(tmp_path: Path) -> None:
+    from tools.bella_lint.gate import discrepancies, sidecar_ids
+
+    for suffix in ("", ".D-20", ".D-28"):
+        (tmp_path / f"case{suffix}.json").touch()
+    assert sidecar_ids(tmp_path) == {"case": {"D-20", "D-28"}}
+    for code in RULES:
+        assert not discrepancies(f"# spec: {code}", [], set())
+        if code.startswith("D-"):
+            assert not discrepancies("", [], {code})
+    for field in ("spec", "status", "expect", "deviation"):
+        source = f"#{'x' * 12}\n" * 11 + f"# {field}: D-01, D-27, D-28\nid(a); id(b)"
+        assert not discrepancies(source, lint(source, "p.py"), set())
+        assert discrepancies("\n" + source, lint("\n" + source, "p.py"), set())
+        problems = discrepancies(f"# {field}: D-99, E-99", [], set())
+        assert [p.id for p in problems] == ["D-99", "E-99"]
+        assert all("Unknown" in p.message for p in problems)
+    source = "# spec: D-01\nid(a)\npass  # bella: allow D-01"
+    problems = discrepancies(source, lint(source, "p.py"), set())
+    assert len(problems) == 1 and "Unused" in problems[0].message
+    source = "pass  # bella: allow D-99"
+    problems = discrepancies(source, lint(source, "p.py"), set())
+    assert len(problems) == 1 and "Unknown" in problems[0].message
+
+
+def test_syntax_subsets() -> None:
+    for op in ("+", "-", "*", "/", "//", "%", "**"):
+        assert sites(f"from math import nan as n\n-n {op} float('NaN')") == [("D-57", 2)]
+        assert not sites(f"def f(float): return float('nan') {op} float('nan')")
+    for name in ("__getitem__", "__setitem__", "__delitem__"):
+        for write in (f"del C.{name}", f"C.{name} = other", f"setattr(C, '{name}', other)"):
+            assert sites(f"class K:\n def __index__(self): {write}") == [("D-59", 2)]
+            assert not sites(f"class K:\n def other(self): {write}")
+    assert sites("C.__abstractmethods__ = frozenset({'f'})") == [("D-47", 1)]
+    assert not sites("C.__abstractmethods__ = frozenset([])")
+    assert sites("try: f()\nexcept Exception as e: print('why ' + repr(e))") == [("D-08", 2)]
+    assert sites("import sys\ntry: f()\nexcept:\n _, e, _ = sys.exc_info()\n print(e.args)") == [("D-08", 5)]

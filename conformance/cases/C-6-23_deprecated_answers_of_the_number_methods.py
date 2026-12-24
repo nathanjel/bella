@@ -1,5 +1,5 @@
 # clause: C-6-23
-# spec: section 6 (int, float, complex), section 7 (warnings)
+# spec: section 6 (int, float, complex), section 7 (warnings) (D-12)
 # status: P1
 # source: Objects/abstract.c (_PyNumber_Index, PyNumber_Long, PyNumber_Float), Objects/floatobject.c (PyFloat_AsDouble),
 #         Objects/complexobject.c (try_complex_special_method, complex_new_impl), review of the runtime's stops 2026-11-13

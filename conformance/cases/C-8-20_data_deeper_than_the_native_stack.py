@@ -1,5 +1,5 @@
 # clause: C-8-20
-# spec: section 8 (Resources)
+# spec: section 8 (Resources) (D-17, D-21)
 # status: P1
 # timeout: 300
 # source: Objects/object.c (_Py_Dealloc, _PyTrash_thread_deposit_object, _PyTrash_thread_destroy_chain, PyObject_Repr,

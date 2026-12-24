@@ -1,5 +1,5 @@
 # clause: C-7-84
-# spec: section 7 (traceback, formatting from source maps), D-06, E-02
+# spec: section 7 (traceback, formatting from source maps), D-06, E-02 (D-12)
 # status: P1
 # source: Lib/traceback.py (extract_stack, format_stack, print_stack, StackSummary.extract)
 """traceback gives the running stack, oldest frame first: the file, the line each frame is at and its function, from the

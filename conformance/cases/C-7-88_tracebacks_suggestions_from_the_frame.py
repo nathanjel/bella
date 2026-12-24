@@ -1,5 +1,5 @@
 # clause: C-7-88
-# spec: section 7 (traceback), E-02
+# spec: section 7 (traceback), E-02 (D-06)
 # status: P1
 # source: Lib/traceback.py (TracebackException.__init__, _compute_suggestion_error, _check_for_nested_attribute), Python/suggestions.c
 """What traceback adds to the last line of an AttributeError, a NameError and an ImportError: the name that was probably

@@ -22,9 +22,16 @@ class Finding:
     col: int
     id: str
     message: str
+    allowance_error: bool = False
 
     def format(self, filename: str) -> str:
         return f"{filename}:{self.line}:{self.col}: {self.id}: {self.message}"
+
+
+def file_error(exc: SyntaxError | UnicodeError | OSError) -> Finding:
+    if isinstance(exc, SyntaxError):
+        return Finding(exc.lineno or 1, exc.offset or 1, type(exc).__name__, exc.msg)
+    return Finding(1, 1, type(exc).__name__, str(exc))
 
 
 def lint(source: str, filename: str, *, lean: bool = False, syntax_warnings_off: bool = False,
@@ -93,9 +100,9 @@ def lint(source: str, filename: str, *, lean: bool = False, syntax_warnings_off:
             code = match[1]
             line, col = token.start
             if code not in RULES:
-                unused.append(Finding(line, col + 1, code, "Unknown bella allow id."))
+                unused.append(Finding(line, col + 1, code, "Unknown bella allow id.", allowance_error=True))
             elif code in selected:
                 allowed.add((line, code))
                 if not any(f.line == line and f.id == code for f in found):
-                    unused.append(Finding(line, col + 1, code, "Unused bella allow comment."))
+                    unused.append(Finding(line, col + 1, code, "Unused bella allow comment.", allowance_error=True))
     return sorted([f for f in found if (f.line, f.id) not in allowed] + unused)

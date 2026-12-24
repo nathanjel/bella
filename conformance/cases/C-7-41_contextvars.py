@@ -1,5 +1,5 @@
 # clause: C-7-41
-# spec: section 7
+# spec: section 7 (D-08)
 # status: P1
 # source: dialect specification section 7, Python/context.c, Lib/contextvars.py
 """The _contextvars module behind contextvars: ContextVar (its constructor's parsing, get with the three fallbacks, set and the Token

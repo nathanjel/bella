@@ -1,5 +1,5 @@
 # clause: C-7-19
-# spec: section 7
+# spec: section 7 (D-47)
 # status: P1
 # source: PEP 3119, Lib/abc.py and Modules/_abc.c (the first native module a frozen module needs)
 """Abstract classes: which class cannot be made and why, the abstract names a class inherits and

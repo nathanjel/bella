@@ -1,5 +1,5 @@
 # clause: C-9-19
-# spec: section 9
+# spec: section 9 (D-04)
 # status: P1
 # source: Python/bytecodes.c (BUILD_LIST, BUILD_TUPLE, BUILD_MAP, BUILD_SET, LIST_APPEND, MAP_ADD, SET_ADD: the stack's references
 #         moved into the container or let go of after it took its own), Python/gc.c (gc_collect_main)

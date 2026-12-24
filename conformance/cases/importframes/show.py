@@ -1,6 +1,6 @@
 """The running stack as base names of files, lines and functions, and a traceback's entries."""
 import traceback
-
+# spec: section 8 (D-06)
 
 def where(filename: str) -> str:
     return filename.rsplit("/", 1)[-1]

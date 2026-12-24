@@ -1,5 +1,5 @@
 # clause: C-3-103
-# spec: section 3
+# spec: section 3 (D-49)
 # status: P1
 # source: Objects/typeobject.c (mro_internal, mro_check, type_mro_modified, _PyType_Lookup)
 """A class whose metaclass gives its MRO, with a class in it that is none of its bases: what that class has is read

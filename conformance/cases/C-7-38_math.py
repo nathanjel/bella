@@ -1,5 +1,5 @@
 # clause: C-7-38
-# spec: section 7
+# spec: section 7 (D-08)
 # status: P1
 # source: dialect specification section 7, Modules/mathmodule.c, Modules/mathintegermodule.c
 """math and math.integer: the constants; every libm wrapper with its domain and range rules and 3.15's messages; CPython's own gamma,

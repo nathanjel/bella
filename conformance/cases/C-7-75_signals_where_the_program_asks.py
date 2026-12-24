@@ -1,5 +1,5 @@
 # clause: C-7-75
-# spec: section 7
+# spec: section 7 (D-12)
 # status: P1
 # source: dialect specification sections 3 and 7 (process and signals), Modules/signalmodule.c (signal_signal_impl, signal_getsignal_impl, signal_raise_signal_impl, signal_pthread_kill_impl, signal_pidfd_send_signal_impl, signal_pthread_sigmask_impl, signal_sigpending_impl, signal_sigwait_impl, signal_sigwaitinfo_impl, signal_sigtimedwait_impl, fill_siginfo, signal_set_wakeup_fd_impl, trip_signal, report_wakeup_write_error, signal_siginterrupt_impl, signal_alarm_impl, timeval_from_double, signal_setitimer_impl, signal_getitimer_impl, signal_strsignal_impl, signal_valid_signals_impl, signal_default_int_handler_impl, signal_get_set_handlers, signal_install_handlers, compare_handler, _PyErr_CheckSignalsTstate, PyErr_SetInterruptEx), Modules/clinic/signalmodule.c.h (the order arguments are converted in), Lib/signal.py, Modules/_threadmodule.c (thread_PyThread_interrupt_main), Modules/posixmodule.c (os_kill_impl, os_killpg_impl, _Py_Sigset_Converter), Python/pylifecycle.c (PyOS_setsig)
 """Signals where the program asks for them. A signal the program sends to itself (raise_signal, os.kill, pthread_kill,

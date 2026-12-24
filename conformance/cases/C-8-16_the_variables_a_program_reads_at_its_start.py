@@ -1,5 +1,5 @@
 # clause: C-8-16
-# spec: section 8 (Environment)
+# spec: section 8 (Environment) (D-21)
 # status: P1
 # source: Python/initconfig.c (config_read_env_vars, config_init_int_max_str_digits, config_init_cpu_count, config_init_hash_seed),
 #         Python/preconfig.c (_Py_GetEnv, _Py_str_to_int, _Py_get_env_flag), Python/pylifecycle.c (create_stdio, fatal_error),

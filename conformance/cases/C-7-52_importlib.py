@@ -1,5 +1,5 @@
 # clause: C-7-52
-# spec: sections 3, 7, 8
+# spec: sections 3, 7, 8 (D-08, D-12)
 # status: P1
 # source: dialect specification sections 7 and 8, Lib/importlib/__init__.py, machinery.py, util.py, _abc.py, Python/import.c (_imp)
 """importlib as a program sees it in a closed world: import_module by absolute and relative name (the closed world's modules, a

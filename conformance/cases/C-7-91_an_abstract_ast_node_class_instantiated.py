@@ -1,5 +1,5 @@
 # clause: C-7-91
-# spec: section 7 (ast, warnings)
+# spec: section 7 (ast, warnings) (D-12)
 # status: P1
 # source: Python/Python-ast.c (ast_type_init: state->abstract_types, PyErr_WarnFormat), Parser/asdl_c.py
 """The node classes of ast that stand for a kind of node and not for a node: AST itself, and mod, stmt, expr and the other

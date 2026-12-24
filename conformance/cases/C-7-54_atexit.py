@@ -1,5 +1,5 @@
 # clause: C-7-54
-# spec: section 7
+# spec: section 7 (D-08)
 # status: P1
 # source: dialect specification sections 2 and 7 (atexit handlers run last, in LIFO order), Modules/atexitmodule.c, Python/pylifecycle.c
 """atexit: the module's five functions and their parsing, registration with arguments and keywords (the function is returned),

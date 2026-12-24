@@ -1,5 +1,5 @@
 # clause: C-8-27
-# spec: section 8 (Resources), D-17
+# spec: section 8 (Resources), D-17 (D-21)
 # status: P1
 # source: Python/ceval.c (_Py_CheckRecursiveCall: a Python call's frame is on the heap, and the limit a program sets is
 #         what bounds a recursion of Python calls), Python/traceback.c (an entry for each frame an exception leaves)

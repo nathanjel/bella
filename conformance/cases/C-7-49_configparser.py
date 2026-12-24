@@ -1,5 +1,5 @@
 # clause: C-7-49
-# spec: section 7
+# spec: section 7 (D-08)
 # status: P1
 # source: dialect specification section 7, Lib/configparser.py (admitted 2026-11-08, docs/targets.md section 5 item 3)
 """configparser, as pycodestyle reads its project files and more: RawConfigParser and ConfigParser over strings and files

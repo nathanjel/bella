@@ -1,5 +1,5 @@
 # clause: C-7-36
-# spec: section 7
+# spec: section 7 (D-08, D-66)
 # status: P1
 # source: dialect specification section 7, Modules/_struct.c, Objects/floatobject.c (PyFloat_Pack2/4/8)
 """struct over _struct: the format string (byte order, counts, whitespace, every code of 3.15 and its native size and alignment), pack

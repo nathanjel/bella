@@ -1,5 +1,5 @@
 # clause: C-6-13
-# spec: section 6
+# spec: section 6 (D-05, D-64)
 # status: P1
 # source: dialect specification section 6, Objects/setobject.c
 """set's and frozenset's named methods, with any iterable where the C takes one: the order a result iterates in,

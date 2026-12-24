@@ -1,5 +1,5 @@
 # clause: C-7-44
-# spec: section 7
+# spec: section 7 (D-08)
 # status: P1
 # source: dialect specification section 7, Modules/_statisticsmodule.c, Lib/statistics.py
 """The _statistics accelerator behind statistics: _normal_dist_inv_cdf across its three branches (the central rational approximation,

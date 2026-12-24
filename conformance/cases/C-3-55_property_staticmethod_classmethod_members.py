@@ -1,5 +1,5 @@
 # clause: C-3-55
-# spec: section 3
+# spec: section 3 (E-06)
 # status: P1
 # source: Objects/descrobject.c (property_members, property_getsetlist), Objects/funcobject.c (sm_memberlist, cm_memberlist, sm_getsetlist, cm_getsetlist)
 """The members of property, staticmethod and classmethod. A property's getter, setter and deleter are read-only members and it

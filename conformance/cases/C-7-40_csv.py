@@ -1,5 +1,5 @@
 # clause: C-7-40
-# spec: section 7
+# spec: section 7 (D-08)
 # status: P1
 # source: dialect specification section 7, Modules/_csv.c, Lib/csv.py
 """The _csv module behind csv: the Dialect type (its conversions and checks in the C's order, the reuse of an instance, the

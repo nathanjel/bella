@@ -1,5 +1,5 @@
 # clause: C-7-20
-# spec: section 7
+# spec: section 7 (D-01)
 # status: P1
 # source: dialect specification section 7 (itertools is in the phase-1 closure), Modules/itertoolsmodule.c
 """itertools by itself: every type on plain input, what each does at the end of its input and after

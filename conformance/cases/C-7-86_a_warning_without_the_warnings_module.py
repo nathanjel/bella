@@ -1,5 +1,5 @@
 # clause: C-7-86
-# spec: section 7
+# spec: section 7 (D-12, D-30)
 # status: P1
 # deviation: D-27
 # source: Python/_warnings.c (get_warnings_attr: "Fallback to the C implementation if we cannot get the Python implementation";

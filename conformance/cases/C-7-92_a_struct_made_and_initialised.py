@@ -1,5 +1,5 @@
 # clause: C-7-92
-# spec: section 7 (struct)
+# spec: section 7 (struct) (D-66)
 # status: P1
 # source: Modules/_struct.c (s_new, Struct_impl, s_init, Struct___init___impl, set_format, ENSURE_STRUCT_IS_READY)
 """How a Struct gets its format in 3.15: from `__new__`, or from `__init__` where a class has one of its own, with the

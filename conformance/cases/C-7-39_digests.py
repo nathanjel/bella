@@ -1,5 +1,5 @@
 # clause: C-7-39
-# spec: section 7
+# spec: section 7 (D-08)
 # status: P1
 # source: dialect specification section 7, Modules/md5module.c, sha1module.c, sha2module.c, sha3module.c, blake2module.c, hmacmodule.c
 """The built-in digests behind hashlib and hmac in a CPython without OpenSSL (deviation D-20): _md5, _sha1, _sha2, _sha3, _blake2 and

@@ -1,5 +1,5 @@
 # clause: C-3-100
-# spec: section 3 (expressions: comprehensions of all four kinds)
+# spec: section 3 (expressions: comprehensions of all four kinds) (D-05)
 # status: P1
 # source: Python/codegen.c (codegen_comprehension_generator: LIST_APPEND, SET_ADD, MAP_ADD at the element's position), Python/bytecodes.c
 """A comprehension adds each item to its own new list, set or dict as CPython's LIST_APPEND, SET_ADD and MAP_ADD do: in a

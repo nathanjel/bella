@@ -1,5 +1,5 @@
 # clause: C-6-19
-# spec: section 6
+# spec: section 6 (D-08)
 # status: P1
 # source: dialect specification section 6, Objects/dictobject.c (dictviews_sub, _PyDictView_Intersect, dictviews_or, dictviews_xor,
 #         dictview_richcompare, dictviews_isdisjoint, dictitems_contains)

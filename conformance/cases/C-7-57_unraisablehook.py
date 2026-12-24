@@ -1,5 +1,5 @@
 # clause: C-7-57
-# spec: section 9
+# spec: section 9 (D-08)
 # status: P1
 # source: dialect specification section 9 (finalisers), Python/errors.c (PyErr_FormatUnraisable, the default hook), Python/sysmodule.c (sys.unraisablehook)
 """An exception nothing can propagate goes to sys.unraisablehook as an UnraisableHookArgs (the class, the exception, its

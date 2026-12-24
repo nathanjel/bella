@@ -1,5 +1,5 @@
 # clause: C-8-18
-# spec: section 8 (Environment)
+# spec: section 8 (Environment) (D-21)
 # status: P1
 # source: Parser/pegen.c (_PyPegen_number_token, parsenumber_raw), Objects/longobject.c (PyLong_FromString, long_from_string_base),
 #         Python/pythonrun.c (pyrun_file, and PyErr_Display for a SyntaxError), Python/initconfig.c (config_init_int_max_str_digits)

@@ -1,5 +1,5 @@
 # clause: C-7-45
-# spec: section 7
+# spec: section 7 (D-08)
 # status: P1
 # source: dialect specification section 7, Modules/_heapqmodule.c, Lib/heapq.py
 """The _heapq accelerator behind heapq: the ten functions' parsing (a list or a subclass, positional only, the clinic's messages),

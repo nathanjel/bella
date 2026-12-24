@@ -1,5 +1,5 @@
 # clause: C-3-92
-# spec: section 3 (calls: `f(*t)` hands an exact tuple to a callable written in C as itself; Question 29: A)
+# spec: section 3 (calls: `f(*t)` hands an exact tuple to a callable written in C as itself; Question 29: A) (D-03)
 # status: P1
 # source: Python/ceval.c (_DO_CALL_FUNCTION_EX: PyObject_Call(func, callargs, kwargs)), Objects/exceptions.c
 #         (BaseException_new: self->args = Py_NewRef(args); BaseException_vectorcall), Modules/_functoolsmodule.c

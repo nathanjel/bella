@@ -1,5 +1,5 @@
 # clause: C-3-69
-# spec: section 3 (the data model: what a type has of its own), section 6 (builtins)
+# spec: section 3 (the data model: what a type has of its own), section 6 (builtins) (D-09)
 # status: P1
 # source: Objects/object.c (NoneType, NotImplementedType, ellipsis), Objects/classobject.c (method), Objects/funcobject.c,
 #         Objects/methodobject.c, Objects/descrobject.c (the descriptors and the method-wrapper), Objects/typeobject.c (slotdefs)

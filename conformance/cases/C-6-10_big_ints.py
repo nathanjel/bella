@@ -1,5 +1,5 @@
 # clause: C-6-10
-# spec: section 6
+# spec: section 6 (D-05)
 # status: P1
 # source: dialect specification section 6 (int is unbounded), Objects/longobject.c; decision of 2026-11-02 (SEL's bn)
 """int beyond the immediates: every operator across the boundary and far past it, floor semantics,

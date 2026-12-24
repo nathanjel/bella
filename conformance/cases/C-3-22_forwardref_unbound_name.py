@@ -1,5 +1,5 @@
 # clause: C-3-22
-# spec: section 3
+# spec: section 3 (D-08)
 # status: P1
 # source: decision S-1 (2026-11-01, docs/staging.md): FORWARDREF and STRING with names not bound yet
 """FORWARDREF and STRING where annotationlib re-runs an annotate function against substitute

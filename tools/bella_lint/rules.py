@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
+SIZE_RULE = "D-66"  # the sizes of section 2
 ROOT = Path(__file__).resolve().parents[2]
 REGISTER: dict[str, dict[str, str]] = tomllib.loads((ROOT / "docs/deviations.toml").read_text())["deviations"]
 
@@ -18,6 +19,8 @@ class Rule:
 
     @property
     def verdict(self) -> str:
+        if self.lint == "no" and self.message:
+            return "partial syntax check"
         if self.lint == "no":
             return "cannot be linted"
         return "implemented now" if self.message else "needs types"
@@ -48,12 +51,12 @@ RULES = {
                  "Identity between equal immutable values may differ from CPython in either direction.", "F632 (literals)"),
     "D-04": Rule("partial", "gc.collect/get_count/get_stats/garbage in output, direct self-cycle with __del__",
                  "Cycle collection timing, finaliser order, counts and gc.garbage are the runtime's own."),
-    "D-05": Rule("yes", "Set display, constructor or declared set iterated into output",
-                 "Set iteration order matches CPython for value hashes, while identity hashes give no order guarantee."),
+    "D-05": Rule("yes", "Set order in output, except singletons and two seed-independent constants",
+                 "Set order in output can depend on the hash seed or object identity."),
     "D-06": Rule("yes", "Import of traceback or a name from it",
                  "Release tracebacks omit the source line and the marks beneath it."),
     "D-07": Rule("no", "Finaliser order and live references at exit"),
-    "D-08": Rule("partial", "str(exc) or exc.args[0] in a visible built-in exception handler",
+    "D-08": Rule("partial", "str(exc) or exc.args[0] in a built-in handler, also repr(exc) or exc.args in output in broad handlers",
                  "Runtime-generated wording of built-in exceptions may differ from CPython."),
     "D-09": Rule("yes", "__debug__ read",
                  "Assertions are active by default and CPython's optimisation switches do not set __debug__."),
@@ -109,11 +112,12 @@ RULES = {
     "D-41": Rule("yes", "string.templatelib.Template called with **",
                  "Bella accepts an empty keyword mapping here while CPython raises TypeError."),
     "D-42": Rule("no", "Sequence repetition size at a specialised call"),
-    "D-43": Rule("no", "Lifetime of equal items in a set display"),
+    "D-43": Rule("no", "Lifetime of equal items in a set display, of a comprehension's key and value when a hash raises"),
     "D-44": Rule("no", "Descriptor error at a specialised super read"),
     "D-45": Rule("no", "Temporary argument lifetime in __init__"),
     "D-46": Rule("no", "Lifetime during a specialised attribute store"),
-    "D-47": Rule("no", "Abstractness after call specialisation"),
+    "D-47": Rule("no", "Assignment of a nonempty set to __abstractmethods__",
+                 "After this assignment specialised CPython calls can still make instances. Bella raises TypeError."),
     "D-49": Rule("partial", "mro defined on a visible metaclass",
                  "Special methods changed on a class added by mro() can take effect where CPython keeps old behaviour."),
     "D-50": Rule("no", "Lifetime during a specialised subscript store"),
@@ -123,14 +127,23 @@ RULES = {
     "D-54": Rule("no", "Lifetime at an instruction without a line"),
     "D-55": Rule("no", "Chain length and available native stack"),
     "D-56": Rule("no", "Mutation history during namespace copy iteration"),
-    "D-57": Rule("no", "Two NaN operands' bits"),
+    "D-57": Rule("no", "Arithmetic on two visible NaNs",
+                 "With two NaNs the sign and payload of the result can differ from CPython's."),
     "D-58": Rule("no", "Dictionary mutation during key equality and allocator reuse"),
-    "D-59": Rule("no", "Method replacement during __index__"),
+    "D-59": Rule("no", "Item method written or deleted inside __index__",
+                 "Changing the receiver's item method during index conversion can change which method runs."),
     "D-60": Rule("no", "Receiver or key lifetime in a specialised read"),
     "D-61": Rule("no", "A codec call's input resized or released by code the call runs"),
     "D-62": Rule("no", "A view of a bytearray taken while its initialiser reads an iterable"),
-    "D-63": Rule("no", "Lifetime of the items a sequence pattern takes apart"),
+    "D-63": Rule("no", "Lifetime of the items and attributes a match pattern takes apart"),
     "D-64": Rule("yes", "Set display of three or more constants iterated into output",
                  "A set written as a display of constants is walked in an order CPython itself changes between runs."),
     "D-65": Rule("no", "The exception a finaliser finds being handled while a handler is left"),
+    SIZE_RULE: Rule("yes", "Calls to sys.getsizeof or __sizeof__",
+                    "sys.getsizeof and __sizeof__ report the compiled program's own sizes."),
+    "D-69": Rule("no", "Lifetime of a slice's two bounds in an augmented assignment whose right side raises"),
+    "D-67": Rule("yes", "A lambda whose body yields",
+                 "A StopIteration that leaves this lambda's generator stays one in CPython; a compiled program raises RuntimeError, as for def."),
+    "D-68": Rule("yes", "A comprehension target that is a variable of an enclosing function, captured inside the comprehension",
+                 "After this comprehension CPython reads its last value from the enclosing function's variable; a compiled program reads the variable."),
 }

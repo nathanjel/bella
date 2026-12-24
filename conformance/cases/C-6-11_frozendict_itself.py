@@ -1,5 +1,5 @@
 # clause: C-6-11
-# spec: section 6
+# spec: section 6 (E-06)
 # status: P1
 # source: dialect specification section 6 (frozendict, PEP 814), Objects/dictobject.c
 """frozendict by itself: C-6-05 reaches it through the copy module, this one needs nothing imported.

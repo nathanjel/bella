@@ -1,5 +1,5 @@
 # clause: C-7-58
-# spec: section 7
+# spec: section 7 (D-08)
 # status: P1
 # source: dialect specification section 7 (os), Modules/posixmodule.c (os.scandir, DirEntry, ScandirIterator), Lib/shutil.py (rmtree over a directory descriptor)
 """os.scandir: an iterator of DirEntry objects over a directory given by a str, bytes, a path-like object, a descriptor or

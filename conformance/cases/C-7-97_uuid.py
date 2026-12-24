@@ -1,5 +1,5 @@
 # clause: C-7-97
-# spec: section 7 (Text and data: uuid)
+# spec: section 7 (Text and data: uuid) (D-05)
 # status: P1
 # source: Lib/uuid.py
 """uuid. A UUID made from hex in its forms (braces, urn: prefix, hyphens anywhere or none), bytes, little-endian bytes, its six

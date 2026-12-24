@@ -1,5 +1,5 @@
 # clause: C-3-105
-# spec: section 3
+# spec: section 3 (D-49)
 # status: P1
 # source: Objects/object.c (_PyObject_GenericSetAttrWithDict); Python/bytecodes.c (STORE_ATTR, STORE_ATTR_INSTANCE_VALUE); Objects/typeobject.c (PyType_Modified)
 """A store `o.x = v` at one place, run many times, does what the first did only while nothing it depended on has changed:

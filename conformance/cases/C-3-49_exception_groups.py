@@ -1,5 +1,5 @@
 # clause: C-3-49
-# spec: section 3
+# spec: section 3 (D-08)
 # status: P1
 # source: dialect specification section 3 (exception groups), PEP 654, Objects/exceptions.c (BaseExceptionGroup)
 """BaseExceptionGroup and ExceptionGroup without except* (the arity errors through the descriptor, whose words CPython gives on every

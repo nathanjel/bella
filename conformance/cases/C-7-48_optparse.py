@@ -1,5 +1,5 @@
 # clause: C-7-48
-# spec: section 7
+# spec: section 7 (D-08)
 # status: P1
 # source: dialect specification section 7, Lib/optparse.py (admitted 2026-11-08, docs/targets.md section 5 item 3)
 """optparse, as pycodestyle drives it: an OptionParser with the action kinds (store, store_true, store_false, count, append,

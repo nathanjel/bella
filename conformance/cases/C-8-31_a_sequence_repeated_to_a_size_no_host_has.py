@@ -1,5 +1,5 @@
 # clause: C-8-31
-# spec: section 8 (allocation failure), section 6 (list, tuple, str, bytes, bytearray)
+# spec: section 8 (allocation failure), section 6 (list, tuple, str, bytes, bytearray) (D-03)
 # status: P1
 # source: Objects/abstract.c (sequence_repeat), Objects/listobject.c (list_repeat, list_inplace_repeat), Objects/tupleobject.c (tuple_repeat),
 #         Objects/unicodeobject.c (unicode_repeat, PyUnicode_New), Objects/bytesobject.c (bytes_repeat), Objects/bytearrayobject.c (bytearray_repeat, bytearray_irepeat)

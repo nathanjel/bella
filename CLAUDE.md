@@ -77,6 +77,7 @@ make eval2-corpus       the corpus through L2 (to-anf, lifetimes, wf2) under eva
 make compiled-corpus    the corpus compiled through L2 into C++ (pipeline/build.py); conformance/evalc-baseline.txt
 make targets-eval1      the easy three under eval1 with their whole closures lowered (the gates' second leg)
 make targets-eval2      the easy three through L2 under eval2, each with its whole closure
+make bella-lint         check case declarations and target drivers with the dialect linter
 make lint               ruff and mypy, both clean; dialect programs and target drivers under strict mypy
 make bench              phase 2's benchmark set vs the boxed baseline at phase 1's close (not in check; noisy on a
                         shared host); BENCH_SYSTEMS=cpython,compiled,nuitka adds Nuitka as a reference
@@ -99,7 +100,8 @@ So the full set is not run per step (the author's decision, 2026-11-13, tightene
 the conformance corpus and the whole test suite run once a day, by CI, and not per batch;
 `docs/DECISIONS.md`). Per
 step: the new or changed case on the legs it should pass; the test modules of the area touched;
-`make lint` (and a cold mypy on a new case) and `make verify`; `python tools/missing_names.py` when
+`make lint` (and a cold mypy on a new case) and `make verify`; `make bella-lint` when a case was added or its header
+changed (a use the linter finds and the header does not declare fails it, and a test with it); `python tools/missing_names.py` when
 a name was added, and then also the tests that hold a stop by name, since one of them may have
 held this one (`pytest pipeline/tests -k "stops or refused or absent or stop or lacks"`, about four
 minutes); `make targets-compiled` when the runtime changed. A new case joins a baseline on
@@ -127,7 +129,7 @@ Without pytest, every test module runs directly: `python3 -m refmodel.tests.test
   rules (annotations everywhere, no `Any`, no `eval`) apply to `conformance/cases` and
   `pipeline/examples`, which are dialect programs.
 * C++26 on GCC only; `__int128` and `__builtin_*_overflow` are allowed (GCC-only project).
-* Names: `bella.toml` (project policy), `bella-lint` (the dialect linter: `python -m tools.bella_lint`, a first increment),
+* Names: `bella.toml` (project policy), `bella-lint` (the dialect linter: `python -m tools.bella_lint`),
   `bella-plugin-<name>` (intent plugins). The spec calls deviations D-nn, exclusions E-nn,
   conformance clauses C-<section>-<nn>.
 * Commit messages name the clause or finding they address (`C-3-05`, `round-3/finding-2`).

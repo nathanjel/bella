@@ -1,5 +1,5 @@
 # clause: C-7-42
-# spec: section 7
+# spec: section 7 (D-08)
 # status: P1
 # source: dialect specification section 7, Modules/_bisectmodule.c, Lib/bisect.py
 """The _bisect module behind bisect: the four functions' argument parsing (lo a non-negative index, hi an index or None where -1 means

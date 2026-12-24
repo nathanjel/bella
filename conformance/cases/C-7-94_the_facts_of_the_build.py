@@ -1,5 +1,5 @@
 # clause: C-7-94
-# spec: section 7 (the sys surface)
+# spec: section 7 (the sys surface) (D-30)
 # status: P1
 # source: Python/sysmodule.c (_PySys_InitCore: _git, _framework, abi_info; sys__is_gil_enabled_impl, sys_getdlopenflags_impl,
 #         sys_setdlopenflags_impl, sys__jit), Python/initconfig.c (_base_executable, _home), Python/pystate.c (dlopenflags)

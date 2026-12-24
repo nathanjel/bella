@@ -1,5 +1,5 @@
 # clause: C-7-107
-# spec: section 7 (traceback, formatting from source maps), section 8 (the recursion limit, D-17), section 9 (lifetimes)
+# spec: section 7 (traceback, formatting from source maps), section 8 (the recursion limit, D-17), section 9 (lifetimes) (D-06)
 # status: P1
 # source: Python/ceval.c (clear_thread_frame, the exception's unwinding: PyTraceBack_Here per frame left), Lib/traceback.py
 #         (extract_tb, extract_stack), Python/_warnings.c (the frame a stacklevel names)

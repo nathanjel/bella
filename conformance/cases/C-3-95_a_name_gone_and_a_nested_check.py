@@ -1,5 +1,5 @@
 # clause: C-3-95
-# spec: section 3; section 8 (Resources), D-17
+# spec: section 3; section 8 (Resources), D-17 (D-11)
 # status: P1
 # source: Python/bltinmodule.c (builtin_print_impl: "lost sys.stdout"; builtin_breakpoint), Objects/typeobject.c
 #         (object_richcompare's wrappers), Python/ceval.c (DELETE_NAME, DELETE_GLOBAL, DELETE_DEREF:

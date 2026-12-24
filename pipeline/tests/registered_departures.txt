@@ -1,0 +1,180 @@
+# D-67 and D-68: the rows of pipeline/tests/test_registered_departures.py (a program; each row prints one line)
+from collections.abc import Callable, Generator, Iterator
+
+
+def thrown(make: Callable[[], Generator[object, object, object]], label: str) -> None:
+    g = make()
+    next(g)
+    try:
+        g.throw(StopIteration(12))
+    except StopIteration as e:
+        print(label, "StopIteration", e.args)
+    except RuntimeError as e:
+        print(label, "RuntimeError", type(e.__cause__).__name__)
+    else:
+        print(label, "no error")
+
+
+def resumed(make: Callable[[], Generator[object, object, object]], label: str) -> None:
+    g = make()
+    next(g)
+    try:
+        print(label, "value", next(g))
+    except StopIteration as e:
+        print(label, "StopIteration", e.args)
+    except RuntimeError as e:
+        print(label, "RuntimeError", type(e.__cause__).__name__)
+
+
+def empty() -> Iterator[int]:
+    return iter(())
+
+
+def by_def() -> Generator[object, object, object]:
+    yield 1
+
+
+def by_def_next() -> Generator[object, object, object]:
+    yield 1
+    yield next(empty())
+
+
+thrown(lambda: (yield 1), "lambda, thrown:")
+thrown(by_def, "def, thrown:")
+thrown(lambda: (x for x in (1, 2)), "generator expression, thrown:")
+resumed(lambda: ((yield 1), next(empty())), "lambda, next of an empty iterator:")
+resumed(by_def_next, "def, next of an empty iterator:")
+resumed(lambda: (yield 1), "lambda, its end:")
+resumed(lambda: ((yield 1), (yield 2)), "lambda, a second value:")
+
+
+def outer() -> None:
+    i = 70
+
+    def declared() -> None:
+        nonlocal i
+        fs = [lambda: i for i in range(3)]
+        print("list, declared nonlocal:", i, [f() for f in fs])
+
+    def read_only() -> None:
+        fs = [lambda: i for i in range(3)]
+        print("list, only read:", i, [f() for f in fs])
+
+    def in_a_set() -> None:
+        fs = {(lambda: i) for i in range(3)}
+        print("set, only read:", i, sorted(f() for f in fs))
+
+    def in_a_dict() -> None:
+        fs = {i: (lambda: i) for i in range(3)}
+        print("dict, only read:", i, [fs[k]() for k in sorted(fs)])
+
+    def uncaptured() -> None:
+        nonlocal i
+        xs = [i for i in range(3)]
+        print("list, not captured:", i, xs)
+
+    def by_generator_expression() -> None:
+        nonlocal i
+        fs = list(lambda: i for i in range(3))
+        print("generator expression:", i, [f() for f in fs])
+
+    def bound_here() -> None:
+        i = 7
+        fs = [lambda: i for i in range(3)]
+        print("list, the function's own variable:", i, [f() for f in fs])
+
+    declared()
+    print("the enclosing function after it:", i)
+    read_only()
+    in_a_set()
+    in_a_dict()
+    uncaptured()
+    by_generator_expression()
+    bound_here()
+    print("the enclosing function at the end:", i)
+
+
+outer()
+k = 70
+
+
+def with_a_global() -> None:
+    global k
+    fs = [lambda: k for k in range(3)]
+    print("list, a global:", k, [f() for f in fs])
+
+
+with_a_global()
+print("the module:", k)
+
+
+# D-63 (a class pattern's attributes), D-43 (a dict comprehension's key and value), D-69 (a slice's two bounds): what is let go
+# of first when something raises; each row prints the names in the order their objects died
+EVENTS: list[str] = []
+
+
+class Recording:
+    def __init__(self, name: str) -> None:
+        self.name = name
+
+    def __del__(self) -> None:
+        EVENTS.append(self.name)
+
+    @property
+    def a(self) -> "Recording":
+        return Recording("a")
+
+    @property
+    def b(self) -> "Recording":
+        return Recording("b")
+
+    def __getitem__(self, key: object) -> "Recording":
+        return Recording("old")
+
+    def __setitem__(self, key: object, value: object) -> None:
+        pass
+
+
+class Unhashable(Recording):
+    def __hash__(self) -> int:
+        del self            # or the traceback's frame would keep the key past the handler
+        raise ValueError
+
+
+def fail() -> bool:
+    raise ZeroDivisionError
+
+
+def attributes() -> None:
+    match Recording("subject"):
+        case Recording(a=_, b=_) if fail():
+            pass
+
+
+def captured_attributes() -> None:
+    match Recording("subject"):
+        case Recording(a=x, b=y) if fail():
+            pass
+
+
+def comprehension() -> None:
+    {Unhashable("key"): Recording("value") for _ in (0,)}
+
+
+def two_bounds() -> None:
+    Recording("box")[Recording("lo"):Recording("hi")] += fail()
+
+
+def three_bounds() -> None:
+    Recording("box")[Recording("lo"):Recording("hi"):Recording("step")] += fail()
+
+
+for label, run in (("class pattern, wildcards, the guard raises:", attributes), ("class pattern, names, the guard raises:", captured_attributes),
+                   ("dict comprehension, the key's hash raises:", comprehension), ("two bounds, the right side raises:", two_bounds),
+                   ("three bounds, the right side raises:", three_bounds)):
+    EVENTS.clear()
+    try:
+        run()
+    except (ZeroDivisionError, ValueError):
+        EVENTS.append("handler")
+    print(label, " ".join(EVENTS))

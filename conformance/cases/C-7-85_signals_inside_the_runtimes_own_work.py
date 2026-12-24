@@ -1,5 +1,5 @@
 # clause: C-7-85
-# spec: section 7
+# spec: section 7 (D-06)
 # status: P1
 # source: Modules/_sre/sre_lib.h (MAYBE_CHECK_SIGNALS: every 4096 steps of a match), Objects/longobject.c (SIGCHECK in x_mul, x_divrem and long_to_decimal_string_internal),
 #         Objects/object.c (PyObject_Str and PyObject_Repr begin with PyErr_CheckSignals), Modules/signalmodule.c (PyErr_CheckSignals, _PyErr_CheckSignalsTstate),

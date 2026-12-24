@@ -1,5 +1,5 @@
 # clause: C-7-37
-# spec: section 7
+# spec: section 7 (D-08)
 # status: P1
 # source: dialect specification section 7, Modules/timemodule.c, Python/pytime.c
 """time: the clocks' types and conventions, gmtime and localtime with every conversion message, mktime, strftime through the C library

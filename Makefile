@@ -16,7 +16,7 @@ CHECKS   = lint test verify probes slice int-test float-diff object-test targets
 
 .PHONY: help prune-builds test checks-rest selftest closure record verify check-conformance probes slice emitted-text int-test float-diff object-test \
         object-test-lockstep object-test-sanitized object-test-reentrancy targets-record targets-check targets-closure \
-        staging-check eval1-corpus eval2-corpus compiled-corpus targets-eval1 targets-eval2 targets-compiled lint check checks clean \
+        staging-check eval1-corpus eval2-corpus compiled-corpus targets-eval1 targets-eval2 targets-compiled lint bella-lint check checks clean \
         bench
 
 help:
@@ -45,6 +45,7 @@ help:
 	@echo "make check             everything above (what CI runs): the closures, then the rest at once (JOBS=$(JOBS))"
 	@echo "make checks            everything above but the two closures, at once (make -j$(JOBS))"
 	@echo "make checks-rest       the checks but the tests and the compiled corpus (CI's third part; BELLA_TEST_SHARD=k/n make test is a part of the tests)"
+	@echo "make bella-lint        check case declarations and target drivers with the dialect linter"
 
 test:
 	@if $(PY) -c "import pytest" 2>/dev/null; then $(PY) -m pytest $(XDIST); else \
@@ -172,6 +173,9 @@ prune-builds:
 	@find build/compiled/units -type f -mtime +7 -delete 2>/dev/null || true
 	@find build/compiled/members -type f -mtime +7 -delete 2>/dev/null || true
 	@find build/compiled/preludes -mindepth 1 -maxdepth 1 -type d -mtime +7 -exec rm -rf {} + 2>/dev/null || true
+
+bella-lint:
+	$(PY) -m tools.bella_lint.gate
 
 lint:
 	$(PY) -m ruff check . && $(PY) -m mypy

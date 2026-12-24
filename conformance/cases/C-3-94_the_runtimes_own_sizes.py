@@ -1,5 +1,5 @@
 # clause: C-3-94
-# spec: section 2 (`sys.getsizeof` values and the sizes they are made from: the compiled program's own); Question 35: A
+# spec: section 2 (`sys.getsizeof` values and the sizes they are made from: the compiled program's own); Question 35: A (D-66)
 # status: P1
 # source: Python/sysmodule.c (_PySys_GetSizeOf, sys_getsizeof), Objects/typeobject.c (object___sizeof___impl,
 #         type___sizeof___impl), the __sizeof__ of list, dict, set, frozenset, frozendict, str, int, bytearray, code, frame,

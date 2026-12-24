@@ -1,5 +1,5 @@
 # clause: C-3-99
-# spec: section 3
+# spec: section 3 (D-49)
 # status: P1
 # source: Objects/typeobject.c (type_new, type_new_init: _PyDict_CopyAsDict, type_new_get_slots; type_new_set_attrs:
 #         type_new_set_name, type_new_set_ht_name, type_new_set_doc, type_new_set_classcell; type_ready), Python/codegen.c

@@ -1,5 +1,5 @@
 # clause: C-3-81
-# spec: section 3 (expressions: generator expressions)
+# spec: section 3 (expressions: generator expressions) (D-06)
 # status: P1
 # source: Python/codegen.c (codegen_comprehension: a generator expression's code takes the iterable and calls GET_ITER itself), Python/ceval.c (_PyFrame_ClearLocals)
 """What a generator expression holds, and when it lets go of it. Its code is given the iterable of its first `for`,

@@ -1,5 +1,5 @@
 # clause: C-7-30
-# spec: section 7
+# spec: section 7 (D-15)
 # status: P1
 # source: dialect specification section 7 (Files and OS), Modules/_io, Lib/io.py
 """The io module over _io: open() in every mode and layer, FileIO over a descriptor, BufferedReader and BufferedWriter over it, the text

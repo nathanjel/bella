@@ -1,5 +1,5 @@
 # clause: C-6-03
-# spec: section 6 (dict insertion order; set order for value-hashed elements, D-05)
+# spec: section 6 (dict insertion order; set order for value-hashed elements, D-05) (D-64)
 # status: P1
 # source: dialect specification section 6
 """dict order after delete and re-insert; popitem is LIFO; set order of small ints."""

@@ -1,5 +1,5 @@
 # clause: C-3-47
-# spec: section 3
+# spec: section 3 (D-08)
 # source: PEP 563 in 3.15 (codegen_body's SETUP_ANNOTATIONS; Python/bytecodes.c), annotationlib
 """Annotations under `from __future__ import annotations`: a module's and a class body's `__annotations__` are dicts of strings made
 when the body runs (SETUP_ANNOTATIONS, which keeps one a body already has) and no `__annotate__` exists; a function's `__annotate__`

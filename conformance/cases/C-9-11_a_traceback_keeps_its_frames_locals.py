@@ -1,5 +1,5 @@
 # clause: C-9-11
-# spec: section 9 (lifetimes), section 7 (traceback)
+# spec: section 9 (lifetimes), section 7 (traceback) (D-06)
 # status: P1
 # source: Python/traceback.c (tb_dealloc: an entry holds its frame), Python/frame.c (take_ownership: a frame object that is
 #         still referenced keeps the frame's locals when the frame is over), Objects/frameobject.c (frame_tp_clear), review log
