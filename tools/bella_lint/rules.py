@@ -130,4 +130,7 @@ RULES = {
     "D-61": Rule("no", "A codec call's input resized or released by code the call runs"),
     "D-62": Rule("no", "A view of a bytearray taken while its initialiser reads an iterable"),
     "D-63": Rule("no", "Lifetime of the items a sequence pattern takes apart"),
+    "D-64": Rule("yes", "Set display of three or more constants iterated into output",
+                 "A set written as a display of constants is walked in an order CPython itself changes between runs."),
+    "D-65": Rule("no", "The exception a finaliser finds being handled while a handler is left"),
 }

@@ -401,6 +401,14 @@ class Checks(_Finder):
         return (isinstance(node, (ast.Set, ast.SetComp)) or self.fact(node) in _SETS
                 or isinstance(node, ast.Call) and self.qual(node.func) in _SETS)
 
+    def constant_display(self, node: ast.expr) -> bool:
+        """D-64: a set display of three or more constants, which CPython builds from a constant of the module's code."""
+        def constant(e: ast.expr) -> bool:
+            if isinstance(e, ast.UnaryOp) and isinstance(e.op, (ast.USub, ast.UAdd)):
+                e = e.operand
+            return isinstance(e, ast.Constant) or isinstance(e, ast.Tuple) and all(constant(x) for x in e.elts)
+        return isinstance(node, ast.Set) and len(node.elts) >= 3 and all(constant(e) for e in node.elts)
+
     def is_gc(self, node: ast.expr) -> bool:
         return (self.qual(node) == "gc.garbage" or self.fact(node) == "gc"
                 or isinstance(node, ast.Call) and self.qual(node.func) in {"gc.collect", "gc.get_stats", "gc.get_count"})
@@ -408,6 +416,8 @@ class Checks(_Finder):
     def output(self, node: ast.expr) -> None:
         if self.is_gc(node):
             self.emit(node, "D-04")
+        elif self.constant_display(node) or self.fact(node) == "display item":
+            self.emit(node, "D-64")
         elif self.is_set(node) or self.fact(node) == "set item":
             self.emit(node, "D-05")
         elif isinstance(node, ast.Call):
@@ -431,7 +441,7 @@ class Checks(_Finder):
     def visit_For(self, node: ast.For) -> None:
         if isinstance(node.target, ast.Name) and self.is_set(node.iter):
             outer = self.facts.copy()
-            self.facts[len(self.stack), node.target.id] = "set item"
+            self.facts[len(self.stack), node.target.id] = "display item" if self.constant_display(node.iter) else "set item"
             self.generic_visit(node)
             self.facts = outer
         else:
