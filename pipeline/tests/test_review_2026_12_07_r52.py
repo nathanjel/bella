@@ -530,8 +530,6 @@ for name, o in samples:
         print(name, "set")
     except Exception as e:
         print(name, type(e).__name__, e)
-    if name in ("list", "int", "str", "object", "enumerate", "zip", "slice", "range", "property", "staticmethod", "SimpleNamespace"):
-        continue                                 # object.__setattr__ on a C++ type's object stops by name (older, not this finding)
     try:
         object.__setattr__(o, "zz_new2", 1)
         print(name, "object.__setattr__ set")

@@ -1916,6 +1916,18 @@ Ref object_init_subclass(Obj self, Args a) {
         raise_new("TypeError", as_class(self)->name + ".__init_subclass__() takes no arguments (" + std::to_string(a.npos) + " given)");
     return none_ref();
 }
+// Whether a C++ type's object is one whose CPython type has PyObject_GenericSetAttr as its tp_setattro: the nearest type of its
+// MRO with a __setattr__ or a __delattr__ of its own decides (object's own is the generic one; the names table says which
+// others are). object.__setattr__ and object.__delattr__ applied to such an object are its own store and delete (wrap_setattr
+// and wrap_delattr: hackcheck finds no other slot between, and the function called is the type's tp_setattro itself); for a
+// type with a slot of its own CPython refuses the call, which the runtime does not do yet
+static bool generic_setattro(Obj self) {
+    for (const ClassObject* c : type_of(self)->mro) {
+        if (cpython_attribute_kind(c, "__setattr__").empty() && cpython_attribute_kind(c, "__delattr__").empty()) continue;
+        return cpython_has("generic_setattro", c->name);
+    }
+    return false;
+}
 // object.__setattr__ and __delattr__ are slot wrappers: bound like methods, the object as self
 // (found while compiling super(), which binds them: super().__setattr__(k, v))
 Ref object_setattr(Obj self, Args a) {
@@ -1924,7 +1936,11 @@ Ref object_setattr(Obj self, Args a) {
     if (n == nullptr) raise_new("TypeError", "attribute name must be string, not '" + name_cut(type_of(a.pos(0))->name, 200) + "'");
     refuse_own_hash_name(a.pos(0));              // as the builtin setattr's (the str subclass sweep)
     refuse_subclass_name_store(self, a.pos(0));
-    if (!is_kind(self, Kind::Instance) && !is_subclass_instance(self)) throw NotImplemented("object.__setattr__ on a C++ type's object");
+    if (!is_kind(self, Kind::Instance) && !is_subclass_instance(self)) {
+        if (!generic_setattro(self)) throw NotImplemented("object.__setattr__ on a C++ type's object");
+        setattr(self, intern(n->text), a.pos(1));
+        return none_ref();
+    }
     refuse_readonly_member(self, intern(n->text), a.pos(1));
     if (type_lookup(type_of(self), intern(n->text)).is_unset()) refuse_absent_data_descriptor(self, intern(n->text));
     with_attribute_storage(self, [&](auto* inst) {
@@ -1948,7 +1964,11 @@ Ref object_delattr(Obj self, Args a) {
             return none_ref();
         }
     }
-    if (!is_kind(self, Kind::Instance) && !is_subclass_instance(self)) throw NotImplemented("object.__delattr__ on a C++ type's object");
+    if (!is_kind(self, Kind::Instance) && !is_subclass_instance(self)) {
+        if (!generic_setattro(self)) throw NotImplemented("object.__delattr__ on a C++ type's object");
+        delattr(self, intern(n->text));
+        return none_ref();
+    }
     refuse_readonly_member(self, intern(n->text), Obj{});
     if (type_lookup(type_of(self), intern(n->text)).is_unset()) refuse_absent_data_descriptor(self, intern(n->text));
     with_attribute_storage(self, [&](auto* inst) {

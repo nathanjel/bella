@@ -25,6 +25,7 @@ from pipeline.l1.constants import constant_key
 from pipeline.l1.captures import capture_plan
 from pipeline.passes import manager
 from pipeline.passes.spec import Discharge, Fact, Level, Obligation, PassSpec, register
+from pipeline.typevocab import ATTRIBUTE as TYPE_ATTRIBUTE
 from pipeline.typevocab import OBJECT, Typed, attach, type_of
 
 _counter = itertools.count()
@@ -412,6 +413,10 @@ class _FoldConstants(ast.NodeTransformer):
         if values is not None:
             if isinstance(e, ast.Set):
                 e.bella_frozen_items = values  # type: ignore[attr-defined]
+                # the oracle's claim is about a set, and the value is a frozenset now: no claim is kept (attach-types'
+                # fact_sound: where the correspondence does not hold the type is object)
+                if hasattr(e, TYPE_ATTRIBUTE):
+                    delattr(e, TYPE_ATTRIBUTE)
                 return e
             made = ast.copy_location(ast.Constant(self.one(values)), e)  # type: ignore[arg-type]
             made.bella_folded = True  # type: ignore[attr-defined]

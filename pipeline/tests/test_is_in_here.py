@@ -68,7 +68,7 @@ def texts(needle: str, hay: str, other: object) -> int:
     for ch in hay:
         if ch in "aeiou":
             count += 4
-    if make() in [None]:
+    if make() in [make()]:
         count += 8
     kept = needle in hay
     return count + (16 if kept else 0) + (32 if other in (None, hay) else 0)
