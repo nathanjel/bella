@@ -168,7 +168,7 @@ static Ref f_fib(rt::PyFunction* fn, rt::Args args) {
   No window may straddle a continuation. A nested `Region` can group ordinary rows
   in their original order, without a new entry or a second loop. It has no other arm
   and is used only in tests.
-* Step 5 gives the same plan its `Native` part for a code object that is no generator.
+* Step 5 gives the same plan its `Native` part, the completion routes and native scopes.
   A site is the statement path and one bit for each enclosing copy of a `finally`.
   Even a loop inside two such blocks has its own look decision in each of the four
   copies. A `Protected` statement gives the two catches where present, its clauses
@@ -183,6 +183,25 @@ static Ref f_fib(rt::PyFunction* fn, rt::Args args) {
   function, give the mark where the frame guard needs one. A block's exception
   route gives the unwinding up to the next Python catch or out of the frame.
   A destruction there stands for all the region's `Ref`s, last declaration first.
+* Step 6 adds a `Machine` for each generator, a generator expression included.
+  The factory makes the object, binds the arguments before entering its frame,
+  then takes the closure and makes the cells. Each saved `Ref` has the index
+  given by layout. A local keeps its binding, including the unbound state.
+  A `Point` gives the indices of just the temporaries carried over the suspension,
+  the active integer flags and the normal copy in which a return can be pending.
+  The slot for the result of a yield is still empty. A plain yield hands its
+  operand out. Delegation first gets the iterator, then clears the operand.
+  Failure of the first operation still sees the operand. Failure of a step
+  pops the delegate first.
+* The switch has case zero, a case at each suspension and a case for each
+  exception destination, in one numbering. A separate number, `cur1`, says
+  which row takes an exception here. Row zero leaves the frame. The others
+  clear their values, keep the exception and dispatch again under the parent.
+  A `try` that can suspend is flat. Its protected parts name these rows and
+  its handlers push and pop the handled exception explicitly. A `try` that
+  cannot suspend keeps native scopes, enclosed so no case can jump into them.
+  Both use `Protected` and the same jump routes. The two copies of a
+  `finally` share temporary slots and have separate sites, labels and flags.
 * `BELLA_CHECK_LAYOUT=on` checks the plan the emitter will use (`validation/layout.py`).
   The switch defaults to `off` and accepts only `on` and `off`. The checker reconstructs
   code paths from the module root, takes resume positions from typed selection and checks
@@ -201,12 +220,19 @@ static Ref f_fib(rt::PyFunction* fn, rt::Args args) {
   releases, the loop edges and looks, and the uses of counters against the guards
   and the helper's signature on both sides. The joins table supplies the actual
   splice positions. It checks the shape even of a block that no path reaches.
-  Outside generators the checker follows each jump through the dispatchers.
+  The checker follows each jump through the dispatchers.
   For each operation that can raise it reads the layout's cut after handover
   and before the result, expands the scope exits and checks the order of the
   first clears of the live slots. An exception in a handler's test leaves the
   chain. Each Python catch records arrival before clearing synthetic variables.
   A cleanup-only catch rethrows without recording a new arrival.
+  For a generator it reconstructs the case numbers in L2 order, the handler
+  parents, active exceptions and destination on a throw. It looks back through
+  the enclosing blocks for the suspension's frame line. The switch cannot cross
+  a declaration with an initialiser, a native catch or an automatic `Ref`.
+  It checks folded lists inside out, including the loops above a pending return.
+  At failure cuts it checks inactive siblings against temporary liveness and
+  the possible hidden owners, joining paths and following loop backedges.
   This checks which helper is called and what it receives. The helper's implementation
   and the spelling of the final C++ remain trusted.
 * A loop with a held iterator and a body that stores synthetic variables gets a cleanup catch
@@ -458,13 +484,13 @@ static Ref f_fib(rt::PyFunction* fn, rt::Args args) {
   are made when the module first runs. A float is a C++ hexadecimal literal, its exact bits. A constant the runtime
   cannot make yet is refused where it is used, never when the module starts (P-1).
 
-### What later steps of the L4 port still have to move
+### What step 7 of the L4 port still has to move
 
 These choices still belong to `pipeline/backend/cpp.py`.
 
 * The emitter escapes names, allocates globals, constants and interned names, spells slots
   and view reads, orders parameters and encodes a public frame position as twice its index
-  plus the cell bit, or −1. It binds arguments, cells and closures, sets up comprehension
+  plus the cell bit, or −1. Outside generators it binds arguments, cells and closures, sets up comprehension
   entries and places owners, references, guards, `StackValues` and the declaration of `ret`.
 * It spells the braces, declarations and labels of the planned branches, loops
   and typed paths and numbers their flags and counters. It prints the operation rows
@@ -472,16 +498,12 @@ These choices still belong to `pipeline/backend/cpp.py`.
   releases, method helpers, call masks, iterators and closures. It names the unpacking
   array and spells the planned transfers, catches, borrowed operands of a raise
   and active exception of a handler.
-* In a generator it still chooses native catches or flat rows, their scopes,
-  parents and completion flags. It follows exits through them inside out,
-  restores handling state and chooses when to cancel a pending return and
-  when to retain or rethrow an exception. This includes a `try` in the
-  generator in which no statement yields.
-* It numbers generator aliases, integer slots and rows. It partitions loop drops around
-  final blocks, combines final clears, conditional return cancellation and loop cleanup
-  before row clears or escape and stack drops, and chooses None or an empty reference.
-  It also handles yield transfer, assignment or discard of sent values, delegation source
-  clearing and the step result, and updates the program counter.
+* It still collects the code tree, supplies unit policy and spells prototypes,
+  code and frame records, module and class entry, staged namespaces, initialisation
+  and segment retry. The generator's two definitions still get their C++ names,
+  frame guard, switch and catch syntax here. The plan supplies their argument
+  order, field and row indices, cases and transfers. `runtime/src/generator.cpp`
+  implements send, throw, close, frame clearing and delegation.
 
 **What the plan may not yet be used for.** Logical live sets bound the occupied locations
 from above. Step 3 checks explicit transfers and the corresponding cleanup contracts
@@ -493,10 +515,9 @@ and conditional ownership is explicit. Replay shares wf2's premises and skips un
 steps such as a loop `else` with no end edge. Declarations are checked there too.
 Where a temporary has no reached definition, every slot in that code object keeps
 its logical number. The operations and control checks cover even such text.
-The checks leave emitted names, helper internals, combined generator
-cleanups and suspension edges to establish.
-Generator rows rely on empty inactive slots, nesting and D-10. Byte comparison tests only the
-chosen configuration.
+Emitted names and the implementations of the helpers remain premises. The check of
+generator rows uses nesting, the distinction between synthetic and public names
+and D-10. Byte comparison tests only the chosen configuration.
 
 ## 3. Classes (step 3a.2)
 
@@ -813,6 +834,14 @@ nine strings and nine substrings with eight pairs of bounds, and each argument e
   and pushed on the handled stack explicitly. A `try` with no yield in it is emitted as in any function. The frame's
   handled exceptions leave the stack at each yield and return at each resume (`gi_exc_state`), and what a suspended frame
   holds dies when `gen_die` closes it, as `gen_dealloc` does.
+  A pending throw runs before the switch, even at case zero, outside every
+  handler of the body. A close of an unstarted generator clears its frame.
+  So does a close at row zero with no delegation. Otherwise close closes
+  the delegate first where present and resumes with `GeneratorExit` or the
+  error from closing it. A return gives close its value, propagation of
+  `GeneratorExit` gives it None and a fresh yield makes close raise
+  `RuntimeError`. A throw into a delegate can yield directly. Its
+  `StopIteration` takes the delegation's end edge with its value.
   A yielding loop's cleanup and the cancellation of a return in a flat `finally` go into the
   enclosing handler row, or the frame's escape path. Each generator temporary has its own
   number. A native region without a suspension can use automatic storage. Row cleanup

@@ -1,9 +1,9 @@
-"""Structured boxed control (Question 111, steps 4 and 5).
+"""Structured boxed control (Question 111, steps 4 to 6).
 
 An index in a block names a source occurrence, hence also the operations row
 where there is one. An integer alone prints the original statement. Branch
-children are the blocks at body/orelse under that same index. Native completions
-use per-copy routes. Generator dispatch still has an external parent.
+children are the blocks at body/orelse under that same index. Per-copy routes
+cover native scopes and the generator's persistent exception stack.
 """
 from __future__ import annotations
 
@@ -210,13 +210,93 @@ class Native:
 
 
 @dataclass(frozen=True)
+class Label:
+    pc: int
+    parents: tuple[int, ...]              # outermost first, cur1 is the last or zero
+    handling: tuple[int, ...]             # errors saved across this case
+    scopes: tuple[Path, ...]              # native declarations or catches crossed by the switch
+
+
+@dataclass(frozen=True)
+class Row:
+    label: Label                          # after restoring the parent
+    site: Site
+    kind: str                             # escape, handlers, finally, named, pop
+    finals: tuple[int | str, ...]
+    flags: tuple[Site, ...]               # cancel ret if one of these flags says return
+    loops: tuple[int | str, ...]
+    clears: tuple[int | str, ...]
+    transfer: Route
+    live: tuple[int, ...]                  # temporaries retained at this catch
+
+
+@dataclass(frozen=True)
+class Delegate:
+    install: Route                         # failure here still sees the operand
+    repeat: Route                          # SEND yields, retaining the delegate
+    end: Route                             # END_SEND, including CLEANUP_THROW
+    failure: Route                         # unwind above the statement's temps
+    forwarded: Route                       # throw returned a value without re-entering
+    pending_stop: Route                    # StopIteration handed back through pending
+    exit: Route                            # throw(GeneratorExit) closes the delegate first
+    lookup_error: Route                    # looking for throw failed in the caller
+
+
+@dataclass(frozen=True)
+class EntryEdges:
+    send: Route
+    throw: Route
+    close: Route
+
+
+@dataclass(frozen=True)
+class Point(EntryEdges):
+    label: Label
+    line: int                              # last frame write, inherited through a branch
+    bindings: tuple[int, ...]              # frame locations, preserving even the unbound state
+    flags: tuple[int, ...]                 # active completion and loop integer indices
+    live: tuple[int, ...]                  # physical Ref indices for expression values and holds
+    pending: tuple[Site, ...]              # ret live on the returning arm of these copies
+    suspend: Route
+    delegate: Delegate | None
+
+
+@dataclass(frozen=True)
+class Flat:
+    begin: Route                           # enter final, then handlers, where present
+    success: Route                         # leave the protected body for else
+    handled: Route                         # matched clause fell through
+    failed: Route                          # exception inside matching or handling
+    normal: Route                          # join at the completion flag
+    failed_final: Route                    # replacement exception in the cold copy
+
+
+@dataclass(frozen=True)
+class Machine:
+    fields: tuple[str | int | None, ...]   # str local, int tN, None ret
+    integers: tuple[tuple[str, Site], ...]
+    factory: Route
+    resume: Route
+    start: EntryEdges
+    finished: EntryEdges
+    arrived: Route                         # before any clear or redispatch
+    returned: Route                        # result of a normal resume
+    close_result: Route
+    release: tuple[int, ...]               # clear_frame, unless the frame takes ownership
+    rows: tuple[Row, ...]                  # row zero escapes
+    points: dict[Site, Point]
+    flat: dict[Site, Flat]
+
+
+@dataclass(frozen=True)
 class Plan:
     path: Path
     blocks: dict[Path, Block]
     entry_look: bool
     splices: tuple[Splice, ...]            # in fragment order
     incoming: Incoming | None
-    native: Native | None
+    native: Native
+    machine: Machine | None
 
 
 @dataclass(frozen=True)
@@ -426,10 +506,13 @@ def _count(body: Body, path: Path, k: int, end: int, inp: Inputs) -> Count:
         Obligation("semantics", "Preserve tests, iterator steps, look edges, release sequences, loop exits and certified slot exits."),
         Obligation("semantics", "Preserve native catch order, handler state, pending returns and all completion routes."),
         Obligation("wf", "Separate finally copies, balanced scopes, marked exits and ordered exceptional cleanup."),
+        Obligation("wf", "Persistent generator fields and legal switch entries with restored parent and handling stacks."),
+        Obligation("semantics", "Preserve binding, suspension lines, resume, delegation, close and ordered redispatch."),
         Obligation("fact_sound", "Require the actual joins, ordinary operation rows and guarded range producer."),
         Obligation("terminates", "Finite block walks with strictly advancing statement indices."),
     ), status="tested", discharge=Discharge.TESTED,
-    evidence=("validation/tests/test_completions.py", "pipeline/tests/test_completions.py",
+    evidence=("pipeline/tests/test_suspension.py", "validation/tests/test_suspension.py",
+              "pipeline/tests/test_generator_close_order.py", "validation/tests/test_completions.py", "pipeline/tests/test_completions.py",
               "pipeline/tests/test_try_parts_hidden.py", "conformance/cases/C-2-10",
               "validation/tests/test_control_plan.py", "refmodel/tests/test_control.py",
               "pipeline/tests/test_control_compiled.py", "pipeline/tests/test_counted_range.py", "make slice"),
@@ -527,8 +610,9 @@ def control(inp: Inputs) -> Plan:
             nodes.append(node)
             k += width
         result[path] = Block(scoped, tuple(nodes))
+    routes = _Native(inp, result)
     return Plan(layout.code_path, result, inp.looks and not inp.context.inlined and c.kind != "generator",
-                tuple(splices), inp.incoming, None if c.kind == "generator" else _Native(inp, result).plan)
+                tuple(splices), inp.incoming, routes.plan, routes.gen.build() if routes.gen else None)
 
 
 def _test(s: G.Stmt, i: int, path: Path, layout: Layout) -> Test:
@@ -558,7 +642,8 @@ class _Boundary:
 
 
 class _Native:
-    """Collect jumps while descending. On ascent, continue just the reasons
+    """Shared completion walk, also for the native scopes in a generator.
+    Collect jumps while descending. On ascent, continue just the reasons
     which reached this finally, now outside its protected scope."""
     def __init__(self, inp: Inputs, bodies: dict[Path, Block]) -> None:
         self.inp, self.blocks = inp, bodies
@@ -567,10 +652,13 @@ class _Native:
         marked = inp.entry.marked if inp.entry else (inp.entries and inp.shown and c.kind in ("function", "lambda")
                                                      and not layout.stack and not layout.native)
         fall = ((Event("mark"),) if marked else ()) + (Event("none"), Event("destroy", ("body",)))
+        if c.kind == "generator":
+            fall = (Event("finish"), Event("none"))
         self.plan = Native(marked, layout.pending, fall if G.falls_through(c.body) else (), {}, {}, {}, {}, {},
-                           {path: scope.refs[::-1] for path, scope in layout.scopes.items()}, {})
+                           {path: scope.refs[::-1] for path, scope in layout.scopes.items() if not scope.persistent}, {})
         self.stack: list[_Boundary] = []
         self.copies: tuple[bool, ...] = ()
+        self.gen = _Generator(self) if c.kind == "generator" else None
         self.block(c.body, ("body",))
 
     def leave(self, reason: int, direct: G.Return | None = None) -> Route:
@@ -597,43 +685,66 @@ class _Native:
                 break
         else:
             assert reason == RETURN
+            if self.gen:
+                events.append(Event("finish"))
             if direct is not None:
                 if self.plan.marked and (isinstance(direct.value, G.Temp) or supported_constant(direct.value.value)):
                     events.append(Event("mark"))
                 events.append(Event("return"))
             else:
-                events.append(Event("take"))
+                events.append(Event("move-ret" if self.gen else "take"))
         return (*events, *implicit)
 
     def block(self, body: Body, path: Path) -> None:
-        owns = path in self.layout.scopes
+        owns = path in self.plan.destroy
         if owns:
             destroy = (Event("destroy", path),)
             self.stack.append(_Boundary("scope", path, destroy, implicit=destroy))
         route: list[Event] = []
         for edge in reversed(self.stack):
             route.extend(edge.failure)
-            if edge.kind in ("catch", "finally"):
+            if edge.kind in ("catch", "finally") or (edge.failure and edge.failure[0].kind == "row"):
                 break
         else:
-            route.append(Event("escape", drops=self.layout.stack))
+            route.append(Event("row") if self.gen else Event("escape", drops=self.layout.stack))
         self.plan.unwind[path, self.copies] = tuple(route)
+        incoming = self.gen.line if self.gen else 0
         for i, s in enumerate(body):
             here = (*path, i)
             key = here, self.copies
-            if isinstance(s, G.Try):
-                self.protected(s, here)
+            if self.gen and isinstance(s, G.Line):
+                self.gen.line = s.n
+            elif self.gen and isinstance(s, (G.Let, G.Do)) and isinstance(s.op, (G.Yield, G.YieldFrom)):
+                self.gen.point(key, s, s.op, self.gen.line)
+            elif isinstance(s, G.Try):
+                if self.gen and here not in self.layout.native:
+                    self.gen.protected(s, here)
+                else:
+                    self.protected(s, here)
             elif isinstance(s, (G.If, G.IfEnd, G.Loop)):
                 if isinstance(s, G.Loop):
                     node = next(x for x in self.blocks[path].nodes if isinstance(x, Loop) and x.at == i)
                     looking = node.looking_break and not any(self.copies)
-                    drops = self.layout.loops[here].unwind
+                    storage = self.layout.loops[here]
+                    drops = () if storage.folded else storage.unwind
+                    if self.gen:
+                        depth = len(self.gen.active)
+                        if node.otherwise:
+                            self.gen.active.append(len(self.gen.ints))
+                            self.gen.ints.append(("ended", key))
+                        if looking:
+                            self.gen.active.append(len(self.gen.ints))
+                            self.gen.ints.append(("broke", key))
                     self.plan.loops[key] = NativeLoop(looking, drops)
                     failure = (Event("loop", here, drops),) if drops else ()
                     self.stack.append(_Boundary("loop", here, failure, looking=looking, otherwise=node.otherwise))
                 self.block(s.body, (*here, "body"))
                 if isinstance(s, G.Loop):
                     self.stack.pop()
+                    if self.gen:
+                        del self.gen.active[depth:]
+                    if self.gen and storage.folded:
+                        self.gen.fold(storage.unwind)
                 self.block(s.orelse, (*here, "orelse"))
             elif isinstance(s, G.Return):
                 pending = any(edge.kind == "finally" for edge in self.stack)
@@ -648,8 +759,15 @@ class _Native:
                 self.plan.jumps[key] = (Event(kind), *route)
             elif (row := self.inp.operations.rows.get(here)) and row.helper is O.H.STAR:
                 self.plan.stars[key] = next(e.path for e in reversed(self.stack) if e.kind == "handling")
+        if self.gen:
+            self.gen.line = incoming
         if owns:
             self.stack.pop()
+
+    def target(self, hp: Path, name: G.NameRef) -> None:
+        store = O.Row(*O.binding(self.inp.context, name, "store", O.Arg("caught")))
+        delete = O.Row(*O.binding(self.inp.context, name, "delete"))
+        self.plan.targets[hp] = Target(store, delete)
 
     def protected(self, s: G.Try, p: Path) -> None:
         layout = self.layout.native[p]
@@ -690,9 +808,7 @@ class _Native:
                 success: Route = ()
                 failure: Route = ()
                 if h.name:
-                    store = O.Row(*O.binding(self.inp.context, h.name, "store", O.Arg("caught")))
-                    delete = O.Row(*O.binding(self.inp.context, h.name, "delete"))
-                    self.plan.targets[hp] = Target(store, delete)
+                    self.target(hp, h.name)
                     bind = (Event("bind", hp),)
                     remove = (Event("unbind", hp), Event("delete", hp))
                     failure = (Event("clear", drops=layout.before_delete[i]), *remove, Event("throw"))
@@ -728,3 +844,204 @@ class _Native:
             dispatch = [(k, self.leave(k)) for k in sorted(edge.reasons)]
         self.plan.tries[p, self.copies] = Protected(catch, tuple(handlers), unmatched, "success" if s.orelse else "absent",
                                                    final, exceptional, rethrow, normal, cancel, tuple(dispatch))
+
+
+class _Generator:
+    """Assign the interleaved PC space in switch order. A handler row
+    is numbered separately, and retains its parent even across a yield."""
+    def __init__(self, owner: _Native) -> None:
+        self.owner = owner
+        self.stack = owner.stack
+        self.layout = owner.layout
+        self.pc = 0
+        self.line = owner.inp.context.code.first_line
+        self.active: list[int] = []
+        self.rows = [Row(Label(-1, (), (), ()), ((), ()), "escape", (), (), (),
+                         self.layout.escape, (Event("empty", drops=self.layout.stack), Event("finish"), Event("uncaught")), ())]
+        self.points: dict[Site, Point] = {}
+        self.flat: dict[Site, Flat] = {}
+        self.ints: list[tuple[str, Site]] = []
+        self.pending: list[Site] = []
+        indices = {n: i for i, n in enumerate(self.layout.generator)}
+        self.bindings = tuple(indices[n] for n in self.layout.frame)
+
+    def build(self) -> Machine:
+        c = self.owner.inp.context.code
+        layout = self.layout
+        kinds = ("positional-only", "positional-or-keyword", "keyword-only", "*args", "**kwargs")
+        params = tuple(p.name for p in sorted(c.params, key=lambda x: kinds.index(x.kind)))
+        factory = (Event("make"), Event("aliases", drops=layout.frame), Event("arguments", drops=params), Event("frame"),
+                   *(Event("closure", (name,), reason=i) for i, name in enumerate(c.freevars)),
+                   *(Event("wrap" if n in params else "cell", (n,)) for n in c.cellvars), Event("made"))
+        resume = (*((Event("segment"),) if self.owner.inp.shown else ()), Event("restore-handled"),
+                  Event("line"), Event("resume"), Event("pending"), Event("switch"))
+        start = EntryEdges((Event("reject-non-none"), Event("case"), *((Event("poll"),) if self.owner.inp.looks else ())),
+                           (Event("pending"), Event("row")), (Event("clear-frame"),))
+        finished = EntryEdges((Event("stop"),), (Event("propagate"),), (Event("none"),))
+        return Machine(layout.generator, tuple(self.ints), factory, resume, start, finished,
+                       (Event("arrive-resume"),),
+                       (Event("clear-frame"), Event("stop-value")),
+                       (Event("swallow-exit"), Event("return-value"), Event("ignored-exit"), Event("propagate")),
+                       tuple(reversed(range(len(layout.generator)))), tuple(self.rows), self.points, self.flat)
+
+    def label(self) -> Label:
+        self.pc += 1
+        parents = tuple(e.failure[0].reason for e in self.stack if e.failure and e.failure[0].kind == "row")
+        handling = tuple(ev.reason for edge in self.stack for ev in edge.inline if ev.kind == "pop-row")
+        scopes = tuple(e.path for e in self.stack if e.kind in ("scope", "match", "cold", "cancel")
+                       or e.kind == "loop" and e.failure or e.path in self.layout.native)
+        return Label(self.pc, parents, handling, scopes)
+
+    def current(self) -> int:
+        return next((e.failure[0].reason for e in reversed(self.stack)
+                     if e.failure and e.failure[0].kind == "row"), 0)
+
+    def row(self, p: Path, kind: str, drops: tuple[int | str, ...], handling: int = 0) -> int:
+        k = len(self.rows)
+        label = self.label()
+        if handling:
+            label = dataclasses.replace(label, handling=(*label.handling, handling))
+        transfer = (Event("caught", reason=k), Event("pc", reason=label.pc),
+                    Event("restore", reason=self.current()), Event("again"))
+        origin = p[:-2] if kind == "named" else p
+        entry = self.layout.steps.get(origin)
+        live = tuple(i for i, n in enumerate(self.layout.generator) if entry and n in entry.before)
+        self.rows.append(Row(label, (p, self.owner.copies), kind, (), (), (), drops, transfer, live))
+        return k
+
+    def fold(self, drops: tuple[int | str, ...], site: Site | None = None, start: int = 0) -> None:
+        k = self.current()
+        r = self.rows[k]
+        if site is None:
+            self.rows[k] = dataclasses.replace(r, loops=(*r.loops, *drops))
+        else:
+            # Nested loops inside a returning finally are above ret.
+            self.rows[k] = dataclasses.replace(r, finals=(*r.finals, *r.loops[start:], *drops),
+                                               loops=r.loops[:start], flags=(*r.flags, site))
+
+    def point(self, key: Site, stmt: G.Let | G.Do, op: G.Yield | G.YieldFrom, line: int) -> None:
+        label = self.label()
+        p = key[0]
+        step = self.layout.steps.get(p)
+        live = set(step.handover) if step else set()
+        save: Route = (Event("save-pc", reason=label.pc), Event("save-line", reason=line))
+        sent = Event("sent", drops=(stmt.t.n,) if isinstance(stmt, G.Let) else ())
+        failure: Route = (Event("pending"), Event("row", reason=self.current()))
+        close: Route = (Event("exit"), *failure) if self.current() else (Event("clear-frame"),)
+        delegate = None
+        if isinstance(op, G.YieldFrom):
+            release: Route = ()
+            if isinstance(op.it, G.Temp):
+                live.discard(op.it.n)
+                release = (Event("clear", drops=(op.it.n,)),)
+            delegate = Delegate((Event("install"), *release), (Event("step"), Event("yield-step")),
+                                (Event("pop-delegate"), sent), (Event("pop-delegate"), failure[-1]),
+                                (Event("yield-forwarded"),),
+                                (Event("pending"), Event("stop-value"), Event("pop-delegate"), Event("ended"), sent),
+                                (Event("close-delegate"), Event("exit-or-error"), *failure),
+                                (Event("stay-suspended"), Event("propagate")))
+            send = (Event("step"), *delegate.end)
+            close = delegate.exit
+            failure = (Event("throw-delegate"), *failure)
+        else:
+            save = (*save, Event("yield"))
+            send = (sent, *((Event("poll"),) if self.owner.inp.looks else ()))
+        fields = tuple(i for i, n in enumerate(self.layout.generator) if n in live)
+        self.points[key] = Point(send, failure, close, label, line, self.bindings, tuple(self.active), fields, tuple(self.pending),
+                                 (*save, Event("save-handled")), delegate)
+
+    def protected(self, s: G.Try, p: Path) -> None:
+        o, layout = self.owner, self.layout
+        copies = o.copies
+        site = p, copies
+        begin: Route = ()
+        success: Route = ()
+        catch: Route = ()
+        handled: Route = ()
+        failed: Route = ()
+        unmatched: Route = ()
+        final: Route = ()
+        normal: Route = ()
+        rethrow: Route = ()
+        failed_final: Route = ()
+        hot = cold = None
+        dispatch: tuple[tuple[int, Route], ...] = ()
+        handlers = []
+        parent = self.current()
+        if s.finalbody:
+            self.active.append(len(self.ints))
+            self.ints.append(("fin", site))
+            f = self.row(p, "finally", layout.finals[p])
+            begin = (Event("enter", reason=f),)
+            self.stack.append(_Boundary("finally", p, (Event("row", p, reason=f),)))
+        if s.handlers:
+            outer = self.current()
+            row = self.row(p, "handlers", layout.scope(s.body).clears)
+            begin += (Event("enter", reason=row),)
+            success = (Event("restore", reason=outer),)
+            self.stack.append(_Boundary("catch", p, (Event("row", p, reason=row),), success))
+        o.block(s.body, (*p, "body"))
+        if s.handlers:
+            self.stack.pop()
+        o.block(s.orelse, (*p, "orelse"))
+        if s.handlers:
+            inner = self.row(p, "pop", layout.handlers[p], row)
+            catch = (Event("case-row", reason=row), Event("push", reason=row), Event("enter", reason=inner))
+            unmatched = (Event("original", reason=row),)
+            handled = (Event("pop-row", reason=row), *success)
+            failed = (Event("case-row", reason=inner), handled[0], Event("retry", reason=inner))
+            self.stack.append(_Boundary("handling", p, (Event("row", p, reason=inner),), handled))
+            for i, h in enumerate(s.handlers):
+                hp = (*p, "handlers", i)
+                o.block(h.match, (*hp, "match"))
+                match = ((Event("matches", drops=(h.type.n,)), Event("clear", drops=(h.type.n,)))
+                         if h.type else (Event("bare"),))
+                bind: Route = ()
+                remove: Route = ()
+                failure: Route = ()
+                if h.name:
+                    o.target(hp, h.name)
+                    named = self.row(hp, "named", layout.scope(h.body).clears)
+                    bind = (Event("bind", hp, reason=row), Event("enter", reason=named))
+                    remove = (Event("unbind", hp), Event("delete", hp))
+                    restore = (Event("restore", reason=inner),)
+                    failure = (Event("case-row", reason=named), *remove, Event("retry", reason=named))
+                    self.stack.append(_Boundary("catch", p, (Event("row", p, reason=named),), (*remove, *restore)))
+                    remove = (*restore, *remove, Event("skip-failure")) if G.falls_through(h.body) else restore
+                before = self.line
+                self.line = next((st.n for st in reversed(h.match) if isinstance(st, G.Line)), before)
+                o.block(h.body, (*hp, "body"))
+                self.line = before
+                if h.name:
+                    self.stack.pop()
+                handlers.append(Handler(hp, match, bind, remove, failure))
+            self.stack.pop()
+        if s.finalbody:
+            edge = self.stack.pop()
+            fp = (*p, "finalbody")
+            hot, cold = (fp, (*copies, False)), (fp, (*copies, True))
+            normal = (Event("restore", reason=parent),)
+            start = len(self.rows[parent].loops)
+            if RETURN in edge.reasons:
+                self.pending.append(site)
+            o.copies = hot[1]
+            o.block(s.finalbody, fp)
+            if RETURN in edge.reasons:
+                self.pending.pop()
+                self.fold(layout.scopes[fp].clears, site, start)
+            self.active.pop()
+            dispatch = tuple((reason, o.leave(reason)) for reason in sorted(edge.reasons))
+            o.copies = copies
+            inner = self.row(p, "pop-final", layout.scopes[fp].clears, f)
+            final = (Event("case-row", reason=f), Event("push", reason=f), Event("enter", reason=inner))
+            rethrow = (*normal, Event("keep-pop-throw", reason=f))
+            failed_final = (Event("case-row", reason=inner), Event("pop-row", reason=f), Event("retry", reason=inner))
+            self.stack.append(_Boundary("cold-flat", p, (Event("row", p, reason=inner),),
+                                        (Event("pop-row", reason=f), *normal)))
+            o.copies = cold[1]
+            o.block(s.finalbody, fp)
+            o.copies = copies
+            self.stack.pop()
+        self.flat[site] = Flat(begin, success, handled, failed, normal, failed_final)
+        o.plan.tries[site] = Protected(catch, tuple(handlers), unmatched, "success" if s.orelse else "absent",
+                                       final, cold, rethrow, hot, (), dispatch)

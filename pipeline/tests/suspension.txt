@@ -1,0 +1,201 @@
+# mypy: ignore-errors
+import sys
+
+
+class Token:
+    def __init__(self, name):
+        self.name = name
+        print("make", name)
+
+    def __del__(self):
+        print("drop", self.name)
+
+    def __enter__(self):
+        print("enter")
+
+    def __exit__(self, typ, value, tb):
+        print("exit", typ.__name__ if typ else "-")
+
+
+def state(g):
+    print("state", g.gi_running, g.gi_yieldfrom is not None)
+    if len(sys.argv) > 1:
+        print("line", g.gi_frame.f_lineno if g.gi_frame else None)
+
+
+def nested(a, /, *args, k, **kw):
+    def inner():
+        return a
+    print(inner(), args[0], k, kw["b"])
+    try:
+        x = yield 20
+        print("sent", x)
+        return 21
+    except KeyError:
+        yield 22
+        return 23
+    finally:
+        print("inner finally")
+
+
+def rows():
+    yield 1
+    try:
+        for i in [2, 3]:
+            with Token("with"):
+                try:
+                    print("value", (Token("left"), (yield i))[1])
+                    if i == 2:
+                        continue
+                    break
+                except KeyError as e:
+                    print("caught", e is sys.exception())
+                    yield 4
+                    print("handled", e is sys.exception())
+                finally:
+                    print("loop finally")
+        else:
+            yield 5
+    except ValueError:
+        yield 6
+    else:
+        yield 7
+    finally:
+        print("outer finally")
+    try:
+        raise ArithmeticError
+    except ArithmeticError as e:
+        print("native", e is sys.exception())
+    finally:
+        print("native finally")
+    return 8
+
+
+def final(mode):
+    try:
+        yield 10
+        return 11
+    except GeneratorExit:
+        print("exit caught")
+        if mode == 1:
+            yield 12
+        if mode == 2:
+            raise OSError
+        return 13
+    finally:
+        if mode == 3:
+            yield 14
+        print("finally", type(sys.exception()).__name__)
+
+
+def give(it):
+    try:
+        result = yield from it
+        print("result", result)
+        yield 30
+    except KeyError:
+        yield 31
+    finally:
+        print("delegate finally")
+
+
+class Base:
+    def __init__(self):
+        self.first = True
+
+    def __iter__(self):
+        print("iter")
+        return self
+
+    def __next__(self):
+        print("step")
+        if self.first:
+            self.first = False
+            return 40
+        raise StopIteration(41)
+
+
+class Failing(Base):
+    def close(self):
+        print("close failed")
+        raise ValueError
+
+
+def match():
+    try:
+        try:
+            yield 50
+        except (yield 51) as e:
+            print("original", e is sys.exception())
+            yield 52
+    finally:
+        print("match finally")
+
+
+def returning(it):
+    for i in it:
+        try:
+            return Token("ret")
+        finally:
+            print("returning")
+            (Token("hot"), (yield i))
+
+
+# VARIANTS
+
+
+def drive(g, actions):
+    print("drive", actions)
+    state(g)
+    for action in actions:
+        try:
+            if action == "n":
+                print("next", next(g))
+            elif action == "s":
+                print("send", g.send(9))
+            elif action == "c":
+                print("close", g.close())
+            else:
+                print("throw", g.throw({"k": KeyError, "v": ValueError, "t": TypeError}[action]))
+        except StopIteration as e:
+            print("return", e.value.name if isinstance(e.value, Token) else e.value)
+        except BaseException as e:
+            print("error", type(e).__name__)
+        state(g)
+    g.close()
+
+
+for edge in ("n", "s", "t", "c"):
+    drive(give(Failing()), "n" + edge)
+    drive(match(), "nk" + edge)
+    drive(returning([1, Token("hold")]), "n" + edge)
+caught = match()
+print(next(caught), caught.throw(ValueError), caught.send(ValueError))
+caught.close()
+for prefix in ("", "n", "nn", "nnn", "nnnn", "nnk", "nnknk", "nnknkn", "nnv"):
+    for edge in "nsckvt":
+        drive(rows(), prefix + edge + "nnnnct")
+for m in range(4):
+    for path in ("nc", "nnc", "ntc", "ncn", "nnn"):
+        drive(final(m), path + "cn")
+for path in ("c", "t", "nnn", "nsn", "nc", "nkc", "nknn", "nkt", "nt"):
+    drive(give(nested(1, 2, k=3, b=4)), path)
+    drive(give(iter([1])), path)
+    drive((x for x in [1, 2]), path)
+    for cls in classes:
+        print(cls.__name__)
+        drive(give(cls()), path)
+
+
+def inspect_running():
+    state(active)
+    yield 1
+    state(active)
+
+
+active = inspect_running()
+drive(active, "nn")
+dropped = rows()
+print(next(dropped), next(dropped))
+del dropped
+print("dropped")

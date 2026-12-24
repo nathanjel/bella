@@ -174,38 +174,10 @@ def c_string(s: str) -> str:
     return '"' + "".join(out) + '"'
 
 
-_RETURN, _BREAK, _CONTINUE, _ENDLOOP, _LOOKBREAK = 1, 2, 3, 4, 5      # how a try with a finally was left (5: a break that looks)
-
-
 @dataclass
-class _Exit:
-    """An enclosing construct a `return`, `break` or `continue` passes through on its way out."""
-    kind: str                                    # "finally", "cleanup" (except-as's e = None; del e) or "loop"
-    body: tuple[G.Stmt, ...] = ()                # the finally block, or the cleanup
-    holds: tuple[int, ...] = ()               # a loop's held temporaries
-    ended: str | None = None                     # a loop's flag for running its else block
-    broke: str = ""                              # a loop's flag for the look after it, when a break that looks may leave it
-    flag: str = ""                               # a finally's completion variable
-    completions: set[int] = field(default_factory=set)   # the completions that reached a finally
-    restore: int = 0                             # a generator's: the handler row outside this construct
-    row: int = 0                                 # a generator's: the row whose exception is being handled
-
-
-@dataclass
-class _Drops:
-    """Cleanup-only rows folded into the generator handler they precede (0 for escape from the frame).
-    Generator slots are never reused, so inactive siblings have nothing to drop. No change of cur1 on entry or exit."""
-    finals: list[int | str] = field(default_factory=list)
-    flags: list[str] = field(default_factory=list)
-    loops: list[int | str] = field(default_factory=list)
-
-
-@dataclass
-class _Row:
-    """A generator's handler table: where an exception arriving under this row goes on, and what it drops first."""
-    pc: int
-    parent: int
-    clears: L.Drops = ()
+class _LoopNames:
+    ended: str | None
+    broke: str = ""
 
 
 @dataclass
@@ -527,14 +499,8 @@ class Emitter:
         c = fn.code
         self.code = c
         self.out: list[str] = []
-        self.exits: list[_Exit] = []
-        # the exception each enclosing handler holds, innermost last: a catch's PyError, or a generator's row; None for a
-        # finally's exception edge. PREP_RERAISE_STAR lets go of its handler's (RL-1225)
-        self.handling: list[str | None] = []
         self.counter = 0
         self.brokes = 0                          # the flags of a break that looks: their own numbers, the others keep theirs
-        self.exception_copy = 0                  # inside a finally block's copy for the exception (exception_copy_of)
-        self.flat = False
         # PEP 709: an inlined comprehension runs in its enclosing frame, so its lines are that frame's (a warning's stacklevel, a
         # traceback through the enclosing call); its own record is not on the frame chain (review G15 #2)
         self.inlined = bool(dict(c.meta).get("inlined", False)) and not (self.prelude or self.unseen)
@@ -568,10 +534,11 @@ class Emitter:
             except Exception as exc:
                 raise RuntimeError(f"L4 control checker failed for {c.qualname}") from exc
         self.native = self.control.native
+        self.machine = self.control.machine
         self.copies: tuple[bool, ...] = ()
         self.flags: dict[L.Path, str] = {}
         self.caught: dict[L.Path, str] = {}
-        self.loop_names: dict[L.Path, _Exit] = {}
+        self.loop_names: dict[L.Path, _LoopNames] = {}
         self.counters = {fn.first.words.producer: 0} if fn.first else {}
         frame_locals = self.frames[id(c)] = self.plan.frame
         self.vars = fragments[0].locals if fragments else {n: cpp_name(n) for n in frame_locals}
@@ -589,8 +556,8 @@ class Emitter:
                          f"static Ref {fn.entry}(rt::PyFunction* fn, rt::Args args) {{",
                          *([self._segment(f"{fn.entry}, fn, args")] if self._shown(c) else []),
                          "    [[maybe_unused]] rt::Module* M = fn->module;", "    Obj ns = args.pos(0);"]
-        elif c.kind == "generator":
-            return self.generator(fn, frame_locals, params)
+        elif self.machine:
+            return self.generator(fn, self.machine)
         elif _direct(c):
             # PEP 709: an inlined comprehension runs where it stands, so its code is called directly (CallInlined): the module
             # it runs in, the iterator handed over and the cells of its closure; no function object (D12's B)
@@ -684,293 +651,169 @@ class Emitter:
 
     # ---- generators: the state machine (design section 10.3; docs/emitter.md) --------------------------
 
-    def generator(self, fn: _Function, frame_locals: tuple[str, ...], params: list[str]) -> list[str]:
-        """Two functions. The one the program calls binds the arguments into a new generator, as RETURN_GENERATOR leaves
-        them. The other is one resume: a `switch` on where the last one stopped, with `case` labels at the yields. A case
-        label may sit inside an `if` or a loop, and nothing a yield crosses lives on the C++ stack, but C++ cannot jump
-        into a try block or back into a handler: so a try whose code yields has no C++ try of its own. A single try
-        around the switch catches everything, and `cur1`, the row of the table for where execution is, says where each
-        exception goes on, as CPython's exception table does. A try that does not yield is emitted as in any function."""
+    def generator(self, fn: _Function, m: C.Machine) -> list[str]:
         c = fn.code
-        self.flat = True
-        slots = {self.place(key): i for i, key in enumerate(self.plan.generator)}
-        self.int_slots: list[str] = []
-        self.rows: dict[int, _Row] = {}
-        self.drops: dict[int, _Drops] = {}
-        self.next_pc = 0
-        self.cur = 0
+        self.integer_names: dict[tuple[str, C.Site], str] = {}
         self.region(c.body, 4)
-        if G.falls_through(c.body):
-            self.add(4, "gen1->pc = rt::GEN_RETURNED;")
-            self.add(4, "return rt::none_ref();")
-        body = self.out
-        # a generator expression's iterator comes in as a parameter and is a value of CPython's stack: an exception that
-        # leaves the frame before the loop has taken it (one thrown into a generator not yet started) drops it with the
-        # other stack values, before the frame's variables are kept for the traceback (review A39, RL-875)
-        stack = self.plan.stack
-        temps = (self.tn(n) for n in self.plan.escape)
-        guard = ", ".join(["", *(self.vars[n] for n in frame_locals)])
-        out = [f"// generator {c.qualname}  ({self.filename}:{c.first_line}): one resume",
-               f"static Ref {fn.entry}_resume(rt::Generator* gen1) {{",
-               *([self._segment(f"{fn.entry}_resume, gen1")] if self._shown(c) else []),
-               "    [[maybe_unused]] rt::Module* M = gen1->module;"]
-        out += [f"    Ref& {name} = gen1->slots[{i}];" for name, i in slots.items()]
-        out += [f"    int& {name} = gen1->ints[{i}];" for i, name in enumerate(self.int_slots)]
-        out += ["    [[maybe_unused]] int& cur1 = gen1->handler;",
-                f"    rt::FrameGuard frame({fn.cname}, M{guard});",
-                "    frame.line = gen1->line;",
-                "    frame.resume(gen1->resumed, gen1->pc);",   # the one frame of the generator, across its resumes (RL-222)
-                "    for (;;) {",
-                "        try {",
-                "            rt::gen_raise_pending(gen1);",
-                "            switch (gen1->pc) {",
-                "            case 0:;"]
-        if self.looks:                           # RESUME: the first resume, never the generator's making
-            out.append("                BELLA_LOOK();")
-        out += body
-        out += ["            }",
-                "            __builtin_unreachable();",
-                "        } catch (rt::PyError& e1) {",
-                "            frame.arrived(e1);"]
-        if self.rows:
-            out.append("            switch (cur1) {")
-            for k, row in sorted(self.rows.items()):
-                out.append(f"            case {k}:")
-                out += self.row_drops(k, 4)
-                out += self.clear_slots(row.clears, 4)
-                out += [f"                rt::gen_caught(gen1, {k}, e1);",
-                        f"                gen1->pc = {row.pc};",
-                        f"                cur1 = {row.parent};",
-                        "                continue;"]
-            out += ["            default:", "                break;", "            }"]
-        out += self.row_drops(0, 3)
-        out += [f"            {name} = Ref{{}};" for name in temps]
-        out += [f"            {self.vars[name]} = Ref{{}};" for name in stack]
-        out += ["            gen1->pc = rt::GEN_RETURNED;",
-                "            rt::gen_uncaught(gen1, e1);",
-                "        }",
-                "    }",
-                "}",
-                f"// the generator function {c.qualname}: its call makes the generator",
-                f"static Ref {fn.entry}(rt::PyFunction* fn, rt::Args args) {{",
-                "    [[maybe_unused]] rt::Module* M = fn->module;",
-                f"    Ref made = rt::make_generator(fn, {fn.cname}, {fn.entry}_resume, {len(slots)}, {len(self.int_slots)}, {len(self.rows) + 1});",
-                "    auto* gen1 = static_cast<rt::Generator*>(made.get().object());"]
-        out += [f"    Ref& {self.vars[n]} = gen1->slots[{slots[self.vars[n]]}];" for n in frame_locals]
-        out.append(f"    rt::bind(fn, args, {{{', '.join('&' + self.vars[n] for n in params)}}});   // before the frame, as for a function (RL-482)")
-        out.append(f"    rt::FrameGuard frame({fn.cname}, M);")
-        out += [f"    {self.vars[n]} = fn->closure[{i}];" for i, n in enumerate(c.freevars)]
-        for n in c.cellvars:
-            out.append(f"    {self.vars[n]} = rt::make_cell({self.vars[n]}.get());" if n in params else f"    {self.vars[n]} = rt::make_cell();")
-        out += ["    return made;", "}"]
-        return out
+        self.events(self.native.fall, 4)
+        body, self.out = self.out, []
+        slots = {key: i for i, key in enumerate(m.fields)}
+        guard = ", ".join(["", *(self.vars[n] for n in self.plan.frame)])
+        self.add(0, f"// generator {c.qualname}  ({self.filename}:{c.first_line}): one resume")
+        self.add(0, f"static Ref {fn.entry}_resume(rt::Generator* gen1) {{")
+        if m.resume[0].kind == "segment":
+            self.out.append(self._segment(f"{fn.entry}_resume, gen1"))
+        self.add(1, "[[maybe_unused]] rt::Module* M = gen1->module;")
+        for key, i in slots.items():
+            self.add(1, f"Ref& {self.place(key)} = gen1->slots[{i}];")
+        for i, flag in enumerate(m.integers):
+            self.add(1, f"int& {self.integer_names[flag]} = gen1->ints[{i}];")
+        self.add(1, "[[maybe_unused]] int& cur1 = gen1->handler;")
+        self.add(1, f"rt::FrameGuard frame({fn.cname}, M{guard});")
+        self.events(m.resume, 1)
+        self.events(m.start.send, 3)
+        self.out.extend(body)
+        self.add(3, "}")
+        self.add(3, "__builtin_unreachable();")
+        self.add(2, "} catch (rt::PyError& e1) {")
+        self.events(m.arrived, 3)
+        if len(m.rows) > 1:
+            self.add(3, "switch (cur1) {")
+            for k, row in enumerate(m.rows[1:], 1):
+                self.add(3, f"case {k}:")
+                self.redispatch(row, 4)
+            self.add(3, "default:")
+            self.add(4, "break;")
+            self.add(3, "}")
+        self.redispatch(m.rows[0], 3)
+        self.out.extend(["        }", "    }", "}",
+                         f"// the generator function {c.qualname}: its call makes the generator",
+                         f"static Ref {fn.entry}(rt::PyFunction* fn, rt::Args args) {{",
+                         "    [[maybe_unused]] rt::Module* M = fn->module;"])
+        for event in m.factory:
+            match event.kind:
+                case "make":
+                    self.add(1, f"Ref made = rt::make_generator(fn, {fn.cname}, {fn.entry}_resume, {len(slots)}, {len(m.integers)}, {len(m.rows)});")
+                    self.add(1, "auto* gen1 = static_cast<rt::Generator*>(made.get().object());")
+                case "aliases":
+                    for name in event.drops:
+                        self.add(1, f"Ref& {self.place(name)} = gen1->slots[{slots[name]}];")
+                case "arguments":
+                    params = ", ".join("&" + self.place(n) for n in event.drops)
+                    self.add(1, f"rt::bind(fn, args, {{{params}}});   // before the frame, as for a function (RL-482)")
+                case "frame":
+                    self.add(1, f"rt::FrameGuard frame({fn.cname}, M);")
+                case "closure":
+                    self.add(1, f"{self.place(event.path[0])} = fn->closure[{event.reason}];")
+                case "wrap" | "cell":
+                    var = self.place(event.path[0])
+                    value = f"{var}.get()" if event.kind == "wrap" else ""
+                    self.add(1, f"{var} = rt::make_cell({value});")
+                case "made":
+                    self.add(1, "return made;")
+                case _:
+                    raise AssertionError(event.kind)
+        self.add(0, "}")
+        return self.out
 
     def place(self, key: str | int | None) -> str:
         if key is None:
             return "ret"
         return f"t{key}" if isinstance(key, int) else self.vars[key]
 
-    def new_pc(self) -> int:
-        self.next_pc += 1
-        return self.next_pc
-
-    def new_row(self, parent: int, clears: L.Drops) -> int:
-        k = len(self.rows) + 1
-        self.rows[k] = _Row(self.new_pc(), parent, clears)
-        return k
-
     def clear_slots(self, names: L.Drops, indent: int) -> list[str]:
         return ["    " * indent + self.place(key) + (" = rt::none_ref();" if isinstance(key, str) else " = Ref{};")
                 for key in names]
 
-    def row_drops(self, row: int, indent: int) -> list[str]:
-        drops = self.drops.get(row)
-        if drops is None:
-            return []
-        # A returning finally cannot enclose another (D-10). Clear all such blocks of this row before the one
-        # possible pending return, then the loops around them. A handler inside a block has a different row.
-        out = self.clear_slots(tuple(drops.finals), indent)
-        if drops.flags:
-            returning = " || ".join(f"{flag} == {_RETURN}" for flag in drops.flags)
-            out.append("    " * indent + f"if ({returning}) ret = Ref{{}};")
-        return out + self.clear_slots(tuple(drops.loops), indent)
+    def redispatch(self, row: C.Row, indent: int) -> None:
+        self.out.extend(self.clear_slots(row.finals, indent))
+        if row.flags:
+            returning = " || ".join(f"{self.integer_names['fin', site]} == {C.RETURN}" for site in row.flags)
+            self.add(indent, f"if ({returning}) ret = Ref{{}};")
+        self.out.extend(self.clear_slots((*row.loops, *row.clears), indent))
+        self.events(row.transfer, indent)
 
-    def yield_(self, value: G.Atom, after: str, indent: int) -> None:
-        pc = self.new_pc()
-        self.add(indent, f"gen1->pc = {pc}; gen1->line = frame.line;")
-        self.add(indent, f"return {self.take(value)};")
-        self.add(indent, f"case {pc}:;")
-        self.add(indent, after)
-        self.look(indent)                        # RESUME after a yield; `yield from` has none, nor throw() and close(),
-        #                                          which raise in gen_raise_pending before the switch
+    def suspend(self, r: C.Point, s: G.Let | G.Do, indent: int) -> None:
+        if r.delegate:
+            self.events(r.delegate.install, indent, source=s)
+        self.events(r.suspend, indent, source=s)
+        self.add(indent, f"case {r.label.pc}:;")
+        self.events(r.send, indent)
 
-    def yield_from(self, value: G.Atom, after: str, indent: int) -> None:
-        pc = self.new_pc()
-        self.add(indent, f"rt::gen_delegate_to(gen1, {self.atom(value)});")
-        if isinstance(value, G.Temp):            # GET_YIELD_FROM_ITER consumes it: the iterator is what the frame holds
-            self.add(indent, f"{self.tn(value.n)} = Ref{{}};")
-        self.add(indent, f"gen1->pc = {pc}; gen1->line = frame.line;")
-        self.add(indent, f"case {pc}:;")
-        self.add(indent, "{")
-        self.add(indent + 1, "Ref step = rt::gen_delegate_step(gen1);")
-        self.add(indent + 1, "if (!rt::is_end(step)) return step;")
-        self.add(indent, "}")
-        self.add(indent, after)
-
-    def gen_return(self, value: str, indent: int) -> None:
-        self.add(indent, "gen1->pc = rt::GEN_RETURNED;")
-        self.add(indent, f"return {value};")
-
-    def enter_row(self, row: int, indent: int) -> None:
-        self.cur = row
-        self.add(indent, f"cur1 = {row};")
-
-    def flat_try(self, s: G.Try, indent: int) -> None:
-        if s.finalbody:
-            self.flat_finally(s, indent)
-        else:
-            self.flat_handlers(s, indent)
-
-    def flat_finally(self, s: G.Try, indent: int) -> None:
-        """As `try_`: the normal end and every jump out reach the label with the completion noted, the block runs there
-        once, and the exception edge has its own copy, run with the exception as the one being handled."""
-        parent = self.cur
-        flag = self.aux("fin")
-        self.int_slots.append(flag)
-        after = self.aux("after")
-        row = self.new_row(parent, self.plan.finals[self.plan.index[id(s)]])
-        ex = _Exit("finally", body=s.finalbody, flag=flag, restore=parent)
-        self.add(indent, f"{flag} = 0;")
-        self.enter_row(row, indent)
-        self.exits.append(ex)
-        self.flat_handlers(s, indent)
-        self.exits.pop()
-        self.add(indent, f"{flag}_end:;")
-        self.cur = parent
-        self.add(indent, f"cur1 = {parent};")
-        drops = self.drops.setdefault(parent, _Drops()) if _RETURN in ex.completions else None
-        start = len(drops.loops) if drops else 0
-        self.add(indent, "{")
-        self.region(s.finalbody, indent + 1)
-        self.add(indent, "}")
-        if drops:
-            drops.finals.extend(drops.loops[start:])
-            del drops.loops[start:]
-            drops.finals.extend(self.plan.scope(s.finalbody).clears)
-            drops.flags.append(flag)
-        for kind in sorted(ex.completions):
-            self.add(indent, f"if ({flag} == {kind}) {{")
-            self.leave(kind, len(self.exits) - 1, indent + 1)
-            self.add(indent, "}")
-        self.add(indent, f"goto {after};")
-        # the exception edge
-        self.add(indent, f"case {self.rows[row].pc}:;")
-        inner = self.new_row(parent, self.plan.scope(s.finalbody).clears)
-        self.add(indent, f"rt::gen_handling_push(gen1, {row});")
-        self.enter_row(inner, indent)
-        self.exits.append(_Exit("handling", row=row, restore=parent))
-        self.handling.append(None)
-        self.add(indent, "{")
-        self.exception_copy_of(s.finalbody, indent + 1)
-        self.add(indent, "}")
-        self.handling.pop()
-        self.exits.pop()
-        self.cur = parent
-        self.add(indent, f"cur1 = {parent};")
-        self.add(indent, f"{{ rt::Ref keep = gen1->errors[{row}]->exc; std::uint64_t recorded = gen1->errors[{row}]->recorded; rt::gen_handling_pop(gen1, {row}); throw rt::PyError(std::move(keep), recorded); }}")
-        self.add(indent, f"case {self.rows[inner].pc}:;")
-        self.add(indent, f"rt::gen_handling_pop(gen1, {row});")
-        self.add(indent, f"rt::gen_rethrow(gen1, {inner});")
-        self.add(indent, f"{after}:;")
-
-    def flat_handlers(self, s: G.Try, indent: int) -> None:
-        if not s.handlers:
-            self.add(indent, "{")
-            self.region(s.body, indent + 1)
-            self.add(indent, "}")
-            return
-        parent = self.cur
-        after = self.aux("after")
-        row = self.new_row(parent, self.plan.scope(s.body).clears)
-        self.enter_row(row, indent)
-        self.exits.append(_Exit("flat", restore=parent))
+    def flat_try(self, t: C.Protected, flat: C.Flat, s: G.Try, p: L.Path, indent: int) -> None:
+        site = p, self.copies
+        if t.normal:
+            flag = self.flags[p] = self.integer_names["fin", site] = self.aux("fin")
+            end = self.aux("after")
+            self.add(indent, f"{flag} = 0;")
+        if t.catch:
+            after = self.aux("after")
+        self.events(flat.begin, indent)
         self.add(indent, "{")
         self.region(s.body, indent + 1)
         self.add(indent, "}")
-        self.exits.pop()
-        self.cur = parent
-        self.add(indent, f"cur1 = {parent};")
-        if s.orelse:
+        self.events(flat.success, indent)
+        if t.otherwise == "success":
             self.add(indent, "{")
             self.region(s.orelse, indent + 1)
             self.add(indent, "}")
-        self.add(indent, f"goto {after};")
-        # an exception arrived: the handlers run with it as the one being handled
-        self.add(indent, f"case {self.rows[row].pc}:;")
-        inner = self.new_row(parent, self.plan.handlers[self.plan.index[id(s)]])
-        self.add(indent, f"rt::gen_handling_push(gen1, {row});")
-        self.enter_row(inner, indent)
-        self.exits.append(_Exit("handling", row=row, restore=parent))
-        self.handling.append(f"(*gen1->errors[{row}])")
-        self.flat_chain(s.handlers, 0, row, indent)
-        self.handling.pop()
-        self.exits.pop()
-        self.cur = parent
-        self.add(indent, f"rt::gen_handling_pop(gen1, {row});")
-        self.add(indent, f"cur1 = {parent};")
-        self.add(indent, f"goto {after};")
-        self.add(indent, f"case {self.rows[inner].pc}:;")
-        self.add(indent, f"rt::gen_handling_pop(gen1, {row});")
-        self.add(indent, f"rt::gen_rethrow(gen1, {inner});")
-        self.add(indent, f"{after}:;")
+        if t.catch:
+            self.add(indent, f"goto {after};")
+            self.events(t.catch, indent)
+            self.caught[p] = f"(*gen1->errors[{t.catch[0].reason}])"
+            self.flat_chain(t, s, 0, indent)
+            self.events(flat.handled, indent)
+            self.add(indent, f"goto {after};")
+            self.events(flat.failed, indent)
+            self.add(indent, f"{after}:;")
+        if t.normal:
+            assert t.exceptional
+            self.add(indent, f"{flag}_end:;")
+            self.events(flat.normal, indent)
+            self.add(indent, "{")
+            self.copies = t.normal[1]
+            self.region(s.finalbody, indent + 1)
+            self.add(indent, "}")
+            for reason, route in t.dispatch:
+                self.add(indent, f"if ({flag} == {reason}) {{")
+                self.events(route, indent + 1)
+                self.add(indent, "}")
+            self.add(indent, f"goto {end};")
+            self.events(t.final, indent)
+            self.add(indent, "{")
+            self.copies = t.exceptional[1]
+            self.region(s.finalbody, indent + 1)
+            self.copies = site[1]
+            self.add(indent, "}")
+            self.events(t.rethrow, indent)
+            self.events(flat.failed_final, indent)
+            self.add(indent, f"{end}:;")
 
-    def flat_chain(self, handlers: tuple[G.Handler, ...], i: int, row: int, indent: int) -> None:
-        """`handlers`, where the exception is gen1's for the row. None matching: it goes on, as the handlers' own would."""
-        exc = f"gen1->errors[{row}]->exc"
-        if i == len(handlers):
-            self.add(indent, f"throw rt::PyError(gen1->errors[{row}]->exc, gen1->errors[{row}]->recorded);")
+    def flat_chain(self, t: C.Protected, s: G.Try, i: int, indent: int) -> None:
+        if i == len(t.handlers):
+            self.events(t.unmatched, indent)
             return
-        h = handlers[i]
+        h = t.handlers[i]
+        clause = s.handlers[int(h.path[-1])]
         self.add(indent, "{")
-        self.block(h.match, indent + 1)
-        if h.type is not None:
-            self.add(indent + 1, f"if (rt::exception_matches({exc}.get(), {self.tn(h.type.n)}.get())) {{")
-            self.add(indent + 2, f"{self.tn(h.type.n)} = Ref{{}};")
-        else:
-            self.add(indent + 1, "if (true) {")
-        if h.name is not None:
-            cleanup = (G.Store(h.name, G.Const(None)), G.Delete(h.name))
-            self.add(indent + 2, self.store(h.name, f"Ref::share({exc}.get())"))
-            parent = self.cur
-            named = self.new_row(parent, self.plan.scope(h.body).clears)
-            self.enter_row(named, indent + 2)
-            self.exits.append(_Exit("flat", restore=parent))
-            self.exits.append(_Exit("cleanup", body=cleanup))
-            self.add(indent + 2, "{")
-            self.region(h.body, indent + 3)
-            self.add(indent + 2, "}")
-            self.exits.pop()
-            self.exits.pop()
-            self.cur = parent
-            self.add(indent + 2, f"cur1 = {parent};")
+        self.block(clause.match, indent + 1)
+        exc = f"gen1->errors[{t.catch[0].reason}]->exc"
+        match = h.match[0]
+        test = "true" if match.kind == "bare" else f"rt::exception_matches({exc}.get(), t{match.drops[0]}.get())"
+        self.add(indent + 1, f"if ({test}) {{")
+        self.events(h.match[1:], indent + 2)
+        self.events(h.bind, indent + 2)
+        self.add(indent + 2, "{")
+        self.region(clause.body, indent + 3)
+        self.add(indent + 2, "}")
+        if h.failure:
             done = self.aux("after")
-            if G.falls_through(h.body):
-                for st in cleanup:
-                    self.stmt(st, indent + 2)
-                self.add(indent + 2, f"goto {done};")
-            self.add(indent + 2, f"case {self.rows[named].pc}:;")
-            for st in cleanup:
-                self.stmt(st, indent + 2)
-            self.add(indent + 2, f"rt::gen_rethrow(gen1, {named});")
+            self.events(h.normal, indent + 2, done=done)
+            self.events(h.failure, indent + 2)
             self.add(indent + 2, f"{done}:;")
-        else:
-            self.add(indent + 2, "{")
-            self.region(h.body, indent + 3)
-            self.add(indent + 2, "}")
         self.add(indent + 1, "} else {")
-        if h.type is not None:
-            self.add(indent + 2, f"{self.tn(h.type.n)} = Ref{{}};")
-        self.flat_chain(handlers, i + 1, row, indent + 2)
+        self.events(h.match[1:], indent + 2)
+        self.flat_chain(t, s, i + 1, indent + 2)
         self.add(indent + 1, "}")
         self.add(indent, "}")
 
@@ -978,13 +821,6 @@ class Emitter:
 
     def add(self, indent: int, text: str) -> None:
         self.out.append("    " * indent + text)
-
-    def look(self, indent: int) -> None:
-        """Where CPython's eval loop looks for signals at a frame's start (RESUME). None in a prelude unit (design item
-        2): the prelude stands for CPython's C, and for its importlib, whose looks a compiled program does not repeat;
-        nor in a library module that stands for a C accelerator (pipeline/build.py, STAND_FOR_C)."""
-        if self.looks:
-            self.add(indent, "BELLA_LOOK();")
 
     def region(self, body: L.Body, indent: int, fragments: tuple[J.Fragment, ...] = ()) -> None:
         if body and self.control.blocks[self.plan.index[id(body)]].owns:
@@ -1026,15 +862,6 @@ class Emitter:
         self.add(1, "// the boxed body: what runs when a guard of the typed body does not hold")
         self.block(body, 1, (fragment,), declare if declare and entry_only else "")
 
-    def exception_copy_of(self, body: tuple[G.Stmt, ...], indent: int) -> None:
-        """A finally block's copy for the exception. CPython has one too, laid out with the code only an exception
-        reaches (push_cold_blocks_to_end), and ending in RERAISE: a loop in it leaves to that code, forward, so its
-        breaks never look (a break in a finally block that leaves it is refused, D-10, so a break here is such a
-        loop's). Every other copy is the one break CPython has, and L2's Break.looks is the answer for it."""
-        self.exception_copy += 1
-        self.region(body, indent)
-        self.exception_copy -= 1
-
     def block(self, body: L.Body, indent: int, fragments: tuple[J.Fragment, ...] = (), declare: str = "") -> None:
         if not body:
             return
@@ -1061,10 +888,21 @@ class Emitter:
                 self.add(indent, declare)
             s = body[k]
             site = (*path, k), self.copies
-            if self.native and isinstance(s, G.Try):
-                self.protected(self.native.tries[site], s, site[0], indent)
-            elif self.native and isinstance(s, (G.Return, G.Raise, G.Break, G.Continue, G.EndLoop)):
+            if isinstance(s, G.Try):
+                t = self.native.tries[site]
+                if self.machine and site in self.machine.flat:
+                    self.flat_try(t, self.machine.flat[site], s, site[0], indent)
+                elif self.machine:
+                    self.add(indent, "{")
+                    self.protected(t, s, site[0], indent + 1)
+                    self.add(indent, "}")
+                else:
+                    self.protected(t, s, site[0], indent)
+            elif isinstance(s, (G.Return, G.Raise, G.Break, G.Continue, G.EndLoop)):
                 self.events(self.native.jumps[site], indent, source=s)
+            elif self.machine and site in self.machine.points:
+                assert isinstance(s, (G.Let, G.Do))
+                self.suspend(self.machine.points[site], s, indent)
             elif isinstance(node, int):
                 self.stmt(s, indent, occurrence=(*path, k))
             elif isinstance(node, C.SlotExit):
@@ -1103,14 +941,7 @@ class Emitter:
                 assert isinstance(s, G.Loop)
                 self.loop(node, s, indent)
             else:
-                loop = self.exits[-1]
-                for n in node.drops:
-                    self.add(indent, f"{self.tn(n)} = Ref{{}};")
-                if node.run_else:
-                    self.add(indent, f"{loop.ended} = true;")
-                if node.look and not self.exception_copy:
-                    self.add(indent, f"{loop.broke} = true;")
-                self.add(indent, "continue;" if node.kind == "continue" else "break;")
+                raise AssertionError(node)
         if len(body) in ends:
             self.add(0, f"{ends[len(body)]}:;")
 
@@ -1180,46 +1011,37 @@ class Emitter:
 
     def loop(self, node: C.Loop, s: G.Loop, indent: int) -> None:
         path = self.plan.index[id(s)]
-        if self.native:
-            native = self.native.loops[path, self.copies]
-            unwind, folded, looking = native.cleanup, False, native.looking
-        else:
-            edge = self.plan.loops[path]
-            unwind, folded = edge.unwind, edge.folded
-            looking = node.looking_break and not self.exception_copy
+        site = path, self.copies
+        native = self.native.loops[site]
+        unwind, looking = native.cleanup, native.looking
         ended = self.aux("ended") if node.otherwise else None
-        if ended and self.flat:
-            self.int_slots.append(ended)
+        if ended and self.machine:
+            self.integer_names["ended", site] = ended
             self.add(indent, f"{ended} = 0;")
         elif ended:
             self.add(indent, f"bool {ended} = false;")
         turns = node.turn == "increment"
-        loop = _Exit("loop", holds=node.holds, ended=ended)
+        loop = _LoopNames(ended)
         # a break CPython compiles backward looks after the unwinding, at the jump; here that is after the loop,
         # outside the handler's catch, before the else test and what follows (the flag says which break left).
         # A loop in a finally block has two copies here as in CPython; in the exception's, its breaks jump forward
-        if self.native:
-            self.loop_names[path] = loop
+        self.loop_names[path] = loop
         if looking:
             self.brokes += 1
             loop.broke = f"broke{self.brokes}"
-            if self.flat:
-                self.int_slots.append(loop.broke)
+            if self.machine:
+                self.integer_names["broke", site] = loop.broke
                 self.add(indent, f"{loop.broke} = 0;")
             else:
                 self.add(indent, f"bool {loop.broke} = false;")
         inner = indent
-        if unwind and not folded:
+        if unwind:
             self.add(indent, "try {")
             inner += 1
         self.add(inner, "for (;; BELLA_LOOK()) {" if turns else "for (;;) {")
-        self.exits.append(loop)
         self.block(s.body, inner + 1)
-        self.exits.pop()
         self.add(inner, "}")
-        if folded:
-            self.drops.setdefault(self.cur, _Drops()).loops.extend(unwind)
-        elif unwind:
+        if unwind:
             self.add(indent, "} catch (...) {")
             self.out.extend(self.clear_slots(unwind, indent + 1))
             self.add(indent + 1, "throw;")
@@ -1232,13 +1054,81 @@ class Emitter:
             self.add(indent, "}")
 
     def events(self, route: C.Route, indent: int, *, source: G.Stmt | None = None,
-               exc: str = "", raised: str = "", matched: str = "") -> None:
+               exc: str = "", raised: str = "", matched: str = "", done: str = "") -> None:
         assert self.native
         for e in route:
             p = e.path
             match e.kind:
                 case "destroy" | "pop" | "escape" | "loop" | "handlers" | "finally":
                     continue                     # implicit on the C++ transfer
+                case "skip-failure":
+                    self.add(indent, f"goto {done};")
+                case "arrive-resume":
+                    self.add(indent, "frame.arrived(e1);")
+                case "segment" | "restore-handled" | "save-handled" | "pop-delegate" | "reject-non-none":
+                    continue                     # prologue or runtime helper
+                case "line":
+                    self.add(indent, "frame.line = gen1->line;")
+                case "resume":
+                    self.add(indent, "frame.resume(gen1->resumed, gen1->pc);")
+                    self.add(indent, "for (;;) {")
+                    self.add(indent + 1, "try {")
+                    indent += 2
+                case "pending":
+                    self.add(indent, "rt::gen_raise_pending(gen1);")
+                case "switch":
+                    self.add(indent, "switch (gen1->pc) {")
+                case "case":
+                    self.add(indent, f"case {e.reason}:;")
+                    indent += 1
+                case "poll":
+                    self.add(indent, "BELLA_LOOK();")
+                case "save-pc":
+                    self.add(indent, f"gen1->pc = {e.reason};")
+                case "save-line":
+                    self.out[-1] += " gen1->line = frame.line;"
+                case "yield":
+                    assert isinstance(source, (G.Let, G.Do)) and isinstance(source.op, G.Yield)
+                    self.add(indent, f"return {self.take(source.op.value)};")
+                case "install":
+                    assert isinstance(source, (G.Let, G.Do)) and isinstance(source.op, G.YieldFrom)
+                    self.add(indent, f"rt::gen_delegate_to(gen1, {self.atom(source.op.it)});")
+                case "step":
+                    self.add(indent, "{")
+                    self.add(indent + 1, "Ref step = rt::gen_delegate_step(gen1);")
+                    self.add(indent + 1, "if (!rt::is_end(step)) return step;")
+                    self.add(indent, "}")
+                case "sent":
+                    self.add(indent, f"t{e.drops[0]} = std::move(gen1->sent);" if e.drops else "gen1->sent = Ref{};")
+                case "caught":
+                    self.add(indent, f"rt::gen_caught(gen1, {e.reason}, e1);")
+                case "pc":
+                    self.add(indent, f"gen1->pc = {e.reason};")
+                case "again":
+                    self.add(indent, "continue;")
+                case "empty":
+                    for dropped in e.drops:
+                        self.add(indent, f"{self.place(dropped)} = Ref{{}};")
+                case "finish":
+                    self.add(indent, "gen1->pc = rt::GEN_RETURNED;")
+                case "uncaught":
+                    self.add(indent, "rt::gen_uncaught(gen1, e1);")
+                case "enter" | "restore":
+                    self.add(indent, f"cur1 = {e.reason};")
+                case "case-row":
+                    assert self.machine
+                    self.add(indent, f"case {self.machine.rows[e.reason].label.pc}:;")
+                case "push":
+                    self.add(indent, f"rt::gen_handling_push(gen1, {e.reason});")
+                case "pop-row":
+                    self.add(indent, f"rt::gen_handling_pop(gen1, {e.reason});")
+                case "retry":
+                    self.add(indent, f"rt::gen_rethrow(gen1, {e.reason});")
+                case "original":
+                    self.add(indent, f"throw rt::PyError(gen1->errors[{e.reason}]->exc, gen1->errors[{e.reason}]->recorded);")
+                case "keep-pop-throw":
+                    k = e.reason
+                    self.add(indent, f"{{ rt::Ref keep = gen1->errors[{k}]->exc; std::uint64_t recorded = gen1->errors[{k}]->recorded; rt::gen_handling_pop(gen1, {k}); throw rt::PyError(std::move(keep), recorded); }}")
                 case "arrive":
                     self.add(indent, f"frame.arrived({exc});                     // recorded where it arrived (RL-221)")
                 case "clear":
@@ -1253,6 +1143,8 @@ class Emitter:
                     self.add(indent, f"bool {matched} = true;")
                 case "bind" | "unbind":
                     value = f"Ref::share({exc}.exc.get())" if e.kind == "bind" else "Ref::share(rt::None())"
+                    if e.reason:
+                        value = f"Ref::share(gen1->errors[{e.reason}]->exc.get())"
                     self.add(indent, self.boxed(self.native.targets[p].store, value))
                 case "delete":
                     self.add(indent, self.boxed(self.native.targets[p].delete))
@@ -1278,6 +1170,8 @@ class Emitter:
                     self.add(indent, ("ret = " if e.kind == "save" else "return ") + self.take(source.value) + ";")
                 case "take":
                     self.add(indent, "return ret;")
+                case "move-ret":
+                    self.add(indent, "return std::move(ret);")
                 case "none":
                     self.add(indent, "return rt::none_ref();")
                 case "reraise":
@@ -1390,227 +1284,18 @@ class Emitter:
                     self.add(indent + 1, f"{self.argument(t, '')} = std::move({arr}[{i}]);")
                 self.add(indent, "}")
             elif row.helper is not H.OMIT:
-                if row.helper is H.STAR and self.native:
+                if row.helper is H.STAR:
                     self.add(indent, self.boxed(row, self.caught[self.native.stars[path, self.copies]]))
                 else:
                     self.add(indent, self.boxed(row, words=words))
             return
-        a = self.atom
         match s:
-            case G.Let(t, G.Yield(value)) if self.flat:
-                self.yield_(value, f"{self.tn(t.n)} = std::move(gen1->sent);", indent)
-            case G.Do(G.Yield(value)) if self.flat:
-                self.yield_(value, "gen1->sent = Ref{};", indent)
-            case G.Let(t, G.YieldFrom(value)) if self.flat:
-                self.yield_from(value, f"{self.tn(t.n)} = std::move(gen1->sent);", indent)
-            case G.Do(G.YieldFrom(value)) if self.flat:
-                self.yield_from(value, "gen1->sent = Ref{};", indent)
             case G.Let(t, op):
                 self.add(indent, f"{self.tn(t.n)} = {self.op(op)};")
             case G.Do(op):
                 self.add(indent, f"{self.op(op)};")
-            # Synthetic exception target cleanup has no L2 statement occurrence.
-            case G.Store(ref, value):
-                self.add(indent, self.store(ref, self.take(value)))
-            case G.Delete(ref):
-                self.add(indent, self.boxed(O.Row(*O.binding(self.context, ref, "delete"))))
-            case G.EndLoop():
-                self.leave(_ENDLOOP, len(self.exits) - 1, indent)
-            case G.Break(looks):
-                loop = next(ex for ex in reversed(self.exits) if ex.kind == "loop")
-                self.leave(_LOOKBREAK if looks and loop.broke else _BREAK, len(self.exits) - 1, indent)
-            case G.Continue():
-                self.leave(_CONTINUE, len(self.exits) - 1, indent)
-            case G.Return(value):
-                if any(ex.kind == "finally" for ex in self.exits):
-                    self.add(indent, f"ret = {self.take(value)};")
-                    self.leave(_RETURN, len(self.exits) - 1, indent)
-                else:
-                    for ex in reversed(self.exits):
-                        if ex.kind == "loop":
-                            for h in ex.holds:
-                                self.add(indent, f"{self.tn(h)} = Ref{{}};")
-                        else:
-                            self.cleanup_inline(ex, indent)
-                    self.gen_return(self.take(value), indent)
-            case G.Raise(exc, cause, has_cause):
-                if exc is None:
-                    self.add(indent, "rt::reraise();")
-                else:
-                    self.add(indent, f"rt::raise_type({a(exc)}, {a(cause)}, {str(has_cause).lower()});")
-            case G.Try():
-                self.try_(s, indent)
             case _:
                 raise Unsupported(f"the C++ emitter: statement {type(s).__name__}")
-
-    def leave(self, kind: int, start: int, indent: int) -> None:
-        """A return, break, continue or loop end on its way out, from exit `start` outward: a
-        handler's `e = None; del e` inline (it cannot raise), a loop's held temporaries released
-        where L2 says, and at the first `finally` a jump past its try with the completion noted,
-        so that the block runs once, outside the try's own catch (review 2026-11-03, A9-5)."""
-        for i in range(start, -1, -1):
-            ex = self.exits[i]
-            if ex.kind in ("cleanup", "flat", "handling"):
-                self.cleanup_inline(ex, indent)
-                continue
-            if ex.kind == "finally":
-                ex.completions.add(kind)
-                self.add(indent, f"{ex.flag} = {kind}; goto {ex.flag}_end;")
-                return
-            # a loop
-            if kind == _RETURN:
-                for h in ex.holds:
-                    self.add(indent, f"{self.tn(h)} = Ref{{}};")
-                continue
-            if kind in (_BREAK, _LOOKBREAK, _ENDLOOP):
-                for h in ex.holds:
-                    self.add(indent, f"{self.tn(h)} = Ref{{}};")
-            if kind == _ENDLOOP and ex.ended:
-                self.add(indent, f"{ex.ended} = true;")
-            if kind == _LOOKBREAK:
-                assert ex.broke, "a break that looks the loop did not expect"
-                self.add(indent, f"{ex.broke} = true;")
-            self.add(indent, "continue;" if kind == _CONTINUE else "break;")
-            return
-        assert kind == _RETURN, "a break or continue outside a loop"
-        self.gen_return("std::move(ret)", indent)
-
-    def cleanup_inline(self, ex: _Exit, indent: int) -> None:
-        if ex.kind == "cleanup":
-            for st in ex.body:
-                self.stmt(st, indent)
-        elif ex.kind == "flat":                  # a generator's try, left by a jump: its row no longer applies
-            self.add(indent, f"cur1 = {ex.restore};")
-        elif ex.kind == "handling":              # and a handler's: the exception is no longer being handled
-            self.add(indent, f"rt::gen_handling_pop(gen1, {ex.row});")
-            self.add(indent, f"cur1 = {ex.restore};")
-
-    def try_(self, s: G.Try, indent: int) -> None:
-        # Generator only. A case label may follow even a non-yielding try.
-        assert self.flat
-        if self.plan.index[id(s)] not in self.plan.native:
-            self.flat_try(s, indent)
-        else:
-            self.add(indent, "{")
-            self.plain_try(s, indent + 1)
-            self.add(indent, "}")
-
-    def plain_try(self, s: G.Try, indent: int) -> None:
-        if not s.finalbody:
-            self.try_handlers(s, indent)
-            return
-        # try/finally. The normal end, and every return, break or continue leaving the try, reach
-        # the label after it with the completion noted; the block runs there once, outside the
-        # catch, and the completion goes on outward. On the exception edge the block runs with
-        # the exception as the one being handled (a bare raise re-raises it, a new exception
-        # takes it as __context__), then it propagates (A9-5, A9-6).
-        flag = self.aux("fin")
-        ex = _Exit("finally", body=s.finalbody, flag=flag)
-        self.add(indent, "{")
-        self.add(indent + 1, f"int {flag} = 0;                            // how the try was left")
-        self.add(indent + 1, "try {")
-        self.exits.append(ex)
-        self.try_handlers(s, indent + 2)
-        self.exits.pop()
-        e = self.aux("e")
-        self.add(indent + 1, f"}} catch (rt::PyError& {e}) {{")
-        self.add(indent + 2, f"frame.arrived({e});                     // recorded where it arrived (RL-221)")
-        for name in self.plan.native[self.plan.index[id(s)]].to_finally:
-            self.add(indent + 2, f"{self.vars[name]} = rt::none_ref();")   # stack values (RL-186)
-        self.add(indent + 2, f"rt::Handling {self.aux('h')}({e}.exc);")
-        self.handling.append(None)
-        self.add(indent + 2, "{")
-        self.exception_copy_of(s.finalbody, indent + 3)
-        self.add(indent + 2, "}")
-        self.handling.pop()
-        self.add(indent + 2, f"rt::rethrow({e});")
-        self.add(indent + 1, "}")
-        self.add(indent + 1, f"{flag}_end:")
-        returning = _RETURN in ex.completions
-        self.add(indent + 1, "try {" if returning else "{")
-        self.region(s.finalbody, indent + 2)
-        if returning:
-            # Only an exception leaving the block cancels the return. The block's Refs have unwound already.
-            self.add(indent + 1, "} catch (...) {")
-            for name in self.plan.scope(s.finalbody).hidden:
-                self.add(indent + 2, f"{self.vars[name]} = rt::none_ref();")
-            self.add(indent + 2, f"if ({flag} == {_RETURN}) ret = Ref{{}};")
-            self.add(indent + 2, "throw;")
-        self.add(indent + 1, "}")
-        for kind in sorted(ex.completions):
-            self.add(indent + 1, f"if ({flag} == {kind}) {{")
-            self.leave(kind, len(self.exits) - 1, indent + 2)
-            self.add(indent + 1, "}")
-        self.add(indent, "}")
-
-    def try_handlers(self, s: G.Try, indent: int) -> None:
-        if not s.handlers:
-            self.add(indent, "{")
-            self.region(s.body, indent + 1)
-            self.add(indent, "}")
-            return
-        raised = self.aux("raised")
-        e = self.aux("e")
-        if s.orelse:
-            self.add(indent, f"bool {raised} = false;")
-        self.add(indent, "try {")
-        self.region(s.body, indent + 1)
-        self.add(indent, f"}} catch (rt::PyError& {e}) {{")
-        self.add(indent + 1, f"frame.arrived({e});                     // recorded where it arrived (RL-221)")
-        synthetic = self.plan.native[self.plan.index[id(s)]].to_handlers
-        for name in synthetic:                   # stack values die during unwinding (RL-186)
-            self.add(indent + 1, f"{self.vars[name]} = rt::none_ref();")
-        if s.orelse:
-            self.add(indent + 1, f"{raised} = true;")
-        self.add(indent + 1, f"rt::Handling {self.aux('h')}({e}.exc);")
-        self.handling.append(e)
-        self.handlers(s, 0, e, indent + 1)
-        self.handling.pop()
-        self.add(indent, "}")
-        if s.orelse:
-            self.add(indent, f"if (!{raised}) {{")
-            self.region(s.orelse, indent + 1)
-            self.add(indent, "}")
-
-    def handlers(self, s: G.Try, i: int, exc: str, indent: int) -> None:
-        if i == len(s.handlers):
-            self.add(indent, f"rt::rethrow({exc});")
-            return
-        h = s.handlers[i]
-        self.add(indent, "{")
-        self.region(h.match, indent + 1) if h.match else None
-        matched = self.aux("h")
-        if h.type is not None:
-            self.add(indent + 1, f"bool {matched} = rt::exception_matches({exc}.exc.get(), {self.tn(h.type.n)}.get());")
-            self.add(indent + 1, f"{self.tn(h.type.n)} = Ref{{}};")
-        else:
-            self.add(indent + 1, f"bool {matched} = true;")
-        self.add(indent + 1, f"if ({matched}) {{")
-        if h.name is not None:
-            cleanup = (G.Store(h.name, G.Const(None)), G.Delete(h.name))
-            self.add(indent + 2, self.store(h.name, f"Ref::share({exc}.exc.get())"))
-            ex = _Exit("cleanup", body=cleanup)
-            self.add(indent + 2, "try {")
-            self.exits.append(ex)
-            self.region(h.body, indent + 3)
-            self.exits.pop()
-            self.add(indent + 2, "} catch (...) {")
-            # The handler may have rebound its name. Unwind the stack before clearing that local.
-            for name in self.plan.native[self.plan.index[id(s)]].before_delete[i]:
-                self.add(indent + 3, f"{self.vars[name]} = rt::none_ref();")
-            for st in cleanup:
-                self.stmt(st, indent + 3)
-            self.add(indent + 3, "throw;")
-            self.add(indent + 2, "}")
-            if G.falls_through(h.body):
-                for st in cleanup:
-                    self.stmt(st, indent + 2)
-        else:
-            self.region(h.body, indent + 2)
-        self.add(indent + 1, "} else {")
-        self.handlers(s, i + 1, exc, indent + 2)
-        self.add(indent + 1, "}")
-        self.add(indent, "}")
 
     def fresh(self) -> int:
         self.counter += 1
@@ -1629,10 +1314,6 @@ class Emitter:
         if isinstance(a, G.Temp):
             return f"std::move({self.tn(a.n)})"
         return f"Ref::share({self.const(a.value)})"
-
-    def store(self, ref: G.NameRef, value: str) -> str:
-        """A synthetic handler binding, including its implicit cleanup."""
-        return self.boxed(O.Row(*O.binding(self.context, ref, "store", Arg("caught"))), value)
 
     def argument(self, arg: Arg, caught: str) -> str:
         key = arg.key
@@ -1659,11 +1340,7 @@ class Emitter:
                 fn = self.by_code[key]
                 return f"{fn.cname}, {fn.entry}"
             case "handler":
-                if self.native:
-                    return caught
-                if not self.handling or self.handling[-1] is None:
-                    raise AssertionError("prep_reraise_star outside the handler of a try/except*")
-                return self.handling[-1]
+                return caught
             case "caught":
                 return caught
             case "output":
