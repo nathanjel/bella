@@ -34,7 +34,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from refmodel.objects import GcList, GcState, Heap, ModelError, RefClass, RefFunction, RefModule, RefObject, RefWeak, decref, incref
+from refmodel.objects import GcList, GcState, Heap, ModelError, RefClass, RefDict, RefFunction, RefModule, RefObject, RefWeak, decref, incref
 
 GENERATION_AUTO = -1
 
@@ -105,7 +105,10 @@ def trial_deletion(gc: GcState, roots: list[Any]) -> GcList:
             raise ModelError(f"{root!r} is a candidate with no count")
         mark(root)
     for obj in marked:                           # work queue grows as children are first seen
-        edges[id(obj)] = _children(gc, obj)
+        # The owner's own outside count stays positive even if every incoming edge is subtracted.
+        # Leave its outgoing counts in place, so any of its children also reached elsewhere stays live.
+        external = isinstance(obj, RefDict) and obj.permanent_root
+        edges[id(obj)] = [] if external else _children(gc, obj)
         for child in edges[id(obj)]:
             mark(child)
             counts[id(child)] -= 1
@@ -137,7 +140,7 @@ def trial_deletion(gc: GcState, roots: list[Any]) -> GcList:
 def deduce_unreachable(gc: GcState, base: GcList) -> GcList:
     """gc.c's update_refs, subtract_refs, move_unreachable, over a collection's own list: `base` keeps what is reachable
     from outside it, in CPython's order (each reached object at the end, in the order reached), and the rest moves, in
-    order, to the list returned (handle_resurrected_objects' reckoning)."""
+    order, to the list returned. When nothing is reachable, return base itself without relinking its objects."""
     refs: dict[int, int] = {}
     for obj in base:
         if obj.refs <= 0:
@@ -147,6 +150,8 @@ def deduce_unreachable(gc: GcState, base: GcList) -> GcList:
         for r in obj.traverse():
             if id(r) in refs:
                 refs[id(r)] -= 1
+    if not any(refs.values()):               # no new outside owner: the scan would just move the whole list in order
+        return base
     unreachable = GcList("unreachable")
     order = list(base)                       # the scan; an object reached again is scanned again at the end
     kept: list[Any] = []
@@ -209,21 +214,21 @@ def handle_weakref_callbacks(gc: GcState, unreachable: GcList, old: GcList) -> i
 def finalize_garbage(gc: GcState, collectable: GcList) -> None:
     """The finaliser of each object, in order, once in its life (it is marked before the call), the object held; an
     object that dies meanwhile has left the list."""
-    seen = GcList("seen")
-    while len(collectable):
-        op = collectable.first()
-        gc.move(op, seen)
+    # No nested collection can append here. The iterator snapshots the order, and a death unlists its object.
+    for op in collectable:
+        if gc.where.get(id(op)) is not collectable:
+            continue
         if isinstance(op, RefObject) and not op.finalized and op.has_finalizer():
             incref(op)
             op.finalize()
             decref(op)
-    gc.merge(seen, collectable)
 
 
 def handle_resurrected_objects(gc: GcState, unreachable: GcList, old: GcList) -> GcList:
     """gc.c's reckoning again over the unreachable list: what is reachable now moves to `old`; the rest is returned."""
     still = deduce_unreachable(gc, unreachable)
-    gc.merge(unreachable, old)
+    if still is not unreachable:
+        gc.merge(unreachable, old)
     return still
 
 

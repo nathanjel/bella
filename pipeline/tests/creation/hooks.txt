@@ -1,0 +1,126 @@
+# mypy: ignore-errors
+import itertools
+
+events = []
+
+
+def prepare(meta, name, bases, **kw):
+    events.append(("prepare", name, tuple(kw)))
+    return {}
+
+
+def new(meta, name, bases, ns, **kw):
+    events.append(("new", tuple(ns), tuple(kw)))
+    return type.__new__(meta, name, bases, ns, **kw)
+
+
+def init(cls, name, bases, ns, **kw):
+    events.append(("init", tuple(kw)))
+    type.__init__(cls, name, bases, ns)
+
+
+def call(cls):
+    events.append("call")
+    return type.__call__(cls)
+
+
+def decorate(cls):
+    events.append("decorate")
+    return cls
+
+
+class Plain:
+    __slots__ = ()
+
+
+class Simple:
+    __slots__ = ()
+
+    def __init_subclass__(cls):
+        events.append("simple")
+
+
+class WithKeywords:
+    __slots__ = ()
+
+    def __init_subclass__(cls, *, flag=0):
+        events.append(("subclass", flag))
+
+
+class Via:
+    def __init__(self, base):
+        self.base = base
+
+    def __mro_entries__(self, bases):
+        events.append("entries")
+        return (self.base,)
+
+
+class Descriptor:
+    def __init__(self, fail):
+        self.fail = fail
+
+    def __set_name__(self, owner, name):
+        events.append(("set", name, tuple(vars(owner))))
+        if self.fail:
+            raise LookupError
+
+
+def make(meta, base, kw, fail, slots, cell, abort):
+    if cell:
+        @decorate
+        class Sample(base, metaclass=meta, **kw):
+            events.append("body")
+            if abort:
+                raise ValueError
+            if slots is not None:
+                __slots__ = slots
+            one = Descriptor(fail == 1)
+            two = Descriptor(fail == 2)
+
+            def owner(self):
+                return __class__
+    else:
+        @decorate
+        class Sample(base, metaclass=meta, **kw):
+            events.append("body")
+            if abort:
+                raise ValueError
+            if slots is not None:
+                __slots__ = slots
+            one = Descriptor(fail == 1)
+            two = Descriptor(fail == 2)
+    instance = Sample()
+    if cell:
+        events.append(instance.owner() is Sample)
+
+
+methods = (("__prepare__", classmethod(prepare)), ("__new__", new),
+           ("__init__", init), ("__call__", call))
+for mask in range(16):
+    meta = type("Meta", (type,), {k: v for i, (k, v) in enumerate(methods) if mask & (1 << i)})
+    for base, keywords, fail, slots, cell, via, abort in itertools.product(
+            (Plain, Simple, WithKeywords), (False, True), range(3),
+            (None, (), "field", ("z", "__x", "__weakref__", "__dict__"), ("one",), ("!",)),
+            (False, True), (False, True), (False, True)):
+        events.clear()
+        try:
+            make(meta, Via(base) if via else base, {"flag": 9} if keywords else {}, fail, slots, cell, abort)
+        except Exception as exc:
+            events.append(type(exc).__name__)
+        print(mask, base.__name__, keywords, fail, slots, cell, via, abort, events)
+
+
+class Later:
+    pass
+
+
+class Earlier:
+    def __set_name__(self, owner, name):
+        Later.__set_name__ = lambda self, owner, key: print("late", key)
+        Plain.__init_subclass__ = classmethod(lambda cls: print("changed", cls.__name__))
+
+
+class Ordinary(Plain):
+    first = Earlier()
+    last = Later()

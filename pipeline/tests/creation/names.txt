@@ -1,0 +1,27 @@
+# mypy: ignore-errors
+import weakref
+
+
+class Container:
+    def existing(self):
+        return 12
+
+
+obj = Container()
+keys = ["a_name_" + str(i) for i in range(40000)]
+for i, key in enumerate(keys):
+    setattr(obj, key, i)
+print(sum(getattr(obj, key) for key in reversed(keys)), obj.existing())
+for key in ("", "nul\0name", "long" * 150, "non-ascii-\u00df", "\U0001f34e"):
+    setattr(obj, key, key)
+    print(getattr(obj, key) == key)
+for t in (bool, bytes, complex, dict, float, frozenset, int, list, object, range,
+          set, slice, str, tuple, type, type(None), type(lambda: None)):
+    print(t.__name__, t.__weakrefoffset__ != 0, bool(t.__flags__ & 1024))
+print(weakref.ref(obj)() is obj)
+
+import io
+for stream in (io.BytesIO(), io.StringIO()):
+    for method in (stream.close, stream.read, stream.write, stream.seek, stream.truncate):
+        print(method.__name__, type(method).__name__, method.__self__ is stream)
+print(type(io.BytesIO().getbuffer).__name__)

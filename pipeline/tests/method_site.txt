@@ -1,0 +1,115 @@
+# mypy: ignore-errors
+def original(self, value):
+    print("original", value)
+
+
+def other(self, value):
+    print("other", value)
+
+
+def shadow(value):
+    print("shadow", value)
+
+
+class Base:
+    m = original
+
+
+class Child(Base):
+    pass
+
+
+class Slotted(Base):
+    __slots__ = ("x",)
+
+
+class SlotOnly:
+    __slots__ = ()
+    m = original
+
+
+class Hooked(Base):
+    def __getattr__(self, name):
+        print("fallback", name)
+        return shadow
+
+
+class Promoted(Base):
+    def store(self):
+        self.m = shadow
+
+
+class Descriptor:
+    def __get__(self, obj, owner):
+        print("get", owner.__name__)
+        return shadow
+
+
+def assign(self, obj, value):
+    print("set")
+
+
+def invoke(obj, value):
+    obj.m(value)
+
+
+def replace():
+    Base.m = other
+    return 3
+
+
+def during(obj):
+    obj.m(replace())
+
+
+for cls in (Child, Slotted, Hooked, Promoted):
+    Base.m = original
+    x = cls()
+    for i in range(3):
+        invoke(x, i)
+    during(x)
+    invoke(x, 4)
+    if cls is Promoted:
+        x.store()
+    else:
+        x.m = shadow
+    invoke(x, 5)
+    del x.m
+    invoke(x, 6)
+    x.__dict__["m"] = shadow
+    invoke(x, 7)
+    Base.m = Descriptor()
+    invoke(x, 8)
+    Descriptor.__set__ = assign
+    invoke(x, 9)
+    del Descriptor.__set__
+    invoke(x, 10)
+    del x.__dict__
+    invoke(x, 11)
+    Base.m = original
+    invoke(x, 12)
+    del Base.m
+    try:
+        invoke(x, 13)
+    except AttributeError as exc:
+        print("missing", exc.name, exc.obj is x)
+
+s = SlotOnly()
+for i in range(3):
+    invoke(s, i)
+SlotOnly.m = other
+invoke(s, 3)
+
+
+def alone(obj, v):
+    obj.m(v)
+
+
+Base.m = original
+y = Child()
+alone(y, 1)
+alone(y, 2)
+Child.__getattr__ = lambda self, name: shadow
+alone(y, 3)
+del Base.m
+alone(y, 4)

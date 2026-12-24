@@ -1,0 +1,37 @@
+# mypy: ignore-errors
+class Sub(int):
+    def __rand__(self, value):
+        print("reflected", value)
+        return "hook"
+
+    def __or__(self, value):
+        return "forward"
+
+
+def show(answer):
+    print(type(answer).__name__, answer)
+
+
+def probe(a, b):
+    show(a & b)
+    show(a | b)
+    show(a ^ b)
+    show(a + b)
+    show(a - b)
+    show(a * b)
+    for operation in (lambda: a // b, lambda: a % b, lambda: a / b, lambda: a @ b):
+        try:
+            show(operation())
+        except (TypeError, ZeroDivisionError) as exc:
+            print(type(exc).__name__, exc.args)
+
+
+for x in (0, 1, -1, 2**62-1, -(2**62), 2**62, True, Sub(3)):
+    for y in (0, 1, -1, 2**62-1, -(2**62), 2**62, True, Sub(-2)):
+        probe(x, y)
+    for n in (-1, 0, 1, 65):
+        for op in (lambda v, k: v << k, lambda v, k: v >> k, lambda v, k: v ** k):
+            try:
+                show(op(x, n))
+            except (ValueError, ZeroDivisionError) as exc:
+                print(type(exc).__name__, exc.args)

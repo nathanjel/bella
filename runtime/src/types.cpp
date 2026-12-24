@@ -1415,9 +1415,9 @@ Ref type_new(ClassObject* meta, Obj name_obj, Obj bases_obj, Obj ns_obj, Args kw
         raise_new("TypeError", "super(type, obj): obj (type " + shown + ") is not an instance or subtype of type (" + shown + ").");
     }
     for (std::size_t i = static_cast<std::size_t>(own_place - c->mro.begin()) + 1; i < c->mro.size(); ++i) {
-        Obj f = c->mro[i]->attrs.find(BELLA_NAME("__init_subclass__")) ? *c->mro[i]->attrs.find(BELLA_NAME("__init_subclass__")) : Obj{};
-        if (f.is_unset()) continue;
-        Ref bound = descr_get(f, None(), Obj::of(c));
+        const Obj* f = c->mro[i]->attrs.find(BELLA_NAME("__init_subclass__"));
+        if (!f || f->is_unset()) continue;
+        Ref bound = descr_get(*f, None(), Obj::of(c));
         invoke(bound.get(), kw);
         break;
     }
@@ -2527,8 +2527,8 @@ Ref names_tuple(const std::vector<const char*>& names) {
     for (const char* n : names) list_append(items.get(), Obj::of(intern(n)));
     return list_to_tuple(items.get());
 }
-Ref co_name(Obj self) { return str_new(code_of(self)->name); }
-Ref co_qualname(Obj self) { return str_new(code_of(self)->qualname); }
+Ref co_name(Obj self) { return Ref::share(Obj::of(code_of(self)->name_object())); }
+Ref co_qualname(Obj self) { return Ref::share(Obj::of(code_of(self)->qualname_object())); }
 Ref co_filename(Obj self) { return str_new(code_of(self)->filename); }
 Ref co_firstlineno(Obj self) { return int_from_i64(code_of(self)->first_line); }
 Ref co_argcount(Obj self) { return int_from_i64(code_of(self)->argcount); }
@@ -4091,8 +4091,14 @@ static Ref generic_new(Obj self, Args a) {        // PyType_GenericNew, under tp
 }
 // METH_METHOD in the C (defining_class): bound, a builtin_method (PyCMethod_Type), as the names table's cmethod rows say (RL-1178)
 void mark_cmethods(ClassObject* c) {
+    // The cmethod rows are sorted by their qualified names. Most owners have
+    // none: check the whole prefix once before taking an attribute snapshot.
+    static const auto methods = cpython_names_of("cmethod");
+    const std::string prefix = c->name + ".";
+    auto first = std::lower_bound(methods.begin(), methods.end(), std::string_view(prefix));
+    if (first == methods.end() || !first->starts_with(prefix)) return;
     for (auto& [name, v] : c->attrs.items())
-        if (is_kind(v, Kind::Builtin) && cpython_has("cmethod", c->name + "." + name->text)) static_cast<Builtin*>(v.object())->bound_cmethod = true;
+        if (is_kind(v, Kind::Builtin) && cpython_has("cmethod", prefix + name->text)) static_cast<Builtin*>(v.object())->bound_cmethod = true;
 }
 void present_methods(ClassObject* c) {
     if (!c->attrs.contains(BELLA_NAME("__new__")) && cpython_attribute_kind(c, "__new__") == "builtin_function_or_method") new_method(c, generic_new);   // its type has a tp_new of its own

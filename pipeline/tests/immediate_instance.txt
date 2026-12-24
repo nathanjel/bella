@@ -1,0 +1,69 @@
+# mypy: ignore-errors
+import builtins
+
+
+class Marker:
+    pass
+
+
+class Hook(type):
+    def __instancecheck__(cls, value):
+        print("hook", type(value).__name__)
+        return True
+
+
+class WithHook(metaclass=Hook):
+    pass
+
+
+class Proxy(int):
+    @property
+    def __class__(self):
+        print("proxy")
+        return slice
+
+
+class Fault:
+    @property
+    def __class__(self):
+        print("fault")
+        raise LookupError
+
+
+def check(value, target):
+    try:
+        print(isinstance(value, target))
+    except (TypeError, LookupError) as exc:
+        print(type(exc).__name__, exc.args)
+
+
+for item in (0, 1, -1, -(2**62), 2**62 - 1, -(2**62) - 1, 2**62, False, Proxy(0), Fault()):
+    for kind in (slice, int, object, bool, Marker, WithHook, (slice, WithHook),
+                 (int, 1), (1, int), ((), bool), int | str):
+        check(item, kind)
+
+
+def changed(cls, value):
+    print("changed")
+    raise ValueError
+
+
+WithHook.__class__.__instancecheck__ = changed
+try:
+    check(1, WithHook)
+except ValueError:
+    print("raised")
+
+
+def replacement(a, b):
+    print("replacement")
+    return "new"
+
+
+saved = builtins.isinstance
+builtins.isinstance = replacement
+try:
+    check(0, slice)
+finally:
+    builtins.isinstance = saved
+check(0, slice)

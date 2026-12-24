@@ -1,0 +1,13 @@
+# mypy: ignore-errors
+def invoke(fn, args, kw):
+    try:
+        result = fn(*args, **kw)
+        print("ok", type(result).__name__, result is str)
+    except TypeError as exc:
+        print("error", exc.args)
+
+
+for func in (len, isinstance, [].append, [].clear, {}.get):
+    for seq in ((), ("a",), ("a", str), ("a", str, 2)):
+        for keywords in ({}, {"x": 1}):
+            invoke(func, seq, keywords)

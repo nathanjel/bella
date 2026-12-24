@@ -166,7 +166,8 @@ enum Flag : std::uint16_t { IMMORTAL = 1u << 0, DEAD = 1u << 1, DICT_EXPOSED = 1
                             TOMBSTONE = 1u << 11,  // what is left of an object that died while buffered: its header, freed when the buffer is walked
                             LISTED = 1u << 12,     // in one of a running collection's lists, which it leaves when it dies
                             GC_GRAY = 1u << 13,    // trial deletion: marked, and reached from outside (a marked object left without black is white)
-                            GC_BLACK = 1u << 14 };
+                            GC_BLACK = 1u << 14,
+                            GC_EXTERNAL = 1u << 15 }; // a counted dict held by the interpreter for its lifetime (still buffered)
 
 // The kinds the cycle collector tracks: an object that can hold others (Py_TPFLAGS_HAVE_GC). A plain number, text or code object
 // holds nothing that dies with it; an object of a built-in kind with a class's attribute storage beside its data (HAS_ATTRIBUTES)
@@ -651,22 +652,39 @@ private:
         });
     }
 };
-// the table is looked up by the view itself, and its key is a view of the Str's own text, which is never changed (a Str is
-// made where it stays): a name is copied once, when it is first interned, not at every look-up and not for the key (review
-// F48, RL-1086, RL-1087: a copy at each, 24% of a start's instructions)
+// Interned names never leave the table. An empty bucket ends the probe, and a
+// miss already tells us where to insert. Only the owning pointers move on growth:
+// class dictionaries and type cache entries keep the same Str addresses.
 inline const Str* intern(std::string_view s) {
-    static std::unordered_map<std::string_view, std::unique_ptr<Str>> table = [] {
-        std::unordered_map<std::string_view, std::unique_ptr<Str>> made;
-        made.reserve(16384);                     // a start interns some 7,000 names: no rehash on the way (RL-1087)
-        return made;
-    }();
-    auto it = table.find(s);
-    if (it == table.end()) {
-        auto made = std::make_unique<Str>(std::string(s));   // its class is str's (the constructor's)
-        std::string_view key = made->text;
-        it = table.emplace(key, std::move(made)).first;
+    struct Table {
+        std::vector<std::unique_ptr<Str>> slots;
+        std::size_t used = 0;
+        Table() : slots(32768) {}                // power of two, room for the startup names including qualified names
+
+        void grow() {
+            std::vector<std::unique_ptr<Str>> larger(slots.size() * 2);
+            const auto mask = larger.size() - 1;
+            for (auto& name : slots) {
+                if (!name) continue;
+                auto i = std::hash<std::string_view>{}(name->text) & mask;
+                while (larger[i]) i = (i + 1) & mask;
+                larger[i] = std::move(name);
+            }
+            slots.swap(larger);
+        }
+    };
+    static Table table;
+    const auto mask = table.slots.size() - 1;
+    auto i = std::hash<std::string_view>{}(s) & mask;
+    while (const Str* name = table.slots[i].get()) {
+        if (name->text == s) return name;
+        i = (i + 1) & mask;
     }
-    return it->second.get();
+    auto name = std::make_unique<Str>(std::string(s));
+    const Str* result = name.get();
+    table.slots[i] = std::move(name);
+    if (++table.used * 3 >= table.slots.size() * 2) table.grow();
+    return result;
 }
 // The interned str of a string literal, looked up once at each place the literal is written: a name the runtime asks for on a
 // hot path (`__getattr__` at every attribute lookup, `__new__` and `__init__` at every instance made) is no hash of its text
@@ -678,6 +696,10 @@ class NameMap {
     std::vector<std::pair<const Str*, Obj>> entries_;          // nullptr key: a deleted entry
     std::unordered_map<const Str*, std::size_t> index_;
 public:
+    void reserve(std::size_t n) {
+        entries_.reserve(n);
+        index_.reserve(n);
+    }
     const Obj* find(const Str* k) const {
         auto it = index_.find(k);
         return it == index_.end() ? nullptr : &entries_[it->second].second;
@@ -685,9 +707,8 @@ public:
     bool contains(const Str* k) const { return index_.contains(k); }
     // Stores v; returns the value it replaced (Unset if the name is new, which goes to the end).
     Obj set(const Str* k, Obj v) {
-        auto it = index_.find(k);
-        if (it != index_.end()) return std::exchange(entries_[it->second].second, v);
-        index_.emplace(k, entries_.size());
+        auto [it, added] = index_.try_emplace(k, entries_.size());   // one probe: the name's place, or the entry it has
+        if (!added) return std::exchange(entries_[it->second].second, v);
         try {
             entries_.emplace_back(k, v);
         } catch (...) {
@@ -707,10 +728,15 @@ public:
         return v;
     }
     std::vector<std::pair<const Str*, Obj>> items() const {
+        // Still a snapshot: an earlier __set_name__ can change the class.
+        if (entries_.size() == index_.size()) return entries_;
         std::vector<std::pair<const Str*, Obj>> out;
+        out.reserve(index_.size());
         for (const auto& e : entries_) if (e.first != nullptr) out.push_back(e);
         return out;
     }
+    // During a collection's walk no mutation can invalidate the entries. A null name marks a hole.
+    std::span<const std::pair<const Str*, Obj>> entries() const { return entries_; }
     std::size_t size() const { return index_.size(); }
     std::vector<std::pair<const Str*, Obj>> take_all() {      // empties the map, in insertion order
         auto out = items();
@@ -1408,11 +1434,13 @@ class ClassAttrs {
     ClassObject* owner_;
 public:
     explicit ClassAttrs(ClassObject* owner) : owner_(owner) {}
+    void reserve(std::size_t n) { map_.reserve(n); }
     ClassAttrs(const ClassAttrs&) = delete;
     ClassAttrs& operator=(const ClassAttrs&) = delete;
     const Obj* find(const Str* k) const { return map_.find(k); }
     bool contains(const Str* k) const { return map_.contains(k); }
     std::vector<std::pair<const Str*, Obj>> items() const { return map_.items(); }
+    auto entries() const { return map_.entries(); }
     std::size_t size() const { return map_.size(); }
     Obj set(const Str* k, Obj v);                // the value it replaced, Unset if the name is new
     Obj pop(const Str* k);                       // k's value, Unset if absent (and then nothing is modified)
@@ -1978,6 +2006,9 @@ inline ClassObject* make_class(const ClassSpec& spec) {
         for (ClassObject* m : c->mro) incref(m);     // tp_mro's counts, the class's own first, then tp_bases'
     for (ClassObject* b : c->bases) incref(b);
     c->unversioned = std::any_of(c->bases.begin(), c->bases.end(), [](ClassObject* b) { return b->unversioned; });
+    // The namespace, plus room for the member descriptors, __dict__, __weakref__ and __doc__.
+    // These are capacity hints only. Each write still takes its version at ClassAttrs::set.
+    c->attrs.reserve(spec.attrs.size() + (spec.slots ? spec.slots->size() : 0) + 3);
     for (auto& [k, v] : spec.attrs) {
         c->attrs.set(intern(k), v);
         incref(v);
@@ -2900,6 +2931,23 @@ inline const Obj* field_at_site(T* obj, const Str* name, const Site& site) {
     const Obj* c = &cell(obj, static_cast<std::size_t>(e.place));
     return c->is_unset() ? nullptr : c;
 }
+// The method a site's first entry answers with nothing asked of the object's storage (refmodel Runtime._method_at_site;
+// CPython's LOAD_ATTR_METHOD_WITH_VALUES and LOAD_ATTR_METHOD_NO_DICT; phase 2.5): the object has no dict of its own, exposed or
+// dropped; the entry is the class's version's and the name's, of kind NonDataDescriptor, and the layout has no cell for the name,
+// so nothing of the object's can hold it; found, read only after the version matched, is still of the class the entry saw, a
+// function the class has (called with the object first); and the class has no __getattr__: found, else Unset. It is
+// plan_cached's answer for the first entry alone where the storage cannot hold the name, and load_method's Method; the runtime's
+// load_method reads through it (ops.cpp), and plan_at holds it to the generic plan when checking
+template <class T>
+inline Obj method_at_site(T* obj, const Str* name, const Site& site) {
+    if (site.entries.empty() || obj->dict != nullptr || (obj->flags & (DICT_EXPOSED | DICT_DROPPED)) != 0) return Obj{};
+    const CacheEntry& e = site.entries.front();
+    if (e.version == NO_VERSION || e.version != obj->cls->version || e.name != name || e.kind != Plan::NonDataDescriptor || e.place >= 0)
+        return Obj{};
+    if (e.found_version != NO_VERSION && e.found_version != e.found.object()->cls->version) return Obj{};
+    if (!e.found.object()->cls->method_descriptor || !detail::hook_of(obj->cls).is_unset()) return Obj{};
+    return e.found;
+}
 // The cell a site's first entry lets a store overwrite with nothing asked of the class (refmodel Runtime._store_field_at_site;
 // STORE_ATTR_INSTANCE_VALUE): the entry the class's version's and the name's, of kind StoreField, with no changeable object
 // behind it, the object's dict neither exposed nor dropped, the cell holding a value already; else null. A first store joins the
@@ -2922,9 +2970,12 @@ inline LookupPlan plan_at(T* obj, const Str* name, Site* site, bool method = fal
     if (site != nullptr) {
         // what the site's first entry would answer alone, read before anything is learned: it must be the generic plan's value
         const Obj* fast = heap().checking && !method ? field_at_site(obj, name, *site) : nullptr;
+        const Obj fast_method = heap().checking && method ? method_at_site(obj, name, *site) : Obj{};
         auto held = [&](const LookupPlan& plan) {
             if (fast != nullptr && (plan.kind != Plan::Field || !(plan.value == *fast)))
                 throw ModelError("unsound site read: '" + name->text + "' answered at its site differs from the generic plan");
+            if (!fast_method.is_unset() && (plan.kind != Plan::NonDataDescriptor || !plan.hook.is_unset() || !(plan.found == fast_method)))
+                throw ModelError("unsound site method: '" + name->text + "' answered at its site differs from the generic plan");
         };
         if (auto cached = plan_cached(obj, name, *site, method)) {
             ++site->hits;
@@ -4075,7 +4126,16 @@ inline void visit_attributes(T* obj, std::vector<Object*>& out) {
 // type_traverse (RefClass.traverse): tp_dict (the values, and the view's object), tp_mro's classes and tuple, tp_bases' and
 // their tuple, and a metaclass the program made (a heap type's object holds its type)
 [[gnu::noinline]] inline void visit_class(ClassObject* c, std::vector<Object*>& out) {
+#ifdef BELLA_GC_PLAIN
     for (auto& [k, v] : c->attrs.items()) visit(v, out);
+#else
+    for (auto& [k, v] : c->attrs.entries()) if (k != nullptr) visit(v, out);
+#ifdef BELLA_CHECK_GC_WALK
+    std::vector<Object*> copy;
+    for (auto& [k, v] : c->attrs.items()) visit(v, copy);
+    if (out != copy) throw ModelError("a class walk differs from the copied attributes");
+#endif
+#endif
     if (c->dict_view != nullptr) visit(Obj::of(c->dict_view), out);
     for (ClassObject* m : c->mro)
         if (!c->cleared || m != c) visit(Obj::of(m), out);
@@ -4333,6 +4393,7 @@ private:
 // object's children, in order and with duplicates, are the same in all three walks. A single flat buffer keeps the first
 // complete ranges that fit. Beyond it we walk the object again, so e.g. a list with a million references to one child
 // needs no second copy for the black scan. Nothing is reused across a callback or finaliser.
+template <bool prune>
 inline void trial_deletion(const std::vector<Object*>& roots, GcList& unreachable) {
     struct Mark {
         Object* object;
@@ -4344,6 +4405,9 @@ inline void trial_deletion(const std::vector<Object*>& roots, GcList& unreachabl
     marked.reserve(roots.size() + 1);
     marked.push_back({nullptr, 0, 0});           // index zero means no saved range
     std::vector<Object*> edges, kids;
+#ifndef BELLA_GC_PLAIN
+    edges.reserve(std::min(roots.size(), limit));
+#endif
     auto mark = [&](Object* o) {
         if (o->flags & GC_GRAY) return;
         marked.push_back({o, o->refs, 0});
@@ -4352,6 +4416,12 @@ inline void trial_deletion(const std::vector<Object*>& roots, GcList& unreachabl
     for (Object* root : roots) mark(root);
     for (std::size_t i = 1; i < marked.size(); ++i) {   // mark_gray: marked itself is the queue, growing at the back
         Object* o = marked[i].object;
+        // An external owner keeps its count throughout the trial. Its children keep the counts from it,
+        // so those reached another way are black too. The dict may lose entries at exit, never its owner.
+        if (prune && (o->flags & GC_EXTERNAL)) {
+            marked[i].end = static_cast<std::uint32_t>(edges.size());
+            continue;
+        }
         each_child(o, kids, [&](Object* k) {
             mark(k);
             --k->refs;
@@ -4378,8 +4448,20 @@ inline void trial_deletion(const std::vector<Object*>& roots, GcList& unreachabl
         auto first = marked[i - 1].end;
         return std::span<Object* const>(edges).subspan(first, marked[i].end - first);
     };
+#ifdef BELLA_CHECK_GC_WALK
+    for (std::size_t i = 1; i < marked.size(); ++i) {
+        Object* o = marked[i].object;
+        if (prune && (o->flags & GC_EXTERNAL)) {
+            if (!(o->flags & GC_BLACK)) throw ModelError("external dictionary without an outside count");
+        } else if (o->refs != 0) {
+            children_of(o, kids);
+            if (!std::ranges::equal(saved(o->refs), kids)) throw ModelError("saved edges differ from children_of");
+        }
+    }
+#endif
     while (!stack.empty()) {
         Object* o = stack.pop();
+        if (prune && (o->flags & GC_EXTERNAL)) continue;   // even past the saved edge limit
         if (o->refs == 0) each_child(o, kids, blacken);
         else for (Object* k : saved(o->refs)) blacken(k);
     }
@@ -4387,6 +4469,9 @@ inline void trial_deletion(const std::vector<Object*>& roots, GcList& unreachabl
     // What is not black is white. Only this walk decides the order of the unreachable list: the original roots and
     // the original children, depth first, even where an object was first marked through another parent.
     for (Object* root : roots) {
+#ifndef BELLA_GC_PLAIN
+        if (root->flags & GC_BLACK) continue;
+#endif
         stack.restart(root);
         while (!stack.empty()) {
             Object* o = stack.pop();
@@ -4410,9 +4495,12 @@ inline void trial_deletion(const std::vector<Object*>& roots, GcList& unreachabl
 
 // gc.c's update_refs, subtract_refs and move_unreachable over a collection's own list (collector.deduce_unreachable): `base`
 // keeps what is reachable from outside it, in the order the scan keeps it; the rest moves to `unreachable`, in order
-inline void deduce_unreachable(GcList& base, GcList& unreachable) {
+// If every count comes from within base, its order is already the final order. Return base itself.
+inline GcList& deduce_unreachable(GcList& base, GcList& unreachable) {
     std::unordered_map<Object*, std::int64_t> refs;
+    if (base.size == 0) return base;
     std::vector<Object*> order = list_items(base), kids;
+#ifdef BELLA_GC_RELIST
     for (Object* o : order) {
         if (o->refs == 0) throw ModelError("an object is in a collection's list with no count");
         refs[o] = o->refs;
@@ -4422,6 +4510,34 @@ inline void deduce_unreachable(GcList& base, GcList& unreachable) {
         for (Object* k : kids)
             if (auto it = refs.find(k); it != refs.end()) --it->second;
     }
+#else
+    // Fresh subtraction after the callbacks. GC_GRAY now means 'in base'. No Python can run here.
+    // Keep the true counts until the entire subtraction is done, including on an allocation failure.
+    std::vector<std::uint32_t> original;
+    original.reserve(order.size());
+    for (Object* o : order) {
+        if (o->refs == 0) throw ModelError("an object is in a collection's list with no count");
+        original.push_back(o->refs);
+    }
+    {
+        struct Restore {
+            const std::vector<Object*>& order;
+            const std::vector<std::uint32_t>& counts;
+            ~Restore() {
+                for (std::size_t i = 0; i < order.size(); ++i) {
+                    order[i]->refs = counts[i];
+                    order[i]->flags &= static_cast<std::uint16_t>(~GC_GRAY);
+                }
+            }
+        } restore{order, original};
+        for (Object* o : order) o->flags |= GC_GRAY;
+        for (Object* o : order)
+            each_child(o, kids, [](Object* k) { if (k->flags & GC_GRAY) --k->refs; });
+        if (std::ranges::all_of(order, [](Object* o) { return o->refs == 0; })) return base;
+        // A revival needs gc.c's full ordered rescan. Save the outstanding counts before restoration.
+        for (Object* o : order) refs[o] = o->refs;
+    }
+#endif
     std::vector<Object*> kept;
     for (std::size_t i = 0; i < order.size(); ++i) {
         Object* o = order[i];
@@ -4446,6 +4562,7 @@ inline void deduce_unreachable(GcList& base, GcList& unreachable) {
         }
     }
     for (Object* o : kept) list_move(o, base);
+    return unreachable;
 }
 
 inline void call_weak_callback(Obj fn, Object* holder) {
@@ -4497,11 +4614,18 @@ inline bool stands_for_dealloc_code(const Object* op) {
 }
 // Each object's finaliser, in order, once in its life, the object held (collector.finalize_garbage)
 inline void finalize_garbage(GcList& collectable) {
-    GcList seen;
     static const Str* const del = intern("__del__");
     Collector& c = collector();
+#ifdef BELLA_GC_RELIST
+    GcList seen;
     while (Object* op = list_first(collectable)) {
         list_move(op, seen);
+#else
+    // A nested collection cannot start. A death unlists the object by nulling its slot, even in a
+    // finaliser. Nothing appends here: the surviving entries already have the merged list's order.
+    for (Object* op : collectable.items) {
+        if (op == nullptr) continue;
+#endif
         if (op->flags & FINALIZED) continue;
         if (Finalizer own = finalizer(op->kind); own != nullptr && !has_attributes(op)) {   // a kind's tp_finalize (a generator's)
             incref(op);
@@ -4539,7 +4663,9 @@ inline void finalize_garbage(GcList& collectable) {
         --c.finalizing;
         decref(op);
     }
+#ifdef BELLA_GC_RELIST
     list_merge(seen, collectable);
+#endif
 }
 // No unreachable object is weakly referenced any more, and no callback runs; an unreachable weak reference is cleared too
 inline void clear_unreachable_weakrefs(GcList& unreachable) {
@@ -4591,6 +4717,9 @@ inline std::int64_t collect_cycles_held() {
     detail::Collector& c = detail::collector();
     c.scheduled = false;                          // the buffer the schedule counted is taken now
     std::vector<Object*> roots;
+#ifndef BELLA_GC_PLAIN
+    roots.reserve(c.candidates.size() - c.tombstones);
+#endif
     for (Object* o : c.candidates) {
         o->flags &= static_cast<std::uint16_t>(~BUFFERED);
         if (o->flags & TOMBSTONE) detail::free_tombstone(o);
@@ -4599,19 +4728,33 @@ inline std::int64_t collect_cycles_held() {
     c.candidates.clear();
     c.tombstones = 0;
     c.roots = roots.size();
-    detail::GcList survivors, unreachable, final;
-    detail::trial_deletion(roots, unreachable);
+    detail::GcList survivors, unreachable, pending;
+#ifdef BELLA_CHECK_GC_WALK
+    // Compare the ordered result with the full graph before running a single callback.
+    detail::trial_deletion<false>(roots, unreachable);
+    auto expected = detail::list_items(unreachable);
+    detail::list_release(unreachable);
+    unreachable = {};
+#endif
+#ifdef BELLA_GC_FULL
+    detail::trial_deletion<false>(roots, unreachable);
+#else
+    detail::trial_deletion<true>(roots, unreachable);
+#endif
+#ifdef BELLA_CHECK_GC_WALK
+    if (detail::list_items(unreachable) != expected) throw ModelError("trial differs from the unpruned walk");
+#endif
     roots.clear();
     if (c.debug != nullptr && (*c.debug & DEBUG_COLLECTABLE) && unreachable.size != 0 && c.debug_refuse != nullptr)
         c.debug_refuse("gc.DEBUG_COLLECTABLE (it prints each unreachable object by its address)");
     std::int64_t collected = detail::handle_weakref_callbacks(unreachable, survivors);
     detail::finalize_garbage(unreachable);
-    detail::deduce_unreachable(unreachable, final);   // handle_resurrected_objects: what is reachable again stays in `unreachable`
-    detail::list_merge(unreachable, survivors);
+    detail::GcList& final = detail::deduce_unreachable(unreachable, pending);
+    if (&final != &unreachable) detail::list_merge(unreachable, survivors);
     detail::clear_unreachable_weakrefs(final);
     collected += static_cast<std::int64_t>(final.size);
     detail::delete_garbage(final, survivors);
-    for (detail::GcList* l : {&survivors, &unreachable, &final}) detail::list_release(*l);
+    for (detail::GcList* l : {&survivors, &unreachable, &pending}) detail::list_release(*l);
     c.alive_after = containers_alive;
     ++c.collections;
     c.collected += collected;

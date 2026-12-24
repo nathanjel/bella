@@ -1669,6 +1669,7 @@ Module* stand_ins_over(Module* bootstrap) {
     auto* m = new Module("_frozen_importlib");
     Dict* own = std::exchange(m->dict, bootstrap->dict);
     incref(m->dict);
+    own->flags &= ~GC_EXTERNAL;                 // discard the fresh empty dict, before the module is exposed
     decref(own);
     forget_module(m);                            // not a module of sys.modules; a namespace the runtime's own code runs in
     stand_ins_module() = m;
@@ -2843,6 +2844,7 @@ void init_imports(Module* sys) {
     Ref modules = dict_new();
     interp_modules() = static_cast<Dict*>(modules.get().object());
     incref(modules.get());                       // the interpreter's own count, for the program's lifetime
+    interp_modules()->flags |= GC_EXTERNAL;
     dict_set(sys->dict, Obj::of(BELLA_NAME("modules")), modules.get());
     dict_set(interp_modules(), Obj::of(BELLA_NAME("sys")), Obj::of(sys));
     dict_set(interp_modules(), Obj::of(BELLA_NAME("builtins")), Obj::of(builtins_module()));

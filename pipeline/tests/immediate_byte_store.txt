@@ -1,0 +1,39 @@
+# mypy: ignore-errors
+class Sub(bytearray):
+    def __setitem__(self, key, value):
+        print("override", key, value)
+
+
+def store(data, index, value):
+    try:
+        data[index] = value
+        print(list(data))
+    except (TypeError, ValueError, IndexError) as exc:
+        print(type(exc).__name__, exc.args, list(data))
+
+
+for cls in (bytearray, Sub):
+    for index in (-4, -3, -1, 0, 1, 2, 3, 2**62-1, 2**80, True):
+        for value in (-1, 0, 127, 128, 255, 256, True, 2**80):
+            store(cls(b"abc"), index, value)
+
+
+class Resize:
+    def __init__(self, data, result):
+        self.data = data
+        self.result = result
+
+    def __index__(self):
+        print("index", self.result)
+        self.data.append(11)
+        return self.result
+
+
+b = bytearray()
+store(b, 0, 0)
+store(b, Resize(b, 1), Resize(b, 97))
+store(b, slice(1, 1), b"xyz")
+view = memoryview(b)
+store(b, 0, 255)
+print(view[0])
+view.release()

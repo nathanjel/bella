@@ -1,0 +1,64 @@
+# mypy: ignore-errors
+class SubList(list):
+    def __iter__(self):
+        print("list hook")
+        return iter((11, 12))
+
+
+class SubTuple(tuple):
+    def __iter__(self):
+        print("tuple hook")
+        return iter((21, 22))
+
+
+def unpack(seq):
+    try:
+        a, b = seq
+        print("pair", a, b)
+    except ValueError as exc:
+        print("pair", exc.args)
+    try:
+        a, b, c = seq
+        print("three", a, b, c)
+    except ValueError as exc:
+        print("three", exc.args)
+    try:
+        a, *middle, b = seq
+        print("star", a, middle, b)
+    except ValueError as exc:
+        print("star", exc.args)
+
+
+for cls in (tuple, list, SubTuple, SubList):
+    for n in range(5):
+        unpack(cls(range(n)))
+
+
+class Tracked:
+    def __init__(self, number):
+        self.number = number
+
+    def __del__(self):
+        print("drop", self.number)
+
+
+class Sink:
+    def __init__(self, source):
+        self.source = source
+
+    def __setattr__(self, key, value):
+        if key == "first":
+            self.source.clear()
+            print("cleared", value.number)
+        else:
+            object.__setattr__(self, key, value)
+
+
+def mutation():
+    seq = [Tracked(1), Tracked(2)]
+    out = Sink(seq)
+    out.first, other = seq
+    print(other.number, len(seq))
+
+
+mutation()

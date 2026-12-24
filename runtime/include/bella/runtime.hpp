@@ -379,6 +379,19 @@ struct Code {
     // the parameters' names interned, made at the first binding with keywords: a keyword is found by its pointer first, as
     // initialize_locals' "speed hack" does, and by its text after (a name a mapping gave need not be interned)
     mutable std::vector<const Str*> interned_params;
+    // init_code interns both names. The initial function fields and the code getters
+    // use these same objects, even after a function has rebound its own fields.
+    mutable const Str* interned_name = nullptr;
+    mutable const Str* interned_qualname = nullptr;
+    mutable Ref initial_doc;
+    const Str* name_object() const {
+        if (!interned_name) interned_name = intern(name);
+        return interned_name;
+    }
+    const Str* qualname_object() const {
+        if (!interned_qualname) interned_qualname = qualname == name ? name_object() : intern(qualname);
+        return interned_qualname;
+    }
 };
 
 struct StagedCompile;

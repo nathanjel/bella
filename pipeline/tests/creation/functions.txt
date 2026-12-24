@@ -1,0 +1,54 @@
+# mypy: ignore-errors
+import sys
+import types
+
+
+def factory():
+    def nested_function():
+        """A docstring with spaces."""
+    return nested_function
+
+
+def closure(first, second, third):
+    def inner(x: int = 5, *, y: int = 6) -> int:
+        return first + second + third + x + y
+    return inner
+
+
+def show(fn):
+    c = fn.__code__
+    print(fn.__name__, fn.__qualname__, fn.__doc__, fn.__name__ is c.co_name,
+          fn.__qualname__ is c.co_qualname, c.co_name is c.co_name, c.co_qualname is c.co_qualname)
+
+
+a = factory()
+b = factory()
+show(factory)
+show(a)
+print(factory.__name__ is factory.__qualname__)
+print(a is b, a.__code__ is b.__code__, a.__name__ is b.__name__,
+      a.__qualname__ is b.__qualname__, a.__doc__ is b.__doc__)
+a.__name__ = "other"
+a.__qualname__ = "other.scope"
+a.__doc__ = "changed"
+show(a)
+show(b)
+show(factory())
+c = closure(1, 2, 3)
+show(c)
+print(c(), c.__defaults__, c.__kwdefaults__["y"], c.__annotations__["return"] is int)
+print(c.__closure__ is c.__closure__, tuple(cell.cell_contents for cell in c.__closure__))
+
+
+def identifier():
+    """identifier"""
+
+
+print(identifier.__name__ is identifier.__doc__)
+
+if len(sys.argv) > 1:
+    if sys.argv[1] == "doc":
+        print(b.__doc__ is b.__code__.co_consts[0])
+    else:
+        clone = types.FunctionType(b.__code__, globals())
+        print(clone.__name__ is b.__name__, clone.__qualname__ is b.__qualname__, clone.__doc__ is b.__doc__)

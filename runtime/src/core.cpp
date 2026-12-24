@@ -250,6 +250,7 @@ Module::Module(const char* n, bool counted) : Object(Kind::Module), name(str_new
         return;
     }
     flags |= IMMORTAL;                           // the runtime's own: it lives as long as the program
+    dict->flags |= GC_EXTERNAL;                 // the immortal module retains md_dict even when its entries are cleared
     all_modules().push_back(this);
 }
 Module::Module(Dict* globals, Dict* given_builtins) : Object(Kind::Module), name(str_new("<string>")), dict(globals) {
@@ -463,7 +464,12 @@ const bool deaths_registered = register_deaths();
 // ---- what each kind holds, for the cycle collector (object.hpp's traverser and clearer; CPython's tp_traverse and tp_clear) ----
 // A traverse names the counted references the kind's release lets go of; a kind CPython gives no tp_clear has none here: a
 // cycle through it is broken by clearing another of its members.
-void visit_ref(const Ref& r, std::vector<Object*>& out) { detail::visit(r.get(), out); }
+inline void visit_ref(const Ref& r, std::vector<Object*>& out) {
+#ifndef BELLA_GC_PLAIN
+    if (r.get().is_unset()) return;             // most optional fields of a function are absent
+#endif
+    detail::visit(r.get(), out);
+}
 // A namespace whose module sys.modules holds under its own name is reachable from outside (sys.modules is the interpreter's,
 // a root), and so is all it reaches: the collector does not walk it, from the module or from what holds it as its globals.
 // Trial deletion finds the same groups in the same order (what the walk leaves out is held from outside), without walking the

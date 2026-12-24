@@ -588,6 +588,10 @@ Ref binary(BinOp op, Obj a, Obj b) { return no_memory_as_error([&] { return bina
 Ref inplace(BinOp op, Obj a, Obj b) { return no_memory_as_error([&] { return inplace_impl(op, a, b); }); }
 namespace {
 Ref binary_impl(BinOp op, Obj a, Obj b) {
+    // binary_op1's first case for two immediates. Neither is a bool or a subclass,
+    // and int_binary never declines. Matrix multiplication still needs the protocol.
+    if (a.is_small() && b.is_small() && op != BinOp::MatMul)
+        return int_binary(op, a.small_value(), b.small_value(), false);
     // two exact strs: str has no number slot, and neither operand is a subclass's with a reflected method to ask first, so
     // PyNumber_Add comes to str's sq_concat, PyUnicode_Concat (CPython's BINARY_OP_ADD_UNICODE goes there directly)
     if (op == BinOp::Add && is_exact_str(a) && is_exact_str(b)) return concat_str(a, b);
@@ -1514,6 +1518,14 @@ Ref load_method(Ref& owner, const Str* name, Site* site) {
         owner = Ref{};
         return out;
     }
+    // a function the class has, answered by the site's first entry with nothing asked of the object's storage (object.hpp's
+    // method_at_site, the model's Runtime._method_at_site; CPython's LOAD_ATTR_METHOD_WITH_VALUES): the owner stays
+    if (site != nullptr && is_kind(obj, Kind::Instance)) {
+        if (Obj found = method_at_site(static_cast<Instance*>(obj.object()), name, *site); !found.is_unset()) {
+            ++site->hits;
+            return Ref::share(found);
+        }
+    }
     Ref out;
     MethodLoad how = MethodLoad::Generic;
     bool stored = false;
@@ -2209,7 +2221,15 @@ static Ref getitem_impl(Obj obj, Obj given, SeqEnd* end) {
     raise_new("TypeError", "'" + name_cut(type_of(obj)->name, 200) + "' object is not subscriptable");
 }
 
-Ref getitem(Obj obj, Obj given) { return getitem_impl(obj, given, nullptr); }
+Ref getitem(Obj obj, Obj given) {
+    // An exact str and an immediate need neither a sequence slot lookup nor __index__.
+    // Use str_subscript's bounds check (including its IndexError) and character factory.
+    if (given.is_small() && is_exact_str(obj)) {
+        const auto* s = static_cast<const Str*>(obj.object());
+        return str_from_codepoint(s->at(index_in(given.small_value(), s->length, "string")));
+    }
+    return getitem_impl(obj, given, nullptr);
+}
 
 Ref sequence_fast(Obj v, const char* message) {
     if (is_exact_list(v) || is_exact_tuple(v)) return Ref::share(v);   // PySequence_Fast: an exact list or tuple as it is
@@ -2321,6 +2341,18 @@ void list_ass_subscript(Obj obj, Obj key, Obj value) {   // list_ass_subscript: 
     decref(old);
 }
 void setitem(Obj obj, Obj given, Obj value) {
+    // bytearray_assign with no conversion, resize or slot override. Even an exported
+    // buffer permits a single-byte overwrite. Leave both errors and their order to
+    // the slot if either operand is out of range.
+    if (given.is_small() && value.is_small() && is_kind(obj, Kind::ByteArray) && !has_attributes(obj.object())) {
+        std::string& data = bytes_data(obj);
+        auto i = static_cast<std::uint64_t>(given.small_value());
+        auto byte = static_cast<std::uint64_t>(value.small_value());
+        if (i < data.size() && byte <= 255) {
+            data[i] = static_cast<char>(byte);
+            return;
+        }
+    }
     const Ref index = check_sequence_key(obj, given, BELLA_NAME("__setitem__"));
     const Obj key = index.get().is_unset() ? given : index.get();
     if (is_kind(obj, Kind::List) && !overridden(obj, "__setitem__")) {
@@ -2821,6 +2853,14 @@ void unpack(Obj value, std::span<Ref> targets, int star) {
     if (is_exact_tuple(value) || is_exact_list(value)) {   // UNPACK_SEQUENCE's exact list and tuple; anything else iterates
         auto& src = is_kind(value, Kind::Tuple) ? static_cast<Tuple*>(value.object())->items
                                                 : static_cast<List*>(value.object())->items;
+        // A fixed unpack into empty temporary slots needs no intermediate vector. Each
+        // share is still taken in source order before any Python assignment. No release
+        // can re-enter and change src. Keep Taken for errors, stars and occupied slots.
+        if (star < 0 && src.size() == targets.size() &&
+            std::all_of(targets.begin(), targets.end(), [](const Ref& r) { return r.get().is_unset(); })) {
+            for (std::size_t i = 0; i < src.size(); ++i) targets[i] = Ref::share(src[i]);
+            return;
+        }
         for (Obj v : src) items.push_back(Ref::share(v));
     } else {
         // unpack_iterable: without a star, as many items as targets and one more to tell "too many"; a value with no

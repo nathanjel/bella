@@ -100,6 +100,7 @@ type_dealloc). ``RefClass(static=True)`` stands for a built-in type: immortal.
 """
 from __future__ import annotations
 
+import sys
 import weakref
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -116,6 +117,18 @@ class _Unset:
 
 
 UNSET = _Unset()
+
+
+def immediate_instance(value: object, cls: object) -> bool | None:
+    """The isinstance answer that needs neither a metaclass hook nor a proxy's __class__.
+
+    An immediate represents an exact int, whose MRO and __class__ are fixed. A class
+    with a custom metaclass, even one inheriting type's check today, goes through
+    the protocol. None leaves the entire check to that path.
+    """
+    if type(value) is int and -(2**62) <= value < 2**62 and type(cls) is type:
+        return cls is int or cls is object
+    return None
 
 
 class ModelError(AssertionError):
@@ -260,6 +273,10 @@ class GcState:
     a dict and a weak reference are in CPython (a dict that stands for the values an object keeps in itself is not an
     object, and is not tracked). A collection's own lists (the unreachable objects, the callbacks to call, the survivors)
     are ``GcList``s, and ``where`` says which one holds an object while a collection runs.
+
+    The interpreter can hold a counted dictionary for its entire life (e.g. the table of modules). Such a dictionary
+    remains tracked and buffered as usual. Its entries can disappear at any time, including during shutdown. Only the
+    dictionary itself is a permanent root. Its outgoing counts are external to the trial.
 
     The trial can reuse the children of a tracked object from marking through the black scan and the taking of
     white objects. No code runs in between. The second reachability check, after callbacks and finalisers, must
@@ -462,6 +479,7 @@ class RefDict(dict[Any, Any]):
     def __init__(self, items: Any = (), split: RefClass | None = None) -> None:
         super().__init__(items)
         self.split = split
+        self.permanent_root = False
         self.owner: RefObject | None = None
         self.refs = 0
         self.alive = True
@@ -1583,12 +1601,32 @@ def release_globals(m: RefModule) -> None:
     decref(d)
 
 
+@dataclass(frozen=True)
+class RefCode:
+    """The immutable strings a function starts with. These exact strings have no outgoing GC edges."""
+
+    name: str
+    qualname: str
+    doc: str | None = None
+
+    def __post_init__(self) -> None:
+        # init_code interns both names, including a qualified name with dots.
+        object.__setattr__(self, "name", sys.intern(self.name))
+        object.__setattr__(self, "qualname", sys.intern(self.qualname))
+        if self.doc is not None and self.doc.isascii() and all(ch.isalnum() or ch == "_" for ch in self.doc):
+            object.__setattr__(self, "doc", sys.intern(self.doc))
+
+
 class RefFunction:
     """A function of the program's as the lifetimes see it (Objects/funcobject.c): it holds its module's namespace as its
     globals, reached through the module (`module`), and is tracked and weakly referable. It stands for a frame object and
     a traceback entry too, which hold their globals the same way."""
 
-    def __init__(self, module: RefModule) -> None:
+    def __init__(self, module: RefModule, code: RefCode | None = None) -> None:
+        self.code = code
+        self.name = code.name if code else ""
+        self.qualname = code.qualname if code else ""
+        self.doc = code.doc if code else None
         self.heap = module.heap
         self.refs = 0
         self.alive = True
@@ -2310,6 +2348,25 @@ class Runtime:
             raise ModelError(f"unsound site read: {name} at place {e.place} of a layout that has it at {obj.cls.field_place(name)}")
         return obj.inline[name]
 
+    def _method_at_site(self, obj: RefObject, name: str, site: Site) -> Any:
+        """A non-data method descriptor with no possible instance shadow.
+
+        A negative place rules out a promoted field. Only a dictionary could then
+        shadow the method, and the absence of one can be checked without a probe.
+        Validate the class version before touching the borrowed descriptor.
+        """
+        if not site.entries or obj.dict is not None or obj.exposed or obj.dropped:
+            return UNSET
+        e = site.entries[0]
+        if (e.version == NO_VERSION or e.version != obj.cls.version or e.name != name
+                or e.kind != NON_DATA_DESCRIPTOR or e.place >= 0):
+            return UNSET
+        if e.found_version != NO_VERSION and e.found_version != e.found.cls.version:
+            return UNSET
+        if not e.found.cls.method_descriptor or obj.cls.lookup("__getattr__") is not None:
+            return UNSET
+        return e.found
+
     def _store_field_at_site(self, obj: RefObject, name: str, site: Site) -> bool:
         """Whether a site's first entry lets a store overwrite the object's field with nothing asked of the class
         (STORE_ATTR_INSTANCE_VALUE): the entry the class's version's and the name's, of kind STORE_FIELD, with no changeable
@@ -2329,6 +2386,10 @@ class Runtime:
         """The plan of a read at a site: the generic one, which the cache's must equal; the site learns it on a miss. With
         `method`, the method form's (load_method)."""
         plan, entry = self._plan_generic(obj, name, method)
+        if site is not None and method:
+            fast = self._method_at_site(obj, name, site)
+            if fast is not UNSET and (plan.kind != NON_DATA_DESCRIPTOR or plan.hook is not None or plan.found is not fast):
+                raise ModelError(f"unsound site method: {name} answered {fast!r} but the generic plan is {plan}")
         if site is not None and not method:
             fast = self._field_at_site(obj, name, site)
             if fast is not UNSET and (plan.kind != FIELD or plan.value is not fast):

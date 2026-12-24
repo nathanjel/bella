@@ -1,0 +1,147 @@
+# mypy: ignore-errors
+import gc
+import sys
+import types
+import weakref
+
+gc.disable()
+detailed = len(sys.argv) > 1
+events = []
+saved = []
+
+
+class Node:
+    def method(self):
+        return self
+
+    def __del__(self):
+        events.append(("final", plain() is self, callback() is None))
+        if revive:
+            saved.append(self)
+
+
+class Slot:
+    __slots__ = ("item",)
+
+    def __init__(self, x):
+        self.item = x
+
+
+class Box(list):
+    pass
+
+
+class Table(dict):
+    pass
+
+
+def gen(x):
+    try:
+        yield 1
+    finally:
+        if detailed:
+            events.append("closed")
+
+
+def suspended(x):
+    g = gen(x)
+    next(g)
+    return g
+
+
+def caught(x):
+    try:
+        raise ValueError()
+    except ValueError as exc:
+        return exc
+
+
+def configure(x):
+    def f():
+        pass
+    f.attr = x
+    return f
+
+
+def module(x):
+    m = types.ModuleType("ring")
+    m.item = x
+    return m
+
+
+class Anchor:
+    pass
+
+
+anchor = Anchor()
+
+
+def watch(ref):
+    events.append(("weak", ref() is None))
+
+
+def observe(phase, info):
+    events.append((phase, info["generation"], info["uncollectable"]))
+    if detailed:
+        events.append((info["collected"], info["candidates"]))
+
+
+# factories
+
+
+def make(factory):
+    x = Node()
+    x.edge = factory(x)
+    return [x, x], weakref.ref(x), weakref.ref(x, watch)
+
+
+def collect():
+    n = gc.collect()
+    if detailed:
+        print(n, gc.get_count(), [type(o).__name__ for o in gc.garbage])
+        print([(s["collections"], s["collected"]) for s in gc.get_stats()])
+
+
+def run(label, factory):
+    global plain, callback
+    events.clear()
+    held, plain, callback = make(factory)
+    collect()
+    print(label, revive, events, plain() is held[0], callback() is held[1])
+    held.clear()
+    gc.callbacks.append(observe)
+    collect()
+    gc.callbacks.remove(observe)
+    print(events, len(saved), plain() is None, callback() is None)
+    if saved:
+        print(gc.is_finalized(saved[0]), plain() is saved[0])
+    saved.clear()
+    collect()
+    print(events, plain() is None, callback() is None)
+
+
+collect()
+for revive in (False, True):  # noqa: B007 - read by Node.__del__
+    # cases
+
+# A real outside owner, then removal of the owner, with the same dictionary as a candidate.
+revive = False
+events.clear()
+held, plain, callback = make(module)
+sys.modules["_walk_test"] = held
+del held
+collect()
+print(events, plain() is None)
+del sys.modules["_walk_test"]
+collect()
+print(events, plain() is None)
+
+if detailed:
+    gc.set_debug(gc.DEBUG_SAVEALL)
+    for factory in (edge_module, edge_class, edge_suspended, edge_method):
+        held, plain, callback = make(factory)
+        del held
+        collect()
+    gc.set_debug(0)
+    gc.garbage.clear()
+    collect()

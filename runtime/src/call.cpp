@@ -80,6 +80,18 @@ void clinic(Args a, const std::string& name, const std::string& qualname, std::s
     check_positional(a, name, lo, hi);
 }
 
+// A builtin's literal name is only needed to report a bad call. Defer the
+// std::string construction to the original checks, including keyword precedence.
+static inline void noargs(Args a, const char* name) {
+    if (a.nkw != 0 || a.npos != 0) noargs(a, std::string(name));
+}
+static inline void onearg(Args a, const char* name) {
+    if (a.nkw != 0 || a.npos != 1) onearg(a, std::string(name));
+}
+static inline void clinic(Args a, const char* name, const char* qualname, std::size_t lo, std::size_t hi) {
+    if (a.nkw != 0 || a.npos < lo || a.npos > hi) clinic(a, std::string(name), std::string(qualname), lo, hi);
+}
+
 // A special method's arguments, worded as CPython words them for the receiver's type: a slot
 // wrapper ("expected 0 arguments, got 1"), or a method (METH_O, METH_NOARGS) named by its type.
 void dunder_args(Obj self, Args a, const char* name, std::size_t n) {
@@ -312,17 +324,32 @@ const bool call_method_hook_installed = (call_method_hook() = hook_call_method, 
 }  // namespace
 
 // ---- functions and argument binding (CPython's initialize_locals) ----
+// Objects/codeobject.c, should_intern_string: the ASCII name characters only.
+// A doc with other text is a constant of this code, not a process-wide name.
+static Ref code_doc(const Code& code) {
+    if (code.doc == nullptr) return none_ref();
+    if (code.initial_doc.get().is_unset()) {
+        std::string_view text(code.doc);
+        bool identifier = std::all_of(text.begin(), text.end(), [](char c) {
+            return ('a' <= c && c <= 'z') || ('A' <= c && c <= 'Z') || ('0' <= c && c <= '9') || c == '_';
+        });
+        code.initial_doc = identifier ? Ref::share(Obj::of(intern(text))) : str_new(text);
+    }
+    return code.initial_doc;
+}
+
 Ref make_function(const Code& code, Ref (*entry)(PyFunction*, Args), Module* m, Obj defaults, Obj kwdefaults,
                   std::initializer_list<Obj> closure, Obj annotate) {
     auto* f = new PyFunction(&code, entry, m);
     Ref r = own(f);
     if (!defaults.is_unset()) f->defaults = Ref::share(defaults);
     if (!kwdefaults.is_unset()) f->kwdefaults = Ref::share(kwdefaults);
+    f->closure.reserve(closure.size());
     for (Obj c : closure) f->closure.push_back(Ref::share(c));
     if (!annotate.is_unset()) f->annotate = Ref::share(annotate);
-    f->name = str_new(code.name);
-    f->qualname = str_new(code.qualname);
-    f->doc = code.doc != nullptr ? str_new(code.doc) : none_ref();     // A9-23
+    f->name = Ref::share(Obj::of(code.name_object()));
+    f->qualname = Ref::share(Obj::of(code.qualname_object()));
+    f->doc = code_doc(code);
     return r;
 }
 
@@ -776,8 +803,16 @@ Ref b_ascii(Obj, Args a) {
 // class whose metaclass is type, a tuple's items in turn, else the metaclass's __instancecheck__
 // or __subclasscheck__, called bound to the class
 bool object_recursive_isinstance(Obj inst, Obj cls) {
-    if (is_kind(cls, Kind::Class) && Obj::of(type_of(inst)) == cls) return true;
-    if (is_kind(cls, Kind::Class) && type_of(cls) == types().type) return real_isinstance(inst, cls);
+    if (is_kind(cls, Kind::Class)) {
+        if (Obj::of(type_of(inst)) == cls) return true;
+        if (type_of(cls) == types().type) {
+            // refmodel.immediate_instance: an immediate is an exact int, with no proxy __class__
+            // and only object above it. The exact match was handled above. A metaclass's own
+            // __instancecheck__ still takes the ordinary path, including inside a tuple.
+            if (inst.is_small()) return cls == Obj::of(types().object);
+            return real_isinstance(inst, cls);
+        }
+    }
     if (is_union(cls)) {                         // its args, as a tuple
         Ref args = getattr(cls, BELLA_NAME("__args__"));
         return object_recursive_isinstance(inst, args.get());

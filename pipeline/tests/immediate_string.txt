@@ -1,0 +1,55 @@
+# mypy: ignore-errors
+class Index:
+    def __index__(self):
+        print("index")
+        return -1
+
+
+class Broken:
+    def __index__(self):
+        print("broken")
+        raise ValueError
+
+
+class Number(int):
+    def __index__(self):
+        print("overridden index")
+        return 0
+
+
+class Text(str):
+    def __getitem__(self, key):
+        print("overridden item", type(key).__name__)
+        return "!"
+
+
+class Plain(str):
+    pass
+
+
+def read(s, key):
+    try:
+        value = s[key]
+        print(type(value).__name__, [ord(c) for c in value])
+    except (ValueError, TypeError, IndexError) as exc:
+        print(type(exc).__name__, exc.args)
+
+
+for word in ("", "abc", "\x00\x7f\x80\xff", "a\u0100\ud800\U0001f600", Plain("abc"), Text("abc")):
+    for i in range(-len(word)-1, len(word)+1):
+        read(word, i)
+    for k in (-(2**62), 2**62-1, -(2**62)-1, 2**62, 2**80, False, True, 0.0, Number(1),
+              Index(), Broken(), slice(None), slice(None, None, -1), slice(None, None, 0)):
+        read(word, k)
+    if type(word) is str:
+        for i in range(len(word)):
+            print(ord(word[i]), word[i] is word[i-len(word)])
+
+
+def changed(self, key):
+    print("changed", key)
+    return "new"
+
+
+Plain.__getitem__ = changed
+read(Plain("a"), 0)
