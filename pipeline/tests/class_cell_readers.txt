@@ -1,0 +1,38 @@
+class C:
+    g = (__class__.__name__ for x in (0,))
+
+
+class D:
+    h = [lambda: __class__.__name__ for x in (0,)]
+
+
+class E:
+    s = (len(__class__.__name__) for x in (0,) if __class__ is not None)
+
+
+class F:
+    g = (x for x in (lambda: __class__.__name__,))
+
+
+class G:
+    g = ((x, y, __class__.__name__) for x in (0,) for y in (1,))
+
+
+class H:
+    g = ((__class__.__name__ for y in (x,)) for x in (0,))
+
+
+class Plain:
+    def m(self) -> str:
+        return "no cell"
+    g = (x for x in (0,))
+
+
+for label, read in (("generator expression", lambda: next(C.g)), ("lambda in a comprehension", lambda: D.h[0]()),
+                    ("in the filter too", lambda: next(E.s)), ("lambda in the first iterable", lambda: next(F.g)()),
+                    ("two clauses", lambda: next(G.g)), ("a generator expression inside another", lambda: next(next(H.g))),
+                    ("no reader", lambda: (next(Plain.g), "__class__" in Plain.__dict__, "__classcell__" in Plain.__dict__))):
+    try:
+        print(label, read())
+    except NameError:
+        print(label, "NameError")

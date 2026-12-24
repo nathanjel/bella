@@ -39,6 +39,8 @@ class Scope:
     can_see_class: bool = False       # an annotation or type-parameter scope in a class
     module_frame: bool = False        # a comprehension inlined into the module's own code: its free names are LOAD_NAME there
     synthetic: frozenset[str] = frozenset()
+    # Hoisted code declarations. Their names denote MAKE_FUNCTION at use and need no slot.
+    genexprs: dict[str, L.FunctionDef] = field(default_factory=dict)
     # results
     scopes: dict[str, str] = field(default_factory=dict)
     needs_class_cell: bool = False
@@ -109,7 +111,9 @@ class _Collector:
             s.see("__classdict__")
         self.block(f.body, s)
         self.stand(s)
-        if bind:
+        if f.name == "<genexpr>":
+            parent.genexprs[f.store] = f
+        elif bind:
             parent.bind(f.store or f.name)
         if f.inlined and parent is not None:
             # An inlined comprehension (PEP 709) stands where its helper is called, which is where CPython's symbol table
@@ -256,6 +260,8 @@ class _Collector:
     def expr(self, e: L.Expr, s: Scope) -> None:
         match e:
             case L.Name(id=name):
+                if name in s.genexprs:
+                    return
                 self.arrive(name, s)
                 if name != "__bind__" and not expression_temporary(name, s.synthetic):
                     s.see(name)

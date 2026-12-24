@@ -1231,12 +1231,16 @@ def _static_attributes(cls: ast.ClassDef) -> tuple[str, ...]:
 
 def _uses_class_cell(cls: ast.ClassDef) -> bool:
     """symtable: a function of the class that loads `super` or `__class__` makes the class
-    create the __class__ cell (nested classes make their own)."""
+    create the __class__ cell (nested classes make their own). A generator expression is such a
+    function but for its first iterable, which the class body evaluates (RL-1439)."""
     def walk(n: ast.AST, in_function: bool) -> bool:
         if isinstance(n, ast.ClassDef):
             return False
         if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
             in_function = True
+        if isinstance(n, ast.GeneratorExp) and not in_function:
+            rest = [n.elt, *(x for g in n.generators for x in (g.target, *g.ifs)), *(g.iter for g in n.generators[1:])]
+            return walk(n.generators[0].iter, False) or any(walk(c, True) for c in rest)
         if in_function and isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load) and n.id in ("super", "__class__"):
             return True
         return any(walk(c, in_function) for c in ast.iter_child_nodes(n))
@@ -2280,8 +2284,10 @@ class _Comprehensions(ast.NodeTransformer):
 
     * list, set, dict: the helper builds the container (dict items with the key evaluated
       before the value, as MAP_ADD) and returns it;
-    * generator expression: the helper is a generator function named <genexpr>, with CPython's
-      qualname. CPython 3.15 calls its genexpr code with the iterable, which stays the code's
+    * generator expression: only the code is hoisted. Its synthetic name stands for making
+      the function at the expression, before evaluating the iterable (RL-1433). A while test
+      can reach it many times, a short-circuited operand never. The function is named
+      <genexpr>, with CPython's qualname. CPython 3.15 calls it with the iterable, which stays the code's
       local `.0` for the generator's life, and the code calls GET_ITER itself before the
       generator is made: the iterator is on the frame's stack, never a variable. So the helper
       takes the iterable and, as a second parameter of the compiler's own, the iterator, which

@@ -10,6 +10,7 @@ from unittest.mock import patch
 import pytest
 
 from pipeline import build
+from pipeline.l1.frontend import lower
 from pipeline.l4 import control as C
 from pipeline.l4.operations import H
 from validation.control import InvalidControl, check
@@ -344,6 +345,16 @@ def test_double_switch(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_nested_genexpr_fold() -> None:
     source = "none = ()\nouter = ((x + y for y in none) for x in (1,))\n"
+    with patch.dict("os.environ", BELLA_CHECK_LAYOUT="on"):
+        checked = build.to_cpp(source, "nested.py", "bella::m_main")
+    with patch.dict("os.environ", BELLA_CHECK_LAYOUT="off"):
+        assert checked == build.to_cpp(source, "nested.py", "bella::m_main")
+
+    # RL-1433 removed the loop's only synthetic store. Supply a hidden loop
+    # target in L1 to exercise the folded row and both corruptions below.
+    source = "none = ()\nouter = ((x + y for y in none) for x, _scratch9 in ((1, 2),))\n"
+    module = lower(source, "nested.py")
+    fixture = replace(module, synthetic=module.synthetic | {"_scratch9"})
     outer: list[tuple[C.Inputs, C.Plan]] = []
     real = C.control
 
@@ -353,10 +364,11 @@ def test_nested_genexpr_fold() -> None:
             outer.append((inputs, plan))
         return plan
 
-    with patch.dict("os.environ", BELLA_CHECK_LAYOUT="on"), patch.object(C, "control", capture):
-        checked = build.to_cpp(source, "nested.py", "bella::m_main")
-    with patch.dict("os.environ", BELLA_CHECK_LAYOUT="off"):
-        assert checked == build.to_cpp(source, "nested.py", "bella::m_main")
+    with patch.object(build, "lower", return_value=fixture):
+        with patch.dict("os.environ", BELLA_CHECK_LAYOUT="on"), patch.object(C, "control", capture):
+            checked = build.to_cpp(source, "nested.py", "bella::m_main")
+        with patch.dict("os.environ", BELLA_CHECK_LAYOUT="off"):
+            assert checked == build.to_cpp(source, "nested.py", "bella::m_main")
 
     (inputs, plan), = outer
     machine = plan.machine
@@ -380,3 +392,15 @@ def test_nested_genexpr_fold() -> None:
     wrong = replace(layout, steps=layout.steps | {cut: damaged})
     with pytest.raises(InvalidControl, match="occupied sibling in folded drop"):
         check(replace(inputs, context=replace(inputs.context, layout=wrong)), plan)
+
+
+@pytest.mark.parametrize("body", (
+    "for x in a: yield (x for x in a)\nyield",
+    "for x in a: yield (x for x in a)\nelse: yield",
+    "for x in a:\n    for y in a: yield (x for x in a)",
+    "for x in a: yield x and (x for x in a)\nyield",
+))
+def test_genexpr_helper_does_not_survive_the_loop(body: str) -> None:
+    """RL-1433. An exhausted loop cannot own a helper at the next suspension."""
+    with patch.dict("os.environ", BELLA_CHECK_LAYOUT="on"):
+        build.to_cpp("def f(a):\n" + indent(body, "    ") + "\n", "control.py", "bella::m_main")

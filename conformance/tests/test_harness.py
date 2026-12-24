@@ -95,6 +95,27 @@ def test_headers_are_validated() -> None:
                 raise AssertionError(f"{header!r} accepted")
 
 
+def test_a_cases_own_time_limit_is_read() -> None:
+    """`# timeout:` was validated and never read: the pattern of header lines left its name out, so the one case that
+    declares a limit (three hundred seconds) ran with the default and met it on a loaded machine (RL-1436)."""
+    with tempfile.TemporaryDirectory() as tmp:
+        case = Path(tmp, "C-0-02_slow.py")
+        case.write_text("# clause: C-0-02\n# timeout: 300\n")
+        assert harness.read_header(case).timeout == 300
+        case.write_text("# clause: C-0-02\n")
+        assert harness.read_header(case).timeout == 120
+        for limit in ("0", "3601", "soon"):
+            case.write_text(f"# timeout: {limit}\n")
+            try:
+                harness.read_header(case)
+            except ValueError as exc:
+                assert "whole number of seconds" in str(exc), exc
+            else:
+                raise AssertionError(f"a limit of {limit} accepted")
+    declared = [c for c in harness.iter_cases(None) if "# timeout:" in c.read_text(encoding="utf-8")]
+    assert declared and all(harness.read_header(c).timeout != 120 for c in declared)
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

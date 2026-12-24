@@ -23,7 +23,8 @@ EXAMPLES = {
     "format ann unpacked": "def f(*xs: *tuple[int]) -> int: pass",
     "generic params lazy generic_base alias": "class C[T]: pass\ntype A[T] = list[T]\ndef f[T:int](): pass",
     "dec": "class A:\n    @d\n    def f(): pass",
-    "gen loopit compit res": "it = (x for x in xs)\nlst = [x for x in xs]",
+    # a generator expression's function is no hidden local since RL-1433: it is made where the expression stands
+    "loopit compit res": "it = (x for x in xs)\nlst = [x for x in xs]",
     "mgr enter exit val err": "with a as x: pass",
     "val": "a = b = c",
     "eg rest raised pair match res": "try: f()\nexcept* ValueError as e: pass",

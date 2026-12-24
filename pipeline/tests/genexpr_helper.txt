@@ -1,0 +1,153 @@
+# mypy: ignore-errors
+class Source:
+    def __init__(self, fail=False):
+        self.fail = fail
+
+    def __iter__(self):
+        print("iter", self.fail)
+        if self.fail:
+            int("bad")
+        return iter((1, 2))
+
+    def __del__(self):
+        print("dead")
+
+
+class Context:
+    def __enter__(self):
+        print("enter")
+
+    def __exit__(self, kind, value, tb):
+        print("exit")
+
+
+def consume(it):
+    print("values", list(it))
+    return 1
+
+
+def decorate(it):
+    consume(it)
+    return lambda fn: fn
+
+
+def test(it, i, n):
+    consume(it)
+    return i < n
+
+
+def positions(n, flag):
+    captured = 10
+    box = {}
+    i = 0
+    while test((x + captured for x in Source()), i, n):
+        i += 1
+        captured += 1
+    for box[consume((x + captured for x in Source()))] in range(n):
+        print("assigned", box[1])
+    for turn in range(n):
+        print("turn", turn, flag)
+        # positions
+    print("done")
+
+
+def returned(captured):
+    return (x + captured for x in Source())
+
+
+def yielded(captured):
+    yield (x + captured for x in Source())
+    yield from (x + captured for x in Source())
+
+
+def following(a):
+    for x in a:
+        yield (x for x in a)
+    yield
+
+
+def otherwise(a):
+    for x in a:
+        yield (x for x in a)
+    else:
+        yield
+
+
+def again(a):
+    for x in a:
+        for y in a:
+            yield (x for x in a)
+
+
+def edges(n):
+    for captured in range(n):
+        consume(returned(captured))
+        stream = yielded(captured)
+        consume(next(stream))
+        print("delegated", list(stream))
+        closed = (x + captured for x in Source())
+        closed.close()
+        print("closed")
+        g = (x + captured for x in Source())
+        captured += 10
+        consume(g)
+        try:
+            consume((x + captured for x in Source(True)))
+        except ValueError:
+            print("raised")
+        print("after")
+    for f in (following, otherwise, again):
+        for result in f(range(n)):
+            print("yielded", None if result is None else list(result))
+
+
+for count in (0, 1, 3):
+    positions(count, True)
+    positions(count, False)
+    edges(count)
+
+
+def interrupted(captured):
+    yield (x + captured for x in (yield "outer"))
+
+
+item: consume(x for x in Source())
+for count in (0, 1, 3):
+    for i in range(count):
+        stream = interrupted(i)
+        print(next(stream))
+        consume(stream.send(Source()))
+        stream.close()
+        print(__annotate__(1)["item"])
+
+
+class Captured:
+    def __del__(self):
+        print("capture released")
+
+
+def lifetime():
+    value = Captured()
+    print(len(list(value for x in range(2))))
+
+
+lifetime()
+print("returned")
+
+
+class Decorator:
+    @property
+    def __class__(self):
+        print("class lookup")
+        return Decorator
+
+    def __call__(self, fn):
+        return fn
+
+
+@Decorator()
+def decorated():
+    return sum(x for x in (1, 2))
+
+
+print(decorated())

@@ -17,11 +17,12 @@ import string.templatelib as templatelib
 import sys
 import types
 import warnings
+import weakref
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from importlib._bootstrap import _calc___package__, _resolve_name  # type: ignore[attr-defined]  # the import system's own
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from pipeline.l1 import grammar as L
 from pipeline.l1.frontend import lower
@@ -404,9 +405,12 @@ def make_function(interp: Interpreter, node: L.FunctionDef | L.Lambda, closure: 
     def __bella_l1__(*args: Any, **kwargs: Any) -> Any:
         return interp.call(fn, node, closure, args, kwargs)
 
-    fn = types.FunctionType(__bella_l1__.__code__, module.vars, name, None, __bella_l1__.__closure__)
-    fn.__qualname__ = node.qualname or name
-    return fn
+    made = types.FunctionType(__bella_l1__.__code__, module.vars, name, None, __bella_l1__.__closure__)
+    made.__qualname__ = node.qualname or name
+    # _genexpr holds its helper through the call. A strong back reference from the
+    # wrapper would keep the helper and its enclosing scope alive until cyclic GC.
+    fn = cast(types.FunctionType, weakref.proxy(made)) if name == "<genexpr>" else made
+    return made
 
 
 def _function_str(fn: Any) -> str:
@@ -699,6 +703,8 @@ class Interpreter:
 
     def load(self, name: str, scope: Scope, line: int) -> Any:
         if name in self._syn(scope):
+            if type(code := scope.temps.get(name)) is L.FunctionDef:  # isinstance can read a decorator's __class__
+                return self.function(code, scope)
             return self._load_synthetic(name, scope)
         if name == "__conditional_annotations__" and not scope.is_module():
             walk: Scope | None = scope   # a class's cell (above), read by the class body and its __annotate__ (RL-1142)
@@ -926,6 +932,8 @@ class Interpreter:
             raise _Continue()
         elif isinstance(s, (L.Pass, L.Declare)):
             pass
+        elif isinstance(s, L.FunctionDef) and s.name == "<genexpr>":
+            scope.temps[s.store] = s  # code only, made afresh at each evaluation (RL-1433)
         elif isinstance(s, L.FunctionDef):
             fn: Any = self.function(s, scope)
             for d in reversed(s.decorators):          # evaluated before the defaults, applied now

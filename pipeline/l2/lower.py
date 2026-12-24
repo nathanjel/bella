@@ -209,6 +209,8 @@ class _Code:
             self.stmt(st)
 
     def stmt(self, st: L.Stmt) -> None:
+        if isinstance(st, L.FunctionDef) and st.name == "<genexpr>":
+            return  # declaration only, even its line belongs at the expression (RL-1433)
         self.at(st.line)
         self.expr_line = st.line
         match st:
@@ -501,6 +503,8 @@ class _Code:
             case L.Const(value=value):
                 return G.Const(value)
             case L.Name(id=name):
+                if name in self.scope.genexprs:
+                    return self.make_function(self.scope.genexprs[name])
                 if name in self.expression_temps:
                     return self.expression_temps[name]
                 ref = self.ref(name)

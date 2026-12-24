@@ -4,7 +4,8 @@ exclusions (section 11) the stop says which, as E-04's and the register's entrie
 code object's `co_consts` said "not yet", though the spec excludes them.
 
 Generated from conformance/names-baseline.txt: every name it lists of the scopes the exclusions name names of (sys,
-builtins, and the code, frame and traceback types), read under CPython (each is CPython's) and compiled (each stops, with
+builtins, the code, frame and traceback types, and since Question 113 bytearray and the four C types with a
+`__vectorcalloffset__`), read under CPython (each is CPython's) and compiled (each stops, with
 the words its exclusion gives or with "not yet"). A name the baseline gains in those scopes is a row at once.
 
 Run under pytest or directly: python3 -m pipeline.tests.test_excluded_names
@@ -22,9 +23,12 @@ from pathlib import Path
 from pipeline.build import build
 
 ROOT = Path(__file__).resolve().parents[2]
-SCOPES = ("sys", "builtins", "code", "frame", "traceback")
+GETTERS = ("functools.partial", "operator.attrgetter", "operator.itemgetter", "operator.methodcaller")
+SCOPES = ("sys", "builtins", "code", "frame", "traceback", "bytearray", *GETTERS)
 PROGRAM = '''\
 import builtins
+import functools
+import operator
 import sys
 import types
 
@@ -37,7 +41,9 @@ def traceback_of() -> object:
 
 
 scope, name = sys.argv[1].split(":", 1)
-objects = {"sys": sys, "builtins": builtins, "code": (lambda: 0).__code__, "frame": types.FrameType, "traceback": traceback_of()}
+objects = {"sys": sys, "builtins": builtins, "code": (lambda: 0).__code__, "frame": types.FrameType, "traceback": traceback_of(),
+           "bytearray": bytearray(b"ab"), "functools.partial": functools.partial(print), "operator.attrgetter": operator.attrgetter("a"),
+           "operator.itemgetter": operator.itemgetter(0), "operator.methodcaller": operator.methodcaller("m")}
 print("start")
 value = getattr(objects[scope], name)
 print("read", type(value).__name__)
@@ -65,6 +71,8 @@ EXCLUDED = {
                                           "is_stack_trampoline_active", "is_remote_debug_enabled", "remote_exec")},
     **{f"sys:{name}": "E-05" for name in ("getallocatedblocks", "getunicodeinternedsize", "_is_immortal", "_is_interned",
                                           "_clear_type_cache", "_clear_internal_caches", "_debugmallocstats", "_dump_tracelets")},
+    # Question 113 (spec v1.08): two numbers of CPython's own storage
+    "bytearray:__alloc__": "E-05", **{f"{scope}:__vectorcalloffset__": "E-05" for scope in GETTERS},
     **{f"sys:{name}": "[P2+]" for name in ("get_asyncgen_hooks", "set_asyncgen_hooks", "get_coroutine_origin_tracking_depth",
                                            "set_coroutine_origin_tracking_depth")},
 }

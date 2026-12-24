@@ -2467,6 +2467,9 @@ constexpr std::string_view BYTECODE = "a code object's bytecode side: a compiled
 constexpr std::string_view FRAMES = "frame introspection: a compiled program has no frame objects of CPython's, E-02";
 constexpr std::string_view TRACING = "tracing and profiling hooks: interpreter instrumentation, E-03";
 constexpr std::string_view REFCOUNT = "CPython's internals: no CPython object graph exists, E-05";
+// two numbers of CPython's own storage (Question 113, spec v1.08): the bytes its allocator reserved for a bytearray, and where
+// a C type keeps its vectorcall pointer (functools.partial's and operator's three getters' member)
+constexpr std::string_view STORAGE = "CPython's internals: a number of CPython's own storage, E-05";
 // the names Question 76 gave to the exclusions and the async milestone (spec v0.69): the interactive interpreter's (E-01),
 // instrumentation that is not tracing (E-03), and the hooks asyncio's event loop sets
 constexpr std::string_view REPL = "the interactive interpreter: a compiled program has none, E-01";
@@ -2487,7 +2490,7 @@ constexpr AbsentByEntry ABSENT_BY_ENTRY[] = {
     {"_frozen_importlib:_blocking_on", MODULE_LOCKS},       {"_frozen_importlib:_get_module_lock", MODULE_LOCKS},
     {"_frozen_importlib:_has_deadlocked", MODULE_LOCKS},    {"_frozen_importlib:_module_locks", MODULE_LOCKS},
     {"_frozen_importlib:_thread", MODULE_LOCKS},            {"_frozen_importlib:_weakref", MODULE_LOCKS},
-    {"builtins:aiter", ASYNC_ITERATION}, {"builtins:anext", ASYNC_ITERATION},
+    {"builtins:aiter", ASYNC_ITERATION}, {"builtins:anext", ASYNC_ITERATION}, {"bytearray:__alloc__", STORAGE},
     {"code:__new__", BYTECODE},           {"code:__replace__", BYTECODE},      {"code:_co_code_adaptive", BYTECODE},
     {"code:_varname_from_oparg", BYTECODE}, {"code:co_branches", BYTECODE},    {"code:co_code", BYTECODE},
     {"code:co_consts", BYTECODE},         {"code:co_exceptiontable", BYTECODE}, {"code:co_lines", BYTECODE},
@@ -2498,6 +2501,8 @@ constexpr AbsentByEntry ABSENT_BY_ENTRY[] = {
     {"frame:f_lasti", FRAMES},            {"frame:f_lineno", FRAMES},          {"frame:f_locals", FRAMES},
     {"frame:f_trace", FRAMES},            {"frame:f_trace_lines", FRAMES},     {"frame:f_trace_opcodes", FRAMES},
     {"function:__new__", FUNCTION_FROM_CODE},
+    {"functools.partial:__vectorcalloffset__", STORAGE},   {"operator.attrgetter:__vectorcalloffset__", STORAGE},
+    {"operator.itemgetter:__vectorcalloffset__", STORAGE}, {"operator.methodcaller:__vectorcalloffset__", STORAGE},
     {"sys:__interactivehook__", REPL}, {"sys:_baserepl", REPL}, {"sys:_clear_internal_caches", REFCOUNT},
     {"sys:_clear_type_cache", REFCOUNT}, {"sys:_current_frames", FRAMES}, {"sys:_debugmallocstats", REFCOUNT},
     {"sys:_dump_tracelets", REFCOUNT}, {"sys:_is_immortal", REFCOUNT}, {"sys:_is_interned", REFCOUNT},
