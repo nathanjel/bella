@@ -1,0 +1,27 @@
+from itertools import pairwise
+
+check_stream(pairwise, ("abc",))
+exercise(pairwise)
+for f in (lambda: pairwise(), lambda: pairwise(1), lambda: pairwise((), ())):
+    attempt(f, "int", "pairwise")
+for n in range(6):
+    it = pairwise(range(n))
+    first = next(it, None)
+    print(first, list(it), first, list(it))
+def marked():
+    for i in range(4):
+        yield Mark(str(i))
+for steps in range(5):
+    it = pairwise(marked())
+    for i in range(steps):
+        next(it, None)
+    print("before")
+    del it
+    print("after")
+def started(link):
+    it = pairwise((link, link, link))
+    next(it)
+    return it
+
+cycle(started)
+print("done")

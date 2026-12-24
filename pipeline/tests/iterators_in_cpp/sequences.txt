@@ -1,0 +1,62 @@
+from itertools import combinations, permutations, product
+
+def run(f):
+    try:
+        print(f())
+    except Exception as e:
+        print(type(e).__name__, e.args)
+
+def case(meta, action, consumer):
+    class M(type):
+        pass
+    class C(metaclass=M):
+        def __class_getitem__(cls, i):
+            print("class hook")
+            raise IndexError
+    t, seq = (M, C) if meta else (C, C())
+    seq.__getitem__ = lambda i: 55
+    def change():
+        if action == 0:
+            del t.__getitem__
+        elif action == 1:
+            t.__getitem__ = lambda self, i: (8,9)[i]
+        elif action == 2:
+            t.__getitem__ = None
+        elif action == 3:
+            del t.__len__
+        else:
+            t.__len__ = lambda self: 0
+    def item(self, i):
+        if i >= 2:
+            raise IndexError
+        if i == (1 if consumer is reversed else 0):
+            change()
+        return i
+    t.__len__ = lambda self: 2
+    run(lambda: iter(seq) is None)
+    run(lambda: reversed(seq) is None)
+    t.__getitem__ = item
+    if consumer in (iter, reversed):
+        it = consumer(seq)
+        if consumer is reversed:
+            it.__setstate__(100)
+        run(lambda: next(it))
+        run(it.__length_hint__)
+        run(lambda: next(it))
+        run(lambda: next(it))
+        if consumer is reversed:
+            it = reversed((1,2))
+            it.__setstate__(-5)
+            run(lambda: next(it))
+    elif consumer is product:
+        run(lambda: list(product(seq)))
+    elif consumer in (combinations, permutations):
+        run(lambda: list(consumer(seq, 1)))
+    else:
+        run(lambda: 9 in seq)
+
+for consumer in (iter, reversed, product, combinations, permutations, None):
+    for meta in (False, True):
+        for action in range(5):
+            print(meta, action)
+            case(meta, action, consumer)

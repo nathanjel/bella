@@ -1,0 +1,42 @@
+from itertools import chain, pairwise, filterfalse, product, combinations, permutations
+def run(f):
+    try:
+        answer=f()
+        print('answer',answer)
+    except Exception as e:
+        print(type(e).__name__,e.args)
+
+class Letters(chain):
+    pass
+def select(item):
+    print('seen',item)
+    if item=='a':
+        Letters.__next__=lambda self:'c'
+        return True
+    return False
+print(next(filterfalse(select, Letters('ab'))))
+del Letters.__next__
+
+class PageType(type):
+    def __len__(cls):
+        return 2
+    def __getitem__(cls,i):
+        return i
+class Page(metaclass=PageType):
+    def __class_getitem__(cls,i):
+        return 'class'
+r=reversed(Page)
+del PageType.__getitem__
+run(lambda:next(r))
+run(lambda:next(r))
+
+class Items:
+    def __len__(self):
+        return 3
+    def __getitem__(self,k):
+        return k
+r=reversed(Items())
+del Items.__getitem__
+run(lambda:next(r))
+run(lambda:next(r))
+

@@ -1,0 +1,21 @@
+from itertools import filterfalse
+
+check_stream(filterfalse, (None, (0, 1, 0)))
+exercise(lambda it: filterfalse(lambda x: False, it))
+for f in (lambda: filterfalse(), lambda: filterfalse(None, 1), lambda: filterfalse(False, (), ())):
+    attempt(f, "int", "filterfalse")
+class Pred(Mark):
+    def __call__(self, value):
+        print("test", value)
+        if value == 0:
+            print("nested", next(active))
+        if value == 2:
+            raise ValueError
+        return False
+active = filterfalse(Pred("predicate"), Input("normal"))
+print(next(active))
+attempt(lambda: next(active))
+print(list(active))
+del active
+print(list(filterfalse(bool, [0, False, None, 1, 2])))
+print("done")

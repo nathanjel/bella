@@ -1,0 +1,45 @@
+d = {1:2}
+o = OrderedDict(d)
+for x in (iter(int,0), iter(Seq()), iter([1]), iter((1,)), iter('s'), iter('雪'),
+          iter(b'a'), iter(bytearray(b'a')), iter(range(1)), iter(range(2**65,2**65+1)),
+          iter({1}), iter(d), iter(d.values()), iter(d.items()), reversed(d), reversed(d.items()),
+          reversed(d.values()), iter(o), iter(o.values()), iter(o.items()), reversed(o), iter(list[int]),
+          reversed([1])):
+    print(type(x).__name__)
+    for i in range(2):
+        probe('reversed' if type(x) is type(reversed([])) else 'iter', x)
+        list(x)
+for x in (enumerate(()), reversed(()), zip(), map(str,()), filter(None,()), itertools.repeat(1,1),
+          itertools.count(), itertools.chain(), itertools.product(), itertools.permutations(()),
+          itertools.combinations((),0), itertools.filterfalse(None,()), itertools.pairwise(())):
+    print(type(x).__name__)
+    probe('iter', x)
+    probe('reversed', x)
+probe('next', next(iter(list[int])))
+
+def other(name):
+    save = getattr(builtins, name)
+    out = print
+    def record(*args, **kw):
+        out('called', name)
+        return 'hook'
+    for mode in range(2):
+        try:
+            if mode:
+                delattr(builtins, name)
+            else:
+                setattr(builtins, name, record)
+            if name == 'print':
+                traceback.print_list([('file',1,'name','line')], file=io.StringIO())
+            elif name == 'open':
+                with io.open('/dev/null','rb') as f:
+                    out(f.read())
+            else:
+                import sys
+                out(type(sys).__name__)
+        except Exception as e:
+            out(type(e).__name__)
+        finally:
+            setattr(builtins, name, save)
+for name in ('print','open','__import__'):
+    other(name)

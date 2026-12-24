@@ -1,0 +1,12 @@
+permutations = itertools.permutations
+for size in range(6):
+    for width in range(size + 2):
+        exercise(permutations(iterable=range(size), r=width))
+active = permutations("ab")
+for f in (lambda: permutations(), lambda: permutations("a", 2, 1), lambda: permutations("a", 1, r=1),
+          lambda: permutations("a", r=-1), lambda: permutations("a", r=2**63),
+          lambda: permutations(Source(None), Index()), lambda: permutations(Source("fail"), -1)):
+    attempt(f, "permutations", "int")
+print(list(permutations("abc", True)), list(permutations("ab", None)))
+lifetime(lambda: permutations(marks("p")))
+print("done")

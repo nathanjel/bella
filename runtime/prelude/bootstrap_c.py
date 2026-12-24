@@ -220,7 +220,7 @@ class generic_alias_iterator:
         return _ga_make(GenericAlias, obj.__origin__, obj.__args__, True)
 
     def __reduce__(self):
-        return (iter, (self._ga_obj,) if self._ga_obj is not None else ((),))
+        return (_eval_builtin("iter"), (self._ga_obj,) if self._ga_obj is not None else ((),))
 
 
 class GenericAlias:
@@ -311,7 +311,8 @@ is (int,)."""
     def __reduce__(self):
         origin, args = self.__origin__, self.__args__
         if self.__unpacked__:
-            return (next, (iter(_ga_make(GenericAlias, origin, args)),))
+            it = iter(_ga_make(GenericAlias, origin, args))
+            return (_eval_builtin("next"), (it,))
         return (type(self), (origin, args))
 
     def __dir__(self):

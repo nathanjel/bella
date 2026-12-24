@@ -1,0 +1,120 @@
+consume(lambda: reversed((2, 1)))
+
+class Seq:
+    def __init__(self, mode=None):
+        self.mode = mode
+        self.size = 3
+    def __len__(self):
+        print("len", self.size)
+        if self.mode == "len":
+            raise ValueError
+        if self.mode == "reset":
+            self.mode = None
+            print("reset", next(active))
+        return self.size
+    def __getitem__(self, i):
+        print("get", i)
+        if self.mode == "get":
+            self.mode = None
+            print("nested", next(active))
+        elif self.mode:
+            raise self.mode("item")
+        return i
+
+class Special(Seq):
+    def __reversed__(self):
+        return "special"
+class Blocked(Seq):
+    __reversed__ = None
+class Descriptor:
+    def __get__(self, obj, cls):
+        raise KeyError
+class Failing(Seq):
+    __reversed__ = Descriptor()
+class Index:
+    def __index__(self):
+        print("index")
+        return 1
+class Int(int):
+    def __index__(self):
+        raise RuntimeError
+
+for f in (lambda: reversed(), lambda: reversed(1, 2), lambda: reversed(object=()), lambda: reversed(1),
+          lambda: reversed.__new__(object, ()), lambda: reversed(Blocked()), lambda: reversed(Failing()),
+          lambda: reversed(Seq("len")), lambda: reversed(()).__reduce__(1), lambda: reversed(()).__setstate__()):
+    attempt(f, "reversed", "object", "int", "Blocked")
+print(reversed(Special()), type(reversed([])).__name__, type(reversed({})).__name__)
+
+for mode in (IndexError, StopIteration, KeyError, "get"):
+    active = reversed(Seq(mode))
+    attempt(lambda: next(active))
+    print(active.__length_hint__(), list(active), next(active, "over"))
+
+for state in (-2**80, -2, -1, 0, True, 2, Int(10), 2**80, Index()):
+    for live in (True, False):
+        it = reversed((1, 2, 3) if live else ())
+        attempt(lambda: it.__setstate__(state))
+        print(it.__reduce__(), list(copy.copy(it)), list(it), it.__reduce__())
+
+s = Seq()
+active = reversed(s)
+s.size = 1
+print(active.__length_hint__())
+s.size = 5
+print(active.__length_hint__())
+s.mode = "len"
+attempt(active.__length_hint__)
+attempt(lambda: active.__setstate__(0))
+s.mode = "reset"
+active.__setstate__(1)
+print(list(active))
+
+class Sub(reversed):
+    def __init__(self, seq, *, label="ok"):
+        self.label = label
+    def __next__(self):
+        print("next", self.label)
+        return super().__next__() + 10
+    def __bool__(self):
+        return False
+
+class Other(reversed):
+    def __iter__(self):
+        return iter((42,))
+
+for t in (Sub, Other):
+    it = t((1, 2, 3))
+    print(type(it) is t, bool(it), weakref.ref(it)() is it, it.__reduce__()[0] is t)
+    print(next(it), [i for i in it], next(it, "over"), list(copy.copy(it)))
+print(list(Sub((1,), label="kw")), type(Sub([1])).__name__)
+attempt(lambda: Other((), label="kw"), "reversed")
+
+class Held(Seq, Mark):
+    label = "seq"
+
+try:
+    raise ArithmeticError
+except ArithmeticError:
+    for action in ("drop", "exhaust", "clip", IndexError, KeyError):
+        it = reversed(Held(action if isinstance(action, type) else None))
+        if action == "clip":
+            it.__setstate__(-1)
+        elif action == "exhaust":
+            print(list(it))
+        elif action != "drop":
+            attempt(lambda: next(it))
+        print("before del")
+        del it
+        print("after del")
+def hold_error():
+    next(reversed(Held(KeyError)))
+try:
+    hold_error()
+except KeyError as exc:
+    kept = exc
+print("held")
+del kept
+gc.collect()
+print("released")
+cycle(lambda link: reversed((link,)))
+print("done")

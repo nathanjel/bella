@@ -1,0 +1,14 @@
+product = itertools.product
+for repeat in range(4):
+    for width in range(4):
+        for size in range(3):
+            exercise(product(*([range(size)] * width), repeat=repeat))
+active = product("ab")
+print(list(product(Source(None), repeat=Index())))
+print(list(product(Source("fail"), repeat=0)))
+for f in (lambda: product("a", repeat=-1), lambda: product("a", repeat=2**63),
+          lambda: product("a", repeat=2**60), lambda: product("a", repeat="x"),
+          lambda: product(marks("early"), Source("fail"))):
+    attempt(f, "product", "str")
+lifetime(lambda: product(marks("a"), marks("b")))
+print("done")

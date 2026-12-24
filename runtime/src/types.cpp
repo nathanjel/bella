@@ -85,9 +85,10 @@ DictKind dict_kind_of(ClassObject* c) {
 
 // tp_new_wrapper's checks of T.__new__(cls, ...) (Objects/typeobject.c): the class it is given
 namespace {
-bool own_iternext_kind_of(const ClassObject* c) {   // enumerate, zip, map or filter itself (D14), or one of _io's base classes (D15)
+bool own_iternext_kind_of(const ClassObject* c) {   // the extensible iterator types (D14) and _io's base classes (D15)
     const Types& t = types();
-    return c == t.enumerate_ || c == t.zip_ || c == t.map_ || c == t.filter_ || c == t.io_base_ || c == t.raw_io_base_ ||
+    return c == t.reversed_ || c == t.enumerate_ || c == t.zip_ || c == t.map_ || c == t.filter_ || c == t.io_base_ || c == t.raw_io_base_ ||
+           c == t.product_ || c == t.permutations_ || c == t.combinations_ || c == t.chain_ || c == t.pairwise_ || c == t.filterfalse_ ||
            c == t.buffered_io_base_ || c == t.text_io_base_ || c == t.string_io_ || c == t.file_io_ || c == t.buffered_reader_ ||
            c == t.buffered_writer_ || c == t.buffered_random_ || c == t.buffered_rwpair_ || c == t.text_io_wrapper_;
 }
@@ -1008,6 +1009,21 @@ std::string mangle(const std::string& cls, const std::string& name) {
 }
 
 namespace {
+// class_name and check_duplicates in Objects/typeobject.c. Read the name
+// only on the error path, after class setup can have run program code.
+Ref base_name(ClassObject* base) {
+    Obj cls = Obj::of(base);
+    Ref name = optional_getattr(cls, BELLA_NAME("__name__"));
+    return name.get().is_unset() ? repr_of(cls) : std::move(name);
+}
+void check_duplicates(const std::vector<ClassObject*>& bases) {
+    for (auto i = bases.begin(); i != bases.end(); ++i) {
+        if (std::find(i + 1, bases.end(), *i) == bases.end()) continue;
+        Ref name = base_name(*i);
+        if (const Str* s = as_str(name.get())) raise_new("TypeError", "duplicate base class " + s->text);
+        raise_new("TypeError", "duplicate base class");
+    }
+}
 // pmerge's error (set_mro_error): the classes at the heads of the lists left when the merge stops,
 // each once, in list order
 std::string mro_conflict(const std::vector<ClassObject*>& bases) {
@@ -1034,7 +1050,10 @@ std::string mro_conflict(const std::vector<ClassObject*>& bases) {
     for (std::size_t i = 0; i < lists.size(); ++i) {
         if (at[i] >= lists[i].size() || std::find(seen.begin(), seen.end(), lists[i][at[i]]) != seen.end()) continue;
         seen.push_back(lists[i][at[i]]);
-        names += (names.empty() ? "" : ", ") + lists[i][at[i]]->name;
+        Ref name = base_name(seen.back());
+        if (!names.empty()) names += ", ";
+        const Str* s = as_str(name.get());
+        names += s == nullptr ? "?" : s->text;
     }
     return names;
 }
@@ -1111,16 +1130,13 @@ Ref type_new(ClassObject* meta, Obj name_obj, Obj bases_obj, Obj ns_obj, Args kw
         }
     }
     std::vector<ClassObject*> bases;
-    std::string duplicate;                       // a base named twice: the MRO's error, when type_ready makes it (below)
     for (Obj b : base_items) {
         ClassObject* bc = as_class(b);
         if (bc == nullptr) raise_new("TypeError", "bases must be types");
-        if (std::find(bases.begin(), bases.end(), bc) != bases.end() && duplicate.empty())   // A9-9
-            duplicate = bc->name;                // kept: a metaclass's mro() sees the bases as given, and type.mro() refuses them
         if (bc->final_type) raise_new("TypeError", "type '" + bc->name + "' is not an acceptable base type");
         if (!bc->heap_type && bc != types().object && bc != types().type && bc != types().dict && bc != types().frozendict && bc != types().str && bc != types().int_ && bc != types().complex_ && bc != types().tuple && bc != types().list && bc != types().float_ && bc != types().set && bc != types().frozenset && bc != types().bytes && bc != types().bytearray &&
             bc != types().module &&              // a class statement over ModuleType (importlib.util._LazyModule): instances and __class__ assignment stop by name
-            !own_iternext_kind_of(bc) &&          // enumerate, zip, map, filter: their objects keep a subclass's storage (Extensible, D14)
+            !own_iternext_kind_of(bc) &&          // their objects keep a subclass's storage (Extensible, D14)
             bc != types().nl_decoder_ &&          // IncrementalNewlineDecoder: Extensible too, with no iteration of its own (D15)
             !datetime_subclassable(bc) &&         // date, datetime, time, timedelta, tzinfo: Extensible (B3)
             !is_subclass(bc, exception_class("BaseException")))
@@ -1263,7 +1279,7 @@ Ref type_new(ClassObject* meta, Obj name_obj, Obj bases_obj, Obj ns_obj, Args kw
         for (std::size_t i = 0; i < text->length && i < 200; ++i) Str::append_utf8(prefix, text->at(i));
         raise_new("TypeError", "__classcell__ must be a nonlocal cell, not " + prefix);
     }
-    if (!duplicate.empty() && meta == types().type) raise_new("TypeError", "duplicate base class " + duplicate);   // a metaclass's mro() is asked first
+    if (meta == types().type) check_duplicates(bases);   // a metaclass's mro() is asked first
     if (is_kind(static_attrs, Kind::Tuple))
         for (Obj s : static_cast<Tuple*>(static_attrs.object())->items)
             if (const Str* t = as_str(s); t != nullptr && !(t->flags & HAS_ATTRIBUTES))   // PyUnicode_CheckExact
@@ -1797,6 +1813,7 @@ Ref type_mro(Obj self, Args a) {
     // before the merge (RL-1043); a metaclass's mro() that gives an order of its own asks nothing of it
     for (ClassObject* b : c->bases)
         if (b->mro.empty()) raise_new("TypeError", "Cannot extend an incomplete type '" + b->name + "'");
+    check_duplicates(c->bases);
     std::vector<ClassObject*> order;
     try {
         order = c3(c);
@@ -2092,7 +2109,7 @@ void set_type_module(Obj self, Obj v) {          // type_set_module: the class's
 // __annotate_func__ (what the class body stored) and __annotations_cache__ (what reading them, or a store, left); a static type has neither
 Ref type_annotate(Obj self) {
     ClassObject* c = self_class(self);
-    if (!c->heap_type) raise_new("AttributeError", "type object '" + c->name + "' has no attribute '__annotate__'");
+    if (!heap_named(c)) raise_new("AttributeError", "type object '" + c->name + "' has no attribute '__annotate__'");
     const Obj* a = c->attrs.find(BELLA_NAME("__annotate__"));
     if (a == nullptr) a = c->attrs.find(BELLA_NAME("__annotate_func__"));
     if (a != nullptr) return descr_get(*a, None(), self);
@@ -2109,7 +2126,7 @@ void set_type_annotate(Obj self, Obj v) {
 }
 Ref type_annotations(Obj self) {
     ClassObject* c = self_class(self);
-    if (!c->heap_type) raise_new("AttributeError", "type object '" + c->name + "' has no attribute '__annotations__'");
+    if (!heap_named(c)) raise_new("AttributeError", "type object '" + c->name + "' has no attribute '__annotations__'");
     const Obj* a = c->attrs.find(BELLA_NAME("__annotations__"));      // from __future__ import annotations stores the dict itself
     if (a == nullptr) a = c->attrs.find(BELLA_NAME("__annotations_cache__"));
     if (a != nullptr) return descr_get(*a, None(), self);
@@ -2130,7 +2147,7 @@ Ref type_annotations(Obj self) {
 Ref optional_type_get(GetSet* g, Obj self) {
     if (g->get == type_abstractmethods_get) return optional_abstractmethods(self);
     if (g->get == type_module) return optional_type_module(self);
-    if ((g->get == type_annotate || g->get == type_annotations) && !self_class(self)->heap_type) return Ref{};
+    if ((g->get == type_annotate || g->get == type_annotations) && !heap_named(self_class(self))) return Ref{};
     return g->get(self);
 }
 void set_type_annotations(Obj self, Obj v) {
@@ -2574,10 +2591,9 @@ Ref builtin_descr_qualname(Obj self) {           // descr_get_qualname, wrapper_
     return str_new(name_arg(qualname.get())->text + "." + b->name);
 }
 // ---- __reduce__ of a range, a slice, the two named singletons and the callables: how each says it is made again ----
-// E-06: the builtins' getattr is the one the program began with (_PyEval_GetBuiltin)
 Ref getattr_of(Obj of, Obj name) {
     Ref args = tuple_new({of, name});
-    return tuple_new({builtin("getattr").get(), args.get()});
+    return tuple_new({eval_builtin(BELLA_NAME("getattr")).get(), args.get()});
 }
 Ref builtin_reduce(Obj self, Args a) {           // meth_reduce: a module's function by its name, a method through what it is bound to
     noargs(a, "builtin_function_or_method.__reduce__");

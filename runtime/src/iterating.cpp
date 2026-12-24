@@ -1,8 +1,9 @@
 // The iterating builtins CPython writes in C (Python/bltinmodule.c, Objects/enumobject.c), in C++ as the C has them: min and max
 // (min_max), sum (builtin_sum_impl), any and all (D13, the author's A of 2026-12-06: what a prelude stands for moves to C++ where
-// it can), and the types enumerate, zip, map and filter (D14, its layout the author's A: native kinds, as CPython's structs).
+// it can), and the iterator types (D14, its layout the author's A: native kinds, as CPython's structs).
 // Each keeps the C's text: its arguments' checks in their order, its stages, and the order in which it lets go of what it
 // holds, on the way out and on an error (a finaliser sees that order).
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <limits>
@@ -16,6 +17,8 @@
 #include "bella/runtime.hpp"
 
 namespace bella {
+
+std::size_t own_size(Obj v);                     // runtime/src/sizes.cpp
 
 Obj absent() {                                   // what clinic_unpack gives for an optional parameter not given
     static const Obj marker = list_new({}).release();
@@ -336,6 +339,132 @@ Ref new_tuple_of(std::size_t n) {
     return tuple_copy(holes);
 }
 
+// -- callable_iterator (Objects/iterobject.c) --
+void calliter_clear(CallableIteratorObject* it) {
+    decref(std::exchange(it->callable, Obj{}));
+    decref(std::exchange(it->sentinel, Obj{}));
+}
+
+Ref calliter_next(CallableIteratorObject* it) {
+    if (it->callable.is_unset()) return Ref{};
+    check_native_stack(" while getting the next item of a callable_iterator");
+    Ref result;
+    try {
+        result = invoke(Ref::share(it->callable).get(), {});
+    } catch (const PyError& e) {
+        if (!is_stop_iteration(e)) rethrow(e);
+    }                                            // PyErr_Clear before either field goes
+    if (!is_end(result)) {
+        if (it->sentinel.is_unset()) return Ref{};   // a recursive next exhausted it
+        // PyObject_RichCompareBool. A comparison's own StopIteration goes through and leaves the iterator live.
+        if (it->sentinel != result.get()) {
+            Ref equal = compare(CmpOp::Eq, Ref::share(it->sentinel).get(), result.get());
+            if (!truth(equal.get())) return result;
+        }
+    }
+    calliter_clear(it);
+    return Ref{};                                // result goes last
+}
+
+Ref calliter_reduce(Obj self, Args a) {
+    noargs(a, "callable_iterator.__reduce__");
+    Ref by = eval_builtin(BELLA_NAME("iter"));
+    auto* it = static_cast<CallableIteratorObject*>(self.object());
+    Ref args = it->callable.is_unset() ? tuple_new({tuple_new({}).get()}) : tuple_new({it->callable, it->sentinel});
+    return tuple_new({by.get(), args.get()});
+}
+
+// -- reversed (Objects/enumobject.c) --
+std::int64_t reversed_size(Obj seq) {
+    if (seq.is_unset()) raise_new("SystemError", "null argument to internal routine");
+    Ref held = Ref::share(seq);
+    return length_value(i_sequence_size(Obj{}, Args{&seq, 1}).get());
+}
+
+Ref reversed_from(ClassObject* type, Args a) {
+    if (a.nkw != 0 && (type == types().reversed_ || tp_init_is(type, types().reversed_)))
+        raise_new("TypeError", "reversed() takes no keyword arguments");
+    if (a.npos != 1) raise_new("TypeError", "reversed expected 1 argument, got " + std::to_string(a.npos));
+    Obj seq = a.pos(0);
+    const Str* name = BELLA_NAME("__reversed__");
+    Obj found = type_lookup(type_of(seq), name);
+    if (!found.is_unset()) {
+        Ref method = bind_found(found, seq, Obj::of(type_of(seq)));
+        if (method.get() != None()) return invoke(method.get(), {});
+    } else {
+        refuse_absent_attribute(seq, name);
+        if (is_sequence(seq)) {
+            std::int64_t n = reversed_size(seq);   // before tp_alloc, even for a subclass with a finaliser
+            auto* ro = new ReversedObject(type);
+            ro->index = n - 1;
+            incref(seq);
+            ro->seq = seq;
+            return own(ro);
+        }
+    }
+    raise_new("TypeError", "'" + name_cut(type_of(seq)->name, 200) + "' object is not reversible");
+}
+
+Ref reversed_vectorcall(Obj type, Args a) {
+    return reversed_from(static_cast<ClassObject*>(type.object()), a);
+}
+
+Ref reversed_new(Obj self, Args a) {
+    ClassObject* cls = new_wrapper_class(a, static_cast<ClassObject*>(self.object()));
+    return reversed_from(cls, Args{a.data + 1, a.npos - 1, a.kwnames, a.nkw});
+}
+
+void reversed_clear(ReversedObject* ro) {
+    ro->index = -1;
+    decref(std::exchange(ro->seq, Obj{}));
+}
+
+Ref reversed_next(ReversedObject* ro) {
+    const auto index = ro->index;
+    if (index >= 0) {
+        check_native_stack(" while getting the next item of a reversed object");
+        try {
+            // A recursive next can have cleared seq before the outer call stored its index.
+            if (ro->seq.is_unset()) raise_new("SystemError", "null argument to internal routine");
+            Ref item = sequence_item(Ref::share(ro->seq).get(), index);
+            ro->index = index - 1;
+            return item;
+        } catch (const PyError& e) {
+            if (!is_stop_iteration(e) && !isinstance(e.exc.get(), exception_class("IndexError"))) {
+                reversed_clear(ro);
+                rethrow(e);
+            }
+        }                                        // PyErr_Clear before Py_CLEAR(seq)
+    }
+    reversed_clear(ro);
+    return Ref{};
+}
+
+Ref reversed_len(Obj self, Args a) {
+    noargs(a, "reversed.__length_hint__");
+    auto* ro = static_cast<ReversedObject*>(self.object());
+    const auto position = ro->index + 1;         // snapshot before __len__ can re-enter
+    return int_from_i64(position && reversed_size(ro->seq) >= position ? position : 0);
+}
+
+Ref reversed_reduce(Obj self, Args a) {
+    noargs(a, "reversed.__reduce__");
+    auto* ro = static_cast<ReversedObject*>(self.object());
+    Obj cls = Obj::of(type_of(self));
+    if (ro->index == -1) return tuple_new({cls, tuple_new({tuple_new({}).get()}).get()});
+    if (ro->seq.is_unset()) raise_new("SystemError", "NULL object passed to Py_BuildValue");
+    Ref args = tuple_new({ro->seq});
+    return tuple_new({cls, args.get(), int_from_i64(ro->index).get()});
+}
+
+Ref reversed_setstate(Obj self, Args a) {
+    onearg(a, "reversed.__setstate__");
+    auto* ro = static_cast<ReversedObject*>(self.object());
+    const auto index = ssize_state(a.pos(0));
+    if (ro->index != -1) ro->index = std::clamp<std::int64_t>(index, -1, reversed_size(ro->seq) - 1);
+    return none_ref();
+}
+
 // -- enumerate --
 Ref enum_new_impl(ClassObject* type, Obj iterable, Obj start) {
     Ref made = own(new EnumerateObject(type));   // tp_alloc first: a failure below lets go of it (a subclass's finaliser sees it)
@@ -390,21 +519,20 @@ Ref enumerate_new(Obj self, Args a) {             // tp_new_wrapper, then enum_n
     return enum_new_impl(cls, items[0], items[1] == absent() ? Obj{} : items[1]);
 }
 
-// The pair it gave last, when nothing else holds it (_PyObject_IsUniquelyReferenced), with the new count and item in it before the
-// old ones go, and its hash forgotten (_PyTuple_Recycle); a new pair otherwise. The last item so lives in the enumerate until its
-// next step or its end
-Ref enum_pair(EnumerateObject* en, Ref next_index, Ref next_item) {
-    auto* result = as_tuple(en->result);
+// enumerate and pairwise: install both items before releasing either of the old ones, then forget the hash.
+// The iterator keeps its own pair even when a caller still holds it and this step must give a new one.
+Ref recycled_pair(Obj pair, Ref first, Ref second) {
+    auto* result = as_tuple(pair);
     if (result->refs == 1) {
-        Ref out = Ref::share(en->result);
-        Obj old_index = std::exchange(result->items[0], next_index.release());
-        Obj old_item = std::exchange(result->items[1], next_item.release());
-        decref(old_index);
-        decref(old_item);
+        Ref out = Ref::share(pair);
+        Obj old_first = std::exchange(result->items[0], first.release());
+        Obj old_second = std::exchange(result->items[1], second.release());
+        decref(old_first);
+        decref(old_second);
         result->hash = -1;
         return out;
     }
-    return tuple_new({next_index.get(), next_item.get()});   // _PyTuple_FromPairSteal
+    return tuple_new({first.get(), second.get()});
 }
 
 Ref enum_next(EnumerateObject* en) {
@@ -415,11 +543,11 @@ Ref enum_next(EnumerateObject* en) {
         if (en->longindex.is_unset()) en->longindex = int_from_i64(ssize_max).release();
         Ref stepped_up = binary(BinOp::Add, en->longindex, Obj::small(1));   // PyNumber_Add(next_index, en->one); a failure keeps it
         Ref next_index = Ref::steal(std::exchange(en->longindex, stepped_up.release()));   // the old count, given
-        return enum_pair(en, std::move(next_index), std::move(next_item));
+        return recycled_pair(en->result, std::move(next_index), std::move(next_item));
     }
     Ref next_index = int_from_i64(en->index);
     ++en->index;
-    return enum_pair(en, std::move(next_index), std::move(next_item));
+    return recycled_pair(en->result, std::move(next_index), std::move(next_item));
 }
 
 Ref enum_reduce(Obj self, Args a) {
@@ -628,10 +756,126 @@ Ref map_setstate(Obj self, Args a) {
     return none_ref();
 }
 
-// -- filter --
-Ref filter_from(ClassObject* type, Obj func, Obj seq) {   // the iterator first, then the object
+// itertools.chain and pairwise (Modules/itertoolsmodule.c)
+ClassObject* positional_type(Obj self, Args a, const char* name) {
+    auto* base = static_cast<ClassObject*>(self.object());
+    ClassObject* cls = new_wrapper_class(a, base);
+    if (a.nkw != 0 && (cls == base || tp_init_is(cls, base)))
+        raise_new("TypeError", std::string(name) + "() takes no keyword arguments");
+    return cls;
+}
+
+Ref chain_from(ClassObject* cls, Ref source) {
+    auto* chain = new ChainObject(cls);
+    chain->source = source.release();
+    return own(chain);
+}
+
+Ref chain_new(Obj self, Args a) {
+    ClassObject* cls = positional_type(self, a, "chain");
+    const auto n = a.npos - 1;
+    const Tuple* star = star_tuple_of(a, a.data + 1, n);
+    Ref args = star ? Ref::share(Obj::of(star)) : tuple_copy(std::span<const Obj>(a.data + 1, n));
+    return chain_from(cls, iter(args.get()));
+}
+
+Ref chain_from_iterable(Obj cls, Args a) {
+    onearg(a, "chain.from_iterable");
+    return chain_from(static_cast<ClassObject*>(cls.object()), iter(a.pos(0)));
+}
+
+Ref chain_next(ChainObject* chain) {
+    check_native_stack(" while getting the next item of a chain object");
+    while (!chain->source.is_unset()) {
+        if (chain->active.is_unset()) {
+            try {
+                Ref iterable = for_next(Ref::share(chain->source).get());   // PyIter_Next
+                if (is_end(iterable)) {
+                    decref(std::exchange(chain->source, Obj{}));
+                    return Ref{};
+                }
+                // chain_next stores PyObject_GetIter's result (even NULL) directly. If re-entry installed
+                // an active iterator, the C overwrites that pointer without releasing its count (as in RL-791).
+                try {
+                    chain->active = iter(iterable.get()).release();
+                } catch (...) {
+                    chain->active = Obj{};
+                    throw;
+                }
+                iterable = Ref{};
+                if (chain->active.is_unset()) {  // the iterable's finaliser can exhaust the chain
+                    decref(std::exchange(chain->source, Obj{}));
+                    return Ref{};
+                }
+            } catch (...) {                     // iterable goes before the source (RL-813)
+                decref(std::exchange(chain->source, Obj{}));
+                throw;
+            }
+        }
+        // An error in the active iterator leaves it in place. Its StopIteration is consumed here.
+        Ref item = for_next(Ref::share(chain->active).get());
+        if (!is_end(item)) return item;
+        decref(std::exchange(chain->active, Obj{}));
+    }
+    return Ref{};
+}
+
+Ref pairwise_new(Obj self, Args a) {
+    ClassObject* cls = positional_type(self, a, "pairwise");
+    if (a.npos != 2) raise_new("TypeError", "pairwise expected 1 argument, got " + std::to_string(a.npos - 1));
+    Ref it = iter(a.pos(1));
+    auto* p = new PairwiseObject(cls);
+    Ref result = own(p);
+    p->it = it.release();
+    p->result = tuple_new({None(), None()}).release();
+    return result;
+}
+
+void pairwise_clear(PairwiseObject* p) {
+    decref(std::exchange(p->it, Obj{}));
+    decref(std::exchange(p->old, Obj{}));
+}
+
+Ref pairwise_next(PairwiseObject* p) {
+    if (p->it.is_unset()) return Ref{};
+    check_native_stack(" while getting the next item of a pairwise object");
+    if (p->old.is_unset()) {
+        Ref first;
+        try {
+            first = iternext(Ref::share(p->it).get());
+        } catch (...) {                         // the first pull clears old before it, even after re-entry
+            decref(std::exchange(p->old, Obj{}));
+            decref(std::exchange(p->it, Obj{}));
+            throw;
+        }
+        decref(std::exchange(p->old, first.release()));
+        if (p->old.is_unset() || p->it.is_unset()) {
+            pairwise_clear(p);
+            return Ref{};
+        }
+    }
+    Ref old = Ref::share(p->old);                // the second pull can replace or clear both fields
+    Ref next;
+    try {
+        next = iternext(Ref::share(p->it).get());
+    } catch (...) {
+        pairwise_clear(p);
+        throw;
+    }
+    if (is_end(next)) {
+        pairwise_clear(p);
+        return Ref{};
+    }
+    p->result_tracked = true;                   // from here on the pair can hold a reference into a cycle
+    Ref result = recycled_pair(p->result, old, next);
+    decref(std::exchange(p->old, next.release()));
+    return result;
+}
+
+// -- filter and itertools.filterfalse --
+Ref filter_from(ClassObject* type, Obj func, Obj seq, Kind kind = Kind::Filter) {   // the iterator first, then the object
     Ref it = iter(seq);
-    auto* lz = new FilterObject(type);
+    auto* lz = new FilterObject(type, kind);
     Ref made = own(lz);
     incref(func);
     lz->func = func;
@@ -646,20 +890,19 @@ Ref filter_vectorcall(Obj type, Args a) {
 }
 
 Ref filter_new(Obj self, Args a) {
-    ClassObject* cls = new_wrapper_class(a, static_cast<ClassObject*>(self.object()));
-    Args rest{a.data + 1, a.npos - 1, a.kwnames, a.nkw};
-    // a class with an __init__ of its own takes the keywords there
-    if ((cls == types().filter_ || tp_init_is(cls, types().filter_)) && rest.nkw != 0)
-        raise_new("TypeError", "filter() takes no keyword arguments");   // _PyArg_NoKeywords
-    if (rest.npos != 2) raise_new("TypeError", "filter expected 2 arguments, got " + std::to_string(rest.npos));   // PyArg_UnpackTuple
-    return filter_from(cls, rest.pos(0), rest.pos(1));
+    const bool inverse = self == Obj::of(types().filterfalse_);
+    const char* name = inverse ? "filterfalse" : "filter";
+    ClassObject* cls = positional_type(self, a, name);
+    if (a.npos != 3) raise_new("TypeError", std::string(name) + " expected 2 arguments, got " + std::to_string(a.npos - 1));
+    return filter_from(cls, a.pos(1), a.pos(2), inverse ? Kind::FilterFalse : Kind::Filter);
 }
 
-Ref filter_next(FilterObject* lz) {
-    check_native_stack(" while getting the next item of a filter object");   // a chain nested deep: D-17's RecursionError (RL-1157)
+Ref filter_next(FilterObject* lz, bool keep_true) {
+    check_native_stack(keep_true ? " while getting the next item of a filter object" : " while getting the next item of a filterfalse object");
     bool checktrue = lz->func == None() || lz->func == Obj::of(types().bool_);
+    IterNext pull = iternext_slot(lz->it);       // filter_next and filterfalse_next save this across rejected items
     while (true) {
-        Ref item = iternext(lz->it);
+        Ref item = pull(lz->it);
         if (is_end(item)) return Ref{};
         bool ok;
         if (checktrue) {
@@ -668,7 +911,7 @@ Ref filter_next(FilterObject* lz) {
             Ref good = invoke(lz->func, {item.get()});   // its error lets go of the item, then goes on
             ok = truth(good.get());              // PyObject_IsTrue(good); Py_DECREF(good)
         }
-        if (ok) return item;
+        if (ok == keep_true) return item;
     }                                            // Py_DECREF(item) before the next step
 }
 
@@ -679,7 +922,199 @@ Ref filter_reduce(Obj self, Args a) {
     return tuple_new({Obj::of(type_of(self)), args.get()});
 }
 
-// -- what the four share: PyObject_SelfIter and the slot wrapper of tp_iternext (wrap_next: StopIteration at a clean end) --
+// -- itertools.product, permutations and combinations (Modules/itertoolsmodule.c) --
+Ref product_new(Obj self, Args a) {
+    ClassObject* cls = new_wrapper_class(a, static_cast<ClassObject*>(self.object()));
+    std::int64_t repeat = 1;
+    if (a.nkw) {
+        Ref values = clinic_unpack("product", {"repeat"}, 0, 0, 1, Args{a.data + a.npos, 0, a.kwnames, a.nkw});
+        repeat = ssize_arg(static_cast<List*>(values.get().object())->items[0]);
+        if (repeat < 0) raise_new("ValueError", "repeat argument cannot be negative");
+    }
+    const std::size_t nargs = repeat == 0 ? 0 : a.npos - 1;
+    if (repeat && nargs > ssize_max / sizeof(std::int64_t) / repeat) raise_new("OverflowError", "repeat argument too large");
+    const std::size_t n = nargs * repeat;
+    std::vector<std::int64_t> indices(n);
+    Ref pools = new_tuple_of(n);
+    auto& entries = as_tuple(pools.get())->items;
+    for (std::size_t i = 0; i < nargs; ++i) entries[i] = sequence_tuple(a.pos(i + 1)).release();
+    for (std::size_t i = nargs; i < n; ++i) {
+        entries[i] = entries[i - nargs];
+        incref(entries[i]);
+    }
+    auto* p = new ProductObject(cls);
+    p->indices = std::move(indices);
+    p->pool = pools.release();
+    return own(p);
+}
+
+Ref permutations_new(Obj self, Args a) {
+    ClassObject* cls = new_wrapper_class(a, static_cast<ClassObject*>(self.object()));
+    Ref values = clinic_unpack("permutations", {"iterable", "r"}, 0, 1, 2, Args{a.data + 1, a.npos - 1, a.kwnames, a.nkw});
+    const auto& args = static_cast<List*>(values.get().object())->items;
+    Ref pool = sequence_tuple(args[0]);          // the iterable is consumed before r is checked
+    const auto n = static_cast<std::int64_t>(as_tuple(pool.get())->items.size());
+    auto r = n;
+    if (args[1] != absent() && args[1] != None()) {
+        if (!is_int(args[1])) raise_new("TypeError", "Expected int as r");
+        r = ssize_state(args[1]);
+    }
+    if (r < 0) raise_new("ValueError", "r must be non-negative");
+    std::vector<std::int64_t> indices(n), cycles(r);
+    for (std::int64_t i = 0; i < n; ++i) indices[i] = i;
+    for (std::int64_t i = 0; i < r; ++i) cycles[i] = n - i;
+    auto* p = new PermutationsObject(cls);
+    p->indices = std::move(indices);
+    p->cycles = std::move(cycles);
+    p->pool = pool.release();
+    p->stopped = r > n;
+    return own(p);
+}
+
+// The result belongs to the iterator until it dies. Copy it if a caller kept a reference, else recycle it in place.
+Tuple* pool_result(PoolIterator* p, std::size_t n) {
+    try {
+        if (p->result.is_unset()) {
+            p->result = new_tuple_of(n).release();
+        } else if (p->result.object()->refs != 1) {
+            Ref copy = tuple_copy(as_tuple(p->result)->items);
+            decref(std::exchange(p->result, copy.release()));
+        } else {
+            as_tuple(p->result)->hash = -1;
+        }
+    } catch (...) {
+        p->stopped = true;
+        throw;
+    }
+    return as_tuple(p->result);
+}
+
+void replace_item(Tuple* t, std::size_t i, Obj value) {
+    incref(value);
+    decref(std::exchange(t->items[i], value));
+}
+
+Ref product_next(ProductObject* p) {
+    if (p->stopped) return Ref{};
+    const auto& pools = as_tuple(p->pool)->items;
+    const bool first = p->result.is_unset();
+    Tuple* result = pool_result(p, pools.size());
+    if (first) {
+        for (std::size_t i = 0; i < pools.size(); ++i) {
+            const auto& pool = as_tuple(pools[i])->items;
+            if (pool.empty()) {                  // retain the partially filled tuple as product_next does
+                p->stopped = true;
+                return Ref{};
+            }
+            replace_item(result, i, pool[0]);
+        }
+        return Ref::share(p->result);
+    }
+    for (std::size_t i = pools.size(); i-- > 0;) {
+        const auto& pool = as_tuple(pools[i])->items;
+        auto& index = p->indices[i];
+        if (++index == static_cast<std::int64_t>(pool.size())) index = 0;
+        replace_item(result, i, pool[index]);
+        if (index != 0) return Ref::share(p->result);
+    }
+    p->stopped = true;
+    return Ref{};
+}
+
+Ref permutations_next(PermutationsObject* p) {
+    if (p->stopped) return Ref{};
+    auto& indices = p->indices;
+    const auto& pool = as_tuple(p->pool)->items;
+    const std::size_t n = pool.size(), r = p->cycles.size();
+    const bool first = p->result.is_unset();
+    if (!first && !n) {
+        p->stopped = true;
+        return Ref{};
+    }
+    Tuple* result = pool_result(p, r);
+    std::size_t start = 0;
+    if (!first) {
+        start = r;
+        while (true) {
+            if (start == 0) {
+                p->stopped = true;
+                return Ref{};
+            }
+            --start;
+            auto& cycle = p->cycles[start];
+            if (--cycle != 0) {
+                std::swap(indices[start], indices[n - cycle]);
+                break;
+            }
+            std::rotate(indices.begin() + start, indices.begin() + start + 1, indices.end());
+            cycle = n - start;
+        }
+    }
+    for (std::size_t i = start; i < r; ++i) replace_item(result, i, pool[indices[i]]);
+    return Ref::share(p->result);
+}
+
+Ref combinations_new(Obj self, Args a) {
+    ClassObject* cls = new_wrapper_class(a, static_cast<ClassObject*>(self.object()));
+    Ref values = clinic_unpack("combinations", {"iterable", "r"}, 0, 2, 2, Args{a.data + 1, a.npos - 1, a.kwnames, a.nkw});
+    const auto& args = static_cast<List*>(values.get().object())->items;
+    const auto r = ssize_arg(args[1]);           // the clinic converts r before the iterable is touched
+    if (r < 0) raise_new("ValueError", "r cannot be negative");
+    Ref pool = sequence_tuple(args[0]);
+    std::vector<std::int64_t> indices(r);
+    for (std::int64_t i = 0; i < r; ++i) indices[i] = i;
+    auto* p = new CombinationsObject(cls);
+    p->stopped = indices.size() > as_tuple(pool.get())->items.size();
+    p->indices = std::move(indices);
+    p->pool = pool.release();
+    return own(p);
+}
+
+Ref combinations_next(CombinationsObject* p) {
+    if (p->stopped) return Ref{};
+    const auto& pool = as_tuple(p->pool)->items;
+    auto& indices = p->indices;
+    const std::size_t r = indices.size();
+    const bool first = p->result.is_unset();
+    Tuple* result = pool_result(p, r);
+    std::size_t start = 0;
+    if (!first) {
+        start = r;
+        do {
+            if (start == 0) {
+                p->stopped = true;
+                return Ref{};
+            }
+            --start;
+        } while (indices[start] == static_cast<std::int64_t>(start + pool.size() - r));
+        ++indices[start];
+        for (std::size_t i = start + 1; i < r; ++i) indices[i] = indices[i - 1] + 1;
+    }
+    for (std::size_t i = start; i < r; ++i) replace_item(result, i, pool[indices[i]]);
+    return Ref::share(p->result);
+}
+
+Ref pool_sizeof(Obj self, Args a) {
+    noargs(a, is_kind(self, Kind::Product) ? "product.__sizeof__" : is_kind(self, Kind::Combinations) ? "combinations.__sizeof__"
+                                                                                                 : "permutations.__sizeof__");
+    return int_from_i64(static_cast<std::int64_t>(own_size(self)));
+}
+
+template<class T> void register_pool(Kind kind) {
+    destroyer(kind) = [](Object* o) {
+        auto* p = static_cast<T*>(o);
+        decref(std::exchange(p->pool, Obj{}));
+        decref(std::exchange(p->result, Obj{}));
+        detail::free_object(p);
+    };
+    detail::traverser(kind) = [](Object* o, std::vector<Object*>& out) {
+        auto* p = static_cast<T*>(o);
+        detail::visit(p->pool, out);
+        detail::visit(p->result, out);
+    };
+}
+
+// -- PyObject_SelfIter and the slot wrapper of tp_iternext (wrap_next: StopIteration at a clean end) --
 Ref self_iter(Obj self, Args a) {
     if (a.nkw != 0) raise_new("TypeError", "wrapper __iter__() takes no keyword arguments");
     if (a.npos != 0) raise_new("TypeError", "expected 0 arguments, got " + std::to_string(a.npos));
@@ -700,8 +1135,8 @@ void put_new(ClassObject* c, NativeFn fn) {      // tp_new_wrapper: a function b
     f->flags |= IMMORTAL;
     c->attrs.set(intern("__new__"), Obj::of(f));
 }
-void put_method(ClassObject* c, const char* name, NativeFn fn) {   // a method descriptor, or the slot wrapper CPython has there
-    auto* f = new Builtin(name, fn, Obj{}, Binding::Method);
+void put_method(ClassObject* c, const char* name, NativeFn fn, Binding binding = Binding::Method) {   // a method descriptor, or the slot wrapper CPython has there
+    auto* f = new Builtin(name, fn, Obj{}, binding);
     f->owner = c;
     if (cpython_attribute_kind(c, name) == "wrapper_descriptor") f->cls = types().wrapper_descriptor;
     f->flags |= IMMORTAL;
@@ -710,31 +1145,61 @@ void put_method(ClassObject* c, const char* name, NativeFn fn) {   // a method d
 
 }  // namespace
 
+CallableIteratorObject::CallableIteratorObject(Obj func, Obj stop) : Object(Kind::CallableIterator), callable(func), sentinel(stop) {
+    cls = types().callable_iterator;
+    incref(callable);
+    incref(sentinel);
+}
+
 // tp_alloc of each: an object of `c`, the type or a program's class that derives from it, its fields empty
+ProductObject::ProductObject(ClassObject* c) : PoolIterator(Kind::Product, types().product_, c) {}
+PermutationsObject::PermutationsObject(ClassObject* c) : PoolIterator(Kind::Permutations, types().permutations_, c) {}
+ReversedObject::ReversedObject(ClassObject* c) : Extensible(Kind::Reversed, types().reversed_, c) {}
 EnumerateObject::EnumerateObject(ClassObject* c) : Extensible(Kind::Enumerate, types().enumerate_, c) {}
 ZipObject::ZipObject(ClassObject* c) : Extensible(Kind::Zip, types().zip_, c) {}
 MapObject::MapObject(ClassObject* c) : Extensible(Kind::Map, types().map_, c) {}
-FilterObject::FilterObject(ClassObject* c) : Extensible(Kind::Filter, types().filter_, c) {}
+FilterObject::FilterObject(ClassObject* c, Kind k) : Extensible(k, k == Kind::Filter ? types().filter_ : types().filterfalse_, c) {}
+ChainObject::ChainObject(ClassObject* c) : Extensible(Kind::Chain, types().chain_, c) {}
+PairwiseObject::PairwiseObject(ClassObject* c) : Extensible(Kind::Pairwise, types().pairwise_, c) {}
+CombinationsObject::CombinationsObject(ClassObject* c) : PoolIterator(Kind::Combinations, types().combinations_, c) {}
 
 Ref own_iternext(Obj it) {                       // the type's tp_iternext, whatever the object's class says
     Object* o = it.object();
     switch (o->kind) {
+        case Kind::CallableIterator: return calliter_next(static_cast<CallableIteratorObject*>(o));
+        case Kind::Product: return product_next(static_cast<ProductObject*>(o));
+        case Kind::Permutations: return permutations_next(static_cast<PermutationsObject*>(o));
+        case Kind::Reversed: return reversed_next(static_cast<ReversedObject*>(o));
         case Kind::Enumerate: return enum_next(static_cast<EnumerateObject*>(o));
         case Kind::Zip: return zip_next(static_cast<ZipObject*>(o));
         case Kind::Map: return map_next(static_cast<MapObject*>(o));
-        case Kind::Filter: return filter_next(static_cast<FilterObject*>(o));
+        case Kind::Filter: return filter_next(static_cast<FilterObject*>(o), true);
+        case Kind::FilterFalse: return filter_next(static_cast<FilterObject*>(o), false);
+        case Kind::Chain: return chain_next(static_cast<ChainObject*>(o));
+        case Kind::Pairwise: return pairwise_next(static_cast<PairwiseObject*>(o));
+        case Kind::Combinations: return combinations_next(static_cast<CombinationsObject*>(o));
         case Kind::IOBase: return iobase_iternext(it);
         case Kind::StringIO: return stringio_iternext(it);
         case Kind::FileIO: case Kind::BufferedRWPair: return iobase_iternext(it);
         case Kind::Buffered: return buffered_kind_iternext(it);
         case Kind::TextIO: return textio_iternext(it);
-        default: throw std::logic_error("own_iternext: an object of none of the four types");
+        default: throw std::logic_error("own_iternext: no native iterator slot");
     }
 }
 
 void put_iterator_types(Dict* d, std::unordered_map<ClassObject*, NativeFn>& constructors) {
     Types& t = types();
     // tp_dealloc, in each one's order (the header has let go of a subclass's storage first), and tp_traverse in each one's
+    destroyer(Kind::CallableIterator) = [](Object* o) {
+        auto* it = static_cast<CallableIteratorObject*>(o);
+        calliter_clear(it);
+        detail::free_object(it);
+    };
+    destroyer(Kind::Reversed) = [](Object* o) {
+        auto* ro = static_cast<ReversedObject*>(o);
+        reversed_clear(ro);
+        detail::free_object(ro);
+    };
     destroyer(Kind::Enumerate) = [](Object* o) {   // enum_dealloc
         auto* en = static_cast<EnumerateObject*>(o);
         decref(std::exchange(en->it, Obj{}));
@@ -760,6 +1225,14 @@ void put_iterator_types(Dict* d, std::unordered_map<ClassObject*, NativeFn>& con
         decref(std::exchange(lz->it, Obj{}));
         detail::free_object(lz);
     };
+    detail::traverser(Kind::CallableIterator) = [](Object* o, std::vector<Object*>& out) {
+        auto* it = static_cast<CallableIteratorObject*>(o);
+        detail::visit(it->callable, out);
+        detail::visit(it->sentinel, out);
+    };
+    detail::traverser(Kind::Reversed) = [](Object* o, std::vector<Object*>& out) {
+        detail::visit(static_cast<ReversedObject*>(o)->seq, out);
+    };
     detail::traverser(Kind::Enumerate) = [](Object* o, std::vector<Object*>& out) {
         auto* en = static_cast<EnumerateObject*>(o);
         detail::visit(en->it, out);
@@ -781,14 +1254,19 @@ void put_iterator_types(Dict* d, std::unordered_map<ClassObject*, NativeFn>& con
         detail::visit(lz->it, out);
         detail::visit(lz->func, out);
     };
+    put_new(t.reversed_, reversed_new);
     put_new(t.enumerate_, enumerate_new);
     put_new(t.zip_, zip_new);
     put_new(t.map_, map_new);
     put_new(t.filter_, filter_new);
-    for (ClassObject* c : {t.enumerate_, t.zip_, t.map_, t.filter_}) {
+    for (ClassObject* c : {t.callable_iterator, t.reversed_, t.enumerate_, t.zip_, t.map_, t.filter_}) {
         put_method(c, "__iter__", self_iter);
         put_method(c, "__next__", next_wrapper);
     }
+    put_method(t.callable_iterator, "__reduce__", calliter_reduce);
+    put_method(t.reversed_, "__length_hint__", reversed_len);
+    put_method(t.reversed_, "__reduce__", reversed_reduce);
+    put_method(t.reversed_, "__setstate__", reversed_setstate);
     put_method(t.enumerate_, "__reduce__", enum_reduce);
     put_method(t.zip_, "__reduce__", zip_reduce);
     put_method(t.zip_, "__setstate__", zip_setstate);
@@ -796,12 +1274,76 @@ void put_iterator_types(Dict* d, std::unordered_map<ClassObject*, NativeFn>& con
     put_method(t.map_, "__setstate__", map_setstate);
     put_method(t.filter_, "__reduce__", filter_reduce);
     // the type's own call (tp_vectorcall; zip has none, and its call is zip_new's with object_init after it, which does nothing)
+    constructors[t.reversed_] = reversed_vectorcall;
     constructors[t.enumerate_] = enumerate_vectorcall;
     constructors[t.zip_] = zip_call;
     constructors[t.map_] = map_vectorcall;
     constructors[t.filter_] = filter_vectorcall;
-    for (auto [name, cls] : {std::pair<const char*, ClassObject*>{"enumerate", t.enumerate_}, {"zip", t.zip_}, {"map", t.map_}, {"filter", t.filter_}})
+    for (auto [name, cls] : {std::pair<const char*, ClassObject*>{"reversed", t.reversed_}, {"enumerate", t.enumerate_},
+                             {"zip", t.zip_}, {"map", t.map_}, {"filter", t.filter_}})
         dict_set(d, Obj::of(intern(name)), Obj::of(cls));
+}
+
+// Types made on import, in the prelude's namespace so __all__ publishes them in the module's order.
+void put_itertools_types(Dict* ns) {
+    Types& t = types();
+    if (t.product_ == nullptr) {
+        register_pool<ProductObject>(Kind::Product);
+        register_pool<PermutationsObject>(Kind::Permutations);
+        register_pool<CombinationsObject>(Kind::Combinations);
+        destroyer(Kind::Chain) = [](Object* o) {
+            auto* p = static_cast<ChainObject*>(o);
+            decref(std::exchange(p->active, Obj{}));
+            decref(std::exchange(p->source, Obj{}));
+            detail::free_object(p);
+        };
+        detail::traverser(Kind::Chain) = [](Object* o, std::vector<Object*>& out) {
+            auto* p = static_cast<ChainObject*>(o);
+            detail::visit(p->source, out);
+            detail::visit(p->active, out);
+        };
+        destroyer(Kind::Pairwise) = [](Object* o) {
+            auto* p = static_cast<PairwiseObject*>(o);
+            pairwise_clear(p);
+            decref(std::exchange(p->result, Obj{}));
+            detail::free_object(p);
+        };
+        detail::traverser(Kind::Pairwise) = [](Object* o, std::vector<Object*>& out) {
+            auto* p = static_cast<PairwiseObject*>(o);
+            detail::visit(p->it, out);
+            detail::visit(p->old, out);
+            if (p->result_tracked) detail::visit(p->result, out);
+        };
+        destroyer(Kind::FilterFalse) = destroyer(Kind::Filter);
+        detail::traverser(Kind::FilterFalse) = detail::traverser(Kind::Filter);
+        auto make = [&](const char* name, NativeFn ctor) {
+            auto* c = builtin_type(name, {t.object});
+            c->name_prefix = std::string_view("itertools.").size();
+            c->qualname = c->name.substr(c->name_prefix);
+            put_new(c, ctor);
+            present_methods(c);                 // tp_getattro = PyObject_GenericGetAttr
+            put_method(c, "__iter__", self_iter);
+            put_method(c, "__next__", next_wrapper);
+            if (ctor == chain_new) put_method(c, "from_iterable", chain_from_iterable, Binding::ClassMethod);
+            if (cpython_has(name, "__sizeof__")) put_method(c, "__sizeof__", pool_sizeof);
+            present_builtin_class(c);
+            if (ctor == chain_new) {            // chain_methods includes __class_getitem__ before type_ready sets __doc__
+                const Str* doc = BELLA_NAME("__doc__");
+                c->attrs.set(doc, c->attrs.pop(doc));
+            }
+            c->attrs.set(BELLA_NAME("__module__"), Obj::of(intern("itertools")));
+            c->bump();
+            return c;
+        };
+        t.chain_ = make("itertools.chain", chain_new);
+        t.combinations_ = make("itertools.combinations", combinations_new);
+        t.filterfalse_ = make("itertools.filterfalse", filter_new);
+        t.pairwise_ = make("itertools.pairwise", pairwise_new);
+        t.permutations_ = make("itertools.permutations", permutations_new);
+        t.product_ = make("itertools.product", product_new);
+    }
+    for (ClassObject* c : {t.chain_, t.combinations_, t.filterfalse_, t.pairwise_, t.permutations_, t.product_})
+        dict_set(ns, Obj::of(intern(c->qualname)), Obj::of(c));
 }
 
 void put_iterating_builtins(Dict* d) {          // make_builtins' put_builtin, for these

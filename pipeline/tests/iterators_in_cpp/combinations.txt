@@ -1,0 +1,11 @@
+combinations = itertools.combinations
+for n in range(8):
+    for r in range(n + 2):
+        exercise(combinations(iterable=range(n), r=r))
+active = combinations("ab", 1)
+print(list(combinations(Source(None), Index())))
+for f in (lambda: combinations(), lambda: combinations("a", 1, r=2), lambda: combinations("a", 0.1),
+          lambda: combinations(Source("fail"), -1), lambda: combinations(Source("fail"), 2**64)):
+    attempt(f, "combinations", "float")
+lifetime(lambda: combinations(marks("c"), 1))
+print("done")

@@ -1368,6 +1368,13 @@ ClassObject* builtin_of(Obj v) {
         case Kind::Set: return static_cast<SetObject*>(v.object())->frozen ? types().frozenset : types().set;
         case Kind::Bytes: return types().bytes;
         case Kind::ByteArray: return types().bytearray;
+        case Kind::Reversed: return types().reversed_;
+        case Kind::Chain: return types().chain_;
+        case Kind::Pairwise: return types().pairwise_;
+        case Kind::FilterFalse: return types().filterfalse_;
+        case Kind::Combinations: return types().combinations_;
+        case Kind::Product: return types().product_;
+        case Kind::Permutations: return types().permutations_;
         case Kind::Enumerate: return types().enumerate_;
         case Kind::Zip: return types().zip_;
         case Kind::Map: return types().map_;
@@ -2153,6 +2160,20 @@ Ref str_subscript(Obj self, Obj key) {
     for (std::int64_t i = 0, k = start; i < n; ++i, k += step) out += s->at(static_cast<std::size_t>(k));
     return str_from_codepoints(out);
 }
+// PySequence_GetItem. Both iterator callers have nonnegative indices (reversed
+// stops before -1). Only sq_item is eligible, even if seq itself is a class.
+// The old-protocol iterator gives the method an output for its end (SeqEnd).
+Ref sequence_item(Obj seq, std::int64_t index, SeqEnd* end) {
+    if (!has_sq_item(seq)) {
+        auto name = name_cut(type_of(seq)->name, 200);
+        if (!type_lookup(type_of(seq), BELLA_NAME("__getitem__")).is_unset())
+            raise_new("TypeError", name + " is not a sequence");
+        raise_new("TypeError", "'" + name + "' object does not support indexing");
+    }
+    if (index < 0 && !type_lookup(type_of(seq), BELLA_NAME("__len__")).is_unset())
+        index += length_value(i_sequence_size(Obj{}, Args{&seq, 1}).get());
+    return call_special(seq, "__getitem__", {int_from_i64(index).get()}, nullptr, end);
+}
 static Ref getitem_impl(Obj obj, Obj given, SeqEnd* end) {
     const Ref index = check_sequence_key(obj, given, BELLA_NAME("__getitem__"));
     const Obj key = index.get().is_unset() ? given : index.get();
@@ -2397,7 +2418,7 @@ Ref iter(Obj obj) {
                                        fully_qualified_name(type_of(r.get())));
         return r;
     }
-    if (has_sq_item(obj)) return own(new Iterator(Iterator::SeqIt, obj));
+    if (is_sequence(obj)) return own(new Iterator(Iterator::SeqIt, obj));
     raise_new("TypeError", "'" + name_cut(type_of(obj)->name, 200) + "' object is not iterable");
 }
 
@@ -2477,10 +2498,9 @@ Ref iterator_next(Obj itv) {
         }
         case Iterator::SeqIt: {                  // the old protocol: __getitem__(0), (1)... until IndexError
             if (it->pos == INT64_MAX) raise_new("OverflowError", "iter index too large");   // iter_iternext; __setstate__ can put it there
-            Ref index = int_from_i64(it->pos);
             try {
                 SeqEnd end;                      // a recursive step has its own output, never this one
-                Ref v = getitem_impl(it->seq, index.get(), &end);
+                Ref v = sequence_item(it->seq, it->pos, &end);
                 if (!end.error) {
                     ++it->pos;
                     return v;
@@ -2547,15 +2567,45 @@ Ref iterator_next(Obj itv) {
 }
 }  // namespace
 
+// update_one_slot: inheriting a native wrapper (also copying it onto a
+// subclass) installs the native function. slot_tp_iternext, in contrast,
+// looks up __next__ afresh each time, even if it has since disappeared.
+Ref IterNext::operator()(Obj it) const {
+    return native ? native(it) : call_as_method(written, it, {});
+}
+IterNext iternext_slot(Obj it) {
+    if (is_kind(it, Kind::Iterator)) return {iterator_next};
+    if (is_kind(it, Kind::Generator)) return {gen_next};
+    const Str* name = BELLA_NAME("__next__");
+    Obj next = type_lookup(type_of(it), name);
+    if (it.is_object() && own_iternext_kind(it.object()->kind) &&
+        (!is_subclass_instance(it) || next == type_lookup(builtin_of(it), name)))
+        return {own_iternext};
+    if (is_kind(next, Kind::Builtin) && type_of(next) == types().wrapper_descriptor) {
+        auto* method = static_cast<Builtin*>(next.object());
+        if (!method->written.get().is_unset() && method->name == "__next__" &&
+            is_subclass(type_of(it), method->owner) && immutable_type(method->owner))
+            return {nullptr, next};
+    }
+    if (next.is_unset())
+        return {[](Obj v) -> Ref { raise_new("TypeError", "'" + name_cut(type_of(v)->name, 200) + "' object is not iterable"); }};
+    return {[](Obj v) {
+        bool found = false;
+        Ref item = call_special(v, "__next__", {}, &found);
+        if (!found) raise_new("AttributeError", "__next__");
+        return item;
+    }};
+}
+
 Ref iternext(Obj itv) {
     if (is_kind(itv, Kind::Iterator)) return iterator_next(itv);
-    // enumerate, zip, map and filter, unless the object's class has a __next__ of its own (slot_tp_iternext)
+    // A native iterator, unless the object's class has a __next__ of its own (slot_tp_iternext)
     if (itv.is_object() && own_iternext_kind(itv.object()->kind) && !overridden(itv, "__next__")) return own_iternext(itv);
     if (is_kind(itv, Kind::Generator)) return gen_next(itv);   // gen_iternext: Unset when it returned None
     bool has = false;                            // slot_tp_iternext: __next__, whose StopIteration is the caller's to see
     Ref v = call_special(itv, "__next__", {}, &has);
     if (has) return v;
-    raise_new("TypeError", "'" + name_cut(type_of(itv)->name, 200) + "' object is not an iterator");
+    raise_new("TypeError", "'" + name_cut(type_of(itv)->name, 200) + "' object is not iterable");
 }
 
 Ref for_next(Obj itv) {                          // FOR_ITER: a StopIteration the iterator raised ends the loop as its end does
@@ -2571,13 +2621,13 @@ Ref for_next(Obj itv) {                          // FOR_ITER: a StopIteration th
 // ---- what a built-in iterator answers about itself: __length_hint__, __reduce__ and __setstate__ ----
 // One function for each name, over the iterator's kind; the receiver is an iterator of the type the method was taken from
 // (a method descriptor checks that), and none of these types has subclasses.
-namespace {
 std::int64_t ssize_state(Obj v) {                // PyLong_AsSsize_t: an int itself, which an object with __index__ is not
     if (!is_int(v)) raise_new("TypeError", "an integer is required");
     std::int64_t x;
     if (!int_fits_i64(v, x)) raise_new("OverflowError", "Python int too large to convert to C ssize_t");
     return x;
 }
+namespace {
 std::int64_t sequence_size(const Iterator* it) {   // of a list's, a tuple's, a str's and a bytes-like's iterator
     switch (it->of) {
         case Iterator::TupleIt: return static_cast<std::int64_t>(static_cast<Tuple*>(it->seq.object())->items.size());
@@ -2612,7 +2662,7 @@ Ref iterator_length_hint(Obj self, Args a) {
         case Iterator::ListRevIt: return count(sequence_size(it) < it->pos + 1 ? 0 : it->pos + 1);   // listreviter_len
         case Iterator::SeqIt: {                      // iter_len: the sequence's length now, if its type has one
             if (type_lookup(type_of(it->seq), BELLA_NAME("__len__")).is_unset()) return Ref::share(Obj::of(NOTIMPLEMENTED));
-            Ref size = invoke(builtin("len").get(), {it->seq});
+            Ref size = i_sequence_size(Obj{}, Args{&it->seq, 1});
             std::int64_t n = 0;
             int_fits_i64(size.get(), n);
             return count(n - it->pos);              // iter_len reads the current index even if __len__ exhausted it
@@ -2623,31 +2673,32 @@ Ref iterator_length_hint(Obj self, Args a) {
 Ref iterator_reduce(Obj self, Args a) {
     noargs(a, type_of(self)->name + ".__reduce__");
     auto* it = static_cast<Iterator*>(self.object());
-    // E-06: the builtins' `iter` and `reversed` are the ones the program began with (_PyEval_GetBuiltin)
-    auto over = [](const char* by, Ref of) { Ref args = tuple_new({of.get()}); return tuple_new({builtin(by).get(), args.get()}); };
-    auto at = [](const char* by, Obj seq, Obj state) { Ref args = tuple_new({seq}); return tuple_new({builtin(by).get(), args.get(), state}); };
-    auto standing = [&](const char* by) { Ref index = int_from_i64(it->pos); return at(by, it->seq, index.get()); };
-    bool live = !it->seq.is_unset();
+    // _PyEval_GetBuiltin may run Python. List, tuple, str, bytes and old
+    // protocol reductions read their position only after the lookup. Range
+    // and table iterators first construct the remaining range or list.
+    auto over = [](Obj by, Ref of) { Ref args = tuple_new({of.get()}); return tuple_new({by, args.get()}); };
+    auto at = [](Obj by, Obj seq, Obj state) { Ref args = tuple_new({seq}); return tuple_new({by, args.get(), state}); };
+    if (!of_a_table(it) && it->of != Iterator::RangeIt && it->of != Iterator::LongRangeIt) {
+        Ref by = eval_builtin(it->of == Iterator::ListRevIt ? BELLA_NAME("reversed") : BELLA_NAME("iter"));
+        if (!it->seq.is_unset() && it->pos >= 0) return at(by.get(), it->seq, int_from_i64(it->pos).get());
+        if (it->of == Iterator::ListIt || it->of == Iterator::ListRevIt) return over(by.get(), list_new({}));
+        if (it->of == Iterator::StrIt) return over(by.get(), str_new(""));
+        return over(by.get(), tuple_new({}));
+    }
     switch (it->of) {
-        case Iterator::ListIt: return live && it->pos >= 0 ? standing("iter") : over("iter", list_new({}));           // listiter_reduce_general
-        case Iterator::ListRevIt: return live && it->pos >= 0 ? standing("reversed") : over("reversed", list_new({}));
-        case Iterator::StrIt: return live ? standing("iter") : over("iter", str_new(""));                             // unicodeiter_reduce
-        case Iterator::BytesIt: return live && it->pos >= 0 ? standing("iter") : over("iter", tuple_new({}));         // striter_reduce, bytearrayiter_reduce
-        case Iterator::TupleIt:
-        case Iterator::SeqIt: return live ? standing("iter") : over("iter", tuple_new({}));                           // tupleiter_reduce, iter_reduce
         case Iterator::RangeIt: {                    // range_iterator___reduce___impl: the range of what is left, in C longs
             auto* r = static_cast<Range*>(it->seq.object());
             auto from = [&](std::int64_t n) { return static_cast<std::int64_t>(static_cast<std::uint64_t>(r->start) + static_cast<std::uint64_t>(n) * static_cast<std::uint64_t>(r->step)); };
             Ref left = own(new Range(from(it->pos), from(r->length), r->step));
-            return at("iter", left.get(), None());
+            return at(eval_builtin(BELLA_NAME("iter")).get(), left.get(), None());
         }
         case Iterator::LongRangeIt: {
             Ref left = long_range_left(static_cast<List*>(it->seq.object())->items);
-            return at("iter", left.get(), None());
+            return at(eval_builtin(BELLA_NAME("iter")).get(), left.get(), None());
         }
         default: {                                   // dictiter_reduce, setiter_reduce: a copy of the iterator run to its end, this one left where it is
             Ref left = list_new({});
-            if (live) {
+            if (!it->seq.is_unset()) {
                 auto* copy = new Iterator(it->of, it->seq);
                 Ref held = own(copy);
                 copy->pos = it->pos;
@@ -2663,7 +2714,7 @@ Ref iterator_reduce(Obj self, Args a) {
                 } lent(it, copy);
                 for (Ref v = for_next(held.get()); !is_end(v); v = next_after(v, held.get())) list_append(left.get(), v.get());
             }
-            return over("iter", std::move(left));
+            return over(eval_builtin(BELLA_NAME("iter")).get(), std::move(left));
         }
     }
 }
@@ -3005,7 +3056,8 @@ std::int64_t length_hint(Obj v) {
         }
         return -1;
     }
-    if (!is_heap_obj(v) && !is_subclass_instance(v)) return -1;
+    // reversed_len asks its sequence for its length, even when the iterator itself is the exact native type.
+    if (!is_kind(v, Kind::Reversed) && !is_heap_obj(v) && !is_subclass_instance(v)) return -1;
     if (!type_lookup(type_of(v), BELLA_NAME("__len__")).is_unset()) {
         try {
             Ref r = call_special(v, "__len__", {});

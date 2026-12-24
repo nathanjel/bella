@@ -159,8 +159,43 @@ struct Iterator : Object {                       // the C++ types' iterators
     Obj result;                                  // owned: a dict's item iterator's own pair (di_result), given again while nothing else holds it (RL-584); Unset for the others
     Iterator(Of o, Obj s);
 };
+struct CallableIteratorObject : Object {         // Objects/iterobject.c: calliterobject, a final type
+    Obj callable, sentinel;                      // owned, both Unset once exhausted
+    CallableIteratorObject(Obj func, Obj stop);
+};
 // The iterating builtins' types, as CPython's structs (Objects/enumobject.c, Python/bltinmodule.c; D14, the author's A of
 // 2026-12-06): a program's class may derive from each (Extensible), and their functions are runtime/src/iterating.cpp's
+// Modules/itertoolsmodule.c: the pool and most recent result are both owned, including after exhaustion.
+struct PoolIterator : Extensible {
+    Obj pool, result;                           // product's pool is a tuple of pools
+    std::vector<std::int64_t> indices;
+    bool stopped = false;
+    PoolIterator(Kind k, ClassObject* base, ClassObject* cls) : Extensible(k, base, cls) {}
+};
+struct ProductObject : PoolIterator {
+    explicit ProductObject(ClassObject* c);
+};
+struct PermutationsObject : PoolIterator {
+    std::vector<std::int64_t> cycles;           // its length is r
+    explicit PermutationsObject(ClassObject* c);
+};
+struct CombinationsObject : PoolIterator {
+    explicit CombinationsObject(ClassObject* c);
+};
+struct ChainObject : Extensible {
+    Obj source, active;                         // owned: iterator of iterables and current iterator
+    explicit ChainObject(ClassObject* c);
+};
+struct PairwiseObject : Extensible {
+    Obj it, old, result;                        // owned: input iterator, previous value and reusable pair
+    bool result_tracked = false;                // _PyTuple_FromPairSteal(None, None) until the first _PyTuple_Recycle
+    explicit PairwiseObject(ClassObject* c);
+};
+struct ReversedObject : Extensible {            // reversedobject
+    std::int64_t index = -1;
+    Obj seq;                                    // owned until the first unsuccessful next
+    explicit ReversedObject(ClassObject* c);
+};
 struct EnumerateObject : Extensible {           // enumobject
     std::int64_t index = 0;                      // en_index: the next count while it is below PY_SSIZE_T_MAX
     Obj it;                                      // en_sit, owned
@@ -184,7 +219,7 @@ struct MapObject : Extensible {                 // mapobject
 struct FilterObject : Extensible {              // filterobject
     Obj func;                                    // owned
     Obj it;                                      // owned
-    explicit FilterObject(ClassObject* c);
+    explicit FilterObject(ClassObject* c, Kind k = Kind::Filter);   // filterfalse has the same layout
 };
 // iobase: an object of one of _io's base classes, or of a class that derives from them (the io classes the prelude still writes
 // in Python, the standard library's, the program's). Its dict and weak references are the attribute storage, its own as well
@@ -503,7 +538,8 @@ struct Types {
         *method_descriptor, *classmethod_descriptor, *wrapper_descriptor, *method_wrapper, *builtin_method, *getset_descriptor, *member_descriptor, *super_, *lazy_import, *mappingproxy, *slice, *iterator, *set,
         *frozenset, *set_iterator, *dict_keys, *dict_values, *dict_items, *dict_valueiterator, *dict_itemiterator,
         *bytes, *bytearray, *bytes_iterator, *bytearray_iterator, *memoryview, *list_reverseiterator, *code, *str_ascii_iterator,
-        *enumerate_, *zip_, *map_, *filter_,
+        *callable_iterator, *reversed_, *enumerate_, *zip_, *map_, *filter_,
+        *product_, *permutations_, *combinations_, *chain_, *pairwise_, *filterfalse_,
         *io_base_, *raw_io_base_, *buffered_io_base_, *text_io_base_,   // _io's base classes (D15)
         *string_io_, *file_io_, *buffered_reader_, *buffered_writer_, *buffered_random_, *buffered_rwpair_, *text_io_wrapper_, *nl_decoder_;
     // _datetime's, made when it is first imported (runtime/src/datetime.cpp)
@@ -639,6 +675,7 @@ Ref b_sorted(Obj, Args a);
 void put_iterating_builtins(Dict* d);           // min, max, sum, any, all (iterating.cpp)
 // enumerate, zip, map, filter: their types' methods, calls and deaths, and their names in the builtins (iterating.cpp)
 void put_iterator_types(Dict* d, std::unordered_map<ClassObject*, NativeFn>& constructors);
+void put_itertools_types(Dict* ns);             // at the module's first import, before its prelude runs
 void put_io_bases();                             // _io's base classes: their methods, getsets and deaths (io.cpp)
 Ref iobase_iternext(Obj self);                   // iobase_iternext: readline, the end at an empty line with nothing raised
 Ref stringio_iternext(Obj self);                 // stringio_iternext: its own readline, or a subclass's
@@ -1517,6 +1554,8 @@ inline void delete_module_name(Module* m, Layout* layout, std::size_t i, const S
     if (m->locals != nullptr) delete_name(Obj::of(m->locals), name);
     else delete_global(m, layout, i, name);
 }
+Ref eval_builtin(const Str* name);                          // _PyEval_GetBuiltin in the calling frame
+Ref i_eval_builtin(Obj, Args a);
 Ref builtin(const char* name);                               // the interpreter's own builtin
 
 // ---- operations ----
@@ -1915,10 +1954,19 @@ Ref for_next(Obj it);                                        // FOR_ITER: Unset 
 // tp_iternext: the item; Unset at a clean end; an error raised as the iterator raised it, a StopIteration of a __next__ of the
 // program's among them (PyIter_Next's NULL with or without an error set). zip, map and enumerate pass on their iterators' ends
 // so, and next() shows the StopIteration that ended them; a C++ iterator's end throws nothing
+Ref sequence_item(Obj seq, std::int64_t index, SeqEnd* end = nullptr);             // PySequence_GetItem, no class subscription
+struct IterNext {
+    Ref (*native)(Obj);
+    Obj written{};                                           // __next__ wrapper owned by an immutable prelude type
+    Ref operator()(Obj it) const;
+};
+IterNext iternext_slot(Obj it);                             // save tp_iternext for a loop within a single call
 Ref iternext(Obj it);
-Ref own_iternext(Obj it);                                    // enumerate's, zip's, map's and filter's tp_iternext (iterating.cpp)
+Ref own_iternext(Obj it);                                    // native tp_iternext (iterating.cpp)
 inline bool own_iternext_kind(Kind k) {
-    return k == Kind::Enumerate || k == Kind::Zip || k == Kind::Map || k == Kind::Filter || k == Kind::IOBase || k == Kind::StringIO ||
+    return k == Kind::CallableIterator || k == Kind::Reversed || k == Kind::Enumerate || k == Kind::Zip || k == Kind::Map || k == Kind::Filter ||
+           k == Kind::Product || k == Kind::Permutations || k == Kind::Combinations || k == Kind::Chain || k == Kind::Pairwise || k == Kind::FilterFalse ||
+           k == Kind::IOBase || k == Kind::StringIO ||
            k == Kind::FileIO || k == Kind::Buffered || k == Kind::BufferedRWPair || k == Kind::TextIO;
 }
 Ref iobase_iter(Obj self);                       // iobase_iter: the closed check, then the object itself (io.cpp)
@@ -2279,6 +2327,7 @@ ClassObject* observed_type(Obj v);
 // PyNumber_AsSsize_t(v, overflow): int, bool, __index__; beyond 64 bits it raises that exception
 std::int64_t index_value(Obj v, const char* overflow = "OverflowError");
 // a clinic's argument: Py_ssize_t and int, whose OverflowError words it their own way (_PyNumber_Index, PyLong_AsSsize_t, PyLong_AsInt)
+std::int64_t ssize_state(Obj v);                             // PyLong_AsSsize_t: accepts only an int
 std::int64_t ssize_arg(Obj v);
 int c_int_arg(Obj v);
 std::int64_t length_value(Obj v);                            // a __len__ result as len() and truth take it

@@ -672,10 +672,8 @@ def test_a_caught_exception_goes_on_through_rethrow() -> None:
 
 def test_no_prelude_walks_a_types_mro_itself() -> None:
     """RL-644: `type(value).__mro__` and `vars(klass)` are attributes of a class, which its metaclass answers first. The
-    walk is the runtime's (`_has_slot`, `_type_lookup`, `_lookup_special`); a prelude that CPython runs too keeps a stand-in
-    under `except NameError`, read from `type`'s own descriptors."""
-    allowed = {"iterating.py"}                   # its stand-in for CPython's run (runtime/tests/test_prelude.py)
-    walks = {p.name: n for p in sorted((ROOT / "runtime" / "prelude").glob("*.py")) if p.name not in allowed
+    walk is the runtime's (`_has_slot`, `_type_lookup`, `_lookup_special`)."""
+    walks = {p.name: n for p in sorted((ROOT / "runtime" / "prelude").glob("*.py"))
              if (n := len(re.findall(r"\)\.__mro__\b|\bcls\.__mro__\b", p.read_text(encoding="utf-8"))))}
     assert not walks, f"a walk of a type's MRO written in a prelude: {walks}"
 

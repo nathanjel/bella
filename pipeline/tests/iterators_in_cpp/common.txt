@@ -1,0 +1,54 @@
+# mypy: ignore-errors
+import copy
+import gc
+import operator
+import sys
+import weakref
+
+def attempt(f, *names):
+    try:
+        value = f()
+    except Exception as e:
+        print(type(e).__name__, [n for n in names if n in str(e)], e.args if isinstance(e, StopIteration) else ())
+    else:
+        print("returned", value)
+
+def delegate(it):
+    print("delegated", (yield from it))
+
+def consume(make):
+    # Every factory supplies two values. Exercise both ends of each entry point.
+    it = make()
+    cls = type(it)
+    print(cls.__name__, cls.__module__, cls.__doc__, iter(it) is it, type(it.__sizeof__()).__name__)
+    for name in ("__iter__", "__next__", "__reduce__", "__setstate__", "__length_hint__", "__sizeof__"):
+        print(name, name in vars(cls))
+    print(operator.length_hint(it, 99), next(it), it.__next__(), operator.length_hint(it, 99))
+    for _ in range(2):
+        attempt(lambda: next(it))
+        attempt(it.__next__)
+        print(next(it, "over"), list(it), operator.length_hint(it, 99))
+    print([x for x in make()], list(make()), list(delegate(make())), list(zip(make(), range(3))))
+    a, b = make()
+    print(a, b)
+    attempt(lambda: weakref.ref(make())() is None, cls.__name__)
+    attempt(lambda: make().__length_hint__(), cls.__name__)
+
+class Mark:
+    def __init__(self, label):
+        self.label = label
+    def __del__(self):
+        print("drop", self.label, type(sys.exception()).__name__)
+
+def cycle(make):
+    class Link:
+        __slots__ = ("it",)
+        def __del__(self):
+            print("cycle", type(self.it).__name__)
+        def __call__(self):
+            return 1
+    gc.collect()
+    link = Link()
+    link.it = make(link)
+    del link
+    print("collected", gc.collect())

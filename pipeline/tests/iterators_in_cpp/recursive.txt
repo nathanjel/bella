@@ -1,0 +1,19 @@
+# The callable itself can exhaust the iterator. A cleared sentinel is different from None.
+def recursive(stop, outer):
+    n = 0
+    def send():
+        nonlocal n
+        n += 1
+        if n == 1:
+            print("inner", next(it, "over"))
+            return outer
+        if stop:
+            raise StopIteration("inner")
+        return 0
+    it = iter(send, 0)
+    print("outer", next(it, "over"), next(it, "over"))
+
+for stop in (False, True):
+    for outer in (None, 0, 5):
+        recursive(stop, outer)
+print("done")

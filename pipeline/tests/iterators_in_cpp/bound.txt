@@ -1,0 +1,31 @@
+import copyreg
+from itertools import chain, product
+try:
+    class View(chain,chain):
+        pass
+except TypeError as e:
+    print(e)
+import itertools as t
+import weakref
+import operator
+import sys
+import types
+def finish(r):
+    if isinstance(r,type):
+        return r.__module__,r.__name__
+    if isinstance(r,tuple):
+        return tuple(type(v).__name__ for v in r)
+    if r is None or isinstance(r,(str,int,dict,list)):
+        return r
+    return type(r).__name__
+def check(action):
+    try:
+        print(finish(action()))
+    except Exception as e:
+        print(type(e).__name__,str(e))
+for i,x in enumerate((iter(int,0),reversed(()),t.product(),t.permutations(()),t.combinations((),0),t.chain(),t.pairwise(()),t.filterfalse(None,()))):
+    c=type(x)
+    print(i)
+    for name in ('__module__','__name__','__qualname__','__base__','__bases__','__annotations__','__annotate__','__abstractmethods__','__match_args__','__static_attributes__','__firstlineno__','__parameters__','__type_params__'):
+        print(name)
+        check(lambda:getattr(c,name))

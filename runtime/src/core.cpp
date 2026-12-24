@@ -79,6 +79,8 @@ Types& types() {
         x.module = builtin_type("module", {x.object});
         x.traceback = builtin_type("traceback", {x.object});
         x.code = builtin_type("code", {x.object});
+        x.callable_iterator = builtin_type("callable_iterator", {x.object});
+        x.reversed_ = builtin_type("reversed", {x.object});
         x.enumerate_ = builtin_type("enumerate", {x.object});   // D14: the iterating builtins' types (iterating.cpp)
         x.zip_ = builtin_type("zip", {x.object});
         x.map_ = builtin_type("map", {x.object});

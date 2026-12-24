@@ -1,0 +1,71 @@
+import itertools
+
+def check_stream(cls, args):
+    consume(lambda: cls(*args))
+    class Child(cls):
+        def __next__(self):
+            print("child", self.label)
+            return super().__next__()
+    class Other(cls):
+        def __iter__(self):
+            return iter((42,))
+    for t in (Child, Other):
+        it = t(*args)
+        it.label = "ok"
+        print(weakref.ref(it)() is it, next(it), list(it), next(it, "over"))
+    it = cls(*args)
+    attempt(lambda: cls(*args, bad=1), cls.__name__)
+    for _ in range(2):
+        attempt(lambda: it.__reduce__()[0].__name__, cls.__name__)
+        attempt(lambda: type(copy.copy(it)).__name__, cls.__name__)
+        print(list(it))
+
+class Input(Mark):
+    def __init__(self, mode, when=0):
+        self.label = "input"
+        self.i = 0
+        self.mode = mode
+        self.when = when
+    def __iter__(self):
+        print("iter")
+        if self.mode == "iter":
+            raise ValueError
+        return self
+    def __next__(self):
+        i = self.i
+        self.i += 1
+        print("take", i)
+        if i == self.when:
+            if self.mode == "fail":
+                raise KeyError
+            if self.mode == "stop":
+                raise StopIteration("inner")
+            if self.mode == "nested":
+                print("inside", next(active, "over"))
+        if i >= 4:
+            raise StopIteration("end")
+        return i
+
+def exercise(make):
+    global active
+    for mode in ("iter", "fail", "stop", "nested"):
+        for when in range(4):
+            print(mode, when)
+            try:
+                active = make(Input(mode, when))
+            except ValueError:
+                print("iter failed")
+                continue
+            for _ in range(6):
+                attempt(lambda: next(active))
+            print(next(active, "over"))
+            del active
+    try:
+        active = make(Input("fail", 1))
+        list(active)
+    except KeyError as e:
+        kept = e
+    print("held")
+    del active, kept
+    gc.collect()
+    print("released")

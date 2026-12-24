@@ -1,0 +1,30 @@
+from itertools import chain
+
+check_stream(chain, ((), (1,), (), (2,)))
+exercise(lambda it: chain(it, (6,)))
+for f in (lambda: chain.from_iterable(), lambda: chain.from_iterable(1), lambda: chain.from_iterable([], []),
+          lambda: chain.from_iterable(iterable=[]), lambda: chain.from_iterable(Input("iter"))):
+    attempt(f, "chain", "int")
+print(list(chain()), list(chain.from_iterable(["ab", "", "cd"])))
+class Sub(chain):
+    def __init__(self, *args, x):
+        print("init", x)
+print(list(Sub([1], x=4)), type(Sub.from_iterable([])) is Sub)
+class Outer(Input):
+    def __next__(self):
+        return [super().__next__()]
+for mode in ("fail", "stop"):
+    it = chain.from_iterable(Outer(mode, 1))
+    print(next(it))
+    attempt(lambda: next(it))
+    print(list(it))
+for bad in (42, Input("iter")):
+    it = chain.from_iterable([[1], bad, [2]])
+    print(next(it))
+    attempt(lambda: next(it), "int")
+    print(list(it))
+del bad
+it = chain.from_iterable([Input("normal"), Mark("pending")])
+print(next(it))
+del it
+print("done")

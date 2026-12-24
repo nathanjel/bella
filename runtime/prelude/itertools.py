@@ -1,4 +1,4 @@
-"""itertools, in Python, from Modules/itertoolsmodule.c line by line (CPython's is built in).
+"""The Python part of itertools (Modules/itertoolsmodule.c). The native types are in runtime/src/iterating.cpp.
 
 Compiled into the runtime and run at the first import, in a namespace of its own: what a program
 sees is the module `fill_itertools` makes from `__all__` (runtime/src/imports.cpp), so that nothing
@@ -41,6 +41,14 @@ except NameError:
 
     def _missing(*args: object) -> Any:
         raise ImportError("this file needs the runtime's primitives")
+
+    # Native classes supplied before the module runs (put_itertools_types).
+    chain: type
+    combinations: type
+    filterfalse: type
+    pairwise: type
+    permutations: type
+    product: type
 
     _bella_new_instance: Callable[..., Any] = _missing
     _number_index: Callable[..., int] = _missing
@@ -227,63 +235,6 @@ class batched:
                 raise StopIteration
             raise ValueError("batched(): incomplete batch")
         return tuple(items)
-
-
-# ---- pairwise ----
-class pairwise:
-    __slots__ = ("_it", "_old", "_result")
-
-    def __new__(cls, *args: object, **kwds: object) -> object:
-        _new_no_keywords(cls, pairwise, "pairwise", kwds)
-        _positional("pairwise", args, 1, 1)
-        it = iter(args[0])  # type: ignore[call-overload]
-        self = _bella_new_instance(cls)
-        self._it = it
-        self._old = _ABSENT
-        self._result = tuple([None, None])       # its own, to be recycled: a constant could not be
-        return self
-
-    def __iter__(self) -> object:
-        return self
-
-    def __next__(self) -> object:
-        it = self._it
-        if it is None:
-            raise StopIteration
-        old = self._old
-        failed: BaseException | None = None      # the C clears its fields with the error pending: no handler is open (RL-812)
-        if old is _ABSENT:
-            try:
-                old = next(it)
-            except BaseException as e:
-                failed = e
-            if failed is not None:
-                self._old = _ABSENT
-                self._it = None
-                del it
-                _raise_as_is(failed)
-            self._old = old
-            it = self._it
-            if it is None:                       # the iterator re-entered this one, and it ended
-                self._old = _ABSENT
-                raise StopIteration
-        try:
-            new = next(it)
-        except BaseException as e:
-            failed = e
-        if failed is not None:
-            self._it = None
-            self._old = _ABSENT
-            del it, old
-            _raise_as_is(failed)
-        if _held_once(self, "_result"):
-            result = self._result
-            _tuple_set(result, 0, old)
-            _tuple_set(result, 1, new)
-        else:
-            result = (old, new)
-        self._old = new
-        return result
 
 
 # ---- groupby ----
@@ -545,7 +496,7 @@ class cycle:
         return item
 
 
-# ---- dropwhile, takewhile, starmap, filterfalse, compress ----
+# ---- dropwhile, takewhile, starmap, compress ----
 class dropwhile:
     __slots__ = ("_func", "_it", "_start")
 
@@ -621,32 +572,6 @@ class starmap:
         if type(args) is not tuple:
             args = tuple(args)                   # PySequence_Tuple
         return self._func(*args)
-
-
-class filterfalse:
-    __slots__ = ("_func", "_it")
-
-    def __new__(cls, *args: object, **kwds: object) -> object:
-        _new_no_keywords(cls, filterfalse, "filterfalse", kwds)
-        _positional("filterfalse", args, 2, 2)
-        it = iter(args[1])  # type: ignore[call-overload]
-        self = _bella_new_instance(cls)
-        self._func = args[0]
-        self._it = it
-        return self
-
-    def __iter__(self) -> object:
-        return self
-
-    def __next__(self) -> object:
-        it = self._it
-        func = self._func
-        plain = func is None or func is bool
-        while True:
-            item = next(it)
-            if not (item if plain else func(item)):
-                return item
-            del item
 
 
 class compress:
@@ -758,181 +683,7 @@ class islice:
         return item
 
 
-# ---- chain ----
-class chain:
-    __slots__ = ("_active", "_source")
-
-    def __new__(cls, *args: object, **kwds: object) -> object:
-        _new_no_keywords(cls, chain, "chain", kwds)
-        return _chain_new(cls, iter(args))
-
-    @classmethod
-    def from_iterable(cls, *args: object, **kwds: object) -> object:
-        if kwds:
-            raise TypeError("chain.from_iterable() takes no keyword arguments")
-        if len(args) != 1:
-            raise TypeError("chain.from_iterable() takes exactly one argument (" + str(len(args)) + " given)")
-        return _chain_new(cls, iter(args[0]))  # type: ignore[call-overload]
-
-    def __iter__(self) -> object:
-        return self
-
-    def __next__(self) -> object:
-        while self._source is not None:
-            if self._active is None:
-                failed: BaseException | None = None
-                iterable: object = _ABSENT
-                try:
-                    iterable = next(self._source)
-                except StopIteration:
-                    pass
-                except BaseException as e:
-                    failed = e
-                if failed is not None or iterable is _ABSENT:
-                    self._source = None          # no more input sources, or the source raised: cleared with no handler open
-                    if failed is not None:
-                        _raise_as_is(failed)
-                    break
-                try:
-                    self._active = iter(iterable)  # type: ignore[call-overload]
-                except BaseException as e:
-                    failed = e
-                del iterable                     # Py_DECREF(iterable) first, then the source with the error pending (RL-813)
-                if failed is not None:
-                    self._source = None          # input not iterable
-                    _raise_as_is(failed)
-            try:
-                return next(self._active)
-            except StopIteration:
-                pass
-            self._active = None                  # consumed: try with the next iterable
-        raise StopIteration
-
-
-def _chain_new(cls: type, source: object) -> object:   # chain_new_internal
-    self = _bella_new_instance(cls)
-    self._source = source
-    self._active = None
-    return self
-
-
-# ---- product, combinations, combinations_with_replacement, permutations ----
-class product:
-    __slots__ = ("_indices", "_pools", "_result", "_stopped")
-
-    def __sizeof__(*args: object, **kwds: object) -> int:  # noqa: N805   # product_sizeof: the struct and its arrays;
-        self = _noargs_self(args, kwds, product, "__sizeof__", "product")   # the runtime's own sizes (spec section 2)
-        return object.__sizeof__(self) + list.__sizeof__(self._indices)  # type: ignore[no-any-return]
-
-    def __new__(cls, *args: object, **kwds: object) -> object:
-        repeat = 1
-        if kwds:
-            given = _unpack("product", (), kwds, ("repeat",), 0, 1)[0]
-            if given is not _ABSENT:
-                repeat = _ssize(given)
-            if repeat < 0:
-                raise ValueError("repeat argument cannot be negative")
-        nargs = 0 if repeat == 0 else len(args)
-        if nargs > _SSIZE_MAX // 8 // (repeat or 1):
-            raise OverflowError("repeat argument too large")
-        _room_for(nargs * repeat)
-        pools = [tuple(a) for a in args[:nargs]]  # type: ignore[call-overload]
-        self = _bella_new_instance(cls)
-        self._pools = tuple(pools) * repeat if nargs else ()
-        self._indices = [0] * len(self._pools)
-        self._result = None
-        self._stopped = False
-        return self
-
-    def __iter__(self) -> object:
-        return self
-
-    def __next__(self) -> object:
-        if self._stopped:
-            raise StopIteration
-        pools = self._pools
-        npools = len(pools)
-        if self._result is None:
-            for pool in pools:
-                if not pool:
-                    self._stopped = True
-                    raise StopIteration
-            self._result = tuple([pool[0] for pool in pools])
-            return self._result
-        if not _held_once(self, "_result"):
-            self._result = tuple([*self._result])     # a copy: the other is someone else's
-        result = self._result
-        indices = self._indices
-        i = npools - 1
-        while i >= 0:                            # right to left; on to the next pool when one rolls over
-            pool = pools[i]
-            indices[i] += 1
-            if indices[i] == len(pool):
-                indices[i] = 0
-                _tuple_set(result, i, pool[0])
-            else:
-                _tuple_set(result, i, pool[indices[i]])
-                break
-            i -= 1
-        if i < 0:
-            self._stopped = True
-            raise StopIteration
-        return result
-
-
-class combinations:
-    __slots__ = ("_indices", "_pool", "_r", "_result", "_stopped")
-
-    def __sizeof__(*args: object, **kwds: object) -> int:  # noqa: N805   # combinations_sizeof: the struct and its arrays;
-        self = _noargs_self(args, kwds, combinations, "__sizeof__", "combinations")   # the runtime's own sizes (spec section 2)
-        return object.__sizeof__(self) + list.__sizeof__(self._indices)  # type: ignore[no-any-return]
-
-    def __new__(cls, *args: object, **kwds: object) -> object:
-        iterable, r_arg = _unpack("combinations", args, kwds, ("iterable", "r"), 2, 2)
-        r = _nonnegative(r_arg, "r")
-        pool = tuple(iterable)  # type: ignore[call-overload]
-        _room_for(r)
-        self = _bella_new_instance(cls)
-        self._pool = pool
-        self._indices = list(range(r))
-        self._result = None
-        self._r = r
-        self._stopped = r > len(pool)
-        return self
-
-    def __iter__(self) -> object:
-        return self
-
-    def __next__(self) -> object:
-        if self._stopped:
-            raise StopIteration
-        pool = self._pool
-        indices = self._indices
-        n = len(pool)
-        r = self._r
-        if self._result is None:
-            self._result = tuple([pool[i] for i in indices])
-            return self._result
-        if not _held_once(self, "_result"):
-            self._result = tuple([*self._result])
-        result = self._result
-        i = r - 1
-        while i >= 0 and indices[i] == i + n - r:     # the rightmost index not at its maximum
-            i -= 1
-        if i < 0:
-            self._stopped = True
-            raise StopIteration
-        indices[i] += 1
-        j = i + 1
-        while j < r:
-            indices[j] = indices[j - 1] + 1
-            j += 1
-        while i < r:
-            _tuple_set(result, i, pool[indices[i]])
-            i += 1
-        return result
-
-
+# ---- combinations_with_replacement ----
 class combinations_with_replacement:
     __slots__ = ("_indices", "_pool", "_r", "_result", "_stopped")
 
@@ -981,84 +732,6 @@ class combinations_with_replacement:
             indices[i] = index
             _tuple_set(result, i, elem)
             i += 1
-        return result
-
-
-class permutations:
-    __slots__ = ("_cycles", "_indices", "_pool", "_r", "_result", "_stopped")
-
-    def __sizeof__(*args: object, **kwds: object) -> int:  # noqa: N805   # permutations_sizeof: the struct and its arrays;
-        self = _noargs_self(args, kwds, permutations, "__sizeof__", "permutations")   # the runtime's own sizes (spec section 2)
-        return object.__sizeof__(self) + list.__sizeof__(self._indices) + list.__sizeof__(self._cycles)  # type: ignore[no-any-return]
-
-    def __new__(cls, *args: object, **kwds: object) -> object:
-        iterable, r_arg = _unpack("permutations", args, kwds, ("iterable", "r"), 1, 2)
-        pool = tuple(iterable)  # type: ignore[call-overload]
-        n = len(pool)
-        r = n
-        if r_arg is not _ABSENT and r_arg is not None:
-            if not issubclass(type(r_arg), int):
-                raise TypeError("Expected int as r")
-            r = int.__index__(r_arg)  # type: ignore[arg-type]
-            if not _SSIZE_MIN <= r <= _SSIZE_MAX:
-                raise OverflowError("Python int too large to convert to C ssize_t")
-        if r < 0:
-            raise ValueError("r must be non-negative")
-        _room_for(r)
-        self = _bella_new_instance(cls)
-        self._pool = pool
-        self._indices = list(range(n))
-        self._cycles = [n - i for i in range(r)]
-        self._result = None
-        self._r = r
-        self._stopped = r > n
-        return self
-
-    def __iter__(self) -> object:
-        return self
-
-    def __next__(self) -> object:
-        if self._stopped:
-            raise StopIteration
-        pool = self._pool
-        indices = self._indices
-        cycles = self._cycles
-        n = len(pool)
-        r = self._r
-        if self._result is None:
-            self._result = tuple([pool[indices[i]] for i in range(r)])
-            return self._result
-        if n == 0:
-            self._stopped = True
-            raise StopIteration
-        if not _held_once(self, "_result"):
-            self._result = tuple([*self._result])
-        result = self._result
-        i = r - 1
-        while i >= 0:                            # the rightmost cycle down, leftward on a rollover
-            cycles[i] -= 1
-            if cycles[i] == 0:
-                index = indices[i]               # indices[i:] = indices[i+1:] + indices[i:i+1]
-                j = i
-                while j < n - 1:
-                    indices[j] = indices[j + 1]
-                    j += 1
-                indices[n - 1] = index
-                cycles[i] = n - i
-            else:
-                j = cycles[i]
-                index = indices[i]
-                indices[i] = indices[n - j]
-                indices[n - j] = index
-                k = i
-                while k < r:
-                    _tuple_set(result, k, pool[indices[k]])
-                    k += 1
-                break
-            i -= 1
-        if i < 0:
-            self._stopped = True
-            raise StopIteration
         return result
 
 

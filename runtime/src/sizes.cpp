@@ -118,10 +118,20 @@ std::size_t own_size(Obj v) {
             const auto* g = static_cast<const Generator*>(o);
             return sizeof(Generator) + heap(g->slots) + heap(g->ints) + heap(g->errors) + heap(g->handled);
         }
+        case Kind::CallableIterator: return sizeof(CallableIteratorObject);
+        case Kind::Reversed: return sizeof(ReversedObject) + extension(o);
+        case Kind::Chain: return sizeof(ChainObject) + extension(o);
+        case Kind::Pairwise: return sizeof(PairwiseObject) + extension(o);
+        case Kind::Combinations: return sizeof(CombinationsObject) + extension(o) + heap(static_cast<const CombinationsObject*>(o)->indices);
+        case Kind::Product: return sizeof(ProductObject) + extension(o) + heap(static_cast<const ProductObject*>(o)->indices);
+        case Kind::Permutations: {
+            auto* p = static_cast<const PermutationsObject*>(o);
+            return sizeof(PermutationsObject) + extension(o) + heap(p->indices) + heap(p->cycles);
+        }
         case Kind::Enumerate: return sizeof(EnumerateObject) + extension(o);
         case Kind::Zip: return sizeof(ZipObject) + extension(o);
         case Kind::Map: return sizeof(MapObject) + extension(o);
-        case Kind::Filter: return sizeof(FilterObject) + extension(o);
+        case Kind::FilterFalse: case Kind::Filter: return sizeof(FilterObject) + extension(o);
         case Kind::IOBase: return sizeof(IOBaseObject) + extension(o);
         case Kind::StringIO: return sizeof(StringIOObject) + extension(o);
         case Kind::FileIO: return sizeof(FileIOObject) + extension(o);

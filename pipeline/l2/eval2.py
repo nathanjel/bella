@@ -56,6 +56,7 @@ CHECK_TYPES = os.environ.get("BELLA_CHECK_TYPES", "")
 TYPES_REPORT = os.environ.get("BELLA_TYPES_REPORT", "")   # the census's file, when a corpus run keeps one (tools/eval1_corpus.py)
 
 RESERVED = "_l2_"
+_iter_next = builtins.next          # ForNext is PyIter_Next even when builtins.next changes
 END = E1._ABSENT                    # the end marker ForNext returns: any private sentinel
 _INPLACE: dict[str, Callable[[Any, Any], Any]] = {"+": operator.iadd, "-": operator.isub, "*": operator.imul, "/": operator.itruediv,
             "//": operator.ifloordiv, "%": operator.imod, "**": operator.ipow, "<<": operator.ilshift,
@@ -212,7 +213,7 @@ class _Runtime:
 
     @staticmethod
     def next(it: Any) -> Any:
-        return builtins.next(it, END)
+        return _iter_next(it, END)
 
     @staticmethod
     def inplace(op: str, a: Any, b: Any) -> Any:

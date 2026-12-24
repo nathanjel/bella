@@ -108,7 +108,7 @@ VENDORED_H = sorted(h for d in VENDORED for h in d.glob("*.h"))
 assert len({c.stem for c in VENDORED_C}) == len(VENDORED_C), "two vendored units would share an object file"
 # the prelude's modules, in this order, each run as the module it names (runtime/src/call.cpp, run_main)
 PRELUDE = [(ROOT / "runtime" / "prelude" / "build_class.py", "builtins"), (ROOT / "runtime" / "prelude" / "builtins.py", "builtins"),
-           (ROOT / "runtime" / "prelude" / "iterating.py", "builtins"), (ROOT / "runtime" / "prelude" / "memoryview.py", "builtins"),
+           (ROOT / "runtime" / "prelude" / "memoryview.py", "builtins"),
            (ROOT / "runtime" / "prelude" / "templatelib.py", "builtins"),
            (ROOT / "runtime" / "prelude" / "bootstrap.py", "_frozen_importlib"),
            (ROOT / "runtime" / "prelude" / "bootstrap_c.py", "_frozen_importlib:c"),   # bootstrap.py's namespace, the start's builtins

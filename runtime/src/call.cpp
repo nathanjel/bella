@@ -1474,7 +1474,10 @@ Ref frozendict_fromkeys_m(Obj cls, Args a) {
 
 Ref b_iter(Obj, Args a) {
     clinic(a, "iter", "iter", 1, 2);
-    if (a.npos == 2) return invoke(builtin("_callable_iterator").get(), {a.pos(0), a.pos(1)});
+    if (a.npos == 2) {
+        if (!is_callable(a.pos(0))) raise_new("TypeError", "iter(v, w): v must be callable");
+        return own(new CallableIteratorObject(a.pos(0), a.pos(1)));
+    }
     return iter(a.pos(0));
 }
 Ref b_next(Obj, Args a) {
@@ -3468,6 +3471,20 @@ Dict*& builtins_copy_slot() {
 }
 }  // namespace
 Dict* builtins_copy() { return builtins_copy_slot(); }
+// _PyEval_GetBuiltin: the first Python frame (skip preludes standing for C), or
+// the interpreter's builtins. A staged frame can have a dictionary of its own.
+Ref eval_builtin(const Str* name) {
+    auto* f = detail::current_frame();
+    while (f != nullptr && !f->code->shown) f = f->caller;
+    Dict* d = f == nullptr ? builtins_module()->dict : import_builtins_of(f->module);
+    Obj value = dict_get(d, Obj::of(name));
+    if (value.is_unset()) raise_new("AttributeError", name->text);
+    return Ref::share(value);
+}
+Ref i_eval_builtin(Obj, Args a) {
+    onearg(a, "_eval_builtin");
+    return eval_builtin(name_arg(a.pos(0)));
+}
 // What the runtime's own code calls by name: an intrinsic, else the builtin as the program began with it (the C calls the C
 // function, whatever the builtins hold by then: they are None after the exit clears them)
 Ref builtin(const char* name) {
@@ -4885,7 +4902,7 @@ int run_program(int argc, char** argv, ModuleBody main_body, const char* main_fi
                              {"_set_context", i_set_context}, {"_arg_type", i_arg_type}, {"_type_name", i_type_name}, {"_class_name", i_class_name},
                              {"_class_fullname", i_class_fullname}, {"_type_fullname", i_type_fullname},
                              {"_is_c_type", i_is_c_type}, {"_own_dict", i_own_dict}, {"_tp_init_is", i_tp_init_is}, {"_tp_new_is", i_tp_new_is},
-                             {"_sequence_size", i_sequence_size}, {"_sequence_repeat", i_sequence_repeat}, {"_method_new", i_method_new}, {"_star_tuple", i_star_tuple},
+                             {"_eval_builtin", i_eval_builtin}, {"_sequence_size", i_sequence_size}, {"_sequence_repeat", i_sequence_repeat}, {"_method_new", i_method_new}, {"_star_tuple", i_star_tuple},
                              {"_bella_export", i_bella_export}, {"_is_view", i_is_view}, {"_view_ok", i_view_ok}}) {
                         Ref b = own(new Builtin(n, fn));   // a chained error's context, and a type's name as the C has it (RL-759, RL-767)
                         put(pm->dict, n, b.get());

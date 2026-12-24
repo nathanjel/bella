@@ -1,0 +1,45 @@
+for obj in (iter(list[int]), type.__dict__["__name__"], dict.__dict__["fromkeys"], _abc._get_dump,
+            _codecs.charmap_build("\x00a"), t"", iter(t""), t"{0}".interpolations[0]):
+    reach(obj)
+import abc, re
+def unraisable():
+    seen = []
+    class Final:
+        def __del__(self):
+            raise ValueError
+    save = sys.unraisablehook
+    sys.unraisablehook = seen.append
+    try:
+        Final()
+    finally:
+        sys.unraisablehook = save
+    return seen[0]
+for obj in (unraisable(), abc.ABC._abc_impl, re.Pattern, re.Match, re.compile("").scanner(""),
+            _sre.template("", [""]), _typing.TypeVar("T", bound=int).evaluate_bound,
+            _datetime.date(1,1,1).isocalendar(), _decimal.localcontext(), _decimal.Context().flags,
+            iter(memoryview(b""))):
+    reach(obj)
+
+def inspect_type(t):
+    row = [hasattr(t, "__annotate__"), hasattr(t, "__annotations__")]
+    for name in ('__annotations__', '__annotate__'):
+        try:
+            a = getattr(t, name)
+            row.extend((a is None, a == {}, a is getattr(t, name)))
+        except Exception as e:
+            row.append(type(e).__name__)
+    row.extend(('__annotations_cache__' in vars(t), '__annotate_func__' in vars(t)))
+    for name, value in (('__annotations__', {}), ('__annotate__', None)):
+        for action in (setattr, delattr):
+            try:
+                if action is setattr:
+                    action(t, name, value)
+                else:
+                    action(t, name)
+                row.append('ok')
+            except Exception as e:
+                row.append(type(e).__name__)
+    return row
+
+for key in sorted(found):
+    print(key, inspect_type(found[key]))

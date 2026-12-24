@@ -1,0 +1,110 @@
+from itertools import chain, pairwise, filterfalse
+
+def trial(consumer, trigger, at, initial):
+    class Source(chain):
+        pass
+    def changed(self):
+        return 9
+    def mutate():
+        Source.__next__ = changed
+    class Drop:
+        def __del__(self):
+            mutate()
+    def values():
+        for i in range(5):
+            if i == at and trigger == 'inner':
+                mutate()
+            yield Drop() if i == at and trigger == 'drop' else i
+    def test(value):
+        if trigger == 'test' and value == at:
+            mutate()
+        return (value in (4, 9)) == (consumer is filter)
+    if initial == 'python':
+        Source.__next__ = lambda self: chain.__next__(self)
+    elif initial == 'wrapper':
+        Source.__next__ = chain.__next__
+    src = Source(values())
+    if consumer in (filter, filterfalse):
+        it = consumer(test, src)
+    elif consumer is zip:
+        it = zip(src, src, src, src, src)
+    elif consumer is map:
+        it = map(lambda *x: x, src, src, src, src, src)
+    elif consumer is chain:
+        it = chain.from_iterable(src)
+    else:
+        it = consumer(src)
+    print(consumer.__name__, trigger, at, initial)
+    for i in range(2):
+        try:
+            v = next(it)
+            print('drop' if isinstance(v, Drop) else v)
+            del v
+        except Exception as e:
+            print(type(e).__name__)
+
+for initial in ('native','wrapper','python'):
+    for at in (0, 2, 4):
+        for consumer in (filter, filterfalse):
+            for trigger in ('test', 'inner', 'drop'):
+                trial(consumer, trigger, at, initial)
+        for consumer in (zip, map, pairwise, enumerate, chain):
+            trial(consumer, 'inner', at, initial)
+
+def deleted(cls):
+    class Stream:
+        def __iter__(self):
+            return self
+        def __next__(self):
+            del Stream.__next__
+            return 1
+    try:
+        next(cls(lambda v: cls is filterfalse, Stream()))
+    except Exception as e:
+        print(type(e).__name__, e.args)
+deleted(filter)
+deleted(filterfalse)
+
+# A filter sees the same native slot when the input's C type is supplied by a prelude.
+from itertools import repeat, islice
+for kind in (repeat, islice):
+    for consumer in (filter, filterfalse):
+        class Input(kind):
+            pass
+        def choose(item):
+            Input.__next__ = lambda self: 42
+            return (item == 42) == (consumer is filter)
+        it = Input(0, 3) if kind is repeat else Input(range(3), 3)
+        print(next(consumer(choose, it), 'end'), next(it))
+
+def steps(make, at, remove):
+    class Source:
+        def __init__(self):
+            self.i = 0
+        def __iter__(self):
+            return self
+        def __next__(self):
+            i = self.i
+            self.i += 1
+            if i == 5:
+                raise StopIteration
+            if i == at:
+                if remove:
+                    del Source.__next__
+                else:
+                    Source.__next__ = lambda self: 8
+            return i
+    it = make(Source())
+    for i in range(6):
+        try:
+            print(next(it))
+        except Exception as e:
+            print(type(e).__name__, e.args)
+            break
+
+for make in (lambda s: zip(s,s,s,s,s), lambda s: map(lambda *x: x,s,s,s,s,s),
+             pairwise, enumerate, lambda s: filter(lambda x: x>=4,s),
+             lambda s: filterfalse(lambda x: x<4,s)):
+    for at in (0, 2, 4):
+        for remove in (False, True):
+            steps(make, at, remove)

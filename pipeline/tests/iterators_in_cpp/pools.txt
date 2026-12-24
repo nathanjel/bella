@@ -1,0 +1,93 @@
+import itertools
+
+class Source:
+    def __init__(self, mode):
+        self.mode = mode
+        self.n = 0
+    def __iter__(self):
+        print("iter")
+        if self.mode == "iter":
+            raise ValueError
+        return self
+    def __length_hint__(self):
+        print("hint")
+        if self.mode == "hint":
+            raise KeyError
+        return 2
+    def __next__(self):
+        print("take", self.n)
+        if self.n == 1 and self.mode == "fail":
+            raise RuntimeError
+        if self.n == 2:
+            raise StopIteration
+        self.n += 1
+        if self.mode == "reenter":
+            print("inner", next(active, "over"))
+        return self.n
+
+class Index:
+    def __index__(self):
+        print("index", next(active, "over"))
+        return 2
+
+def create(cls, seq, **kw):
+    if cls is itertools.combinations or issubclass(cls, itertools.combinations):
+        return cls(seq, 1, **kw)
+    return cls(seq, **kw)
+
+class Child(BASE):
+    def __next__(self):
+        print("next", self.label)
+        return super().__next__()
+
+class Other(BASE):
+    def __iter__(self):
+        return iter((42,))
+
+consume(lambda: create(BASE, "ab"))
+for cls in (Child, Other):
+    it = create(cls, "ab")
+    it.label = "sub"
+    print(weakref.ref(it)() is it, next(it), [i for i in it], next(it, "over"))
+for action in ("iter", "hint", "fail", "reenter"):
+    active = create(BASE, "ab")
+    seq = Source(action)
+    attempt(lambda: list(create(BASE, seq)), BASE.__name__)
+    print(seq.n, list(active))
+for it in (create(BASE, "ab"), create(BASE, "")):
+    for _ in range(2):
+        attempt(lambda: it.__reduce__()[0].__name__, BASE.__name__)
+        attempt(lambda: type(copy.copy(it)).__name__, BASE.__name__)
+        print(list(it))
+for f in (lambda: create(BASE, 1), lambda: create(BASE, "ab", unknown=1), lambda: create(BASE, "ab").__sizeof__(1)):
+    attempt(f, BASE.__name__, "int")
+
+def marks(label):
+    yield Mark(label + "0")
+    yield Mark(label + "1")
+
+def lifetime(make):
+    for steps in range(6):
+        it = make()
+        for i in range(steps):
+            next(it, None)
+        print("drop iterator", steps)
+        del it
+        print("finished")
+    try:
+        raise ValueError(make())
+    except ValueError as exc:
+        held = exc
+    print("held")
+    del held
+    gc.collect()
+    print("released")
+
+def exercise(it):
+    first = next(it, None)
+    if first is not None:
+        print(first, hash(first) == hash(tuple(list(first))))
+    for row in it:
+        print(row, hash(row) == hash(tuple(list(row))))
+    print("held", first, next(it, None), list(it))
+

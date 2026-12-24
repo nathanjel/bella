@@ -1,0 +1,3 @@
+for x in ([].append, list.append, Seq().method, object.__init__, object().__init__, range.start):
+    print(type(x).__name__)
+    probe('getattr', x)

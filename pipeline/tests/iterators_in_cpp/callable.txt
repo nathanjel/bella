@@ -1,0 +1,81 @@
+def make():
+    return iter([3, 0, 2, 1].pop, 0)
+
+consume(make)
+cls = type(make())
+for f in (lambda: iter(), lambda: iter(1, 2), lambda: iter(int, 0, 3), lambda: iter(int, sentinel=1),
+          lambda: cls(), lambda: type("Derived", (cls,), {}), lambda: make().__reduce__(1)):
+    attempt(f, "iter", "callable_iterator", "callable")
+it = make()
+fn, args = it.__reduce__()
+print(fn is iter, len(args), args[1], next(copy.copy(it)), next(it), list(it))
+print(it.__reduce__() == (iter, ((),)), type(copy.copy(it)).__name__)
+print(list(iter([None, 1].pop, None)))
+
+class Sender(Mark):
+    def __init__(self, mode):
+        super().__init__("call")
+        self.mode = mode
+        self.n = 0
+    def __call__(self):
+        self.n += 1
+        if self.n == 1:
+            if self.mode == "stop":
+                raise StopIteration("inner")
+            if self.mode == "error":
+                raise ValueError
+            if self.mode == "reenter":
+                print("inside call", next(active))
+            if self.mode == "item":
+                return Mark("item")
+        return self.n
+
+class Sentinel(Mark):
+    def __init__(self, mode):
+        super().__init__("sentinel")
+        self.mode = mode
+    def __eq__(self, other):
+        if self.mode == "item":
+            return True
+        print("eq", other)
+        if other == 1:
+            if self.mode == "stop":
+                raise StopIteration("compare")
+            if self.mode == "error":
+                raise KeyError
+            if self.mode == "reenter":
+                print("inside eq", next(active, "over"))
+        return other >= 3
+
+for source in ("normal", "error", "stop", "reenter"):
+    for test in ("normal", "error", "stop", "reenter"):
+        print(source, test)
+        active = iter(Sender(source), Sentinel(test))
+        for _ in range(4):
+            attempt(lambda: next(active))
+        print(next(active, "over"))
+        del active
+same_object = Sentinel("error")
+print(next(iter(lambda: same_object, same_object), "identical"))
+del same_object
+try:
+    raise ArithmeticError
+except ArithmeticError:
+    print(next(iter(Sender("item"), Sentinel("item")), "over"))
+    it = iter(Sender("normal"), Sentinel("normal"))
+    del it
+    print("dead")
+def held():
+    it = iter(Sender("error"), Sentinel("normal"))
+    next(it)
+try:
+    held()
+except ValueError as exc:
+    kept = exc
+print("held")
+del kept
+gc.collect()
+print("released")
+cycle(lambda link: iter(link, 0))
+cycle(lambda link: iter(int, link))
+print("done")

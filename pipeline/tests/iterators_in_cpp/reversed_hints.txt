@@ -1,0 +1,28 @@
+class Sequence:
+    failure = None
+    def __len__(self):
+        print("len")
+        if self.failure:
+            raise self.failure
+        return 2
+    def __getitem__(self, i):
+        print("get", i)
+        return i
+
+def extend(it):
+    a = []
+    a.extend(it)
+    return a
+
+def unpack(it):
+    first, *rest = it
+    return first, rest
+
+for consumer in (list, tuple, extend, unpack, operator.length_hint):
+    for error in (None, TypeError, ValueError):
+        seq = Sequence()
+        it = reversed(seq)
+        seq.failure = error
+        attempt(lambda: consumer(it))
+        print(next(it, "over"))
+print("done")

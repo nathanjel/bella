@@ -57,6 +57,7 @@ except NameError:
     _bella_state_get = getattr
     _number_index: Callable[..., int] = _missing
     _tp_name: Callable[..., str] = _missing
+    _eval_builtin: Callable[[str], object] = _missing
     _count_element: Callable[..., None] = _missing
     _repr_enter: Callable[..., bool] = _missing
     _repr_leave: Callable[..., None] = _missing
@@ -1472,7 +1473,8 @@ class odict_iterator:
             _bella_state_set(tmp, name, _bella_state_get(self, name))
         if not (self._e_kind & _ITER_KEYS and self._e_kind & _ITER_VALUES):  # type: ignore[attr-defined]
             _bella_state_set(tmp, "_f_result", _NULL)
-            return (iter, (list(tmp),))
+            listed = list(tmp)
+            return (_eval_builtin("iter"), (listed,))
         # The C's copy is the struct's bytes: the two share the one reference to the pair, so the copy finds it not in use,
         # gives it as its first item, and the iterator has it afterwards as a pair the list holds too
         _bella_state_set(tmp, "_f_result", _bella_state_get(self, "_f_result"))
@@ -1481,7 +1483,7 @@ class odict_iterator:
             listed = list(tmp)
         finally:
             _bella_state_set(self, "_f_result", _bella_state_get(tmp, "_f_result"))
-        return (iter, (listed,))
+        return (_eval_builtin("iter"), (listed,))
 
 
 def _odict_iter_new(od: object, kind: int) -> object:   # odictiter_new

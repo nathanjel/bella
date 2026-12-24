@@ -130,8 +130,10 @@ enum class Kind : std::uint8_t {
     // the runtime's own objects (bella/runtime.hpp): their deaths go through destroyer(kind)
     Singleton, Bool, BigInt, Float, Tuple, List, Cell, PyFunction, Builtin, Method, Module,
     Range, Iterator, Traceback, Native, GetSet, Slice, Proxy, Set, DictView, Super, IntInstance, FloatInstance, Complex, ComplexInstance, Generator, LazyImport, AbcData, Bytes, ByteArray, CodeKind, Frame,
+    CallableIterator,
     // the runtime's own objects whose types a program's class may derive from (extensible_kind): their structs derive from Extensible
-    Enumerate, Zip, Map, Filter,
+    Reversed, Enumerate, Zip, Map, Filter,
+    Product, Permutations, Combinations, Chain, Pairwise, FilterFalse,
     IOBase,                                      // _io's base classes and every class that derives from them (D15)
     StringIO,                                    // _io.StringIO and its subclasses (D15)
     FileIO,                                      // _io.FileIO and its subclasses (D15)
@@ -147,7 +149,8 @@ enum class Kind : std::uint8_t {
 // beside the kind's data: subtype_dealloc, subtype_traverse, subtype_clear, the finaliser), whatever the kind
 constexpr bool extensible_kind(Kind kind) {
     switch (kind) {
-        case Kind::Enumerate: case Kind::Zip: case Kind::Map: case Kind::Filter: case Kind::IOBase: case Kind::StringIO:
+        case Kind::Reversed: case Kind::Enumerate: case Kind::Zip: case Kind::Map: case Kind::Filter: case Kind::IOBase: case Kind::StringIO:
+        case Kind::Product: case Kind::Permutations: case Kind::Combinations: case Kind::Chain: case Kind::Pairwise: case Kind::FilterFalse:
         case Kind::FileIO: case Kind::Buffered: case Kind::BufferedRWPair: case Kind::TextIO: case Kind::NLDecoder:
         case Kind::Delta: case Kind::Date: case Kind::DateTime: case Kind::Time: case Kind::TZInfo: case Kind::TimeZone:
             return true;

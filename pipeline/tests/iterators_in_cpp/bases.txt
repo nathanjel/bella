@@ -1,0 +1,53 @@
+import itertools, _io, _datetime, _abc, abc, types
+class M1(type):
+    pass
+class M2(type):
+    pass
+class A(metaclass=M1):
+    pass
+class B(metaclass=M2):
+    pass
+
+def check(t):
+    print(t.__module__, t.__name__)
+    try:
+        class Child(t):
+            pass
+    except TypeError as e:
+        print(str(e))
+        return
+    for bases in ((t,t), (t,Child), (t,list), (t,A,B)):
+        try:
+            class C(*bases):
+                pass
+            print("ok")
+        except Exception as e:
+            print(type(e).__name__,str(e))
+    try:
+        class Conflict(t):
+            __slots__ = ("value",)
+            value = 2
+    except Exception as e:
+        print(type(e).__name__,str(e))
+    try:
+        class Custom(t,t,metaclass=M1):
+            pass
+    except Exception as e:
+        print(type(e).__name__,str(e))
+
+for t in (itertools.product, itertools.permutations, itertools.combinations, itertools.chain,
+          itertools.pairwise, itertools.filterfalse, _io._IOBase, _io._RawIOBase, _io._BufferedIOBase,
+          _io._TextIOBase, _io.FileIO, _io.BufferedReader, _io.BufferedWriter, _io.BufferedRandom,
+          _io.BufferedRWPair, _io.StringIO, _io.TextIOWrapper, _io.IncrementalNewlineDecoder,
+          _datetime.date, _datetime.datetime, _datetime.time, _datetime.timedelta, _datetime.tzinfo,
+          _datetime.timezone, type(_datetime.date(1,1,1).isocalendar()), type(abc.ABC._abc_impl), types.SimpleNamespace, types.GenericAlias, type(int | str)):
+    check(t)
+
+# check_duplicates walks in order of the first occurrence of a repeated base.
+class Tag:
+    pass
+try:
+    class Two(itertools.chain, Tag, Tag, itertools.chain):
+        pass
+except TypeError as e:
+    print(str(e))

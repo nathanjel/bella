@@ -1,0 +1,11 @@
+import itertools
+
+if BASE is itertools.combinations:
+    cycle(lambda link: BASE((link,), 1))
+elif BASE is itertools.chain:
+    cycle(lambda link: BASE.from_iterable((link,)))
+elif BASE is itertools.filterfalse:
+    cycle(lambda link: BASE(link, ()))
+else:
+    cycle(lambda link: BASE((link,)))
+print("done")

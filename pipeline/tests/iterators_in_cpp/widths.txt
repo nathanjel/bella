@@ -1,0 +1,30 @@
+import builtins
+import copy
+from itertools import product, permutations, combinations
+
+original = iter
+x = iter(int, 0)
+builtins.iter = tuple
+try:
+    print(x.__reduce__()[0] is tuple)
+finally:
+    builtins.iter = original
+for i in range(2):
+    if i:
+        next(x,None)
+    for j in range(3):
+        try:
+            if j == 0:
+                builtins.iter = lambda *a: 'changed'
+            elif j == 1:
+                builtins.iter = None
+            else:
+                del builtins.iter
+            try:
+                f, args = x.__reduce__()
+                print(i,j,f is original, f is None,len(args))
+                print(type(copy.copy(x)).__name__)
+            except Exception as e:
+                print(i,j,type(e).__name__,str(e))
+        finally:
+            builtins.iter = original

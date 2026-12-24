@@ -1,0 +1,12 @@
+import builtins
+import itertools
+
+print(hasattr(builtins, "callable_iterator"))
+for cls in (type(iter(int, 0)), reversed, itertools.product, itertools.permutations, itertools.combinations,
+            itertools.chain, itertools.pairwise, itertools.filterfalse):
+    print(cls.__name__, cls.__module__, cls.__qualname__, list(vars(cls)))
+    for name in vars(cls):
+        if name != "__doc__" and name != "__module__":
+            print(name, type(vars(cls)[name]).__name__, getattr(cls, name).__doc__)
+print(itertools.chain[int].__origin__ is itertools.chain)
+print("done")

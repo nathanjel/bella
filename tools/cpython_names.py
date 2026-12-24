@@ -202,6 +202,10 @@ def type_names():
         add(type(s))
     abc_data = type(abc.ABC._abc_impl)
     SIGNATURES["method:" + tp_name(abc_data) + ".__new__"] = abc_data.__new__.__text_signature__ or ""
+    # No member inventory for this exception yet. Record its C name and
+    # flags for type_get_annotations and the immutable type check.
+    SHORTNAME.add("_hmac.UnknownHashError")
+    FLAGS[tp_name(_hmac.UnknownHashError)] = str(_hmac.UnknownHashError.__flags__)
     if not abc_data.__flags__ & (1 << 10):
         FINAL.add("_abc._abc_data")
     # type's attributes as a class reads them: a getset that raises for a plain class is left out

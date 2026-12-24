@@ -2073,13 +2073,19 @@ def _dict_update(target: dict[Any, Any], m: Any) -> None:
     target.update(merged)
 
 
+# PyObject_GetIter and PyIter_Next in _PyEval_UnpackIterableStackRef are independent
+# of the names the program has left in builtins (A112).
+_unpack_iter = builtins.iter
+_unpack_next = builtins.next
+
+
 def unpack_iterable(value: Any, before: int, after: int) -> list[Any]:
     """_PyEval_UnpackIterableStackRef (Python/ceval.c, 3.15.2): `before` items; with no starred
     target (after == -1) the iterator must then be exhausted, read one item further only;
     otherwise the rest becomes a list whose last `after` items go to the targets after it."""
     error: Exception | None = None
     try:
-        it = iter(value)
+        it = _unpack_iter(value)
     except TypeError:
         if getattr(type(value), "__iter__", None) is None and not _is_sequence(value):
             error = TypeError(f"cannot unpack non-iterable {_tp_name(type(value))} object")
@@ -2089,14 +2095,14 @@ def unpack_iterable(value: Any, before: int, after: int) -> list[Any]:
         raise error
     items: list[Any] = []
     for i in range(before):
-        w = next(it, _MISSING)
+        w = _unpack_next(it, _MISSING)
         if w is _MISSING:
             if after == -1:
                 raise ValueError(f"not enough values to unpack (expected {before}, got {i})")
             raise ValueError(f"not enough values to unpack (expected at least {before + after}, got {i})")
         items.append(w)
     if after == -1:
-        if next(it, _MISSING) is _MISSING:
+        if _unpack_next(it, _MISSING) is _MISSING:
             return items
         if type(value) in (list, tuple, dict) and len(value) > before:
             raise ValueError(f"too many values to unpack (expected {before}, got {len(value)})")

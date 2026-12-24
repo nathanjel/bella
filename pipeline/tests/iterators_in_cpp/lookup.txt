@@ -1,0 +1,32 @@
+import builtins, copy, itertools, io, traceback
+from collections import OrderedDict
+
+class Seq:
+    def __getitem__(self, i):
+        return (3,)[i]
+    def method(self):
+        pass
+
+def replacement(*args, **kw):
+    return "replacement"
+
+def probe(name, obj):
+    saved = getattr(builtins, name)
+    for mode in range(3):
+        try:
+            if mode == 2:
+                delattr(builtins, name)
+            else:
+                setattr(builtins, name, replacement if mode == 0 else None)
+            for op in range(4):
+                try:
+                    if op < 2:
+                        r = obj.__reduce__() if op == 0 else obj.__reduce_ex__(4)
+                        print(r[0] is replacement, r[0] is None, r[0] is saved, len(r[1]))
+                    else:
+                        print(type(copy.copy(obj) if op == 2 else copy.deepcopy(obj)).__name__)
+                except Exception as e:
+                    print(type(e).__name__)
+        finally:
+            setattr(builtins, name, saved)
+

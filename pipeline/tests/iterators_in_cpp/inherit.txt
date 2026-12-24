@@ -1,0 +1,51 @@
+from itertools import chain, pairwise, filterfalse, permutations, combinations, product
+from collections.abc import Iterator
+from abc import abstractmethod,ABC
+import weakref
+import copy
+types=(reversed,chain,pairwise,filterfalse,permutations,combinations,product)
+class Tag:
+    def __init__(self,*args,**kw):
+        self.tag='new'
+    def __next__(self):
+        print('taking')
+        return super().__next__()
+class Slots:
+    __slots__=('a',)
+class Pending(ABC):
+    @abstractmethod
+    def read(self):
+        pass
+def make(c):
+    if i==3:
+        return c(None,[0,False])
+    if i==5:
+        return c('ab',1)
+    return c('ab')
+for i,c in enumerate(types):
+    for j,d in enumerate((*types,Tag,Slots,Pending,Iterator,list,int)):
+        for k,bases in enumerate(((c,d),(d,c))):
+            print(i,j,k)
+            try:
+                class View(*bases):
+                    pass
+                print('class',View.__base__.__name__,View.__basicsize__,View.__itemsize__)
+                x=make(View)
+                print(isinstance(x,Iterator),getattr(x,'tag',None),next(x,'end'),list(x))
+            except Exception as e:
+                print(type(e).__name__,str(e))
+    for j in range(3):
+        print(i,13,j)
+        try:
+            class Read(c):
+                pass
+            class Write(c):
+                pass
+            class Both(Read,Write):
+                pass
+            cls=(Read,Write,Both)[j]
+            x=make(cls)
+            x.note=10
+            print(x.__dict__,weakref.ref(x)() is x,next(x),list(x),list(copy.copy(x)))
+        except Exception as e:
+            print(type(e).__name__,str(e))

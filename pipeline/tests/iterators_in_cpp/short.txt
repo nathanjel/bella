@@ -1,0 +1,33 @@
+import builtins
+from itertools import chain, filterfalse, permutations, product, combinations
+
+x = iter(int, 0)
+saved = iter
+builtins.iter = tuple
+try:
+    print(x.__reduce__()[0] is tuple)
+finally:
+    builtins.iter = saved
+
+class Letters(chain):
+    pass
+def select(item):
+    Letters.__next__ = lambda self: 'c'
+    return item == 'a'
+print(next(filterfalse(select, Letters('ab'))))
+
+class Meta(type):
+    def __len__(cls):
+        return 1
+    def __getitem__(cls, i):
+        return i
+class Page(metaclass=Meta):
+    def __class_getitem__(cls, i):
+        return 42
+r = reversed(Page)
+del Meta.__getitem__
+try:
+    print(next(r))
+except Exception as e:
+    print(type(e).__name__)
+

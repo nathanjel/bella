@@ -1,0 +1,41 @@
+from itertools import chain
+
+class Child:
+    def __iter__(self):
+        return self
+    def __next__(self):
+        return 2
+    def __del__(self):
+        print("drop child")
+
+class Outer:
+    def __iter__(self):
+        if where == "iter":
+            print("inner", next(it))
+        if fail:
+            raise ValueError
+        return iter((1,))
+
+class Source:
+    step = 0
+    def __iter__(self):
+        return self
+    def __next__(self):
+        self.step += 1
+        if self.step == 1:
+            if where == "source":
+                print("inner", next(it))
+            return Outer()
+        if self.step == 2:
+            return Child()
+        raise StopIteration
+
+# chain_next stores the iterator over Outer directly over any active iterator installed by re-entry.
+for where in ("source", "iter"):
+    for fail in (True, False):
+        it = chain.from_iterable(Source())
+        attempt(lambda: next(it))
+        print(next(it, "over"))
+        del it
+        gc.collect()
+print("done")

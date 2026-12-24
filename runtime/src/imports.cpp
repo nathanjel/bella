@@ -1036,6 +1036,7 @@ void fill_in_python(Module* m, const char* name, const char* types_module, Ref (
         Ref b = own(new Builtin(primitive, fn));
         dict_set(ns->dict, Obj::of(N(primitive)), b.get());
     }
+    if (body == prelude_itertools::module_body) put_itertools_types(ns->dict);
     body(ns);
     if (Obj intr = dict_get(ns->dict, Obj::of(BELLA_NAME("__intrinsics__"))); !intr.is_unset())   // what the runtime calls by name, not the module's
         for (Obj n : static_cast<List*>(intr.object())->items) dict_set(intrinsics(), n, dict_get(ns->dict, n));
@@ -1286,7 +1287,7 @@ Ref i_view_subtype(Obj, Args a) {                // (name, base, namespace): a C
 }
 void fill_collections(Module* m) {               // its types are named for `collections`, the module that shows them
     fill_in_python(m, "_collections", "collections", prelude_collections::module_body,
-                   {{"_number_index", i_number_index}, {"_tp_name", i_tp_name}, {"_bella_refuse", i_bella_refuse}, {"_count_element", i_count_element},
+                   {{"_number_index", i_number_index}, {"_tp_name", i_tp_name}, {"_bella_refuse", i_bella_refuse}, {"_count_element", i_count_element}, {"_eval_builtin", i_eval_builtin},
                     {"_repr_enter", i_repr_enter}, {"_repr_leave", i_repr_leave}, {"_hash_of", i_hash_of}, {"_get_hashed", i_get_hashed},
                     {"_set_hashed", i_set_hashed}, {"_pop_hashed", i_pop_hashed}, {"_dict_index", i_dict_index}, {"_dict_shape", i_dict_shape},
                     {"_odict_view", i_odict_view}, {"_view_subtype", i_view_subtype}, {"_view_dict", i_view_dict},

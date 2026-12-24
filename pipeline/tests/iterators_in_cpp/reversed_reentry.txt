@@ -1,0 +1,30 @@
+class Sequence:
+    active = None
+    def __init__(self, size):
+        self.size = size
+    def __len__(self):
+        if self.active is not None and mode == "len":
+            it, self.active = self.active, None
+            print("inside", next(it))
+        return self.size
+    def __getitem__(self, i):
+        if self.active is not None and mode == "item":
+            it, self.active = self.active, None
+            print("inside", list(it))
+        return i
+
+for mode in ("len", "item"):
+    for n in range(1, 5):
+        seq = Sequence(n)
+        it = seq.active = reversed(seq)
+        if mode == "len":
+            print(it.__length_hint__(), it.__length_hint__())
+        else:
+            print(next(it))
+            for f in (it.__length_hint__, lambda: len(it.__reduce__()), lambda: it.__setstate__(1),
+                      lambda: next(it, "over"), lambda: next(it, "over")):
+                try:
+                    print(f())
+                except Exception as e:
+                    print(type(e).__name__)
+print("done")
