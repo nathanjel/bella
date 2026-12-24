@@ -667,7 +667,7 @@ Ref bind_found(Obj found, Obj obj, Obj type) {
     Ref hold = Ref::share(found);
     return descr_get(found, obj, type);
 }
-Ref call_as_method(Obj f, Obj self, std::span<const Obj> rest) {
+Ref call_as_method(Obj f, Obj self, std::span<const Obj> rest, SeqEnd* end) {
     bool unbound = (is_kind(f, Kind::PyFunction) && !presents_as_builtin(f)) || is_kind(f, Kind::Function) ||
                    (is_kind(f, Kind::Builtin) && static_cast<Builtin*>(f.object())->self.is_unset() &&
                     static_cast<Builtin*>(f.object())->binding == Binding::Method);
@@ -675,16 +675,21 @@ Ref call_as_method(Obj f, Obj self, std::span<const Obj> rest) {
         Ref hold = Ref::share(f);                // the method may be replaced while it runs
         std::vector<Obj> data{self};
         data.insert(data.end(), rest.begin(), rest.end());
-        return invoke(f, Args{data.data(), data.size(), nullptr, 0});
+        Args args{data.data(), data.size(), nullptr, 0};
+        if (end && is_kind(f, Kind::PyFunction)) {
+            auto* fn = static_cast<PyFunction*>(f.object());
+            if (auto entry = fn->code->sequence_entry) return entry(fn, args, end);
+        }
+        return invoke(f, args);
     }
     Ref bound = bind_found(f, self, Obj::of(type_of(self)));
     return invoke(bound.get(), Args{rest.data(), rest.size(), nullptr, 0});
 }
-Ref call_special(Obj v, const char* name, std::initializer_list<Obj> args, bool* found) {
+Ref call_special(Obj v, const char* name, std::initializer_list<Obj> args, bool* found, SeqEnd* end) {
     Obj f = type_lookup(type_of(v), N(name));
     if (found != nullptr) *found = !f.is_unset();
     if (f.is_unset()) return Ref{};
-    return call_as_method(f, v, std::span<const Obj>(args.begin(), args.size()));
+    return call_as_method(f, v, std::span<const Obj>(args.begin(), args.size()), end);
 }
 
 // ---- calling a class (type_call), object.__new__ and object.__init__ ----

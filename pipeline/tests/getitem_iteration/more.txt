@@ -1,0 +1,273 @@
+import sys
+import operator
+
+class Note:
+    def __init__(self, value):
+        self.value = value
+    def __del__(self):
+        seen.append((self.value, type(sys.exception()).__name__))
+
+class Page:
+    data = []
+    def __getitem__(self, i):
+        return self.data[i]
+
+class Subject:
+    def __del__(self):
+        seen.append("subject")
+    def __eq__(self, other):
+        seen.append(("test",other))
+        return other == 3
+
+seen = []
+try:
+    class Plain(Page):
+        data = [9]
+        def __getitem__(self, i):
+            if not i:
+                def read(seq, n):
+                    seen.append(n)
+                    return seq.data[n]
+                Plain.__getitem__ = read
+            return self.data[i]
+    result = list(Plain())
+    print(13, result, seen)
+except BaseException as exc:
+    print(13, type(exc).__name__, seen)
+
+seen = []
+try:
+    class Book(Page):
+        def __getitem__(self, i):
+            if i == 0: return "front"
+            if i == 1: return self.data[i]
+            raise KeyError
+    result = list(Book())
+    print(14, result, seen)
+except BaseException as exc:
+    print(14, type(exc).__name__, seen)
+
+seen = []
+try:
+    class Stack(Page):
+        def __getitem__(self, i):
+            note = Note("local")
+            return self.data[i]
+        def __len__(self):
+            return 8
+        def __del__(self):
+            seen.append(("object", len(it.__reduce__())))
+    it = iter(Stack())
+    result = next(it, None), it.__length_hint__()
+    print(15, result, seen)
+except BaseException as exc:
+    print(15, type(exc).__name__, seen)
+
+seen = []
+try:
+    class Cabinet(Page):
+        data = [7]
+        busy = False
+        def __getitem__(self, i):
+            if not self.busy:
+                self.busy = True
+                seen.append(next(it, "nested"))
+                seen.append(len(it.__reduce__()))
+            else:
+                i = 9
+            return self.data[i]
+    it = iter(Cabinet())
+    result = next(it, "outer"), next(it, "again")
+    print(16, result, seen)
+except BaseException as exc:
+    print(16, type(exc).__name__, seen)
+
+seen = []
+try:
+    class Bundle(Page):
+        data = [6]
+        @property
+        def more(self):
+            seen.append(next(iter(Page()), None))
+            try:
+                self.data[9]
+            except IndexError as inner:
+                seen.append(type(inner.__context__).__name__)
+            return self.data
+        def __getitem__(self, i):
+            return self.more[i]
+    try:
+        raise OSError
+    except OSError as outer:
+        result = list(Bundle()), sys.exception() is outer
+    print(17, result, seen)
+except BaseException as exc:
+    print(17, type(exc).__name__, seen)
+
+seen = []
+try:
+    class Last(IndexError):
+        def __del__(self):
+            seen.append(("exception",len(it.__reduce__())))
+    class Log:
+        def __getitem__(self, i):
+            del self
+            raise Last()
+        def __del__(self):
+            seen.append(("object",len(it.__reduce__())))
+    it = iter(Log())
+    result = next(it,None)
+    print(18, result, seen)
+except BaseException as exc:
+    print(18, type(exc).__name__, seen)
+
+seen = []
+try:
+    class Sheet(Page):
+        def __getitem__(self, i):
+            note = Note("held")
+            try: raise OSError
+            except OSError as e: saved.append(e.__traceback__)
+            match Subject():
+                case Subject():
+                    last = Note("later")
+                    return self.data[i]
+    saved = []
+    it = iter(Sheet())
+    result = next(it, None)
+    seen.append("end")
+    saved.clear()
+    seen.append("clear")
+    print(19, result, seen)
+except BaseException as exc:
+    print(19, type(exc).__name__, seen)
+
+seen = []
+try:
+    class Long(Page):
+        def __len__(self):
+            next(it,None)
+            return 10
+    it = iter(Long())
+    result = operator.length_hint(it), it.__length_hint__()
+    print(20, result, seen)
+except BaseException as exc:
+    print(20, type(exc).__name__, seen)
+
+seen = []
+try:
+    class Count(Page):
+        def __len__(self):
+            next(it,None)
+            return 10
+    it = iter(Count())
+    result = it.__length_hint__(), it.__length_hint__()
+    print(21, result, seen)
+except BaseException as exc:
+    print(21, type(exc).__name__, seen)
+
+seen = []
+try:
+    class Key:
+        def __index__(self):
+            items.clear()
+            seen.append("index")
+            return 0
+    class Stock:
+        def __getitem__(self, i):
+            return items[Key()]
+    items = [5]
+    result = list(Stock())
+    print(22, result, seen)
+except BaseException as exc:
+    print(22, type(exc).__name__, seen)
+
+seen = []
+try:
+    class Value:
+        def __del__(self):
+            seen.append("item")
+            seen.append(next(iter(Page()),None))
+    class Box:
+        @property
+        def data(self): return [Value()]
+        def __getitem__(self, i):
+            local = Note("local")
+            i = 8
+            return self.data[i]
+    result = list(Box())
+    print(23, result, seen)
+except BaseException as exc:
+    print(23, type(exc).__name__, seen)
+
+seen = []
+try:
+    class Change:
+        def __del__(self):
+            it.__setstate__(2)
+            seen.append(len(it.__reduce__()))
+    class Ledger(Page):
+        data = [4,5,6]
+        def __getitem__(self, i):
+            if i == 0:
+                note = Change()
+            return self.data[i]
+    it = iter(Ledger())
+    result = list(it)
+    print(24, result, seen)
+except BaseException as exc:
+    print(24, type(exc).__name__, seen)
+
+seen = []
+try:
+    class Index(int):
+        def __del__(self): seen.append("key")
+    class Folder(Page):
+        def __getitem__(self, i):
+            i = Index(i)
+            note = Note("local")
+            return self.data[i]
+        def __del__(self): seen.append("object")
+    for x in Folder(): seen.append("body")
+    else: seen.append("else")
+    seen.append("after")
+    result = None
+    print(25, result, seen)
+except BaseException as exc:
+    print(25, type(exc).__name__, seen)
+
+seen = []
+try:
+    class Array(Page):
+        def __getitem__(self, i):
+            if not i:
+                def read(n):
+                    return self.data[n]
+                try:
+                    read(1)
+                except IndexError as e:
+                    seen.append(e.__context__ is outer)
+            return self.data[i]
+    try:
+        raise LookupError
+    except LookupError as outer:
+        result = next(iter(Array()),None), sys.exception() is outer
+    print(26, result, seen)
+except BaseException as exc:
+    print(26, type(exc).__name__, seen)
+
+seen = []
+try:
+    class Catalog(Page):
+        data = [1]
+        def __getitem__(self, i):
+            if i:
+                self.data = []
+                seen.append(next(other,None))
+            return self.data[i]
+    obj = Catalog()
+    it, other = iter(obj), iter(obj)
+    result = next(it), next(it,None), next(other,None)
+    print(27, result, seen)
+except BaseException as exc:
+    print(27, type(exc).__name__, seen)

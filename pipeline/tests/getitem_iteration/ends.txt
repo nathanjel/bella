@@ -1,0 +1,74 @@
+it = None
+
+def observe(when):
+    if it is None:
+        print(when, "no iterator")
+        return
+    record = it.__reduce__()
+    print(when, len(record), len(record[1]), getattr(it, "__length_hint__", lambda: None)())
+
+class Token:
+    def __init__(self, name):
+        self.name = name
+    def __del__(self):
+        observe(self.name)
+    def __call__(self, *values):
+        if values:
+            return True
+        local = Token("call local")
+        if mode == "equal":
+            return Token("result")
+        raise Stop()
+    def __eq__(self, other):
+        observe("compare")
+        return True
+
+class Stop(StopIteration):
+    def __del__(self):
+        observe("stop")
+
+class Miss(IndexError):
+    def __del__(self):
+        observe("miss")
+
+class Seq:
+    data = []
+    def __len__(self):
+        return 3
+    def __getitem__(self, i):
+        local = Token("local")
+        if mode == "index":
+            raise Miss()
+        if mode == "stop":
+            raise Stop()
+        return self.data[i]
+    def __del__(self):
+        observe("sequence")
+
+class Inner:
+    def __iter__(self):
+        return self
+    def __next__(self):
+        local = Token("next local")
+        raise Stop()
+    def __del__(self):
+        observe("inner")
+
+class Source(BASE):
+    def __del__(self):
+        observe("source")
+
+for mode in MODES:
+    print(mode)
+    it = MAKE
+    observe("before")
+    try:
+        for i in range(3):
+            if next(it, None) is None:
+                break
+            observe("item")
+    except ValueError:
+        observe("unequal")
+    observe("after")
+    it = None
+    print("released")

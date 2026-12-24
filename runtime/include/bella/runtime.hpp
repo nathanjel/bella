@@ -35,6 +35,7 @@ namespace bella {
 
 struct Code;
 struct PyFunction;
+struct SeqEnd;
 struct Generator;
 struct Module;
 
@@ -337,6 +338,7 @@ struct Code {
     // a function of a module compiled from CPython's Python version where CPython runs a C module (_pydecimal, _pydatetime):
     // not shown, and the levels its own text counts for its frames when it warns are none here (Question 50)
     bool quiet = false;
+    Ref (*sequence_entry)(PyFunction*, Args, SeqEnd*) = nullptr;   // only SeqIt gives this entry an error output
     mutable bool module_rebound = false;         // a function of this code had its __module__ rebound: a frame's name is no longer its globals'
     mutable Ref object;                          // its code object, made at the first f.__code__ (one per record: equality is identity)
     // the parameters' names interned, made at the first binding with keywords: a keyword is found by its pointer first, as
@@ -561,6 +563,12 @@ struct PyError {
             detail::raising_owner() = nullptr;
         }
     }
+};
+// One old-sequence step owns the carrier in place, through the method's exit and the iterator's
+// finish. Only a certified tail can fill it, and only with the list subscript's own IndexError.
+struct SeqEnd {
+    std::optional<PyError> error;
+    void list_miss();
 };
 [[noreturn]] void raise(Obj exc);                // raise exc (an instance); the caller keeps its count
 [[noreturn]] void raise_new(const char* type, const std::string& message);
@@ -1083,6 +1091,7 @@ public:
         id = r.id;
         frame_obj = std::move(r.frame_obj);
     }
+    void failing() noexcept { uncaught_ = -1; }  // an error returned to SeqIt leaves just as a throw does
     ~FrameGuard() {
         if (code->shown) detail::leave_frame();
         else if (code->quiet) detail::leave_quiet_frame();
@@ -1145,6 +1154,7 @@ class StackValues {
 public:
     template <class... L>
     explicit StackValues(L&... values) : values_{&values...}, uncaught_(std::uncaught_exceptions()) {}
+    void failing() noexcept { uncaught_ = -1; }  // after temporaries, before the frame records the error
     ~StackValues() {
         if (std::uncaught_exceptions() > uncaught_)
             for (Ref* v : values_) *v = Ref{};
@@ -1697,6 +1707,15 @@ BELLA_INLINE Ref subscript(Obj o, Obj k) {
 #endif
     return getitem(o, k);
 }
+// A tail selected by sequence-end. Keep the ordinary path for every operation that can call
+// Python, including an index conversion. item_here adjusts a negative immediate once.
+BELLA_INLINE Ref list_end(Obj o, Obj k, SeqEnd* end) {
+    if (end == nullptr) return subscript(o, k);
+    if (const Obj* item = item_here(o, k, true)) [[likely]] return Ref::share(*item);
+    if (!k.is_small() || !is_exact_list(o)) return getitem(o, k);
+    end->list_miss();
+    return Ref{};
+}
 BELLA_INLINE void store_subscript(Obj o, Obj k, Obj v) {
 #ifdef __OPTIMIZE__
     if (Obj* item = item_here(o, k, false); item != nullptr) [[likely]] {
@@ -2215,8 +2234,8 @@ inline bool has_sq_item(Obj v) { return !type_of(v)->mapping_getitem && !type_lo
 bool is_subclass(ClassObject* c, ClassObject* base);
 bool isinstance(Obj v, ClassObject* c);
 // A special method of v's type called with v first; Unset Ref (and *found false) when the type has none.
-Ref call_special(Obj v, const char* name, std::initializer_list<Obj> args, bool* found = nullptr);
-Ref call_as_method(Obj f, Obj self, std::span<const Obj> rest);   // what a type has under a name, called as a method of self
+Ref call_special(Obj v, const char* name, std::initializer_list<Obj> args, bool* found = nullptr, SeqEnd* end = nullptr);
+Ref call_as_method(Obj f, Obj self, std::span<const Obj> rest, SeqEnd* end = nullptr);   // what a type has under a name, called as a method of self
 Ref descr_get(Obj found, Obj obj, Obj type);                 // type(found).__get__(found, obj, type)
 // The same for what a type has under a special name: held while it is bound and let go of before what came of it is called
 // (lookup_maybe_method, _PyObject_LookupSpecial), as a descriptor that takes itself off its class shows (C-3-113)

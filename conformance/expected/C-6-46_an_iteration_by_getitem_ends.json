@@ -1,0 +1,12 @@
+{
+ "case": "C-6-46_an_iteration_by_getitem_ends.py",
+ "clause": "C-6-46",
+ "spec": "section 6 (iteration by __getitem__), section 9 (finalisation)",
+ "status": "P1",
+ "source": "Objects/iterobject.c (iter_iternext), Objects/listobject.c (list_subscript)",
+ "recorded_with": "3.15.2",
+ "authoritative": true,
+ "stdout": "steps 3 5 -1 -2\ncollect 3 5 [3, 5] (3, 5) True False\nmore [(3, 0), (5, 1)] 8 5 [9, 25]\nnested [(3, 3), (3, 5), (5, 3), (5, 5)]\nfinally 0 False\nbody 7\nfinally 1 True\nelse\nafter\nbody 7\ncaught 1 True\nelse\nafter\ngone 0\nbody 7\ngone 1\nelse\nafter\nenter\nexit False\nbody 7\nenter\nexit True\nelse\nafter\nlist subclass 0\nlist subclass 1\n[4]\nother 2\nother a\nother b\nother 6\nkey (1,)\nindex 0\nindex 1\nends [9] [12] []\nrebound 0\nrebound 1\nreplacement 2\nrebound 12\nreplacement 3\nhandled [3, 5] True\ncontext True\noutside True\nkept []\ntrace held 173\ngone 10\ntrace released\n",
+ "stderr": "",
+ "exit_code": 0
+}

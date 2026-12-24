@@ -19,6 +19,7 @@ from pipeline.l4 import operations as O
 from pipeline.l4.joins import Fragment
 from pipeline.l4.layout import Body, Layout, Path, _hidden, blocks
 from pipeline.passes.spec import Discharge, Fact, Level, Obligation, PassSpec, register
+from validation.sequence_end import SequenceEnd
 
 
 @dataclass(frozen=True)
@@ -110,13 +111,21 @@ class Jump:
 
 
 @dataclass(frozen=True)
+class SlotExit:
+    """A populated output leaves here. Success falls through to the releases and Return."""
+    at: int
+    result: int                            # ordinary Return in this same list
+    early: O.SlotExit                       # exceptional edge of the operation
+
+
+@dataclass(frozen=True)
 class Region:
     """One nested straight stretch. Only the original arm exists."""
     at: int
     ordinary: tuple[int, ...]
 
 
-type Node = int | Test | Fusion | Count | Receive | Use | Loop | Jump | Region
+type Node = int | Test | Fusion | Count | Receive | Use | Loop | Jump | SlotExit | Region
 
 
 @dataclass(frozen=True)
@@ -149,6 +158,8 @@ class Inputs:
     looks: bool
     counted: bool
     incoming: Incoming | None               # supplied by the already checked parent
+    eligible: bool                          # switch on and frame visible
+    certificate: SequenceEnd | None
 
 
 _ORDERINGS = frozenset({"<", "<=", "==", "!=", ">", ">="})
@@ -340,7 +351,7 @@ def _count(body: Body, path: Path, k: int, end: int, inp: Inputs) -> Count:
     requires=frozenset({Fact.LAYOUT, Fact.JOINS, Fact.OPERATIONS}), produces=frozenset({Fact.CONTROL}),
     obligations=(
         Obligation("wf", "One cover per arm, scoped tests and counters, compatible continuations."),
-        Obligation("semantics", "Preserve tests, iterator steps, look edges, release sequences and loop exits."),
+        Obligation("semantics", "Preserve tests, iterator steps, look edges, releases, loop exits and certified slot exits."),
         Obligation("fact_sound", "Require the actual joins, ordinary operation rows and guarded range producer."),
         Obligation("terminates", "Finite block walks with strictly advancing statement indices."),
     ), status="tested", discharge=Discharge.TESTED,
@@ -385,7 +396,9 @@ def control(inp: Inputs) -> Plan:
                 if top and n and splices and (any(k < b < k + n for b in layout.barriers)
                                                or any(x.after and x.after[0] == k + n for x in splices)):
                     n = 0
-            if n and isinstance(s, G.Let) and isinstance(s.op, G.Compare):
+            if isinstance(s, G.Let) and isinstance(s.op, G.GetItem) and (early := inp.operations.rows[here].early):
+                node = SlotExit(k, k + 1 + len(inp.operations.rows[here].releases), early)
+            elif n and isinstance(s, G.Let) and isinstance(s.op, G.Compare):
                 width = n
                 op = s.op.op
                 kind = "identity" if op in _IDENTITY else "membership" if op in _MEMBERSHIP else "order"

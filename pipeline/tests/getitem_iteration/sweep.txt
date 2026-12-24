@@ -1,0 +1,95 @@
+# mypy: ignore-errors
+import sys
+
+
+class Hook:
+    def __init__(self, i):
+        self.i = i
+
+    def __index__(self):
+        events.append("hook")
+        return self.i
+
+
+class Sub(list):
+    def __getitem__(self, i):
+        events.append("sub")
+        return super().__getitem__(i)
+
+
+class Scope:
+    def __enter__(self):
+        events.append("enter")
+
+    def __exit__(self, kind, value, tb):
+        events.append(kind is IndexError)
+
+
+class Local:
+    def __del__(self):
+        events.append("gone")
+
+
+class Base:
+    def __init__(self, data, end):
+        self.data = data
+        self.end = end
+
+    def before(self, i):
+        events.append(i)
+        if i == 2:
+            if self.end == "explicit":
+                raise IndexError(31)
+            if self.end == "stop":
+                raise StopIteration(32)
+            if self.end == "error":
+                raise LookupError(33)
+
+
+# producers
+
+
+def consume(obj, how):
+    if how == "for":
+        result = []
+        for x in obj:
+            result.append(x)
+        else:
+            events.append("else")
+        return result
+    if how == "next":
+        it = iter(obj)
+        return [next(it, "over") for _ in range(4)]
+    if how == "list":
+        return list(obj)
+    if how == "tuple":
+        return tuple(obj)
+    if how == "unpack":
+        x, y = obj
+        return x, y
+    if how == "in":
+        return 9 in obj
+    if how == "zip":
+        return list(zip(obj, range(3)))
+    if how == "sum":
+        return sum(obj)
+    if how == "max":
+        return max(obj)
+    if how == "comp":
+        return [x for x in obj]
+    return obj[2]
+
+
+for cls in producers:
+    for how in ("for", "next", "list", "tuple", "unpack", "in", "zip", "sum", "max", "comp", "direct"):
+        for end in ("list", "empty", "sub", "tuple", "str", "dict", "explicit", "stop", "error"):
+            events = []
+            data = {"empty": [], "sub": Sub([3, 5]), "tuple": (3, 5), "str": "ab", "dict": {0: 3, 1: 5}}.get(end, [3, 5])
+            try:
+                raise RuntimeError(1)
+            except RuntimeError as outer:
+                try:
+                    value = consume(cls(data, end), how)
+                except Exception as exc:
+                    value = (type(exc).__name__, exc.__context__ is outer)
+                print(cls.__name__, how, end, value, events, sys.exception() is outer)

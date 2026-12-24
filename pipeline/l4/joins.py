@@ -19,6 +19,7 @@ from pipeline.l4 import grammar as C, layout as L, wf
 from pipeline.l4.lower import Unit, region_cpp, typed_cpp
 from pipeline.passes.spec import Discharge, Fact, Level, Obligation, PassSpec, register
 from validation.certificates import RangeCertificate
+from validation.sequence_end import SequenceEnd
 
 type Source = TypedBody | L3.Region
 type Tree = tuple[C.CStmt, ...]
@@ -46,6 +47,14 @@ class Inputs:
     selected: dict[int, tuple[Source, ...]]
     bodies: dict[int, str]
     targets: dict[tuple[str, ...], int]
+    eligible: frozenset[int]                    # frames visible to the sequence-end caller
+    ends: dict[int, tuple[str, SequenceEnd]]
+
+
+@dataclass(frozen=True)
+class End:
+    name: str
+    paths: tuple[L.Path, ...]                  # boxed operations with an exceptional output
 
 
 @dataclass(frozen=True)
@@ -57,6 +66,7 @@ class Entry:
     body: str | None
     marked: bool
     binding: str
+    end: End | None = None
 
 
 @dataclass(frozen=True)
@@ -243,15 +253,24 @@ def _targets(bodies: Iterable[TypedBody]) -> tuple[set[tuple[str, str]], set[str
     return methods, inits
 
 
-def check_layout_on() -> bool:
-    value = os.environ.get("BELLA_CHECK_LAYOUT", "off")
+def _switch(name: str, default: str) -> bool:
+    value = os.environ.get(name, default)
     if value not in ("on", "off"):
-        raise ValueError(f"BELLA_CHECK_LAYOUT is {value!r}: it is on or off")
+        raise ValueError(f"{name} is {value!r}: it is on or off")
     return value == "on"
 
 
+def check_layout_on() -> bool:
+    return _switch("BELLA_CHECK_LAYOUT", "off")
+
+
+def seq_end_on() -> bool:
+    return _switch("BELLA_SEQ_END", "on")
+
+
 def prepare(module: G.Module, symbols: dict[int, Symbol], namespace: str, enabled: bool, refuse: frozenset[str],
-            looks: bool, views: bool, entries: bool, local: Callable[[str], str], body_name: Callable[[str], str]) -> Inputs:
+            looks: bool, views: bool, entries: bool, local: Callable[[str], str], body_name: Callable[[str], str],
+            eligible: frozenset[int], certify: Callable[[G.Code], SequenceEnd | None], end_name: Callable[[str], str]) -> Inputs:
     from validation import layout as validator
     checking = check_layout_on()
     checked_paths = None
@@ -260,6 +279,7 @@ def prepare(module: G.Module, symbols: dict[int, Symbol], namespace: str, enable
     paths: dict[int, L.Path] = {id(module.code): ()}
     layouts: dict[int, L.Layout] = {}
     selected: dict[int, tuple[Source, ...]] = {}
+    ends: dict[int, tuple[str, SequenceEnd]] = {}
     for key, symbol in symbols.items():
         c = symbol.code
         barriers: frozenset[int] = frozenset()
@@ -271,6 +291,12 @@ def prepare(module: G.Module, symbols: dict[int, Symbol], namespace: str, enable
             elif regions := loop_regions(c, *args):
                 selected[key] = regions
                 barriers = frozenset(k for r in regions for k in (r.start, r.start + 1, r.end + 1))
+        # A split or whole typed body has its own entry ABI. A loop region
+        # can coexist with an ordinary tail outside the loop.
+        if (key in eligible and c.qualname not in refuse and key not in select.direct_bodies
+                and not (key in selected and isinstance(selected[key][0], TypedBody))
+                and (cert := certify(c)) is not None):
+            ends[key] = end_name(c.qualname), cert
         plan = layouts[key] = L.layout(c, barriers, code_path=paths[key])
         if checking:
             try:
@@ -286,7 +312,7 @@ def prepare(module: G.Module, symbols: dict[int, Symbol], namespace: str, enable
             if child in symbols:
                 paths[child] = (*plan.code_path, *path, "op", "code")
     return Inputs(module, symbols, namespace, enabled, refuse, looks, views, entries, local, layouts,
-                  selected, select.direct_bodies, select.targets)
+                  selected, select.direct_bodies, select.targets, eligible, ends)
 
 
 def _entry(inputs: Inputs, key: int) -> Entry:
@@ -297,8 +323,12 @@ def _entry(inputs: Inputs, key: int) -> Entry:
     plain = inputs.entries and len(c.params) <= 64 and all(p.kind.startswith("positional") for p in c.params)
     order = ("positional-only", "positional-or-keyword", "keyword-only", "*args", "**kwargs")
     params = tuple(p.name for p in sorted(c.params, key=lambda p: order.index(p.kind)))
+    end = None
+    if key in inputs.ends:
+        name, cert = inputs.ends[key]
+        end = End(name, tuple(tuple(part for step in t.path for part in step) for t in cert.tails))
     return Entry(layout.code_path, symbol.cname, symbol.entry, params,
-                 inputs.bodies.get(key), marked, "rt::bind_here" if plain else "rt::bind")
+                 inputs.bodies.get(key), marked, "rt::bind_here" if plain else "rt::bind", end)
 
 
 def _cleanup(tree: Tree, path: L.Path = (), owners: tuple[str, ...] = ()) -> Iterator[tuple[L.Path, tuple[str, ...]]]:
@@ -435,7 +465,7 @@ def _link(inputs: Inputs, key: int, entries: dict[int, Entry], src: Source) -> F
               "pipeline/tests/test_typed_methods.py", "pipeline/tests/test_loop_regions.py", "make slice"),
 ))
 def joins(inputs: Inputs) -> Joins:
-    entries = {k: _entry(inputs, k) for k in inputs.selected.keys() | inputs.bodies.keys()}
+    entries = {k: _entry(inputs, k) for k in inputs.selected.keys() | inputs.bodies.keys() | inputs.ends.keys()}
     return Joins(entries, {k: tuple(_link(inputs, k, entries, s) for s in spans) for k, spans in inputs.selected.items()})
 
 

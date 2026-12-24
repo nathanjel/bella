@@ -8,6 +8,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+import pipeline.backend.sequence_end  # noqa: F401  # registers sequence-end
 import pipeline.l1.frontend  # noqa: F401  # registers the L0 passes and to-l1
 import pipeline.l2.bound  # noqa: F401  # registers bound
 import pipeline.l2.lifetimes  # noqa: F401  # registers lifetimes

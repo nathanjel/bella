@@ -11,6 +11,7 @@ from enum import Enum
 from typing import NamedTuple
 
 from pipeline.l2 import grammar as G
+from pipeline.l4.joins import Entry
 from pipeline.l4.layout import Layout, Path, blocks
 from pipeline.passes.spec import Discharge, Fact, Level, Obligation, PassSpec, register
 
@@ -73,6 +74,9 @@ class H(Enum):
     BOX_NOT = Contract("boolean_not", "bool", "Ref", "never", False)
     BOX_NOT_OBJ = Contract("boolean_not_obj", "Obj", "Ref", "never", False)
     GETITEM = Contract("subscript", "Obj Obj")
+    LIST_END = Contract("list_end", "Obj Obj SeqEnd*", "Ref or empty", "before result or exact list miss in output")
+    SLOT_EXIT = Contract("slot_exit", "populated SeqEnd*", "return empty Ref", "never",
+                         ownership="unwind temporaries then stack", frame="exceptional")
     SETITEM = Contract("store_subscript", "Obj Obj Obj", "void")
     DELITEM = Contract("delitem", "Obj Obj", "void")
     UNPACK = Contract("unpack", "Obj Ref[] int", "void", "before source drop", ownership="drop source then move items")
@@ -124,6 +128,14 @@ type Arguments = tuple[Arg | tuple[Arg, ...], ...]
 
 
 @dataclass(frozen=True, slots=True)
+class SlotExit:
+    helper: H
+    refs: tuple[int, ...]           # physical live owners, in destructor order
+    stack: tuple[str, ...]          # hidden owners dropped before the frame
+    fail_frame: bool                # a marked guard already defaults to failure
+
+
+@dataclass(frozen=True, slots=True)
 class Row:
     helper: H
     args: Arguments = ()
@@ -136,6 +148,7 @@ class Row:
     dest: Arg | None = None
     line: int | None = None        # most recent Line in this straight stretch, else inherited
     releases: tuple[int, ...] = ()  # immediately following Release rows in execution order
+    early: SlotExit | None = None
 
 
 @dataclass(frozen=True)
@@ -154,6 +167,7 @@ class Context:
     inlined: bool
     identity: bool
     state: frozenset[str]
+    entry: Entry | None = None
 
 
 _BINARY = dict(zip("+ - * / // % ** << >> & | ^ @".split(),
@@ -217,10 +231,10 @@ class _Plan:
         machine = dest is not None and dest.mode == "bool"
 
         def row(h: H, args: Arguments = (), operator: str = "", *, site: bool = False,
-                moves: tuple[int, ...] | None = None, order: tuple[int, ...] = ()) -> Row:
+                moves: tuple[int, ...] | None = None, order: tuple[int, ...] = (), early: SlotExit | None = None) -> Row:
             mask = None if moves is None else sum(1 << i for i in moves if i >= 0)
             return Row(h, args, operator, path if site else None, mask, moves is not None and -1 in moves,
-                       tuple(sorted(moves, reverse=True)) if moves else (), order, dest, line, releases)
+                       tuple(sorted(moves, reverse=True)) if moves else (), order, dest, line, releases, early)
 
         if isinstance(s, G.Line):
             return row(H.ENCLOSING if self.ctx.inlined else H.LINE)
@@ -274,6 +288,11 @@ class _Plan:
                     return row(H.IS if op == "is" else H.IS_NOT, (a(x), a(y)))
                 return row(H.ORDER if op in ("<", "<=", "==", "!=", ">", ">=") else H.COMPARE, (a(x), a(y)), COMPARE[op])
             case G.GetItem(x, y):
+                entry = self.ctx.entry
+                if entry and entry.end and path in entry.end.paths:
+                    refs = tuple(layout.slots[n] for n in layout.steps[path].unwind)
+                    exit_row = SlotExit(H.SLOT_EXIT, refs, layout.stack, not entry.marked)
+                    return row(H.LIST_END, (a(x), a(y), Arg("output")), early=exit_row)
                 return row(H.GETITEM, (a(x), a(y)))
             case G.SetItem(x, y, z) | G.MapAdd(x, y, z):
                 return row(H.SETITEM, (a(x), a(y), a(z)))

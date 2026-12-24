@@ -12,18 +12,24 @@ from pipeline.l2.bound import bound
 from pipeline.l2.lifetimes import lifetimes
 from pipeline.l2.lower import to_l2
 from pipeline.l2.views import views
+from pipeline.l4 import joins as J
 from pipeline.l4 import operations as O
 from pipeline.l4.operations import Arg, H
+from validation import joins as V
 from validation.operations import InvalidOperation, check
 
 
-def _plan(body: str, *, marked: bool = False, state: tuple[str, ...] = ()) -> tuple[O.Context, O.Table]:
+def _inputs(body: str, marked: bool) -> J.Inputs:
     source = "def f(a,b,c):\n    " + body.replace("\n", "\n    ")
     m = lifetimes(to_l2(lower(source, "ops.py")))
     if marked:
         m = bound(views(m))
     wf.check(m, lifetimes=True)
-    inputs = Emitter(m, "bella::m_main", "ops.py").prepare()
+    return Emitter(m, "bella::m_main", "ops.py").prepare()
+
+
+def _plan(body: str, *, marked: bool = False, state: tuple[str, ...] = ()) -> tuple[O.Context, O.Table]:
+    inputs = _inputs(body, marked)
     c = next(v.code for v in inputs.symbols.values() if v.code.name == "f")
     ctx = O.Context(c, inputs.layouts[id(c)], c, True, False, True, frozenset(state))
     table = O.operations(ctx)
@@ -192,3 +198,40 @@ def test_uncommon_helper_forms() -> None:
         check(ctx, table)
         row = next(r for r in table.rows.values() if r.helper is helper)
         _reject(ctx, table, row, replace(row, helper=H.OMIT), replace(row, args=()))
+
+
+@pytest.mark.parametrize("entries", ["on", "off"])
+@pytest.mark.parametrize("views_enabled", [True, False])
+def test_sequence_exit(entries: str, views_enabled: bool, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("BELLA_SEQ_END", "on")
+    monkeypatch.setenv("BELLA_CHECK_LAYOUT", "on")
+    monkeypatch.setenv("BELLA_ENTRIES", entries)
+    monkeypatch.setenv("BELLA_TYPED", "off")
+    for body in ("a[b]\nreturn a[b]", "try:\n    return a[b]\nexcept IndexError:\n    pass\nreturn a[b]"):
+        inputs = _inputs(body, views_enabled)
+        plan = J.joins(inputs)
+        V.check(inputs, plan)
+        key, = inputs.ends
+        entry = plan.entries[key]
+        assert entry.end is not None
+        code = inputs.symbols[key].code
+        ctx = O.Context(code, inputs.layouts[key], code, True, False, True, frozenset(), entry)
+        table = O.operations(ctx)
+        check(ctx, table)
+        path, = entry.end.paths
+        item = table.rows[path]
+        early = item.early
+        assert item.helper is H.LIST_END and early is not None and early.helper is H.SLOT_EXIT
+        assert early.fail_frame == ("try:" in body or entries == "off")
+        assert early.refs == tuple(ctx.layout.slots[n] for n in ctx.layout.steps[path].unwind)
+        ordinary = next(r for r in table.rows.values() if r.helper is H.GETITEM)
+        _reject(ctx, table, ordinary, replace(ordinary, early=early),
+                replace(ordinary, helper=H.LIST_END, args=(*ordinary.args, Arg("output")), early=early))
+        _reject(ctx, table, item, replace(item, early=None), replace(item, args=item.args[:-1]),
+                replace(item, early=replace(early, helper=H.GETITEM)),
+                replace(item, early=replace(early, refs=(999,))),
+                replace(item, early=replace(early, stack=("extra",))),
+                replace(item, early=replace(early, fail_frame=not early.fail_frame)))
+        for wrong in (None, replace(entry.end, paths=()), replace(entry.end, name=entry.wrapper)):
+            with pytest.raises(V.InvalidJoin):
+                V.check(inputs, replace(plan, entries={key: replace(entry, end=wrong)}))

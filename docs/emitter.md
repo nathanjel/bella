@@ -278,6 +278,39 @@ static Ref f_fib(rt::PyFunction* fn, rt::Args args) {
   `FrameGuard`, which asks `std::uncaught_exceptions()` at its start and its end.
   `BELLA_ENTRIES=off` writes `rt::bind` and `rt::FrameGuard` as before (a typed body keeps its
   marked guard).
+* The end of an iteration by `__getitem__` (Question 106 point 1, C-6-46). After wf2, the pass
+  `sequence-end` selects a shown boxed function or lambda that can take the sequence and index.
+  The certificate (`validation/sequence_end.py`) names the receiver and key definitions, the
+  `Let` of the `GetItem`, the `Return` and the subscript's path of field names and indices from
+  its code object. The checker requires those exact node kinds, a single occurrence of the subscript
+  statement and the certified definitions and return at that site. The emitter marks the path
+  through the body or ordinary `If` arms, outside every loop, `Try` (including a `with`) and handler. The receiver
+  comes from an attribute read or a fast local, the key from a positional parameter. Only the
+  releases of key and receiver stand between the subscript and returning its result.
+  The joins table links the certificate to the second entry's symbol and operation paths.
+  The checker resolves each path against the same code and its layout. A whole typed body or
+  a direct split entry keeps its existing ABI and gets no second entry. A typed loop region
+  can precede a certified boxed tail. Both entries share the body, the ordinary one giving it
+  a null pointer. Only `Iterator::SeqIt` gives it the address of a fresh `rt::SeqEnd`, through
+  the usual slot lookup and the unbound function arm of `call_as_method`. A stack switch takes
+  the ordinary entry again.
+
+  The operations table places `list_end` and its conditional `slot_exit` together at that path.
+  The checker requires the destination and operands from the shared layout, the same physical
+  owners in unwind order as on a throw before the result, the hidden stack and the entry's
+  frame policy. The ordinary scope declarations supply those destructors.
+  The control plan places a `SlotExit` node at the subscript. Its normal edge falls
+  through the two releases to the certified return. Its exceptional edge uses the
+  operation's unwind order. The control check verifies the certificate and accounts
+  for every selected path exactly once, outside protected blocks, loop holds,
+  windows, ordinary regions and typed splices. A fused branch can lead to such a
+  node in either child block. The second entry needs no typed fragment pool keys.
+  At the selected statement `rt::list_end` takes the same item as `rt::subscript`. On an exact
+  list's miss by an immediate integer, with an output given, it constructs the chained
+  `PyError` in place there. The early return leaves the `MarkedFrameGuard` unmarked. Where
+  the frame has a `FrameGuard` or `StackValues`, `failing()` tells each guard to take its
+  exceptional exit. The same destructors then run in the same order with the line still the
+  subscript's. `BELLA_SEQ_END=off` leaves every subscript on the throwing path.
 * A truth that only branches read (phase 2.5; `docs/design.md`, the paragraph of that name).
   `_truths` names the temporaries of a code object whose every assignment is a `Truth`, a `Not` or
   the `Copy` of another it names, and whose every use is an `If`'s test, the operand of a `Truth`

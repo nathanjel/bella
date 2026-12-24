@@ -6,7 +6,7 @@ from __future__ import annotations
 from pipeline.l2 import grammar as G
 from pipeline.l2.wf import _operands, _statement_lists
 from pipeline.l4.layout import Path
-from pipeline.l4.operations import Arg, Arguments, Context, H, Row, Table
+from pipeline.l4.operations import Arg, Arguments, Context, H, Row, SlotExit, Table
 
 
 class InvalidOperation(Exception):
@@ -104,6 +104,18 @@ def _verify(ctx: Context, path: Path, s: G.Stmt, r: Row) -> None:
     def expect(h: H, *args: Arg | tuple[Arg, ...]) -> None:
         need(r.helper is h and _arguments(r.args, args), f"expected {h.name} with L2 operands")
 
+    entry = ctx.entry
+    if entry and entry.end and path in entry.end.paths:
+        if type(s) is not G.Let or type(o) is not G.GetItem or type(r.early) is not SlotExit:
+            raise InvalidOperation(f"missing sequence exit at {path}")
+        expect(H.LIST_END, read(o.obj), read(o.key), Arg("output"))
+        exit_row = r.early
+        refs = tuple(layout.slots[n] for n in layout.steps[path].unwind)
+        need(exit_row.helper is H.SLOT_EXIT and _numbers(exit_row.refs) and exit_row.refs == refs, "slot unwind")
+        need(type(exit_row.stack) is tuple and all(type(n) is str for n in exit_row.stack)
+             and exit_row.stack == layout.stack and exit_row.fail_frame is (not entry.marked), "exceptional guards")
+        return
+    need(r.early is None, "uncertified sequence exit")
     if isinstance(s, G.Line):
         expect(H.ENCLOSING if ctx.inlined else H.LINE)
     elif isinstance(s, G.Unpack):

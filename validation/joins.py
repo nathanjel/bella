@@ -19,6 +19,7 @@ from pipeline.l4.layout import Body, Path, blocks
 from pipeline.l4.joins import Boundary, Entry, Guard, Fragment, Inputs, Joins
 from pipeline.l3 import grammar as T
 from validation import certificates as V
+from validation.sequence_end import check_sequence_end
 
 
 class InvalidJoin(Exception):
@@ -467,17 +468,27 @@ def check(inputs: Inputs, plan: Joins) -> None:
 
 def _check(inputs: Inputs, plan: Joins) -> None:
     _exact(plan, Joins)
-    need(plan.entries.keys() == inputs.selected.keys() | inputs.bodies.keys(), "entry coverage")
+    need(plan.entries.keys() == inputs.selected.keys() | inputs.bodies.keys() | inputs.ends.keys(), "entry coverage")
     need(plan.fragments.keys() == inputs.selected.keys(), "fragment coverage")
-    need(plan.fragments.keys() <= plan.entries.keys() and (inputs.enabled or not plan.entries), "missing or disabled entry")
+    need(plan.fragments.keys() <= plan.entries.keys() and (inputs.enabled or not (inputs.selected or inputs.bodies)), "missing or disabled entry")
     names = {n for sym in inputs.symbols.values() for n in (sym.cname, sym.entry)}
     for k, entry in plan.entries.items():
         sym, layout = inputs.symbols[k], inputs.layouts[k]
         need(entry.body == inputs.bodies.get(k), "split body")
         need(tuple(f.source for f in plan.fragments.get(k, ())) == inputs.selected.get(k, ()), "selected sources")
         c = sym.code
-        need(c.kind == "function" and not c.cellvars and not c.freevars and not dict(c.meta).get("inlined")
-             and c.qualname not in inputs.refuse, "entry eligibility")
+        need(c.qualname not in inputs.refuse and not dict(c.meta).get("inlined"), "entry eligibility")
+        if k in inputs.selected or k in inputs.bodies:
+            need(c.kind == "function" and not c.cellvars and not c.freevars, "typed entry")
+        if k in inputs.ends:
+            name, cert = inputs.ends[k]
+            need(k in inputs.eligible and check_sequence_end(c, cert), "sequence certificate")
+            need(name.startswith("f_seq_end_") and name not in names, "sequence symbol")
+            names.add(name)
+            need(entry.end is not None and entry.end.name == name and
+                 entry.end.paths == tuple(layout.index[id(t.item.op)] for t in cert.tails), "sequence sites")
+        else:
+            need(entry.end is None, "uncertified entry")
         owner: Any = inputs.module.code
         for part in entry.path:
             owner = owner[part] if isinstance(part, int) else getattr(owner, part)
@@ -492,7 +503,8 @@ def _check(inputs: Inputs, plan: Joins) -> None:
             names.add(entry.body)
         spans = plan.fragments.get(k, ())
         whole = any(isinstance(f.source, T.TypedBody) for f in spans)
-        need((bool(spans) or bool(entry.body)) and (not whole or len(spans) == 1), "splice overlap")
+        need(entry.end is None or (not whole and entry.body is None), "sequence entry with typed body")
+        need((bool(spans) or bool(entry.body) or entry.end is not None) and (not whole or len(spans) == 1), "splice overlap")
         marked = not layout.stack and (whole or (inputs.entries and not any(isinstance(s, G.Try)
                                              for _, block, _ in blocks(c.body) for s in block)))
         need(marked == entry.marked, "frame mark")

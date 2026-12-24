@@ -66,10 +66,13 @@ class callable_iterator:                         # iter(callable, sentinel): Obj
             result = self._callable()
         except StopIteration:                    # PyErr_Clear: what it carried goes, and next() raises a new one
             stopped = True
-        if not stopped and self._sentinel is not result and not self._sentinel == result:   # PyObject_RichCompareBool: the same object is equal
+        # A recursive step can clear both fields. The callable distinguishes this from a None sentinel.
+        if not stopped and self._callable is not None and self._sentinel is not result and not self._sentinel == result:
             return result
         self._callable = None
         self._sentinel = None
+        if not stopped:
+            del result                          # Py_XDECREF(result) before the caller sees the end
         raise StopIteration
 
     def __reduce__(self, *args: object, **kwds: object) -> object:   # calliter_reduce
@@ -160,10 +163,11 @@ class reversed:
 
     def __length_hint__(self, *args: object, **kwds: object) -> int:   # reversed_len: the sequence's length is asked while an index stands
         _no_arguments("reversed.__length_hint__", args, kwds)
-        if self._index == -1:
+        index = self._index                     # reversed_len saves it before __len__ can step this iterator
+        if index == -1:
             return 0
         size = len(self._seq)  # type: ignore[arg-type]
-        position = self._index + 1
+        position = index + 1
         return 0 if size < position else position
 
     def __reduce__(self, *args: object, **kwds: object) -> object:   # reversed_reduce

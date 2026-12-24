@@ -1,0 +1,118 @@
+import sys
+
+class Ticket:
+    def __init__(self, owner):
+        self.owner = owner
+    def __del__(self):
+        print("drop", type(sys.exception()).__name__)
+        self.owner.data.append(42)
+        print("again", next(cursor, "closed"))
+
+class Queue:
+    data = []
+    def __getitem__(self, index):
+        if not self.data:
+            ticket = Ticket(self)
+        return self.data[index]
+    def __del__(self):
+        print("queue gone")
+
+print(1)
+cursor = iter(Queue())
+print("end", next(cursor, None))
+print("after", next(cursor, None))
+
+class Stamp:
+    def __init__(self, name):
+        self.name = name
+    def __del__(self):
+        print("gone", self.name, type(sys.exception()).__name__)
+
+class Packet:
+    data = [1]
+    def __getitem__(self, index):
+        a = Stamp(("a", index))
+        b = Stamp(("b", index))
+        return self.data[index]
+    def __del__(self):
+        print("packet", type(sys.exception()).__name__)
+
+print(2)
+try:
+    raise ArithmeticError
+except ArithmeticError as outer:
+    for x in Packet():
+        print("body", x)
+    else:
+        print("else", sys.exception() is outer)
+    print("after")
+    try:
+        raise KeyError
+    except KeyError as e:
+        print(e.__context__ is outer)
+print(3)
+try:
+    try:
+        raise ValueError
+    finally:
+        print(list(Packet()), type(sys.exception()).__name__)
+except ValueError as e:
+    print(e.__context__ is None)
+
+traces = []
+class Saved:
+    data = []
+    def __getitem__(self, index):
+        a = Stamp("before")
+        try:
+            raise OSError
+        except OSError as err:
+            traces.append(err.__traceback__)
+        b = Stamp("after")
+        del a
+        return self.data[index]
+    def __del__(self):
+        print("saved gone")
+
+print(4)
+print(list(Saved()))
+print(traces[0].tb_lineno)
+traces.clear()
+print("after clear")
+
+class Signal(IndexError):
+    def __del__(self):
+        print("signal", next(events, None))
+
+class Stream:
+    def __getitem__(self, i):
+        if self.ready:
+            return 7
+        self.ready = True
+        raise Signal
+    ready = False
+
+print(5)
+events = iter(Stream())
+print(next(events, "done"), next(events, "done"))
+
+class Nested:
+    data = [3]
+    def __init__(self, depth):
+        self.depth = depth
+    def __getitem__(self, i):
+        if self.depth and i:
+            for value in Nested(self.depth-1):
+                print("inside", self.depth, value)
+        return self.data[i]
+print(6, list(Nested(3)))
+
+class Endless:
+    data = []
+    def __getitem__(self, i):
+        next(iter(self))
+        return self.data[i]
+try:
+    print(list(Endless()))
+except BaseException as e:
+    print(7, type(e).__name__)

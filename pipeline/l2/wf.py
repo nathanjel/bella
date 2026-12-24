@@ -697,20 +697,10 @@ class _Checker:
         self.fail(code, f"unknown statement {s!r}")
         return live
 
-    def code(self, code: G.Code) -> None:
-        if code.kind not in G.CODE_KINDS:
-            self.fail(code, f"unknown code kind {code.kind!r}")
-        for group in (code.varnames, code.cellvars, code.freevars):
-            if len(set(group)) != len(group):
-                self.fail(code, f"a slot table repeats a name: {list(group)}")
-        params = [p.name for p in code.params]
-        if list(code.varnames[: len(params)]) != params and not set(params) <= set(code.cellvars):
-            # a parameter captured by an inner scope is both a varname and a cell (CPython's
-            # co_varnames keeps it); otherwise varnames starts with the parameters
-            missing = [p for p in params if p not in code.varnames]
-            if missing:
-                self.fail(code, f"parameters {missing} are not in varnames")
-        handler_ids: set[int] = set()
+    def _check_tree(self, code: G.Code) -> dict[int, int]:
+        """Plans key statements and operations by identity. Count written sites, including unreachable
+        blocks, once each, independently of how often the control-flow checks visit them."""
+        seen: set[int] = set()
         # Check the tuples as written, even in a loop else that flow never reaches.
         written: dict[int, int] = {}
         _mentions(code.body, written)
@@ -720,6 +710,13 @@ class _Checker:
             # and the matching call may mention the callable, anywhere in the code.
             methods: dict[int, G.Temp] = {}
             for s in block:
+                if id(s) in seen:
+                    self.fail(code, f"shared statement {type(s).__name__}")
+                seen.add(id(s))
+                if isinstance(s, (G.Let, G.Do)):
+                    if id(s.op) in seen:
+                        self.fail(code, f"shared operation {type(s.op).__name__}")
+                    seen.add(id(s.op))
                 if isinstance(s, (G.Let, G.Do)) and isinstance(s.op, (G.GetAttr, G.Call)):
                     op = s.op
                     method: object = op.method
@@ -755,9 +752,9 @@ class _Checker:
                 elif isinstance(s, G.Try):
                     # Equal source clauses are legal. Reusing the same node would give
                     # its match and body two positions in the printer's identity index.
-                    previous = len(handler_ids)
-                    handler_ids.update(map(id, s.handlers))
-                    if type(s.handlers) is not tuple or len(handler_ids) != previous + len(s.handlers):
+                    previous = len(seen)
+                    seen.update(map(id, s.handlers))
+                    if type(s.handlers) is not tuple or len(seen) != previous + len(s.handlers):
                         self.fail(code, "try: invalid or shared handler")
                     if any(h.type is None for h in s.handlers[:-1]):
                         self.fail(code, "try: bare handler must be last")
@@ -765,6 +762,22 @@ class _Checker:
                         self.fail(code, "try: bare handler has a match program")
             if methods:
                 self.fail(code, "method load without its call")
+        return written
+
+    def code(self, code: G.Code) -> None:
+        written = self._check_tree(code)
+        if code.kind not in G.CODE_KINDS:
+            self.fail(code, f"unknown code kind {code.kind!r}")
+        for group in (code.varnames, code.cellvars, code.freevars):
+            if len(set(group)) != len(group):
+                self.fail(code, f"a slot table repeats a name: {list(group)}")
+        params = [p.name for p in code.params]
+        if list(code.varnames[: len(params)]) != params and not set(params) <= set(code.cellvars):
+            # a parameter captured by an inner scope is both a varname and a cell (CPython's
+            # co_varnames keeps it); otherwise varnames starts with the parameters
+            missing = [p for p in params if p not in code.varnames]
+            if missing:
+                self.fail(code, f"parameters {missing} are not in varnames")
         self.types.append({})
         try:
             end = self.block(code, code.body, set(), [])

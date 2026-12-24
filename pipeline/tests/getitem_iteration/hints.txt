@@ -1,0 +1,140 @@
+class Basket:
+    data = [4, 1, 3]
+    def __getitem__(self, i):
+        seen.append(i)
+        return self.data[i]
+    def __len__(self):
+        seen.append("len")
+        return len(self.data)
+
+
+import operator
+def state(p):
+    r=p.__reduce__()
+    return (p.__length_hint__(), operator.length_hint(p,99),r[0] is iter,type(r[1][0]).__name__,r[2:])
+
+seen = []
+try:
+    p=iter(Basket())
+    result=state(p),next(p),state(p),list(p),state(p),next(p,None),state(p)
+    print(1, result, seen)
+except BaseException as exc:
+    print(1, type(exc).__name__, seen)
+
+seen = []
+try:
+    class Unknown:
+        data=[1]
+        def __getitem__(self,i):
+            return self.data[i]
+    p=iter(Unknown())
+    result=state(p),list(p),state(p)
+    print(2, result, seen)
+except BaseException as exc:
+    print(2, type(exc).__name__, seen)
+
+seen = []
+try:
+    class Bad(Basket):
+        def __len__(self): return -1
+    p=iter(Bad())
+    result=state(p)
+    print(3, result, seen)
+except BaseException as exc:
+    print(3, type(exc).__name__, seen)
+
+seen = []
+try:
+    class Short(Basket):
+        def __len__(self): return 1
+    p=iter(Short())
+    result=next(p),next(p),state(p),list(p)
+    print(4, result, seen)
+except BaseException as exc:
+    print(4, type(exc).__name__, seen)
+
+seen = []
+try:
+    class Drain(Basket):
+        def __len__(self):
+            seen.append(next(p,None))
+            return 10
+        data=[]
+    p=iter(Drain())
+    result=p.__length_hint__(),state(p)
+    print(5, result, seen)
+except BaseException as exc:
+    print(5, type(exc).__name__, seen)
+
+seen = []
+try:
+    class Skip(Basket):
+        def __len__(self):
+            seen.append(next(p,None))
+            return 10
+    p=iter(Skip())
+    result=p.__length_hint__(), next(p)
+    print(6, result, seen)
+except BaseException as exc:
+    print(6, type(exc).__name__, seen)
+
+seen = []
+try:
+    p=iter(Basket())
+    p.__setstate__(2)
+    result=state(p), next(p)
+    p.__setstate__(-1)
+    result+=tuple(p)
+    print(7, result, seen)
+except BaseException as exc:
+    print(7, type(exc).__name__, seen)
+
+seen = []
+try:
+    p=iter(Basket())
+    p.__setstate__(2**63-1)
+    result=next(p,None)
+    print(8, result, seen)
+except BaseException as exc:
+    print(8, type(exc).__name__, seen)
+
+seen = []
+try:
+    class Sticky(Basket):
+        __len__=None
+    p=iter(Sticky())
+    result=p.__length_hint__()
+    print(9, result, seen)
+except BaseException as exc:
+    print(9, type(exc).__name__, seen)
+
+seen = []
+try:
+    class Size(Basket):
+        def __len__(self):
+            raise IndexError
+    p=iter(Size())
+    result=list(p)
+    print(10, result, seen)
+except BaseException as exc:
+    print(10, type(exc).__name__, seen)
+
+seen = []
+try:
+    class Custom(Basket):
+        def __len__(self): raise TypeError
+    p=iter(Custom())
+    result=list(p)
+    print(11, result, seen)
+except BaseException as exc:
+    print(11, type(exc).__name__, seen)
+
+seen = []
+try:
+    p=iter(Basket())
+    list(p)
+    p.__setstate__(0)
+    result=state(p), next(p,None)
+    print(12, result, seen)
+except BaseException as exc:
+    print(12, type(exc).__name__, seen)

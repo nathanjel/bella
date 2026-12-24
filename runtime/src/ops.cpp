@@ -2153,7 +2153,7 @@ Ref str_subscript(Obj self, Obj key) {
     for (std::int64_t i = 0, k = start; i < n; ++i, k += step) out += s->at(static_cast<std::size_t>(k));
     return str_from_codepoints(out);
 }
-Ref getitem(Obj obj, Obj given) {
+static Ref getitem_impl(Obj obj, Obj given, SeqEnd* end) {
     const Ref index = check_sequence_key(obj, given, BELLA_NAME("__getitem__"));
     const Obj key = index.get().is_unset() ? given : index.get();
     bool slice = is_kind(key, Kind::Slice);
@@ -2169,7 +2169,7 @@ Ref getitem(Obj obj, Obj given) {
     }
     if (is_kind(obj, Kind::Dict) && !overridden(obj, "__getitem__")) return dict_subscript(obj, key);
     bool has = false;
-    Ref r = call_special(obj, "__getitem__", {key}, &has);
+    Ref r = call_special(obj, "__getitem__", {key}, &has, end);
     if (has) return r;
     if (is_kind(obj, Kind::Class)) {                 // PyObject_GetItem
         if (obj == Obj::of(types().type)) return generic_alias(obj, key);   // type[int], but not str[int]
@@ -2179,6 +2179,8 @@ Ref getitem(Obj obj, Obj given) {
     }
     raise_new("TypeError", "'" + name_cut(type_of(obj)->name, 200) + "' object is not subscriptable");
 }
+
+Ref getitem(Obj obj, Obj given) { return getitem_impl(obj, given, nullptr); }
 
 Ref sequence_fast(Obj v, const char* message) {
     if (is_exact_list(v) || is_exact_tuple(v)) return Ref::share(v);   // PySequence_Fast: an exact list or tuple as it is
@@ -2477,15 +2479,20 @@ Ref iterator_next(Obj itv) {
             if (it->pos == INT64_MAX) raise_new("OverflowError", "iter index too large");   // iter_iternext; __setstate__ can put it there
             Ref index = int_from_i64(it->pos);
             try {
-                Ref v = getitem(it->seq, index.get());
-                ++it->pos;
-                return v;
+                SeqEnd end;                      // a recursive step has its own output, never this one
+                Ref v = getitem_impl(it->seq, index.get(), &end);
+                if (!end.error) {
+                    ++it->pos;
+                    return v;
+                }
             } catch (const PyError& e) {
-                if (isinstance(e.exc.get(), exception_class("IndexError")) ||
-                    isinstance(e.exc.get(), exception_class("StopIteration")))
-                    return finish();
-                rethrow(e);
+                if (!isinstance(e.exc.get(), exception_class("IndexError")) &&
+                    !isinstance(e.exc.get(), exception_class("StopIteration")))
+                    rethrow(e);
             }
+            // iter_iternext: PyErr_Clear before detaching the sequence. Either error's
+            // traceback can release locals whose finalisers step this same iterator.
+            return finish();
         }
         case Iterator::DictRevKeysIt:                // dictreviter_iter_lock_held
         case Iterator::DictRevValuesIt:
@@ -2608,7 +2615,7 @@ Ref iterator_length_hint(Obj self, Args a) {
             Ref size = invoke(builtin("len").get(), {it->seq});
             std::int64_t n = 0;
             int_fits_i64(size.get(), n);
-            return count(it->seq.is_unset() ? 0 : n - it->pos);
+            return count(n - it->pos);              // iter_len reads the current index even if __len__ exhausted it
         }
         default: return count(sequence_size(it) - it->pos);   // tupleiter_len, unicodeiter_len, striter_len
     }

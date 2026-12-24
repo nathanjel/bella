@@ -1566,15 +1566,27 @@ void no_memory_or_stop(std::size_t bytes, const char* what) {
     throw NotImplemented(what);
 }
 namespace {
-[[noreturn, gnu::always_inline]] inline void raise_message(const char* type, const std::string& message) {
+template <class Deliver>
+[[gnu::always_inline]] inline void message_error(const char* type, const std::string& message, Deliver deliver) {
     Ref msg = str_new(message);
     ClassObject* cls = exception_class(type);
     Ref exc = new_exception(cls, tuple_new({msg.get()}));
     for (auto [base, field] : {std::pair{"ImportError", "msg"}, {"SyntaxError", "msg"}, {"SystemExit", "code"}, {"StopIteration", "value"}})
         if (is_subclass(cls, exception_class(base))) set_exception_field(exc.get(), field, msg.get());
-    raise_here(exc.get());
+    deliver(exc.get());
+}
+[[noreturn, gnu::always_inline]] inline void raise_message(const char* type, const std::string& message) {
+    message_error(type, message, [](Obj exc) { raise_here(exc); });
+    std::unreachable();
 }
 }  // namespace
+
+void SeqEnd::list_miss() {
+    message_error("IndexError", "list index out of range", [this](Obj exc) {
+        chain_exception(exc);
+        error.emplace(Ref::share(exc));          // sets raising_owner to the final address, as throw PyError does
+    });
+}
 
 void raise_new(const char* type, const std::string& message) { raise_message(type, message); }
 

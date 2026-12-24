@@ -15,6 +15,7 @@ from pipeline.l4 import control as C
 from pipeline.l4.layout import Body, Path
 from pipeline.l4.operations import Arg, H
 from validation.joins import InvalidJoin, _exact
+from validation.sequence_end import Tail, check_sequence_end
 
 
 class InvalidControl(Exception):
@@ -109,6 +110,48 @@ class _Check:
     supplied: dict[Path, C.Words] = field(default_factory=dict)
     cuts: set[int] = field(default_factory=set)
     counts: dict[int, int] = field(default_factory=dict)
+    tails: dict[Path, Tail] = field(default_factory=dict)
+
+    def slot_exits(self) -> None:
+        """Check the selected tails even if a window suppresses the ordinary row."""
+        ctx, cert = self.inp.context, self.inp.certificate
+        end = ctx.entry.end if ctx.entry else None
+        if cert is not None:
+            if not (self.inp.eligible and end and check_sequence_end(ctx.code, cert)):
+                raise InvalidControl("disabled or uncertified slot exit")
+            for tail in cert.tails:
+                path = tuple(part for pair in tail.path for part in pair)
+                self.tails[path] = tail
+                # Splices are top-level. Protect the operand definitions through
+                # Return, or the enclosing If for a tail inside a branch.
+                first = ctx.layout.index[id(tail.receiver.op)][1]
+                last = tail.path[0][1] + (3 if len(tail.path) == 1 else 0)
+                assert isinstance(first, int)
+                for splice in self.plan.splices:
+                    need(splice.after is not None and (splice.after[0] <= first or splice.at > last)
+                         and not any(first < i <= last for i, _ in splice.miss), "typed splice across slot exit")
+            need(tuple(self.tails) == end.paths, "slot exit paths")
+        else:
+            need(end is None, "missing slot certificate")
+        sites = {p for p, r in self.inp.operations.rows.items()
+                 if r.early is not None or r.helper in (H.LIST_END, H.SLOT_EXIT)}
+        need(sites == self.tails.keys(), "slot operation coverage")
+
+    def slot(self, node: C.SlotExit, body: Body, here: Path) -> None:
+        ctx = self.inp.context
+        tail = self.tails.pop(here, None)
+        if not tail or not ctx.entry:
+            raise InvalidControl("uncertified slot occurrence")
+        need(body[node.at] is tail.item and node.result == node.at + 3 and body[node.result] is tail.result,
+             "slot return")
+        row = self.inp.operations.rows[here]
+        need(row.helper is H.LIST_END and row.early == node.early and node.early.helper is H.SLOT_EXIT,
+             "slot operation")
+        layout = ctx.layout
+        step = layout.steps[here]
+        need(node.early.refs == tuple(layout.slots[n] for n in step.unwind)
+             and node.early.stack == layout.stack and node.early.fail_frame == (not ctx.entry.marked),
+             "slot unwind")
 
     def test(self, t: C.Test, path: Path, s: G.Stmt) -> None:
         if not isinstance(s, (G.If, G.IfEnd)):
@@ -242,7 +285,10 @@ class _Check:
             s = body[k]
             here = (*path, k)
             end = k+1
-            if isinstance(node, C.Fusion):
+            if isinstance(node, C.SlotExit):
+                need(not stack and not protected, "slot exit inside loop or protected block")
+                self.slot(node, body, here)
+            elif isinstance(node, C.Fusion):
                 end = self.fusion(node, body, path)
             elif isinstance(node, C.Count):
                 end = self.count(node, body, path)
@@ -344,6 +390,8 @@ def check(inputs: C.Inputs, plan: C.Plan) -> None:
         else:
             need(splice.after is None, "whole body continuation")
         need(splice.miss == tuple((b.at, b.label) for b in edges[1:]), "typed resume")
+    v.slot_exits()
     v.block(ctx.code.body, ("body",))
+    need(not v.tails, "slot exit missing or inside a window")
     need(v.paths == plan.blocks.keys(), "unused block")
     need(v.users == v.supplied, "missing or wrong counter words")

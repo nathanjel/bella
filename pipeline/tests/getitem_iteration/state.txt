@@ -1,0 +1,88 @@
+from collections import deque
+from itertools import repeat
+
+active = False
+
+def probe(name):
+    if not active:
+        return
+    events.append(name)
+    if action == "advance":
+        next(it, None)
+    if action == "drain":
+        while next(it, None) is not None:
+            pass
+    events.append(len(it.__reduce__()))
+
+class Hook:
+    def __len__(self):
+        probe("len")
+        return 1
+    def __index__(self):
+        probe("index")
+        return 1
+    def __eq__(self, other):
+        probe("eq")
+        return False
+    def __hash__(self):
+        probe("hash")
+        return 1
+
+class Sheet:
+    data = [1, 2, 3]
+    def __getitem__(self, i):
+        return self.data[i]
+    def __len__(self):
+        probe("size")
+        return 3
+
+class Convert(Sheet):
+    def __len__(self):
+        return Hook()
+
+class Table(dict):
+    def __len__(self):
+        probe("dict size")
+        return 5
+
+def inspect():
+    try:
+        return len(it.__reduce__())
+    except TypeError:
+        return "TypeError"
+
+for label, make in [
+    # factories
+]:
+    for action in ("advance", "drain", "reduce"):
+        for method in ("__length_hint__", "__reduce__", "__setstate__"):
+            for start in range(2):
+                events = []
+                it = make()
+                if start:
+                    next(it, None)
+                call = getattr(it, method, None)
+                if call is None:
+                    continue
+                active = True
+                try:
+                    if method == "__setstate__":
+                        result = call(Hook())
+                    elif method == "__reduce__":
+                        result = inspect()
+                    else:
+                        result = call()
+                except Exception as exc:
+                    result = type(exc).__name__
+                active = False
+                print(label, action, method, start, events, result, inspect(),
+                      getattr(it, "__length_hint__", lambda: None)(), next(it, None) is None)
+        # reversed_setstate asks for the size only for an int state. Keep the sequence alive
+        # while __len__ steps it. Use -1 on exhaustion so no later step needs a sequence.
+        if label == "reverse":
+            it = make()
+            events = []
+            active = True
+            it.__setstate__(-1 if action == "drain" else 1)
+            active = False
+            print(label, action, "int state", events, it.__length_hint__(), inspect())

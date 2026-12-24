@@ -11,6 +11,7 @@ import pytest
 
 from pipeline import build
 from pipeline.l4 import control as C
+from pipeline.l4.operations import H
 from validation.control import InvalidControl, check
 from validation.tests.test_layout_inputs import _damage
 
@@ -167,3 +168,87 @@ def test_checker_failure() -> None:
     with patch.dict("os.environ", BELLA_CHECK_LAYOUT="on"), patch("validation.control.check", side_effect=RecursionError):
         with pytest.raises(RuntimeError, match="control checker"):
             build.to_cpp("pass", "control.py", "bella::m_main")
+
+
+def test_slot_exit_coverage_and_drops() -> None:
+    (inputs, p), = plans("x = a[b]\nreturn a[b]", BELLA_SEQ_END="on")
+    exit_node, = nodes(p, C.SlotExit)
+    k = exit_node.at
+    key = ("body", k)
+    row = inputs.operations.rows[key]
+    assert row.early and row.early == exit_node.early and len(row.early.refs) == 2
+    assert exit_node.result == k + 3
+    reject(inputs, p, exit_node, k, C.Region(k, (k,)), replace(exit_node, result=k + 2))
+    for wrong in _damage(exit_node):
+        reject(inputs, p, exit_node, wrong)
+
+    # Move the exit to another actual subscript or swallow it inside a longer ordinary region.
+    b = p.blocks["body",]
+    other, = (i for (name, i), r in inputs.operations.rows.items() if r.helper is H.GETITEM)
+    assert isinstance(other, int)
+    for edits in ((*b.nodes[:other], replace(exit_node, at=other, result=other+3), *b.nodes[other+1:k], k, *b.nodes[k+1:]),
+                  (*b.nodes[:k-1], C.Region(k-1, (k-1, k)), *b.nodes[k+1:])):
+        with pytest.raises(InvalidControl):
+            check(inputs, replace(p, blocks={("body",): replace(b, nodes=edits)}))
+
+    # Damaged evidence even when control and the row agree.
+    for early in (replace(row.early, refs=row.early.refs[::-1]), replace(row.early, stack=("fake",)),
+                  replace(row.early, fail_frame=not row.early.fail_frame)):
+        table = replace(inputs.operations, rows=inputs.operations.rows | {key: replace(row, early=early)})
+        with pytest.raises(InvalidControl):
+            check(replace(inputs, operations=table), change(p, exit_node, replace(exit_node, early=early)))
+    cert = inputs.certificate
+    assert cert
+    tail, = cert.tails
+    for damaged in (None, replace(cert, tails=(replace(tail, result=replace(tail.result)),))):
+        with pytest.raises(InvalidControl):
+            check(replace(inputs, certificate=damaged), p)
+    with pytest.raises(InvalidControl):
+        check(replace(inputs, eligible=False), p)
+
+    (off, ordinary), = plans("x = a[b]\nreturn a[b]", BELLA_SEQ_END="off")
+    assert not nodes(ordinary, C.SlotExit) and not off.certificate
+    with pytest.raises(InvalidControl):
+        check(off, p)
+    for target in off.operations.rows:
+        table = replace(off.operations, rows=off.operations.rows | {target: row})
+        with pytest.raises(InvalidControl):
+            check(replace(off, operations=table), ordinary)
+
+
+def test_slot_exit_windows_and_holds() -> None:
+    (inputs, p), = plans("for i in range(c):\n    if i: return a[b]\nif a is c: return a[b]\nreturn c[b]",
+                         BELLA_SEQ_END="on", BELLA_TRUTHS="off")
+    assert len(nodes(p, C.SlotExit)) == 2
+    loop, = nodes(p, C.Loop)
+    assert loop.holds
+    count, = nodes(p, C.Count)
+    fused, = nodes(p, C.Fusion)
+    assert fused.branch
+    tail = next(n for n in p.blocks["body",].nodes if isinstance(n, C.SlotExit))
+    reject(inputs, p, count, replace(count, use=tail.at), replace(count, hit=(*count.hit, tail.at)))
+    reject(inputs, p, fused, replace(fused, miss=replace(fused.miss, cover=(*fused.miss.cover, tail.at))))
+    for path, block in p.blocks.items():
+        if path[:3] == ("body", loop.at, "body"):
+            for i, n in enumerate(block.nodes):
+                if isinstance(n, int) and (*path, n) in inputs.operations.rows and inputs.operations.rows[*path, n].helper is H.GETITEM:
+                    inserted = replace(tail, at=n, result=n+3)
+                    bad = replace(block, nodes=(*block.nodes[:i], inserted, *block.nodes[i+1:]))
+                    with pytest.raises(InvalidControl):
+                        check(inputs, replace(p, blocks=p.blocks | {path: bad}))
+                    return
+    raise AssertionError("no loop subscript")
+
+
+def test_slot_exit_outside_typed_splice() -> None:
+    (inputs, p), = plans("x = []\nfor i in range(a): x.append(i % 3)\nreturn x[b]",
+                         BELLA_TYPED="on", BELLA_SEQ_END="on")
+    exit_node, = nodes(p, C.SlotExit)
+    splice, = p.splices
+    fragment, = inputs.fragments
+    *prefix, after = fragment.boundaries
+    for cut in range(exit_node.at, exit_node.result + 2):
+        crossed = replace(fragment, boundaries=(*prefix, replace(after, at=cut)))
+        with pytest.raises(InvalidControl):
+            check(replace(inputs, fragments=(crossed,)),
+                  replace(p, splices=(replace(splice, after=(cut, after.label)),)))

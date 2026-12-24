@@ -463,18 +463,6 @@ void strict_check(const std::string& name, const std::vector<Obj>& its, std::siz
     }
 }
 
-// An iterator's step for zip and map in strict mode: its StopIteration is an end, which `check` clears; `stopped` says so.
-// The raise then comes after the handler, not inside it (RL-473): nothing is being handled when the ValueError is raised
-Ref strict_step(Obj it, bool& stopped) {
-    try {
-        return iternext(it);
-    } catch (const PyError& e) {
-        if (!is_stop_iteration(e)) rethrow(e);
-        stopped = true;
-    }
-    return Ref{};
-}
-
 // -- zip --
 Ref zip_new_impl(ClassObject* type, Args a) {    // zip_new: its keyword, the iterators, the result holder, then the object
     bool strict = strict_keyword("zip", a);
@@ -505,30 +493,35 @@ Ref zip_next(ZipObject* lz) {
     if (tuplesize == 0) return Ref{};
     const auto& its = as_tuple(lz->iters)->items;
     std::size_t i = 0;
-    bool stopped = false;
-    if (lz->result.object()->refs == 1) {        // its tuple again: each place given its new item as the item comes
-        Ref result = Ref::share(lz->result);
-        auto* t = as_tuple(result.get());
-        for (; i < tuplesize; ++i) {
-            Ref item = lz->strict ? strict_step(its[i], stopped) : iternext(its[i]);
-            if (is_end(item)) break;
-            Obj olditem = std::exchange(t->items[i], item.release());
-            decref(olditem);
-        }
-        if (i == tuplesize) {
-            t->hash = -1;                        // _PyTuple_Recycle
-            return result;
-        }
-    } else {
-        Ref result = new_tuple_of(tuplesize);
-        for (; i < tuplesize; ++i) {
-            Ref item = lz->strict ? strict_step(its[i], stopped) : iternext(its[i]);
-            if (is_end(item)) break;
-            as_tuple(result.get())->items[i] = item.release();
-        }
-        if (i == tuplesize) return result;
-    }                                            // Py_DECREF(result): a new one goes, with the items it was given
-    if (!lz->strict) return Ref{};
+    // zip_next drops the partial tuple before testing strict and clearing StopIteration.
+    // The step or an item's finaliser may itself have changed strict via __setstate__.
+    try {
+        if (lz->result.object()->refs == 1) {        // its tuple again: each place given its new item as the item comes
+            Ref result = Ref::share(lz->result);
+            auto* t = as_tuple(result.get());
+            for (; i < tuplesize; ++i) {
+                Ref item = iternext(its[i]);
+                if (is_end(item)) break;
+                Obj olditem = std::exchange(t->items[i], item.release());
+                decref(olditem);
+            }
+            if (i == tuplesize) {
+                t->hash = -1;                        // _PyTuple_Recycle
+                return result;
+            }
+        } else {
+            Ref result = new_tuple_of(tuplesize);
+            for (; i < tuplesize; ++i) {
+                Ref item = iternext(its[i]);
+                if (is_end(item)) break;
+                as_tuple(result.get())->items[i] = item.release();
+            }
+            if (i == tuplesize) return result;
+        }                                            // Py_DECREF(result): a new one goes, with the items it was given
+        if (!lz->strict) return Ref{};
+    } catch (const PyError& e) {
+        if (!lz->strict || !is_stop_iteration(e)) rethrow(e);
+    }
     strict_check("zip", its, i);
     return Ref{};                                // all are exhausted: no error
 }
@@ -592,17 +585,23 @@ Ref map_next(MapObject* lz) {
     std::size_t i = 0;
     bool stopped = false;
     try {
-        for (; i < niters; ++i) {
-            Ref val = lz->strict ? strict_step(its[i], stopped) : iternext(its[i]);
-            if (is_end(val)) break;
-            stack.push_back(val.release());
+        // map_next tests strict after the step and keeps earlier arguments through check.
+        try {
+            for (; i < niters; ++i) {
+                Ref val = iternext(its[i]);
+                if (is_end(val)) break;
+                stack.push_back(val.release());
+            }
+        } catch (const PyError& e) {
+            if (!lz->strict || !is_stop_iteration(e)) rethrow(e);
+            stopped = true;                     // committed to check even if clearing the error changes strict
         }
         if (i == niters) {
             Ref result = invoke(lz->func, Args{stack.data(), stack.size()});
             release();
             return result;
         }
-        if (lz->strict) strict_check("map", its, i);
+        if (stopped || lz->strict) strict_check("map", its, i);
     } catch (...) {
         release();
         throw;

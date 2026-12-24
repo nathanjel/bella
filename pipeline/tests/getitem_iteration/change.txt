@@ -1,0 +1,333 @@
+class Basket:
+    data = [4, 1, 3]
+    def __getitem__(self, i):
+        seen.append(i)
+        return self.data[i]
+    def __len__(self):
+        seen.append("len")
+        return len(self.data)
+
+
+seen = []
+try:
+    items=[2]
+    class Key:
+        def __index__(self):
+            seen.append("hook")
+            items.clear()
+            return -1
+        def __del__(self):
+            seen.append("gone")
+    class Buffer:
+        data=items
+        def __getitem__(self,i):
+            if i: raise IndexError
+            i=Key()
+            return self.data[i]
+    owner=Buffer()
+    result=list(owner), owner.data
+    print(1, result, seen)
+except BaseException as exc:
+    print(1, type(exc).__name__, seen)
+
+seen = []
+try:
+    items=[2]
+    class Temporary:
+        @property
+        def data(self):
+            return items
+        def __del__(self):
+            seen.append("temporary")
+            items.clear()
+    class Buffer:
+        data=items
+        def __getitem__(self,i):
+            if i: raise IndexError
+            return Temporary().data[i]
+    owner=Buffer()
+    result=list(owner), owner.data
+    print(2, result, seen)
+except BaseException as exc:
+    print(2, type(exc).__name__, seen)
+
+seen = []
+try:
+    items=[2]
+    class Before:
+        def __del__(self):
+            seen.append("release")
+            items.clear()
+    class Buffer:
+        data=items
+        def __getitem__(self,i):
+            if i: raise StopIteration
+            key=i
+            i=Before()
+            i=key
+            return self.data[i]
+    owner=Buffer()
+    result=list(owner), owner.data
+    print(3, result, seen)
+except BaseException as exc:
+    print(3, type(exc).__name__, seen)
+
+seen = []
+try:
+    items=[2]
+    class Key:
+        def __index__(self):
+            seen.append("hook")
+            items.append(12)
+            return -1
+        def __del__(self):
+            seen.append("gone")
+    class Buffer:
+        data=items
+        def __getitem__(self,i):
+            if i: raise IndexError
+            i=Key()
+            return self.data[i]
+    owner=Buffer()
+    result=list(owner), owner.data
+    print(4, result, seen)
+except BaseException as exc:
+    print(4, type(exc).__name__, seen)
+
+seen = []
+try:
+    items=[2]
+    class Temporary:
+        @property
+        def data(self):
+            return items
+        def __del__(self):
+            seen.append("temporary")
+            items.append(12)
+    class Buffer:
+        data=items
+        def __getitem__(self,i):
+            if i: raise IndexError
+            return Temporary().data[i]
+    owner=Buffer()
+    result=list(owner), owner.data
+    print(5, result, seen)
+except BaseException as exc:
+    print(5, type(exc).__name__, seen)
+
+seen = []
+try:
+    items=[2]
+    class Before:
+        def __del__(self):
+            seen.append("release")
+            items.append(12)
+    class Buffer:
+        data=items
+        def __getitem__(self,i):
+            if i: raise StopIteration
+            key=i
+            i=Before()
+            i=key
+            return self.data[i]
+    owner=Buffer()
+    result=list(owner), owner.data
+    print(6, result, seen)
+except BaseException as exc:
+    print(6, type(exc).__name__, seen)
+
+seen = []
+try:
+    items=[2]
+    class Key:
+        def __index__(self):
+            seen.append("hook")
+            owner.data=[20,21]
+            return -1
+        def __del__(self):
+            seen.append("gone")
+    class Buffer:
+        data=items
+        def __getitem__(self,i):
+            if i: raise IndexError
+            i=Key()
+            return self.data[i]
+    owner=Buffer()
+    result=list(owner), owner.data
+    print(7, result, seen)
+except BaseException as exc:
+    print(7, type(exc).__name__, seen)
+
+seen = []
+try:
+    items=[2]
+    class Temporary:
+        @property
+        def data(self):
+            return items
+        def __del__(self):
+            seen.append("temporary")
+            owner.data=[20,21]
+    class Buffer:
+        data=items
+        def __getitem__(self,i):
+            if i: raise IndexError
+            return Temporary().data[i]
+    owner=Buffer()
+    result=list(owner), owner.data
+    print(8, result, seen)
+except BaseException as exc:
+    print(8, type(exc).__name__, seen)
+
+seen = []
+try:
+    items=[2]
+    class Before:
+        def __del__(self):
+            seen.append("release")
+            owner.data=[20,21]
+    class Buffer:
+        data=items
+        def __getitem__(self,i):
+            if i: raise StopIteration
+            key=i
+            i=Before()
+            i=key
+            return self.data[i]
+    owner=Buffer()
+    result=list(owner), owner.data
+    print(9, result, seen)
+except BaseException as exc:
+    print(9, type(exc).__name__, seen)
+
+seen = []
+try:
+    items=[2]
+    class Key:
+        def __index__(self):
+            seen.append("hook")
+            items[:]=[99]
+            return -1
+        def __del__(self):
+            seen.append("gone")
+    class Buffer:
+        data=items
+        def __getitem__(self,i):
+            if i: raise IndexError
+            i=Key()
+            return self.data[i]
+    owner=Buffer()
+    result=list(owner), owner.data
+    print(10, result, seen)
+except BaseException as exc:
+    print(10, type(exc).__name__, seen)
+
+seen = []
+try:
+    items=[2]
+    class Temporary:
+        @property
+        def data(self):
+            return items
+        def __del__(self):
+            seen.append("temporary")
+            items[:]=[99]
+    class Buffer:
+        data=items
+        def __getitem__(self,i):
+            if i: raise IndexError
+            return Temporary().data[i]
+    owner=Buffer()
+    result=list(owner), owner.data
+    print(11, result, seen)
+except BaseException as exc:
+    print(11, type(exc).__name__, seen)
+
+seen = []
+try:
+    items=[2]
+    class Before:
+        def __del__(self):
+            seen.append("release")
+            items[:]=[99]
+    class Buffer:
+        data=items
+        def __getitem__(self,i):
+            if i: raise StopIteration
+            key=i
+            i=Before()
+            i=key
+            return self.data[i]
+    owner=Buffer()
+    result=list(owner), owner.data
+    print(12, result, seen)
+except BaseException as exc:
+    print(12, type(exc).__name__, seen)
+
+seen = []
+try:
+    a,b=Basket(),Basket()
+    p,q=iter(a),iter(b)
+    result=[next(p)]
+    b.data.pop(0)
+    result.extend([next(q), next(p)])
+    a.data.clear()
+    result.extend([next(p,None),next(q,None)])
+    print(13, result, seen)
+except BaseException as exc:
+    print(13, type(exc).__name__, seen)
+
+seen = []
+try:
+    class Lease:
+        def __del__(self):
+            seen.append(cursor.__length_hint__())
+    class Pool:
+        data=[]
+        def __len__(self): return 4
+        def __getitem__(self,i):
+            local = Lease()
+            return self.data[i]
+    cursor=iter(Pool())
+    result=next(cursor,None),cursor.__length_hint__()
+    print(14, result, seen)
+except BaseException as exc:
+    print(14, type(exc).__name__, seen)
+
+seen = []
+try:
+    class Token:
+        def __del__(self):
+            seen.append(len(cursor.__reduce__()))
+    class Pool:
+        data=[]
+        def __getitem__(self,i):
+            local = Token()
+            return self.data[i]
+    cursor=iter(Pool())
+    result=next(cursor,None),len(cursor.__reduce__())
+    print(15, result, seen)
+except BaseException as exc:
+    print(15, type(exc).__name__, seen)
+
+seen = []
+try:
+    class Key:
+        def __index__(self): return 3
+        def __del__(self): seen.append("index gone")
+    class Local:
+        def __del__(self): seen.append("local gone")
+    class Packet:
+        data=[]
+        def __getitem__(self,i):
+            a=Local()
+            i=Key()
+            b=Local()
+            return self.data[i]
+        def __del__(self): seen.append("object gone")
+    for v in Packet(): pass
+    else: seen.append("else")
+    result="after"
+    print(16, result, seen)
+except BaseException as exc:
+    print(16, type(exc).__name__, seen)

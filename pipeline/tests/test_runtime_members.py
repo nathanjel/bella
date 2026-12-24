@@ -216,3 +216,14 @@ def test_layout_switch(monkeypatch: pytest.MonkeyPatch) -> None:
         with pytest.raises(ValueError, match="BELLA_CHECK_LAYOUT"):
             B.to_cpp("pass", "prog.py", "bella::m_main")
     assert dict(B.SWITCH_NAMES)["BELLA_CHECK_LAYOUT"] in dict(B.SWITCHES)
+
+
+def test_sequence_end_switch(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("BELLA_SEQ_END", raising=False)
+    assert dict(B.SWITCH_NAMES)["BELLA_SEQ_END"]()
+    for value in ("ON", "0", "yes", "", "off "):
+        monkeypatch.setenv("BELLA_SEQ_END", value)
+        with pytest.raises(ValueError, match="BELLA_SEQ_END"):
+            B._switches()
+        with pytest.raises(ValueError, match="BELLA_SEQ_END"):
+            B.to_cpp("pass", "prog.py", "bella::m_main")

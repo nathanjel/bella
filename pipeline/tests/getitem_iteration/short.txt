@@ -1,0 +1,45 @@
+class Ticket:
+    def __del__(self):
+        print(len(cursor.__reduce__()))
+
+class Queue:
+    data = []
+    def __getitem__(self, i):
+        local = Ticket()
+        return self.data[i]
+
+try:
+    cursor = iter(Queue())
+    print(1, next(cursor, None))
+except BaseException as e:
+    print(1, type(e).__name__)
+
+class Sheet:
+    data = []
+    def __getitem__(self, i):
+        return self.data[i]
+    def __len__(self):
+        next(it, None)
+        return 10
+
+try:
+    it = iter(Sheet())
+    print(2, it.__length_hint__())
+except BaseException as e:
+    print(2, type(e).__name__)
+
+class Last(IndexError):
+    def __del__(self):
+        print("error")
+
+class Log:
+    def __getitem__(self, i):
+        del self
+        raise Last()
+    def __del__(self):
+        print("object")
+
+try:
+    print(4, next(iter(Log()), None))
+except BaseException as e:
+    print(4, type(e).__name__)

@@ -1,0 +1,11 @@
+class Lookup:
+    data = []
+    def __getitem__(self, i):
+        if i:
+            return self.data[i]
+        try:
+            return self.data[i]
+        except IndexError:
+            return 9
+
+print(list(Lookup()))

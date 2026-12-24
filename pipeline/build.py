@@ -73,7 +73,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from pipeline.backend.cpp import (  # noqa: E402
-    bound_on, c_bytes, c_string, check_layout_on, counted_on, emit_module, entries_on, header_macros, is_in_on, truths_on, typed_paths, views_on)
+    bound_on, c_bytes, c_string, check_layout_on, counted_on, emit_module, entries_on, header_macros, is_in_on, seq_end_on, truths_on, typed_paths, views_on)
 from pipeline.closed_world import FROZEN, STDLIB, ProgramModule, find_program_modules, namespace_of, omitted_modules, program_main_stack, read_source, unbuilt_submodules  # noqa: E402
 from pipeline.exclusions import excluded_uses  # noqa: E402
 from pipeline.l1 import grammar as L  # noqa: E402
@@ -1267,17 +1267,19 @@ def _link_key(objs: list[Path], lib: Path, strip: list[str], fidelity: str) -> s
 SWITCHES: tuple[tuple[typing.Callable[[], bool], bytes], ...] = ((views_on, b"no views"), (counted_on, b"no counted loops"),
                                                                  (entries_on, b"no plain entries"), (truths_on, b"no machine truths"),
                                                                  (is_in_on, b"no is and in here"), (bound_on, b"no bound marks"),
+                                                                 (seq_end_on, b"no sequence end"),
                                                                  (check_layout_on, b"checked L4 layout"))
 SWITCH_NAMES: tuple[tuple[str, typing.Callable[[], bool]], ...] = (("BELLA_VIEWS", views_on), ("BELLA_COUNTED", counted_on),
                                                                    ("BELLA_ENTRIES", entries_on), ("BELLA_TRUTHS", truths_on),
                                                                    ("BELLA_IS_IN", is_in_on), ("BELLA_BOUND", bound_on),
+                                                                   ("BELLA_SEQ_END", seq_end_on),
                                                                    ("BELLA_CHECK_LAYOUT", check_layout_on))
 _SWITCH_DEFAULTS = tuple(on is not check_layout_on for on, _ in SWITCHES)
 
 
 def _switches() -> tuple[bool, ...]:
     """The build's own settings of the internal switches (BELLA_VIEWS, BELLA_COUNTED, BELLA_ENTRIES, BELLA_TRUTHS, BELLA_IS_IN,
-    BELLA_BOUND, BELLA_CHECK_LAYOUT), in SWITCHES' order."""
+    BELLA_BOUND, BELLA_SEQ_END, BELLA_CHECK_LAYOUT), in SWITCHES' order."""
     return tuple(on() for on, _ in SWITCHES)
 
 

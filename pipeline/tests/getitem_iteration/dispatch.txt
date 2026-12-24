@@ -1,0 +1,92 @@
+# mypy: ignore-errors
+import sys
+
+
+class P:
+    def __init__(self, data):
+        self.data = data
+
+    def __getitem__(self, i):
+        return self.data[i]
+
+
+class D:
+    def __get__(self, obj, cls):
+        print("get")
+        return P([1]).__getitem__
+
+
+class ByDescriptor:
+    __getitem__ = D()
+
+
+class Bound:
+    __getitem__ = P([2]).__getitem__
+
+
+class Builtin:
+    __getitem__ = [3].__getitem__
+
+
+for obj in (ByDescriptor(), Bound(), Builtin()):
+    print(list(obj))
+
+
+class Recursive:
+    busy = False
+
+    @property
+    def data(self):
+        if not self.busy:
+            self.busy = True
+            try:
+                print("nested", list(self))
+                self[1]
+            except IndexError as e:
+                tb = e.__traceback__.tb_next
+                print(type(e).__name__, e.args, tb.tb_lineno, tb.tb_next is None, sys.exception() is e)
+            self.busy = False
+        return [4]
+
+    def __getitem__(self, i):
+        return self.data[i]
+
+
+print("recursive", list(Recursive()))
+
+
+class Reenter:
+    data = [5]
+    busy = False
+
+    def __getitem__(self, i):
+        if not self.busy:
+            self.busy = True
+            print("same iterator", next(it, "end"))
+        return self.data[i]
+
+
+it = iter(Reenter())
+print(next(it), next(it, "end"))
+
+
+class Key:
+    def __index__(self):
+        print("key")
+        return -1
+
+
+class Changed:
+    data = [6]
+
+    def __getitem__(self, i):
+        if i == 0:
+            i = -1
+        elif i == 1:
+            i = Key()
+        else:
+            i = -3
+        return self.data[i]
+
+
+print("changed", list(Changed()))

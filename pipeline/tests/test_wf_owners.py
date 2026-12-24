@@ -182,3 +182,15 @@ def test_bare_match() -> None:
     bare, = s.handlers
     with pytest.raises(wf.WellFormednessError, match="bare handler"):
         wf.check(_change(m, s, replace(s, handlers=(replace(bare, match=(G.Line(99),)),))))
+
+
+@pytest.mark.parametrize("lifetimes_on", [False, True])
+def test_copied_handler_shares_match(lifetimes_on: bool) -> None:
+    m = _module("try: pass\nexcept E: pass")
+    s = next(s for s in m.code.body if isinstance(s, G.Try))
+    h, = s.handlers
+    assert h.match
+    # A fresh handler and fresh body still alias the match program (review 4f).
+    copy = replace(h, body=())
+    with pytest.raises(wf.WellFormednessError, match="shared statement"):
+        wf.check(_change(m, s, replace(s, handlers=(h, copy))), lifetimes=lifetimes_on)

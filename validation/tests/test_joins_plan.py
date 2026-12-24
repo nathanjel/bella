@@ -326,3 +326,53 @@ def g():
             for tree in changed(f.tree):
                 _reject(inputs, plan, f, replace(f, tree=tree))
     assert seen == {"typed", "loop", "int", "for"}
+
+
+def test_sequence_entry_and_typed_loop(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("BELLA_SEQ_END", "on")
+    monkeypatch.setenv("BELLA_CHECK_LAYOUT", "on")
+    inputs, plan = _plan("""def f(n, m):
+    a = []
+    for i in range(n):
+        a.append(i % 3)
+    return a[m]
+""")
+    key, = inputs.ends
+    entry = plan.entries[key]
+    region, = plan.fragments[key]
+    assert region.region and region.entry == entry and entry.end is not None
+    assert entry.body is None and entry.end.paths[0][1] == len(inputs.symbols[key].code.body) - 4
+    name, cert = inputs.ends[key]
+    with pytest.raises(InvalidJoin):
+        check(replace(inputs, ends={key: (name, replace(cert, function="other"))}), plan)
+    with pytest.raises(InvalidJoin):
+        check(replace(inputs, eligible=frozenset()), plan)
+    with pytest.raises(InvalidJoin):
+        check(replace(inputs, bodies={key: "f_direct"}),
+              replace(plan, entries={key: replace(entry, body="f_direct")}))
+
+
+def test_sequence_entry_preserves_pool(monkeypatch: pytest.MonkeyPatch) -> None:
+    source = """def f(a, b):
+    for i in range(1):
+        print("a", "b", a.a_b, a.a__b, "a")
+    return a[b]
+"""
+    monkeypatch.setenv("BELLA_SEQ_END", "off")
+    _, plain = _plan(source)
+    before, = next(iter(plain.fragments.values()))
+    assert before.entry.end is None
+    monkeypatch.setenv("BELLA_SEQ_END", "on")
+    inputs, plan = _plan(source)
+    key, = inputs.ends
+    region, = plan.fragments[key]
+    entry = plan.entries[key]
+    end = entry.end
+    assert end and region.pool == before.pool and region.pool
+    _reject(inputs, plan, region, replace(region, pool=region.pool[::-1]))
+    for wrong in (None, replace(end, paths=()), replace(end, paths=end.paths * 2),
+                  replace(end, paths=(("body", 0),)), replace(end, name=entry.wrapper)):
+        # Change both copies so fragment identity alone cannot detect it.
+        changed = replace(entry, end=wrong)
+        with pytest.raises(InvalidJoin):
+            check(inputs, replace(plan, entries={key: changed}, fragments={key: (replace(region, entry=changed),)}))

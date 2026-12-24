@@ -1,0 +1,66 @@
+# Keep or drop the first pair before a short second row. The second zip result is
+# either borrowed from the iterator or allocated just for this step.
+def observe(label):
+    print(label, len(it.__reduce__()), getattr(it, "__length_hint__", lambda: None)())
+
+class Item:
+    def __init__(self, name):
+        self.name = name
+    def __del__(self):
+        if it is not None:
+            observe(self.name)
+        else:
+            print(self.name, "released")
+
+class Signal(StopIteration):
+    def __del__(self):
+        observe("signal")
+        if change == "finaliser":
+            it.__setstate__(not strict)
+
+class Input:
+    def __init__(self, count):
+        self.count = count
+    def __iter__(self):
+        return self
+    def __next__(self):
+        if self.count:
+            self.count -= 1
+            return Item(self.count)
+        local = Item("local")
+        if change == "step":
+            it.__setstate__(not strict)
+        raise Signal()
+
+for make in (zip, lambda a, b, strict: map(lambda x, y: (x, y), a, b, strict=strict)):
+    for strict in (False, True):
+        for keep in (False, True):
+            for change in ("never", "step", "finaliser"):
+                it = make(Input(2), Input(1), strict=strict)
+                print(type(it).__name__, strict, keep, change)
+                first = next(it)
+                if not keep:
+                    first = None
+                try:
+                    next(it)
+                except (StopIteration, ValueError) as err:
+                    observe(type(err).__name__)
+                observe("after")
+                first = None
+                it = None
+
+# A recursive end inside the callable clears the sentinel before the outer comparison.
+class Call:
+    busy = False
+    def __call__(self):
+        if self.busy:
+            raise StopIteration
+        self.busy = True
+        print(next(it, "nested"))
+        return Item("result")
+    def __del__(self):
+        observe("callable")
+
+it = iter(Call(), Item("sentinel"))
+print(next(it, None) is None)
+observe("end")

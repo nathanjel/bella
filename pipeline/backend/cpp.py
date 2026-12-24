@@ -34,6 +34,7 @@ from dataclasses import dataclass, field
 from functools import cache
 from pathlib import Path
 
+from pipeline.backend.sequence_end import sequence_end
 from pipeline.l1.grammar import Unsupported
 from pipeline.l2 import grammar as G
 from pipeline.l1.constants import constant_key
@@ -45,7 +46,7 @@ from pipeline.l4.control import (
 from pipeline.l4 import joins as J
 from pipeline.l4 import operations as O
 from pipeline.l4.operations import Arg, H
-from pipeline.l4.joins import check_layout_on as check_layout_on
+from pipeline.l4.joins import check_layout_on as check_layout_on, seq_end_on as seq_end_on
 from pipeline.l4 import grammar as _C
 from pipeline.l4 import layout as L
 from pipeline.l4.layout import _truths as _truths, truths_on as truths_on
@@ -365,13 +366,18 @@ class Emitter:
     def prepare(self) -> J.Inputs:
         self.collect(self.module.code)
         symbols = {k: J.Symbol(fn.code, fn.cname, fn.entry) for k, fn in self.by_code.items()}
+        enabled = seq_end_on() and not self.unseen
+        eligible = frozenset(k for k, fn in self.by_code.items() if enabled and self._shown(fn.code))
         return J.prepare(self.module, symbols, self.namespace, not (self.prelude or self.unseen) and typed_paths(),
                          frozenset(self.refuse), self.looks, views_on(), entries_on(), cpp_name,
-                         lambda q: self.unique("f_" + _ident(q) + "_body"))
+                         lambda q: self.unique("f_" + _ident(q) + "_body"), eligible, sequence_end,
+                         lambda q: self.unique("f_seq_end_" + _ident(q)))
 
     def emit(self) -> str:
         inputs = self.prepare()
         self.layouts = inputs.layouts
+        self.eligible = inputs.eligible
+        self.certificates = {k: cert for k, (_, cert) in inputs.ends.items()}
         self.joins = J.joins(inputs)
         if check_layout_on():
             from validation.joins import InvalidJoin, check
@@ -395,6 +401,9 @@ class Emitter:
             out.append("static rt::Layout* GLOBALS = nullptr;   // the module's globals, a cell each (made once, lives to the end)")
         out.append("")
         for fn in self.functions:
+            entry = self.joins.entries.get(id(fn.code))
+            if entry and entry.end:
+                out.append(f"static Ref {entry.end.name}(rt::PyFunction*, rt::Args, rt::SeqEnd*);")
             out.append(self.code_record(fn))
         out.append("")
         for fn in self.functions:
@@ -467,6 +476,9 @@ class Emitter:
         shown = "true" if self._shown(c) else "false"
         inlined = "true" if dict(c.meta).get("inlined", False) and not (self.prelude or self.unseen) else "false"   # the prelude stands for C, which has none
         quiet = ", true" if self.unseen else ""
+        entry = self.joins.entries.get(id(c))
+        if entry and entry.end:
+            quiet = f", false, {entry.end.name}"
         def strings(ns: list[str]) -> str:
             return "{" + ", ".join(c_string(n) for n in ns) + "}"
         # where the frame keeps each of those names (what locals() reads): twice its place among the variables the frame guard
@@ -535,7 +547,7 @@ class Emitter:
         frame = c
         while dict(frame.meta).get("inlined", False) and id(frame) in self.parent_code:
             frame = self.parent_code[id(frame)]
-        self.context = O.Context(c, self.plan, frame, self.cells, self.inlined, is_in_on(), self.state)
+        self.context = O.Context(c, self.plan, frame, self.cells, self.inlined, is_in_on(), self.state, entry)
         self.operations = O.operations(self.context)
         if check_layout_on():
             from validation.operations import InvalidOperation, check
@@ -545,7 +557,8 @@ class Emitter:
                 raise
             except Exception as exc:
                 raise RuntimeError(f"L4 operations checker failed for {c.qualname}") from exc
-        inputs = C.Inputs(self.context, self.operations, fragments, self.looks, counted_on(), fn.first)
+        inputs = C.Inputs(self.context, self.operations, fragments, self.looks, counted_on(), fn.first,
+                          id(c) in self.eligible, self.certificates.get(id(c)))
         self.control = C.control(inputs)
         if check_layout_on():
             from validation import control as validator
@@ -599,9 +612,14 @@ class Emitter:
                             f"return rt::on_new_segment_with(again); }}"] if self._shown(c) else []),
                          "    [[maybe_unused]] rt::Module* M = fn->module;"]
         else:
+            # One body, two ways in. At a stack switch enter again by the ordinary entry, leaving
+            # the output on the caller's segment untouched. A direct subscript never has an output.
             self.out += [f"// {c.kind} {c.qualname}  ({self.filename}:{c.first_line})",
-                         f"static Ref {fn.entry}(rt::PyFunction* fn, rt::Args args) {{",
-                         *([self._segment(f"{fn.entry}, fn, args")] if self._shown(c) else []),
+                         f"static Ref {fn.entry}(rt::PyFunction* fn, rt::Args args) {{"]
+            if entry and entry.end:
+                self.out += [f"    return {entry.end.name}(fn, args, nullptr);", "}",
+                             f"static Ref {entry.end.name}(rt::PyFunction* fn, rt::Args args, rt::SeqEnd* pyEnd) {{"]
+            self.out += [*([self._segment(f"{fn.entry}, fn, args")] if self._shown(c) else []),
                          *([f"    throw rt::NotImplemented({c_string(self.refuse[c.qualname])});"] if c.qualname in self.refuse else []),
                          "    [[maybe_unused]] rt::Module* M = fn->module;"]
         split = entry and entry.body
@@ -1043,10 +1061,19 @@ class Emitter:
                 self.add(indent, declare)
             s = body[k]
             if isinstance(node, int):
-                self.stmt(s, indent)
+                self.stmt(s, indent, occurrence=(*path, k))
+            elif isinstance(node, C.SlotExit):
+                self.add(indent, self.boxed(self.operations.rows[*path, k]))
+                self.add(indent, "if (pyEnd && pyEnd->error) [[unlikely]] {")
+                if node.early.stack:
+                    self.add(indent + 1, "stack_values.failing();")
+                if node.early.fail_frame:
+                    self.add(indent + 1, "frame.failing();")
+                self.add(indent + 1, "return Ref{};")
+                self.add(indent, "}")
             elif isinstance(node, C.Region):
                 for i in node.ordinary:
-                    self.stmt(body[i], indent)
+                    self.stmt(body[i], indent, occurrence=(*path, i))
             elif isinstance(node, C.Test):
                 assert isinstance(s, (G.If, G.IfEnd))
                 if node.kind == "bool":
@@ -1192,10 +1219,13 @@ class Emitter:
             self.block(s.orelse, indent + 1)
             self.add(indent, "}")
 
-    def stmt(self, s: G.Stmt, indent: int, words: tuple[str, ...] = (), returning: tuple[int, ...] | None = None) -> None:
+    def stmt(self, s: G.Stmt, indent: int, words: tuple[str, ...] = (), returning: tuple[int, ...] | None = None,
+             occurrence: L.Path | None = None) -> None:
+        # A protected subscript cannot inherit a different occurrence's output,
+        # even on malformed input that bypassed wf2 and shared the Let.
         path = self.operations.index.get(id(s))
         if path is not None:
-            row = self.operations.rows[path]
+            row = self.operations.rows[occurrence or path]
             if row.helper is H.UNPACK:
                 source, star, targets = row.args
                 assert isinstance(source, Arg) and isinstance(star, Arg) and not isinstance(targets, Arg)
@@ -1495,6 +1525,8 @@ class Emitter:
                 return self.handling[-1]
             case "caught":
                 return caught
+            case "output":
+                return "pyEnd"
             case "module":
                 return "M"
             case "namespace":
