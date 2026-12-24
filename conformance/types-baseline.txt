@@ -140,6 +140,7 @@ C-6-38_floats_in_every_place.py: asked.<locals>.<lambda>, line 126: a float wher
 C-6-38_floats_in_every_place.py: asked.<locals>.<lambda>, line 126: a list where the oracle's type is list[str]
 C-6-41_a_for_over_range_where_it_stands.py: plain, line 330: a str where the oracle's type is int
 C-6-43_range_given_another_object_in_the_builtins.py: plain, line 30: a str where the oracle's type is int
+C-6-46_an_iteration_by_getitem_ends.py: <module>, line 104: a str where the oracle's type is int
 C-7-105_decimal_as_the_c_module.py: <lambda>, line 249: a SignalDict where the oracle's type is dict[object, bool]
 C-7-105_decimal_as_the_c_module.py: <lambda>, line 250: a SignalDict where the oracle's type is dict[object, bool]
 C-7-105_decimal_as_the_c_module.py: <lambda>, line 93: a SignalDict where the oracle's type is dict[object, bool]

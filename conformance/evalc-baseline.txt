@@ -170,6 +170,7 @@ C-6-42_float_power_and_an_int_with_a_float.py
 C-6-43_range_given_another_object_in_the_builtins.py
 C-6-44_is_and_in_where_they_stand.py
 C-6-45_comprehensions_over_range.py
+C-6-46_an_iteration_by_getitem_ends.py
 C-7-01_hash_and_hmac_surface.py
 C-7-02_traceback_formats_module_not_found.py
 C-7-03_phase1_omissions_observable.py
