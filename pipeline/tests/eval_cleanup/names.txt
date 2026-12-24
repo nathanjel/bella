@@ -1,0 +1,97 @@
+import sys
+
+class Names(dict):
+    def __setitem__(self, key, value):
+        if key == "e":
+            print("store", type(value).__name__, type(sys.exception()).__name__)
+        super().__setitem__(key, value)
+    def __delitem__(self, key):
+        print("delete", key, type(sys.exception()).__name__)
+        super().__delitem__(key)
+
+class Meta(type):
+    @classmethod
+    def __prepare__(mcs, name, bases, **kw):
+        return Names()
+
+def body(end):
+    try:
+        class C(metaclass=Meta):
+            for turn in (1, 2):
+                try:
+                    raise ValueError
+                except ValueError as e:
+                    print("handler", turn, type(sys.exception()).__name__)
+                    if end == "fail":
+                        raise KeyError
+                    if end == "break":
+                        break
+                    if end == "continue":
+                        continue
+                    if end == "delete":
+                        del e
+                print("after", turn, "e" in dir())
+    except KeyError:
+        print("failed")
+
+def plain(end):
+    try:
+        class C(metaclass=Meta):
+            try:
+                raise ValueError
+            except ValueError as e:
+                print("handler", type(sys.exception()).__name__)
+                if end == "fail":
+                    raise KeyError
+                if end == "delete":
+                    del e
+            else:
+                print("no exception")
+            finally:
+                print("finally", "e" in dir(), type(sys.exception()).__name__)
+            print("after", "e" in dir())
+    except KeyError:
+        print("failed")
+
+for end in ("end", "fail", "break", "continue", "delete"):
+    for run in (body, plain):
+        print(end, run.__name__)
+        run(end)
+        try: raise OSError
+        except OSError: run(end)
+
+def deep(level):
+    try:
+        try:
+            try:
+                try:
+                    try:
+                        try:
+                            raise ValueError(level)
+                        except ValueError as e:
+                            if level != 0: raise
+                            print("handled", 0)
+                    except ValueError as e:
+                        if level != 1: raise
+                        print("handled", 1)
+                except ValueError as e:
+                    if level != 2: raise
+                    print("handled", 2)
+                finally:
+                    print("finally", "e" in locals())
+            except ValueError as e:
+                if level != 3: raise
+                print("handled", 3)
+        except ValueError as e:
+            if level != 4: raise
+            print("handled", 4)
+    except ValueError as e:
+        if level != 5: raise
+        print("handled", 5)
+    print("left", "e" in locals())
+
+for level in range(7):
+    try:
+        deep(level)
+    except ValueError as e:
+        print("caller", e.args[0])

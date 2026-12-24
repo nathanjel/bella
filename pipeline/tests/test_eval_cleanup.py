@@ -1,4 +1,6 @@
-"""Eval2's generated handlers and the class builder, reviews A117 and A119."""
+"""Eval2's generated handlers and the class builder, reviews A117 and A119. `names`: a handler's name is cleared after
+the handler's exception is popped, in line where no Return, Break or Continue can leave the handler, so that six nested
+handlers stay within the twenty blocks the host allows (RL-1429)."""
 from __future__ import annotations
 
 import os
@@ -89,7 +91,7 @@ def _program(name: str) -> str:
     return "# mypy: ignore-errors\n" + source
 
 
-@pytest.mark.parametrize("name", ["basic", "depth", "failure", "classes", "state"])
+@pytest.mark.parametrize("name", ["basic", "depth", "failure", "classes", "state", "names"])
 def test_eval2(name: str, tmp_path: Path) -> None:
     program = tmp_path / "prog.py"
     program.write_text(_program(name))

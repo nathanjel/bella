@@ -970,6 +970,10 @@ class _Translator:
         add = self.out.add
         names = [h.name for h in s.handlers if h.name is not None and h.name.id not in self.hidden]
         marker = self.fresh("binding") if names else ""
+        # A handler that a Return, Break or Continue can leave needs the host's `finally` for its name. The others end
+        # normally, after which the name is cleared in line behind the statement, or fail, which `region` sees to: the
+        # host then has one block fewer around the body of every such `try`, and it allows twenty (RL-1429).
+        jumps = any(_leaves(h.body) for h in s.handlers if h.name in names)
         if names:
             add(indent, f"{marker} = None", line)
             if s.finalbody:
@@ -1030,11 +1034,14 @@ class _Translator:
         if names:
             # Normal completion, return, break and continue all pop the exception
             # before clearing the name, and before the program's finally.
-            add(indent, "finally:", line)
+            inner = indent
+            if jumps:
+                add(indent, "finally:", line)
+                inner += 1
             for i, name in enumerate(names):
-                add(indent + 1, f"if {marker} == {i}:", line)
-                add(indent + 2, self.store(name, "None"), line)
-                add(indent + 2, self.delete(name), line)
+                add(inner, f"if {marker} == {i}:", line)
+                add(inner + 1, self.store(name, "None"), line)
+                add(inner + 1, self.delete(name), line)
             if s.finalbody:
                 indent -= 1
         if s.finalbody:
@@ -1064,6 +1071,23 @@ def _synthetic_stored(body: tuple[G.Stmt, ...], hidden: frozenset[str]) -> set[s
             for h in s.handlers:
                 out |= _synthetic_stored(h.match, hidden) | _synthetic_stored(h.body, hidden)
     return out
+
+
+def _leaves(body: tuple[G.Stmt, ...], looped: bool = False) -> bool:
+    """Whether control can leave a region other than by its end or an exception: a Return, or a Break, Continue or
+    EndLoop of a loop around the region (`looped`: inside a loop of the region's own). Not nested code objects."""
+    for s in body:
+        if isinstance(s, G.Return) or (not looped and isinstance(s, (G.Break, G.Continue, G.EndLoop))):
+            return True
+        if isinstance(s, G.Loop):                    # its `orelse` runs outside it
+            if _leaves(s.body, True) or _leaves(s.orelse, looped):
+                return True
+            continue
+        if any(_leaves(getattr(s, name, ()), looped) for name in ("body", "orelse", "finalbody")):
+            return True
+        if isinstance(s, G.Try) and any(_leaves(h.match, looped) or _leaves(h.body, looped) for h in s.handlers):
+            return True
+    return False
 
 
 def _creation(name: str) -> int:
