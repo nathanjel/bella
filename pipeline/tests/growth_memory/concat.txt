@@ -1,0 +1,20 @@
+# mypy: ignore-errors
+events = []
+
+
+class Token:
+    def __del__(self):
+        events.append("released")
+
+
+def run():
+    data = (Token(),)
+    try:
+        while True:
+            data = data + data
+    except MemoryError:
+        del data
+    print(events)
+
+
+run()

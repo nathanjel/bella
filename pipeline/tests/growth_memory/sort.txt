@@ -1,0 +1,21 @@
+# mypy: ignore-errors
+events = []
+
+
+class Token:
+    def __del__(self):
+        events.append("released")
+
+
+def run():
+    # The items fit under the cap. A second array of just as many key pointers cannot.
+    data = [Token()] * (33 << 20)
+    try:
+        data.sort(key=id)
+    except MemoryError:
+        print(len(data), data[0] is data[-1])
+    del data
+    print(events)
+
+
+run()

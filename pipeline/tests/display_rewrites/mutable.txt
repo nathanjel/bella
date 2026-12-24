@@ -1,0 +1,31 @@
+# mypy: ignore-errors
+print(list({4, 12, 20}), list({20, 12, 4}))
+
+
+def first():
+    return {5, 13, 21}
+
+
+def last():
+    return {21, 13, 5}
+
+
+a, b = first(), last()
+print(list(a), list(b), a is b)
+a.clear()
+print(list(b), list(first()))
+
+for x in {40 if __debug__ else 41, 48, 56}:
+    print(x)
+for x in {56, 48, 40}:
+    print(x)
+
+
+def show(left, right):
+    for i, (x, y) in enumerate(zip(left, right)):
+        if ... in x:
+            # D-05. Ellipsis inherits object.__hash__. The two displays must
+            # agree within each process even though their addresses differ.
+            print(i, list(x) == list(y), x is y)
+        else:
+            print(i, list(x), list(y), x is y)

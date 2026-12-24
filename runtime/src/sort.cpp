@@ -12,6 +12,7 @@
 // unsafe_tuple_compare, whose first elements go through it; their == is direct when their kind is
 // (CPython's is the general one, whose answer for two of them is the same).
 #include <algorithm>
+#include <cstring>
 #include <exception>
 #include <string_view>
 #include <vector>
@@ -46,12 +47,11 @@ void slice_memcpy(SortSlice* s1, std::int64_t i, const SortSlice* s2, std::int64
     if (s1->values != nullptr) std::copy_n(s2->values + j, n, s1->values + i);
 }
 void slice_memmove(SortSlice* s1, std::int64_t i, const SortSlice* s2, std::int64_t j, std::int64_t n) {
-    std::vector<Obj> keys(s2->keys + j, s2->keys + j + n);
-    std::copy(keys.begin(), keys.end(), s1->keys + i);
-    if (s1->values != nullptr) {
-        std::vector<Obj> values(s2->values + j, s2->values + j + n);
-        std::copy(values.begin(), values.end(), s1->values + i);
-    }
+    // A merge has already moved counted items out of place. As in sortslice_memmove,
+    // copy the overlapping ranges without an allocation that could fail mid-merge.
+    const std::size_t bytes = static_cast<std::size_t>(n) * sizeof(Obj);
+    std::memmove(s1->keys + i, s2->keys + j, bytes);
+    if (s1->values != nullptr) std::memmove(s1->values + i, s2->values + j, bytes);
 }
 void slice_advance(SortSlice* s, std::int64_t n) {
     s->keys += n;
@@ -531,8 +531,13 @@ std::int64_t merge_at(MergeState* ms, std::int64_t i) {
     if (na == 0) return 0;
     nb = gallop_left(ms, ssa.keys[na - 1], ssb.keys, nb, nb - 1);
     if (nb <= 0) return nb;
-    if (na <= nb) return merge_lo(ms, ssa, na, ssb, nb);
-    return merge_hi(ms, ssa, na, ssb, nb);
+    try {
+        if (na <= nb) return merge_lo(ms, ssa, na, ssb, nb);
+        return merge_hi(ms, ssa, na, ssb, nb);
+    } catch (const std::bad_alloc&) {            // merge_getmem, before the first move: restore the list as on compare failure
+        ms->error = std::current_exception();
+        return -1;
+    }
 }
 
 int powerloop(std::int64_t s1, std::int64_t n1, std::int64_t n2, std::int64_t n) {
@@ -641,8 +646,8 @@ Ref list_sort_m(Obj self, Args a) {
     SortSlice lo{saved.data(), nullptr};
     bool keys_made = false;
     if (!keyfunc.is_unset()) {
-        keys.reserve(saved.size());
         try {
+            keys.reserve(saved.size());
             for (Obj item : saved) keys.push_back(invoke(keyfunc, {item}).release());
             keys_made = true;
             lo.keys = keys.data();

@@ -350,8 +350,11 @@ Ref builtin_concat(Obj a, Obj b, bool in_place) {
             raise_new("TypeError", "can only concatenate list (not \"" + name_cut(type_of(b)->name, 200) + "\") to list");
         auto* l = new List;
         Ref r = own(l);
-        for (Obj v : static_cast<List*>(a.object())->items) { incref(v); l->items.push_back(v); }
-        for (Obj v : static_cast<List*>(b.object())->items) { incref(v); l->items.push_back(v); }
+        const auto& left = static_cast<List*>(a.object())->items;
+        const auto& right = static_cast<List*>(b.object())->items;
+        l->items.reserve(left.size() + right.size());
+        for (Obj v : left) { incref(v); l->items.push_back(v); }
+        for (Obj v : right) { incref(v); l->items.push_back(v); }
         return r;
     }
     if (is_kind(a, Kind::Tuple)) {
@@ -360,8 +363,11 @@ Ref builtin_concat(Obj a, Obj b, bool in_place) {
             raise_new("TypeError", "can only concatenate tuple (not \"" + name_cut(type_of(b)->name, 200) + "\") to tuple");
         if (static_cast<Tuple*>(b.object())->items.empty() && is_exact_tuple(a)) return Ref::share(a);
         std::vector<Obj> items;
-        for (Obj v : static_cast<Tuple*>(a.object())->items) { incref(v); items.push_back(v); }
-        for (Obj v : static_cast<Tuple*>(b.object())->items) { incref(v); items.push_back(v); }
+        const auto& left = static_cast<Tuple*>(a.object())->items;
+        const auto& right = static_cast<Tuple*>(b.object())->items;
+        items.reserve(left.size() + right.size());
+        for (Obj v : left) { incref(v); items.push_back(v); }
+        for (Obj v : right) { incref(v); items.push_back(v); }
         return tuple_steal(std::move(items));
     }
     if (as_str(a) != nullptr) {
@@ -2130,6 +2136,7 @@ Ref list_subscript(Obj obj, Obj key) {           // list_subscript: the items, w
     auto [start, stop, step, n] = slice_adjust(bounds, static_cast<std::int64_t>(items.size()));
     auto* l = new List;
     Ref r = own(l);
+    l->items.reserve(static_cast<std::size_t>(n));
     for (std::int64_t i = 0, k = start; i < n; ++i, k += step) {
         incref(items[static_cast<std::size_t>(k)]);
         l->items.push_back(items[static_cast<std::size_t>(k)]);
@@ -2142,6 +2149,7 @@ Ref tuple_subscript(Obj obj, Obj key) {          // tuple_subscript: the items, 
     auto [start, stop, step, n] = slice_indices(key, static_cast<std::int64_t>(items.size()));
     if (start == 0 && step == 1 && n == static_cast<std::int64_t>(items.size()) && is_exact_tuple(obj)) return Ref::share(obj);
     std::vector<Obj> out;
+    out.reserve(static_cast<std::size_t>(n));
     for (std::int64_t i = 0, k = start; i < n; ++i, k += step) {
         incref(items[static_cast<std::size_t>(k)]);
         out.push_back(items[static_cast<std::size_t>(k)]);
@@ -2242,10 +2250,16 @@ static void list_assign_slice(Obj obj, Obj key, Obj value) {
         stop = std::max(stop, start);
         auto low = items.begin() + start, high = items.begin() + stop;
         garbage.assign(low, high);
-        for (Obj v : in) incref(v);
-        std::vector<Obj> added(in);              // `in` may be a list that a finaliser changes later
+        // Self-assignment already copied the source. No finaliser runs until the splice is complete.
         items.erase(low, high);
-        items.insert(items.begin() + start, added.begin(), added.end());
+        try {
+            items.insert(items.begin() + start, in.begin(), in.end());
+        } catch (...) {
+            // list_ass_slice restores the old contents on failure. The original capacity still suffices.
+            items.insert(items.begin() + start, garbage.begin(), garbage.end());
+            throw;
+        }
+        for (Obj v : in) incref(v);
         for (auto it = garbage.rbegin(); it != garbage.rend(); ++it) decref(*it);
         return;
     }
@@ -2826,6 +2840,7 @@ void unpack(Obj value, std::span<Ref> targets, int star) {
     for (std::size_t i = 0; i < before; ++i) targets[i] = std::move(items[i]);
     auto* middle = new List;
     targets[before] = own(middle);
+    middle->items.reserve(items.size() - before - after);
     for (std::size_t i = before; i < items.size() - after; ++i) middle->items.push_back(items[i].release());
     for (std::size_t i = 0; i < after; ++i) targets[before + 1 + i] = std::move(items[items.size() - after + i]);
     items.clear();                               // all handed on: nothing is left to let go of
@@ -3144,16 +3159,14 @@ void list_extend(Obj list, Obj value) {
     const std::int64_t hint = length_hint(value);    // list_extend_iter: the iterator first, then the hint
     auto& items = static_cast<List*>(list.object())->items;
     make_room(items, hint);                          // before an item is taken
-    for (Ref v = for_next(it.get()); !is_end(v); v = next_after(v, it.get())) items.push_back(v.release());
+    for (Ref v = for_next(it.get()); !is_end(v); v = next_after(v, it.get())) {
+        items.push_back(v.get());                // a length hint can be too small
+        v.release();
+    }
     if (hint > 0 && items.capacity() > items.size() + 16 && items.capacity() > 2 * items.size()) items.shrink_to_fit();   // a hint that said too much
 }
 Ref list_to_tuple(Obj list) {
-    std::vector<Obj> items;
-    for (Obj v : static_cast<List*>(list.object())->items) {
-        incref(v);
-        items.push_back(v);
-    }
-    return tuple_steal(std::move(items));
+    return tuple_copy(static_cast<List*>(list.object())->items);
 }
 Ref make_cell(Obj value) {
     auto* c = new Cell;

@@ -33,8 +33,8 @@ void insert_clean(std::vector<SetObject::Entry>& table, Obj key, std::int64_t ha
 void resize(SetObject* s, std::size_t minused) {
     std::size_t newsize = MINSIZE;
     while (newsize <= minused) newsize <<= 1;
-    std::vector<SetObject::Entry> old = std::move(s->table);
-    s->table.assign(newsize, SetObject::Entry{});
+    std::vector<SetObject::Entry> old(newsize);
+    old.swap(s->table);                          // keep the counted keys in the set until allocation succeeds
     ++s->tables;
     s->fill = s->used;
     for (auto& e : old)
@@ -299,8 +299,8 @@ Ref copy_set(Obj so) {
 bool contains_entry(SetObject* s, Obj key, std::int64_t hash) { return lookkey(s, key, hash) < s->table.size(); }
 bool discard_entry(SetObject* s, Obj key, std::int64_t hash) { return discard_at(s, key, hash); }
 void clear_set(SetObject* s) {                   // set_clear_internal: emptied first, then released in table order
-    std::vector<SetObject::Entry> old = std::move(s->table);
-    s->table.assign(MINSIZE, SetObject::Entry{});
+    std::vector<SetObject::Entry> old(MINSIZE);
+    old.swap(s->table);
     ++s->tables;
     s->fill = s->used = 0;
     s->hash = -1;                                // set_empty_to_minsize; the cursor of pop stays where it was (RL-1339)

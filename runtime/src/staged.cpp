@@ -255,7 +255,13 @@ Ref decoded(std::string_view& in) {
         case 't': {
             std::size_t n = std::stoul(std::string(upto(';')));
             std::vector<Obj> items;
-            for (std::size_t i = 0; i < n; ++i) items.push_back(decoded(in).release());
+            items.reserve(n);
+            try {
+                for (std::size_t i = 0; i < n; ++i) items.push_back(decoded(in).release());
+            } catch (...) {
+                for (auto it = items.rbegin(); it != items.rend(); ++it) decref(*it);
+                throw;
+            }
             return tuple_steal(std::move(items));
         }
         default: throw NotImplemented("a staged compile's exception arguments the runtime cannot read");

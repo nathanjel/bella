@@ -1,0 +1,32 @@
+# mypy: ignore-errors
+events = []
+
+
+class Item:
+    def __init__(self, name):
+        self.name = name
+
+    def __del__(self):
+        events.append("-" + self.name)
+
+    def __hash__(self):
+        return 1 if self.name == "a" else 2
+
+
+def run(label, fn):
+    events.clear()
+    fn()
+    print(label, *events)
+
+
+class Sink:
+    def __setattr__(self, attr, value):
+        events.append("set")
+
+
+sink = Sink()
+
+
+def see():
+    events.append("body")
+    return 0

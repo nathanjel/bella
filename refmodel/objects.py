@@ -543,17 +543,29 @@ class RefDict(dict[Any, Any]):
                 self.note_key(key)
         old = self.get(key)
         incref(value)
-        self[key] = value
+        try:
+            self[key] = value
+        except BaseException:
+            decref(value)
+            raise
         decref(old)
 
     def put(self, key: Any, value: Any) -> None:
         """insertdict for a dict's own data (a built-in base's payload): a new key's count is taken
         with the value's; a present key keeps its key, and its old value is released last."""
         old = self.get(key, UNSET)
+        # insert_new appends without another lookup. Host assignment can hash and
+        # compare again, so protect the borrowed key across it and undo on failure.
         if old is UNSET:
             incref(key)
         incref(value)
-        self[key] = value
+        try:
+            self[key] = value
+        except BaseException:
+            if old is UNSET:
+                decref(key)
+            decref(value)
+            raise
         decref(old)
 
     def delete(self, key: Any) -> None:
@@ -949,14 +961,22 @@ class RefClass:
     def set_attr(self, name: str, value: Any) -> None:
         """type_setattro: the new value stored and the class modified before the old value is
         released, so a finaliser it runs already sees the new version."""
-        old = self.attrs.get(name)
-        incref(value)
+        old = self.attrs.get(name, UNSET)
         self.attrs[name] = value
+        incref(value)
         self.bump()
         if self.dict_view is not None:
-            incref(value)
             stale = self.dict_view.get(name)
-            self.dict_view[name] = value
+            try:
+                self.dict_view[name] = value
+            except BaseException:
+                if old is UNSET:
+                    del self.attrs[name]
+                else:
+                    self.attrs[name] = old
+                decref(value)
+                raise
+            incref(value)
             decref(stale)
         decref(old)
 
@@ -1453,11 +1473,13 @@ def weak_ref(target: RefObject | RefClass | RefModule | RefFunction, callback: A
         incref(target.weakrefs[0])
         return target.weakrefs[0]
     w = RefWeak(target, callback)
+    first = w.basic or not target.weakrefs or not target.weakrefs[0].basic
+    try:
+        target.weakrefs.insert(0 if first else 1, w)
+    except BaseException:
+        w.heap.gc.free(w)
+        raise
     incref(w)
-    if w.basic or not target.weakrefs or not target.weakrefs[0].basic:
-        target.weakrefs.insert(0, w)
-    else:
-        target.weakrefs.insert(1, w)
     return w
 
 

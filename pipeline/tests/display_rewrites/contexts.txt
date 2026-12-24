@@ -1,0 +1,53 @@
+# mypy: ignore-errors
+a = 9
+
+
+class Container:
+    def __contains__(self, value):
+        print(type(value).__name__)
+        return True
+
+
+def unhashable():
+    return []
+
+
+def shared():
+    held = {3, 11, 19}
+    print(list(held))
+    for x in {19, 11, 3}:
+        print(x)
+    print([x for x in {19, 3, 11}])
+    print([x for _ in (1,) for x in {11, 3, 19}])
+    print(list({19, 3, 11, *()}))
+
+
+shared()
+
+
+def shared_pairs():
+    print(list({(0, 0), (1, 1), (2, 2)}))
+    for x in {(1, 1), (2, 2), (0, 0)}:
+        print(x)
+
+
+shared_pairs()
+
+
+for x in {"a", "b", "c"}:
+    print(x)
+
+
+def strings():
+    for x in {"c", "b", "a"}:
+        print(x)
+
+
+strings()
+
+
+for x in {0 if __debug__ else 1, 8, 16}:
+    print(x)
+for x in {16, 8, 0}:
+    print(x)
+print(1 in {*(1,), 2, 3})

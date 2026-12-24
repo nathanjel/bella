@@ -648,13 +648,21 @@ Ref i_shim_set_class(Obj, Args a) {
 // compiler did not generate, its own code's (FORWARDREF builds the closure before it asks for the stand-in, which reads none of them)
 Ref i_shim_annotate_freevars(Obj, Args a) {
     positional_only(a, "annotate_freevars", 1, 1);
-    std::vector<Obj> names;
+    std::span<const char* const> freevars;
     if (const AnnotateEntry* e = entry_of(a.pos(0))) {
-        for (const char* n : e->freevars) names.push_back(str_new(n).release());
+        freevars = e->freevars;
     } else if (is_kind(a.pos(0), Kind::PyFunction) && !presents_as_builtin(a.pos(0))) {
-        for (const char* n : static_cast<PyFunction*>(a.pos(0).object())->code->freevars) names.push_back(str_new(n).release());
+        freevars = static_cast<PyFunction*>(a.pos(0).object())->code->freevars;
     } else {
         entry_needed(a.pos(0));
+    }
+    std::vector<Obj> names;
+    names.reserve(freevars.size());
+    try {
+        for (const char* n : freevars) names.push_back(str_new(n).release());
+    } catch (...) {
+        for (auto it = names.rbegin(); it != names.rend(); ++it) decref(*it);
+        throw;
     }
     return tuple_steal(std::move(names));
 }

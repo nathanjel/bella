@@ -135,6 +135,33 @@ def _instance_dict(obj: Any, tp: type) -> Any:
     return None
 
 
+def _attribute(*args: Any, **kwargs: Any) -> Any:
+    return _visible_attribute(getattr(*args, **kwargs), args)
+
+
+def _object_attribute(*args: Any, **kwargs: Any) -> Any:
+    return _visible_attribute(_GENERIC_GETATTRIBUTE(*args, **kwargs), args)
+
+
+def _callee(fn: Any) -> Any:
+    if fn is getattr:
+        return _attribute
+    if fn is _GENERIC_GETATTRIBUTE:
+        return _object_attribute
+    return fn
+
+
+def _visible_attribute(result: Any, args: tuple[Any, ...]) -> Any:
+    """The host generators implementing the evaluator are transparent to gi_yieldfrom.
+    Stop at a delegated program generator, even if it is itself delegating."""
+    obj, name = args[:2]
+    if (type(obj) is types.GeneratorType and obj.gi_code is Interpreter.run_generator.__code__
+            and str.__eq__(name, "gi_yieldfrom") is True):
+        while type(result) is types.GeneratorType and result.gi_code in _GENERATOR_HELPERS:
+            result = result.gi_yieldfrom
+    return result
+
+
 def load_method(obj: Any, name: str) -> tuple[Any, Any]:
     """_PyObject_GetMethod on the host's objects: (what `obj.name(...)` calls, the object to give it first, or NULL). A
     function the class has (its type a method descriptor), with nothing in the object's dict before it, comes with the object
@@ -151,6 +178,8 @@ def load_method(obj: Any, name: str) -> tuple[Any, Any]:
     method form makes none: eval1 then makes the dict sharing the class's keys that the next write would, so a plain read
     after the call, before any write, is not exact here."""
     tp = type(obj)
+    if tp is types.GeneratorType and name == "gi_yieldfrom":
+        return _attribute(obj, name), NULL
     if _type_lookup(tp, "__getattribute__") is not _GENERIC_GETATTRIBUTE or _type_lookup(tp, "__getattr__") is not _NOT_FOUND:
         return getattr(obj, name), NULL
     descr = _type_lookup(tp, name)
@@ -1178,7 +1207,7 @@ class Interpreter:
                 taken = yield from self.gexpr(e.test, scope)
                 return (yield from self.gexpr(e.body if taken else e.orelse, scope))
             if isinstance(e, L.GetAttr):
-                return getattr((yield from self.gexpr(e.obj, scope)), e.name)
+                return _attribute((yield from self.gexpr(e.obj, scope)), e.name)
             if isinstance(e, L.GetItem):
                 obj = yield from self.gexpr(e.obj, scope)
                 return obj[(yield from self.gexpr(e.key, scope))]
@@ -1198,7 +1227,7 @@ class Interpreter:
                 for k, v in e.kwargs:
                     assert k is not None
                     kwargs[k] = yield from self.gexpr(v, scope)
-                return caller_for(_module_of(scope))(fn, args, kwargs if e.kwargs else None)
+                return caller_for(_module_of(scope))(_callee(fn), args, kwargs if e.kwargs else None)
             if isinstance(e, L.Call) and isinstance(e.func, L.Name) and e.func.id == "__bind__":
                 name = e.args[0]
                 assert isinstance(name, L.Const) and isinstance(name.value, str)
@@ -1592,7 +1621,7 @@ class Interpreter:
             args, kwargs = self.arguments(e, fn, scope)
             if owner is not NULL:
                 args = [owner, *args]
-            return caller_for(_module_of(scope))(fn, args, kwargs if e.kwargs else None)
+            return caller_for(_module_of(scope))(_callee(fn), args, kwargs if e.kwargs else None)
         if isinstance(e, L.Lambda):
             return self.function(e, scope)
         if isinstance(e, L.Intrinsic):
@@ -1639,7 +1668,7 @@ class Interpreter:
         if isinstance(e, L.ClassBody):
             return ClassBodyFunction(self, e, scope)
         if isinstance(e, L.GetAttr):
-            return getattr(self.expr(e.obj, scope), e.name)
+            return _attribute(self.expr(e.obj, scope), e.name)
         if isinstance(e, L.GetItem):
             return self.expr(e.obj, scope)[self.expr(e.key, scope)]
         if isinstance(e, (L.ListLit, L.TupleLit, L.SetLit)):
@@ -1647,6 +1676,10 @@ class Interpreter:
         if isinstance(e, L.DictLit):
             return self.dict_display(e, scope)
         raise TypeError(f"unknown expression {type(e).__name__}")
+
+
+_GENERATOR_HELPERS = (Interpreter.gblock.__code__, Interpreter.gstmt.__code__, Interpreter.gtry.__code__,
+                      Interpreter.gdecided.__code__, Interpreter.gexpr.__code__)
 
 
 def _is_sequence(value: Any) -> bool:

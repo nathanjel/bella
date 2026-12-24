@@ -688,7 +688,12 @@ public:
         auto it = index_.find(k);
         if (it != index_.end()) return std::exchange(entries_[it->second].second, v);
         index_.emplace(k, entries_.size());
-        entries_.emplace_back(k, v);
+        try {
+            entries_.emplace_back(k, v);
+        } catch (...) {
+            index_.erase(k);
+            throw;
+        }
         return Obj{};
     }
     // Removes k; returns its value, Unset if absent.
@@ -1013,11 +1018,12 @@ inline void rebuild(DictObject* d, std::size_t minsize, bool general = false) {
         if (cells) [[unlikely]] moved[ix] = static_cast<std::int64_t>(live.size());
         live.push_back(d->entries[ix]);
     }
+    // Allocate the indices before committing the compacted entries and their new cell positions.
+    d->indices.assign(size, DKIX_EMPTY);
     d->entries = std::move(live);
     if (cells) [[unlikely]]
         for (std::int64_t& at : d->cells->at)
             if (at >= 0) at = moved[static_cast<std::size_t>(at)];
-    d->indices.assign(size, DKIX_EMPTY);
     d->taken = 0;
     ++d->layout;
     std::size_t mask = size - 1;
@@ -1070,9 +1076,10 @@ inline void insert_new(DictObject* d, Obj key, std::int64_t hash, Obj value, std
         rebuild(d, d->used * 3);
         slot = find_empty_slot(d, hash);
     }
-    incref(key);
-    d->indices[slot] = static_cast<std::int64_t>(d->entries.size());
+    // The logical table has room, but the entries vector can still grow (RL-1356).
     d->entries.push_back({hash, key, value});
+    incref(key);
+    d->indices[slot] = static_cast<std::int64_t>(d->entries.size() - 1);
     ++d->used;
     if (d->cells) [[unlikely]] cells_entered(d, key, hash, d->entries.size() - 1);
 }
@@ -1118,8 +1125,8 @@ inline Obj dict_setdefault(DictObject* d, Obj key, std::int64_t hash, Obj dflt) 
     auto [slot, ix] = detail::probe(d, key, hash);
     if (ix >= 0) return d->entries[static_cast<std::size_t>(ix)].value;
     ++d->version;
-    incref(dflt);
     detail::insert_new(d, key, hash, dflt, slot);
+    incref(dflt);
     return dflt;
 }
 // dictresize(estimate_log2_keysize(n)), before a bulk insert of n entries (the caller's condition), the table general when
@@ -1667,9 +1674,19 @@ struct ClassObject : Object {
         for (auto it = old.rbegin(); it != old.rend(); ++it) decref(*it);
     }
     void set_attr(const Str* n, Obj v) {
-        incref(v);
         Obj old = attrs.set(n, v);              // modified first (ClassAttrs)
-        if (dict_view != nullptr) dict_store(dict_view, Obj::of(n), v);
+        incref(v);
+        if (dict_view != nullptr) {
+            try {
+                dict_store(dict_view, Obj::of(n), v);
+            } catch (...) {
+                // RefClass.set_attr: the two stores represent a single class dictionary.
+                if (old.is_unset()) attrs.pop(n);
+                else attrs.set(n, old);
+                decref(v);
+                throw;
+            }
+        }
         decref(old);
     }
     void del_attr(const Str* n) {
@@ -1962,8 +1979,8 @@ inline ClassObject* make_class(const ClassSpec& spec) {
     for (ClassObject* b : c->bases) incref(b);
     c->unversioned = std::any_of(c->bases.begin(), c->bases.end(), [](ClassObject* b) { return b->unversioned; });
     for (auto& [k, v] : spec.attrs) {
-        incref(v);
         c->attrs.set(intern(k), v);
+        incref(v);
     }
     c->version = c->unversioned ? NO_VERSION : versions().issue();
     if (!spec.mro_hook)
@@ -3577,18 +3594,26 @@ inline Object* weak_basic(const Object* target, WeakKind kind) {
 // insert_weakref: the basic reference at the head, the basic proxy after it, any other after those
 inline void weak_link(Object* holder, Object* target, Obj callback, WeakKind kind) {
     auto* record = new WeakRecord{holder, target, reinterpret_cast<std::uintptr_t>(callback.is_unset() ? nullptr : callback.object()), kind};
+    try {
+        heap().weak_records[holder] = record;
+        auto& list = heap().weak_lists[target];
+        auto at = list.begin();
+        if (kind != WeakKind::BasicRef) {
+            while (at != list.end() && (*at)->kind == WeakKind::BasicRef) ++at;
+            if (kind == WeakKind::Other)
+                while (at != list.end() && (*at)->kind == WeakKind::BasicProxy) ++at;
+        }
+        list.insert(at, record);
+    } catch (...) {
+        heap().weak_records.erase(holder);
+        auto it = heap().weak_lists.find(target);
+        if (it != heap().weak_lists.end() && it->second.empty()) heap().weak_lists.erase(it);
+        delete record;
+        throw;
+    }
     if (!callback.is_unset()) incref(callback);
     holder->flags |= WEAK_REFERENCE;
     target->flags |= HAS_WEAKREFS;
-    heap().weak_records[holder] = record;
-    auto& list = heap().weak_lists[target];
-    auto at = list.begin();
-    if (kind != WeakKind::BasicRef) {
-        while (at != list.end() && (*at)->kind == WeakKind::BasicRef) ++at;
-        if (kind == WeakKind::Other)
-            while (at != list.end() && (*at)->kind == WeakKind::BasicProxy) ++at;
-    }
-    list.insert(at, record);
 }
 inline void weak_unlink(WeakRecord* r) {          // clear_weakref_lock_held: out of its target's list
     if (r->target == nullptr) return;
@@ -4210,8 +4235,8 @@ inline void clear_object(Object* o) {            // tp_clear
         case Kind::Set: {                        // subtype_clear, then set_clear_internal: the table in order
             if (has_attributes(o)) clear_attributes(static_cast<SetInstance*>(o));
             auto* s = static_cast<SetObject*>(o);
-            auto table = std::move(s->table);
-            s->table.assign(8, SetObject::Entry{});
+            std::vector<SetObject::Entry> table(8);
+            table.swap(s->table);
             ++s->tables;
             s->fill = s->used = 0;               // set_clear_internal: the cursor of pop stays (RL-1339)
             s->hash = -1;

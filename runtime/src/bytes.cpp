@@ -2506,12 +2506,7 @@ void unicode_set(Obj self, Obj value) {
     set_exception_field(self, names[static_cast<std::size_t>(which)], value);
 }
 void set_unicode_args(Obj self, Args a) {
-    std::vector<Obj> items(a.data, a.data + a.npos);
-    Ref args = own(new Tuple);
-    for (Obj v : items) {
-        incref(v);
-        static_cast<Tuple*>(args.get().object())->items.push_back(v);
-    }
+    Ref args = tuple_copy(std::span<const Obj>(a.data, a.npos));
     set_exception_field(self, "args", args.get());
 }
 std::int64_t size_argument(Obj v) {                 // "n": PyNumber_Index, then PyLong_AsSsize_t, which words its own

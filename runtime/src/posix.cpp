@@ -105,6 +105,7 @@ Ref stat_fields(const struct stat& st) {
                     int_from_i64(st.st_mtim.tv_sec), int_from_i64(st.st_mtim.tv_nsec), int_from_i64(st.st_ctim.tv_sec), int_from_i64(st.st_ctim.tv_nsec),
                     int_from_i64(st.st_blksize), int_from_i64(st.st_blocks), int_from_u64(st.st_rdev)};
     std::vector<Obj> out;
+    out.reserve(std::size(fields));
     for (Ref& f : fields) out.push_back(f.release());
     return tuple_steal(std::move(out));
 }

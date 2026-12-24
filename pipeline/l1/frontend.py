@@ -325,18 +325,6 @@ def _annotate_function(entries: list[tuple[str, ast.expr, int | None]], conditio
     return ast.fix_missing_locations(_copy_loc(fn, line))
 
 
-def _set_display_ops(node: ast.Set) -> list[str]:
-    code = compile(ast.Expression(node), "<set display>", "eval")
-    return [i.opname for i in dis.get_instructions(code) if i.opname not in ("RESUME", "NOT_TAKEN")]
-
-
-def _folded_set_display(node: ast.Set) -> bool:
-    """Whether CPython's optimizer folds this display, or its items before the first star: BUILD_SET 0, a frozenset
-    constant, SET_UPDATE. Which expressions it folds is its own business (-1, 2**3, `not 1`, tuples of those), so the
-    pinned compiler is asked; the items lower as they would anyway, since what it folds has no effect to observe."""
-    return len(node.elts) >= 3 and _set_display_ops(node)[:3] == ["BUILD_SET", "LOAD_CONST", "SET_UPDATE"]
-
-
 # ---- constants folded as CPython's compiler folds them (Question 37: B; RL-623, RL-972, RL-978) ----
 _FOLD_UNARY = (ast.USub, ast.UAdd, ast.Invert, ast.Not)
 
@@ -344,9 +332,10 @@ _FOLD_UNARY = (ast.USub, ast.UAdd, ast.Invert, ast.Not)
 def _constant_tree(e: ast.expr) -> bool:
     """Made of constants and of what CPython's optimiser folds over them (Python/flowgraph.c: fold_const_binop,
     fold_const_unaryop, fold_tuple_of_constants and the subscription among the binary operations, by a key or by a slice of
-    constants); a name, a call, a comparison or a boolean operation is left to run."""
+    constants). The name __debug__ and a literal f-string also load constants. A conditional
+    or boolean operation has a join even if a later optimization removes the branch."""
     match e:
-        case ast.Constant():
+        case ast.Constant() | ast.Name(id="__debug__", ctx=ast.Load()) | ast.JoinedStr(values=[] | [ast.Constant()]):
             return True
         case ast.UnaryOp(op=op, operand=operand):
             return isinstance(op, _FOLD_UNARY) and _constant_tree(operand)
@@ -368,6 +357,10 @@ def _folded(e: ast.expr) -> tuple[bool, object]:
     refuses because it raises, and the very object it makes (a NaN's sign) are its own."""
     if isinstance(e, ast.Constant) or not _constant_tree(e):
         return False, None
+    return _constant_load(e)
+
+
+def _constant_load(e: ast.expr) -> tuple[bool, object]:
     with warnings.catch_warnings():              # the program's own warnings are the build's to give (C-8-19), not this probe's
         warnings.simplefilter("ignore")
         code = compile(ast.Expression(body=e), "<fold>", "eval")
@@ -381,16 +374,117 @@ def _folded(e: ast.expr) -> tuple[bool, object]:
     return False, None
 
 
+def _stable_hash(value: object) -> bool:
+    """String and bytes hashes use the process seed, NaNs use identity."""
+    if type(value) is tuple:
+        return all(_stable_hash(x) for x in value)
+    return not isinstance(value, (str, bytes)) and value == value
+
+
 class _FoldConstants(ast.NodeTransformer):
     """Folds what CPython's compiler folds, and gives the module's equal constants one object (the compiler's merge of
     constants, keyed by _PyCode_ConstantKey): a folded tuple, a float or a big int written in two functions is one."""
 
     def __init__(self, stringified: bool) -> None:
         self.merged: dict[tuple[object, ...], object] = {}
+        self.sets: list[ast.Set] = []
         self.stringified = stringified           # `from __future__ import annotations`: annotations are their text, unfolded
 
     def one(self, value: object) -> object:
         return self.merged.setdefault(constant_key(value), value)
+
+    @staticmethod
+    def constants(items: list[ast.expr]) -> tuple[object, ...] | None:
+        # get_const_loading_instrs walks back in one basic block. Use only items
+        # already folded by the visit. Compiling a substitute tuple can hide a join
+        # (e.g. 1 if __debug__ else 2) and make a runtime BUILD look constant.
+        if all(isinstance(x, ast.Constant) for x in items):
+            return tuple(x.value for x in items if isinstance(x, ast.Constant))
+        return None
+
+    def iterated(self, e: ast.expr) -> ast.expr:
+        """flowgraph.c optimize_lists_and_sets and fold_constant_seq_into_load_const (RL-1370).
+        Only a display immediately followed by GET_ITER or CONTAINS_OP. A star leaves an extend/update,
+        and above _PY_STACK_USE_GUIDELINE only a complete run of constant appends folds."""
+        if not isinstance(e, (ast.List, ast.Set)) or any(isinstance(x, ast.Starred) for x in e.elts):
+            return e
+        values = self.constants(e.elts)
+        if values is not None:
+            if isinstance(e, ast.Set):
+                e.bella_frozen_items = values  # type: ignore[attr-defined]
+                return e
+            made = ast.copy_location(ast.Constant(self.one(values)), e)  # type: ignore[arg-type]
+            made.bella_folded = True  # type: ignore[attr-defined]
+            return made
+        if isinstance(e, ast.List) and len(e.elts) <= 30:
+            return ast.copy_location(ast.Tuple(elts=e.elts, ctx=ast.Load()), e)
+        return e
+
+    def share_frozen(self, tree: ast.Module) -> None:
+        """CPython merges equal frozensets across the module. Includes the SET_UPDATE of a
+        mutable display (or the prefix before a star). Reuse the winning insertion order, since
+        reinsertion in table order can change the table and the program chooses its hash seed."""
+        groups: dict[tuple[object, ...], dict[ast.Set, tuple[object, ...]]] = {}
+        for node in self.sets:
+            if hasattr(node, "bella_frozen_items"):
+                items = node.bella_frozen_items
+            elif 3 <= len(node.elts) <= 30:
+                n = next((i for i, x in enumerate(node.elts) if isinstance(x, ast.Starred)), len(node.elts))
+                if n < 3 or (items := self.constants(node.elts[:n])) is None:
+                    continue
+                # SET_UPDATE of a leading star is the unpack itself, never a folded prefix.
+                node.bella_folded_prefix = True  # type: ignore[attr-defined]
+            else:
+                continue
+            groups.setdefault(constant_key(frozenset(items)), {})[node] = items
+        for group in groups.values():
+            if len(group) < 2 or len({constant_key(items) for items in group.values()}) < 2:
+                continue
+            # Mutable displays also share the SET_UPDATE input. Extend sharing to
+            # mutable-only groups with run-independent hashes. Interning strings
+            # can rebuild a frozen table, which replay of the source cannot model.
+            if not any(hasattr(node, "bella_frozen_items") for node in group) and not _stable_hash(next(iter(group.values()))):
+                continue
+            # Compilation order isn't AST order (nested code objects, dead blocks). Ask CPython
+            # which display wins. Substitute two colliding integers for the constant items only,
+            # preserving BUILD_SET/SET_ADD and the prefix length. Their table order records one
+            # bit of the winning display's index per compile, independently of the hash seed.
+            a = 256
+            while constant_key(frozenset((a, a + 8))) in groups:
+                a += 16
+            marker = constant_key(frozenset((a, a + 8)))
+            winner = 0
+            saved = {node: node.elts for node in group}
+            try:
+                for bit in range((len(group) - 1).bit_length()):
+                    for i, (node, values) in enumerate(group.items()):
+                        pair = (a + 8, a) if i & (1 << bit) else (a, a + 8)
+                        node.elts = [ast.copy_location(ast.Constant(pair[j % 2]), x) if j < len(values) else x
+                                     for j, x in enumerate(saved[node])]
+                    code = check_compile(tree, "<set display>", "exec", getattr(tree, "bella_future", frozenset()))
+                    todo = [code]
+                    while todo:
+                        for c in todo.pop().co_consts:
+                            if isinstance(c, CodeType):
+                                todo.append(c)
+                            elif isinstance(c, frozenset) and constant_key(c) == marker and next(iter(c)) == a + 8:
+                                winner |= 1 << bit
+            finally:
+                for node, elts in saved.items():
+                    node.elts = elts
+            chosen = list(group.values())[winner]
+            for node, values in group.items():
+                if hasattr(node, "bella_frozen_items"):
+                    node.bella_frozen_items = chosen
+                else:
+                    # Keep the mutable display's original BUILD_SET size, even if a different
+                    # number of duplicates went into the same constant in another display.
+                    ordered = list(dict.fromkeys(chosen))
+                    ordered.extend([ordered[-1]] * (len(values) - len(ordered)))
+                    for i, value in enumerate(ordered):
+                        made = ast.copy_location(ast.Constant(value), node.elts[i])  # type: ignore[arg-type]
+                        made.bella_folded = True  # type: ignore[attr-defined]
+                        node.elts[i] = made
 
     def visit(self, node: ast.AST) -> ast.AST:
         if self.stringified and isinstance(node, ast.arg):
@@ -423,7 +517,22 @@ class _FoldConstants(ast.NodeTransformer):
                     and node.value is not Ellipsis:
                 node.value = self.one(node.value)  # type: ignore[assignment]
                 return node
-        return self.generic_visit(node)
+        self.generic_visit(node)
+        if isinstance(node, ast.Set):
+            self.sets.append(node)
+        elif isinstance(node, ast.For):
+            node.iter = self.iterated(node.iter)
+        elif isinstance(node, ast.YieldFrom):
+            node.value = self.iterated(node.value)
+        elif isinstance(node, ast.Compare) and isinstance(node.ops[-1], (ast.In, ast.NotIn)):
+            # An earlier comparator is also the next left operand. SWAP/COPY precede CONTAINS_OP.
+            node.comparators[-1] = self.iterated(node.comparators[-1])
+        elif isinstance(node, (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)):
+            # Setup of an inlined comprehension or CALL of a genexpr intervenes after the outer iterable.
+            for gen in node.generators[1:]:
+                if not gen.is_async:
+                    gen.iter = self.iterated(gen.iter)
+        return node
 
 
 @register(PassSpec(
@@ -464,17 +573,14 @@ def attach_types(tree: ast.Module) -> ast.Module:
     ),
     discharge=Discharge.TESTED, status="tested",
     evidence=("conformance/cases/C-3-93", "pipeline/tests/test_review_2026_11_26_f48.py", "pipeline/tests/test_l1_forms.py",
-              "make eval1-corpus", "make targets-eval1", "make compiled-corpus"),
+              "pipeline/tests/test_display_rewrites.py", "make eval1-corpus", "make targets-eval1", "make compiled-corpus"),
 ))
 def fold_constants(tree: ast.Module) -> ast.Module:
-    folded = _FoldConstants("annotations" in getattr(tree, "bella_future", frozenset())).visit(tree)
+    folder = _FoldConstants("annotations" in getattr(tree, "bella_future", frozenset()))
+    folded = folder.visit(tree)
+    folder.share_frozen(tree)
     assert isinstance(folded, ast.Module)
     return folded
-
-
-def _set_display_is_a_constant(node: ast.Set) -> bool:
-    """A display wholly folded: where GET_ITER comes next, the optimizer drops the set and iterates the constant."""
-    return len(node.elts) >= 3 and _set_display_ops(node) == ["BUILD_SET", "LOAD_CONST", "SET_UPDATE", "RETURN_VALUE"]
 
 
 class _Annotations:
@@ -2298,6 +2404,12 @@ class _Comprehensions(ast.NodeTransformer):
                 inner = [_copy_loc(ast.If(test=cond, body=inner, orelse=[]), cond)]
             is_outer = i == len(node.generators) - 1
             iterable = _copy_loc(ast.Name(id=held, ctx=ast.Load()), gen.iter) if is_outer else gen.iter
+            # codegen_comprehension_generator assigns an inner singleton directly. In particular,
+            # a setter that discards the item releases it before the filters or the body (RL-1370).
+            if (isinstance(iterable, (ast.List, ast.Tuple)) and len(iterable.elts) == 1
+                    and not isinstance(iterable.elts[0], ast.Starred)):
+                inner.insert(0, _copy_loc(ast.Assign(targets=[gen.target], value=iterable.elts[0]), gen.target))
+                continue
             # FOR_ITER has the position of the clause's iterable: a __next__ that raises is reported at that line of an
             # expression written over several (review A39, RL-880)
             inner = [_copy_loc(ast.For(target=gen.target, iter=iterable, body=inner, orelse=[]), gen.iter)]
@@ -2729,9 +2841,6 @@ class _ToL1:
             return L.While(ln, self.condition(s.test), self.block(s.body), self.block(s.orelse))
         if isinstance(s, ast.For):
             iterable = self.expr(s.iter)
-            if isinstance(s.iter, ast.Set) and _set_display_is_a_constant(s.iter):
-                assert isinstance(iterable, L.SetLit)
-                iterable = L.Call(ln, L.Intrinsic(ln, "frozenset"), (L.TupleLit(ln, iterable.items),))
             # GET_ITER and FOR_ITER at the iterable's position (codegen_for: LOC(s->v.For.iter); RL-1160)
             return L.For(s.iter.lineno, self.target(s.target), iterable, self.block(s.body), self.block(s.orelse),
                          iterator=bool(getattr(s, "bella_iterator", False)))
@@ -2950,11 +3059,13 @@ class _ToL1:
         if isinstance(e, ast.Slice):
             parts = [self.expr(p) if p is not None else L.Const(ln, None) for p in (e.lower, e.upper, e.step)]
             return L.Call(ln, L.Intrinsic(ln, "slice"), tuple(parts))      # BUILD_SLICE, whatever `slice` names
+        if isinstance(e, ast.Set) and hasattr(e, "bella_frozen_items"):
+            return L.Call(ln, L.Intrinsic(ln, "frozenset"), (L.Const(ln, e.bella_frozen_items),))
         if isinstance(e, (ast.List, ast.Tuple, ast.Set)):
             items = tuple(L.Starred(x.lineno, self.expr(x.value)) if isinstance(x, ast.Starred) else self.expr(x)
                           for x in e.elts)
             if isinstance(e, ast.Set):
-                return L.SetLit(ln, items, _folded_set_display(e))
+                return L.SetLit(ln, items, getattr(e, "bella_folded_prefix", False))
             return (L.ListLit if isinstance(e, ast.List) else L.TupleLit)(ln, items)
         if isinstance(e, ast.Dict):
             return L.DictLit(ln, tuple(self.expr(k) if k is not None else None for k in e.keys),

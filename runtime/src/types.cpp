@@ -1514,10 +1514,8 @@ Ref tuple_new_m(Obj, Args a) {                   // tuple_new_impl, and tuple_su
     if (cls == types().tuple) return made;
     auto* instance = new TupleInstance(cls);
     Ref r = own(instance);
-    for (Obj v : static_cast<Tuple*>(made.get().object())->items) {
-        incref(v);
-        instance->items.push_back(v);
-    }
+    instance->items = static_cast<Tuple*>(made.get().object())->items;
+    for (Obj v : instance->items) incref(v);
     return r;
 }
 Ref str_new_m(Obj, Args a) {                     // unicode_new, unicode_subtype_new: the text of what str() gives, in a new one
@@ -2942,12 +2940,7 @@ bool exception_vectorcall(ClassObject* cls) {
 Ref exception_args_of(ClassObject* cls, const Args& a, std::size_t from) {
     if (const Tuple* t = star_tuple_of(a, a.data + from, a.npos - from); t != nullptr && !exception_vectorcall(cls))
         return Ref::share(Obj::of(t));
-    std::vector<Obj> items;
-    for (std::size_t i = from; i < a.npos; ++i) {
-        incref(a.pos(i));
-        items.push_back(a.pos(i));
-    }
-    return tuple_steal(std::move(items));
+    return tuple_copy(std::span<const Obj>(a.data, a.npos).subspan(from));
 }
 }  // namespace
 Ref exception_new(Obj self, Args a) {
@@ -3310,12 +3303,7 @@ Ref beg_new(Obj self, Args a) {                  // BaseExceptionGroup_new: PyAr
     }
     auto* e = new_instance(cls);                 // BaseException_new: args is the positional arguments
     Ref r = own(e);
-    std::vector<Obj> args;
-    for (std::size_t i = 1; i < a.npos; ++i) {
-        incref(a.pos(i));
-        args.push_back(a.pos(i));
-    }
-    Ref args_tuple = tuple_steal(std::move(args));
+    Ref args_tuple = tuple_copy(std::span<const Obj>(a.data, a.npos).subspan(1));
     set_exception_field(r.get(), "args", args_tuple.get());
     set_exception_field(r.get(), "msg", message);
     set_exception_field(r.get(), "excs", excs.get());
@@ -3968,10 +3956,8 @@ Ref i_bella_structseq_make(Obj, Args a) {        // (cls, items, past), lists: P
     positional_only(a, "_bella_structseq_make", 3, 3);
     auto* made = new TupleInstance(as_class(a.pos(0)));
     Ref r = own(made);
-    for (Obj v : static_cast<List*>(a.pos(1).object())->items) {
-        incref(v);
-        made->items.push_back(v);
-    }
+    made->items = static_cast<List*>(a.pos(1).object())->items;
+    for (Obj v : made->items) incref(v);
     Ref past = tuple_copy(static_cast<List*>(a.pos(2).object())->items);
     made->fields[0] = past.release();
     return r;

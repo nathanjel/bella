@@ -54,7 +54,8 @@ void clear_frame(Generator* g) {                 // gen_clear_frame: the frame's
     g->function = Ref{};
 }
 void restore_handled(Generator* g) {             // gen_send_ex2: this frame's exc_info above the caller's
-    for (Obj e : g->handled) handled_exceptions().push_back(e);
+    auto& stack = handled_exceptions();
+    stack.insert(stack.end(), g->handled.begin(), g->handled.end());
     g->handling = g->handled.size();
     g->handled.clear();
 }
@@ -73,6 +74,7 @@ Ref resume(Generator* g, bool& returned) {
     Ref value;
     try {
         value = g->resume(g);
+        save_handled(g);                         // a failed copy still owns the frame's exceptions on the stack
     } catch (...) {
         auto& stack = handled_exceptions();
         for (std::size_t i = 0; i < g->handling; ++i) {
@@ -85,11 +87,9 @@ Ref resume(Generator* g, bool& returned) {
     }
     if (g->pc == GEN_RETURNED) {
         returned = true;
-        save_handled(g);
         clear_frame(g);
         return value;
     }
-    save_handled(g);
     g->state = GenState::Suspended;
     return value;
 }
@@ -494,8 +494,8 @@ Ref gen_delegate_step(Generator* g) {
 void gen_caught(Generator* g, int k, const PyError& e) { g->errors[static_cast<std::size_t>(k)] = std::make_unique<PyError>(e); }
 void gen_handling_push(Generator* g, int k) {     // the except clause's PUSH_EXC_INFO
     Obj exc = g->errors[static_cast<std::size_t>(k)]->exc.get();
-    incref(exc);
     handled_exceptions().push_back(exc);
+    incref(exc);
     ++g->handling;
 }
 void gen_handling_pop(Generator* g, int k) {      // POP_EXCEPT

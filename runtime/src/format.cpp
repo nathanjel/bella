@@ -837,12 +837,7 @@ Ref do_string_format(const Str* self, Obj args, Obj kwargs) {
 Ref str_format_m(Obj self, Args a) {              // METH_VARARGS | METH_KEYWORDS
     const Str* s = as_str(self);
     if (s == nullptr) raise_new("TypeError", "descriptor 'format' for 'str' objects doesn't apply to a '" + name_cut(type_of(self)->name, 100) + "' object");
-    std::vector<Obj> items;
-    for (std::size_t i = 0; i < a.npos; ++i) {
-        incref(a.pos(i));
-        items.push_back(a.pos(i));
-    }
-    Ref args = tuple_steal(std::move(items));
+    Ref args = tuple_copy(std::span<const Obj>(a.data, a.npos));
     Ref kwargs;
     if (a.nkw != 0) {
         kwargs = dict_new();

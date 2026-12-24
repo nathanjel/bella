@@ -389,6 +389,7 @@ void bind(PyFunction* fn, Args args, std::initializer_list<Ref*> params) {
         for (std::size_t i = 0; i < placed; ++i) *slot[i] = take(i);
         if (c.varargs) {                          // the other positional arguments, into *args
             std::vector<Obj> extra;
+            extra.reserve(args.npos - placed);
             for (std::size_t i = placed; i < args.npos; ++i) extra.push_back(take(i).release());
             *slot[varargs_slot] = tuple_steal(std::move(extra));
         } else {
@@ -491,6 +492,9 @@ void bind(PyFunction* fn, Args args, std::initializer_list<Ref*> params) {
         // to the first, **kwds and *args before the parameters, as they are in the frame (review A49, RL-1114)
         for (auto s = params.end(); s != params.begin();) **--s = Ref{};
         rethrow(e);
+    } catch (...) {
+        drop_from(0);                            // unplaced handovers still belong to this binding
+        throw;
     }
 }
 
@@ -1069,8 +1073,9 @@ Ref list_insert_m(Obj self, Args a) {
     std::int64_t n = static_cast<std::int64_t>(items.size());
     if (i < 0) i = std::max<std::int64_t>(0, i + n);
     if (i > n) i = n;
-    incref(a.pos(1));
-    items.insert(items.begin() + i, a.pos(1));
+    Obj value = a.pos(1);
+    items.insert(items.begin() + i, value);
+    incref(value);
     return none_ref();
 }
 std::int64_t list_find(Obj self, Obj v) {
@@ -3157,6 +3162,7 @@ Ref i_call_args_tuple(Obj, Args a) {             // _MAKE_CALLARGS_A_TUPLE: f(*v
         items.push_back(std::move(x));
     }
     std::vector<Obj> objs;
+    objs.reserve(items.size());
     for (auto& r : items) objs.push_back(r.release());
     return tuple_steal(std::move(objs));
 }
@@ -4662,6 +4668,7 @@ void sys_set_flag(std::size_t pos, Obj value) {
     auto* was = static_cast<TupleInstance*>(old.object());
     auto* made = new TupleInstance(type_of(old));
     Ref flags = own(made);
+    made->items.reserve(was->items.size());
     for (std::size_t i = 0; i < was->items.size(); ++i) {
         Obj field = i == pos ? value : was->items[i];
         incref(field);

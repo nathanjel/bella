@@ -701,13 +701,7 @@ Ref empty_tuple() {                              // the empty tuple is one objec
 }
 }  // namespace
 Ref tuple_new(std::initializer_list<Obj> items) {
-    if (items.size() == 0) return empty_tuple();
-    auto* t = new Tuple;
-    for (Obj v : items) {
-        incref(v);
-        t->items.push_back(v);
-    }
-    return own(t);
+    return tuple_copy(items);
 }
 Ref tuple_copy(std::span<const Obj> items) {
     std::vector<Obj> v(items.begin(), items.end());
@@ -716,16 +710,21 @@ Ref tuple_copy(std::span<const Obj> items) {
 }
 Ref tuple_steal(std::vector<Obj> items) {
     if (items.empty()) return empty_tuple();
-    auto* t = new Tuple;
+    Tuple* t;
+    try {
+        t = new Tuple;
+    } catch (...) {
+        for (Obj v : items) decref(v);           // _PyTuple_FromArraySteal releases in rising order (RL-1356)
+        throw;
+    }
     t->items = std::move(items);
     return own(t);
 }
 Ref list_new(std::initializer_list<Obj> items) {
+    std::vector<Obj> values(items);
     auto* l = new List;
-    for (Obj v : items) {
-        incref(v);
-        l->items.push_back(v);
-    }
+    l->items = std::move(values);
+    for (Obj v : items) incref(v);
     return own(l);
 }
 
@@ -1480,8 +1479,8 @@ std::vector<Obj>& handled() {                    // the exceptions being handled
 
 std::vector<Obj>& handled_exceptions() { return handled(); }
 Handling::Handling(const Ref& exc) {
-    incref(exc.get());
     handled().push_back(exc.get());
+    incref(exc.get());
 }
 Handling::~Handling() {
     Obj e = handled().back();

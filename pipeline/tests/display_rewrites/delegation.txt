@@ -1,0 +1,50 @@
+# mypy: ignore-errors
+a = 9
+pair = (1, 2)
+
+
+def check(label, fn):
+    left = fn()
+    right = fn()
+    first = next(left, None)
+    next(right, None)
+    obj = left.gi_yieldfrom
+    print(label, first, type(obj).__name__, obj is right.gi_yieldfrom, obj is pair, obj is getattr(left, "gi_yieldfrom"), list(left))
+    right.close()
+
+
+def inner():
+    yield 1
+
+
+def outer():
+    yield from inner()
+
+
+def direct():
+    yield 1
+
+
+for factory in (outer, direct):
+    g = factory()
+    next(g)
+    print(type(g.gi_yieldfrom).__name__)
+    g.close()
+
+
+def conditional():
+    yield from [1 if __debug__ else 2]
+
+
+def plain():
+    yield from [1, 2]
+
+
+for factory in (plain, conditional, outer, direct):
+    g, h = factory(), factory()
+    next(g)
+    next(h)
+    delegated = object.__getattribute__(g, "gi_yieldfrom")
+    print(type(delegated).__name__, delegated is g.gi_yieldfrom, delegated is h.gi_yieldfrom)
+    g.close()
+    h.close()
