@@ -5,7 +5,7 @@ from unittest.mock import patch
 import pytest
 
 from pipeline import build
-from pipeline.backend.cpp import Emitter
+from pipeline.l4.unit import Planner
 from pipeline.l1.frontend import lower
 from pipeline.l2 import grammar as G, wf
 from pipeline.l2.bound import bound
@@ -25,7 +25,7 @@ def _inputs(body: str, marked: bool) -> J.Inputs:
     if marked:
         m = bound(views(m))
     wf.check(m, lifetimes=True)
-    return Emitter(m, "bella::m_main", "ops.py").prepare()
+    return Planner(m, "bella::m_main", "ops.py").prepare()
 
 
 def _plan(body: str, *, marked: bool = False, state: tuple[str, ...] = ()) -> tuple[O.Context, O.Table]:

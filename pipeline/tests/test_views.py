@@ -535,12 +535,12 @@ def test_a_view_is_written_as_its_local() -> None:
 
 
 def test_the_switch_is_on_or_off() -> None:
-    from pipeline.backend import cpp
+    from pipeline.l4 import unit
     for value, expected in (("on", True), ("off", False), ("", True)):
         saved = os.environ.get("BELLA_VIEWS")
         try:
             os.environ["BELLA_VIEWS"] = value
-            assert cpp.views_on() is expected
+            assert unit.views_on() is expected
         finally:
             if saved is None:
                 os.environ.pop("BELLA_VIEWS", None)

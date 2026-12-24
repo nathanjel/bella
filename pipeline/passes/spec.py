@@ -49,6 +49,7 @@ class Fact(Enum):
     JOINS = "typed entries, operands and boxed continuations"
     OPERATIONS = "boxed helper, operand, transfer and release witnesses"
     CONTROL = "structured boxed tests, loop edges, windows and typed splices"
+    UNIT = "complete L4 translation unit with linked bodies and entries"
     RANGES = "integer ranges"
     ESCAPE = "escape and ownership"
     CYCLE_FREEDOM = "cycle-free classes"

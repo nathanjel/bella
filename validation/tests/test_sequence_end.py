@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 
-from pipeline.backend import cpp
+from pipeline.l4 import unit
 from pipeline.backend.sequence_end import sequence_end
 from pipeline.l2 import grammar as G
 from pipeline.l2 import wf
@@ -176,7 +176,7 @@ def test_occurrences(monkeypatch: pytest.MonkeyPatch) -> None:
     module = _l2(_program("alias"), False)
     separate = _plant(module, "")
     wf.check(separate)
-    assert cpp.emit_module(separate, "bella::m_main", "alias.py").count("rt::list_end(") == 1
+    assert unit.emit_module(separate, "bella::m_main", "alias.py").count("rt::list_end(") == 1
     for share in ("statement", "operation"):
         planted = _plant(module, share)
         for lifetimes in (False, True):
@@ -189,8 +189,8 @@ def test_occurrences(monkeypatch: pytest.MonkeyPatch) -> None:
     assert cert and not check_sequence_end(code, cert)
     assert sequence_end(code) is None
     # Even bypassing both checks, the protected occurrence cannot inherit the mark.
-    monkeypatch.setattr(cpp, "sequence_end", lambda c: cert if c is code else None)
-    assert cpp.emit_module(shared, "bella::m_main", "alias.py").count("rt::list_end(") == 1
+    monkeypatch.setattr(unit, "sequence_end", lambda c: cert if c is code else None)
+    assert unit.emit_module(shared, "bella::m_main", "alias.py").count("rt::list_end(") == 1
 
 
 def test_shared_sites_in_all_blocks() -> None:
@@ -224,4 +224,4 @@ def test_folded_branches(test: str, monkeypatch: pytest.MonkeyPatch) -> None:
     cert = sequence_end(code)
     assert cert and len(cert.tails) == 3 and check_sequence_end(code, cert)
     assert {t.path for t in cert.tails} == {t.path for t in _records(code)}
-    assert cpp.emit_module(_l2(source), "bella::m_main", "read.py").count("rt::list_end(") == 3
+    assert unit.emit_module(_l2(source), "bella::m_main", "read.py").count("rt::list_end(") == 3

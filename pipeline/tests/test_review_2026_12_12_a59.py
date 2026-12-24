@@ -89,13 +89,13 @@ def test_rl_1211_the_setting_is_read_each_time_and_the_macros_once(monkeypatch: 
     """The switch is read where it is asked, so a test may set it; the headers' macros are asked of the compiler once a
     process. The switch once took header_macros' cache (a decorator above the wrong function): every name the emitter
     wrote then ran the compiler, and a prelude took minutes to lower."""
-    from pipeline.backend import cpp
+    from pipeline.l4 import unit
     monkeypatch.setenv("BELLA_TYPED", "off")
-    assert cpp.typed_paths() is False
+    assert unit.typed_paths() is False
     monkeypatch.setenv("BELLA_TYPED", "on")
-    assert cpp.typed_paths() is True
-    assert hasattr(cpp.header_macros, "cache_info")
-    assert not hasattr(cpp.typed_paths, "cache_info")
+    assert unit.typed_paths() is True
+    assert hasattr(unit.header_macros, "cache_info")
+    assert not hasattr(unit.typed_paths, "cache_info")
 
 
 def test_rl_1211_a_setting_that_is_neither_stops() -> None:

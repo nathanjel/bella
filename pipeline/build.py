@@ -7,7 +7,7 @@
     --syntax-warnings=on|off  in the same places: whether the program gives the compiler's warnings of its own text at
                               each start, as CPython does; on when not given
 
-The program is lowered (frontend, to-anf, lifetimes, wf2) and emitted by pipeline/backend/cpp.py;
+The program is lowered (frontend, to-anf, lifetimes, wf2) and planned by pipeline/l4/unit.py and printed by pipeline/backend/cpp.py;
 the runtime library is runtime/src/*.cpp and the prelude (runtime/prelude/*.py, compiled the
 same way), built once per content hash under build/compiled/ and shared by every program. Each
 module of the program's own that an import can reach (pipeline/closed_world.py) is a unit of its
@@ -72,8 +72,11 @@ from typing import Any
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from pipeline.backend.cpp import (  # noqa: E402
-    bound_on, c_bytes, c_string, check_layout_on, counted_on, emit_module, entries_on, header_macros, is_in_on, seq_end_on, truths_on, typed_paths, views_on)
+from pipeline.backend.cpp import c_bytes, c_string  # noqa: E402
+from pipeline.l4.control import is_in_on  # noqa: E402
+from pipeline.l4.joins import check_layout_on, seq_end_on  # noqa: E402
+from pipeline.l4.layout import truths_on  # noqa: E402
+from pipeline.l4.unit import bound_on, counted_on, emit_module, entries_on, header_macros, typed_paths, views_on  # noqa: E402
 from pipeline.closed_world import FROZEN, STDLIB, ProgramModule, find_program_modules, namespace_of, omitted_modules, program_main_stack, read_source, unbuilt_submodules  # noqa: E402
 from pipeline.exclusions import excluded_uses  # noqa: E402
 from pipeline.l1 import grammar as L  # noqa: E402
@@ -232,7 +235,7 @@ LIBRARY_FLAGS = ["-O1", "-w", "-fno-tree-pta", *STACK_SHARING, *BRANCH_PADDING, 
 # hands the runtime BELLA_IS_LEAN. runtime_library() takes no fidelity: the library and the prelude are one for both, so
 # nothing in the headers but the macros BELLA_LOOK and BELLA_IS_LEAN may depend on the define (an inline function that did
 # would be two definitions of one name, and the linker keeps either). The emitted text is the same in both, so the lowered
-# cache is shared, and the three names are escaped in a program's identifiers (pipeline/backend/cpp.py, _KEYWORDS).
+# cache is shared, and the three names are escaped in a program's identifiers (pipeline/l4/unit.py, _KEYWORDS).
 FIDELITIES = ("exact", "lean")
 SYNTAX_WARNINGS = ("on", "off")                  # --syntax-warnings: the compiler's warnings of the main program's text at each start, or never
 LEAN_DEFINE = "-DBELLA_LEAN"
@@ -256,7 +259,7 @@ def prelude_state() -> frozenset[str]:
     """The names the prelude's classes declare as `__slots__`. A built-in type CPython writes in C keeps its state in the
     fields of a struct, which have no names (RL-507; the author's decision of 2026-11-20): in a prelude unit an attribute of
     one of these names is the type's own field where the object's type keeps one, and the emitter says so
-    (pipeline/backend/cpp.py, Emitter.state). The runtime library's key holds every file read here."""
+    (pipeline/l4/unit.py, Policy.state). The runtime library's key holds every file read here."""
     names: set[str] = set()
     for p in [*(p for p, _ in PRELUDE), *NATIVE_IN_PYTHON, *RUNTIME_PYTHON]:
         tree = ast.parse(p.read_text(encoding="utf-8"))

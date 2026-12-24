@@ -11,7 +11,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from pipeline.backend import cpp
+from pipeline.l4 import control
 from pipeline.l2 import grammar as G
 from pipeline.tests.test_counted_range import ROOT, _counters_whole, _cpp, _switch, _windows
 
@@ -132,19 +132,19 @@ def test_only_the_hidden_iterator_goes_to_the_loop() -> None:
     assert isinstance(it, G.Let) and isinstance(entry, G.Let) and isinstance(entry.op, G.CallInlined)
     op = entry.op
     code = op.code
-    assert cpp._counted_range(body, k, loads) == 5
+    assert control._counted_range(body, k, loads) == 5
 
     def accepts(changed: G.CallInlined) -> bool:
         window = (*body[:k + 4], dataclasses.replace(entry, op=changed), *body[k + 5:])
-        return bool(cpp._counted_range(window, k, loads))
+        return bool(control._counted_range(window, k, loads))
 
     assert not accepts(dataclasses.replace(op, it=call.t))
     assert not accepts(dataclasses.replace(op, closure=(it.t,)))
     assert not accepts(dataclasses.replace(op, code=dataclasses.replace(code, meta=())))
-    assert not cpp._counted_range(body, k, frozenset())
+    assert not control._counted_range(body, k, frozenset())
     for bad in (G.Let(it.t, G.Iter(call.t)), G.Let(it.t, G.Runtime("other", (call.t,)))):
-        assert not cpp._counted_range((*body[:k + 1], bad, *body[k + 2:]), k, loads)
-    assert not cpp._counted_range((*body[:k + 3], G.Release(it.t), *body[k + 3:]), k, loads)
+        assert not control._counted_range((*body[:k + 1], bad, *body[k + 2:]), k, loads)
+    assert not control._counted_range((*body[:k + 3], G.Release(it.t), *body[k + 3:]), k, loads)
     i = next(i for i, stmt in enumerate(code.body) if isinstance(stmt, G.Loop))
     load, delete, loop = code.body[i - 2:i + 1]
     assert isinstance(load, G.Let) and isinstance(load.op, G.Load) and isinstance(loop, G.Loop)

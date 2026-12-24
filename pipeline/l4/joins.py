@@ -1,6 +1,6 @@
 """Existing typed joins, Question 111 step 2. Select spans before layout, link against
 the final records and physical slots afterwards. Pool keys stay symbolic until the
-boxed printer visits this function (the unit numbers them in first-use order).
+unit pass visits this function (the unit numbers them in first-use order).
 """
 from __future__ import annotations
 

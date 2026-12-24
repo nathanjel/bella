@@ -33,7 +33,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
-from pipeline.backend import cpp
+from pipeline.l4.unit import entries_on
 
 ROOT = Path(__file__).resolve().parents[2]
 _HAVE_CXX = shutil.which("g++") is not None
@@ -374,7 +374,7 @@ def test_the_import_systems_functions_with_frames_are_plain_entries_too() -> Non
 def test_the_switch_is_on_or_off() -> None:
     for value, expected in (("on", True), ("off", False), ("", True)):
         with _switch(value):
-            assert cpp.entries_on() is expected
+            assert entries_on() is expected
     with tempfile.TemporaryDirectory() as tmp:
         prog = Path(tmp, "prog.py")
         prog.write_text("print(1)\n", encoding="utf-8")

@@ -1,11 +1,9 @@
-# The C++ emitter and the runtime core (step 3 of the C++ leg)
+# The C++ emitter and the runtime core
 
-Status: step 3b under way, 2026-11-03. `pipeline/backend/cpp.py` turns an L2 module (`docs/l2.md`)
-into one C++26 translation unit against `runtime/include/bella/runtime.hpp`; `pipeline/build.py`
-compiles the program's modules and links them with the runtime library. The slice examples
-(`make slice`), `pipeline/tests/test_compiled.py` and the cases of
-`conformance/evalc-baseline.txt` pass compiled (`make compiled-corpus`, 31 of 84: most of the rest
-stop on a native module of the standard library's, which step 3b provides next). The toy emitter from L1 is gone.
+The L4 unit pass turns a checked L2 module into a translation unit plan. The printer
+in `pipeline/backend/cpp.py` formats the plan as C++26 against
+`runtime/include/bella/runtime.hpp`. The build in `pipeline/build.py` chooses the modules,
+registers entry points and links the compiled units with the runtime library.
 
 ## 1. Where things live (decided 2026-11-02, `docs/DECISIONS.md`)
 
@@ -48,28 +46,31 @@ size). Dicts, sets, ranges and slices compare as CPython's do; the empty tuple i
 
 ## 2. What generated code looks like
 
-`fib.py`'s function (`pipeline/examples/out/fib.cpp`):
+The wrapper and the beginning of the split body of `fib` in
+`pipeline/examples/out/fib.cpp` are
 
 ```cpp
 static Ref f_fib(rt::PyFunction* fn, rt::Args args) {
+    if (rt::stack_short()) [[unlikely]] return rt::on_new_segment(f_fib, fn, args);
     Ref n;
-    rt::FrameGuard frame(code_fib, n);
-    rt::bind(fn, args, {&n});
+    rt::bind_here(fn, args, {&n});
+    return Ref::steal(f_fib_body(fn, n.release()).release());
+}
+// the body of fib: from its entry, or entered directly by a typed body's call; its parameters'
+// references are handed to it, and it lets them go as the function's frame does
+static rt::Owned f_fib_body(rt::PyFunction* fn, Obj tva0) {
+    rt::Param tvp0{tva0}; Ref& n = tvp0.ref();
+    if (rt::stack_short()) [[unlikely]] { auto again = [&] { return f_fib_body(fn, n.release()); }; return rt::on_new_segment_with(again); }
+    [[maybe_unused]] rt::Module* M = fn->module;
+    rt::MarkedFrameGuard frame(code_fib, M, n);
     BELLA_LOOK();
-    Ref t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12, t13;
-    frame.line = 5;
-    t1 = rt::load_fast(n, "n");
-    t2 = rt::order<rt::CmpOp::Lt>(t1.get(), Obj::small(2));
-    t1 = Ref{};
-    t3 = rt::truth_ref(t2.get());
-    t2 = Ref{};
-    if (rt::test(t3)) {
-        ...
+    ...
 ```
 
-* One C++ function per code object (a split function has two, its entry and the body
-  a typed caller can enter directly: `docs/typed-slice.md`), named after its qualified name (`f_T_init` for `T.__init__`:
-  runs of `_` folded, since C++ reserves `__`; the same on every run); a module body is
+* There is a code record for every code object. A generator has a factory and a resume
+  function. A sequence entry can supply an exceptional output. A typed caller can
+  enter a split body directly (`docs/typed-slice.md`). Entry symbols follow the qualified
+  name (`f_T_init` for `T.__init__`, runs of `_` folded, since C++ reserves `__`; the same on every run); a module body is
   `module_body(Module*)`, and the function object is the parameter `fn`. Python locals keep
   their names. A name C++ reserves, or one that matches the single pattern of the emitter's own
   names (`t3`, `fin2`, `S_x`, `code_f`, `py…`), is escaped injectively: `py`, then the name with
@@ -84,11 +85,10 @@ static Ref f_fib(rt::PyFunction* fn, rt::Args args) {
   (JUMP_BACKWARD: `for (;; BELLA_LOOK())`, which C++ runs after the body and at `continue`), and
   after a loop that a `break` CPython compiles backward has left (`if (brokeN) BELLA_LOOK();`,
   L2's `Break(looks)`). Not at an inlined comprehension's entry (its loops' turns look), nor in
-  prelude units, which stand for CPython's C, nor in `_pydecimal` and `_pydatetime`, which stand
-  for its C accelerators (`LOOK_FREE`). The macro tests one word and is nothing at all in a lean
+  prelude units, which stand for CPython's C. The build supplies the look policy. The macro tests one word and is nothing at all in a lean
   build (D-24).
 * Each code object has a layout (`pipeline/l4/layout.py`, Question 111). Once the typed
-  paths have supplied their resume positions, the emitter reads the layout for the frame
+  paths have supplied their resume positions, the unit pass reads the layout for the frame
   variables, slots, declarations and lists of what to drop. The statements and their
   operands have their places by field and index in L2, down through the code objects,
   with the normal and exceptional copies of a `finally` distinguished. At a call the
@@ -109,7 +109,7 @@ static Ref f_fib(rt::PyFunction* fn, rt::Args args) {
 * The unit has a table of typed entries and joins (`pipeline/l4/joins.py`, Question 111,
   step 2). Selection runs before any body is printed. The typed paths supply layout's
   barriers, then the pass `joins` links the selected L3 with the final code records,
-  frame variables and physical slots. The emitter reads the split signatures and the
+  frame variables and physical slots. The unit pass reads the split signatures and the
   checked L4 trees. It assigns pool numbers in the same order as for boxed operations.
   A split entry can remain even when its implementation ends up entirely boxed.
 * A fragment gives its pool keys in order of first discovery in L3. Keep the first
@@ -484,26 +484,43 @@ static Ref f_fib(rt::PyFunction* fn, rt::Args args) {
   are made when the module first runs. A float is a C++ hexadecimal literal, its exact bits. A constant the runtime
   cannot make yet is refused where it is used, never when the module starts (P-1).
 
-### What step 7 of the L4 port still has to move
+### The complete unit and its printer (Question 111, step 7)
 
-These choices still belong to `pipeline/backend/cpp.py`.
+`pipeline/l4/unit.py` collects code objects in definition order. It reserves record
+and wrapper symbols before the joins pass requests direct and sequence entries.
+The selected definitions supply the prototypes. Each function carries its code
+metadata, frame, entries, resolved typed trees and boxed stream. The module
+initialises interned names in symbol order and lazy constants in dependency order.
+A global layout uses discovery order. Staged exec, eval and compile units run
+against the supplied namespaces and have no global layout. The same pass handles
+the extra annotation units. Discovery, registration and linking belong to the build.
 
-* The emitter escapes names, allocates globals, constants and interned names, spells slots
-  and view reads, orders parameters and encodes a public frame position as twice its index
-  plus the cell bit, or −1. Outside generators it binds arguments, cells and closures, sets up comprehension
-  entries and places owners, references, guards, `StackValues` and the declaration of `ret`.
-* It spells the braces, declarations and labels of the planned branches, loops
-  and typed paths and numbers their flags and counters. It prints the operation rows
-  for bound tests, move or share, stores and deletes, omitted, held or ordinary
-  releases, method helpers, call masks, iterators and closures. It names the unpacking
-  array and spells the planned transfers, catches, borrowed operands of a raise
-  and active exception of a handler.
-* It still collects the code tree, supplies unit policy and spells prototypes,
-  code and frame records, module and class entry, staged namespaces, initialisation
-  and segment retry. The generator's two definitions still get their C++ names,
-  frame guard, switch and catch syntax here. The plan supplies their argument
-  order, field and row indices, cases and transfers. `runtime/src/generator.cpp`
-  implements send, throw, close, frame clearing and delegation.
+* `frames.py` orders the bindings and the actions of each entry. Defaults live on
+  the enclosing function creation row. Binding precedes frame construction. A split
+  body guards the handed parameters before a retry. The sequence entry retries
+  through its ordinary wrapper. A class exposes argument zero as its mapping.
+  Public slots encode twice the physical position plus the cell bit, or −1 for
+  an absent name. A physical cell used for inlining can have a public fast name.
+* `body.py` lowers checked blocks, joins, operations and routes into an ordered
+  stream of scopes, arms, helper applications and transfers. Every operand is
+  supplied, including the values of raises, returns, yields and range guards.
+  A resume case separates suspension from receipt. The saved line comes from
+  the active frame. The delegated step returns on a non-end result. On a row
+  transfer the returning flags are tested together between the folded final and
+  loop clears. The default destination is the escape row. A preserving rethrow
+  saves both exception and recording before popping.
+* With `BELLA_CHECK_LAYOUT=on`, `validation/unit.py` walks the original code tree
+  and checks the actual build policy and links to the earlier plans. It reconstructs
+  the symbols, frame, ordered entry actions, prototypes and concrete pool links.
+  `validation/body.py` consumes the instructions in the order required by each
+  source construct, including both outcomes of a match and both copies of a
+  final body. Checks include exact types, literal bits and nested item order.
+* The printer accepts a finished `Unit`. It can choose whitespace, spell labels
+  and local auxiliaries consistently, quote tokens, print braces for scopes
+  and expand a selected helper ABI. Hidden binding clears write None and
+  temporary clears empty their Ref. The location kind fixes this distinction.
+  Neither source operands, oracle types, build inputs nor switches are consulted.
+  The typed subtree formatter remains in `pipeline/l4/printer.py`.
 
 **What the plan may not yet be used for.** Logical live sets bound the occupied locations
 from above. Step 3 checks explicit transfers and the corresponding cleanup contracts
@@ -515,7 +532,7 @@ and conditional ownership is explicit. Replay shares wf2's premises and skips un
 steps such as a loop `else` with no end edge. Declarations are checked there too.
 Where a temporary has no reached definition, every slot in that code object keeps
 its logical number. The operations and control checks cover even such text.
-Emitted names and the implementations of the helpers remain premises. The check of
+The formatter, C++ scope rules and helper implementations remain premises. The check of
 generator rows uses nesting, the distinction between synthetic and public names
 and D-10. Byte comparison tests only the chosen configuration.
 

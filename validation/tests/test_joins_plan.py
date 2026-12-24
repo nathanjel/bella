@@ -6,7 +6,7 @@ from dataclasses import replace
 from unittest.mock import patch
 import pytest
 
-from pipeline.backend.cpp import Emitter
+from pipeline.l4.unit import Planner
 from pipeline.l1.frontend import lower
 from pipeline.l2 import wf
 from pipeline.l2.lifetimes import lifetimes
@@ -21,9 +21,8 @@ from validation.joins import InvalidJoin, check
 def _plan(source: str, *types: Typed) -> tuple[J.Inputs, J.Joins]:
     module = lifetimes(to_l2(lower(source, "joins.py", typed=list(types))))
     wf.check(module, lifetimes=True)
-    emitter = Emitter(module, "bella::m_main", "joins.py")
     with patch.dict("os.environ", BELLA_TYPED="on"):
-        inputs = emitter.prepare()
+        inputs = Planner(module, "bella::m_main", "joins.py").prepare()
         plan = J.joins(inputs)
     check(inputs, plan)
     assert plan.fragments

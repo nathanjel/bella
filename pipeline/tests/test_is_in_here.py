@@ -28,7 +28,7 @@ import tempfile
 from collections.abc import Iterator
 from pathlib import Path
 
-from pipeline.backend import cpp
+from pipeline.l4 import control
 from pipeline.tests.test_machine_truths import _as_the_harness_builds, _body, _switch
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -306,7 +306,7 @@ def test_which_tests_are_answered_in_place() -> None:
 def test_the_switch_is_on_or_off() -> None:
     for setting, expected in (("on", True), ("off", False), ("", True)):
         with _switch(setting, "BELLA_IS_IN"):
-            assert cpp.is_in_on() is expected
+            assert control.is_in_on() is expected
     with tempfile.TemporaryDirectory() as tmp:
         prog = Path(tmp, "prog.py")
         prog.write_text("print(1)\n", encoding="utf-8")
@@ -315,7 +315,7 @@ def test_the_switch_is_on_or_off() -> None:
     assert done.returncode == 2 and "BELLA_IS_IN is 'maybe': it is on or off" in done.stderr
     import pipeline.build as B
     names = dict(B.SWITCH_NAMES)
-    assert names["BELLA_IS_IN"] is cpp.is_in_on and dict(B.SWITCHES)[cpp.is_in_on] == b"no is and in here"
+    assert names["BELLA_IS_IN"] is control.is_in_on and dict(B.SWITCHES)[control.is_in_on] == b"no is and in here"
     with _switch("on", "BELLA_IS_IN"):
         on_ways, on_note = B._ways(), B._pointer(Path("prog.py"), "exact", settings=B._switches())
     with _switch("off", "BELLA_IS_IN"):

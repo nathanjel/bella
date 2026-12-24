@@ -32,7 +32,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
-from pipeline.backend import cpp
+from pipeline.l4 import control, unit
 from pipeline.l1.frontend import lower
 from pipeline.l2 import grammar as G
 from pipeline.l2.lifetimes import lifetimes
@@ -320,10 +320,10 @@ def _windows(source: str) -> Iterator[tuple[tuple[G.Stmt, ...], int, frozenset[i
     module = views(lifetimes(to_l2(lower(source, "prog.py"))))
 
     for code in _codes(module.code):
-        loads = cpp._range_loads(code)
+        loads = control._range_loads(code)
         for body in lists(code.body):
             for k in range(len(body)):
-                if cpp._counted_range(body, k, loads):
+                if control._counted_range(body, k, loads):
                     yield body, k, loads
 
 
@@ -345,31 +345,31 @@ def test_the_recogniser_refuses_a_window_changed_by_hand() -> None:
     def with_call(**fields: object) -> G.Stmt:
         return dataclasses.replace(call, op=dataclasses.replace(call.op, **fields))
 
-    assert cpp._counted_range(window(), k, loads)
-    assert not cpp._counted_range(window(), k, frozenset())                                  # the callable is no load of `range`
-    assert not cpp._counted_range(window(call=with_call(kw=(("step", G.Const(2)),))), k, loads)
-    assert not cpp._counted_range(window(call=with_call(moved=())), k, loads)               # the callable is released later
-    assert not cpp._counted_range(window(call=with_call(args=())), k, loads)
-    assert not cpp._counted_range(window(call=with_call(args=(G.Const(1),) * 4)), k, loads)
-    assert not cpp._counted_range(window(call=with_call(method=True)), k, loads)
-    assert not cpp._counted_range(window(it=dataclasses.replace(it, op=G.Iter(call.op.func))), k, loads)
-    assert not cpp._counted_range(window(release=G.Release(it.t)), k, loads)
-    assert not cpp._counted_range(window(loop=dataclasses.replace(loop, holds=())), k, loads)
+    assert control._counted_range(window(), k, loads)
+    assert not control._counted_range(window(), k, frozenset())                                  # the callable is no load of `range`
+    assert not control._counted_range(window(call=with_call(kw=(("step", G.Const(2)),))), k, loads)
+    assert not control._counted_range(window(call=with_call(moved=())), k, loads)               # the callable is released later
+    assert not control._counted_range(window(call=with_call(args=())), k, loads)
+    assert not control._counted_range(window(call=with_call(args=(G.Const(1),) * 4)), k, loads)
+    assert not control._counted_range(window(call=with_call(method=True)), k, loads)
+    assert not control._counted_range(window(it=dataclasses.replace(it, op=G.Iter(call.op.func))), k, loads)
+    assert not control._counted_range(window(release=G.Release(it.t)), k, loads)
+    assert not control._counted_range(window(loop=dataclasses.replace(loop, holds=())), k, loads)
     again = dataclasses.replace(loop, body=(*loop.body, G.Let(G.Temp(9999), G.ForNext(it.t))))
-    assert not cpp._counted_range(window(loop=again), k, loads)                              # a second step of the iterator
+    assert not control._counted_range(window(loop=again), k, loads)                              # a second step of the iterator
     used = dataclasses.replace(loop, body=(*loop.body, G.Let(G.Temp(9999), G.Iter(it.t))))
-    assert not cpp._counted_range(window(loop=used), k, loads)                               # the iterator read as an object
-    assert not cpp._counted_range(body[k:], 0, loads)                                        # the load is in another list
-    assert not cpp._counted_range(body, k + 1, loads) and not cpp._counted_range(body, len(body) - 1, loads)
+    assert not control._counted_range(window(loop=used), k, loads)                               # the iterator read as an object
+    assert not control._counted_range(body[k:], 0, loads)                                        # the load is in another list
+    assert not control._counted_range(body, k + 1, loads) and not control._counted_range(body, len(body) - 1, loads)
 
 
 def test_a_range_temporary_is_one_assigned_once_by_the_global_load() -> None:
     module = views(lifetimes(to_l2(lower(SAMPLE, "prog.py"))))
     by_name = {code.name: code for code in _codes(module.code)}
-    assert len(cpp._range_loads(by_name["one"])) == 1 and len(cpp._range_loads(by_name["nested"])) >= 1
+    assert len(control._range_loads(by_name["one"])) == 1 and len(control._range_loads(by_name["nested"])) >= 1
     for name in ("parameter", "local", "other_iterable"):
-        assert not cpp._range_loads(by_name[name]), name
-    assert not cpp._range_loads(module.code)                                                 # a name load, not a global's
+        assert not control._range_loads(by_name[name]), name
+    assert not control._range_loads(module.code)                                                 # a name load, not a global's
 
 
 _START = (
@@ -461,7 +461,7 @@ def test_each_counter_is_read_whole() -> None:
 def test_the_switch_is_on_or_off() -> None:
     for value, expected in (("on", True), ("off", False), ("", True)):
         with _switch(value):
-            assert cpp.counted_on() is expected
+            assert unit.counted_on() is expected
     with tempfile.TemporaryDirectory() as tmp:
         prog = Path(tmp, "prog.py")
         prog.write_text("print(1)\n", encoding="utf-8")
@@ -569,7 +569,7 @@ def test_a_program_built_with_counters_and_without_prints_the_same() -> None:
             plain = B.build(prog, "prog.py", keep=Path(tmp, "plain.cpp"))
         # nine loops over range in the four functions; the last of `rebound` is a loop region in a typed build, whose boxed
         # loop stays as it was (test_a_loop_region_keeps_its_boxed_loop), so eight are counted here and nine in a boxed build
-        assert Path(tmp, "counted.cpp").read_text(encoding="utf-8").count("rt::range_here(") == (8 if cpp.typed_paths() else 9)
+        assert Path(tmp, "counted.cpp").read_text(encoding="utf-8").count("rt::range_here(") == (8 if unit.typed_paths() else 9)
         assert "rt::range_here(" not in Path(tmp, "plain.cpp").read_text(encoding="utf-8")
         assert counted != plain and counted.exists() and plain.exists()
         for exe in (counted, plain):

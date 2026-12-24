@@ -2,8 +2,8 @@
 pipeline/l4/wf.py) before a line of it is printed (pipeline/l4/printer.py, which holds no logic of its own).
 
 It covers what a typed body writes: declarations with a C++ type, assignments, calls into the runtime by name, `if`, a counted
-`for`, `break`, `goto` to the boxed body, `return`, comments. The boxed body around it is still written by the emitter
-(pipeline/backend/cpp.py); its port onto L4 comes later (the author's order of 2026-12-09).
+`for`, `break`, `goto` to the boxed body, `return`, comments. The surrounding boxed stream is in
+body.py. Unit links pool references in these trees before printing.
 """
 from __future__ import annotations
 

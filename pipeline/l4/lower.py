@@ -3,7 +3,7 @@
 the boxed body crosses no declaration. The emitter gives what only it knows (`Unit`): the frame's locals' C++ names, a global's
 place, the boxed body's labels, whether the code looks for signals, and the unit's functions a call may enter directly.
 
-The names it declares, each of a form the emitter keeps from the program's names (pipeline/backend/cpp.py, _COMPILER_NAME):
+The names it declares, each of a form the emitter keeps from the program's names (pipeline/l4/unit.py, _COMPILER_NAME):
 `tvN` for L3's temporary N and `tvbN` for a box's (`int`: an `Obj` view of a frame local's exact int, or an `rt::Owned` it
 owns, a Ref whose destructor is inlined; `obj`: an `rt::Owned`, or an `Obj` view of a frame local's value where L3 holds no
 count for it; `bool`: a C++ bool; `i64`: `std::int64_t`), `ctr_v` for the machine value of a range loop's variable

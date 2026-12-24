@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Any
 
 import pipeline.build as build_module
-from pipeline.backend.cpp import cpp_name
+from pipeline.l4.unit import cpp_name
 from pipeline.build import build, to_cpp
 from pipeline.closed_world import namespace_of
 

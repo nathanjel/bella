@@ -124,7 +124,7 @@ WALKER = '''
 def test_the_names_a_direct_call_makes_are_the_compilers() -> None:
     """A method load's site and function and a direct call's holder are declared in the function the program's locals are
     declared in: a local of one of those names is written as the emitter writes any name of its own form."""
-    from pipeline.backend.cpp import cpp_name
+    from pipeline.l4.unit import cpp_name
     made = ("site_tv3", "fn_tv12", "held_tv0", "init_tv10", "hold_tv10_f", "hold_tv10_1", "init_tvb2", "hold_tvb4_0")
     assert all(cpp_name(n) == "py" + n.replace("_", "_1") for n in made), [cpp_name(n) for n in made]
     assert [cpp_name(n) for n in ("site_tv", "fn_t1", "hold_tv1", "hold_tv1_g", "init_x")] == [

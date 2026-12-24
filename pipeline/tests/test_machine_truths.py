@@ -33,7 +33,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
-from pipeline.backend import cpp
+from pipeline.l4 import control, layout, unit
 from pipeline.l1.frontend import lower
 from pipeline.l2 import grammar as G
 from pipeline.l2 import wf as wf2
@@ -251,7 +251,7 @@ def captured(truth4: object, c4: object) -> int:
 def test_a_truths_variable_is_no_name_of_the_programs() -> None:
     """Review A80: a truth's variable is one of the emitter's own names (`truth<slot>`, in `_COMPILER_NAME`), so a
     program's local of that name is escaped (`pytruth2`) and one called `c2` is written as it is."""
-    assert cpp.cpp_name("truth2") == "pytruth2" and cpp.cpp_name("c2") == "c2" and cpp.cpp_name("truth") == "truth"
+    assert unit.cpp_name("truth2") == "pytruth2" and unit.cpp_name("c2") == "c2" and unit.cpp_name("truth") == "truth"
     for typed in ("off", "on"):
         on, off = _cpp(NAMES, "on", typed), _cpp(NAMES, "off", typed)
         for text in (on, off):
@@ -335,7 +335,7 @@ def test_every_use_of_a_truth_is_a_bools() -> None:
         module = views(lifetimes(to_l2(lower(source, "prog.py"))))
         for code in _codes(module.code):
             with _switch("on"):
-                truths = cpp._truths(code, set())
+                truths = layout._truths(code, set())
             if code.kind == "generator":
                 assert not truths
                 continue
@@ -370,7 +370,7 @@ def test_the_analysis_by_itself() -> None:
     end = (G.Return(G.Const(None)),)
 
     def truths(*body: G.Stmt, barriers: frozenset[int] = frozenset(), kind: str = "function") -> frozenset[int]:
-        return cpp._truths(_function(body if isinstance(body[-1], (G.Return, G.Raise)) else body + end, kind), set(barriers))
+        return layout._truths(_function(body if isinstance(body[-1], (G.Return, G.Raise)) else body + end, kind), set(barriers))
 
     with _switch("on"):
         # asked and tested: a truth
@@ -497,13 +497,13 @@ def test_an_ordering_answers_its_truth_in_place() -> None:
     module = views(lifetimes(to_l2(lower(SAMPLE, "prog.py"))))
     code = next(c for c in _codes(module.code) if c.name == "ordered")
     with _switch("on"):
-        truths = cpp._truths(code, set())
-    windows = [(body, k) for body in lists(code.body) for k in range(len(body)) if cpp._branch_on_order(body, k, truths)]
+        truths = layout._truths(code, set())
+    windows = [(body, k) for body in lists(code.body) for k in range(len(body)) if control._branch_on_order(body, k, truths)]
     assert len(windows) == 3
     for body, k in windows:
-        n = cpp._branch_on_order(body, k, truths)
+        n = control._branch_on_order(body, k, truths)
         assert isinstance(body[k + n - 1], G.Release) and not isinstance(body[k + n - 1], G.If)
-        assert cpp._branch_on_order(body, k) in (0, n + 1)       # with no truths named: the window with its `if`, or none
+        assert control._branch_on_order(body, k) in (0, n + 1)       # with no truths named: the window with its `if`, or none
 
 
 def test_a_loop_region_and_a_typed_body_keep_their_labels() -> None:
@@ -519,7 +519,7 @@ def test_a_loop_region_and_a_typed_body_keep_their_labels() -> None:
 def test_the_switch_is_on_or_off() -> None:
     for value, expected in (("on", True), ("off", False), ("", True)):
         with _switch(value):
-            assert cpp.truths_on() is expected
+            assert layout.truths_on() is expected
     with tempfile.TemporaryDirectory() as tmp:
         prog = Path(tmp, "prog.py")
         prog.write_text("print(1)\n", encoding="utf-8")
@@ -530,7 +530,7 @@ def test_the_switch_is_on_or_off() -> None:
     # program's binary: `_ways`), and nothing when it is on, so a build with it on has the keys it had
     import pipeline.build as B
     names = dict(B.SWITCH_NAMES)
-    assert names["BELLA_TRUTHS"] is cpp.truths_on and dict(B.SWITCHES)[cpp.truths_on] == b"no machine truths"
+    assert names["BELLA_TRUTHS"] is layout.truths_on and dict(B.SWITCHES)[layout.truths_on] == b"no machine truths"
     with _switch("on"):
         on_ways, on_note = B._ways(), B._pointer(Path("prog.py"), "exact", settings=B._switches())
     with _switch("off"):

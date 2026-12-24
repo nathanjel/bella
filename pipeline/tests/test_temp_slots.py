@@ -25,7 +25,7 @@ import sys
 import warnings
 from pathlib import Path
 
-from pipeline.backend import cpp
+from pipeline.l4 import unit
 from pipeline.l4 import layout
 from pipeline.l1 import grammar as L
 from pipeline.l1.frontend import lower
@@ -89,7 +89,7 @@ class _Check(wf2._Checker):
 
 def _codes(code: G.Code) -> list[G.Code]:
     out = [code]
-    for c in cpp._nested_codes(code.body):
+    for c in unit._nested_codes(code.body):
         out += _codes(c)
     return out
 

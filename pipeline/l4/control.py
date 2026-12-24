@@ -1,7 +1,7 @@
 """Structured boxed control (Question 111, steps 4 to 6).
 
 An index in a block names a source occurrence, hence also the operations row
-where there is one. An integer alone prints the original statement. Branch
+where there is one. An integer alone retains the source occurrence. Branch
 children are the blocks at body/orelse under that same index. Per-copy routes
 cover native scopes and the generator's persistent exception stack.
 """

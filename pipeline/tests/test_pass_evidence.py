@@ -15,6 +15,7 @@ import pipeline.l2.lifetimes  # noqa: F401  # registers lifetimes
 import pipeline.l2.lower  # noqa: F401  # registers to-anf
 import pipeline.l2.views  # noqa: F401  # registers views
 import pipeline.l3.lower  # noqa: F401  # registers typed-bodies
+import pipeline.l4.unit  # noqa: F401  # registers unit
 import pipeline.l4.control  # noqa: F401  # registers control
 import pipeline.l4.joins  # noqa: F401  # registers joins
 import pipeline.l4.operations  # noqa: F401  # registers operations

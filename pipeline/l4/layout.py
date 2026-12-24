@@ -1,7 +1,7 @@
 """L2 to L4, the locations a boxed body uses (Question 111, step 1).
 
 Paths are field names and tuple indices from the code. Object identities are only an
-index for the printer, never an origin. Physical names are integers for tN, strings
+index for the later planning passes, never an origin. Physical names are integers for tN, strings
 for frame variables (before C++ escaping), None for the pending return. Lists of
 declarations run bottom to top, lists of drops run first to last.
 """
