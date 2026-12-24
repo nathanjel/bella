@@ -51,6 +51,7 @@ class Lower:
         self.rows = inputs.operations.rows
         self.values = values
         self.steps: list[Instruction] = []
+        self.regions = 0
         self.copies: tuple[bool, ...] = ()
 
     def add(self, kind: str, path: Path = (), number: int = 0, items: tuple[str | int, ...] = (),
@@ -248,6 +249,8 @@ class Lower:
                 for k in node.miss:
                     self.stmt((*p, k))
                 self.add("end")
+            elif isinstance(node, C.Region) and node.doubles:
+                self.double_region(p, body, node)
             elif isinstance(node, C.Region):
                 for k in node.ordinary:
                     self.stmt((*p, k))
@@ -270,6 +273,91 @@ class Lower:
                 raise Unsupported(f"the C++ emitter: statement {type(s).__name__}")
         if len(body) in ends:
             self.add("label", (ends[len(body)],))
+
+    @staticmethod
+    def double_value(a: G.Atom) -> int | str:
+        # Logical temporary or the exact finite literal, independent of the object pool.
+        if isinstance(a, G.Temp):
+            return a.n
+        assert isinstance(a.value, float)
+        return a.value.hex()
+
+    def double_region(self, p: Path, body: tuple[G.Stmt, ...], node: C.Region) -> None:
+        arm = node.doubles
+        assert arm and arm.splice.after
+        cert, slots = arm.certificate, self.layout.slots
+        # Number lexical copies, including both expansions of a finally.
+        self.regions += 1
+        region = self.regions
+        exits = dict(arm.splice.miss)
+        after = arm.splice.after[1]
+        guards = [Arg("input", name) for name in cert.inputs]
+        guards.extend(Arg("output", name) for name in cert.outputs)
+        if cert.absolute is not None:
+            guards.append(Arg("builtin-abs", slots[cert.absolute]))
+        self.add("double-entry", (*p, node.at), region, args=tuple(guards))
+        for name in cert.inputs:
+            self.add("double-unpack", items=(name,))
+        for name in cert.outputs:
+            self.add("double-local", items=(name,))
+        value = self.double_value
+        for a in cert.actions:
+            path = (*p, a.at)
+            s = body[a.at]
+            if a.kind == "line":
+                self.stmt(path)
+            elif a.kind == "publish":
+                assert isinstance(s, G.Store)
+                self.add("double-publish", path, items=(s.ref.id, value(s.value)))
+            elif a.kind != "drop":
+                assert isinstance(s, G.Let)
+                op, dest = s.op, s.t.n
+                if isinstance(op, G.Load):
+                    self.add("double-load", path, dest, (op.ref.id,))
+                elif isinstance(op, G.Compare):
+                    operands = op.op, value(op.a), value(op.b)
+                    if arm.tail:
+                        assert arm.tail.hit.writes
+                        self.add("double-truth", path, slots[arm.tail.hit.writes], operands)
+                    else:
+                        self.add("double-bool", path, slots[dest], operands)
+                else:
+                    assert a.fit
+                    if isinstance(op, G.Unary):
+                        self.add("double-negate", path, dest, (value(op.a),))
+                    elif isinstance(op, G.Call):
+                        self.add("double-abs", path, dest, (value(op.args[0]),))
+                    else:
+                        assert isinstance(op, (G.Binary, G.InPlace))
+                        x, y = value(op.a), value(op.b)
+                        if a.kind in ("/", "**"):
+                            self.add("double-result", path, dest)
+                        else:
+                            self.add("double-arith", path, dest, (a.kind, x, y))
+                    if a.kind == "/":
+                        self.add("double-div-fit", path, dest, (x, y))
+                    elif a.kind == "**":
+                        self.add("double-pow-fit", path, dest, (x, y))
+                    else:
+                        self.add("double-fit", path, dest)
+                    for t in a.restore:
+                        self.add("double-restore", path, slots[t], (t,))
+                    self.add("double-goto", path, region, (exits[a.at],))
+                    self.add("end")
+                    if isinstance(op, G.Call):
+                        assert cert.absolute is not None
+                        self.add("double-release", path, slots[cert.absolute])
+                        self.add("double-pack", path, slots[dest], (dest,))
+        self.add("double-goto", number=region, items=(after,))
+        self.add("end")
+        for i in node.ordinary:
+            if arm.tail and i == arm.tail.at:
+                self.branch_on_order(p, body, arm.tail)
+                break
+            if i in exits:
+                self.add("double-label", (*p, i), region, (exits[i],))
+            self.stmt((*p, i))
+        self.add("double-label", (*p, arm.splice.after[0]), region, (after,))
 
     def counted_range(self, p: Path, call: G.Call, node: C.Count) -> None:
         key = node.words.producer

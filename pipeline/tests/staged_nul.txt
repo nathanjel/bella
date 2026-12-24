@@ -1,0 +1,8 @@
+# mypy: ignore-errors
+print(ascii("é\0b"), ascii(b"a\0b"), ascii("\ud800\0b"))
+for source, file, mode in [("a\0b", "file", "eval"), ("1", "f\0x", "eval"), ("1", "file", "eval\0")]:
+    try:
+        compile(source, file, mode)
+    except Exception as exc:
+        print(type(exc).__name__)
+print(eval(compile("42", "file", "eval", module="é\0b")))

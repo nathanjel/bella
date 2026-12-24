@@ -342,3 +342,64 @@ def test_genexpr_public_parameters() -> None:
     leaked = replace(frame, names=(".0", iterator.name, "y"))
     reject(pair, change(unit, gen, replace(gen, frame=leaked)),
            change(unit, gen, replace(gen, record=replace(gen.record, positional=2))))
+
+
+def test_double_region_stream() -> None:
+    with patch.dict("os.environ", BELLA_DOUBLE_LOCALS="on", BELLA_FLOAT_WORDS="on", BELLA_VIEWS="off"):
+        pair = plan("""def f(x, y, it):
+    for i in it:
+        z = x * 2.0
+        y = z - y
+        x = abs(y)
+        x /= 2.0
+        x = x ** 0.5
+        z = -x
+        flag = x < 1.0
+        if y >= 0.5:
+            print(flag)
+        print(x)
+""")
+    _, u = pair
+    f = u.functions[1]
+    steps = f.body.steps
+
+    def damage(*changed: B.Instruction) -> None:
+        reject(pair, change(u, f, replace(f, body=B.Body(changed))))
+
+    kinds = set()
+    guards = set()
+    for i, a in enumerate(steps):
+        if not isinstance(a, B.Action) or not a.kind.startswith("double-"):
+            continue
+        kinds.add(a.kind)
+        damage(*steps[:i], *steps[i+1:])
+        if a.kind == "double-entry":
+            for j, guard in enumerate(a.args):
+                guards.add(guard.mode)
+                damage(*steps[:i], replace(a, args=a.args[:j] + a.args[j+1:]), *steps[i+1:])
+        elif a.kind in ("double-arith", "double-truth", "double-bool"):
+            damage(*steps[:i], replace(a, items=a.items[:1] + a.items[1:][::-1]), *steps[i+1:])
+        elif a.kind in ("double-div-fit", "double-pow-fit"):
+            damage(*steps[:i], replace(a, items=a.items[::-1]), *steps[i+1:])
+        elif a.kind == "double-label":
+            damage(*steps[:i], steps[i+1], a, *steps[i+2:])
+        elif a.kind == "double-publish" and a.items[0] == "z":
+            read = next(j for j, b in enumerate(steps) if j > i and isinstance(b, B.Action) and b.kind == "double-load")
+            damage(*steps[:i], *steps[i+1:read+1], a, *steps[read+1:])
+        elif a.kind == "double-goto" and a.items == ("after",):
+            # Extend the fast arm by the first ordinary statement.
+            damage(*steps[:i], steps[i+2], *steps[i:])
+    assert guards == {"input", "output", "builtin-abs"}
+    assert {"double-entry", "double-arith", "double-fit", "double-restore", "double-label", "double-publish",
+            "double-abs", "double-release", "double-goto", "double-div-fit", "double-pow-fit", "double-negate",
+            "double-truth", "double-bool"} <= kinds
+
+
+def test_doc_length() -> None:
+    pair = plan('def f(): "é\\0b"\ndef g(): "abc"\n')
+    _, u = pair
+    _, f, g = u.functions
+    assert f.record.doc_length == 4 and g.record.doc_length is None
+    reject(pair, change(u, f, replace(f, record=replace(f.record, doc_length=None))),
+           change(u, f, replace(f, record=replace(f.record, doc_length=3))),
+           change(u, g, replace(g, record=replace(g.record, doc_length=3))))

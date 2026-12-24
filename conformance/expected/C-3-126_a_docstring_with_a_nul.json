@@ -1,0 +1,12 @@
+{
+ "case": "C-3-126_a_docstring_with_a_nul.py",
+ "clause": "C-3-126",
+ "spec": "section 3",
+ "status": "P1",
+ "source": "review A126, Objects/codeobject.c (should_intern_string), Objects/funcobject.c",
+ "recorded_with": "3.15.2",
+ "authoritative": true,
+ "stdout": "module 'Module\\x00doc'\nclass 'class\\x00doc'\nmethod '\\x00method'\nonly '\\x00'\nmiddle 'a\\x00b' 'a\\x00b' True\nname 'aa\\x00' False\nnested '\\xe9\\x00\\u754c\\x00!'\ngenerator 'end\\x00' [1]\n",
+ "stderr": "",
+ "exit_code": 0
+}

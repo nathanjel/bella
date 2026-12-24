@@ -48,6 +48,7 @@ class Fact(Enum):
     LAYOUT = "boxed locations, scopes and drop order for checked L2"
     JOINS = "typed entries, operands and boxed continuations"
     OPERATIONS = "boxed helper, operand, transfer and release witnesses"
+    DOUBLE_LOCALS = "guarded binary64 arithmetic with immediate slot stores and checked exits"
     CONTROL = "structured boxed tests, loop edges, windows and typed splices"
     UNIT = "complete L4 translation unit with linked bodies and entries"
     RANGES = "integer ranges"

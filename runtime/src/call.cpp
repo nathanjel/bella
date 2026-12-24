@@ -329,7 +329,7 @@ const bool call_method_hook_installed = (call_method_hook() = hook_call_method, 
 static Ref code_doc(const Code& code) {
     if (code.doc == nullptr) return none_ref();
     if (code.initial_doc.get().is_unset()) {
-        std::string_view text(code.doc);
+        std::string_view text = code.doc_length ? std::string_view(code.doc, code.doc_length) : std::string_view(code.doc);
         bool identifier = std::all_of(text.begin(), text.end(), [](char c) {
             return ('a' <= c && c <= 'z') || ('A' <= c && c <= 'Z') || ('0' <= c && c <= '9') || c == '_';
         });
@@ -1903,6 +1903,12 @@ Ref sys_intern(Obj, Args a) {                     // sys_intern_impl: the str ev
     return Ref::share(Obj::of(intern(std::string_view(s->text))));
 }
 }  // namespace
+// The already loaded callable, even if a global or builtin has been rebound.
+bool is_builtin_abs(Obj f) {
+    if (!is_kind(f, Kind::Builtin)) return false;
+    auto* b = static_cast<Builtin*>(f.object());
+    return b->fn == b_abs && b->binding == Binding::Function && b->written.get().is_unset();
+}
 // the module of the function that called: sentinelobject.c's caller(); the prelude has no frames of CPython's
 void module_started(Module* m) {
     if (runtime_namespace(m)) return;            // a prelude names itself as its C module on its first line: no program's frame

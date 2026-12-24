@@ -245,9 +245,10 @@ def _record(inputs: U.Inputs, c: G.Code, parents: tuple[G.Code, ...], shown: boo
         (26, c.docstring is not None), (27, ordinary and bool(parents) and parents[-1].kind == "classbody")) if enabled)
     file = str(dict(c.meta).get("frame_file", "") or "") or inputs.policy.filename
     end = inputs.selection.ends.get(id(c))
+    doc = (c.docstring or "").encode("utf-8", "surrogatepass")
     return U.CodeRecord(c.name, c.qualname, c.kind, file, c.first_line, pos, kinds.count("positional-only"),
                         kinds.count("keyword-only"), star, kw, c.docstring, shown, flags, inline,
-                        inputs.policy.unseen, end[0] if end else None)
+                        inputs.policy.unseen, end[0] if end else None, len(doc) if 0 in doc else None)
 
 
 def _entries(c: G.Code, name: str, f: Frame, src: C.Inputs, plan: C.Plan, refusal: str | None) -> Iterator[Entry]:
@@ -379,7 +380,7 @@ def _check(inputs: U.Inputs, unit: U.Unit) -> None:
         need(src.shown is shown and src.looks is selected.looks and src.counted is p.counted and src.entries is p.entries
              and src.eligible is (key in eligible) and src.entry is inputs.joins.entries.get(key)
              and src.fragments is inputs.joins.fragments.get(key, ()) and same(src.incoming, incoming.get(key))
-             and same(plan.path, path), "control inputs")
+             and src.doubles is p.doubles and same(plan.path, path), "control inputs")
         for prefix, block in plan.blocks.items():
             for node in block.nodes:
                 if isinstance(node, C.Count) and node.child:

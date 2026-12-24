@@ -374,6 +374,7 @@ struct Code {
     // not shown, and the levels its own text counts for its frames when it warns are none here (Question 50)
     bool quiet = false;
     Ref (*sequence_entry)(PyFunction*, Args, SeqEnd*) = nullptr;   // only SeqIt gives this entry an error output
+    std::size_t doc_length = 0;                  // byte length when doc contains a NUL, otherwise use its terminator
     mutable bool module_rebound = false;         // a function of this code had its __module__ rebound: a frame's name is no longer its globals'
     mutable Ref object;                          // its code object, made at the first f.__code__ (one per record: equality is identity)
     // the parameters' names interned, made at the first binding with keywords: a keyword is found by its pointer first, as
@@ -1635,6 +1636,7 @@ BELLA_HOT_INLINE bool truth_here(Obj v) { return is_true_obj(v) || (v != Obj::of
 #else
 #define BELLA_INLINE inline
 #endif
+bool is_builtin_abs(Obj f);                       // exact native callable, not a lookup by name
 // C's pow for a `**` answered in place: the C library's function, called where neither operand is known to the compiler.
 // Inlined at a site whose exponent is a literal, `std::pow(x, 2.0)` is written by GCC as `x * x` and `std::pow(x, -1.0)` as
 // `1 / x` (at any level), and the library's pow is not always that in the last bit, nor is `x ** 0.5` the square root.
@@ -2513,6 +2515,7 @@ struct StagedCompile {
     std::span<const StagedWarning> warnings;
     StagedFailure failure;
     int group;
+    std::size_t module_length = 0;               // as for Code::doc_length, for compile's module keyword
 };
 void register_staged(std::span<const StagedText> texts, std::span<const StagedSite> refused, std::span<const StagedSite> unstaged,
                      std::span<const StagedCompile> compiles = {});

@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from pipeline.l2 import grammar as G
 from pipeline.l2.resolve import moved_on_use
 from pipeline.l2.views import lists as _view_lists
+from pipeline.l3 import doubles as D
 from pipeline.l3.lower import SMALL_MAX, SMALL_MIN
 from pipeline.l4 import operations as O
 from pipeline.l4.joins import Entry, Fragment
@@ -119,10 +120,18 @@ class SlotExit:
 
 
 @dataclass(frozen=True)
+class DoubleArm:
+    certificate: D.Certificate
+    splice: Splice                         # labels local to this copy of the stretch
+    tail: Fusion | None                    # ordinary comparison and machine truth on a miss
+
+
+@dataclass(frozen=True)
 class Region:
-    """One nested straight stretch. Only the original arm exists."""
+    """One nested straight stretch in the original loop."""
     at: int
     ordinary: tuple[int, ...]
+    doubles: DoubleArm | None = None
 
 
 type Node = int | Test | Fusion | Count | Receive | Use | Loop | Jump | SlotExit | Region
@@ -312,6 +321,7 @@ class Inputs:
     incoming: Incoming | None               # supplied by the already checked parent
     eligible: bool                          # switch on and frame visible
     certificate: SequenceEnd | None
+    doubles: bool = False
 
 
 _ORDERINGS = frozenset({"<", "<=", "==", "!=", ">", ">="})
@@ -498,6 +508,44 @@ def _count(body: Body, path: Path, k: int, end: int, inp: Inputs) -> Count:
     return Count(k, load, span, span, drops, bounds, signs, SMALL_MAX - SMALL_MIN, words, end, child)
 
 
+def _fusion(inp: Inputs, path: Path, body: Body, k: int, n: int) -> Fusion:
+    layout, here, s = inp.context.layout, (*path, k), body[k]
+    assert isinstance(s, G.Let) and isinstance(s.op, G.Compare)
+    op = s.op.op
+    kind = "identity" if op in _IDENTITY else "membership" if op in _MEMBERSHIP else "order"
+    end = k + n - 1
+    branch = _test(body[end], end, path, layout) if isinstance(body[end], G.If) else None
+    truth = end - 2 if branch else end - 1
+    hook = body[truth]
+    assert isinstance(hook, G.Let)
+    writes = 0 if branch else hook.t.n
+    cover = tuple(range(k, k + n))
+    drops = tuple(r.t.n for r in body[k+1:truth] if isinstance(r, G.Release))
+    hit = Arm(cover, tuple(range(k+1, truth)), drops, writes)
+    miss = Arm(cover, tuple(range(k, truth+2)), (*drops, s.t.n), writes)
+    modes = tuple(a.mode for a in inp.operations.rows[here].args if isinstance(a, O.Arg))
+    return Fusion(k, kind, op, modes, truth, hit, miss, branch,
+                  not branch and all(t in layout.views for t in drops))
+
+
+def _double_region(inp: Inputs, path: Path, body: Body, k: int) -> Region | None:
+    c, layout = inp.context.code, inp.context.layout
+    cert = D.select(D.Stretch(c, body, k))
+    if cert is None or any((*path, a.at) not in layout.steps for a in cert.actions):
+        return None
+    end = k + len(cert.actions)
+    tail = None
+    for action in cert.actions:
+        if action.kind == "compare" and (n := _branch_on_order(body, action.at, layout.truths, inp.context.identity)):
+            tail = _fusion(inp, path, body, action.at, n)
+            if tail.branch or tail.truth != end:
+                return None                # never swallow an actual branch
+            end += 2
+    resumes = tuple((a.at, f"slow{a.at}") for a in cert.actions if a.fit)
+    arm = DoubleArm(cert, Splice(k, resumes, (end, "after")), tail)
+    return Region(k, tuple(range(k, end)), arm)
+
+
 @register(PassSpec(
     name="control", source=Level.L2, target=Level.L4,
     requires=frozenset({Fact.LAYOUT, Fact.JOINS, Fact.OPERATIONS}), produces=frozenset({Fact.CONTROL}),
@@ -534,7 +582,9 @@ def control(inp: Inputs) -> Plan:
     # A try part starts a fresh stack here. Edges reaching through it
     # still belong to the completion dispatcher. Its own inner loops don't.
     parents: dict[Path, tuple[Loop, ...]] = {}
+    doubles = inp.doubles and c.kind == "function" and not dict(c.meta).get("inlined")
     for path, body, scoped in blocks(c.body):
+        in_loop = doubles and any(path[j] == "body" and path[:j] in layout.loops for j in range(2, len(path)))
         top = path == ("body",)
         stack = parents.get(path, ())
         returns = c.kind != "generator" and (not layout.native or not any(path[:i] in layout.native for i in range(2, len(path))))
@@ -555,26 +605,16 @@ def control(inp: Inputs) -> Plan:
                 if top and n and splices and (any(k < b < k + n for b in layout.barriers)
                                                or any(x.after and x.after[0] == k + n for x in splices)):
                     n = 0
-            if isinstance(s, G.Let) and isinstance(s.op, G.GetItem) and (early := inp.operations.rows[here].early):
+            if in_loop and (region := _double_region(inp, path, body, k)):
+                width = len(region.ordinary)
+                node = region
+            elif isinstance(s, G.Let) and isinstance(s.op, G.GetItem) and (early := inp.operations.rows[here].early):
                 node = SlotExit(k, k + 1 + len(inp.operations.rows[here].releases), early)
             elif n and isinstance(s, G.Let) and isinstance(s.op, G.Compare):
                 width = n
-                op = s.op.op
-                kind = "identity" if op in _IDENTITY else "membership" if op in _MEMBERSHIP else "order"
-                end = k + n - 1
-                branch = _test(body[end], end, path, layout) if isinstance(body[end], G.If) else None
-                truth = end - 2 if branch else end - 1
-                hook = body[truth]
-                assert isinstance(hook, G.Let)
-                writes = 0 if branch else hook.t.n
-                cover = tuple(range(k, k + n))
-                drops = tuple(r.t.n for r in body[k+1:truth] if isinstance(r, G.Release))
-                hit = Arm(cover, tuple(range(k+1, truth)), drops, writes)
-                miss = Arm(cover, tuple(range(k, truth+2)), (*drops, s.t.n), writes)
-                modes = tuple(a.mode for a in inp.operations.rows[here].args if isinstance(a, O.Arg))
-                node = Fusion(k, kind, op, modes, truth, hit, miss, branch,
-                              not branch and all(t in layout.views for t in drops))
-                if branch:
+                node = _fusion(inp, path, body, k, n)
+                if node.branch:
+                    end = node.branch.at
                     parents[(*path, end, "body")] = parents[(*path, end, "orelse")] = stack
             elif n:
                 width = 3

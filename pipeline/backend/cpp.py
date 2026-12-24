@@ -143,6 +143,8 @@ class Emitter:
 
         doc = "nullptr" if c.doc is None else c_string(c.doc)
         quiet = f", false, {c.end}" if c.end else ", true" if c.quiet else ""
+        if c.doc_length is not None:
+            quiet = f", {str(c.quiet).lower()}, {c.end or 'nullptr'}, {c.doc_length}"
         return (f"static const rt::Code {fn.symbol}{{{c_string(c.name)}, {c_string(c.qualname)}, {c_string(c.file)}, "
                 f"{c.first}, {c.positional}, {c.posonly}, {c.kwonly}, {str(c.varargs).lower()}, "
                 f"{str(c.varkw).lower()}, {strings(f.names)}, {doc}, {str(c.shown).lower()}, {strings(f.cells)}, "
@@ -317,6 +319,77 @@ class Emitter:
         self.add(level, f"if ({'!' if inverted else ''}{helper}({args}, {taken})) {{")
         return level + 1
 
+    def double_guard(self, arg: Arg) -> str:
+        key = arg.key
+        if arg.mode == "builtin-abs":
+            return f"rt::is_builtin_abs(t{key}.get())"
+        assert isinstance(key, str)
+        slot = self.vars[key]
+        word = f"{slot}.get().is_float_word()"
+        if arg.mode == "output":
+            return f"({slot}.get().is_unset() || {word})"
+        assert arg.mode == "input"
+        return word
+
+    def doubles(self, a: B.Action, indent: int) -> int:
+        def value(key: int | str) -> str:
+            return f"f_dt{key}" if isinstance(key, int) else key
+
+        n, items = a.number, a.items
+        dest = f"f_dt{n}"
+        match a.kind:
+            case "double-entry":
+                self.add(indent, "if (" + " && ".join(map(self.double_guard, a.args)) + ") {")
+                return indent + 1
+            case "double-unpack":
+                slot = self.place(items[0])
+                self.add(indent, f"double f_dlocal{slot} = {slot}.get().word_float();")
+            case "double-local":
+                self.add(indent, f"double f_dlocal{self.place(items[0])};")
+            case "double-load":
+                self.add(indent, f"const double {dest} = f_dlocal{self.place(items[0])};")
+            case "double-publish":
+                slot = self.place(items[0])
+                self.add(indent, f"f_dlocal{slot} = {value(items[1])};")
+                self.add(indent, f"(void){slot}.release();")
+                self.add(indent, f"{slot} = Ref::steal(Obj::float_word(f_dlocal{slot}));")
+            case "double-arith" | "double-truth" | "double-bool":
+                op, x, y = items
+                expr = f"{value(x)} {op} {value(y)}"
+                if a.kind == "double-arith":
+                    self.add(indent, f"const double {dest} = {expr};")
+                elif a.kind == "double-truth":
+                    self.add(indent, f"truth{n} = {expr};")
+                else:
+                    self.add(indent, f"t{n} = Ref::steal(rt::boolean({expr}));")
+            case "double-negate":
+                self.add(indent, f"const double {dest} = -({value(items[0])});")
+            case "double-abs":
+                self.add(indent, f"const double {dest} = std::fabs({value(items[0])});")
+            case "double-result":
+                self.add(indent, f"double {dest};")
+            case "double-fit" | "double-div-fit" | "double-pow-fit":
+                check = f"Obj::float_fits({dest})"
+                if a.kind == "double-div-fit":
+                    left, right = map(value, items)
+                    check = f"{right} != 0.0 && Obj::float_fits({dest} = {left} / {right})"
+                elif a.kind == "double-pow-fit":
+                    left, right = map(value, items)
+                    check = f"{left} > 0.0 && rt::pow_plain({left}, {right}, {dest}) && {check}"
+                self.add(indent, f"if (!({check})) [[unlikely]] {{")
+                return indent + 1
+            case "double-restore" | "double-pack":
+                self.add(indent, f"t{n} = Ref::steal(Obj::float_word({value(items[0])}));")
+            case "double-release":
+                self.add(indent, f"t{n} = Ref{{}};")
+            case "double-goto":
+                self.add(indent, f"goto f_double{n}_{items[0]};")
+            case "double-label":
+                self.add(0, f"f_double{n}_{items[0]}:;")
+            case _:
+                raise AssertionError(a)
+        return indent
+
     def block(self, fn: U.Function) -> None:
         indent = 1
         for step in fn.body.steps:
@@ -329,6 +402,8 @@ class Emitter:
     def events(self, a: B.Action, indent: int, fn: U.Function) -> int:
         k, p, n, items = a.kind, a.path, a.number, a.items
         match k:
+            case _ if k.startswith("double-"):
+                return self.doubles(a, indent)
             case "bools" | "refs":
                 prefix, base = ("bool ", "truth") if k == "bools" else ("Ref ", "t")
                 self.add(indent, prefix + ", ".join(f"{base}{v}" for v in items) + ";")

@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from pipeline.build import build
+from pipeline.build import CXX, FP_FLAGS, INCLUDE, STD, build, runtime_library
 
 
 @pytest.mark.parametrize("name", ["concat", "sort"])
@@ -34,3 +34,13 @@ def test_growth(tmp_path: Path, name: str) -> None:
     want = run(sys.executable, "-P", "-s", str(source))
     assert want.endswith(b"['released']\n")
     assert run(str(build(source, source.name, notes=False))) == want
+
+
+def test_constructor_growth(tmp_path: Path) -> None:
+    if not shutil.which(CXX):
+        pytest.skip("needs g++")
+    source = Path(__file__).with_name("growth_memory") / "constructors.cpp"
+    exe = tmp_path / "constructors"
+    subprocess.run([CXX, f"-std={STD}", *FP_FLAGS, "-I", str(INCLUDE), "-I", str(INCLUDE.parent / "src"),
+                    str(source), str(runtime_library()), "-Wl,--wrap=_Znwm", "-o", str(exe)], check=True)
+    subprocess.run([exe], check=True)

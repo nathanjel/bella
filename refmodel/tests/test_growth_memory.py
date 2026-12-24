@@ -5,7 +5,7 @@ from typing import SupportsIndex
 
 import pytest
 
-from refmodel.objects import RefClass, RefDict, RefWeak, decref, incref, weak_ref
+from refmodel.objects import HEAP, RefClass, RefDict, RefModule, RefObject, RefWeak, decref, incref, weak_ref
 
 
 class Full(RefDict):
@@ -96,3 +96,34 @@ def test_borrowed_key_during_host_assignment(lookup: str, fail: bool) -> None:
         assert stored is key
         decref(stored)
     assert not key.alive
+
+
+def test_instance_growth() -> None:
+    class Field(str):
+        def __hash__(self) -> int:
+            raise MemoryError
+
+    cls = RefClass("C")
+    cls.slot_fields = (Field("x"),)
+    before = cls.refs, cls.keys_left
+    with pytest.raises(MemoryError):
+        RefObject(cls)
+    assert (cls.refs, cls.keys_left) == before
+
+
+def test_module_registration(monkeypatch: pytest.MonkeyPatch) -> None:
+    namespaces: list[RefDict] = []
+    link = HEAP.gc.link
+
+    def register(obj: object) -> None:
+        if isinstance(obj, RefModule):
+            assert obj.namespace is not None
+            namespaces.append(obj.namespace)
+            raise MemoryError
+        link(obj)
+
+    monkeypatch.setattr(HEAP.gc, "link", register)
+    with pytest.raises(MemoryError):
+        RefModule("m")
+    namespace, = namespaces
+    assert namespace.refs == 0 and not namespace.alive and not HEAP.gc.is_tracked(namespace)

@@ -2137,6 +2137,7 @@ inline std::vector<const Str*> promote(ClassObject* c, const std::vector<const S
 
 // ---- instances (refmodel RefObject) ----
 // An instance that keeps its values in it takes one of the places its class's shared keys have (SharedKeys::instance_made).
+// Only after the last allocation, so a failed constructor takes neither a count nor a place (RL-1418).
 inline void instance_made(ClassObject* c) {
     incref(c);                                   // PyType_GenericAlloc: an object of a heap type holds its type (RefObject)
     if (c->has_dict && c->dict_kind == DictKind::Inline && c->keys) c->keys->instance_made();
@@ -2173,9 +2174,9 @@ private:
     static void operator delete(void* p, Room) { ::operator delete(p); }
     Instance(ClassObject* c, std::size_t n) : Object(Kind::Instance), cells(static_cast<std::uint32_t>(n)) {
         cls = c;
-        instance_made(c);
         std::uninitialized_fill_n(reinterpret_cast<Obj*>(this + 1), n, Obj{});
         if (n > MOST_PLACES) [[unlikely]] mixed = new std::vector<const Str*>;
+        instance_made(c);
     }
     friend Instance* new_instance(ClassObject* c);
 };
@@ -2268,10 +2269,10 @@ struct DictInstance : DictObject {
     DictObject* dict = nullptr;
     std::vector<const Str*> order;
     explicit DictInstance(ClassObject* c) {
+        fields.assign(c->field_count(), Obj{});
         cls = c;
         instance_made(c);
         flags |= HAS_ATTRIBUTES;
-        fields.assign(c->field_count(), Obj{});
     }
     bool exposed() const { return (flags & DICT_EXPOSED) != 0; }
     Obj& field(const Str* n) { return fields[cls->field_index.at(n)]; }
@@ -2289,10 +2290,10 @@ struct IntInstance : Object {
     DictObject* dict = nullptr;
     std::vector<const Str*> order;
     IntInstance(ClassObject* c, std::int64_t v) : Object(Kind::IntInstance), value(v) {
+        fields.assign(c->field_count(), Obj{});
         cls = c;
         instance_made(c);
         flags |= HAS_ATTRIBUTES;
-        fields.assign(c->field_count(), Obj{});
     }
     bool exposed() const { return (flags & DICT_EXPOSED) != 0; }
     Obj& field(const Str* n) { return fields[cls->field_index.at(n)]; }
@@ -2310,11 +2311,12 @@ struct FloatInstance : Float {
     DictObject* dict = nullptr;
     std::vector<const Str*> order;
     FloatInstance(ClassObject* c, double v) : Float(v) {
+        fields.assign(c->field_count(), Obj{});
         kind = Kind::FloatInstance;
+        ++containers_alive;                      // the base was counted as no container, and the count is given back by the final kind (RL-1435)
         cls = c;
         instance_made(c);
         flags |= HAS_ATTRIBUTES;
-        fields.assign(c->field_count(), Obj{});
     }
     bool exposed() const { return (flags & DICT_EXPOSED) != 0; }
     Obj& field(const Str* n) { return fields[cls->field_index.at(n)]; }
@@ -2336,10 +2338,10 @@ struct TupleInstance : Tuple {
     DictObject* dict = nullptr;
     std::vector<const Str*> order;
     explicit TupleInstance(ClassObject* c) {
+        fields.assign(c->field_count(), Obj{});
         cls = c;
         instance_made(c);
         flags |= HAS_ATTRIBUTES;
-        fields.assign(c->field_count(), Obj{});
     }
     bool exposed() const { return (flags & DICT_EXPOSED) != 0; }
     Obj& field(const Str* n) { return fields[cls->field_index.at(n)]; }
@@ -2357,10 +2359,10 @@ struct ListInstance : List {
     DictObject* dict = nullptr;
     std::vector<const Str*> order;
     explicit ListInstance(ClassObject* c) {
+        fields.assign(c->field_count(), Obj{});
         cls = c;
         instance_made(c);
         flags |= HAS_ATTRIBUTES;
-        fields.assign(c->field_count(), Obj{});
     }
     bool exposed() const { return (flags & DICT_EXPOSED) != 0; }
     Obj& field(const Str* n) { return fields[cls->field_index.at(n)]; }
@@ -2391,10 +2393,10 @@ struct SetInstance : SetObject {
     DictObject* dict = nullptr;
     std::vector<const Str*> order;
     SetInstance(ClassObject* c, bool frozen_set) : SetObject(frozen_set) {
+        fields.assign(c->field_count(), Obj{});
         cls = c;
         instance_made(c);
         flags |= HAS_ATTRIBUTES;
-        fields.assign(c->field_count(), Obj{});
     }
     bool exposed() const { return (flags & DICT_EXPOSED) != 0; }
     Obj& field(const Str* n) { return fields[cls->field_index.at(n)]; }
@@ -2414,10 +2416,10 @@ struct BytesInstance : BytesObject {
     DictObject* dict = nullptr;
     std::vector<const Str*> order;
     BytesInstance(ClassObject* c, Kind k, std::string d) : BytesObject(k, std::move(d)) {
+        fields.assign(c->field_count(), Obj{});
         cls = c;
         instance_made(c);
         flags |= HAS_ATTRIBUTES;
-        fields.assign(c->field_count(), Obj{});
     }
     bool exposed() const { return (flags & DICT_EXPOSED) != 0; }
     Obj& field(const Str* n) { return fields[cls->field_index.at(n)]; }
@@ -2431,10 +2433,10 @@ struct StrInstance : Str {
     DictObject* dict = nullptr;
     std::vector<const Str*> order;
     StrInstance(ClassObject* c, std::string text) : Str(std::move(text), false) {
+        fields.assign(c->field_count(), Obj{});
         cls = c;
         instance_made(c);
         flags |= HAS_ATTRIBUTES;
-        fields.assign(c->field_count(), Obj{});
     }
     bool exposed() const { return (flags & DICT_EXPOSED) != 0; }
     Obj& field(const Str* n) { return fields[cls->field_index.at(n)]; }
@@ -2451,11 +2453,12 @@ struct ComplexInstance : Complex {
     DictObject* dict = nullptr;
     std::vector<const Str*> order;
     ComplexInstance(ClassObject* c, double r, double i) : Complex(r, i) {
+        fields.assign(c->field_count(), Obj{});
         kind = Kind::ComplexInstance;
+        ++containers_alive;                      // the base was counted as no container, and the count is given back by the final kind (RL-1435)
         cls = c;
         instance_made(c);
         flags |= HAS_ATTRIBUTES;
-        fields.assign(c->field_count(), Obj{});
     }
     bool exposed() const { return (flags & DICT_EXPOSED) != 0; }
     Obj& field(const Str* n) { return fields[cls->field_index.at(n)]; }
@@ -2476,10 +2479,10 @@ struct Extensible : Object {
     Extensible(Kind k, ClassObject* type, ClassObject* c, bool own_storage = false) : Object(k) {
         cls = type;
         if (c != type || own_storage) {
+            fields.assign(c->field_count(), Obj{});
             cls = c;
             instance_made(c);
             flags |= HAS_ATTRIBUTES;
-            fields.assign(c->field_count(), Obj{});
         }
     }
     bool exposed() const { return (flags & DICT_EXPOSED) != 0; }

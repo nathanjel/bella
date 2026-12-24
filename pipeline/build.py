@@ -89,6 +89,7 @@ from pipeline.l2 import wf as wf2  # noqa: E402
 from pipeline.l2.lifetimes import lifetimes  # noqa: E402
 from pipeline.l2.bound import bound  # noqa: E402
 from pipeline.l2.views import views  # noqa: E402
+from pipeline.l3.doubles import double_locals_on  # noqa: E402
 from pipeline.l2.lower import to_l2  # noqa: E402
 from pipeline.l2.pretty import type_facts  # noqa: E402
 from pipeline.staging import annotations as annotation_entries  # noqa: E402
@@ -854,11 +855,12 @@ def _compiles_cpp(compiles: list[CompileRow]) -> tuple[str, str]:
                            f"{first}, {argc}, {posonly}, {kwonly}, false, false, {strings(varnames)}, nullptr, true, "
                            f"{strings(cellvars)}, {strings(freevars)}, {flags}}};")
             record = f"&STAGED_CODE_{i}"
+        length = f", {len(r.module.encode('utf-8', 'surrogatepass'))}" if r.module and "\0" in r.module else ""
         items.append(f"    {{{c_string(r.site)}, {c_bytes(r.source)}, {len(r.source)}, {'true' if r.is_bytes else 'false'}, "
                      f"{c_string(r.filename)}, {c_string(r.mode)}, {r.flags}, {r.optimize}, "
                      f"{c_string(r.module) if r.module is not None else 'nullptr'}, {r.feature_version}, {record}, "
                      f"{'::' + r.namespace + '::module_body' if r.namespace else 'nullptr'}, {c_string(r.why)}, "
-                     f"{_warnings_cpp(records, f'COMPILE_WARNINGS_{i}', r.warnings)}, {_failure_cpp(r.failure)}, {r.group}}}")
+                     f"{_warnings_cpp(records, f'COMPILE_WARNINGS_{i}', r.warnings)}, {_failure_cpp(r.failure)}, {r.group}{length}}}")
     table = "static const ::bella::StagedCompile STAGED_COMPILES[] = {\n" + ",\n".join(items) + "\n};\n"
     return "\n".join(records) + "\n" + table, f"std::span<const ::bella::StagedCompile>(STAGED_COMPILES, {len(compiles)})"
 
@@ -1271,18 +1273,20 @@ SWITCHES: tuple[tuple[typing.Callable[[], bool], bytes], ...] = ((views_on, b"no
                                                                  (entries_on, b"no plain entries"), (truths_on, b"no machine truths"),
                                                                  (is_in_on, b"no is and in here"), (bound_on, b"no bound marks"),
                                                                  (seq_end_on, b"no sequence end"),
-                                                                 (check_layout_on, b"checked L4 layout"))
+                                                                 (check_layout_on, b"checked L4 layout"),
+                                                                 (double_locals_on, b"no double locals"))
 SWITCH_NAMES: tuple[tuple[str, typing.Callable[[], bool]], ...] = (("BELLA_VIEWS", views_on), ("BELLA_COUNTED", counted_on),
                                                                    ("BELLA_ENTRIES", entries_on), ("BELLA_TRUTHS", truths_on),
                                                                    ("BELLA_IS_IN", is_in_on), ("BELLA_BOUND", bound_on),
                                                                    ("BELLA_SEQ_END", seq_end_on),
-                                                                   ("BELLA_CHECK_LAYOUT", check_layout_on))
+                                                                   ("BELLA_CHECK_LAYOUT", check_layout_on),
+                                                                   ("BELLA_DOUBLE_LOCALS", double_locals_on))
 _SWITCH_DEFAULTS = tuple(on is not check_layout_on for on, _ in SWITCHES)
 
 
 def _switches() -> tuple[bool, ...]:
     """The build's own settings of the internal switches (BELLA_VIEWS, BELLA_COUNTED, BELLA_ENTRIES, BELLA_TRUTHS, BELLA_IS_IN,
-    BELLA_BOUND, BELLA_SEQ_END, BELLA_CHECK_LAYOUT), in SWITCHES' order."""
+    BELLA_BOUND, BELLA_SEQ_END, BELLA_CHECK_LAYOUT, BELLA_DOUBLE_LOCALS), in SWITCHES' order."""
     return tuple(on() for on, _ in SWITCHES)
 
 

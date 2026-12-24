@@ -467,7 +467,10 @@ Ref b_compile(Obj, Args a) {
     for (const StagedCompile& c : table().compiles) {
         if (c.bytes != bytes || site != c.site || std::string_view(c.source, c.length) != data || filename->text != c.filename ||
             mode->text != c.mode || merged != c.flags || optimize != c.optimize || feature_version != c.feature_version ||
-            (module == nullptr) != (c.module == nullptr) || (module != nullptr && module->text != c.module))
+            (module == nullptr) != (c.module == nullptr))
+            continue;
+        if (module != nullptr && module->text != (c.module_length ? std::string_view(c.module, c.module_length)
+                                                                 : std::string_view(c.module)))
             continue;
         compiled(c.warnings, c.failure, given[1], modname == None() ? Obj{} : modname);
         if (c.body == nullptr) refused(c.why);

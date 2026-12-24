@@ -53,6 +53,7 @@ C-3-122_a_keywords_name_from_a_mapping.py
 C-3-123_a_sets_cursor_and_a_frozensets_hash.py
 C-3-124_an_integer_taken_through_index.py
 C-3-125_a_target_list_with_no_targets.py
+C-3-126_a_docstring_with_a_nul.py
 C-3-20_copy_protocol.py
 C-3-21_annotate_formats.py
 C-3-22_forwardref_unbound_name.py
@@ -172,6 +173,7 @@ C-6-43_range_given_another_object_in_the_builtins.py
 C-6-44_is_and_in_where_they_stand.py
 C-6-45_comprehensions_over_range.py
 C-6-46_an_iteration_by_getitem_ends.py
+C-6-47_doubles_in_locals.py
 C-7-01_hash_and_hmac_surface.py
 C-7-02_traceback_formats_module_not_found.py
 C-7-03_phase1_omissions_observable.py

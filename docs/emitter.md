@@ -166,8 +166,30 @@ static rt::Owned f_fib_body(rt::PyFunction* fn, Obj tva0) {
   in an inlined comprehension. The ordinary statements on a miss are the same rows
   as before. Each typed splice gives the entry, misses and any jump past the loop.
   No window may straddle a continuation. A nested `Region` can group ordinary rows
-  in their original order, without a new entry or a second loop. It has no other arm
-  and is used only in tests.
+  in their original order, without a new entry or a second loop.
+* With `BELLA_DOUBLE_LOCALS=on` (the default, requires float words), a
+  `Region` in a nonsuspending function's loop can have a second arm (Question 109,
+  C-6-47). The L3 pass `double-locals` selects a straight stretch of fast local
+  loads, arithmetic, releases, line marks and stores. Each input must hold a float
+  word. A destination first written must hold a float word or be empty. Every store
+  updates the double and the actual slot immediately. No cache crosses a branch,
+  observer, exception or loop edge.
+  The arm checks each result of `+`, `-`, `*`, `/`, unary minus and a positive
+  base raised to `0.5` (through `pow_plain`) for fit. Division first checks for zero.
+  A comparison can end the stretch with the ordinary result or the same machine
+  truth a fused comparison writes. A single-argument `abs` can end it after a
+  guard on the already loaded native callable. The global lookup stays outside.
+  On a miss the splice restores the live word temporaries and jumps to the
+  ordinary operation in the same block. Only pure arithmetic can be repeated.
+  The two copies of a `finally` have separate labels. `validation/doubles.py`
+  checks the guards, live owners, operations, result checks and publication sites
+  against L2 and layout. `validation/control.py` checks the splice and any fused tail.
+  The unit's policy reads the switch once. Set `BELLA_DOUBLE_LOCALS=off`
+  to keep just the ordinary statements. Other values are errors.
+  The body stream fixes the guard operands, unpacking, arithmetic and fit tests,
+  line changes, publications, callable release, restored slots and labels for
+  each copy. `validation/body.py` reconstructs them from the checked source,
+  layout and certificate before the printer spells the instructions.
 * Step 5 gives the same plan its `Native` part, the completion routes and native scopes.
   A site is the statement path and one bit for each enclosing copy of a `finally`.
   Even a loop inside two such blocks has its own look decision in each of the four

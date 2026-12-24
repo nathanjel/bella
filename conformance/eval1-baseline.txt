@@ -35,6 +35,7 @@ C-3-121_a_set_looked_for_in_a_set.py
 C-3-122_a_keywords_name_from_a_mapping.py
 C-3-124_an_integer_taken_through_index.py
 C-3-125_a_target_list_with_no_targets.py
+C-3-126_a_docstring_with_a_nul.py
 C-3-20_copy_protocol.py
 C-3-25_calls_and_parameters.py
 C-3-26_function_objects.py

@@ -40,6 +40,7 @@ def same(actual: Any, expected: Any) -> bool:
 class Cursor:
     def __init__(self, src: C.Inputs, plan: C.Plan, body: Body, values: dict[int, object]) -> None:
         need(type(body) is Body and type(body.steps) is tuple, "body")
+        self.regions = 0
         self.stream = iter(body.steps)
         self.src, self.c, self.values = src, plan, values
         self.l = src.context.layout
@@ -218,31 +219,13 @@ class Cursor:
                 for k in node.miss:
                     self.ordinary((*p, k), bits)
                 self.expect(Action("end"))
+            elif isinstance(node, C.Region) and node.doubles:
+                self.doubles(p, body, bits, node)
             elif isinstance(node, C.Region):
                 for k in node.ordinary:
                     self.ordinary((*p, k), bits)
             elif isinstance(node, C.Fusion):
-                assert isinstance(s, G.Let) and isinstance(s.op, G.Compare)
-                r = self.src.operations.rows[path]
-                target = 0 if node.branch else self.l.slots[node.hit.writes or 0]
-                self.expect(Action("compare-" + node.kind, number=target, items=(node.op, r.operator, int(node.inverted)),
-                                   args=(self.read(s.op.a), self.read(s.op.b))))
-                if not node.inverted:
-                    for k in node.hit.run:
-                        self.ordinary((*p, k), bits)
-                if node.kind != "identity":
-                    if not node.inverted:
-                        self.expect(Action("else"))
-                    for k in node.miss.run:
-                        self.ordinary((*p, k), bits)
-                    if node.branch:
-                        self.expect(Action("assign-test", number=self.l.slots[node.branch.value]))
-                    self.expect(Action("end"))
-                if node.branch:
-                    self.expect(Action("if-taken"))
-                    test = body[node.branch.at]
-                    assert isinstance(test, G.If)
-                    self.branch((*p, node.branch.at), test, bits)
+                self.fusion(p, body, bits, node)
             elif isinstance(node, C.Test):
                 assert isinstance(s, (G.If, G.IfEnd))
                 self.expect(Action("if-" + node.kind, number=self.l.slots[node.value]))
@@ -279,6 +262,112 @@ class Cursor:
         for f in fragments:
             if f.region and f.boundaries[-1].at == len(body):
                 self.expect(Action("label", (f.boundaries[-1].label,)))
+
+    def fusion(self, p: Path, body: tuple[G.Stmt, ...], bits: tuple[bool, ...], node: C.Fusion) -> None:
+        path, s = (*p, node.at), body[node.at]
+        assert isinstance(s, G.Let) and isinstance(s.op, G.Compare)
+        r = self.src.operations.rows[path]
+        target = 0 if node.branch else self.l.slots[node.hit.writes or 0]
+        self.expect(Action("compare-" + node.kind, number=target, items=(node.op, r.operator, int(node.inverted)),
+                           args=(self.read(s.op.a), self.read(s.op.b))))
+        if not node.inverted:
+            for k in node.hit.run:
+                self.ordinary((*p, k), bits)
+        if node.kind != "identity":
+            if not node.inverted:
+                self.expect(Action("else"))
+            for k in node.miss.run:
+                self.ordinary((*p, k), bits)
+            if node.branch:
+                self.expect(Action("assign-test", number=self.l.slots[node.branch.value]))
+            self.expect(Action("end"))
+        if node.branch:
+            self.expect(Action("if-taken"))
+            test = body[node.branch.at]
+            assert isinstance(test, G.If)
+            self.branch((*p, node.branch.at), test, bits)
+
+    def doubles(self, p: Path, body: tuple[G.Stmt, ...], bits: tuple[bool, ...], node: C.Region) -> None:
+        arm = node.doubles
+        assert arm
+        cert = arm.certificate
+        slots = self.l.slots
+        self.regions += 1
+        serial = self.regions
+        guards = tuple(Arg("input", x) for x in cert.inputs) + tuple(Arg("output", x) for x in cert.outputs)
+        if cert.absolute is not None:
+            guards += (Arg("builtin-abs", slots[cert.absolute]),)
+        self.expect(Action("double-entry", (*p, node.at), serial, args=guards))
+        for x in cert.inputs:
+            self.expect(Action("double-unpack", items=(x,)))
+        for x in cert.outputs:
+            self.expect(Action("double-local", items=(x,)))
+
+        def operand(a: G.Atom) -> str | int:
+            if isinstance(a, G.Const):
+                assert type(a.value) is float
+                return float.hex(a.value)
+            return a.n
+
+        # Walk the covered source independently of the selector's action kinds.
+        # The checked certificate supplies the counted owners at each operation.
+        restores = {a.at: a.restore for a in cert.actions}
+        misses = set()
+        for i in node.ordinary:
+            if arm.tail and i == arm.tail.truth:
+                break
+            s, path = body[i], (*p, i)
+            if isinstance(s, G.Line):
+                self.ordinary(path, bits)
+            elif isinstance(s, G.Store):
+                self.expect(Action("double-publish", path, items=(s.ref.id, operand(s.value))))
+            elif isinstance(s, G.Let):
+                n, op = s.t.n, s.op
+                if isinstance(op, G.Load):
+                    self.expect(Action("double-load", path, n, (op.ref.id,)))
+                    continue
+                if isinstance(op, G.Compare):
+                    args = op.op, operand(op.a), operand(op.b)
+                    if arm.tail:
+                        truth = body[arm.tail.truth]
+                        assert isinstance(truth, G.Let)
+                        self.expect(Action("double-truth", path, slots[truth.t.n], args))
+                    else:
+                        self.expect(Action("double-bool", path, slots[n], args))
+                    continue
+                fit = Action("double-fit", path, n)
+                if isinstance(op, (G.Binary, G.InPlace)):
+                    token = op.op.rstrip("=")
+                    lhs, rhs = operand(op.a), operand(op.b)
+                    if token in ("/", "**"):
+                        self.expect(Action("double-result", path, n))
+                        fit = Action("double-div-fit" if token == "/" else "double-pow-fit", path, n, (lhs, rhs))
+                    else:
+                        self.expect(Action("double-arith", path, n, (token, lhs, rhs)))
+                elif isinstance(op, G.Unary):
+                    self.expect(Action("double-negate", path, n, (operand(op.a),)))
+                else:
+                    assert isinstance(op, G.Call)
+                    self.expect(Action("double-abs", path, n, (operand(op.args[0]),)))
+                self.expect(fit)
+                for t in restores[i]:
+                    self.expect(Action("double-restore", path, slots[t], (t,)))
+                misses.add(i)
+                self.expect(Action("double-goto", path, serial, (f"slow{i}",)), Action("end"))
+                if isinstance(op, G.Call):
+                    assert isinstance(op.func, G.Temp)
+                    self.expect(Action("double-release", path, slots[op.func.n]), Action("double-pack", path, slots[n], (n,)))
+            else:
+                need(isinstance(s, G.Release), "unexpected double row")
+        self.expect(Action("double-goto", number=serial, items=("after",)), Action("end"))
+        for i in node.ordinary:
+            if arm.tail and i == arm.tail.at:
+                self.fusion(p, body, bits, arm.tail)
+                break
+            if i in misses:
+                self.expect(Action("double-label", (*p, i), serial, (f"slow{i}",)))
+            self.ordinary((*p, i), bits)
+        self.expect(Action("double-label", (*p, node.ordinary[-1] + 1), serial, ("after",)))
 
     def branch(self, p: Path, s: G.If | G.IfEnd, bits: tuple[bool, ...]) -> None:
         self.block((*p, "body"), s.body, bits)

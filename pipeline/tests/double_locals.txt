@@ -1,0 +1,99 @@
+# mypy: ignore-errors
+VALUES = INPUTS
+
+
+def trace(tag, i, x, y, z, saved):
+    print(tag, i, x.hex(), y.hex(), z.hex(), saved.hex())
+
+
+def exercise(x: float, y: float):
+    ACTION
+
+
+for a in VALUES:
+    for b in VALUES:
+        exercise(a, b)
+
+
+class Other:
+    def __radd__(self, value):
+        print("reflected", value.hex())
+        return 2.0
+
+
+class Special(float):
+    def __mul__(self, other):
+        print("multiply", other.hex())
+        return 4.0
+
+
+class Old:
+    def __del__(self):
+        print("drop")
+
+
+def changes(x, y):
+    old = Old()
+    for i in range(3):
+        old = x * 1.0
+        x = old + y
+        print(i, old.hex(), x.hex(), locals()["x"].hex())
+        x = 1 if i == 0 else Special(3.0)
+
+
+def delayed(x):
+    for i in range(3):
+        try:
+            z = x + 1.0
+            x = z / missing
+        except UnboundLocalError:
+            print("absent", z.hex())
+        missing = 2.0
+        print(i, x.hex())
+
+
+def nested(x):
+    for i in range(2):
+        x = (x + 1.0) * (x := x + 2.0)
+        print(i, x.hex())
+        yield x
+
+
+def shadow(x: float):
+    for _ in range(2):
+        x = abs(x)
+        print(x.hex())
+
+
+changes(2.0, Other())
+delayed(4.0)
+print(list(nested(3.0)))
+shadow(-2.0)
+abs = lambda x: x - 0.25
+shadow(-2.0)
+
+
+def final(x, y):
+    for i in range(2):
+        try:
+            if i:
+                raise ValueError
+        finally:
+            x = x * 2.0
+            y = x + y
+            print("finally", x.hex(), y.hex(), locals()["x"].hex())
+
+
+try:
+    final(3.0, 0.25)
+except ValueError:
+    print("raised")
+
+
+def stale(x):
+    for _ in range(2):
+        x = (x + 1.0) * (x := x + 2.0)
+        print(x.hex())
+
+
+stale(3.0)

@@ -15,6 +15,7 @@ from pathlib import Path
 from pipeline.backend.sequence_end import sequence_end
 from pipeline.l1.constants import constant_key
 from pipeline.l2 import grammar as G
+from pipeline.l3.doubles import double_locals_on
 from pipeline.l4 import body as B, control as C, frames as F, grammar as T, joins as J, operations as O
 from pipeline.l4.layout import Path as Origin
 from pipeline.passes.spec import Fact, Obligation, PassSpec, Level, register
@@ -160,6 +161,7 @@ class Policy:
     identity: bool
     counted: bool
     sequence: bool
+    doubles: bool
 
 
 @dataclass(frozen=True)
@@ -189,6 +191,7 @@ class CodeRecord:
     inline: bool
     quiet: bool
     end: str | None
+    doc_length: int | None
 
 
 @dataclass(frozen=True)
@@ -257,7 +260,7 @@ class Planner:
         self.module = module
         self.policy = Policy(namespace, filename, prelude, looks, state, unseen, refuse, header_macros(),
                              not (prelude or unseen) and typed_paths(), views_on(), entries_on(), C.is_in_on(),
-                             counted_on(), J.seq_end_on())
+                             counted_on(), J.seq_end_on(), double_locals_on())
         self.symbols: dict[int, J.Symbol] = {}
         self.parents: dict[int, G.Code] = {}
         self.names = Symbols(self.policy.macros)
@@ -311,9 +314,12 @@ class Planner:
                     raise RuntimeError(f"L4 operations checker failed for {code.qualname}") from exc
             cert = selected.ends[key][1] if key in selected.ends else None
             src = C.Inputs(ctx, rows, linked.fragments.get(key, ()), selected.looks, p.counted, entry, _shown(code, p),
-                           p.entries, incoming.get(key), key in selected.eligible, cert)
+                           p.entries, incoming.get(key), key in selected.eligible, cert, p.doubles)
             plan = C.control(src)
-            if checking:
+            # An ordinary build checks the plans that hold a doubles region: the pass that leaves checks out answers
+            # for them in every build. The other plans are checked in the checking mode, as before the pass.
+            region = any(isinstance(n, C.Region) and n.doubles is not None for b in plan.blocks.values() for n in b.nodes)
+            if checking or region:
                 try:
                     control.check(src, plan)
                 except control.InvalidControl:
@@ -442,9 +448,10 @@ def record(module: G.Module, src: C.Inputs, f: F.Frame, p: Policy, parent: str, 
     if c.docstring is not None:
         flags |= 0x4000000
     end = src.entry.end.name if src.entry and src.entry.end else None
+    doc_length = len(c.docstring.encode("utf-8", "surrogatepass")) if c.docstring and "\0" in c.docstring else None
     return CodeRecord(c.name, c.qualname, c.kind, str(dict(c.meta).get("frame_file") or p.filename), c.first_line,
                       pos, posonly, kinds.count("keyword-only"), star, kw, c.docstring, src.shown, flags,
-                      src.context.inlined, p.unseen, end)
+                      src.context.inlined, p.unseen, end, doc_length)
 
 
 @register(PassSpec(

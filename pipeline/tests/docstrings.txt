@@ -1,0 +1,19 @@
+def {name}():
+    {doc}
+
+
+def gen_{name}():
+    {doc}
+    yield 1
+
+
+class C_{name}:
+    data = [1]
+
+    def __getitem__(self, i):
+        {doc}
+        return self.data[i]
+
+
+print(ascii({name}.__doc__), {name}.__doc__ is {name}.__name__, ascii(gen_{name}.__doc__),
+      ascii(C_{name}.__getitem__.__doc__), list(C_{name}()))

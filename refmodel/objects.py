@@ -1193,7 +1193,6 @@ class _SlotsOf:
 
 class RefObject:
     def __init__(self, cls: RefClass, tag: Any = None) -> None:
-        incref(cls)                         # PyType_GenericAlloc: an object of a heap type holds its type
         self.cls = cls
         self.inline: dict[str, Any] = {n: UNSET for n in cls.slot_fields + cls.native_fields + cls.promoted_fields}
         self.state: dict[str, Any] = {n: UNSET for n in cls.hidden_fields}     # a built-in type's fields that have no name
@@ -1208,8 +1207,6 @@ class RefObject:
         self.dict: RefDict | None = None    # before exposure: the attributes not promoted; after: the object's __dict__
         self.exposed = False
         self.dropped = False                # del obj.__dict__ took its dict: the next thing asked decides what it gets (Runtime.del_dict)
-        if cls.has_dict and cls.dict_kind == "inline" and cls.keys_left > 1:
-            cls.keys_left -= 1              # an instance with its values in it takes one of the class's places, while more than one is left
         self.refs = 0
         self.alive = True
         self.finalized = False              # PEP 442: its finaliser has run (finalize, or dealloc)
@@ -1219,6 +1216,9 @@ class RefObject:
         # a built-in base's own data: a dict subclass's instance is a dict (its entries here)
         self.payload: RefDict | None = RefDict() if "__payload__" in cls.native else None
         self.heap.gc.link(self)             # every instance of a class is tracked (type_new_alloc: Py_TPFLAGS_HAVE_GC)
+        incref(cls)                         # PyType_GenericAlloc: an object of a heap type holds its type
+        if cls.has_dict and cls.dict_kind == "inline" and cls.keys_left > 1:
+            cls.keys_left -= 1              # an instance with its values in it takes one of the class's places, while more than one is left
 
     def set_class(self, cls: RefClass) -> None:
         """object_set_class between two classes whose instances have one layout and no dict (annotationlib's
@@ -1538,7 +1538,11 @@ class RefModule:
         self.holds_namespace = True               # md_dict: until the module dies, or a collection clears it
         self.holders = 0                          # what holds the namespace as its globals, and finds it through here
         self.in_table = False                     # the interpreter's table of modules holds it (sys.modules)
-        self.heap.gc.link(self)
+        try:
+            self.heap.gc.link(self)
+        except MemoryError:
+            self._let_go_of_namespace()
+            raise
 
     def rooted(self) -> bool:
         """Its namespace is reachable from outside: the module lives in the interpreter's table, holding it."""

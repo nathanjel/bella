@@ -243,15 +243,16 @@ Module* live_module(std::uint64_t serial) {
 }
 Module::Module(const char* n, bool counted) : Object(Kind::Module), name(str_new(n)), dict(new Dict) {
     cls = types().module;
-    incref(dict);
+    Ref held = own(dict);                        // registration can fail (RefModule)
     if (counted) {
         serial = ++module_serials;
         live_modules()[serial] = this;
-        return;
+    } else {
+        flags |= IMMORTAL;                       // the runtime's own: it lives as long as the program
+        all_modules().push_back(this);
+        dict->flags |= GC_EXTERNAL;             // the immortal module retains md_dict even when its entries are cleared
     }
-    flags |= IMMORTAL;                           // the runtime's own: it lives as long as the program
-    dict->flags |= GC_EXTERNAL;                 // the immortal module retains md_dict even when its entries are cleared
-    all_modules().push_back(this);
+    held.release();
 }
 Module::Module(Dict* globals, Dict* given_builtins) : Object(Kind::Module), name(str_new("<string>")), dict(globals) {
     cls = types().module;

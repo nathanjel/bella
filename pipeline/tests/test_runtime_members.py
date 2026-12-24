@@ -50,7 +50,7 @@ def test_a_preludes_key_holds_each_internal_switch(monkeypatch: pytest.MonkeyPat
     """A prelude is lowered by the passes a program's module is (to_cpp), so what a switch changes in a module it changes in
     a prelude: the key of the kept text holds each switch away from its default, or the first build to lower a prelude would decide
     what every later build of the other setting links (review A77, RL-1274). Held for each switch of the table by itself,
-    for the kept file's place, and on a prelude's own text for the two switches whose passes reach a prelude's code."""
+    for the kept file's place, and on a prelude's own text for switches whose passes reach a prelude's code."""
     first = B.PRELUDE[0][0]
     for name, _ in B.SWITCH_NAMES:
         monkeypatch.delenv(name, raising=False)
@@ -70,8 +70,9 @@ def test_a_preludes_key_holds_each_internal_switch(monkeypatch: pytest.MonkeyPat
     source = "def f(xs):\n    total = 0\n    for i in range(len(xs)):\n        total = total + xs[i]\n    return total\n"
     # Include a view whose bound test survives definite assignment.
     source += "def maybe(flag):\n    if flag: x = 1\n    return x + 1\n"
+    source += "def scale(x, xs):\n    for _ in xs: x *= 0.5\n    return x\n"
     texts: dict[str, str] = {}
-    for name in ("", "BELLA_VIEWS", "BELLA_COUNTED", "BELLA_BOUND"):
+    for name in ("", "BELLA_VIEWS", "BELLA_COUNTED", "BELLA_BOUND", "BELLA_DOUBLE_LOCALS"):
         if name:
             monkeypatch.setenv(name, "off")
         texts[name] = B.to_cpp(source, "<bella prelude sample.py>", "bella::prelude_sample", prelude=True)
@@ -80,6 +81,7 @@ def test_a_preludes_key_holds_each_internal_switch(monkeypatch: pytest.MonkeyPat
     assert "rt::bound(" in texts[""] and "rt::bound(" not in texts["BELLA_VIEWS"]
     assert texts["BELLA_BOUND"].count("rt::bound(") > texts[""].count("rt::bound(")
     assert "rt::range_here(" in texts[""] and "rt::range_here(" not in texts["BELLA_COUNTED"]
+    assert "Obj::float_fits(" in texts[""] and "Obj::float_fits(" not in texts["BELLA_DOUBLE_LOCALS"]
 
 
 def test_an_annotate_units_key_holds_each_internal_switch(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:

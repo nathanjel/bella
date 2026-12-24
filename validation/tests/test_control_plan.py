@@ -268,3 +268,115 @@ def test_return_in_finally() -> None:
     with patch("pipeline.l1.frontend.check_finally"):
         plans("try: a()\nfinally: return b")
         plans("for x in a:\n    try: b()\n    finally: return x")
+
+
+@pytest.mark.parametrize("views", ("on", "off"))
+def test_double_splice(views: str) -> None:
+    source = "while c:\n    x = a * 2.0\n    a = (x - b) / a\n    if a > 0.0: break"
+    (inp, p), = plans(source, BELLA_DOUBLE_LOCALS="on", BELLA_VIEWS=views)
+    node, = nodes(p, C.Region)
+    arm = node.doubles
+    assert arm
+    cert, splice = arm.certificate, arm.splice
+    assert cert.inputs == ("a", "b") and cert.outputs == ("x",)
+    assert len(splice.miss) == 3 and splice.after == (node.ordinary[-1] + 1, "after")
+    assert [a.kind for a in cert.actions if a.fit] == ["*", "-", "/"]
+    with pytest.raises(InvalidControl):
+        check(replace(inp, doubles=False), p)
+    for wrong in (replace(splice, at=node.at + 1), replace(splice, miss=splice.miss[:-1]),
+                  replace(splice, miss=splice.miss[::-1]), replace(splice, after=None),
+                  replace(splice, after=(node.at, "after"))):
+        reject(inp, p, node, replace(node, doubles=replace(arm, splice=wrong)))
+    for bad in (replace(cert, inputs=("a",)), replace(cert, outputs=()), replace(cert, absolute=17),
+                replace(cert, actions=cert.actions[:-1]), replace(cert, actions=cert.actions[::-1])):
+        reject(inp, p, node, replace(node, doubles=replace(arm, certificate=bad)))
+    for i, action in enumerate(cert.actions):
+        for mutation in (replace(action, kind="drop" if action.kind != "drop" else "load"),
+                         replace(action, fit=not action.fit), replace(action, restore=() if action.restore else (1,))):
+            damaged = replace(cert, actions=(*cert.actions[:i], mutation, *cert.actions[i+1:]))
+            reject(inp, p, node, replace(node, doubles=replace(arm, certificate=damaged)))
+
+
+def test_abs_callable_guard() -> None:
+    (inp, p), = plans("while a: b = abs(b)", BELLA_DOUBLE_LOCALS="on")
+    node, = nodes(p, C.Region)
+    arm = node.doubles
+    assert arm and arm.certificate.absolute is not None
+    for wrong in (None, arm.certificate.absolute + 1):
+        reject(inp, p, node, replace(node, doubles=replace(arm, certificate=replace(arm.certificate, absolute=wrong))))
+
+
+def test_double_boundaries() -> None:
+    for source in ("a = b * 0.5", "while c: a = b.x * 2.0", "while c: a = b[0] * 2.0", "while c: a = b() * 2.0",
+                   "while c: a = b * -0.0", "while c: a = b * 1e300", "while c: a = b ** 2.0",
+                   "while c: a = b + (b := 1.0)", "while c: a = b * 3", "while c: a = b % 3.0"):
+        (_, p), = plans(source, BELLA_DOUBLE_LOCALS="on")
+        assert not nodes(p, C.Region)
+    for settings in (dict(BELLA_DOUBLE_LOCALS="off"), dict(BELLA_DOUBLE_LOCALS="on", BELLA_FLOAT_WORDS="off")):
+        (_, p), = plans("while c: a = a * 2.0", **settings)
+        assert not nodes(p, C.Region)
+
+
+def test_double_truth_and_finally_copies() -> None:
+    (inp, p), = plans("while a:\n    try: b()\n    finally:\n        if a * 0.5 > b: c()", BELLA_DOUBLE_LOCALS="on")
+    node, = nodes(p, C.Region)
+    arm = node.doubles
+    assert arm and arm.tail
+    reject(inp, p, node, replace(node, doubles=replace(arm, tail=None)),
+           replace(node, doubles=replace(arm, tail=replace(arm.tail, hit=replace(arm.tail.hit, writes=None)))))
+
+
+def test_double_switch(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("BELLA_DOUBLE_LOCALS", raising=False)
+    monkeypatch.delenv("BELLA_FLOAT_WORDS", raising=False)
+    assert dict(build.SWITCH_NAMES)["BELLA_DOUBLE_LOCALS"]()
+    for bad in ("", "ON", "0", "yes", "off "):
+        monkeypatch.setenv("BELLA_DOUBLE_LOCALS", bad)
+        with pytest.raises(ValueError, match="BELLA_DOUBLE_LOCALS"):
+            build._switches()
+        with pytest.raises(ValueError, match="BELLA_DOUBLE_LOCALS"):
+            build.to_cpp("pass", "prog.py", "bella::m_main")
+    monkeypatch.setenv("BELLA_DOUBLE_LOCALS", "on")
+    for body in ("yield a", "def read(): return a\n        read()"):
+        source = f"def f(a):\n    while a:\n        a = a * 0.5\n        {body}\n"
+        assert "Obj::float_fits" not in build.to_cpp(source, "prog.py", "bella::m_main")
+
+
+def test_nested_genexpr_fold() -> None:
+    source = "none = ()\nouter = ((x + y for y in none) for x in (1,))\n"
+    outer: list[tuple[C.Inputs, C.Plan]] = []
+    real = C.control
+
+    def capture(inputs: C.Inputs) -> C.Plan:
+        plan: C.Plan = real(inputs)
+        if plan.machine and inputs.context.code.cellvars == ("x",):
+            outer.append((inputs, plan))
+        return plan
+
+    with patch.dict("os.environ", BELLA_CHECK_LAYOUT="on"), patch.object(C, "control", capture):
+        checked = build.to_cpp(source, "nested.py", "bella::m_main")
+    with patch.dict("os.environ", BELLA_CHECK_LAYOUT="off"):
+        assert checked == build.to_cpp(source, "nested.py", "bella::m_main")
+
+    (inputs, plan), = outer
+    machine = plan.machine
+    assert machine
+    row, = machine.rows
+    layout = inputs.context.layout
+    loop, = layout.loops.values()
+    hold, = loop.holds
+    assert loop.folded and row.loops == loop.unwind and row.loops[-1] == hold.n
+    missing_hold = replace(row, loops=row.loops[:-1])
+    with pytest.raises(InvalidControl, match="folded cleanup order"):
+        check(inputs, replace(plan, machine=replace(machine, rows=(missing_hold,))))
+
+    # At the delete before the loop the iterator is live. A body temporary
+    # at that same cut must still be rejected, even in correct drop order.
+    cut, = (p for p, op in inputs.operations.rows.items() if op.helper is H.DELETE)
+    step = layout.steps[cut]
+    body_temp = row.loops[0]
+    assert isinstance(body_temp, int) and step.unwind == (hold.n,)
+    damaged = replace(step, unwind=(body_temp, hold.n))
+    wrong = replace(layout, steps=layout.steps | {cut: damaged})
+    with pytest.raises(InvalidControl, match="occupied sibling in folded drop"):
+        check(replace(inputs, context=replace(inputs.context, layout=wrong)), plan)

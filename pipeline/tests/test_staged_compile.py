@@ -124,3 +124,7 @@ if __name__ == "__main__":
     test_the_code_a_staged_compile_returns()
     test_what_it_cannot_give_stops_by_name()
     test_a_programs_own_texts_on_the_eval_legs()
+
+
+def test_embedded_nul() -> None:
+    same(Path(__file__).with_name("staged_nul.txt").read_text(encoding="utf-8"))

@@ -805,7 +805,10 @@ void put_new(ClassObject* c, NativeFn fn) {      // tp_new_wrapper: a builtin bo
     c->attrs.set(BELLA_NAME("__new__"), Obj::of(f));
 }
 void put_getset(ClassObject* c, const char* name, Ref (*get)(Obj)) { c->attrs.set(intern(name), Obj::of(new GetSet(name, c, get, nullptr))); }
-void put_value(ClassObject* c, const char* name, Ref v) { c->attrs.set(intern(name), v.release()); }
+void put_value(ClassObject* c, const char* name, Ref v) {
+    c->attrs.set(intern(name), v.get());
+    v.release();
+}
 Args past_first(Args a) { return Args{a.data + 1, a.npos - 1, a.kwnames, a.nkw}; }
 // _PyObject_FunctionStr of a builtin bound to a class (meth_get__qualname__): the class's __qualname__, a dot, the name. A class
 // method's argument errors name the class it was called on, a subclass included (RL-1192); made on the error path alone

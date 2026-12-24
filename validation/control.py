@@ -14,6 +14,7 @@ from pipeline.l2.resolve import moved_on_use
 from pipeline.l4 import control as C
 from pipeline.l4.layout import Body, Path
 from pipeline.l4.operations import Arg, H
+from validation import doubles
 from validation.joins import InvalidJoin, _exact
 from validation.sequence_end import Tail, check_sequence_end
 
@@ -298,7 +299,23 @@ class _Check:
             elif isinstance(node, C.Region):
                 end = k + len(node.ordinary)
                 need(bool(node.ordinary) and end <= len(body) and node.ordinary == tuple(range(k, end))
-                     and not protected and self.inp.context.code.kind == "function", "ordinary region")
+                     and (not protected or node.doubles is not None)
+                     and self.inp.context.code.kind == "function", "ordinary region")
+                if node.doubles is not None:
+                    arm = node.doubles
+                    need(self.inp.doubles, "disabled double arm")
+                    cover = node.ordinary
+                    if arm.tail is not None:
+                        f = arm.tail
+                        need(k <= f.at < end and not f.branch and self.fusion(f, body, path) == end, "double truth join")
+                        cover = cover[:-2]
+                    try:
+                        doubles.check(self.inp.context.code, layout, body, path, cover, arm.certificate)
+                    except doubles.InvalidDoubles as exc:
+                        raise InvalidControl(str(exc)) from exc
+                    misses = tuple((i, f"slow{i}") for i in node.ordinary if isinstance(op := body[i], G.Let)
+                                   and isinstance(op.op, (G.Binary, G.InPlace, G.Unary, G.Call)))
+                    need(arm.splice == C.Splice(k, misses, (end, "after")), "double continuation")
                 need(all((*path, i) in self.inp.operations.rows
                          and self.inp.operations.rows[*path, i].helper not in (H.INLINED, H.NEXT)
                          for i in node.ordinary), "region rows")
@@ -880,7 +897,11 @@ class _Resume:
         loop = self.layout.loops[path]
         if loop.folded:
             k = state.current
-            self.groups.setdefault(k, []).append(((*path, "body"), loop.unwind))
+            # Layout appends the holds to the body's drops. They are live
+            # on entry (e.g. at the delete of a genexpr's iterator parameter),
+            # so only the preceding drops belong to the body for sibling checks.
+            body_drops = loop.unwind[:len(loop.unwind) - len(loop.holds)]
+            self.groups.setdefault(k, []).append(((*path, "body"), body_drops))
             target = self.finals if state.pending and state.pending[-1] in self.returning.get(k, ()) else self.loops
             target.setdefault(k, []).extend(loop.unwind)
 
@@ -895,9 +916,9 @@ class _Resume:
         for p, route, unwind in self.cuts:
             first, survives = self.sim.ranks(route)
             self.sim.order(p, unwind, first, survives)
-            # This cut may reach a shared row directly. Only folds on its
-            # lexical ancestry may contribute a live temporary. A repeated
-            # clear in an enclosing list sees an already empty slot.
+            # A shared row may clear a live loop hold before loop entry.
+            # Check its first clear above along with all other temporaries.
+            # Owners defined inside an inactive body must still be absent.
             sink = route[-1]
             if sink.kind == "row":
                 for origin, group in self.groups.get(sink.reason, ()):

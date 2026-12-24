@@ -187,7 +187,10 @@ _ALLOWED = (re.compile(r"^bool truth\d+(, truth\d+)*;$"),                       
             re.compile(r"^if \(!?rt::order_here<rt::CmpOp::\w+>\((?!.*\btruth\d.*\btruth\d).+, truth\d+\)\) \{$"),   # answered by an ordering
             re.compile(r"^if \(!?rt::in_here<(true|false)>\((?!.*\btruth\d.*\btruth\d).+, truth\d+\)\) \{$"),    # by two strs' membership
             re.compile(r"^truth\d+ = !?rt::is_here\((?!.*\btruth\d).+\);$"),                 # by an identity
-            re.compile(r"^t\d+ = Ref::steal\(rt::boolean\(!?truth\d+\)\);$"))                # made into the object a program keeps
+            re.compile(r"^t\d+ = Ref::steal\(rt::boolean\(!?truth\d+\)\);$"),                # made into the object a program keeps
+            # by the comparison that ends a stretch of doubles in machine locals (pipeline/l3/doubles.py): two machine doubles,
+            # each a temporary of the stretch or a constant, compared as CPython compares two floats
+            re.compile(r"^truth\d+ = (f_dt\d+|-?0x[0-9a-f.]+p[+-]\d+) (==|!=|<|<=|>|>=) (f_dt\d+|-?0x[0-9a-f.]+p[+-]\d+);$"))
 
 
 def _cases() -> list[str]:
