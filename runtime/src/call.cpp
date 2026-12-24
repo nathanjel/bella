@@ -335,8 +335,10 @@ Ref make_function(const Code& code, Ref (*entry)(PyFunction*, Args), Module* m, 
 void bind(PyFunction* fn, Args args, std::initializer_list<Ref*> params) {
     const Code& c = *fn->code;
     Ref* const* slot = params.begin();            // the generated call's own array: no copy (RL-1086)
-    auto n = static_cast<std::size_t>(c.argcount);
+    // The factory for <genexpr> binds both the iterable and its iterator (i_genexpr),
+    // although only the iterable counts towards co_argcount (RL-1424).
     auto nkwonly = static_cast<std::size_t>(c.kwonlyargcount);
+    std::size_t n = params.size() - nkwonly - c.varargs - c.varkw;
     std::size_t total = n + nkwonly;
     // the function's own __qualname__ (func_qualname), which functools.wraps, _wrap and an assignment change (RL-1060)
     const Str* own = fn->qualname.get().is_unset() ? nullptr : as_str(fn->qualname.get());

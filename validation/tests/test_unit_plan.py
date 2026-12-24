@@ -323,3 +323,22 @@ def test_unplanned_operation_has_no_printer_fallback() -> None:
     forged = replace(src, context=replace(src.context, code=source), operations=replace(src.operations, rows=rows))
     with pytest.raises(Unsupported, match="Unplanned"):
         B.Lower(forged, control, {}).build()
+
+
+def test_genexpr_public_parameters() -> None:
+    pair = plan("g = (y for y in ())")
+    _, unit = pair
+    _, gen = unit.functions
+    frame = gen.frame
+    iterable, iterator = frame.params
+    assert iterable.public == ".0" and iterator.name.startswith("_loopit")
+    assert iterator.public is None
+    _, factory = gen.entries
+    binding, = (a for a in factory.actions if a.kind == "factory-arguments")
+    assert binding.names == (iterable.name, iterator.name)
+    assert frame.names == (".0", "y")
+    assert frame.slots == (0, 2)
+    assert gen.record.positional == 1
+    leaked = replace(frame, names=(".0", iterator.name, "y"))
+    reject(pair, change(unit, gen, replace(gen, frame=leaked)),
+           change(unit, gen, replace(gen, record=replace(gen.record, positional=2))))

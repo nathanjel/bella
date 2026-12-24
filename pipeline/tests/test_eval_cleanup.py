@@ -91,7 +91,7 @@ def _program(name: str) -> str:
     return "# mypy: ignore-errors\n" + source
 
 
-@pytest.mark.parametrize("name", ["basic", "depth", "failure", "classes", "state", "names"])
+@pytest.mark.parametrize("name", ["basic", "depth", "failure", "classes", "state", "names", "unstarted"])
 def test_eval2(name: str, tmp_path: Path) -> None:
     program = tmp_path / "prog.py"
     program.write_text(_program(name))

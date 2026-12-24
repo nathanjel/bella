@@ -1,0 +1,12 @@
+{
+ "case": "C-3-125_a_target_list_with_no_targets.py",
+ "clause": "C-3-125",
+ "spec": "section 3 (assignment to a target list: one with no targets takes an iterable of no items)",
+ "status": "P1",
+ "source": "Python/codegen.c (codegen_assign and codegen_for: UNPACK_SEQUENCE with a count of 0), Python/bytecodes.c",
+ "recorded_with": "3.15.2",
+ "authoritative": true,
+ "stdout": "  the generator is closed or ended\nan empty list, an empty tuple, an empty iterator and an ended generator: taken\na list of one ValueError\na tuple of two ValueError\nan iterator of one ValueError\nan iterable of none: made 1 asked 1\nan iterable of three: ValueError made 1 asked 1 left [6, 7]\nan int: TypeError\ninside another target list: 1\nthe second of two holds one: ValueError\na for statement's target: 3\nits second item holds one: ValueError 4\n",
+ "stderr": "",
+ "exit_code": 0
+}

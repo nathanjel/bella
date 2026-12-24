@@ -574,7 +574,10 @@ class Emitter:
             assert isinstance(source, Arg) and isinstance(star, Arg) and not isinstance(targets, Arg)
             arr = self.unpack = self.aux("u")
             obj = self.argument(source, "")
-            self.add(indent, f"{{ Ref {arr}[{len(targets)}]; rt::unpack({obj}, {arr}, {star.key});")
+            if targets:
+                self.add(indent, f"{{ Ref {arr}[{len(targets)}]; rt::unpack({obj}, {arr}, {star.key});")
+            else:                                    # no targets: an array of none is no span's source (RL-1425)
+                self.add(indent, f"{{ rt::unpack({obj}, std::span<Ref>{{}}, {star.key});")
             return indent + 1
         caught = ""
         if step.error:

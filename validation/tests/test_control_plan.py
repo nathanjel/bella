@@ -252,3 +252,19 @@ def test_slot_exit_outside_typed_splice() -> None:
         with pytest.raises(InvalidControl):
             check(replace(inputs, fragments=(crossed,)),
                   replace(p, splices=(replace(splice, after=(cut, after.label)),)))
+
+
+@pytest.mark.parametrize("exit_", ("break", "continue"))
+def test_leaving_finally(exit_: str) -> None:
+    with patch("pipeline.l1.frontend.check_finally"):
+        for loop in ("for x in a:", "while a:"):
+            for body in ("b()", "yield b"):
+                with pytest.raises(InvalidControl, match=rf"{exit_} leaving finally"):
+                    plans(f"{loop}\n    try: {body}\n    finally: {exit_}")
+        plans(f"try: a()\nfinally:\n    for x in b: {exit_}")
+
+
+def test_return_in_finally() -> None:
+    with patch("pipeline.l1.frontend.check_finally"):
+        plans("try: a()\nfinally: return b")
+        plans("for x in a:\n    try: b()\n    finally: return x")

@@ -584,7 +584,12 @@ class _Simulation:
         implicit: list[C.Event] = []
         route = self.n.jumps.get((p, state.copies))
         for edge in state.exits:
-            key = edge.path, state.copies
+            # An outer loop or try belongs only to the finally copies that
+            # enclose it. A return may unwind past a copy, a loop jump may not.
+            copies = state.copies[:edge.path.count("finalbody")]
+            if edge.kind in ("loop", "finally") and isinstance(s, (G.Break, G.Continue)):
+                need(copies == state.copies, f"{type(s).__name__.lower()} leaving finally")
+            key = edge.path, copies
             if edge.kind in ("restore", "pop-row"):
                 writes.append(edge)
             elif edge.kind == "target":

@@ -200,16 +200,18 @@ class Literals:
 
 def _frame(c: G.Code, src: C.Inputs, plan: C.Plan, macros: frozenset[str]) -> Frame:
     layout = src.context.layout
-    params = tuple(Parameter(x.name, x.public or x.name, kind)
+    # In a genexpr CPython passes only the iterable. The extra iterator is
+    # received by the factory but does not occupy a public local.
+    params = tuple(Parameter(x.name, x.public if c.name == "<genexpr>" else x.public or x.name, kind)
                    for kind in ("positional-only", "positional-or-keyword", "keyword-only", "*args", "**kwargs")
                    for x in c.params if x.kind == kind)
     meta = dict(c.meta)
     hidden = meta.get("hidden")
     skip = hidden if isinstance(hidden, frozenset) else frozenset()
     varnames, cellvars = meta.get("co_varnames"), meta.get("co_cellvars")
-    public = {p.public: p.name for p in params}
+    public = {p.public: p.name for p in params if p.public is not None}
     reserved = skip.union(p.name for p in params)
-    variables = [p.public for p in params]
+    variables = list(public)
     variables.extend(n for n in (varnames if isinstance(varnames, tuple) else c.varnames) if n not in reserved)
     cells = tuple(n for n in (cellvars if isinstance(cellvars, tuple) else c.cellvars) if n not in skip)
     free = tuple(n for n in c.freevars if n not in skip)
@@ -230,7 +232,7 @@ def _frame(c: G.Code, src: C.Inputs, plan: C.Plan, macros: frozenset[str]) -> Fr
 
 
 def _record(inputs: U.Inputs, c: G.Code, parents: tuple[G.Code, ...], shown: bool, inline: bool) -> U.CodeRecord:
-    kinds = [p.kind for p in c.params]
+    kinds = [p.kind for p in c.params if c.name != "<genexpr>" or p.public is not None]
     pos = sum(k.startswith("positional") for k in kinds)
     star = "*args" in kinds
     kw = "**kwargs" in kinds

@@ -1,0 +1,28 @@
+none = ()
+one = (y for y in none)
+three = (a + b + c for a in none for b in none for c in none)
+filtered = (y for y in none if y)
+outer = ((x + y for y in none) for x in (1,))
+inner = next(outer)
+
+
+def capture(left, right):
+    return (left + x + right for x in none)
+
+
+closed = capture(1, 2)
+
+
+class C:
+    member = (v for v in none)
+
+
+def regular(_loopit3, /, *args, k=1, **kw):
+    yield _loopit3
+
+
+ordinary = regular(1)
+identity = lambda a, /, *, b: a + b
+inlined = [x for x in none], {x for x in none}, {x: x for x in none}
+codes = (one.gi_code, three.gi_code, filtered.gi_code, outer.gi_code, inner.gi_code,
+         closed.gi_code, C.member.gi_code, ordinary.gi_code, identity.__code__)

@@ -426,7 +426,7 @@ class Pool(Symbols):
 
 def record(module: G.Module, src: C.Inputs, f: F.Frame, p: Policy, parent: str, nested: bool) -> CodeRecord:
     c = src.context.code
-    kinds = [a.kind for a in f.params]
+    kinds = [a.kind for a in f.params if a.public is not None]
     posonly = kinds.count("positional-only")
     pos = posonly + kinds.count("positional-or-keyword")
     star, kw = "*args" in kinds, "**kwargs" in kinds

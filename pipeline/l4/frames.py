@@ -10,7 +10,7 @@ from pipeline.l4 import control as C
 @dataclass(frozen=True)
 class Parameter:
     name: str
-    public: str
+    public: str | None
     kind: str
 
 
@@ -53,19 +53,21 @@ class Entry:
 def frame(inputs: C.Inputs, plan: C.Plan, local: dict[str, str]) -> Frame:
     c, layout = inputs.context.code, inputs.context.layout
     order = ("positional-only", "positional-or-keyword", "keyword-only", "*args", "**kwargs")
-    params = tuple(Parameter(p.name, p.public or p.name, p.kind)
-                   for p in sorted(c.params, key=lambda p: order.index(p.kind)))
     meta = dict(c.meta)
     hidden = meta.get("hidden")
     hidden_names: frozenset[str] = hidden if isinstance(hidden, frozenset) else frozenset()
+    # A generator's hidden arguments without an alias are stack values.
+    # Keep both physical arguments, but only the iterable has a public name (.0).
+    params = tuple(Parameter(p.name, p.public or (None if c.kind == "generator" and p.name in hidden_names else p.name), p.kind)
+                   for p in sorted(c.params, key=lambda p: order.index(p.kind)))
     co_vars, co_cells = meta.get("co_varnames"), meta.get("co_cellvars")
     variables = co_vars if isinstance(co_vars, tuple) else c.varnames
-    public = {p.name: p.public for p in params}
+    public = {p.name: p.public for p in params if p.public is not None}
     names = (*public.values(), *(n for n in variables if n not in public and n not in hidden_names))
     cells = tuple(n for n in (co_cells if isinstance(co_cells, tuple) else c.cellvars) if n not in hidden_names)
     free = tuple(n for n in c.freevars if n not in hidden_names)
     visible = (*names, *(n for n in cells if n not in names), *free)
-    internal = {p.public: p.name for p in params}
+    internal = {alias: name for name, alias in public.items()}
     deref = {*c.cellvars, *c.freevars}
     indices = {n: 2 * i + (n in deref) for i, n in enumerate(layout.frame)}
     slots = tuple(indices.get(internal.get(n, n), -1) for n in visible)

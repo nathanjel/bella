@@ -1,0 +1,60 @@
+class Watch:
+    def __init__(self, label):
+        self.label = label
+
+    def __del__(self):
+        print("drop", self.label)
+
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        raise StopIteration
+
+
+class Source(Watch):
+    def __iter__(self):
+        return iter([1, Watch("first"), Watch("second")])
+
+
+def gen(a, b, *, c):
+    print("entered")
+    yield a, b, c
+
+
+def make(kind):
+    if kind == "shared":
+        return (x for x in Watch("both"))
+    if kind == "separate":
+        return (x for x in Source("source"))
+    if kind == "closure":
+        return ((lambda: x + kind) for x in Source("source") if x)
+    return gen(Watch("a"), Watch("b"), c=Watch("c"))
+
+
+for kind in ("shared", "separate", "closure", "function"):
+    for action in ("throw", "instance", "stop", "close", "send", "start"):
+        print(kind, action)
+        g = make(kind)
+        try:
+            if action == "throw":
+                g.throw(KeyError)
+            elif action == "instance":
+                g.throw(KeyError())
+            elif action == "stop":
+                g.throw(StopIteration)
+            else:
+                if action == "send":
+                    try:
+                        g.send(1)
+                    except TypeError:
+                        print("rejected")
+                if action == "start":
+                    next(g, None)
+                    print("started")
+                g.close()
+                print("closed")
+        except (KeyError, StopIteration) as exc:
+            print("caught", type(exc).__name__)
+        print("done")
+        del g

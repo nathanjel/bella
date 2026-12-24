@@ -35,6 +35,7 @@ import types
 import warnings
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from opcode import opmap
 from typing import Any
 
 from pipeline.l1 import eval1 as E1
@@ -615,6 +616,10 @@ class _Translator:
         first = code.first_line or line
         param_names = {p.name for p in code.params}
         hidden = _hidden(code)
+        if code.name == "<genexpr>":
+            # Reserve the load/store pair that _genexpr_stack moves across generator creation.
+            iterator = code.params[1].name
+            self.out.add(body_indent, f"{iterator} = {iterator}", first)
         for n in sorted(hidden):
             self.out.add(body_indent, f"{RESERVED}live{n} = {n in param_names}", first)
         declared = [n for n in (*code.varnames, *code.cellvars) if n not in param_names]
@@ -832,7 +837,8 @@ class _Translator:
             case G.Unpack(targets, value, star):
                 before = len(targets) if star < 0 else star
                 after = -1 if star < 0 else len(targets) - star - 1
-                names = ", ".join(a(t) for t in targets) + ("," if len(targets) == 1 else "")
+                # no targets: the host's own empty target list, which takes the empty list `unpack` gives (RL-1425)
+                names = (", ".join(a(t) for t in targets) + ("," if len(targets) == 1 else "")) or "()"
                 add(indent, f"{names} = {RESERVED}R.unpack({a(value)}, {before}, {after})", line)
                 if isinstance(value, G.Temp):
                     add(indent, f"del {a(value)}", line)
@@ -1141,6 +1147,26 @@ def _fix_lines(tree: ast.AST, linemap: list[int]) -> None:
                 setattr(node, "end_lineno", node.lineno)  # noqa: B010
 
 
+def _genexpr_stack(code: types.CodeType) -> types.CodeType:
+    """Keep the iterator on the host stack until first resume (RL-1423).
+
+    An unstarted throw skips even the outermost handler. The host unwinds the
+    stack but keeps the arguments in the traceback, including the iterable .0.
+    Move just the iterator's load before RETURN_GENERATOR, emptying its slot.
+    The store puts it back on normal entry. Instruction offsets outside this
+    prologue stay fixed, including cell setup and all the body's exception edges.
+    """
+    raw = code.co_code
+    start = bytes((opmap["RETURN_GENERATOR"], 0, opmap["POP_TOP"], 0, opmap["RESUME"], 0, opmap["CACHE"], 0))
+    load = bytes((opmap["LOAD_FAST"], 1))
+    store = bytes((opmap["STORE_FAST"], 1))
+    at = raw.find(start + load + store)
+    if at < 0 or at % 2:
+        raise Unsupported("eval2: unexpected generator expression prologue")
+    moved = bytes((opmap["LOAD_FAST_AND_CLEAR"], 1)) + start
+    return code.replace(co_code=raw[:at] + moved + raw[at + len(moved):], co_stacksize=max(code.co_stacksize, 2))
+
+
 def _check_slots(code: types.CodeType, codes: dict[str, G.Code], unchecked: frozenset[str] = frozenset()) -> types.CodeType:
     """Checks every nested code object against its L2 code, and gives it CPython's names."""
     consts = tuple(_check_slots(c, codes, unchecked) if isinstance(c, types.CodeType) else c for c in code.co_consts)
@@ -1154,6 +1180,8 @@ def _check_slots(code: types.CodeType, codes: dict[str, G.Code], unchecked: froz
     want = (l2.varnames, l2.cellvars, l2.freevars)
     if l2.kind not in ("coroutine", "async generator") and code.co_name not in unchecked and host != want:
         raise SlotMismatch(f"{l2.qualname}: the host compiled {host}, L2 says {want}")
+    if l2.name == "<genexpr>":
+        code = _genexpr_stack(code)
     # a parameter's public name (an annotate function's `format` for its `.format`) stands in co_varnames, as CPython's does,
     # unless a cell or free variable of the code has that name too: CPython keeps the two symbols apart, but a host code object
     # made through replace() would merge them into one cell, so the hidden name stays there (eval2 alone; the runtime has both)
