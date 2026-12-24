@@ -310,7 +310,7 @@ class Emitter:
         if type(value) is complex:
             parts = ", ".join(_double(part) for part in (value.real, value.imag))
             return self.lazy(constant_key(value), f"rt::complex_constant({parts})")
-        if type(value) is tuple and all(_supported_constant(v) for v in value):
+        if type(value) is tuple and all(C.supported_constant(v) for v in value):
             # a tuple of constants (a folded one): equal tuples of one module are one object, keyed as CPython keys them
             items = ", ".join(self.const(v) for v in value)
             return self.lazy(constant_key(value), f"rt::tuple_new({{{items}}}).release()")
@@ -535,7 +535,6 @@ class Emitter:
         self.brokes = 0                          # the flags of a break that looks: their own numbers, the others keep theirs
         self.exception_copy = 0                  # inside a finally block's copy for the exception (exception_copy_of)
         self.flat = False
-        self.marked = False                      # the frame is a MarkedFrameGuard: each return is marked (typed bodies)
         # PEP 709: an inlined comprehension runs in its enclosing frame, so its lines are that frame's (a warning's stacklevel, a
         # traceback through the enclosing call); its own record is not on the frame chain (review G15 #2)
         self.inlined = bool(dict(c.meta).get("inlined", False)) and not (self.prelude or self.unseen)
@@ -557,8 +556,8 @@ class Emitter:
                 raise
             except Exception as exc:
                 raise RuntimeError(f"L4 operations checker failed for {c.qualname}") from exc
-        inputs = C.Inputs(self.context, self.operations, fragments, self.looks, counted_on(), fn.first,
-                          id(c) in self.eligible, self.certificates.get(id(c)))
+        inputs = C.Inputs(self.context, self.operations, fragments, self.looks, counted_on(), entry, self._shown(c),
+                          entries_on(), fn.first, id(c) in self.eligible, self.certificates.get(id(c)))
         self.control = C.control(inputs)
         if check_layout_on():
             from validation import control as validator
@@ -568,6 +567,11 @@ class Emitter:
                 raise
             except Exception as exc:
                 raise RuntimeError(f"L4 control checker failed for {c.qualname}") from exc
+        self.native = self.control.native
+        self.copies: tuple[bool, ...] = ()
+        self.flags: dict[L.Path, str] = {}
+        self.caught: dict[L.Path, str] = {}
+        self.loop_names: dict[L.Path, _Exit] = {}
         self.counters = {fn.first.words.producer: 0} if fn.first else {}
         frame_locals = self.frames[id(c)] = self.plan.frame
         self.vars = fragments[0].locals if fragments else {n: cpp_name(n) for n in frame_locals}
@@ -639,9 +643,8 @@ class Emitter:
         # a function with no try or with statement (one with a typed body has none): the emitter writes its every normal exit
         # and marks it (MarkedFrameGuard, runtime.hpp: no std::uncaught_exceptions at entry and exit); the frontend's stack
         # values have a guard of their own that asks, so a function with any keeps FrameGuard
-        self.marked = entry.marked if entry else (not stack and entries_on() and c.kind in ("function", "lambda")
-                                                   and self._shown(c) and not _has_try(c.body))
-        self.out.append(f"    rt::{'MarkedFrameGuard' if self.marked else 'FrameGuard'} frame({fn.cname}, M{guard});")
+        assert self.native
+        self.out.append(f"    rt::{'MarkedFrameGuard' if self.native.marked else 'FrameGuard'} frame({fn.cname}, M{guard});")
         if c.kind == "classbody":
             self.out.append("    frame.ns = ns;                             // what locals() is in a class body")
         # the frontend's variables for what CPython keeps on its stack, and a list, set or dict
@@ -667,7 +670,7 @@ class Emitter:
                 self.out.append(f"    throw rt::NotImplemented({c_string(f'running the {c.kind} {c.qualname} (step 3b: generators)')});")
                 self.out.append("}")
                 return self.out
-        if self.plan.pending:
+        if self.native.pending:
             self.out.append("    Ref ret;                                   // a return's value while finally blocks run")
         if self.control.entry_look:
             self.add(1, "BELLA_LOOK();")
@@ -675,10 +678,7 @@ class Emitter:
             self.typed_region(c.body, fragments[0])
         else:
             self.region(c.body, 1, fragments)
-        if G.falls_through(c.body):
-            if self.marked:
-                self.out.append("    frame.returning();")
-            self.out.append("    return rt::none_ref();")
+        self.events(self.native.fall, 1)
         self.out.append("}")
         return self.out
 
@@ -1060,7 +1060,12 @@ class Emitter:
             if k == 0 and declare:
                 self.add(indent, declare)
             s = body[k]
-            if isinstance(node, int):
+            site = (*path, k), self.copies
+            if self.native and isinstance(s, G.Try):
+                self.protected(self.native.tries[site], s, site[0], indent)
+            elif self.native and isinstance(s, (G.Return, G.Raise, G.Break, G.Continue, G.EndLoop)):
+                self.events(self.native.jumps[site], indent, source=s)
+            elif isinstance(node, int):
                 self.stmt(s, indent, occurrence=(*path, k))
             elif isinstance(node, C.SlotExit):
                 self.add(indent, self.boxed(self.operations.rows[*path, k]))
@@ -1097,8 +1102,6 @@ class Emitter:
             elif isinstance(node, C.Loop):
                 assert isinstance(s, G.Loop)
                 self.loop(node, s, indent)
-            elif node.kind == "return":
-                self.stmt(s, indent, returning=node.drops)
             else:
                 loop = self.exits[-1]
                 for n in node.drops:
@@ -1176,7 +1179,14 @@ class Emitter:
         self.add(indent, "}")
 
     def loop(self, node: C.Loop, s: G.Loop, indent: int) -> None:
-        edge = self.plan.loops[self.plan.index[id(s)]]
+        path = self.plan.index[id(s)]
+        if self.native:
+            native = self.native.loops[path, self.copies]
+            unwind, folded, looking = native.cleanup, False, native.looking
+        else:
+            edge = self.plan.loops[path]
+            unwind, folded = edge.unwind, edge.folded
+            looking = node.looking_break and not self.exception_copy
         ended = self.aux("ended") if node.otherwise else None
         if ended and self.flat:
             self.int_slots.append(ended)
@@ -1188,7 +1198,9 @@ class Emitter:
         # a break CPython compiles backward looks after the unwinding, at the jump; here that is after the loop,
         # outside the handler's catch, before the else test and what follows (the flag says which break left).
         # A loop in a finally block has two copies here as in CPython; in the exception's, its breaks jump forward
-        if node.looking_break and not self.exception_copy:
+        if self.native:
+            self.loop_names[path] = loop
+        if looking:
             self.brokes += 1
             loop.broke = f"broke{self.brokes}"
             if self.flat:
@@ -1197,7 +1209,7 @@ class Emitter:
             else:
                 self.add(indent, f"bool {loop.broke} = false;")
         inner = indent
-        if edge.unwind and not edge.folded:
+        if unwind and not folded:
             self.add(indent, "try {")
             inner += 1
         self.add(inner, "for (;; BELLA_LOOK()) {" if turns else "for (;;) {")
@@ -1205,11 +1217,11 @@ class Emitter:
         self.block(s.body, inner + 1)
         self.exits.pop()
         self.add(inner, "}")
-        if edge.folded:
-            self.drops.setdefault(self.cur, _Drops()).loops.extend(edge.unwind)
-        elif edge.unwind:
+        if folded:
+            self.drops.setdefault(self.cur, _Drops()).loops.extend(unwind)
+        elif unwind:
             self.add(indent, "} catch (...) {")
-            self.out.extend(self.clear_slots(edge.unwind, indent + 1))
+            self.out.extend(self.clear_slots(unwind, indent + 1))
             self.add(indent + 1, "throw;")
             self.add(indent, "}")
         if loop.broke:
@@ -1219,7 +1231,147 @@ class Emitter:
             self.block(s.orelse, indent + 1)
             self.add(indent, "}")
 
-    def stmt(self, s: G.Stmt, indent: int, words: tuple[str, ...] = (), returning: tuple[int, ...] | None = None,
+    def events(self, route: C.Route, indent: int, *, source: G.Stmt | None = None,
+               exc: str = "", raised: str = "", matched: str = "") -> None:
+        assert self.native
+        for e in route:
+            p = e.path
+            match e.kind:
+                case "destroy" | "pop" | "escape" | "loop" | "handlers" | "finally":
+                    continue                     # implicit on the C++ transfer
+                case "arrive":
+                    self.add(indent, f"frame.arrived({exc});                     // recorded where it arrived (RL-221)")
+                case "clear":
+                    self.out.extend(self.clear_slots(e.drops, indent))
+                case "handling":
+                    self.add(indent, f"rt::Handling {self.aux('h')}({exc}.exc);")
+                case "raised":
+                    self.add(indent, f"{raised} = true;")
+                case "matches":
+                    self.add(indent, f"bool {matched} = rt::exception_matches({exc}.exc.get(), t{e.drops[0]}.get());")
+                case "bare":
+                    self.add(indent, f"bool {matched} = true;")
+                case "bind" | "unbind":
+                    value = f"Ref::share({exc}.exc.get())" if e.kind == "bind" else "Ref::share(rt::None())"
+                    self.add(indent, self.boxed(self.native.targets[p].store, value))
+                case "delete":
+                    self.add(indent, self.boxed(self.native.targets[p].delete))
+                case "throw":
+                    self.add(indent, "throw;")
+                case "rethrow":
+                    self.add(indent, f"rt::rethrow({exc});")
+                case "cancel":
+                    self.add(indent, f"if ({self.flags[p]} == {e.reason}) ret = Ref{{}};")
+                case "goto":
+                    flag = self.flags[p]
+                    self.add(indent, f"{flag} = {e.reason}; goto {flag}_end;")
+                case "exhausted" | "look":
+                    loop = self.loop_names[p]
+                    name = loop.ended if e.kind == "exhausted" else loop.broke
+                    self.add(indent, f"{name} = true;")
+                case "break" | "continue":
+                    self.add(indent, e.kind + ";")
+                case "mark":
+                    self.add(indent, "frame.returning();")
+                case "save" | "return":
+                    assert isinstance(source, G.Return)
+                    self.add(indent, ("ret = " if e.kind == "save" else "return ") + self.take(source.value) + ";")
+                case "take":
+                    self.add(indent, "return ret;")
+                case "none":
+                    self.add(indent, "return rt::none_ref();")
+                case "reraise":
+                    self.add(indent, "rt::reraise();")
+                    return                      # the suffix describes the implicit unwind
+                case "cause" | "raise":
+                    assert isinstance(source, G.Raise)
+                    cause = "true" if e.kind == "cause" else "false"
+                    self.add(indent, f"rt::raise_type({self.atom(source.exc)}, {self.atom(source.cause)}, {cause});")
+                    return
+                case _:
+                    raise AssertionError(e.kind)
+
+    def protected(self, t: C.Protected, s: G.Try, p: L.Path, indent: int) -> None:
+        level = indent
+        if t.normal:
+            flag = self.flags[p] = self.aux("fin")
+            self.add(indent, "{")
+            self.add(indent + 1, f"int {flag} = 0;                            // how the try was left")
+            self.add(indent + 1, "try {")
+            level += 2
+        if t.catch:
+            raised, exc = self.aux("raised"), self.aux("e")
+            if t.otherwise == "success":
+                self.add(level, f"bool {raised} = false;")
+            self.add(level, "try {")
+            self.region(s.body, level + 1)
+            self.add(level, f"}} catch (rt::PyError& {exc}) {{")
+            self.events(t.catch, level + 1, exc=exc, raised=raised)
+            self.caught[p] = exc
+            self.chain(t, s, 0, exc, level + 1)
+            self.add(level, "}")
+            if t.otherwise == "success":
+                self.add(level, f"if (!{raised}) {{")
+                self.region(s.orelse, level + 1)
+                self.add(level, "}")
+        else:
+            self.add(level, "{")
+            self.region(s.body, level + 1)
+            self.add(level, "}")
+        if t.normal:
+            assert t.exceptional
+            exc = self.aux("e")
+            self.add(indent + 1, f"}} catch (rt::PyError& {exc}) {{")
+            self.events(t.final, level, exc=exc)
+            self.add(level, "{")
+            previous = self.copies
+            self.copies = t.exceptional[1]
+            self.region(s.finalbody, level + 1)
+            self.add(level, "}")
+            self.events(t.rethrow, level, exc=exc)
+            self.add(indent + 1, "}")
+            self.add(indent + 1, f"{flag}_end:")
+            self.add(indent + 1, "try {" if t.cancel else "{")
+            self.copies = t.normal[1]
+            self.region(s.finalbody, level)
+            self.copies = previous
+            if t.cancel:
+                self.add(indent + 1, "} catch (...) {")
+                self.events(t.cancel, level)
+            self.add(indent + 1, "}")
+            for reason, route in t.dispatch:
+                self.add(indent + 1, f"if ({flag} == {reason}) {{")
+                self.events(route, level)
+                self.add(indent + 1, "}")
+            self.add(indent, "}")
+
+    def chain(self, t: C.Protected, s: G.Try, i: int, exc: str, indent: int) -> None:
+        if i == len(t.handlers):
+            self.events(t.unmatched, indent, exc=exc)
+            return
+        h = t.handlers[i]
+        clause = s.handlers[int(h.path[-1])]
+        self.add(indent, "{")
+        self.region(clause.match, indent + 1)
+        matched = self.aux("h")
+        self.events(h.match, indent + 1, exc=exc, matched=matched)
+        self.add(indent + 1, f"if ({matched}) {{")
+        self.events(h.bind, indent + 2, exc=exc)
+        if h.failure:
+            self.add(indent + 2, "try {")
+            self.region(clause.body, indent + 3)
+            self.add(indent + 2, "} catch (...) {")
+            self.events(h.failure, indent + 3)
+            self.add(indent + 2, "}")
+        else:
+            self.region(clause.body, indent + 2)
+        self.events(h.normal, indent + 2)
+        self.add(indent + 1, "} else {")
+        self.chain(t, s, i + 1, exc, indent + 2)
+        self.add(indent + 1, "}")
+        self.add(indent, "}")
+
+    def stmt(self, s: G.Stmt, indent: int, words: tuple[str, ...] = (),
              occurrence: L.Path | None = None) -> None:
         # A protected subscript cannot inherit a different occurrence's output,
         # even on malformed input that bypassed wf2 and shared the Let.
@@ -1238,7 +1390,10 @@ class Emitter:
                     self.add(indent + 1, f"{self.argument(t, '')} = std::move({arr}[{i}]);")
                 self.add(indent, "}")
             elif row.helper is not H.OMIT:
-                self.add(indent, self.boxed(row, words=words))
+                if row.helper is H.STAR and self.native:
+                    self.add(indent, self.boxed(row, self.caught[self.native.stars[path, self.copies]]))
+                else:
+                    self.add(indent, self.boxed(row, words=words))
             return
         a = self.atom
         match s:
@@ -1271,25 +1426,13 @@ class Emitter:
                     self.add(indent, f"ret = {self.take(value)};")
                     self.leave(_RETURN, len(self.exits) - 1, indent)
                 else:
-                    if returning is not None:
-                        for n in returning:
-                            self.add(indent, f"{self.tn(n)} = Ref{{}};")
-                    else:
-                        for ex in reversed(self.exits):
-                            if ex.kind == "loop":
-                                for h in ex.holds:
-                                    self.add(indent, f"{self.tn(h)} = Ref{{}};")
-                            else:
-                                self.cleanup_inline(ex, indent)
-                    if self.flat:
-                        self.gen_return(self.take(value), indent)
-                    else:
-                        taken = self.take(value)
-                        # the value an atom's, made without raising after the mark: a temporary moved, a constant shared. A
-                        # constant no build can make stops there by name, which is no return: no mark (review A79)
-                        if self.marked and "rt::unsupported_constant(" not in taken:
-                            self.add(indent, "frame.returning();")
-                        self.add(indent, f"return {taken};")
+                    for ex in reversed(self.exits):
+                        if ex.kind == "loop":
+                            for h in ex.holds:
+                                self.add(indent, f"{self.tn(h)} = Ref{{}};")
+                        else:
+                            self.cleanup_inline(ex, indent)
+                    self.gen_return(self.take(value), indent)
             case G.Raise(exc, cause, has_cause):
                 if exc is None:
                     self.add(indent, "rt::reraise();")
@@ -1330,10 +1473,7 @@ class Emitter:
             self.add(indent, "continue;" if kind == _CONTINUE else "break;")
             return
         assert kind == _RETURN, "a break or continue outside a loop"
-        if self.flat:
-            self.gen_return("std::move(ret)", indent)
-        else:
-            self.add(indent, "return ret;")
+        self.gen_return("std::move(ret)", indent)
 
     def cleanup_inline(self, ex: _Exit, indent: int) -> None:
         if ex.kind == "cleanup":
@@ -1346,15 +1486,14 @@ class Emitter:
             self.add(indent, f"cur1 = {ex.restore};")
 
     def try_(self, s: G.Try, indent: int) -> None:
-        if self.flat and self.plan.index[id(s)] not in self.plan.native:
+        # Generator only. A case label may follow even a non-yielding try.
+        assert self.flat
+        if self.plan.index[id(s)] not in self.plan.native:
             self.flat_try(s, indent)
-            return
-        if self.flat:                            # a case label may follow: what it declares stays in a block of its own
+        else:
             self.add(indent, "{")
             self.plain_try(s, indent + 1)
             self.add(indent, "}")
-            return
-        self.plain_try(s, indent)
 
     def plain_try(self, s: G.Try, indent: int) -> None:
         if not s.finalbody:
@@ -1520,6 +1659,8 @@ class Emitter:
                 fn = self.by_code[key]
                 return f"{fn.cname}, {fn.entry}"
             case "handler":
+                if self.native:
+                    return caught
                 if not self.handling or self.handling[-1] is None:
                     raise AssertionError("prep_reraise_star outside the handler of a try/except*")
                 return self.handling[-1]
@@ -1631,14 +1772,6 @@ def _double(value: float) -> str:
     return f"std::bit_cast<double>({bits:#x}ULL)"
 
 
-def _supported_constant(v: object) -> bool:
-    if v is None or v is Ellipsis or type(v) in (bool, str, bytes, float, complex):
-        return True
-    if type(v) is int:
-        return True
-    return type(v) is tuple and all(_supported_constant(x) for x in v)
-
-
 def _ident(qualname: str) -> str:
     """A qualified name as the readable part of a code record's or function's C++ name: the same on
     every run (a non-ASCII character is its code point), and never with `__`, which C++ reserves
@@ -1674,16 +1807,6 @@ def _nested_codes(body: tuple[G.Stmt, ...]) -> Iterator[G.Code]:
             for h in s.handlers:
                 yield from _nested_codes(h.match)
                 yield from _nested_codes(h.body)
-
-
-def _has_try(body: tuple[G.Stmt, ...]) -> bool:
-    """Whether a `try` stands anywhere in a code's statements (a `with` is one), the code objects inside left out."""
-    for s in body:
-        if isinstance(s, G.Try):
-            return True
-        if isinstance(s, (G.If, G.IfEnd, G.Loop)) and (_has_try(s.body) or _has_try(s.orelse)):
-            return True
-    return False
 
 
 def emit_module(module: G.Module, namespace: str, filename: str, prelude: bool = False, looks: bool = True,

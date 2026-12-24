@@ -7,7 +7,7 @@ rows. Conditional iterator storage is allowed only at its matching step or ABI.
 from __future__ import annotations
 
 from collections.abc import Iterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from pipeline.l2 import grammar as G, wf
 from pipeline.l2.resolve import moved_on_use
@@ -395,3 +395,279 @@ def check(inputs: C.Inputs, plan: C.Plan) -> None:
     need(not v.tails, "slot exit missing or inside a window")
     need(v.paths == plan.blocks.keys(), "unused block")
     need(v.users == v.supplied, "missing or wrong counter words")
+    if ctx.code.kind == "generator":
+        need(plan.native is None, "native claim for a generator")
+    elif plan.native is None:
+        raise InvalidControl("missing native control")
+    else:
+        _Simulation(inputs, plan.native).run()
+
+
+@dataclass(frozen=True)
+class _State:
+    # Throw has one lexical successor, independent of how this block was
+    # entered. A jump first performs explicit cleanup, then C++ unwinds
+    # the scopes between its source and the actual transfer destination.
+    error: C.Route
+    exits: C.Route = ()
+    copies: tuple[bool, ...] = ()
+    handler: Path = ()
+
+    def enter(self, event: C.Event) -> _State:
+        return replace(self, error=(event, *self.error), exits=(event, *self.exits))
+
+
+def _quiet(value: object) -> bool:
+    if type(value) is tuple:
+        return all(map(_quiet, value))
+    return value is None or value is Ellipsis or type(value) in (str, bytes, int, float, complex, bool)
+
+
+class _Simulation:
+    """Check the graph by forward substitution of lexical continuations.
+    Only the nonzero normal reasons use the dispatcher. Follow each from
+    its source all the way to its loop or function, checking intermediate
+    destinations and the lifetime of ret, even in unreachable text."""
+    def __init__(self, inputs: C.Inputs, native: C.Native) -> None:
+        self.inputs, self.n = inputs, native
+        self.layout = inputs.context.layout
+        self.reasons: dict[C.Site, set[int]] = {}
+        self.loops: dict[C.Site, G.Loop] = {}
+        self.targets: set[Path] = set()
+        self.stars: dict[C.Site, Path] = {}
+        self.jumps: set[C.Site] = set()
+        self.blocks: set[C.Site] = set()
+
+    def run(self) -> None:
+        inp, layout, n = self.inputs, self.layout, self.n
+        code = inp.context.code
+        marked = (inp.entry.marked if inp.entry is not None else
+                  bool(inp.entries and inp.shown and not layout.stack and code.kind in ("function", "lambda")
+                       and not any(isinstance(s, G.Try) for b in wf._statement_lists(code.body) for s in b)))
+        need(n.marked == marked and n.pending == layout.pending, "frame and pending declarations")
+        fall: C.Route = ()
+        if G.falls_through(code.body):
+            fall = (C.Event("none"), C.Event("destroy", ("body",)))
+            if marked:
+                fall = (C.Event("mark"), *fall)
+        need(n.fall == fall, "implicit return")
+        need(n.destroy.keys() == layout.scopes.keys(), "native declaration coverage")
+        for path, scope in layout.scopes.items():
+            need(not scope.persistent and n.destroy[path] == tuple(reversed(scope.refs)), "Ref destruction order")
+        escape = C.Event("escape", drops=layout.stack)
+        self.walk(code.body, ("body",), _State((escape,)))
+        need(self.reasons.keys() == n.tries.keys() and self.loops.keys() == n.loops.keys(), "protected coverage")
+        need(self.jumps == n.jumps.keys() and self.blocks == n.unwind.keys(), "completion coverage")
+        need(self.stars == n.stars and self.targets == n.targets.keys(), "handler coverage")
+        need(layout.pending == any(1 in reasons for reasons in self.reasons.values()), "unneeded pending return")
+
+    def ranks(self, route: C.Route) -> tuple[dict[int, int], frozenset[int]]:
+        # Empty RAII slots are harmless, including a slot explicitly cleared
+        # on leaving an inner loop. Only the first clear can release its owner.
+        first: dict[int, int] = {}
+        for event in route:
+            if event.kind == "destroy":
+                drops: tuple[int | str, ...] = self.n.destroy[event.path]
+            elif event.kind == "loop":
+                drops = event.drops
+            else:
+                continue
+            for slot in drops:
+                if isinstance(slot, int):
+                    first.setdefault(slot, len(first))
+        sink = route[-1]
+        entry = self.layout.steps.get(sink.path)
+        return first, entry.before if entry else frozenset()
+
+    def walk(self, body: Body, path: Path, state: _State) -> None:
+        if path in self.layout.scopes:
+            state = state.enter(C.Event("destroy", path))
+        key = path, state.copies
+        self.blocks.add(key)
+        need(self.n.unwind.get(key) == state.error, f"exception destination or cleanup at {path}")
+        first, survives = self.ranks(self.n.unwind[key])
+        for i, s in enumerate(body):
+            p = (*path, i)
+            site = p, state.copies
+            row = self.inputs.operations.rows.get(p)
+            if row and row.helper is H.STAR:
+                need(bool(state.handler), "missing original exception")
+                self.stars[site] = state.handler
+            if isinstance(s, G.Raise) or (row and row.helper.value.raises != "never"):
+                # The cut is after any transfer, before filling a result.
+                # Include borrowed raise operands, and unpack's source.
+                step = self.layout.steps.get(p)
+                if step:
+                    previous = -1
+                    for logical in step.unwind:
+                        slot = self.layout.slots[logical]
+                        if logical in survives:
+                            need(slot not in first, "destroyed owner visible to catch")
+                        else:
+                            rank = first.get(slot, -1)
+                            need(rank > previous, f"missing or out-of-order unwind at {p}")
+                            previous = rank
+            if isinstance(s, (G.If, G.IfEnd)):
+                self.walk(s.body, (*p, "body"), state)
+                self.walk(s.orelse, (*p, "orelse"), state)
+            elif isinstance(s, G.Loop):
+                self.loops[site] = s
+                loop = self.n.loops.get(site)
+                if loop is None:
+                    raise InvalidControl("missing native loop")
+                look = self.inputs.looks and not any(state.copies) and any(
+                    isinstance(j, G.Break) and j.looks for j in _exits(s.body))
+                cleanup = self.layout.loops[p].unwind
+                need(loop.looking == look and loop.cleanup == cleanup, "native loop cleanup or look")
+                error = state.error
+                if cleanup:
+                    error = (C.Event("loop", p, cleanup), *error)
+                inner = replace(state, exits=(C.Event("loop", p), *state.exits), error=error)
+                self.walk(s.body, (*p, "body"), inner)
+                self.walk(s.orelse, (*p, "orelse"), state)
+            elif isinstance(s, G.Try):
+                self.protected(p, s, state)
+            elif isinstance(s, (G.Raise, G.Return, G.Break, G.Continue, G.EndLoop)):
+                self.jumps.add(site)
+                if isinstance(s, G.Raise):
+                    kind = "reraise" if s.exc is None else "cause" if s.has_cause else "raise"
+                    need(self.n.jumps.get(site) == (C.Event(kind), *state.error), "raise and propagation")
+                else:
+                    self.jump(p, s, state)
+
+    def jump(self, p: Path, s: G.Return | G.Break | G.Continue | G.EndLoop, state: _State) -> None:
+        reason = {G.Return: 1, G.Break: 2, G.Continue: 3, G.EndLoop: 4}[type(s)]
+        if isinstance(s, G.Break) and s.looks and self.inputs.looks and not any(state.copies):
+            reason = 5
+        pending = reason == 1 and any(x.kind == "finally" for x in state.exits)
+        writes = [C.Event("save")] if pending else []
+        implicit: list[C.Event] = []
+        route = self.n.jumps.get((p, state.copies))
+        for edge in state.exits:
+            key = edge.path, state.copies
+            if edge.kind == "target":
+                writes.extend((C.Event("unbind", edge.path), C.Event("delete", edge.path)))
+            elif edge.kind == "finally":
+                writes.append(C.Event("goto", edge.path, reason=reason))
+                need(route == (*writes, *implicit), "transfer to finally")
+                need((reason == 1) == pending, "pending return on entry")
+                self.reasons[key].add(reason)
+                route = dict(self.n.tries[key].dispatch).get(reason)
+                writes.clear()
+                implicit.clear()
+            elif edge.kind == "loop":
+                loop = self.loops[key]
+                if reason != 3 and loop.holds:
+                    drops = tuple(self.layout.slots[t.n] for t in loop.holds)
+                    writes.append(C.Event("clear", edge.path, drops))
+                if reason == 1:
+                    continue
+                if reason == 4 and loop.orelse:
+                    writes.append(C.Event("exhausted", edge.path))
+                if reason == 5:
+                    writes.append(C.Event("look", edge.path))
+                writes.append(C.Event("continue" if reason == 3 else "break", edge.path))
+                need(not pending and route == (*writes, *implicit), "loop continuation")
+                return
+            else:
+                implicit.append(edge)
+        if not isinstance(s, G.Return):
+            raise InvalidControl("missing loop destination")
+        if pending:
+            need(self.layout.pending, "missing pending slot")
+            writes.append(C.Event("take"))
+        else:
+            if self.n.marked and (isinstance(s.value, G.Temp) or _quiet(s.value.value)):
+                writes.append(C.Event("mark"))
+            writes.append(C.Event("return"))
+        need(route == (*writes, *implicit), "return transfer or mark")
+
+    def target(self, p: Path, ref: G.NameRef) -> None:
+        # Reuse the independent operations ABI checker. Replace the checked
+        # opaque caught operand by a literal for its ordinary Store rule.
+        from validation.operations import InvalidOperation, _same, _verify
+        self.targets.add(p)
+        target = self.n.targets.get(p)
+        if target is None or not target.store.args or not _same(target.store.args[-1], Arg("caught")):
+            raise InvalidControl("target store")
+        value = G.Const(None)
+        store = replace(target.store, args=(*target.store.args[:-1], Arg("share", value)))
+        for stmt, row in ((G.Store(ref, value), store), (G.Delete(ref), target.delete)):
+            need(row == type(row)(row.helper, row.args), "synthetic row metadata")
+            try:
+                _verify(self.inputs.context, p, stmt, row)
+            except InvalidOperation as exc:
+                raise InvalidControl("target binding ABI") from exc
+
+    def protected(self, p: Path, s: G.Try, outside: _State) -> None:
+        site = p, outside.copies
+        t = self.n.tries.get(site)
+        if t is None:
+            raise InvalidControl("missing try")
+        self.reasons[site] = set()
+        layout = self.layout.native[p]
+        inner = outside
+        if s.finalbody:
+            final = C.Event("finally", p)
+            inner = replace(outside, exits=(final, *outside.exits), error=(final,))
+        body = replace(inner, error=(C.Event("handlers", p),)) if s.handlers else inner
+        self.walk(s.body, (*p, "body"), body)
+        need(t.otherwise == ("success" if s.orelse else "absent"), "else requires body success")
+        self.walk(s.orelse, (*p, "orelse"), inner)
+        need(len(t.handlers) == len(s.handlers), "handler count")
+        throw = C.Event("throw")
+        rethrow = (C.Event("rethrow"),)
+        if s.handlers:
+            caught = [C.Event("arrive"), C.Event("clear", drops=layout.to_handlers)]
+            if s.orelse:
+                caught.append(C.Event("raised"))
+            need(t.catch == (*caught, C.Event("handling")) and t.unmatched == rethrow, "catch entry or no match")
+        else:
+            need(not t.catch and not t.unmatched, "unexpected catch")
+        chain = replace(inner.enter(C.Event("pop", p)), handler=p)
+        for i, clause in enumerate(s.handlers):
+            h = t.handlers[i]
+            hp = (*p, "handlers", i)
+            need(h.path == hp, "clause order")
+            mp = (*hp, "match")
+            self.walk(clause.match, mp, chain)
+            # exception_matches can throw with type still live. On either
+            # boolean result drop it before the bind or next test.
+            chain = chain.enter(C.Event("destroy", mp))
+            if clause.type is not None:
+                slot = (self.layout.slots[clause.type.n],)
+                need(h.match == (C.Event("matches", drops=slot), C.Event("clear", drops=slot)), "type lifetime")
+                need(slot[0] in self.n.destroy[mp], "match failure cleanup")
+            else:
+                need(h.match == (C.Event("bare"),), "bare handler")
+            matched = chain
+            if clause.name is not None:
+                self.target(hp, clause.name)
+                need(h.bind == (C.Event("bind", hp),), "bind target")
+                remove = (C.Event("unbind", hp), C.Event("delete", hp))
+                need(h.normal == (remove if G.falls_through(clause.body) else ()), "normal target deletion")
+                failure = (C.Event("clear", drops=layout.before_delete[i]), *remove, throw)
+                need(h.failure == failure, "exceptional target deletion")
+                matched = replace(chain, error=(*failure, *chain.error), exits=(C.Event("target", hp), *chain.exits))
+            else:
+                need(not (h.bind or h.normal or h.failure), "spurious target")
+            self.walk(clause.body, (*hp, "body"), matched)
+        reasons = sorted(self.reasons[site])
+        need(tuple(k for k, _ in t.dispatch) == tuple(reasons), "completion arms")
+        if not s.finalbody:
+            need(t.normal is t.exceptional is None and not (t.final or t.rethrow or t.cancel), "unexpected finally")
+            return
+        fp = (*p, "finalbody")
+        need(t.final == (C.Event("arrive"), C.Event("clear", drops=layout.to_finally), C.Event("handling"))
+             and t.rethrow == rethrow, "exceptional finally")
+        cold = replace(outside.enter(C.Event("pop", fp)), copies=(*outside.copies, True), handler=())
+        warm = replace(outside, copies=(*outside.copies, False))
+        need(t.exceptional == (fp, cold.copies) and t.normal == (fp, warm.copies), "finally origins")
+        if 1 in reasons:
+            cancel = (C.Event("clear", drops=self.layout.scopes[fp].hidden), C.Event("cancel", p, reason=1), throw)
+            need(t.cancel == cancel, "clear pending value only on returning edge")
+            warm = replace(warm, error=(*cancel, *warm.error))
+        else:
+            need(not t.cancel, "spurious cancellation")
+        self.walk(s.finalbody, fp, cold)
+        self.walk(s.finalbody, fp, warm)

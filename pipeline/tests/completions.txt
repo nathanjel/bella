@@ -1,0 +1,67 @@
+# mypy: ignore-errors
+class Token:
+    def __init__(self, value):
+        self.value = value
+    def __del__(self):
+        print("drop", self.value)
+
+def choose(reason):
+    print("match", reason)
+    if reason == "match":
+        raise KeyError
+    return ValueError
+
+def plain():
+    local = Token("plain")
+    print("fall")
+
+def run(reason, part):
+    for i in (0, Token("iterator")):
+        if i != 0:
+            continue
+        try:
+            try:
+                print("body")
+                if part == "handler":
+                    raise ValueError
+                if part == "body":
+                    ACTION
+            except TypeError:
+                print("wrong")
+            except choose(reason) as target:
+                target = Token("target")
+                print("handler")
+                ACTION
+            except KeyError:
+                print("later")
+            else:
+                print("else")
+                if part == "else":
+                    ACTION
+            finally:
+                print("inner")
+                for j in (0, Token("inside")):
+                    break
+                if reason == "cancel":
+                    raise ArithmeticError
+        finally:
+            print("outer")
+    else:
+        print("exhausted")
+    plain()
+
+for reason in ("fall", "continue", "break", "return", "cancel", "raise", "match", "reraise"):
+    for part in ("body", "handler", "else"):
+        print(reason, part)
+        try:
+            run(reason, part)
+        except BaseException as e:
+            print("caught", type(e).__name__)
+
+try:
+    try:
+        raise ExceptionGroup("eg", [ValueError(), KeyError()])
+    except* ValueError:
+        print("star")
+except ExceptionGroup as eg:
+    print("rest", len(eg.exceptions))

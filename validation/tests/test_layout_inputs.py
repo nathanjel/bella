@@ -37,8 +37,11 @@ def _damage(value: Any) -> Iterator[Any]:
             rest = value.copy()
             del rest[k]
             for bad_key in _damage(k):
-                if not isinstance(bad_key, list):
-                    yield {**rest, bad_key: v}
+                try:
+                    hash(bad_key)
+                except TypeError:  # a list, possibly inside a composite key
+                    continue
+                yield {**rest, bad_key: v}
             for wrong in _damage(v):
                 yield {**rest, k: wrong}
     elif isinstance(value, tuple):

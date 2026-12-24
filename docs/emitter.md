@@ -138,8 +138,8 @@ static Ref f_fib(rt::PyFunction* fn, rt::Args args) {
   same rows. Each printed cache macro still makes a site of its own.
 * A helper has a signature, result kind, failure phase and effects on the frame and
   owners, including possible re-entry. The helper record states `raises`, `reenters`,
-  `ownership` and `frame`. No check derives them and no pass may rely on them until
-  a later step checks them. Its arguments name the actual slots, views,
+  `ownership` and `frame`. Step 5 takes the failure phase as a premise when checking
+  exceptional exits. No check derives these effects from the helper's implementation. Its arguments name the actual slots, views,
   frame variables, literals or pool keys. A literal keeps the original constant, down to
   the sign of a zero and the identity of a NaN. The groups of a call or display say
   which values go together in braces. Pool discovery order can differ from their order
@@ -168,6 +168,21 @@ static Ref f_fib(rt::PyFunction* fn, rt::Args args) {
   No window may straddle a continuation. A nested `Region` can group ordinary rows
   in their original order, without a new entry or a second loop. It has no other arm
   and is used only in tests.
+* Step 5 gives the same plan its `Native` part for a code object that is no generator.
+  A site is the statement path and one bit for each enclosing copy of a `finally`.
+  Even a loop inside two such blocks has its own look decision in each of the four
+  copies. A `Protected` statement gives the two catches where present, its clauses
+  in order, the edge to the `else`, both copies and the continuations after the
+  normal copy. The handler's store and delete have ordinary helper signatures.
+  The original exception for `prep_reraise_star` is named by the enclosing catch.
+* A route lists the actions at a transfer in order. A jump gives the explicit
+  releases and assignments before the transfer, then the scopes C++ leaves.
+  On the way to a normal copy it saves the reason. The continuation for that
+  reason can reach another such copy. Only a return travelling that way uses
+  `ret`. The two ways to finish a return, and a fall through the end of a
+  function, give the mark where the frame guard needs one. A block's exception
+  route gives the unwinding up to the next Python catch or out of the frame.
+  A destruction there stands for all the region's `Ref`s, last declaration first.
 * `BELLA_CHECK_LAYOUT=on` checks the plan the emitter will use (`validation/layout.py`).
   The switch defaults to `off` and accepts only `on` and `off`. The checker reconstructs
   code paths from the module root, takes resume positions from typed selection and checks
@@ -186,6 +201,12 @@ static Ref f_fib(rt::PyFunction* fn, rt::Args args) {
   releases, the loop edges and looks, and the uses of counters against the guards
   and the helper's signature on both sides. The joins table supplies the actual
   splice positions. It checks the shape even of a block that no path reaches.
+  Outside generators the checker follows each jump through the dispatchers.
+  For each operation that can raise it reads the layout's cut after handover
+  and before the result, expands the scope exits and checks the order of the
+  first clears of the live slots. An exception in a handler's test leaves the
+  chain. Each Python catch records arrival before clearing synthetic variables.
+  A cleanup-only catch rethrows without recording a new arrival.
   This checks which helper is called and what it receives. The helper's implementation
   and the spelling of the final C++ remain trusted.
 * A loop with a held iterator and a body that stores synthetic variables gets a cleanup catch
@@ -439,25 +460,23 @@ static Ref f_fib(rt::PyFunction* fn, rt::Args args) {
 
 ### What later steps of the L4 port still have to move
 
-The plan gives individual lists. There is no complete sequence of drops for every edge.
 These choices still belong to `pipeline/backend/cpp.py`.
 
 * The emitter escapes names, allocates globals, constants and interned names, spells slots
   and view reads, orders parameters and encodes a public frame position as twice its index
   plus the cell bit, or −1. It binds arguments, cells and closures, sets up comprehension
-  entries and places owners, references, guards, `StackValues`, `ret` and the implicit return.
+  entries and places owners, references, guards, `StackValues` and the declaration of `ret`.
 * It spells the braces, declarations and labels of the planned branches, loops
   and typed paths and numbers their flags and counters. It prints the operation rows
   for bound tests, move or share, stores and deletes, omitted, held or ordinary
   releases, method helpers, call masks, iterators and closures. It names the unpacking
-  array, supplies the active exception for `prep_reraise_star` and borrows the operands
-  of a raise through the throw.
-* It prints native catches or flat rows from the plan and chooses their scopes,
-  parents and completion flags. It follows exits through them inside out, preserving
-  holds on continue, clearing match results,
-  binding and deleting exception names, restoring handling state, and routing returns
-  directly or through `ret` and a final jump. It reads the planned lists and chooses
-  when to cancel a pending return and when to retain or rethrow an exception.
+  array and spells the planned transfers, catches, borrowed operands of a raise
+  and active exception of a handler.
+* In a generator it still chooses native catches or flat rows, their scopes,
+  parents and completion flags. It follows exits through them inside out,
+  restores handling state and chooses when to cancel a pending return and
+  when to retain or rethrow an exception. This includes a `try` in the
+  generator in which no statement yields.
 * It numbers generator aliases, integer slots and rows. It partitions loop drops around
   final blocks, combines final clears, conditional return cancellation and loop cleanup
   before row clears or escape and stack drops, and chooses None or an empty reference.
@@ -474,8 +493,8 @@ and conditional ownership is explicit. Replay shares wf2's premises and skips un
 steps such as a loop `else` with no end edge. Declarations are checked there too.
 Where a temporary has no reached definition, every slot in that code object keeps
 its logical number. The operations and control checks cover even such text.
-Checking both arms of a window still leaves the choice of exceptional
-copy, emitted names, combined cleanups, helper internals and suspension edges to establish.
+The checks leave emitted names, helper internals, combined generator
+cleanups and suspension edges to establish.
 Generator rows rely on empty inactive slots, nesting and D-10. Byte comparison tests only the
 chosen configuration.
 
