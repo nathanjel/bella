@@ -83,6 +83,8 @@ make bench              phase 2's benchmark set vs the boxed baseline at phase 1
 make check              closure, targets-closure, lint, test, verify, probes, slice, int-test, float-diff, object-test, targets-check,
                         staging-check, eval1-corpus, eval2-corpus, compiled-corpus, targets-eval1, targets-eval2 (CI)
 make checks             the same without the two closure steps
+make checks-rest        the checks but the tests and the compiled corpus (CI's third part; `BELLA_TEST_SHARD=k/n make test`
+                        runs the k-th of n parts of the test files)
 ```
 
 `make check` runs the two closure steps first (they write the locks the others read), then the
@@ -102,7 +104,8 @@ a name was added, and then also the tests that hold a stop by name, since one of
 held this one (`pytest pipeline/tests -k "stops or refused or absent or stop or lacks"`, about four
 minutes); `make targets-compiled` when the runtime changed. A new case joins a baseline on
 the strength of its own run. CI runs the smoke job on a push and the full check every night on
-main's head (02:00 UTC; also on demand, "Run workflow"; a pull request runs the smoke job only); a green night
+main's head (02:00 UTC; also on demand, "Run workflow"; a pull request runs the smoke job only; each as parts side by
+side since 2026-12-24, a hosted runner's job ending after six hours); a green night
 moves the tag `nightly-green` to the commit it checked. Before starting work, read the last
 night's result (`gh run list --workflow ci.yml --event schedule --limit 3`): a red night is fixed
 first, by focused runs over that day's commits. A gate claim ("all six targets agree") still gets

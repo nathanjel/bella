@@ -14,7 +14,7 @@ XDIST    = $(shell $(PY) -c "import xdist" 2>/dev/null && echo "-n $(JOBS)")
 CHECKS   = lint test verify probes slice int-test float-diff object-test targets-check staging-check \
            eval1-corpus eval2-corpus compiled-corpus targets-eval1 targets-eval2 targets-compiled
 
-.PHONY: help prune-builds test selftest closure record verify check-conformance probes slice emitted-text int-test float-diff object-test \
+.PHONY: help prune-builds test checks-rest selftest closure record verify check-conformance probes slice emitted-text int-test float-diff object-test \
         object-test-lockstep object-test-sanitized object-test-reentrancy targets-record targets-check targets-closure \
         staging-check eval1-corpus eval2-corpus compiled-corpus targets-eval1 targets-eval2 targets-compiled lint check checks clean \
         bench
@@ -44,6 +44,7 @@ help:
 	@echo "make lint              ruff and mypy, and the dialect programs under strict mypy (keep them clean)"
 	@echo "make check             everything above (what CI runs): the closures, then the rest at once (JOBS=$(JOBS))"
 	@echo "make checks            everything above but the two closures, at once (make -j$(JOBS))"
+	@echo "make checks-rest       the checks but the tests and the compiled corpus (CI's third part; BELLA_TEST_SHARD=k/n make test is a part of the tests)"
 
 test:
 	@if $(PY) -c "import pytest" 2>/dev/null; then $(PY) -m pytest $(XDIST); else \
@@ -186,6 +187,10 @@ check:
 	$(MAKE) --no-print-directory -j$(JOBS) --output-sync=target checks
 
 checks: $(CHECKS)
+
+# CI runs the checks as jobs side by side (a hosted runner ends a job after six hours): the tests in parts
+# (BELLA_TEST_SHARD=k/n make test; conftest.py), the compiled corpus, and the rest
+checks-rest: $(filter-out test compiled-corpus,$(CHECKS))
 
 clean:
 	rm -rf build runtime/build pipeline/examples/out/*.bin .pytest_cache .hypothesis

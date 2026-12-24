@@ -20,6 +20,24 @@ BUILD = Path(__file__).resolve().parent / "build" / "compiled"
 os.environ.setdefault("BELLA_ORACLE", "off")
 
 
+def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
+    """BELLA_TEST_SHARD=k/n keeps the k-th of n parts of the test files (whole files, in the order of their paths), so
+    that CI can run the suite as n jobs side by side: a hosted runner ends a job after six hours, and the whole suite on
+    its four cores had come within minutes of that (2026-12-24). Every file is in exactly one part; without the variable
+    nothing is deselected."""
+    shard = os.environ.get("BELLA_TEST_SHARD")
+    if not shard:
+        return
+    k, n = (int(x) for x in shard.split("/"))
+    if not 1 <= k <= n:
+        raise pytest.UsageError(f"BELLA_TEST_SHARD={shard}: want k/n with 1 <= k <= n")
+    part = {path: i % n for i, path in enumerate(sorted({item.path for item in items}))}
+    dropped = [item for item in items if part[item.path] != k - 1]
+    if dropped:
+        config.hook.pytest_deselected(items=dropped)
+        items[:] = [item for item in items if part[item.path] == k - 1]
+
+
 @pytest.fixture(autouse=True)
 def _scratch_binaries(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     fd, notes = tempfile.mkstemp(prefix="bella-build-notes-")
