@@ -1959,6 +1959,7 @@ struct IterNext {
     Ref (*native)(Obj);
     Obj written{};                                           // __next__ wrapper owned by an immutable prelude type
     Ref operator()(Obj it) const;
+    Ref advance(Obj it) const;                               // as for_next, with this saved slot
 };
 IterNext iternext_slot(Obj it);                             // save tp_iternext for a loop within a single call
 Ref iternext(Obj it);

@@ -76,6 +76,7 @@ class Scope:
     # bindings of the frontend's synthetic names (comparison temporaries, comprehension helpers):
     # real bindings for the program's semantics, invisible to globals(), locals() and friends
     temps: dict[str, Any] = field(default_factory=dict)
+    matches: list[tuple[BaseException, Any]] = field(default_factory=list)   # active except* matches of this frame
     synthetic: frozenset[str] = frozenset()   # on a module scope: the names its frontend generated
     is_class: bool = False                 # a class body: invisible to the scopes nested in it
     text: bool = False                     # the locals a text was run with (exec, eval): a class-like scope over its globals
@@ -965,11 +966,21 @@ class Interpreter:
             except (*_SIGNALS, L.Refused):
                 raise
             except BaseException as exc:  # noqa: BLE001  # the program's handlers decide
-                handler = self._handler(s, _unwrap(exc), scope)
-                if handler is None:
-                    raise
-                handled = True
-                self._run_handler(handler, _unwrap(exc), scope)
+                inner, match = _unwrap(exc)
+                try:
+                    handler = self._handler(s, inner, scope)
+                    if handler is None:
+                        raise
+                    handled = True
+                    if match:
+                        scope.matches.append((inner, inner.__traceback__))
+                    try:
+                        self._run_handler(handler, inner, scope)
+                    finally:
+                        if match:
+                            scope.matches.pop()
+                finally:
+                    del inner
             if not handled:
                 self.block(s.orelse, scope)
         except L.Refused:
@@ -1119,27 +1130,37 @@ class Interpreter:
             except (*_SIGNALS, L.Refused):
                 raise
             except BaseException as exc:  # noqa: BLE001  # the program's handlers decide
-                handler = self._handler(s, _unwrap(exc), scope)
-                if handler is None:
-                    raise
-                handled = True
-                inner = _unwrap(exc)
+                inner, match = _unwrap(exc)
+                try:
+                    handler = self._handler(s, inner, scope)
+                    if handler is None:
+                        raise
+                    handled = True
+                finally:
+                    if not handled:
+                        del inner
             if handled:
                 assert handler is not None
                 # the handler runs while the program's exception, not its carrier, is the one
                 # being handled (sys.exception(), the context of what the handler raises)
+                if match:
+                    scope.matches.append((inner, inner.__traceback__))
                 try:
-                    raise inner
-                except BaseException:  # noqa: BLE001
-                    if handler.name:
-                        self.store(handler.name, inner, scope)
                     try:
-                        yield from self.gblock(handler.body, scope)
-                    finally:
+                        raise inner
+                    except BaseException:  # noqa: BLE001
                         if handler.name:
-                            self.store(handler.name, None, scope)
-                            self.delete(handler.name, scope)
-                        del inner  # as pending below: its traceback holds this frame
+                            self.store(handler.name, inner, scope)
+                        try:
+                            yield from self.gblock(handler.body, scope)
+                        finally:
+                            if handler.name:
+                                self.store(handler.name, None, scope)
+                                self.delete(handler.name, scope)
+                finally:
+                    if match:
+                        scope.matches.pop()
+                    del inner  # as pending below: its traceback holds this frame
             else:
                 yield from self.gblock(s.orelse, scope)
         except L.Refused:
@@ -1652,6 +1673,8 @@ class Interpreter:
                 return set.add
             if e.name == "list_append":
                 return list.append
+            if e.name == "exception":
+                return lambda: _star_exception(scope)
             if e.name in _STAR:
                 return _STAR[e.name]
             if e.name == "set_type_params":
@@ -1768,45 +1791,42 @@ class _Carrier(BaseException):
         self.inner = inner
 
 
-def _unwrap(exc: BaseException) -> BaseException:
+def _unwrap(exc: BaseException) -> tuple[BaseException, bool]:
     exc = exc.inner if isinstance(exc, _Carrier) else exc
-    _restore(exc)
-    return exc
+    return exc, _restore(exc)
 
 
 # ---- except* (the frontend's desugar-try-star): CPython 3.15.2's CHECK_EG_MATCH and _PyExc_PrepReraiseStar, ported ----
-# An evaluator runs on CPython, which cannot be told which exception is being handled: the desugaring raises the match and
-# catches it to make it so, and re-raises the statement's result the same way. A raise sets the exception's context and
-# adds the evaluator's frames to its traceback, which CPython's PyErr_SetHandledException and RERAISE do not; what they
-# were is kept here and put back where an evaluator catches the exception (_unwrap, eval2's strip). Compiled, the
-# runtime sets the handled exception and re-raises without either (runtime/src/types.cpp).
-_PUT_BACK: dict[int, tuple[BaseException, Any, Any]] = {}
-_HANDLED: dict[int, tuple[BaseException, Any]] = {}      # a match made the handled exception, and its traceback then
-
-
-def _restore(exc: BaseException) -> None:
-    kept = _PUT_BACK.pop(id(exc), None)
-    if kept is not None and kept[0] is exc:
-        exc.__traceback__, exc.__context__ = kept[1], kept[2]
-        _HANDLED[id(exc)] = (exc, kept[1])
-
-
-def _raise_keeping(exc: BaseException) -> None:
-    _PUT_BACK[id(exc)] = (exc, exc.__traceback__, exc.__context__)
+# The desugaring raises a match to install it as handled, or raises the statement's result.
+# Carry its prior metadata on that raise's own traceback. No evaluator table should keep an
+# exception (and thus the whole frame) alive past a handler, even in a suspended generator.
+def _raise_keeping(exc: BaseException, match: bool = False) -> None:
+    saved = exc.__traceback__, exc.__context__, match  # noqa: F841  # read by _restore
     raise exc
 
 
-def _star_exception() -> BaseException | None:
-    """sys.exception(), for the desugaring. A bare raise of the match in a clause (RERAISE) adds nothing to its traceback in
-    CPython; here eval1's own frames went on in front, so the traceback it had when it became the handled one is put back."""
+def _restore(exc: BaseException) -> bool:
+    tb = exc.__traceback__
+    while tb is not None:
+        if tb.tb_frame.f_code is _raise_keeping.__code__:
+            exc.__traceback__, exc.__context__, match = tb.tb_frame.f_locals["saved"]
+            return bool(match)
+        tb = tb.tb_next
+    return False
+
+
+def _star_exception(scope: Scope) -> BaseException | None:
+    """Eval1 adds its own frames even for a bare raise. Recover the match's traceback.
+    Eval2 emits a host bare raise directly and needs no such bookkeeping."""
     exc = sys.exception()
-    kept = _HANDLED.get(id(exc)) if exc is not None else None
-    if exc is not None and kept is not None and kept[0] is exc:
-        tb = exc.__traceback__
-        while tb is not None and tb is not kept[1]:
-            tb = tb.tb_next
-        if tb is kept[1]:
-            exc.__traceback__ = kept[1]
+    for handled, original in reversed(scope.matches):
+        if exc is handled:
+            tb = exc.__traceback__
+            while tb is not None and tb is not original:
+                tb = tb.tb_next
+            if tb is original:
+                exc.__traceback__ = original
+            break
     return exc
 
 
@@ -1928,7 +1948,7 @@ def _traceback_clear(tb: object) -> bool:
     return True
 
 
-_STAR: dict[str, Callable[..., Any]] = {"exception": _star_exception, "eg_match": eg_match, "raise_handled": _raise_keeping,
+_STAR: dict[str, Callable[..., Any]] = {"exception": sys.exception, "eg_match": eg_match, "raise_handled": lambda exc: _raise_keeping(exc, True),
                                         "prep_reraise_star": prep_reraise_star, "reraise_star": _raise_keeping,
                                         "call_sites": _call_sites, "traceback_frame": _traceback_frame, "frame_code": _frame_code,
                                         "stack": _stack, "traceback_globals": _traceback_globals, "traceback_clear": _traceback_clear,

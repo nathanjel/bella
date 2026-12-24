@@ -2217,7 +2217,10 @@ Ref bytearray_init_m(Obj self, Args a) {          // bytearray___init___impl
     }
     // each byte is appended as it comes: what the iterator's code sees of the bytearray, and what stays when it raises.
     // An export taken meanwhile refuses the next byte (PyByteArray_Resize)
-    for (Ref v = for_next(it.get()); !is_end(v); v = next_after(v, it.get())) {
+    const IterNext pull = iternext_slot(it.get());   // bytearray.__init__ saves the slot, extend reads it per item
+    for (;;) {
+        Ref v = pull.advance(it.get());
+        if (is_end(v)) break;
         const char byte = static_cast<char>(byte_value(v.get(), "byte must be in range(0, 256)"));
         not_exported(self);
         bytes_data(self).push_back(byte);

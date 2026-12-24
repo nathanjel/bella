@@ -1,0 +1,7 @@
+def f(m):
+    for x in (1,):
+        try:
+            raise ValueError
+        except ValueError:
+            with m, m, m:
+                print(x)

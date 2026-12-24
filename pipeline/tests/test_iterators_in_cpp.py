@@ -73,13 +73,17 @@ A112 = ("short", "mutations", "widths", "inherit", "bound", "annotations", "live
 
 
 @pytest.mark.skipif(shutil.which("g++") is None, reason="needs the C++ compiler")
-@pytest.mark.parametrize("name", [*A112, "live_getattr"])
+@pytest.mark.parametrize("name", [*A112, "live_getattr", "consumers"])
 def test_a112(name: str) -> None:
-    assert same(_review(name), hashseed="0").endswith("done\n")
+    source = _review(name)
+    if name == "consumers":
+        # __class__ assignment is [P2+] (C-3-18). Run that mode under eval2 only.
+        source = source.replace(', "class"):', '):')
+    assert same(source, hashseed="0").endswith("done\n")
 
 
 # eval2 itself uses getattr in annotation replay and while restoring sys.modules.
-@pytest.mark.parametrize("name", A112)
+@pytest.mark.parametrize("name", [*A112, "consumers"])
 def test_a112_eval2(name: str, tmp_path: Path) -> None:
     program = tmp_path / "prog.py"
     program.write_text(_review(name))

@@ -20,6 +20,7 @@ __all__ = ["_grouper", "_tee", "_tee_dataobject", "accumulate", "batched", "chai
 __name__ = "itertools"
 
 try:
+    _save_next                                   # noqa: B018  # the unbound tp_iternext for this call
     _number_index                                # noqa: B018  # PyNumber_Index, given by the runtime
     _held_once                                   # noqa: B018  # _PyObject_IsUniquelyReferenced of an attribute's value
     _tuple_set                                   # noqa: B018  # PyTuple_SET_ITEM, on a tuple nothing else holds
@@ -51,6 +52,7 @@ except NameError:
     product: type
 
     _bella_new_instance: Callable[..., Any] = _missing
+    _save_next: Callable[[object], Callable[[object], Any]] = _missing
     _number_index: Callable[..., int] = _missing
     _held_once: Callable[..., bool] = _missing
     _tuple_set: Callable[..., None] = _missing
@@ -208,12 +210,13 @@ class batched:
             raise StopIteration
         items: list[object] = []
         it = self._it
+        pull = _save_next(it)
         i = 0
         ended = False
         failed: BaseException | None = None
         try:
             while i < n:
-                items.append(next(it))
+                items.append(pull(it))
                 i += 1
         except StopIteration:
             ended = True
@@ -515,8 +518,9 @@ class dropwhile:
 
     def __next__(self) -> object:
         it = self._it
+        pull = _save_next(it)
         while True:
-            item = next(it)
+            item = pull(it)
             if self._start:
                 return item
             if not self._func(item):
@@ -592,9 +596,11 @@ class compress:
     def __next__(self) -> object:
         data = self._data
         selectors = self._selectors
+        get_data = _save_next(data)
+        get_selector = _save_next(selectors)
         while True:                              # the datum, the selector, and then its truth
-            datum = next(data)
-            if next(selectors):
+            datum = get_data(data)
+            if get_selector(selectors):
                 return datum
             del datum
 
@@ -657,18 +663,19 @@ class islice:
         it = self._it                            # taken once, as the C takes it: a finaliser of a skipped item may end this
         if it is None:                           # islice meanwhile, and the call goes on with the iterator it had (RL-844)
             raise StopIteration
+        pull = _save_next(it)
         stop = self._stop
         failed: BaseException | None = None
         ended = False
         item: object = None
         try:
             while self._cnt < self._next:
-                next(it)
+                pull(it)
                 self._cnt += 1
             if stop != -1 and self._cnt >= stop:
                 ended = True
             else:
-                item = next(it)
+                item = pull(it)
         except BaseException as e:
             failed = e
         if failed is not None or ended:

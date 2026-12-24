@@ -2587,6 +2587,25 @@ Ref iterator_next(Obj itv) {
 Ref IterNext::operator()(Obj it) const {
     return native ? native(it) : call_as_method(written, it, {});
 }
+Ref IterNext::advance(Obj it) const {
+    try {
+        return (*this)(it);
+    } catch (const PyError& e) {
+        if (isinstance(e.exc.get(), exception_class("StopIteration"))) return Ref{};
+        rethrow(e);
+    }
+}
+namespace {
+Ref missing_step(Obj it) {
+    raise_new("TypeError", "'" + name_cut(type_of(it)->name, 200) + "' object is not iterable");
+}
+Ref python_step(Obj it) {
+    bool found = false;
+    Ref item = call_special(it, "__next__", {}, &found);
+    if (!found) raise_new("AttributeError", "__next__");
+    return item;
+}
+}  // namespace
 IterNext iternext_slot(Obj it) {
     if (is_kind(it, Kind::Iterator)) return {iterator_next};
     if (is_kind(it, Kind::Generator)) return {gen_next};
@@ -2601,14 +2620,31 @@ IterNext iternext_slot(Obj it) {
             is_subclass(type_of(it), method->owner) && immutable_type(method->owner))
             return {nullptr, next};
     }
-    if (next.is_unset())
-        return {[](Obj v) -> Ref { raise_new("TypeError", "'" + name_cut(type_of(v)->name, 200) + "' object is not iterable"); }};
-    return {[](Obj v) {
-        bool found = false;
-        Ref item = call_special(v, "__next__", {}, &found);
-        if (!found) raise_new("AttributeError", "__next__");
-        return item;
-    }};
+    return {next.is_unset() ? missing_step : python_step};
+}
+
+// The same saved slot for a loop written in a prelude. Pass the iterator to the
+// unbound step each time: no allocation per loop, no new owner of the iterator.
+// Like next(it), expose an explicit StopIteration, including its value.
+namespace {
+template<Ref (*step)(Obj)> Ref step_function() {
+    static const Obj fn = own(new Builtin("_iterator_step", [](Obj, Args a) -> Ref {
+        Ref item = step(a.pos(0));
+        if (!is_end(item)) return item;
+        Ref exc = invoke(Obj::of(exception_class("StopIteration")), {});
+        raise(exc.get());
+    })).release();
+    return Ref::share(fn);
+}
+}  // namespace
+Ref i_save_next(Obj, Args a) {
+    IterNext slot = iternext_slot(a.pos(0));
+    if (!slot.native) return Ref::share(slot.written);
+    if (slot.native == iterator_next) return step_function<iterator_next>();
+    if (slot.native == gen_next) return step_function<gen_next>();
+    if (slot.native == own_iternext) return step_function<own_iternext>();
+    if (slot.native == python_step) return step_function<python_step>();
+    return step_function<missing_step>();
 }
 
 Ref iternext(Obj itv) {
@@ -2807,9 +2843,10 @@ void unpack(Obj value, std::span<Ref> targets, int star) {
             // the starred target's list is PySequence_List(it): the iterator is asked for an iterator again, then for its
             // hint, and the items come from what it gave (RL-815); that one goes first when a __next__ raises
             Ref second = iter(it.get());
+            const IterNext pull = iternext_slot(second.get());
             make_room(items, length_hint(it.get()), items.size());
             for (;;) {
-                Ref v = for_next(second.get());
+                Ref v = pull.advance(second.get());
                 if (is_end(v)) break;
                 items.push_back(std::move(v));
             }
@@ -3156,11 +3193,14 @@ void list_extend(Obj list, Obj value) {
         return;
     }
     Ref it = iter(value);
-    const std::int64_t hint = length_hint(value);    // list_extend_iter: the iterator first, then the hint
+    const IterNext pull = iternext_slot(it.get());   // list_extend_iter_lock_held: even the hint can change the slot
+    const std::int64_t hint = length_hint(value);
     auto& items = static_cast<List*>(list.object())->items;
     make_room(items, hint);                          // before an item is taken
-    for (Ref v = for_next(it.get()); !is_end(v); v = next_after(v, it.get())) {
-        items.push_back(v.get());                // a length hint can be too small
+    for (;;) {
+        Ref v = pull.advance(it.get());
+        if (is_end(v)) break;
+        items.push_back(v.get());                // a length hint can be too small; the count is given over once it is in
         v.release();
     }
     if (hint > 0 && items.capacity() > items.size() + 16 && items.capacity() > 2 * items.size()) items.shrink_to_fit();   // a hint that said too much

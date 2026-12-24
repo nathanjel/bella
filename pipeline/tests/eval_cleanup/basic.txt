@@ -1,0 +1,34 @@
+class D:
+    def __del__(self):
+        print('drop')
+
+try:
+    class C(key=D()):
+        raise ValueError
+except ValueError:
+    print('caught')
+print('done')
+class Base:
+    def __mro_entries__(self, bases):
+        return ()
+    def __del__(self):
+        print('base')
+
+class Key:
+    def __del__(self):
+        print('key')
+
+class C(Base(), metaclass=lambda *a, **k: None, k=Key()):
+    pass
+class D:
+    def __del__(self):
+        print("drop")
+
+def f():
+    x = D()
+    try: raise ValueError
+    except* KeyError: pass
+
+try: f()
+except ValueError: pass
+print("done")

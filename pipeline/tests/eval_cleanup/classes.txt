@@ -1,0 +1,32 @@
+import sys
+
+def drop(tag):
+    print(tag, type(sys.exception()).__name__)
+
+class Namespace(dict):
+    def __del__(self):
+        drop("namespace")
+
+class Operand:
+    def __init__(self, tag):
+        self.tag = tag
+        if tag == fail:
+            raise ValueError
+    def __del__(self):
+        drop(self.tag)
+    def __mro_entries__(self, bases):
+        if fail == "resolve":
+            raise ValueError
+        return ()
+    def __prepare__(self, *a, **k):
+        if fail == "prepare":
+            raise ValueError
+        return Namespace()
+    def __call__(self, *a, **k):
+        if fail == "call-" + self.tag:
+            raise ValueError
+        print("apply", self.tag)
+
+def body():
+    if fail == "body":
+        raise ValueError

@@ -306,8 +306,9 @@ Ref b_sum(Obj, Args a) {                         // sum(iterable, /, start=0): t
 Ref any_all(Args a, const char* name, bool any) {   // builtin_any, builtin_all
     onearg(a, name);
     Ref it = iter(a.pos(0));
+    const IterNext pull = iternext_slot(it.get());   // builtin_any and builtin_all save tp_iternext before the first item
     while (true) {
-        Ref item = for_next(it.get());           // the iterator's error: it is let go of, then the error goes on
+        Ref item = pull.advance(it.get());
         if (is_end(item)) break;
         bool cmp = truth(item.get());            // PyObject_IsTrue(item); Py_DECREF(item)
         item = Ref{};

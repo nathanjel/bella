@@ -13,6 +13,7 @@ __name__ = "_collections"
 __hidden_classes__ = ["odict_iterator", "odict_keys", "odict_values", "odict_items"]   # types of the builtins that are no names of theirs
 
 try:
+    _save_next                                   # noqa: B018  # the unbound tp_iternext for this call
     _number_index                                # noqa: B018  # PyNumber_Index, given by the runtime
     _tp_name                                     # noqa: B018  # Py_TYPE(obj)->tp_name
     _bella_refuse                                # noqa: B018  # a facility phase 1 lacks, where it would run
@@ -55,6 +56,7 @@ except NameError:
     _bella_new_instance: Callable[..., Any] = _missing
     _bella_state_set = object.__setattr__
     _bella_state_get = getattr
+    _save_next: Callable[[object], Callable[[object], Any]] = _missing
     _number_index: Callable[..., int] = _missing
     _tp_name: Callable[..., str] = _missing
     _eval_builtin: Callable[[str], object] = _missing
@@ -251,10 +253,30 @@ def _d_appendleft(self: object, item: object) -> None:   # deque_appendleft_lock
         self._d_state += 1  # type: ignore[attr-defined]
 
 
+def _deque_items(iterable: object) -> object:
+    # The deque loops save tp_iternext. _count_elements uses PyIter_Next
+    # instead and must continue to read the slot on each turn.
+    it = iter(iterable)  # type: ignore[call-overload]
+    if _is_c_type(it):
+        return it
+    return _saved_items(it)
+
+
+def _saved_items(it: object) -> object:
+    pull = _save_next(it)
+    held: list[object] = []
+    while True:
+        try:
+            held.append(pull(it))
+        except StopIteration:
+            return
+        yield held.pop()
+
+
 def _d_extend(self: object, iterable: object) -> None:   # deque_extend_impl
     if iterable is self:
         iterable = list(iterable)  # type: ignore[call-overload]
-    it = _tp_iter(iterable)
+    it = _deque_items(iterable)
     if self._c_maxlen == 0:  # type: ignore[attr-defined]
         for item in it:                          # consume_iterator
             del item
@@ -267,7 +289,7 @@ def _d_extend(self: object, iterable: object) -> None:   # deque_extend_impl
 def _d_extendleft(self: object, iterable: object) -> None:   # deque_extendleft_impl
     if iterable is self:
         iterable = list(iterable)  # type: ignore[call-overload]
-    it = _tp_iter(iterable)
+    it = _deque_items(iterable)
     if self._c_maxlen == 0:  # type: ignore[attr-defined]
         for item in it:
             del item

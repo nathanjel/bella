@@ -1,0 +1,41 @@
+import sys
+
+class W:
+    def __del__(self):
+        print("drop", type(sys.exception()).__name__)
+    def __enter__(self): pass
+    def __exit__(self, *args): pass
+
+def target():
+    try: raise ValueError
+    except ValueError as e: e = W()
+
+def loop():
+    for _ in (0, W()):
+        try: raise ValueError
+        except: break
+
+def manager():
+    with W(): raise ValueError
+
+target()
+loop()
+try: manager()
+except ValueError: pass
+
+def on_error():
+    try: raise ValueError
+    except ValueError as e:
+        e = W()
+        raise KeyError
+
+def on_match():
+    try: raise ValueError
+    except (W(), 1/0)[1]: pass
+
+def on_loop():
+    for i in (0, W()): raise ValueError
+
+for small in (on_error, on_match, on_loop, manager):
+    try: small()
+    except Exception: pass

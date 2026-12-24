@@ -1,0 +1,187 @@
+# mypy: ignore-errors
+# "inside" mutates just before the first item is returned. "callback" does it
+# from the item (truth, comparison, hash, addition or index). "hint" runs
+# before the first step. A second native pull logs 1, a replacement logs
+# changed. Deleting a Python step distinguishes the saved generic slot
+# (AttributeError) from consulting the type again (TypeError).
+import itertools as I
+from collections import deque
+from functools import reduce
+
+def delegate(s):
+    yield from s
+
+def loop(s):
+    for x in s:
+        pass
+
+def unpack(s):
+    a, b = s
+
+def star(s):
+    *a, b = s
+
+def plus(s):
+    a = []
+    a += s
+
+def update_or(s):
+    a = set()
+    a |= s
+
+def update_and(s):
+    a = set()
+    a &= s
+
+def update_xor(s):
+    a = set()
+    a ^= s
+
+def update_sub(s):
+    a = set()
+    a -= s
+
+def trial(name, consume, mode, when):
+    events = []
+    def changed(self):
+        events.append("changed")
+        raise StopIteration
+    class Native(I.chain):
+        def __length_hint__(self):
+            if when == "hint":
+                mutate()
+            return 2
+    class Child(Native):
+        pass
+    class Other(I.chain):
+        __next__ = changed
+    class Python:
+        def __iter__(self):
+            return self
+        def __next__(self):
+            return next(stream)
+    def mutate():
+        if "mutate" in events:
+            return
+        events.append("mutate")
+        if mode == "delete":
+            del Python.__next__
+        elif mode == "inherit":
+            del Child.__next__
+        elif mode == "class":
+            source.__class__ = Other
+        else:
+            cls.__next__ = changed
+    class Item:
+        def __bool__(self):
+            mutate()
+            return name in ("all", "dropwhile", "filterfalse", "takewhile")
+        def __hash__(self):
+            mutate()
+            return 0
+        def __eq__(self, other):
+            mutate()
+            return False
+        def __lt__(self, other):
+            mutate()
+            return False
+        def __gt__(self, other):
+            mutate()
+            return False
+        def __radd__(self, other):
+            mutate()
+            return 0
+        def __index__(self):
+            mutate()
+            return 65
+    def values():
+        for i in range(2):
+            events.append(str(i))
+            if when == "inside":
+                mutate()
+            v = Item() if when == "callback" else i
+            if name in ("all", "dropwhile", "filterfalse", "takewhile") and when == "inside":
+                v = 1
+            if name == "str.join":
+                v = "s"
+            if name == "bytes.join":
+                v = b"s"
+            if name == "chain.outer":
+                v = [v]
+            if name in ("dict.update", "starmap"):
+                v = (v, i)
+            yield v
+        events.append("end")
+    stream = values()
+    cls = Python if mode in ("python", "delete") else Child if mode in ("child", "inherit") else Native
+    if mode == "inherit":
+        # Deletion reveals a different step on the parent.
+        Native.__next__ = changed
+        Child.__next__ = I.chain.__next__
+    source = Python() if cls is Python else cls(stream)
+    try:
+        consume(source)
+    except Exception as e:
+        events.append(type(e).__name__)
+    print(name, mode, when, *events)
+
+for name, consume in (
+    ("any", any), ("all", all), ("sum", sum), ("min", min), ("max", max),
+    ("sorted", sorted), ("list", list), ("list.extend", lambda s: [].extend(s)),
+    ("list+=", plus), ("tuple", tuple), ("set", set), ("set.update", lambda s: set().update(s)),
+    ("set.union", lambda s: set().union(s)), ("set.intersection", lambda s: {4}.intersection(s)),
+    ("set.difference", lambda s: {4}.difference(s)), ("set.symmetric_difference", lambda s: {4}.symmetric_difference(s)),
+    ("set.intersection_update", lambda s: {4}.intersection_update(s)),
+    ("set.difference_update", lambda s: {4}.difference_update(s)),
+    ("set.symmetric_difference_update", lambda s: {4}.symmetric_difference_update(s)),
+    ("set.isdisjoint", lambda s: {4}.isdisjoint(s)), ("set.issubset", lambda s: {4}.issubset(s)),
+    ("set.issuperset", lambda s: {0,1}.issuperset(s)),
+    ("set|", lambda s: set() | s), ("set&", lambda s: set() & s), ("set-", lambda s: set() - s),
+    ("set|=", update_or), ("set&=", update_and), ("set^=", update_xor), ("set-=", update_sub),
+    ("set^", lambda s: set() ^ s), ("frozenset", frozenset),
+    ("fromkeys", dict.fromkeys), ("dict.update", lambda s: {}.update(s)),
+    ("str.join", "".join), ("bytes.join", b"".join), ("bytes", bytes), ("bytearray", bytearray),
+    ("bytearray.extend", lambda s: bytearray().extend(s)), ("enumerate", lambda s: list(enumerate(s))),
+    ("zip", lambda s: list(zip(s))), ("map", lambda s: list(map(bool, s))),
+    ("filter", lambda s: list(filter(bool, s))), ("reversed", reversed),
+    ("sentinel", lambda s: list(iter(lambda: next(s), 10))),
+    ("accumulate", lambda s: list(I.accumulate(s, lambda a,b: bool(b)))),
+    ("batched", lambda s: list(I.batched(s, 2))), ("chain", lambda s: list(I.chain(s))),
+    ("chain.from_iterable", lambda s: list(I.chain.from_iterable((s,)))),
+    ("chain.outer", lambda s: list(I.chain.from_iterable(s))),
+    ("combinations", lambda s: list(I.combinations(s, 1))),
+    ("combinations_wr", lambda s: list(I.combinations_with_replacement(s, 1))),
+    ("compress", lambda s: list(I.compress(s, [0,1]))),
+    ("selectors", lambda s: list(I.compress([1,2], s))),
+    ("repeat", lambda s: list(I.repeat(s, 2))), ("count", I.count),
+    ("cycle", lambda s: list(I.islice(I.cycle(s), 3))),
+    ("dropwhile", lambda s: list(I.dropwhile(bool, s))),
+    ("filterfalse", lambda s: list(I.filterfalse(bool, s))),
+    ("groupby", lambda s: [list(g) for k,g in I.groupby(s, bool)]),
+    ("islice", lambda s: list(I.islice(s, 1, 3))),
+    ("pairwise", lambda s: list(I.pairwise(s))),
+    ("permutations", lambda s: list(I.permutations(s))),
+    ("product", lambda s: list(I.product(s))),
+    ("starmap", lambda s: list(I.starmap(lambda a,b: bool(a), s))),
+    ("takewhile", lambda s: list(I.takewhile(bool, s))),
+    ("tee", lambda s: list(I.tee(s)[0])),
+    ("zip_longest", lambda s: list(I.zip_longest(s, [1]))),
+    ("reduce", lambda s: reduce(lambda a,b: bool(b), s, 0)),
+    ("unpack", unpack), ("star", star), ("for", loop), ("comp", lambda s: [x for x in s]),
+    ("in", lambda s: 7 in s), ("yield", lambda s: list(delegate(s))),
+    ("deque.zero", lambda s: deque(s, 0)),
+    ("deque", deque), ("deque.extend", lambda s: deque().extend(s)),
+    ("deque.extendleft", lambda s: deque().extendleft(s))
+):
+    if name in ("list", "list.extend", "list+=", "sorted", "star", "str.join", "bytes.join", "tuple", "bytes"):
+        trial(name, consume, "native", "hint")
+    for mode in ("native", "child", "python", "delete", "inherit", "class"):
+        trial(name, consume, mode, "inside")
+        if name in ("any", "all", "sum", "min", "max", "sorted", "set", "set.update", "set.union",
+                    "set.intersection", "set.difference", "set.symmetric_difference", "frozenset", "fromkeys",
+                    "set.intersection_update", "set.difference_update", "set.symmetric_difference_update",
+                    "set.isdisjoint", "set.issubset", "set.issuperset",
+                    "dict.update", "bytes", "bytearray", "bytearray.extend", "map", "filter", "sentinel",
+                    "accumulate", "selectors", "dropwhile", "filterfalse", "groupby", "starmap", "takewhile",
+                    "reduce", "in"):
+            trial(name, consume, mode, "callback")

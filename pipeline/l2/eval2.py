@@ -70,6 +70,10 @@ _HOST_STATE = (builtins.locals, builtins.vars, builtins.dir, builtins.eval, buil
 _IMPLEMENTATION = frozenset({__file__, E1.__file__})
 
 
+class NestingLimit(Unsupported):
+    """The host cannot compile eval2's generated nesting."""
+
+
 class SlotMismatch(AssertionError):
     """The host compiler's code object disagrees with L2's slot tables: resolve-names is wrong."""
 
@@ -326,6 +330,15 @@ class _Runtime:
                 raise AuditError(f"{fr.f_code.co_qualname}: the translation's {name} still holds "
                                  f"{type(obj).__name__} after its release")
 
+    @staticmethod
+    def metadata(exc: BaseException) -> tuple[Any, Any]:
+        return BaseException.__dict__["__traceback__"].__get__(exc), BaseException.__dict__["__context__"].__get__(exc)
+
+    @staticmethod
+    def restore(exc: BaseException, saved: tuple[Any, Any]) -> None:
+        BaseException.__dict__["__traceback__"].__set__(exc, saved[0])
+        BaseException.__dict__["__context__"].__set__(exc, saved[1])
+
     def strip(self, exc: BaseException) -> None:
         """CPython's instructions keep no frame: an operation that fails releases its operands
         before any handler runs. The helpers the translation calls do have frames, and a
@@ -344,10 +357,11 @@ class _Runtime:
             prev, tb = None, e.__traceback__
             while tb is not None:
                 nxt = tb.tb_next
-                # MATCH_CLASS's helpers run as L2 in the match prelude. If a property raises, their frames would
-                # otherwise keep the subject past even the loop's iterator. A program too can be called match.py.
+                # MATCH_CLASS and LOAD_BUILD_CLASS use L2 preludes. Drop their private frames at the
+                # boundary, retaining program frames (including the class body) even in files of the same name.
+                namespace = tb.tb_frame.f_globals
                 if (tb.tb_frame.f_code.co_filename in _IMPLEMENTATION or
-                        (tb.tb_frame.f_globals is self.interp.match_globals and self.G is not self.interp.match_globals)):
+                        (namespace is not self.G and any(namespace is g for g in self.interp.helper_globals))):
                     if prev is None:
                         e.__traceback__ = nxt
                     else:
@@ -502,6 +516,12 @@ class _Translator:
                 return f"{R}.iter({a(x)})"
             case G.ForNext(it):
                 return f"{R}.next({a(it)})"
+            case G.Call(f, args, kw, moved, method) if self.class_builder(f, sources):
+                parts = [a(x) for x in args] + [f"{k}={a(v)}" for k, v in kw]
+                return self.class_call(f, parts, [*args, *(v for _, v in kw)], moved)
+            case G.CallEx(f, args, kwargs, moved) if self.class_builder(f, sources):
+                parts = [f"*{a(args)}"] + ([] if kwargs is None else [f"**{a(kwargs)}"])
+                return self.class_call(f, parts, [args] if kwargs is None else [args, kwargs], moved)
             case G.Call(f, args, kw, moved, method):
                 # a moved argument is handed over: the local is emptied as the argument is taken, so the call's stack entry is
                 # its only reference, which a Python function's frame takes (Question 30)
@@ -554,6 +574,19 @@ class _Translator:
             case G.YieldFrom(x):
                 return f"(yield from {a(x)})"
         raise Unsupported(f"eval2: operation {type(o).__name__}")
+
+    @staticmethod
+    def class_builder(f: G.Atom, sources: dict[int, G.Op]) -> bool:
+        op = sources.get(f.n) if isinstance(f, G.Temp) else None
+        return isinstance(op, G.Runtime) and op.name == "load_build_class"
+
+    def class_call(self, f: G.Atom, parts: list[str], operands: list[G.Atom], moved: tuple[int, ...]) -> str:
+        """The C builder borrows the caller's stack entries. Keep them through the
+        prelude, including the tuple and dict of CALL_FUNCTION_EX. Drop them in
+        reverse order on success. On failure the region unwinds them as usual."""
+        call = f"{self.atom(f)}({', '.join(parts)})"
+        drops = [f"({self.atom(f if i == -1 else operands[i])} := None)" for i in sorted(moved, reverse=True)]
+        return f"({call}, {', '.join(drops)})[0]" if drops else call
 
     def call(self, f: str, parts: list[str], code: G.Code, callee: str | None = None) -> str:
         """A call; locals(), vars(), dir() and the staged eval, exec and compile are recognised by
@@ -617,8 +650,7 @@ class _Translator:
         self.nest.pop()
         if not code.body:
             self.out.add(body_indent + 1, "pass", first)
-        self.out.add(body_indent, f"except {RESERVED}BE as {RESERVED}u:", first)
-        self.out.add(body_indent + 1, f"{RESERVED}R.strip({RESERVED}u)", first)
+        self.catch(body_indent, first)
         self.unwind(temps, body_indent + 1, first)
         # a generator expression's iterable is a real frame's argument in CPython too, and its iterator, which comes in
         # as a second parameter, a stack value (RL-488, RL-875); the other helpers' iterators (PEP 709 inlines list, set
@@ -633,7 +665,7 @@ class _Translator:
                    and v not in {p.name for p in code.params}]
             for v in reversed(own):
                 self.out.add(body_indent + 1, f"{v} = None", first)
-        self.out.add(body_indent + 1, "raise", first)
+        self.propagate(body_indent + 1, first)
         return name
 
     def params(self, code: G.Code) -> str:
@@ -659,6 +691,29 @@ class _Translator:
         if kwargs is not None:
             parts.append(f"**{kwargs}")
         return ", ".join(parts)
+
+    def catch(self, indent: int, line: int) -> None:
+        """Leave the host handler before unwinding. This restores the previous handled
+        exception, even for a generator resumed under a different caller's handler."""
+        add = self.out.add
+        add(indent, f"except {RESERVED}BE as {RESERVED}u:", line)
+        add(indent + 1, f"{RESERVED}pending = {RESERVED}u", line)
+        add(indent, "else:", line)
+        add(indent + 1, f"{RESERVED}pending = None", line)
+        add(indent, f"if {RESERVED}pending is not None:", line)
+        add(indent + 1, f"{RESERVED}R.strip({RESERVED}pending)", line)
+
+    def propagate(self, indent: int, line: int) -> None:
+        """RERAISE outside the catch. Undo the host raise's traceback and context
+        changes and leave no reference from the frame back to its exception."""
+        add = self.out.add
+        add(indent, f"{RESERVED}saved = {RESERVED}R.metadata({RESERVED}pending)", line)
+        add(indent, "try:", line)
+        add(indent + 1, f"raise {RESERVED}pending", line)
+        add(indent, f"except {RESERVED}BE:", line)
+        add(indent + 1, f"{RESERVED}R.restore({RESERVED}pending, {RESERVED}saved)", line)
+        add(indent + 1, f"del {RESERVED}pending, {RESERVED}saved", line)
+        add(indent + 1, "raise", line)
 
     def unwind(self, temps: list[int], indent: int, line: int) -> None:
         """The exception edge: the region's temporaries die newest first."""
@@ -826,23 +881,27 @@ class _Translator:
                 add(inner, "while True:", line)
                 self.block(body, code, inner + 1, line, sources, flag or "")
                 if holds:
-                    # left by Break, EndLoop or Return the loop lets go of what it holds; on an exception they die by the
-                    # unwinding rule, like any temporary: after what the body made, which is newer (review A93, RL-1328)
-                    synthetic = _synthetic_stored(body, _hidden(code))
+                    # At a break or return, finally drops the iterator. On failure first
+                    # unwind the body's stack values outside the host exception handler.
+                    # The enclosing region owns all three if there are no synthetic stores.
+                    synthetic = _synthetic_stored(body, self.hidden)
+                    add(indent, f"except {RESERVED}BE as {RESERVED}u:", line)
+                    add(indent + 1, f"{left} = False", line)
                     if synthetic:
-                        # The iterator is below the body's stack values. Empty them here and let the existing
-                        # finally release the iterator, before the enclosing region unwinds (RL-1334).
-                        add(indent, f"except {RESERVED}BE as {RESERVED}u:", line)
-                        add(indent + 1, f"{RESERVED}R.strip({RESERVED}u)", line)
-                        self.unwind(sorted(_assigned(body)), indent + 1, line)
-                        self.unwind_synthetic(synthetic, indent + 1, line)
+                        add(indent + 1, f"{RESERVED}pending = {RESERVED}u", line)
                     else:
-                        add(indent, f"except {RESERVED}BE:", line)
-                        add(indent + 1, f"{left} = False", line)
-                    add(indent + 1, "raise", line)
+                        add(indent + 1, "raise", line)
                     add(indent, "finally:", line)
                     add(indent + 1, f"if {left}:", line)
-                    add(indent + 2, " = ".join(a(h) for h in holds) + " = None", line)
+                    clear = " = ".join(a(h) for h in holds) + " = None"
+                    add(indent + 2, clear, line)
+                    if synthetic:
+                        add(indent, f"if not {left}:", line)
+                        add(indent + 1, f"{RESERVED}R.strip({RESERVED}pending)", line)
+                        self.unwind(sorted(_assigned(body)), indent + 1, line)
+                        self.unwind_synthetic(synthetic, indent + 1, line)
+                        add(indent + 1, clear, line)
+                        self.propagate(indent + 1, line)
                 if flag:
                     add(indent, f"if {flag}:", line)
                     line = self.block(orelse, code, indent + 1, line, sources, loop_flag)
@@ -879,7 +938,8 @@ class _Translator:
         return line
 
     def region(self, body: tuple[G.Stmt, ...], code: G.Code, indent: int, line: int, sources: dict[int, G.Op],
-               loop_flag: str | None) -> int:
+               loop_flag: str | None, *, binding: tuple[G.NameRef, str] | None = None,
+               exits: frozenset[str] = frozenset()) -> int:
         """A block that is a region of its own (a `try` statement's body, a handler's test and its body, the `else` block,
         the `finally` block; docs/l2.md section 8): an exception that leaves it lets go of the temporaries it assigned,
         newest first, then of the synthetic variables it stored, before anything outside it runs: the `finally` block, a
@@ -888,22 +948,40 @@ class _Translator:
         add = self.out.add
         temps = sorted(_assigned(body))
         synthetic = _synthetic_stored(body, _hidden(code))
-        if not temps and not synthetic:
+        synthetic.update(exits)
+        if not temps and not synthetic and binding is None:
             return self.block(body, code, indent, line, sources, loop_flag)
         add(indent, "try:", line)
         line = self.block(body, code, indent + 1, line, sources, loop_flag)
-        add(indent, f"except {RESERVED}BE as {RESERVED}u:", line)
-        add(indent + 1, f"{RESERVED}R.strip({RESERVED}u)", line)
+        self.catch(indent, line)
         self.unwind(temps, indent + 1, line)
         self.unwind_synthetic(synthetic, indent + 1, line)
-        add(indent + 1, "raise", line)
+        if binding:
+            # Handler failed: POP_EXCEPT follows the name cleanup on this path.
+            name, marker = binding
+            add(indent + 1, f"{marker} = None", line)
+            add(indent + 1, self.store(name, "None"), line)
+            add(indent + 1, self.delete(name), line)
+        self.propagate(indent + 1, line)
         return line
 
     def try_(self, s: G.Try, code: G.Code, indent: int, line: int, sources: dict[int, G.Op],
              loop_flag: str | None) -> int:
         add = self.out.add
+        names = [h.name for h in s.handlers if h.name is not None and h.name.id not in self.hidden]
+        marker = self.fresh("binding") if names else ""
+        if names:
+            add(indent, f"{marker} = None", line)
+            if s.finalbody:
+                add(indent, "try:", line)
+                indent += 1
         add(indent, "try:", line)
-        self.region(s.body, code, indent + 1, line, sources, loop_flag)
+        # In the with expansion the exceptional arm of the final guard clears the
+        # saved exit. Do that stack pop before the host installs the propagating
+        # exception for finally. Nested managers have already cleared their exits.
+        exits = frozenset(n for n in _synthetic_stored(s.finalbody, self.hidden)
+                          if n.startswith("_exit") and n[5:].isdigit())
+        self.region(s.body, code, indent + 1, line, sources, loop_flag, exits=exits)
         if s.handlers:
             exc = self.fresh("x")
             add(indent, f"except {RESERVED}BE as {exc}:", line)
@@ -913,27 +991,35 @@ class _Translator:
                 # a clause's type is evaluated only when the clauses before it did not match
                 if h.match:
                     self.region(h.match, code, inner, line, sources, loop_flag)
-                test = "True" if h.type is None else f"{RESERVED}R.match({exc}, {self.atom(h.type)})"
+                test = "True"
+                if h.type is not None:
+                    # CHECK_EXC_MATCH itself can fail (an invalid type in the tuple).
+                    # Release the operand under the original exception in that case too.
+                    test = self.fresh("matched")
+                    add(inner, "try:", line)
+                    add(inner + 1, f"{test} = {RESERVED}R.match({exc}, {self.atom(h.type)})", line)
+                    self.catch(inner, line)
+                    add(inner + 1, f"del {self.atom(h.type)}", line)
+                    self.propagate(inner + 1, line)
+                    add(inner, f"del {self.atom(h.type)}", line)
                 add(inner, f"if {test}:", line)
                 body_indent = inner + 1
-                if h.type is not None:
-                    add(body_indent, f"del {self.atom(h.type)}", line)
                 if h.name is not None:
                     add(body_indent, self.store(h.name, exc), line)
-                    if h.name.kind == "local" and h.name.id in self.hidden:
+                    if h.name.id in self.hidden:
                         add(body_indent, f"{RESERVED}live{h.name.id} = True", line)
-                    add(body_indent, "try:", line)
-                    self.region(h.body, code, body_indent + 1, line, sources, loop_flag)
-                    add(body_indent, "finally:", line)
-                    add(body_indent + 1, self.store(h.name, "None"), line)
-                    add(body_indent + 1, self.delete(h.name), line)
-                    if h.name.kind == "local" and h.name.id in self.hidden:
+                        add(body_indent, "try:", line)
+                        self.region(h.body, code, body_indent + 1, line, sources, loop_flag)
+                        add(body_indent, "finally:", line)
+                        add(body_indent + 1, self.store(h.name, "None"), line)
+                        add(body_indent + 1, self.delete(h.name), line)
                         add(body_indent + 1, f"{RESERVED}live{h.name.id} = False", line)
+                    else:
+                        add(body_indent, f"{marker} = {names.index(h.name)}", line)
+                        self.region(h.body, code, body_indent, line, sources, loop_flag, binding=(h.name, marker))
                 else:
                     self.region(h.body, code, body_indent, line, sources, loop_flag)
                 add(inner, "else:", line)
-                if h.type is not None:
-                    add(inner + 1, f"del {self.atom(h.type)}", line)
                 inner += 1
             add(inner, "raise", line)
         if s.orelse:
@@ -941,6 +1027,16 @@ class _Translator:
                 raise Unsupported("eval2: try/else without handlers")
             add(indent, "else:", line)
             line = self.region(s.orelse, code, indent + 1, line, sources, loop_flag)
+        if names:
+            # Normal completion, return, break and continue all pop the exception
+            # before clearing the name, and before the program's finally.
+            add(indent, "finally:", line)
+            for i, name in enumerate(names):
+                add(indent + 1, f"if {marker} == {i}:", line)
+                add(indent + 2, self.store(name, "None"), line)
+                add(indent + 2, self.delete(name), line)
+            if s.finalbody:
+                indent -= 1
         if s.finalbody:
             add(indent, "finally:", line)
             line = self.region(s.finalbody, code, indent + 1, line, sources, loop_flag)
@@ -1055,10 +1151,14 @@ def compile_module(m: G.Module, refused: dict[str, str] | None = None, audit: bo
     # literal beside `is`), never the program's, whose warnings its own text gives (C-8-19)
     with warnings.catch_warnings(module=warnings):   # the host's own: under `--modules closure` sys.modules has the program's, or none
         warnings.simplefilter("ignore", SyntaxWarning)
-        tree = ast.parse(source)
-        _fix_lines(tree, tr.out.linemap)
-        flags = 0
-        module_code = compile(tree, m.source, "exec", flags=flags, dont_inherit=True)
+        try:
+            tree = ast.parse(source)
+            _fix_lines(tree, tr.out.linemap)
+            module_code = compile(tree, m.source, "exec", dont_inherit=True)
+        except SyntaxError as exc:
+            if exc.msg not in ("too many statically nested blocks", "too many levels of indentation", "too many nested parentheses"):
+                raise
+            raise NestingLimit("eval2 generated text is too deeply nested") from None
     factory = next(c for c in module_code.co_consts if isinstance(c, types.CodeType))
     factory = _check_slots(factory, tr.codes, frozenset(tr.unchecked))
     return _Compiled(factory, tr.codes, tr.consts), source
@@ -1071,7 +1171,7 @@ class Interpreter:
         self.builtins = dict(vars(builtins)) if builtins_ is None else builtins_
         self.audit = audit
         self.prelude: dict[str, Any] | None = None
-        self.match_globals: dict[str, Any] | None = None
+        self.helper_globals: list[dict[str, Any]] = []
         self.staged: Any = None          # pipeline.l1.staged.Staged, when the program has artefacts
         self.stage: Any = None           # what makes it at the first staged call, where the run has none at its start
                                          # (run.py's `--modules program`: the program's own dry run)
@@ -1278,8 +1378,7 @@ class Interpreter:
             for module in ("build_class", "match"):
                 lowered = E1._lowered(E1._PRELUDE / f"{module}.py")
                 namespace = self.run_in(bound(views(lifetimes(to_l2(lowered)))), {"__name__": f"bella.{module}", **E1._PRIMITIVES})
-                if module == "match":
-                    self.match_globals = namespace
+                self.helper_globals.append(namespace)
                 loaded.update(namespace)
             self.prelude = loaded
         return self.prelude[name]

@@ -1090,9 +1090,10 @@ void fill_in_python(Module* m, const char* name, const char* types_module, Ref (
         dict_set(m->dict, Obj::of(BELLA_NAME("__doc__")), name_arg(doc)->text.empty() ? None() : doc);
 }
 }  // namespace
+Ref i_save_next(Obj, Args);                      // ops.cpp: save tp_iternext for a loop in a prelude
 void fill_itertools(Module* m) {
     fill_in_python(m, "itertools", "itertools", prelude_itertools::module_body,
-                   {{"_number_index", i_number_index}, {"_held_once", i_held_once}, {"_tuple_set", i_tuple_set}, {"_keyword_suggestion", i_keyword_suggestion},
+                   {{"_save_next", i_save_next}, {"_number_index", i_number_index}, {"_held_once", i_held_once}, {"_tuple_set", i_tuple_set}, {"_keyword_suggestion", i_keyword_suggestion},
                     {"_tp_name", i_tp_name}});
 }
 // _weakref's primitives: the object model's lists (object.hpp), as the prelude's file reads them
@@ -1295,7 +1296,7 @@ Ref i_view_subtype(Obj, Args a) {                // (name, base, namespace): a C
 }
 void fill_collections(Module* m) {               // its types are named for `collections`, the module that shows them
     fill_in_python(m, "_collections", "collections", prelude_collections::module_body,
-                   {{"_number_index", i_number_index}, {"_tp_name", i_tp_name}, {"_bella_refuse", i_bella_refuse}, {"_count_element", i_count_element}, {"_eval_builtin", i_eval_builtin},
+                   {{"_save_next", i_save_next}, {"_number_index", i_number_index}, {"_tp_name", i_tp_name}, {"_bella_refuse", i_bella_refuse}, {"_count_element", i_count_element}, {"_eval_builtin", i_eval_builtin},
                     {"_repr_enter", i_repr_enter}, {"_repr_leave", i_repr_leave}, {"_hash_of", i_hash_of}, {"_get_hashed", i_get_hashed},
                     {"_set_hashed", i_set_hashed}, {"_pop_hashed", i_pop_hashed}, {"_dict_index", i_dict_index}, {"_dict_shape", i_dict_shape},
                     {"_odict_view", i_odict_view}, {"_view_subtype", i_view_subtype}, {"_view_dict", i_view_dict},

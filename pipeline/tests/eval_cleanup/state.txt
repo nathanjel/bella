@@ -1,0 +1,21 @@
+import sys
+
+class Watch:
+    def __del__(self):
+        print("drop", type(sys.exception()).__name__)
+    def __enter__(self):
+        pass
+    def __exit__(self, *a):
+        return suppress
+
+def suspended():
+    local = Watch()
+    try: raise ValueError
+    except* ValueError:
+        yield 1
+
+def probe():
+    gen = suspended()
+    next(gen)
+    gen.close()
+    print("closed")
