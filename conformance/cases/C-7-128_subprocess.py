@@ -31,7 +31,7 @@ for status in (0, 7, -15, -999):
               "Signals.SIGTERM" in message, message.endswith("unknown signal 999."))
         error.stdout = b"changed"
         print(error.output)
-empty: sp.CompletedProcess[str] = sp.CompletedProcess("true", 0)
+empty: sp.CompletedProcess[None] = sp.CompletedProcess("true", 0)
 print(empty.stdout, empty.stderr, repr(empty))
 timeout: sp.TimeoutExpired = sp.TimeoutExpired("sleep", 1.5, b"partial", b"err")
 print(isinstance(timeout, sp.SubprocessError), timeout.cmd, timeout.timeout, timeout.output,
