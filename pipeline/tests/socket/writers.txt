@@ -1,0 +1,16 @@
+# mypy: ignore-errors
+import socket, io
+for mode in ('w','wb','rw','rwb'):
+    a,b = socket.socketpair()
+    with a,b:
+        f = a.makefile(mode, encoding='utf-8')
+        a.close()
+        print(mode, a._io_refs, f.write(b'abc' if 'b' in mode else 'abc'))
+        f.flush()
+        print(b.recv(3, socket.MSG_WAITALL))
+        f.close()
+        print(a._io_refs, a.fileno() < 0, b.recv(1))
+a,b = socket.socketpair()
+with a,b:
+    source = io.BytesIO(b"abcdef")
+    print(a.sendfile(source, 1, 3), source.tell(), b.recv(3, socket.MSG_WAITALL))

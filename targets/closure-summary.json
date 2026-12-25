@@ -606,10 +606,11 @@
    }
   },
   "1c": {
-   "modules": 37,
+   "modules": 38,
    "list": {
     "_interpreters": "mapped",
     "_signal": "core",
+    "_socket": "mapped",
     "asyncio": "shim",
     "cmath": "mapped",
     "concurrent": "compiled",
@@ -629,7 +630,7 @@
     "select": "mapped",
     "selectors": "compiled",
     "signal": "compiled",
-    "socket": "shim",
+    "socket": "compiled",
     "string.templatelib": "compiled",
     "tempfile": "compiled",
     "unittest": "compiled",

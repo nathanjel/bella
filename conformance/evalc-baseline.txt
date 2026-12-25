@@ -204,6 +204,8 @@ C-7-114_a_module_name_that_is_nearly_one.py
 C-7-118_select.py
 C-7-119_poll.py
 C-7-120_epoll_selectors.py
+C-7-121_socket.py
+C-7-122_socket_bytes.py
 C-7-127_concurrent_futures.py
 C-7-10_files_and_os.py
 C-7-11_process_signals_gc.py

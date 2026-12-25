@@ -1,0 +1,36 @@
+# mypy: ignore-errors
+import _socket as m
+import warnings
+a, b = m.socketpair()
+def t(label, fn, *args):
+    try:
+        fn(*args)
+    except Exception as e:
+        print(label, type(e).__name__)
+    else:
+        print(label, 'returned')
+warnings.simplefilter('error', DeprecationWarning)
+t('I-big', a.setsockopt, 1, 2, None, 2**40)
+t('I-neg', a.setsockopt, 1, 2, None, -2**31 - 1)
+t('I-float', a.setsockopt, 1, 2, None, 1.5)
+t('i-float', a.setsockopt, 1.5, 2, 0)
+t('i-over', a.getsockopt, 2**31, 0)
+t('n-over', a.recvfrom, 2**63)
+t('s-nul', m.getservbyname, 'a\0', 'tcp')
+t('s-surrogate', m.getprotobyname, '\udcff')
+t('s-bytes', m.inet_pton, 2, b'x')
+t('w-readonly', a.recvfrom_into, memoryview(b'x'))
+v = memoryview(bytearray(2))
+v.release()
+t('w-released', a.recv_into, v)
+t('y-released', a.send, v)
+t('y-strided', a.send, memoryview(bytearray(4))[::2])
+t('w-strided', a.recv_into, memoryview(bytearray(4))[::2])
+a.close()
+b.close()
+a, b = m.socketpair()
+s = m.socket(m.AF_VSOCK, m.SOCK_STREAM, 0, a.detach())
+s.close()
+b.close()
+for n in (2**64, -2**63 - 1, 1.5):
+    t("K", s.setsockopt, 1, 2, n)

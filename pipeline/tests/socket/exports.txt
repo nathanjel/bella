@@ -1,0 +1,37 @@
+# mypy: ignore-errors
+import socket, io
+class Flag:
+    def __init__(self, change):
+        self.change = change
+    def __index__(self):
+        try:
+            self.change()
+        except BufferError:
+            print("held")
+        raise LookupError
+
+a,b = socket.socketpair()
+with a,b:
+    for call in (a.send, a.sendall, a.recv_into):
+        buf = bytearray(b"abc")
+        try:
+            call(buf, Flag(buf.clear))
+        except LookupError:
+            buf.clear()
+            print(len(buf))
+        view = memoryview(bytearray(3))
+        try:
+            call(view, Flag(view.release))
+        except LookupError:
+            view.release()
+            print("released")
+
+class ShortWrite(socket.socket):
+    def send(self, data, flags=0):
+        self.output.extend(data[:2])
+        return len(data[:2])
+
+with ShortWrite(socket.AF_UNIX) as s:
+    s.output = bytearray()
+    source = io.BytesIO(b"abcdefg")
+    print(s.sendfile(source, 1, 5), source.tell(), bytes(s.output))

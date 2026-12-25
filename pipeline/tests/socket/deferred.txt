@@ -1,0 +1,68 @@
+# mypy: ignore-errors
+import _socket as m
+class Bad:
+    def __index__(self):
+        print('index')
+        raise LookupError
+s = m.socket(m.AF_UNIX)
+s.close()
+for label, call in (('gai-port', lambda: m.getaddrinfo(None, Bad())),
+                    ('gai-host', lambda: m.getaddrinfo(1, None)),
+                    ('gni', lambda: m.getnameinfo(None, 0)),
+                    ('recvfrom', lambda: s.recvfrom(-1)),
+                    ('recvmsg', lambda: s.recvmsg(-1))):
+    try:
+        call()
+    except Exception as e:
+        print(label, type(e).__name__)
+
+
+def check(fn, *args, **kw):
+    try:
+        fn(*args, **kw)
+    except Exception as e:
+        print(fn.__name__, type(e).__name__)
+    else:
+        raise AssertionError(fn.__name__)
+
+
+for host in (1, bytearray(), memoryview(b'x')):
+    check(m.getaddrinfo, host, Bad())
+for port in (Bad(), [], '\udcff', bytearray(), 10**5000):
+    check(m.getaddrinfo, host=b'', port=port)
+for sa in ([], (), ('x',), ('x', 1, 0, 0, 0), (1, 0), (b'x', 0), ('x\0', 0),
+           ('x', Bad()), ('x', 1, Bad()), ('x', 1, -1), ('x', 1, 2**20),
+           ('x', 1, -1, Bad())):
+    check(m.getnameinfo, sa, 0)
+    check(m.getnameinfo, sa, Bad())
+for n in (-1, 65536):
+    check(m.getservbyport, n)
+    check(m.getservbyport, n, b'tcp')
+for n in (-1, 0, 3, 5, 15, 17):
+    packed = bytes(max(n, 0))
+    check(m.inet_ntoa, packed)
+    for af in (0, m.AF_INET, m.AF_INET6):
+        check(m.inet_ntop, af, packed)
+for n in (-1, 2**31 - 24, 2**31 - 16, 2**63 - 1):
+    check(m.CMSG_SPACE, n)
+    if n != 2**31 - 24:
+        check(m.CMSG_LEN, n)
+for n in (-1, 1025):
+    check(s.getsockopt, 0, 0, n)
+for fn in (s.recvfrom, s.recvmsg):
+    for n in (-1, 2**63 - 1, 2**63 - 33, 2**63 - 34):
+        check(fn, n)
+        check(fn, n, Bad())
+for n in (-1, 2**31, 2**63 - 1):
+    check(s.recvmsg, 0, n)
+    check(s.recvmsg_into, [], n)
+    check(s.recvmsg_into, [bytearray(1)], n)
+    check(s.recvmsg_into, [b'x'], n)
+
+raw = m.socket.__new__(m.socket)
+for method, args in (('bind', (None,)), ('connect', (None,)), ('connect_ex', (None,)),
+                     ('_accept', ()), ('recvfrom', (1,)), ('recvfrom_into', (bytearray(1),)),
+                     ('recvmsg', (1,)), ('recvmsg', (1, -1)), ('recvmsg_into', ([], -1))):
+    check(getattr(raw, method), *args)
+for args in ((), (b'x',), (b'x', None), (b'x', 0, None), (b'x', 0)):
+    check(s.sendto, *args)

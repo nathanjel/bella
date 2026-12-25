@@ -42,7 +42,6 @@ KNOWN_MODULES: dict[str, str] = {
     **{f"concurrent.futures.{pool}": f"importing 'concurrent.futures.{pool}' (the standard library: step 3b)"
        for pool in ("process", "thread", "interpreter")},
     "asyncio": "dir(asyncio) (the async milestone: [P2+], spec section 7's Concurrency row)",
-    "socket": "dir(socket) (sockets: [P2+], spec section 7's Network row)",
     "subprocess": "dir(subprocess) (processes: [P2+], spec section 7's Process and signals, later row)",
     # the import system's two: the runtime keeps names of its own in their namespaces (D-34)
     **{name: f"the namespace of {name} as a whole (dir, vars, __dict__ or a function's __globals__: the runtime keeps names of its "

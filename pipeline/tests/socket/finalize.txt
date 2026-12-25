@@ -1,0 +1,50 @@
+# mypy: ignore-errors
+import _socket as m
+import sys
+import warnings
+
+class Boom(Exception):
+    def __del__(self):
+        print("exception released; open:", s.fileno() >= 0)
+
+class R(m.socket):
+    def __repr__(self):
+        raise Boom
+
+s = R(m.AF_UNIX)
+s.__del__()
+print("after; open:", s.fileno() >= 0)
+
+class Warn(Warning):
+    def __del__(self):
+        print("warning released; open:", s.fileno() >= 0)
+
+def unraisable(info):
+    print("unraisable", type(info.exc_value).__name__, s.fileno() >= 0)
+
+def show(*args, **kw):
+    print("show")
+    raise _error
+
+class W(m.socket):
+    def __repr__(self):
+        raise Warn
+
+class Invalid(m.socket):
+    def __repr__(self):
+        return 42
+
+sys.unraisablehook = unraisable
+with warnings.catch_warnings():
+    warnings.simplefilter("always", ResourceWarning)
+    warnings.showwarning = show
+    for cls, _error in ((m.socket, Boom), (m.socket, Warn), (W, Boom), (Invalid, Boom)):
+        s = cls(m.AF_UNIX)
+        s.__del__()
+        print("after; open:", s.fileno() >= 0)
+
+with warnings.catch_warnings():
+    warnings.simplefilter("error", ResourceWarning)
+    s = m.socket(m.AF_UNIX)
+    s.__del__()
+    print("after; open:", s.fileno() >= 0)

@@ -1,0 +1,57 @@
+# mypy: ignore-errors
+import _socket as m
+
+
+class Broken:
+    def __iter__(self):
+        print("iter")
+        raise LookupError
+
+
+class Sequence:
+    def __len__(self):
+        print("length")
+        return 3
+
+    def __getitem__(self, i):
+        print("get", i)
+        return (1, 2, None)[i]
+
+
+buf = bytearray(2)
+
+
+class Export:
+    def __buffer__(self, flags):
+        print("buffer", flags)
+        buf.clear()
+        raise LookupError
+
+
+def check(fn, *args, **kw):
+    try:
+        fn(*args, **kw)
+    except Exception as e:
+        print(fn.__name__, type(e).__name__)
+    else:
+        raise AssertionError(fn.__name__)
+    buf.append(1)
+    buf.pop()
+
+
+a, b = m.socketpair()
+alg = m.socket(m.AF_ALG, m.SOCK_STREAM, 0, a.detach())
+alg.close()
+b.close()
+released = memoryview(b'x')
+released.release()
+for items in (None, Broken(), 0, b'x', [buf, 1], [buf, released],
+              [buf, memoryview(b'1234')[::2]], [buf, Export()]):
+    check(b.recvmsg_into, items, -1)
+    check(b.sendmsg, items)
+    check(alg.sendmsg_afalg, items, op=0)
+for control in (Broken(), None, [None], [b'123'], ['123'], [bytearray(3)],
+                [Sequence()], [[1, 2, None]], [(1,)], [(None, 2, b'x')],
+                [(1, 2**40, b'x')], [(1, 2, Export())],
+                [(1, 2, buf), (3, 4, released)]):
+    check(b.sendmsg, [buf], control)

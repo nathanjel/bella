@@ -1,0 +1,158 @@
+# mypy: ignore-errors
+"""Generate competing errors from socketmodule.c's method tables and argument formats."""
+import _socket as m
+
+class BadIndex(Exception):
+    pass
+
+class BadFloat(Exception):
+    pass
+
+class BadTruth(Exception):
+    pass
+
+class BadBuffer(Exception):
+    pass
+
+class BadPath(Exception):
+    pass
+
+
+class Bad:
+    def __index__(self):
+        print('index')
+        raise BadIndex
+    def __bool__(self):
+        print('truth')
+        raise BadTruth
+    def __buffer__(self, flags):
+        print('buffer', flags)
+        raise BadBuffer
+    def __fspath__(self):
+        print('path')
+        raise BadPath
+
+class Float:
+    def __float__(self):
+        print('float')
+        raise BadFloat
+
+def check(label, fn, args, kw):
+    try:
+        fn(*args, **kw)
+    except Exception as e:
+        print(label, type(e).__name__)
+    else:
+        raise AssertionError(label)
+
+s = m.socket(m.AF_UNIX)
+s.close()
+a, b = m.socketpair()
+alg = m.socket(m.AF_ALG, m.SOCK_STREAM, 0, a.detach())
+alg.close()
+b.close()
+
+# O passes through the parser, then the method validates it. Keep earlier
+# arguments valid so the failing converter is reached even in those slots.
+valid = dict(i=0, n=0, w=bytearray(1), y=b'x', O=None, s='x', p=False, f=None,
+             I=0, t=0, path='x')
+def sweep(name, fn, names, fmt, required, named=False, positional=None):
+    keys = names.split()
+    assert len(keys) == len(fmt)
+    values = [valid[k] for k in fmt]
+    if name == 'sendmsg':
+        values[:2] = [[b'x'], []]
+    if positional is None:
+        positional = len(keys)
+    if not keys:
+        check(name + ' kw', fn, [], {'oops': Bad()})
+        check(name + ' extra', fn, [Bad()], {})
+    for i, key in enumerate(keys):
+        for bad in ([Bad(), Float()] if fmt[i] == 'f' else [Bad()]):
+            label = name + '.' + key
+            row = values[:max(required, i + 1)]
+            row[i] = bad
+            pos = row[:positional]
+            kw = dict(zip(keys[positional:], row[positional:], strict=False))
+            check(label + ' unknown', fn, pos, dict(kw, oops=0))
+            check(label + ' duplicate', fn, pos, {**kw, keys[min(i, positional-1)]: 0})
+            check(label + ' extra', fn, (row + values[len(row):] + [None])[:positional+1], kw)
+            if named:
+                # Supply the bad value by name, omitting earlier optional slots.
+                sparse = dict(zip(keys[:required], values[:required], strict=True))
+                sparse[key] = bad
+                check(label + ' named', fn, [], dict(sparse, oops=0))
+                if i > 0:
+                    check(label + ' both', fn, values[:1], {keys[0]: 0, **sparse})
+            if name == 'sendmsg_afalg' and key != 'op':
+                kw['op'] = 0
+            check(label + ' alone', fn, pos, kw)
+
+for name in ('gethostname', 'if_nameindex', 'getdefaulttimeout'):
+    sweep(name, getattr(m, name), '', '', 0)
+for name in ('_accept', 'close', 'detach', 'fileno', 'getpeername', 'getsockname',
+             'getblocking', 'gettimeout', '__del__', '__repr__'):
+    sweep(name, getattr(s, name), '', '', 0)
+for name in ('close', 'dup', 'ntohs', 'ntohl', 'htons', 'htonl', 'if_indextoname', 'CMSG_LEN', 'CMSG_SPACE'):
+    sweep(name, getattr(m, name), 'integer', 'i', 1)
+for name in ('gethostbyname', 'gethostbyname_ex', 'gethostbyaddr', 'getprotobyname', 'inet_aton'):
+    sweep(name, getattr(m, name), 'name', 's', 1)
+for name in ('sethostname', 'if_nametoindex'):
+    sweep(name, getattr(m, name), 'name', ['path'], 1)
+sweep('inet_ntoa', m.inet_ntoa, 'packed_ip', 'y', 1)
+sweep('inet_pton', m.inet_pton, 'family ip', 'is', 2)
+sweep('inet_ntop', m.inet_ntop, 'family packed_ip', 'iy', 2)
+sweep('getservbyname', m.getservbyname, 'service proto', 'ss', 1)
+sweep('getservbyport', m.getservbyport, 'port proto', 'is', 1)
+sweep('getnameinfo', m.getnameinfo, 'sockaddr flags', 'Oi', 2)
+sweep('getaddrinfo', m.getaddrinfo, 'host port family type proto flags', 'OOiiii', 2, True)
+sweep('setdefaulttimeout', m.setdefaulttimeout, 'timeout', 'f', 1)
+sweep('socketpair', m.socketpair, 'family type proto', 'iii', 0)
+for fn in (m.socket, s.__init__):
+    sweep('socket', fn, 'family type proto fileno', 'iiii', 0, True)
+for name in ('bind', 'connect', 'connect_ex'):
+    sweep(name, getattr(s, name), 'address', 'O', 1)
+sweep('listen', s.listen, 'backlog', 'i', 0)
+sweep('getsockopt', s.getsockopt, 'level optname buflen', 'iii', 2)
+sweep('setsockopt', s.setsockopt, 'level optname value optlen', 'iiOI', 3)
+sweep('setblocking', s.setblocking, 'flag', 'p', 1)
+sweep('settimeout', s.settimeout, 'value', 'f', 1)
+sweep('shutdown', s.shutdown, 'how', 'i', 1)
+for name in ('recv', 'recvfrom'):
+    sweep(name, getattr(s, name), 'bufsize flags', 'ni', 1)
+for name in ('recv_into', 'recvfrom_into'):
+    sweep(name, getattr(s, name), 'buffer nbytes flags', 'wni', 1, True)
+for name in ('send', 'sendall'):
+    sweep(name, getattr(s, name), 'data flags', 'yi', 1)
+sweep('sendto', s.sendto, 'data flags address', 'yiO', 3)
+sweep('recvmsg', s.recvmsg, 'bufsize ancbufsize flags', 'nni', 1)
+sweep('recvmsg_into', s.recvmsg_into, 'buffers ancbufsize flags', 'Oni', 1)
+sweep('sendmsg', s.sendmsg, 'buffers ancdata flags address', 'OOiO', 1)
+for sock in (s, alg):
+    sweep('sendmsg_afalg', sock.sendmsg_afalg, 'msg op iv assoclen flags', 'Otyti', 0, True, 1)
+for args in ((), (None,)):
+    check('afalg family', s.sendmsg_afalg, args, {})
+for args in ((0, 0, None), (0, 0, 0, 0), (0, 0, Bad()), (0, 0, Bad(), Bad())):
+    check('setsockopt value', s.setsockopt, args, {})
+for fn in (s.recv_into, s.recvfrom_into):
+    buf = bytearray(1)
+    for kw in ({'oops': 1}, {'buffer': None}):
+        check('release', fn, (buf,), kw)
+        buf.clear()
+        buf.append(0)
+
+# tp_new_wrapper checks the class. The socket allocator ignores the rest.
+sweep('__new__', m.socket.__new__, 'cls', 'O', 1)
+print(m.socket.__new__(m.socket, *([Bad()] * 5), family=Bad(), oops=Bad()).fileno())
+for key in ('op', 'assoclen'):
+    for n in (-1, 2**80):
+        check('afalg range', alg.sendmsg_afalg, (), {'op': 0, key: n})
+check('afalg missing', alg.sendmsg_afalg, (), {})
+for fn in (m.ntohs, m.ntohl, m.htons, m.htonl, m.if_indextoname):
+    for n in (-1, 2**80):
+        check('unsigned range', fn, (n,), {})
+for args in ((Bad(), None), (b'', Bad(), None)):
+    check('sendto', s.sendto, args, {})
+for fn in (s.recv_into, s.recvfrom_into):
+    for n in (-1, 2):
+        check('size', fn, (bytearray(1), n), {})

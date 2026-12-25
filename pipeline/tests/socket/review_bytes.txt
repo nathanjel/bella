@@ -1,0 +1,23 @@
+# mypy: ignore-errors
+import _socket as m
+import sys
+
+class N:
+    def __index__(self):
+        print("converted")
+        raise LookupError
+
+s = m.socket(m.AF_UNIX)
+s.close()
+for call, prefix in ((s.recv_into, (bytearray(1),)), (s.recvfrom_into, (bytearray(1),)),
+                     (m.getaddrinfo, (None, None))):
+    for value in (2**80, N()):
+        try:
+            call(*prefix, value, oops=1)
+        except Exception as e:
+            print(type(e).__name__)
+for size in (sys.maxsize, sys.maxsize - bytes.__basicsize__ + 1, sys.maxsize - bytes.__basicsize__):
+    try:
+        s.recv(size)
+    except Exception as e:
+        print(type(e).__name__)

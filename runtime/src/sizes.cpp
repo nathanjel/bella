@@ -143,6 +143,7 @@ std::size_t own_size(Obj v) {
         }
         case Kind::BufferedRWPair: return sizeof(BufferedRWPairObject) + extension(o);
         case Kind::TextIO: return sizeof(TextIOObject) + extension(o);
+        case Kind::Socket: return socket_object_size() + extension(o);
         case Kind::NLDecoder: return sizeof(NLDecoderObject) + extension(o);
         case Kind::Delta: return sizeof(DeltaObject) + extension(o);
         case Kind::Date: return sizeof(DateObject) + extension(o);

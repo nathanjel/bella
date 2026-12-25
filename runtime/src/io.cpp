@@ -1196,6 +1196,7 @@ Ref fs_path(Obj path) {
                                    cut_utf8(short_type_name(result.get()), 200));
     return result;
 }
+}  // namespace
 // PyUnicode_FSConverter: the path's octets, a bytes's own or a str's in the file system's encoding, with no NUL
 Ref fs_converter(Obj arg) {
     Ref path = fs_path(arg);
@@ -1204,6 +1205,7 @@ Ref fs_converter(Obj arg) {
     if (octets(output.get()).find('\0') != std::string::npos) raise_new("ValueError", "embedded null byte");
     return output;
 }
+namespace {
 // a read-only Py_buffer (PyBUF_SIMPLE), held until it is let go: a bytes's octets, a bytearray's or a memoryview's where they are
 struct ReadBuffer {
     Ref exporter;                                // a bytearray or a view: its export is held

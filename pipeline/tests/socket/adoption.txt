@@ -1,0 +1,25 @@
+# mypy: ignore-errors
+import socket, _socket, os, errno
+a, b = _socket.socketpair()
+fd = a.detach()
+with socket.socket(fileno=fd) as sock:
+    print(sock.family.name, sock.type.name, sock.proto, sock.fileno() == fd)
+    with sock.dup() as clone:
+        print(clone.gettimeout(), clone.get_inheritable(), clone.fileno() != fd)
+b.close()
+r, w = os.pipe()
+for descriptor in (r, w, fd + 100000):
+    for family in (-1, socket.AF_UNIX):
+        try:
+            socket.socket(family, fileno=descriptor)
+        except OSError as e:
+            print(errno.errorcode[e.errno])
+os.close(r)
+os.close(w)
+s = socket.socket(socket.AF_UNIX)
+os.close(s.fileno())
+try:
+    s.close()
+except OSError as e:
+    print(errno.errorcode[e.errno])
+s.close()

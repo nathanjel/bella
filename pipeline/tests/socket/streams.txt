@@ -1,0 +1,27 @@
+# mypy: ignore-errors
+import socket, errno, signal
+def show(call, *args):
+    try:
+        print(call(*args))
+    except OSError as e:
+        print(type(e).__name__, errno.errorcode[e.errno])
+print(signal.getsignal(signal.SIGPIPE) == signal.SIG_IGN)
+a,b = socket.socketpair()
+with a,b:
+    for buf in [b"",b"one",bytearray(b"two"),memoryview(b"xyz"),memoryview(b"xyz").cast("b"),memoryview(b"xyz").cast("c")]:
+        for call in [a.send, a.sendall]:
+            print(call(buf, socket.MSG_DONTWAIT), b.recv(len(buf), socket.MSG_WAITALL))
+    print(a.shutdown(socket.SHUT_WR), b.recv(1))
+    show(a.send, b'x')
+    show(a.sendall, b'x')
+    print(b.send(b'!'), a.recv(1))
+    b.close()
+    show(b.recv, 1)
+    show(b.send, b'x')
+    show(b.sendall, b'')
+    show(b.shutdown, socket.SHUT_RD)
+a,b = socket.socketpair()
+with a,b:
+    b.close()
+    show(a.send, b'x')
+    show(a.sendall, b'x')

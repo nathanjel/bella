@@ -1,0 +1,37 @@
+# mypy: ignore-errors
+import _socket
+import os
+import sys
+
+
+# Select the class independently. Each class statement is a section 6 stop.
+mode = sys.argv[1] if len(sys.argv) > 1 else "pair"
+if mode != "out":
+    class Into(bytearray):
+        def __buffer__(self, flags: int) -> memoryview:
+            return super().__buffer__(flags)
+
+
+if mode != "into":
+    class Out(bytes):
+        def __buffer__(self, flags: int) -> memoryview:
+            return super().__buffer__(flags)
+
+
+a, b = _socket.socketpair()
+if mode == "pair":
+    print("send", a.send(Out(b"xy")))
+    buf = Into(3)
+    print("recv_into", b.recv_into(buf), bytes(buf))
+else:
+    x = Into(b"xy") if mode == "into" else Out(b"xy")
+    print(bytes(x), memoryview(x).tobytes(), b"".join([x]))
+    buf = bytearray()
+    buf.extend(x)
+    print(buf, os.write(a.fileno(), x))
+    if mode == "into":
+        print("recv_into", b.recv_into(x), bytes(x))
+    else:
+        print("send", a.send(x))
+a.close()
+b.close()

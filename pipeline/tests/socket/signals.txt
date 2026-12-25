@@ -1,0 +1,30 @@
+# mypy: ignore-errors
+import socket, signal, os
+data = bytearray(b'abc')
+def handle(sig, frame):
+    try:
+        data.extend(b'x')
+    except BufferError:
+        print("held")
+    if action == 'raise':
+        raise RuntimeError
+    if action == 'resume':
+        os.write(b.fileno(), b'y')
+
+signal.signal(signal.SIGALRM, handle)
+for timeout in (None, .3):
+    for action in ('resume', 'raise', 'timeout'):
+        if timeout is None and action == 'timeout':
+            continue
+        a,b = socket.socketpair()
+        with a,b:
+            a.settimeout(timeout)
+            signal.setitimer(signal.ITIMER_REAL, .02)
+            try:
+                print(a.recv_into(data, 1), data[0])
+            except (RuntimeError, TimeoutError) as e:
+                print(type(e).__name__)
+            finally:
+                signal.setitimer(signal.ITIMER_REAL, 0)
+            data.extend(b'x')
+            print(len(data))

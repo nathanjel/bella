@@ -1,0 +1,39 @@
+# mypy: ignore-errors
+import _socket as m
+import weakref
+class Index:
+    def __index__(self):
+        return 2
+class Float:
+    def __float__(self):
+        return 0.125
+s = m.socket(m.AF_UNIX)
+values = [None, False, True, 0, -1, 123, 2**64, 0.2, 1e-14, -1e-14, 1e100, float('nan'), float('inf'), 'str', b'bytes', Index(), Float(), object()]
+for call in (s.settimeout, m.setdefaulttimeout, s.setblocking):
+    for value in values:
+        try:
+            call(value)
+        except Exception as e:
+            print(type(e).__name__)
+        print(s.timeout, s.gettimeout(), s.getblocking(), m.getdefaulttimeout())
+m.setdefaulttimeout(None)
+s.close()
+for call, count in [(m.getdefaulttimeout, 0), (m.setdefaulttimeout, 1), (s.close, 0), (s.detach, 0), (s.getblocking, 0),
+                    (s.gettimeout, 0), (s.settimeout, 1), (s.setblocking, 1), (s.fileno, 0), (m.dup, 1), (m.close, 1)]:
+    for size in range(4):
+        if size != count:
+            try:
+                call(*([None]*size))
+            except Exception as e:
+                print(type(e).__name__)
+for name in ('family', 'type', 'proto', 'fileno', 'unknown'):
+    for bad in ('x', [], 0.5, 2**100):
+        try:
+            m.socket(**{name:bad})
+        except Exception as e:
+            print(name, type(e).__name__)
+for call in (lambda: weakref.ref(s), lambda: m.socket(fileno=-1), lambda: m.socketpair(1,1,1,1), lambda: m.socketpair(family=1)):
+    try:
+        call()
+    except Exception as e:
+        print(type(e).__name__)

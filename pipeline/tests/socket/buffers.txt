@@ -1,0 +1,56 @@
+# mypy: ignore-errors
+import socket, os, errno
+
+def show(call, *args, **kw):
+    try:
+        print(call(*args, **kw))
+    except OSError as e:
+        print(type(e).__name__, errno.errorcode.get(e.errno))
+    except Exception as e:
+        print(type(e).__name__)
+
+a,b = socket.socketpair()
+with a,b:
+    a.setblocking(False)
+    data = bytearray(b"----")
+    view = memoryview(data)
+    gone = memoryview(data)
+    gone.release()
+    buffers = [b"", b"x", bytearray(), data, memoryview(b"xyz"), view, view[1:3], view[::2],
+               view.toreadonly(), view.cast("b"), view.cast("c"), gone, None, "x", 0]
+    for buf in buffers:
+        for n in [-1, 0, 1, 4, 5, 2**70, None, "1"]:
+            show(a.recv_into, buf, n)
+        for f in [a.send, a.sendall]:
+            for flag in [None, "x", 2**70]:
+                show(f, buf, flag)
+    for n in [-1, 0, 1, 2**70, None, "1"]:
+        for flags in [None, 0, 2**70]:
+            show(a.recv, n, flags)
+    for call in [a.recv, a.recv_into, a.send, a.sendall, a.shutdown]:
+        show(call)
+        show(call, 0, 0, 0, 0)
+        show(call, unknown=0)
+    for fmt in ["B", "b", "c"]:
+        target = view.cast(fmt)[1:3]
+        os.write(b.fileno(), b"ab")
+        show(a.recv_into, buffer=target, nbytes=0, flags=socket.MSG_PEEK)
+        print(data)
+        show(a.recv_into, target, flags=socket.MSG_WAITALL)
+    a.settimeout(0.01)
+    show(a.recv, 1)
+    show(a.recv_into, data)
+    b.close()
+    show(a.recv_into, data)
+    show(a.recv, 3)
+    a.close()
+    show(a.recv, 0)
+    show(a.recv_into, bytearray())
+    show(a.recv_into, data)
+    show(a.recv, 1)
+
+a,b = socket.socketpair()
+with a,b:
+    os.write(a.fileno(), b'unread')
+    b.close()
+    show(a.recv, 1)

@@ -1,0 +1,13 @@
+# mypy: ignore-errors
+import _socket as m
+import sys
+for name in ('gethostbyname', 'gethostbyname_ex', 'gethostbyaddr'):
+    for i, host in enumerate(('a\0b', 'a..' + 'b' * 70, '\udcff')):
+        if sys.argv[1:] and sys.argv[1:] != [name, str(i)]:
+            continue
+        try:
+            getattr(m, name)(host)
+        except Exception as e:
+            print(name, type(e).__name__)
+        else:
+            print(name, 'returned')

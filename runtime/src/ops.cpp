@@ -1391,6 +1391,7 @@ ClassObject* builtin_of(Obj v) {
         case Kind::Filter: return types().filter_;
         case Kind::IOBase: return types().io_base_;
         case Kind::StringIO: return types().string_io_;
+        case Kind::Socket: return builtin_class("_socket.socket");
         case Kind::FileIO: return types().file_io_;
         case Kind::Buffered: return buffered_type_of(v.object()->cls);
         case Kind::BufferedRWPair: return types().buffered_rwpair_;

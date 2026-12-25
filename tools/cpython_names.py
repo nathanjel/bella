@@ -194,9 +194,9 @@ def type_names():
                __import__("collections").OrderedDict().items(), iter(__import__("collections").OrderedDict()),
                __import__("_string").formatter_parser(""), __import__("_string").formatter_field_name_split("a")[1],
                __import__("_codecs").charmap_build("\x00a")]
-    import binascii, grp, itertools, posix, pwd, re, select, struct, time, typing, unicodedata, zlib, _ast, _blake2, _contextvars, _csv, _hmac, _random, _tokenize, _md5, _sha1, _sha2, _sha3, _struct, _codecs, _collections, _functools, _io, _json, _locale, _operator, _sre, _stat, _string, _thread, _typing, _weakref, _signal, _decimal, _datetime, _interpreters
+    import binascii, grp, itertools, posix, pwd, re, select, _socket, struct, time, typing, unicodedata, zlib, _ast, _blake2, _contextvars, _csv, _hmac, _random, _tokenize, _md5, _sha1, _sha2, _sha3, _struct, _codecs, _collections, _functools, _io, _json, _locale, _operator, _sre, _stat, _string, _thread, _typing, _weakref, _signal, _decimal, _datetime, _interpreters
     for v in [unraisable_args(), unicodedata.UCD, type(unicodedata.iter_graphemes("")), type(next(unicodedata.iter_graphemes("a"))), type(unicodedata._ucnhash_CAPI), type(posix.scandir(".")), type(typing.NoDefault), type(typing.TypeVar("T", bound=int).evaluate_bound), *vars(_typing).values(), _json.make_scanner, _json.make_encoder, type(sys.version_info), type(sys.flags), type(sys.float_info), type(sys.int_info), type(sys.hash_info), type(sys.thread_info), re.Pattern, re.Match, type(re.compile('').scanner('')), type(_sre.template('', [''])), *vars(_sre).values(), *vars(_io).values(), *vars(_ast).values(), pwd.struct_passwd, grp.struct_group, *vars(posix).values(), *vars(builtins).values(), *vars(types).values(), *vars(itertools).values(), *vars(_operator).values(), *vars(_collections).values(), *vars(_functools).values(), type(_functools.cmp_to_key(None)), _struct.Struct, _struct.error, type(struct.iter_unpack('b', b'a')), time.struct_time, _md5.MD5Type, _sha1.SHA1Type, *vars(_sha2).values(), *vars(_sha3).values(), *vars(_blake2).values(), _hmac.HMAC, _hmac.UnknownHashError, _csv.Dialect, _csv.Reader, _csv.Writer, _csv.Error, type(zlib.compressobj()), type(zlib.decompressobj()), zlib._ZlibDecompressor, zlib.error, _contextvars.Context, _contextvars.ContextVar, _contextvars.Token, type(_contextvars.Token.MISSING), type(_contextvars.copy_context().keys()), type(_contextvars.copy_context().values()), type(_contextvars.copy_context().items()), _random.Random, _tokenize.TokenizerIter, *vars(_thread).values(), *vars(_weakref).values(), _signal.struct_siginfo, _signal.ItimerError, binascii.Error, binascii.Incomplete, _locale.Error, *vars(_decimal).values(), type(_decimal.Context().flags).__mro__[1], type(_decimal.localcontext()),
-              *vars(_interpreters).values(), *vars(_datetime).values(), type(_datetime.date(1, 1, 1).isocalendar()), type(select.poll()), select.epoll]:
+              *vars(_interpreters).values(), *vars(_datetime).values(), type(_datetime.date(1, 1, 1).isocalendar()), type(select.poll()), select.epoll, _socket.socket, _socket.herror, _socket.gaierror]:
         add(v)
     for s in samples:
         add(type(s))
@@ -290,14 +290,14 @@ def bootstrap_classes():
 
 def docs():
     """The docstrings of the built-in modules a program has from the start, and of the built-in types."""
-    import atexit, binascii, cmath, errno, unicodedata, gc, grp, itertools, math, math.integer, posix, pwd, re, select, struct, time, typing, zlib, _ast, _bisect, _blake2, _contextvars, _heapq, _opcode, _warnings, _tokenize, _suggestions, _imp, _random, _statistics, _csv, _hmac, _md5, _sha1, _sha2, _sha3, _struct, _codecs, _collections, _functools, _io, _json, _locale, _operator, _sre, _stat, _string, _thread, _typing, _weakref, _signal, _decimal, _datetime, _interpreters
-    out = {"select": select.__doc__, "atexit": atexit.__doc__, "gc": gc.__doc__, "_signal": _signal.__doc__, "posix": posix.__doc__, "sys.copyright": sys.copyright, "sys": sys.__doc__, "builtins": builtins.__doc__, "itertools": itertools.__doc__, "_operator": _operator.__doc__, "_collections": _collections.__doc__, "errno": errno.__doc__, "_functools": _functools.__doc__, "_io": _io.__doc__, "pwd": pwd.__doc__, "grp": grp.__doc__, "_locale": _locale.__doc__, "_typing": _typing.__doc__, "_json": _json.__doc__, "zlib": zlib.__doc__, "binascii": binascii.__doc__, "_struct": _struct.__doc__, "time": time.__doc__, "math": math.__doc__, "math.integer": math.integer.__doc__, "cmath": cmath.__doc__, "unicodedata": unicodedata.__doc__, "_md5": _md5.__doc__, "_sha1": _sha1.__doc__, "_sha2": _sha2.__doc__, "_sha3": _sha3.__doc__, "_blake2": _blake2.__doc__, "_hmac": _hmac.__doc__, "_csv": _csv.__doc__, "_contextvars": _contextvars.__doc__, "_bisect": _bisect.__doc__, "_random": _random.__doc__, "_statistics": _statistics.__doc__, "_heapq": _heapq.__doc__, "_opcode": _opcode.__doc__, "_warnings": _warnings.__doc__, "_tokenize": _tokenize.__doc__, "_suggestions": _suggestions.__doc__, "_imp": _imp.__doc__, "_stat": _stat.__doc__, "_string": _string.__doc__, "_thread": _thread.__doc__, "_weakref": _weakref.__doc__, "_decimal": _decimal.__doc__}
+    import atexit, binascii, cmath, errno, unicodedata, gc, grp, itertools, math, math.integer, posix, pwd, re, select, _socket, struct, time, typing, zlib, _ast, _bisect, _blake2, _contextvars, _heapq, _opcode, _warnings, _tokenize, _suggestions, _imp, _random, _statistics, _csv, _hmac, _md5, _sha1, _sha2, _sha3, _struct, _codecs, _collections, _functools, _io, _json, _locale, _operator, _sre, _stat, _string, _thread, _typing, _weakref, _signal, _decimal, _datetime, _interpreters
+    out = {"_socket": _socket.__doc__, "select": select.__doc__, "atexit": atexit.__doc__, "gc": gc.__doc__, "_signal": _signal.__doc__, "posix": posix.__doc__, "sys.copyright": sys.copyright, "sys": sys.__doc__, "builtins": builtins.__doc__, "itertools": itertools.__doc__, "_operator": _operator.__doc__, "_collections": _collections.__doc__, "errno": errno.__doc__, "_functools": _functools.__doc__, "_io": _io.__doc__, "pwd": pwd.__doc__, "grp": grp.__doc__, "_locale": _locale.__doc__, "_typing": _typing.__doc__, "_json": _json.__doc__, "zlib": zlib.__doc__, "binascii": binascii.__doc__, "_struct": _struct.__doc__, "time": time.__doc__, "math": math.__doc__, "math.integer": math.integer.__doc__, "cmath": cmath.__doc__, "unicodedata": unicodedata.__doc__, "_md5": _md5.__doc__, "_sha1": _sha1.__doc__, "_sha2": _sha2.__doc__, "_sha3": _sha3.__doc__, "_blake2": _blake2.__doc__, "_hmac": _hmac.__doc__, "_csv": _csv.__doc__, "_contextvars": _contextvars.__doc__, "_bisect": _bisect.__doc__, "_random": _random.__doc__, "_statistics": _statistics.__doc__, "_heapq": _heapq.__doc__, "_opcode": _opcode.__doc__, "_warnings": _warnings.__doc__, "_tokenize": _tokenize.__doc__, "_suggestions": _suggestions.__doc__, "_imp": _imp.__doc__, "_stat": _stat.__doc__, "_string": _string.__doc__, "_thread": _thread.__doc__, "_weakref": _weakref.__doc__, "_decimal": _decimal.__doc__}
     out["sys._jit"] = sys._jit.__doc__          # sys's submodule of the JIT's three questions, in no sys.modules (Question 76)
     out["_interpreters"] = _interpreters.__doc__
     out["_datetime"] = _datetime.__doc__        # the C module the runtime writes in C++ (runtime/src/datetime.cpp, B3)
     out = {k: (v if v is not None else "") for k, v in out.items()}   # a module without a docstring (_md5, _hmac): an empty row, None at run time
     import _abc
-    for module in (builtins, sys, sys._jit, _abc, atexit, select, gc, _ast, _signal, errno, itertools, posix, pwd, grp, zlib, binascii, _struct, time, math, math.integer, cmath, unicodedata, _md5, _sha1, _sha2, _sha3, _blake2, _hmac, _csv, _contextvars, _bisect, _random, _statistics, _heapq, _opcode, _warnings, _tokenize, _suggestions, _imp, _sre, _codecs, _io, _json, _locale, _typing, _collections, _functools, _operator, _stat, _string, _thread, _weakref, _decimal, _datetime, _interpreters):
+    for module in (builtins, sys, sys._jit, _abc, atexit, select, _socket, gc, _ast, _signal, errno, itertools, posix, pwd, grp, zlib, binascii, _struct, time, math, math.integer, cmath, unicodedata, _md5, _sha1, _sha2, _sha3, _blake2, _hmac, _csv, _contextvars, _bisect, _random, _statistics, _heapq, _opcode, _warnings, _tokenize, _suggestions, _imp, _sre, _codecs, _io, _json, _locale, _typing, _collections, _functools, _operator, _stat, _string, _thread, _weakref, _decimal, _datetime, _interpreters):
         for v in vars(module).values():           # their functions', as `<__module__>.<__name__>`, "" for none (no built-in's is empty)
             if isinstance(v, types.BuiltinFunctionType) and isinstance(v.__module__, str):
                 SIGNATURES[v.__module__ + "." + v.__name__] = v.__text_signature__ or ""
@@ -317,7 +317,7 @@ def docs():
         SIGNATURES["_codecs." + handler.__name__] = handler.__text_signature__ or ""
         out["." + handler.__name__] = handler.__doc__ or ""
     samples = [v for v in [unraisable_args(), unicodedata.UCD, type(unicodedata.iter_graphemes("")), type(next(unicodedata.iter_graphemes("a"))), type(unicodedata._ucnhash_CAPI), type(posix.scandir(".")), type(sys.version_info), type(sys.flags), type(sys.float_info), type(sys.int_info), type(sys.hash_info), type(sys.thread_info), re.Pattern, re.Match, type(re.compile('').scanner('')), type(_sre.template('', [''])), *vars(_io).values(), *vars(_ast).values(), pwd.struct_passwd, grp.struct_group, *vars(posix).values(), *vars(builtins).values(), *vars(types).values(), *vars(itertools).values(), *vars(_operator).values(), *vars(_collections).values(), *vars(_functools).values(), type(_functools.cmp_to_key(None)), _struct.Struct, _struct.error, type(struct.iter_unpack('b', b'a')), time.struct_time, _md5.MD5Type, _sha1.SHA1Type, *vars(_sha2).values(), *vars(_sha3).values(), *vars(_blake2).values(), _hmac.HMAC, _hmac.UnknownHashError, _csv.Dialect, _csv.Reader, _csv.Writer, _csv.Error, type(zlib.compressobj()), type(zlib.decompressobj()), zlib._ZlibDecompressor, zlib.error, _contextvars.Context, _contextvars.ContextVar, _contextvars.Token, type(_contextvars.Token.MISSING), type(_contextvars.copy_context().keys()), type(_contextvars.copy_context().values()), type(_contextvars.copy_context().items()), _random.Random, *vars(_thread).values(), *vars(_weakref).values(), _signal.struct_siginfo, _signal.ItimerError, *vars(_decimal).values(), type(_decimal.Context().flags).__mro__[1], type(_decimal.localcontext()),
-                           *vars(_interpreters).values(), *vars(_datetime).values(), type(_datetime.date(1, 1, 1).isocalendar()), type(select.poll()), select.epoll] if isinstance(v, type)]
+                           *vars(_interpreters).values(), *vars(_datetime).values(), type(_datetime.date(1, 1, 1).isocalendar()), type(select.poll()), select.epoll, _socket.socket, _socket.herror, _socket.gaierror] if isinstance(v, type)]
     samples += [type(iter([])), type(iter(())), type(iter("")), type({}.keys()), type({}.values()), type({}.items()), type(iter({})),
                 type(iter(set())), type(iter(range(1))), type(iter(range(2**64))), type(None), type(NotImplemented), type(Ellipsis), type(sys.stdout),
                 type(iter(b"")), type(iter(bytearray())), type(iter(memoryview(b""))), type(reversed({})), type(reversed({}.values())), type(reversed({}.items())),
@@ -411,6 +411,19 @@ def render(version: str, names: list[tuple[str, str]], docs: list[tuple[str, str
     return "\n".join(lines) + "\n"
 
 
+def socket_constants() -> str:
+    """Linux ABI values in the pinned interpreter's module order."""
+    import _socket
+
+    lines = ["// Generated by tools/cpython_names.py from the pinned _socket module."]
+    for name, value in vars(_socket).items():
+        if type(value) is int:
+            lines.append(f'    put("{name}", Obj::small({value}));')
+        elif type(value) is bool:
+            lines.append(f'    put("{name}", boolean({str(value).lower()}));')
+    return "\n".join(lines) + "\n"
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--check", action="store_true", help="fail if the recorded table differs from this CPython's")
@@ -425,13 +438,19 @@ def main(argv: list[str] | None = None) -> int:
     text = render(version if running == pinned else f"{version} [UNPINNED]", names, docs, order)
     if any('"' in n or "\\" in n for n, _ in names):
         raise SystemExit("cpython_names: a name that needs escaping")
+    constants = OUT.with_name("socket_constants.inc")
+    values = socket_constants()
     if args.check:
+        if constants.read_text(encoding="utf-8") != values:
+            print("cpython_names: socket_constants.inc differs from _socket", file=sys.stderr)
+            return 1
         if OUT.read_text(encoding="utf-8") != text:
             print(f"cpython_names: {OUT.relative_to(PROJECT)} differs from CPython {version}; "
                   f"run python3 tools/cpython_names.py", file=sys.stderr)
             return 1
         print(f"cpython_names: {len(names)} names agree with CPython {version}")
         return 0
+    constants.write_text(values, encoding="utf-8")
     OUT.write_text(text, encoding="utf-8")
     print(f"cpython_names: {len(names)} names from CPython {version} -> {OUT.relative_to(PROJECT)}")
     return 0

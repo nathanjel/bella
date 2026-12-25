@@ -3791,14 +3791,15 @@ void report_unraisable(Obj exc) { format_unraisable(nullptr, exc); }
 // clears that error and reports the exception with no message (err_msg None). Before, what the repr raised left the handler
 // and ended the program (RL-705)
 void report_unraisable(const char* context, Obj shown, const PyError& e) {
-    std::string text;
+    std::optional<std::string> text;
     try {
         Ref r = repr_of(shown);
         text = name_arg(r.get())->text;
     } catch (const PyError&) {
-        return report_unraisable(e.exc.get());
+        // format_unraisable_v clears the formatting error before calling the hook.
     }
-    report_unraisable(context + text, e);
+    if (text) report_unraisable(context + *text, e);
+    else report_unraisable(e.exc.get());
 }
 
 namespace {

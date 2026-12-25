@@ -1,0 +1,91 @@
+# mypy: ignore-errors
+import _socket as m
+class N:
+    def __init__(self, name):
+        self.name = name
+    def __index__(self):
+        print(self.name)
+        return 1
+for label, fn, args in (('socketpair', m.socketpair, (N('family'), N('type'), N('proto'))),
+                        ('socket', m.socket, (N('family'), N('type'), N('proto')))):
+    try:
+        fn(*args)
+    except OSError as e:
+        print(label, type(e).__name__)
+
+
+class Index:
+    def __init__(self, name, value):
+        self.name = name
+        self.value = value
+
+    def __index__(self):
+        print(self.name)
+        return self.value
+
+
+class Export:
+    def __init__(self, name):
+        self.name = name
+
+    def __buffer__(self, flags):
+        print(self.name, flags)
+        raise LookupError
+
+
+class Interface:
+    def __fspath__(self):
+        print("interface")
+        return "x" * 16
+
+
+def row(fn, *args, **kw):
+    print(fn.__name__)
+    try:
+        fn(*args, **kw)
+    except Exception as e:
+        print(type(e).__name__)
+    else:
+        raise AssertionError(fn.__name__)
+
+
+def adopted(family, proto=0):
+    a, b = m.socketpair()
+    s = m.socket(family, m.SOCK_STREAM, proto, a.detach())
+    s.close()
+    b.close()
+    return s
+
+
+s = adopted(m.AF_UNIX)
+can = adopted(m.AF_CAN, m.CAN_ISOTP)
+alg = adopted(m.AF_ALG)
+flags = N("flags")
+big = Index("large", 2**40)
+negative = Index("negative", -1)
+row(s.__init__, N("family"), N("type"), N("proto"), Index("fd", -1))
+row(m.getaddrinfo, None, Index("port", None), N("family"), N("type"), N("proto"), flags)
+row(m.getnameinfo, ("::1", N("port"), Index("flow", -1), N("scope")), flags)
+row(m.inet_ntop, N("family"), Export("ip"))
+for fn in (can.bind, can.connect, can.connect_ex):
+    row(fn, (Interface(), N("rx"), N("tx")))
+row(s.getsockopt, N("level"), N("option"), Index("size", 1025))
+row(s.setsockopt, N("level"), N("option"), big)
+row(s.setsockopt, N("level"), N("option"), Export("value"))
+row(s.setsockopt, N("level"), N("option"), N("value"), N("length"))
+for fn in (s.recv, s.recvfrom):
+    row(fn, negative, flags)
+for fn in (s.recv_into, s.recvfrom_into):
+    row(fn, bytearray(1), Index("size", 2), flags)
+    row(fn, Export("buffer"), N("size"), flags)
+for fn in (s.send, s.sendall):
+    row(fn, Export("data"), flags)
+    row(fn, b"x", big)
+row(s.sendto, Export("data"), flags, Export("address"))
+row(can.sendto, b"x", flags, (Interface(), N("rx"), N("tx")))
+row(s.recvmsg, N("size"), negative, flags)
+row(s.recvmsg_into, [Export("target")], N("ancillary"), flags)
+row(s.sendmsg, [Export("data")], [], flags, Export("address"))
+row(s.sendmsg, [b"x"], [(N("level"), N("type"), Export("control"))], flags)
+row(alg.sendmsg_afalg, [Export("msg")], op=1, iv=Export("iv"), flags=flags)
+row(alg.sendmsg_afalg, [Export("msg")], op=1, iv=b"x", flags=flags)

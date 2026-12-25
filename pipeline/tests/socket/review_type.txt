@@ -1,0 +1,55 @@
+# mypy: ignore-errors
+import _socket as m
+import warnings
+
+s = m.socket(m.AF_UNIX)
+s.close()
+for args in ((None, None), (None, None, None)):
+    try:
+        s.sendmsg_afalg(*args)
+    except OSError as e:
+        print(type(e).__name__, e.errno)
+    except Exception as e:
+        print(type(e).__name__)
+
+a, b = m.socketpair()
+for s in (m.socket.__new__(m.socket), m.socket(0, m.SOCK_STREAM, 0, a.detach())):
+    for call in (s.getsockname, s.getpeername):
+        try:
+            print(call() == "")
+        except OSError as e:
+            print(type(e).__name__, e.errno)
+    s.close()
+b.close()
+
+class Text(str):
+    def __del__(self):
+        print('text released')
+
+class S(m.socket):
+    def __repr__(self):
+        return Text('S')
+
+def show(*args, **kw):
+    print('warning')
+
+with warnings.catch_warnings():
+    warnings.simplefilter('always', ResourceWarning)
+    warnings.showwarning = show
+    s = S(m.AF_UNIX)
+    s.__del__()
+    print('closed', s.fileno() < 0)
+
+# Compare getsockaddrlen across the pin's family table, independently of
+# whether the kernel allows the subsequent query on a closed descriptor.
+for name in sorted(dir(m)):
+    if name.startswith('AF_'):
+        a, b = m.socketpair()
+        s = m.socket(getattr(m, name), m.SOCK_STREAM, 0, a.detach())
+        s.close()
+        b.close()
+        for call in (s.getsockname, s.getpeername):
+            try:
+                call()
+            except OSError as e:
+                print(name, type(e).__name__, e.errno is None)

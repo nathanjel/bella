@@ -1,0 +1,41 @@
+# mypy: ignore-errors
+import socket, signal
+a,b = socket.socketpair()
+payload = bytearray(b'y' * (4 * 1024 * 1024))
+received = bytearray()
+held = False
+def drain(sig, frame):
+    global held
+    try:
+        payload.append(0)
+    except BufferError:
+        held = True
+    while True:
+        try:
+            received.extend(b.recv(262144))
+        except BlockingIOError:
+            return
+
+with a,b:
+    a.setblocking(False)
+    b.setblocking(False)
+    filled = 0
+    while True:
+        try:
+            filled += a.send(b'x' * 65536)
+        except BlockingIOError:
+            break
+    a.settimeout(8)
+    signal.signal(signal.SIGALRM, drain)
+    signal.setitimer(signal.ITIMER_REAL, .03, .03)
+    try:
+        a.sendall(payload)
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+    print(filled > 0, len(received) > filled, held)
+    a.close()
+    b.setblocking(True)
+    while block := b.recv(262144):
+        received.extend(block)
+    print(received == b'x'*filled + payload)
+    payload.append(0)

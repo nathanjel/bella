@@ -1,0 +1,63 @@
+# mypy: ignore-errors
+import _socket as m
+import warnings
+
+warnings.simplefilter('error', DeprecationWarning)
+
+
+def check(fn, *args):
+    try:
+        fn(*args)
+    except Exception as e:
+        print(fn.__name__, type(e).__name__)
+    else:
+        raise AssertionError(fn.__name__)
+
+
+inet = (('<broadcast>', -1), (b'255.255.255.255', 65536), (1, 0), (b'\0', 0), ('\0', 0), ('', None), ('', 2**31))
+interface = 'x' * 16
+for family, proto, addresses in (
+    (m.AF_UNIX, 0, (b'x' * 108, b'\0' * 109, 'x' * 108, '\ud800')),
+    (m.AF_INET, 0, inet),
+    (m.AF_RDS, 0, inet),
+    (m.AF_INET6, 0, (*inet, ('', 0, None), ('', 0, 0, None), ('', 0, 2**32))),
+    (m.AF_NETLINK, 0, ((0, None), (2**32, 0))),
+    (m.AF_VSOCK, 0, ((0, None), (-2**31 - 1, 0))),
+    (m.AF_PACKET, 0, ((0, 0), ('x', 0, 0, 0, None), ('x', 0, 2**31))),
+    (m.AF_TIPC, 0, ((0, 1, 2, 3), (1, 2, 3, 4, 2**32))),
+    (m.AF_CAN, 0, (('x',),)),
+    (m.AF_CAN, m.CAN_RAW, ((interface,), ('\0',))),
+    (m.AF_CAN, m.CAN_BCM, ((interface,),)),
+    (m.AF_CAN, m.CAN_ISOTP, ((interface, 1, 2), ('', 2**64, 0))),
+    (m.AF_CAN, m.CAN_J1939, ((interface, 0, 0, 0), ('', 0, 0, 256))),
+    (m.AF_ALG, 0, (('x' * 14, ''), ('', 'x' * 64), ('', '', 2**16))),
+):
+    print(family, proto)
+    a, b = m.socketpair()
+    s = m.socket(family, m.SOCK_STREAM, proto, a.detach())
+    s.close()
+    b.close()
+    if family == m.AF_VSOCK:
+        check(s.getsockopt, 0, 0, 1)
+    for address in (None, (), *addresses):
+        for fn in (s.bind, s.connect, s.connect_ex):
+            check(fn, address)
+        check(s.sendto, b'x', address)
+        check(s.sendto, b'x', 0, address)
+        if address is not None:
+            check(s.sendmsg, [], [], 0, address)
+
+# Numeric hosts take setipaddr's local inet_pton path. Port and flow
+# checks, then sendmsg's buffer conversions, still precede any socket I/O.
+for family, host in ((m.AF_INET, '127.0.0.1'), (m.AF_RDS, b'127.0.0.1'), (m.AF_INET6, '::1')):
+    a, b = m.socketpair()
+    s = m.socket(family, m.SOCK_STREAM, 0, a.detach())
+    s.close()
+    b.close()
+    print(family)
+    for address in ((host, -1), (host, 65536), (host, 0, -1), (host, 0, 2**20)):
+        for fn in (s.bind, s.connect, s.connect_ex):
+            check(fn, address)
+        check(s.sendto, b'x', address)
+        check(s.sendmsg, [], [], 0, address)
+    check(s.sendmsg, None, [], 0, (host, 0))

@@ -1,0 +1,12 @@
+{
+ "case": "C-7-122_socket_bytes.py",
+ "clause": "C-7-122",
+ "spec": "section 7 (network, process and signals)",
+ "status": "P1",
+ "source": "Modules/socketmodule.c (sock_call_ex, sock_recv_guts, sock_recv_into), Lib/socket.py (SocketIO)",
+ "recorded_with": "3.15.2",
+ "authoritative": true,
+ "stdout": "empty b'' 0\nTypeError\nBufferError\nTypeError\nValueError\nTypeError\nValueError\nValueError\nBlockingIOError EAGAIN\nBlockingIOError EAGAIN\nwritten 4\npeek b'ab'\ninto 2 b'.ab.'\nrest b'cd'\nTimeoutError timeout\nheld\nresume 1 b'!ab.'\nLookupError\nreleased b'!ab.x'\nheld open True\nb'line\\n' b''\nclosed True\nOSError EBADF\nb''\n",
+ "stderr": "",
+ "exit_code": 0
+}

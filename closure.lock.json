@@ -64,6 +64,7 @@
   "gc",
   "select",
   "selectors",
+  "socket",
   "hashlib",
   "hmac",
   "secrets",
@@ -91,7 +92,7 @@
    "nt"
   ]
  },
- "module_count": 273,
+ "module_count": 274,
  "errors": [],
  "notes": [],
  "unsupported_functions": {
@@ -110,6 +111,10 @@
    "_make_zipfile",
    "_unpack_tarfile",
    "_unpack_zipfile"
+  ],
+  "socket": [
+   "recv_fds",
+   "send_fds"
   ]
  },
  "modules": {
@@ -868,6 +873,15 @@
    "kind": "builtin",
    "status": "core",
    "reached_by": "signal:eager:1",
+   "dynamic_unknown_lines": [],
+   "path": null,
+   "edges": []
+  },
+  "_socket": {
+   "name": "_socket",
+   "kind": "builtin",
+   "status": "mapped",
+   "reached_by": "socket:eager:52",
    "dynamic_unknown_lines": [],
    "path": null,
    "edges": []
@@ -8988,11 +9002,89 @@
   "socket": {
    "name": "socket",
    "kind": "source",
-   "status": "shim",
-   "reached_by": "uuid:lazy:595",
+   "status": "compiled",
+   "reached_by": null,
    "dynamic_unknown_lines": [],
-   "path": "runtime/shims/socket.py",
-   "edges": []
+   "path": "socket.py",
+   "edges": [
+    {
+     "importer": "socket",
+     "target": "_socket",
+     "cls": "eager",
+     "line": 52,
+     "func": ""
+    },
+    {
+     "importer": "socket",
+     "target": "_socket",
+     "cls": "eager",
+     "line": 53,
+     "func": ""
+    },
+    {
+     "importer": "socket",
+     "target": "io",
+     "cls": "eager",
+     "line": 55,
+     "func": ""
+    },
+    {
+     "importer": "socket",
+     "target": "os",
+     "cls": "eager",
+     "line": 56,
+     "func": ""
+    },
+    {
+     "importer": "socket",
+     "target": "sys",
+     "cls": "eager",
+     "line": 57,
+     "func": ""
+    },
+    {
+     "importer": "socket",
+     "target": "enum",
+     "cls": "eager",
+     "line": 58,
+     "func": ""
+    },
+    {
+     "importer": "socket",
+     "target": "functools",
+     "cls": "eager",
+     "line": 59,
+     "func": ""
+    },
+    {
+     "importer": "socket",
+     "target": "errno",
+     "cls": "optional",
+     "line": 62,
+     "func": ""
+    },
+    {
+     "importer": "socket",
+     "target": "selectors",
+     "cls": "lazy",
+     "line": 357,
+     "func": "socket._sendfile_zerocopy"
+    },
+    {
+     "importer": "socket",
+     "target": "array",
+     "cls": "lazy",
+     "line": 572,
+     "func": "send_fds"
+    },
+    {
+     "importer": "socket",
+     "target": "array",
+     "cls": "lazy",
+     "line": 586,
+     "func": "recv_fds"
+    }
+   ]
   },
   "stat": {
    "name": "stat",

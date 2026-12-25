@@ -1,0 +1,21 @@
+# mypy: ignore-errors
+import socket, _socket, errno, os
+s = socket.socket(socket.AF_UNIX)
+fd = s.fileno()
+os.close(fd)
+for call in (s.close, s.close, lambda: s.settimeout(.5), lambda: s.setblocking(False),
+             lambda: _socket.dup(fd), lambda: _socket.close(fd)):
+    try:
+        print(call())
+    except OSError as e:
+        print(errno.errorcode[e.errno])
+    print(s.fileno() < 0, s.gettimeout(), s.getblocking())
+with socket.socket(socket.AF_UNIX) as s:
+    fd = _socket.dup(s.fileno())
+    print(fd != s.fileno(), os.get_inheritable(fd))
+    _socket.close(fd)
+    for name in ('family', 'type', 'proto', 'timeout'):
+        try:
+            setattr(s, name, 1)
+        except Exception as e:
+            print(name, type(e).__name__)

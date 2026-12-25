@@ -57,7 +57,9 @@ constexpr Time second = 1000000000;
 constexpr Time millisecond = 1000000;
 [[noreturn]] void time_overflow() { raise_new("OverflowError", "timestamp out of range for C PyTime_t"); }
 
-Time nanoseconds(Obj value, Time unit) {
+}  // namespace
+
+Time pytime_nanoseconds(Obj value, Time unit) {
     if (is_int(value) || !type_lookup(type_of(value), BELLA_NAME("__index__")).is_unset()) {
         Time n, ns;
         try {
@@ -78,9 +80,10 @@ Time nanoseconds(Obj value, Time unit) {
     return static_cast<Time>(d);
 }
 
+namespace {
 Time timeout_ns(Obj timeout, Time unit) {
     try {
-        return nanoseconds(timeout, unit);
+        return pytime_nanoseconds(timeout, unit);
     } catch (const PyError& e) {
         if (!isinstance(e.exc.get(), exception_class("TypeError"))) rethrow(e);
         raise_new("TypeError", "timeout must be a real number or None, not " + fully_qualified_name(type_of(timeout)));

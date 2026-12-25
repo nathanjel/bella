@@ -1,0 +1,20 @@
+# mypy: ignore-errors
+import _socket as m
+import socket
+print(dir(m))
+for name in dir(m):
+    value = getattr(m, name)
+    if isinstance(value, int):
+        print(name, value)
+print(m.SocketType is m.socket, m.error is OSError, m.timeout is TimeoutError)
+for cls in (m.herror, m.gaierror, m.socket):
+    print(cls.__name__, cls.__module__, cls.__base__.__name__, sorted(vars(cls)))
+print(hasattr(socket.socket, "sendmsg"), hasattr(socket.socket, "share"))
+print([name for name in dir(socket) if not name.startswith("__")])   # the library module's own names: nothing of the runtime's among them
+s = m.socket.__new__(m.socket)
+print(s.family, s.type, s.proto, s.timeout, s.fileno() < 0, repr(s))
+for protocol in range(6):
+    try:
+        s.__reduce_ex__(protocol)
+    except Exception as e:
+        print(protocol, type(e).__name__)

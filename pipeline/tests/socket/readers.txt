@@ -1,0 +1,33 @@
+# mypy: ignore-errors
+import socket, os
+for mode in ('r', 'rb', 'b', 'rw', 'rwb', 'wb', 'w'):
+    for buffering in (0, 8, None):
+        a,b = socket.socketpair()
+        with a,b:
+            try:
+                f = a.makefile(mode, buffering, encoding="utf-8")
+            except ValueError:
+                print(mode, buffering, "invalid", a._io_refs)
+                continue
+            g = a.makefile("rb", 0)
+            a.close()
+            print(mode, buffering, type(f).__name__, a._io_refs, f.readable(), f.writable())
+            g.close()
+            print(a._io_refs, a.fileno() >= 0)
+            if f.readable():
+                os.write(b.fileno(), b'hello\n')
+                print(f.readline())
+            f.close()
+            f.close()
+            print(a._io_refs, a.fileno() < 0)
+
+a,b = socket.socketpair()
+with a,b,a.makefile("rb", 0) as f:
+    a.setblocking(False)
+    print(f.read(1))
+    a.settimeout(.01)
+    for i in range(2):
+        try:
+            f.read(1)
+        except Exception as e:
+            print(type(e).__name__)
