@@ -23,7 +23,9 @@ How it works
    literal names (dynamic). Relative imports are resolved against the module's package. Each
    import gets one class (review log D-3, 2026-11-01):
      dead      under a guard that is false on the target platform: `sys.platform`, `os.name`
-               and `sys.builtin_module_names` come from [platform]; `__name__` is the module's
+               and `sys.builtin_module_names` come from [platform]; an explicit
+               `sys.implementation.name` comparison must also agree for Bella (D-16).
+               A reviewed omitted probe can rule out its success arm (D-20). `__name__` is the module's
                own name; module-level names bound once to such values count too. Never executed,
                never compiled, needs no manifest entry; recorded in the lock with its line.
      optional  inside `try: ... except ImportError` or `with suppress(ImportError)`.
@@ -229,7 +231,8 @@ class Platform:
 
     def mismatches(self) -> list[str]:
         """Facts the running interpreter contradicts: the dynamic observation would not match them."""
-        actual: dict[str, object] = {"sys.platform": sys.platform, "os.name": os.name}
+        actual: dict[str, object] = {"sys.platform": sys.platform, "os.name": os.name,
+                                     "sys.implementation.name": sys.implementation.name}
         out = [f"{k} is {actual[k]!r} here, [platform] says {v!r}"
                for k, v in self.facts.items() if k in actual and actual[k] != v]
         out += [f"{k} is not in sys.builtin_module_names here" for k in sorted(self.builtin_present)
@@ -363,6 +366,7 @@ class _BuiltinNames:
 
 
 BUILTIN_NAMES = _BuiltinNames()
+_IMPLEMENTATION_NAME = object()
 _CONSTANT_TYPES = (str, int, float, bool, type(None), tuple, frozenset)
 
 
@@ -390,6 +394,10 @@ class _Evaluator:
                     return BUILTIN_NAMES
                 if key == "typing.TYPE_CHECKING":
                     return False          # PEP 484: false whenever the program runs
+                if key == "sys.implementation":
+                    return _ModuleRef(key)
+                if key == "sys.implementation.name":
+                    return _IMPLEMENTATION_NAME if self.platform.facts.get(key) == "cpython" else UNKNOWN
                 return self.platform.facts.get(key, UNKNOWN)
             return UNKNOWN
         if isinstance(node, (ast.BoolOp, ast.Compare)) or (isinstance(node, ast.UnaryOp)
@@ -426,11 +434,17 @@ class _Evaluator:
                 left = right
             return result
         v = self.value(node, env)
-        if v is UNKNOWN or isinstance(v, (_ModuleRef, _BuiltinNames)):
+        if v is UNKNOWN or v is _IMPLEMENTATION_NAME or isinstance(v, (_ModuleRef, _BuiltinNames)):
             return UNKNOWN
         return bool(v)
 
     def _compare(self, op: ast.cmpop, left: object, right: object) -> object:
+        if left is _IMPLEMENTATION_NAME or right is _IMPLEMENTATION_NAME:
+            # D-16: a branch taken by either interpreter belongs to the closure.
+            other = right if left is _IMPLEMENTATION_NAME else left
+            if isinstance(other, str) and other not in ("cpython", "bella") and isinstance(op, (ast.Eq, ast.NotEq)):
+                return isinstance(op, ast.NotEq)
+            return UNKNOWN
         if right is BUILTIN_NAMES and isinstance(left, str) and isinstance(op, (ast.In, ast.NotIn)):
             if left in self.platform.builtin_present:
                 found = True
@@ -522,6 +536,87 @@ def _locals_of(node: ast.FunctionDef | ast.AsyncFunctionDef | ast.Lambda | ast.C
     return frozenset(names)
 
 
+def _unwritten_facts(platform: Platform, tree: ast.Module) -> Platform:
+    """A module can change a platform attribute even through an alias or in a function.
+    Invalidate the fact for the whole scan, including guards in deferred bodies."""
+    writes: set[str] = set()
+    modules = {alias.asname or alias.name for stmt in tree.body if isinstance(stmt, ast.Import)
+               for alias in stmt.names if alias.name in ("os", "sys")}
+    for stmt in tree.body:
+        if isinstance(stmt, ast.Assign) and isinstance(stmt.value, ast.Name) and stmt.value.id in modules:
+            modules.update(t.id for t in stmt.targets if isinstance(t, ast.Name))
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Attribute) and not isinstance(node.ctx, ast.Load):
+            writes.add(node.attr)
+        if isinstance(node, ast.Call) and len(node.args) >= 2:
+            fn = node.func
+            name = fn.id if isinstance(fn, ast.Name) else fn.attr if isinstance(fn, ast.Attribute) else ""
+            if name not in ("setattr", "delattr"):
+                continue
+            key = node.args[1]
+            # A computed key on an unrelated object (e.g. _colorize.NoColors)
+            # is not evidence of a write to an imported platform module.
+            if not isinstance(key, ast.Constant) and isinstance(node.args[0], ast.Name) and node.args[0].id not in modules:
+                continue
+        elif isinstance(node, ast.Subscript) and not isinstance(node.ctx, ast.Load) and (
+            (isinstance(node.value, ast.Attribute) and node.value.attr == "__dict__")
+            or (isinstance(node.value, ast.Call) and isinstance(node.value.func, ast.Name)
+                and node.value.func.id == "vars")
+        ):
+            key = node.slice
+        else:
+            continue
+        if not isinstance(key, ast.Constant) or not isinstance(key.value, str):
+            return replace(platform, facts={})
+        writes.add(key.value)
+    if not writes:
+        return platform
+    return replace(platform, facts={k: v for k, v in platform.facts.items()
+                                    if writes.isdisjoint(k.split(".")[1:])})
+
+
+def _asyncio_exports(stmt: ast.ImportFrom) -> frozenset[str] | None:
+    """Only for the pinned stdlib asyncio package's direct sibling stars. Its modules
+    define literal tuple __all__s. streams adds another literal under hasattr. Take
+    the union, and abandon the proof on any other binding or use of __all__."""
+    if stmt.level != 1 or not stmt.module or not stmt.module.isidentifier():
+        return None
+    path = STDLIB_DIR / "asyncio" / (stmt.module + ".py")
+    if not path.is_file():
+        return None
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    names: set[str] = set()
+    targets: set[ast.Name] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign) and len(node.targets) == 1 and node in tree.body:
+            target = node.targets[0]
+        elif isinstance(node, ast.AugAssign) and isinstance(node.op, ast.Add) and targets:
+            target = node.target
+        elif isinstance(node, ast.ImportFrom) and any(a.name == "*" for a in node.names):
+            return None
+        else:
+            continue
+        if isinstance(target, ast.Name) and target.id == "__all__":
+            if not isinstance(node.value, ast.Tuple):
+                return None
+            for item in node.value.elts:
+                if not isinstance(item, ast.Constant) or not isinstance(item.value, str):
+                    return None
+                names.add(item.value)
+            targets.add(target)
+    if not targets or any(isinstance(n, ast.Name) and n.id == "__all__" and n not in targets for n in ast.walk(tree)):
+        return None
+    return frozenset(names)
+
+
+def _omitted_probe(s: ast.Try, omitted: Collection[str]) -> bool:
+    """A single unconditional import blocked by this importer's reviewed D-20 policy."""
+    return (len(s.body) == len(s.handlers) == 1 and isinstance(s.body[0], ast.Import)
+            and len(s.body[0].names) == 1 and s.body[0].names[0].name in omitted
+            and isinstance(s.handlers[0].type, ast.Name)
+            and s.handlers[0].type.id in ("ImportError", "ModuleNotFoundError"))
+
+
 class _ModuleEnv:
     """First pass over a module's top level: the names whose values the closed world knows.
 
@@ -533,8 +628,10 @@ class _ModuleEnv:
     import may rebind any public name.
     """
 
-    def __init__(self, ev: _Evaluator, tree: ast.Module) -> None:
+    def __init__(self, ev: _Evaluator, tree: ast.Module, omitted: Collection[str], asyncio_package: bool) -> None:
         self.ev = ev
+        self.omitted = omitted
+        self.asyncio_package = asyncio_package
         self.truth: dict[ast.AST, object] = {}
         self.env: dict[str, object] = {"__name__": ev.module}
         self.bindings: Counter[str] = Counter()
@@ -594,6 +691,8 @@ class _ModuleEnv:
                 self._bind(a.asname or a.name, False if a.name == "TYPE_CHECKING" else UNKNOWN, certain)
         elif isinstance(s, ast.ImportFrom) and any(a.name == "*" for a in s.names):
             exported = _star_exports(s.module) if s.level == 0 and s.module else None
+            if self.asyncio_package and s.level:
+                exported = _asyncio_exports(s)
             for k in [k for k in self.env if (k in exported if exported is not None else not k.startswith("_"))]:
                 self._bind(k, UNKNOWN, certain)
         elif isinstance(s, ast.Assign) and len(s.targets) == 1 and isinstance(s.targets[0], ast.Name):
@@ -601,6 +700,17 @@ class _ModuleEnv:
         elif isinstance(s, ast.AnnAssign) and isinstance(s.target, ast.Name):
             if s.value is not None:
                 self._bind(s.target.id, self.ev.value(s.value, self.env), certain)
+        elif (isinstance(s, ast.Try) and _omitted_probe(s, self.omitted)
+              and not s.finalbody and not s.handlers[0].name and len(s.handlers[0].body) == 1
+              and isinstance(flag := s.handlers[0].body[0], ast.Assign)
+              and len(flag.targets) == 1 and isinstance(flag.targets[0], ast.Name)
+              and isinstance(flag.value, ast.Constant)
+              and (flag.value.value is None or isinstance(flag.value.value, bool))):
+            # subprocess's _mswindows or concurrent.futures' _interpreters.
+            # The failed import binds nothing. Only a
+            # simple handler with no other exits can establish a known flag.
+            self.lazy_policy[s.body[0]] = frozenset()
+            self._stmt(flag, certain)
         elif isinstance(s, (ast.For, ast.AsyncFor, ast.With, ast.AsyncWith, ast.Try, ast.TryStar, ast.Match)):
             for name in _names_in(s):
                 self._bind(name, UNKNOWN, False)
@@ -668,8 +778,11 @@ class _Ctx(NamedTuple):
 class _Scanner:
     """Collect import edges from one module's AST with their execution class."""
 
-    def __init__(self, module: str, is_package: bool, platform: Platform | None = None, as_main: bool = False) -> None:
+    def __init__(self, module: str, is_package: bool, platform: Platform | None = None, as_main: bool = False,
+                 *, omitted: Collection[str] = (), asyncio_package: bool = False) -> None:
         self.module = module
+        self.omitted = omitted
+        self.asyncio_package = asyncio_package
         self.package = module if is_package else module.rpartition(".")[0]
         # an entry script runs with __name__ == "__main__"; its identity (keys, relative imports) stays `module`
         self.ev = _Evaluator(platform or Platform(), "__main__" if as_main else module)
@@ -681,7 +794,16 @@ class _Scanner:
 
     def scan(self, tree: ast.AST) -> None:
         if isinstance(tree, ast.Module):
-            self.menv = _ModuleEnv(self.ev, tree)
+            self.ev.platform = _unwritten_facts(self.ev.platform, tree)
+            # D-20 concerns lookup in the manifest. Do not infer a failed
+            # lookup in a module that might supply its own cached answer.
+            if self.omitted and any(
+                (isinstance(n, ast.Attribute) and n.attr in ("modules", "__import__"))
+                or (isinstance(n, ast.alias) and n.name == "modules")
+                for n in ast.walk(tree)
+            ):
+                self.omitted = ()
+            self.menv = _ModuleEnv(self.ev, tree, self.omitted, self.asyncio_package)
         self._children(tree, _Ctx())
 
     # -- context tracking -----------------------------------------------------------------
@@ -794,7 +916,10 @@ class _Scanner:
             for h in node.handlers:                  # a handler runs only when the body failed
                 for stmt in h.body:
                     self._visit(stmt, tctx._replace(guarded=True))
-            for stmt in node.orelse + node.finalbody:
+            blocked = isinstance(node, ast.Try) and _omitted_probe(node, self.omitted)
+            for stmt in node.orelse:
+                self._visit(stmt, tctx._replace(dead=True) if blocked else tctx)
+            for stmt in node.finalbody:
                 self._visit(stmt, tctx)
             return
         if isinstance(node, (ast.With, ast.AsyncWith)):
@@ -921,14 +1046,16 @@ def _inside(func: str, replaced: Collection[str]) -> bool:
     return any(func == f or func.startswith(f + ".") for f in replaced)
 
 
-def scan_module(name: str, path: str, platform: Platform, replaced: Collection[str] = (), as_main: bool = False) -> Scan:
+def scan_module(name: str, path: str, platform: Platform, replaced: Collection[str] = (), as_main: bool = False,
+                *, omitted: Collection[str] = ()) -> Scan:
     """Edges of one module. Imports inside a function in `replaced` become REPLACED edges.
     `as_main`: the module is a program's entry script, so `__name__ == "__main__"` (A4-1)."""
     try:
         tree = ast.parse(Path(path).read_text(encoding="utf-8", errors="replace"), filename=path)
     except SyntaxError:
         return Scan()
-    scanner = _Scanner(name, _is_package_path(path), platform, as_main)
+    scanner = _Scanner(name, _is_package_path(path), platform, as_main, omitted=omitted,
+                       asyncio_package=name == "asyncio" and Path(path) == STDLIB_DIR / "asyncio" / "__init__.py")
     scanner.scan(tree)
     edges = [Edge(name, t, REPLACED if _inside(f, replaced) else c, line, f) for (t, c, line, f) in scanner.edges]
     unknown = [(line, f, x) for (line, f, x) in scanner.dynamic_unknown if not _inside(f, replaced)]
@@ -1064,7 +1191,8 @@ def _compute_closure(manifest: Manifest, program: Program | None) -> tuple[dict[
                 info.kind, info.path = kind, path     # the lock names the source that was scanned (A6)
             if (info.status not in ("core", "shim") or shim_source.exists()) and kind in ("source", "frozen") and path:
                 scan = scan_module(name, path, manifest.platform, manifest.replaced.get(name, set()),
-                                   as_main=program is not None and name == program.root)
+                                   as_main=program is not None and name == program.root,
+                                   omitted=manifest.omissions.get(name, set()) - manifest.supported)
                 info.edges = scan.edges
                 info.dynamic_unknown_lines = [line for line, _, _ in scan.dynamic_unknown]
                 functions[name] = scan.functions

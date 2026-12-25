@@ -202,6 +202,124 @@ def test_platform_facts_are_checked_against_the_running_interpreter() -> None:
     assert len(problems) == 3, problems
 
 
+def test_asyncio_platform_after_relative_stars() -> None:
+    path = closure.STDLIB_DIR / "asyncio" / "__init__.py"
+    scan = scan_module("asyncio", str(path), LINUX)
+    assert ("asyncio.windows_events", DEAD) in [(e.target, e.cls) for e in scan.edges]
+    assert ("asyncio.unix_events", EAGER) in [(e.target, e.cls) for e in scan.edges]
+
+
+def test_an_unknown_relative_star_can_export_sys() -> None:
+    edges, _ = _edges("import sys\nfrom .other import *\nif sys.platform == 'win32': import maybe")
+    assert ("maybe", GUARDED) in edges
+
+
+def test_os_name_else_is_live() -> None:
+    edges, _ = _edges("import os as o\nif o.name == 'nt': import win\nelse: import unix")
+    assert ("win", DEAD) in edges
+    assert ("unix", EAGER) in edges
+
+
+def test_implementation_must_agree_on_reference_and_bella_d16() -> None:
+    platform = Platform({"sys.implementation.name": "cpython"})
+    edges, _ = _edges("""
+import sys as s
+if s.implementation.name == 'pypy': import alternate
+if s.implementation.name != 'cpython': import for_bella
+if s.implementation.name != 'bella': import for_reference
+""", platform=platform)
+    assert ("alternate", DEAD) in edges
+    assert ("for_bella", GUARDED) in edges
+    assert ("for_reference", GUARDED) in edges
+    assert Platform({"sys.implementation.name": "bogus"}).mismatches()
+
+
+def test_platform_arguments_are_unknown() -> None:
+    edges, _ = _edges("""
+import os, sys
+def f(sys, *, os):
+    if sys.platform == 'win32': import custom
+    if os.name == 'nt': import local
+""")
+    assert ("custom", LAZY) in edges and ("local", LAZY) in edges
+
+
+def test_platform_write_invalidates_the_fact_including_through_aliases() -> None:
+    for write in ("s.platform = 'win32'", "setattr(s, 'platform', 'win32')",
+                  "key = 'platform'\nsetattr(s, key, 'win32')", "vars(s)['platform'] = 'win32'",
+                  "s.__dict__['platform'] = 'win32'",
+                  "def change():\n    s.platform = 'win32'\nchange()"):
+        edges, _ = _edges(f"import sys as s\n{write}\nimport sys\nif sys.platform == 'win32': import changed")
+        assert ("changed", GUARDED) in edges, write
+
+
+def test_os_name_write_invalidates_the_fact() -> None:
+    edges, _ = _edges("import os\nos.name = 'nt'\nif os.name == 'nt': import changed")
+    assert ("changed", GUARDED) in edges
+
+
+def test_dynamic_setattr_on_an_unrelated_object_preserves_platform() -> None:
+    # _colorize sets attributes on its own NoColors and guards the nt import.
+    scan = scan_module("_colorize", str(closure.STDLIB_DIR / "_colorize.py"), LINUX)
+    assert {e.cls for e in scan.edges if e.target == "nt"} == {DEAD}
+
+
+def test_implementation_write_invalidates_the_fact() -> None:
+    edges, _ = _edges("import sys\nsys.implementation.name = 'other'\nif sys.implementation.name == 'other': import changed",
+                      platform=Platform({"sys.implementation.name": "cpython"}))
+    assert ("changed", GUARDED) in edges
+
+
+def test_omitted_probe_keeps_failure_and_finally() -> None:
+    source = """
+try:
+    import absent
+except ImportError:
+    import fallback
+else:
+    import success
+finally:
+    import cleanup
+"""
+    scan = _Scanner("mod", False, LINUX, omitted={"absent"})
+    scan.scan(ast.parse(source))
+    edges = {(t, c) for t, c, _, _ in scan.edges}
+    assert {("absent", OPTIONAL), ("fallback", GUARDED), ("success", DEAD), ("cleanup", EAGER)} <= edges
+
+
+def test_presence_probe_for_subprocess() -> None:
+    path = str(closure.STDLIB_DIR / "subprocess.py")
+    scan = scan_module("subprocess", path, LINUX, omitted={"msvcrt"})
+    assert {e.cls for e in scan.edges if e.target == "_winapi"} == {DEAD}
+    assert {e.cls for e in scan.edges if e.target == "select"} == {EAGER}
+    assert {e.cls for e in scan_module("subprocess", path, LINUX).edges if e.target == "_winapi"} == {GUARDED}
+
+
+def test_omitted_module_sentinel_guards_a_lazy_binding() -> None:
+    path = str(closure.STDLIB_DIR / "concurrent" / "futures" / "__init__.py")
+    for omitted, cls in ((set(), FIRST_USE), ({"_interpreters"}, DEAD)):
+        scan = scan_module("concurrent.futures", path, LINUX, omitted=omitted)
+        assert {e.cls for e in scan.edges if e.target == "concurrent.futures.interpreter"} == {cls}
+
+
+def test_optional_without_omission_cannot_kill_else() -> None:
+    edges, _ = _edges("try: import x\nexcept ImportError: pass\nelse: import available")
+    assert ("available", EAGER) in edges
+
+
+def test_a_probe_that_may_skip_the_import_can_take_else() -> None:
+    scan = _Scanner("mod", False, LINUX, omitted={"absent"})
+    scan.scan(ast.parse("""
+try:
+    if flag: import absent
+except ImportError:
+    pass
+else:
+    import success
+"""))
+    assert ("success", EAGER) in [(t, c) for t, c, _, _ in scan.edges]
+
+
 def test_pep810_lazy_imports_are_first_use_edges() -> None:
     src = (
         "import sys\n"
@@ -339,6 +457,48 @@ def test_a_module_missing_here_still_needs_a_decision_a3_2() -> None:
     _, problems, _ = _closure(manifest, files)
     assert any("lazy import of rv_missing_928" in p for p in problems), problems
     assert any("optional import of rv_missing_929" in p for p in problems), problems
+
+
+def test_only_the_reviewed_probe_uses_its_omission() -> None:
+    probe = """
+try:
+    import rv_absent
+except ImportError:
+    available = False
+else:
+    available = True
+if available:
+    import rv_success
+else:
+    import rv_fallback
+"""
+    manifest = """[reference]
+python = "3.15.2"
+[phase1]
+roots = ["rv_reviewed", "rv_other"]
+compiled = ["rv_reviewed", "rv_other", "rv_fallback"]
+[omissions]
+rv_reviewed = ["rv_absent"]
+"""
+    infos, errors, _ = _closure(manifest, {"rv_reviewed": probe, "rv_other": probe, "rv_fallback": ""})
+    assert "rv_fallback" in infos
+    assert any("rv_other: optional import of rv_absent" in error for error in errors)
+    assert infos["rv_success"].reached_by == "rv_other:guarded:9"
+
+
+def test_a_module_can_supply_an_omitted_import_through_sys_modules() -> None:
+    scan = _Scanner("mod", False, LINUX, omitted={"absent"})
+    scan.scan(ast.parse("""
+import sys
+sys.modules["absent"] = sys
+try:
+    import absent
+except ImportError:
+    pass
+else:
+    import success
+"""))
+    assert ("success", EAGER) in [(t, c) for t, c, _, _ in scan.edges]
 
 
 def test_a_handler_around_a_definition_does_not_cover_its_body_a3_3() -> None:
