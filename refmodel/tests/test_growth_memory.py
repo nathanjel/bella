@@ -5,7 +5,8 @@ from typing import SupportsIndex
 
 import pytest
 
-from refmodel.objects import HEAP, RefClass, RefDict, RefModule, RefObject, RefWeak, decref, incref, weak_ref
+from refmodel import objects
+from refmodel.objects import RefClass, RefDict, RefModule, RefObject, RefWeak, decref, incref, weak_ref
 
 
 class Full(RefDict):
@@ -113,7 +114,8 @@ def test_instance_growth() -> None:
 
 def test_module_registration(monkeypatch: pytest.MonkeyPatch) -> None:
     namespaces: list[RefDict] = []
-    link = HEAP.gc.link
+    heap = objects.HEAP                # the heap in force now: another test module may have replaced the one this file was collected with
+    link = heap.gc.link
 
     def register(obj: object) -> None:
         if isinstance(obj, RefModule):
@@ -122,8 +124,8 @@ def test_module_registration(monkeypatch: pytest.MonkeyPatch) -> None:
             raise MemoryError
         link(obj)
 
-    monkeypatch.setattr(HEAP.gc, "link", register)
+    monkeypatch.setattr(heap.gc, "link", register)
     with pytest.raises(MemoryError):
         RefModule("m")
     namespace, = namespaces
-    assert namespace.refs == 0 and not namespace.alive and not HEAP.gc.is_tracked(namespace)
+    assert namespace.refs == 0 and not namespace.alive and not heap.gc.is_tracked(namespace)

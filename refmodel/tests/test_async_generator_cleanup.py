@@ -1,0 +1,344 @@
+"""One yield, manual drivers, no event loop. Run in an isolated interpreter."""
+from __future__ import annotations
+
+import gc
+import os
+import re
+import subprocess
+import sys
+import warnings
+import weakref
+from collections.abc import Callable
+from itertools import product
+from pathlib import Path
+from typing import Any
+
+from refmodel.collector import collect
+from refmodel.objects import (
+    AsyncGenHooks, Heap, RefAsyncGenerator, RefClass, RefDict, RefObject, decref, incref, weak_ref,
+)
+
+
+class Pause:
+    def __await__(self) -> Any:
+        yield "pause"
+
+
+async def stream(box: list[Any], observe: Callable[..., None], pause: bool) -> Any:
+    try:
+        yield 1
+    finally:
+        observe("finally", sys._getframe().f_generator)
+        if pause:
+            await Pause()
+            observe("resume", sys._getframe().f_generator)
+
+
+def unraisable(event: Any) -> None:
+    message = re.sub(r"<async_generator object stream at 0x[0-9a-f]+>", "AG", event.err_msg)
+    assert "<" not in message
+    report(event.exc_value, message, event.exc_type, event.object)
+
+
+def report(error: BaseException, message: str, kind: type[BaseException] | None = None,
+           obj: object = None) -> None:
+    print("unraisable", (kind or type(error)).__name__, type(error).__name__,
+          type(obj).__name__, message,
+          error.args == ("async generator ignored GeneratorExit",))
+
+
+def warning(message: Any, category: type[Warning], *args: Any, **kwargs: Any) -> None:
+    print("warning", category.__name__)
+
+
+def drive(driver: Any) -> None:
+    tick(driver)
+    decref(driver)
+
+
+def tick(driver: Any) -> None:
+    try:
+        print("out", driver.send(None))
+    except BaseException as e:
+        print("end", type(e).__name__, getattr(e, "value", None))
+
+
+def case(model: bool, cycle: bool, hook: str, action: str, refs: str = "both", close: bool = False) -> None:
+    print("case", cycle, hook, action, refs, close)
+    saved: list[Any] = []
+    weak: list[Any] = []
+    heap = Heap()
+    hooks = AsyncGenHooks(heap, lambda exc, prefix, gen: report(exc, prefix + "AG"))
+    box: Any = []
+
+    def observe(label: str, obj: Any) -> None:
+        print(label, obj.finalized if model else gc.is_finalized(obj), *(w() is obj for w in weak),
+              getattr(obj, "ag_running", "-"), getattr(obj, "ag_state", "-"))
+
+    def callback(w: Any) -> None:
+        print("callback", w() is None, *(r() is None for r in weak))
+
+    def final(obj: Any) -> None:
+        observe("final", obj)
+        if hook == "keep":
+            incref(obj)
+            saved.append(obj)
+        if hook == "raise":
+            raise KeyError
+
+    def first(obj: Any) -> None:
+        observe("first", obj)
+        if hook == "fail":
+            raise LookupError
+        if hook == "swap":
+            set_hooks(None, lambda obj: observe("replacement", obj))
+
+    class Control:
+        def __del__(self) -> None:
+            final(self)
+
+    def collect_now() -> None:
+        if model:
+            collect(heap)
+        else:
+            gc.collect()
+
+    set_hooks = hooks.set_hooks if model else sys.set_asyncgen_hooks
+    set_hooks(first if hook != "none" else None, final if hook != "none" else None)
+    if model:
+        box = RefDict()
+        box.heap = heap
+        incref(box.made())
+        if action == "control":
+            cls = RefClass("Control", slots=("box", "__weakref__"), heap=heap,
+                           attrs={"__del__": final}, static=True)
+            g: Any = RefObject(cls)
+            incref(box)
+            g.inline["box"] = box
+        else:
+            g = RefAsyncGenerator(hooks, box, observe, qualname=stream.__qualname__,
+                                  pause=action in ("pause", "manual-pause"))
+        incref(g)
+        if cycle:
+            box.store("g", g)
+            if action in ("exhausted", "closed"):
+                box.store("self", box)
+    else:
+        if action == "control":
+            g = Control()
+            g.box = box
+        else:
+            g = stream(box, observe, action in ("pause", "manual-pause"))
+        if cycle:
+            box.append(g)
+            # Keep a cyclic owner even when exhaustion has already released the frame.
+            if action in ("exhausted", "closed"):
+                box.append(box)
+    ref = weak_ref if model else weakref.ref
+    if refs in ("both", "plain"):
+        weak.append(ref(g))
+    if refs in ("both", "callback"):
+        weak.append(ref(g, callback))
+
+    if action.startswith("call-"):
+        method = action[5:]
+        args: dict[str, tuple[Any, ...]] = {
+            "asend": (None,), "__anext__": (), "athrow": (ValueError,), "aclose": (),
+            "athrow0": (), "athrow4": (ValueError, None, None, None),
+            "athrow3": (ValueError, None, None), "asend0": (), "aclose1": (1,), "__anext__1": (1,),
+        }
+        try:
+            d = getattr(g, method.rstrip("0134"))(*args[method])
+        except Exception as e:
+            print("call-error", type(e).__name__)
+        else:
+            observe("called", g)
+            if method == "athrow":
+                drive(g.asend(None))
+            tick(d)
+            tick(d)
+            decref(d)
+            del d
+        set_hooks(None, lambda obj: observe("replacement", obj))
+        if hook == "fail":
+            drive(g.asend(None))
+    elif action == "abandon":
+        d = g.__anext__()
+        observe("called", g)
+        decref(d)
+        del d
+    elif action == "created":
+        # Cache the hooks while leaving the frame at its initial instruction.
+        try:
+            g.athrow()
+        except TypeError:
+            print("arity")
+    elif action not in ("untouched", "control"):
+        drive(g.asend(None))
+        if action in ("manual", "manual-pause"):
+            for _ in range(2):
+                if model:
+                    g.manual_del()
+                else:
+                    g.__del__()
+        if action == "exhausted":
+            drive(g.__anext__())
+        if action == "closed":
+            drive(g.aclose())
+    observe("drop", g)
+    decref(g)
+    decref(box)
+    del g, box
+    print("collect")
+    collect_now()
+    print("after", len(saved), *(w() is None for w in weak))
+    if saved:
+        g = saved.pop()
+        observe("saved", g)
+        if refs == "both":
+            weak.append(ref(g, callback))
+        if close:
+            d = g.aclose()
+            tick(d)
+            observe("closing", g)
+            if action == "pause":
+                tick(d)
+            tick(d)
+            decref(d)
+            del d
+        observe("redrop", g)
+        decref(g)
+        del g
+        collect_now()
+        print("after2", len(saved), *(w() is None for w in weak))
+    set_hooks(None, None)
+    for w in weak:
+        decref(w)
+    assert not heap.gc.tracked
+
+
+def group(model: bool) -> None:
+    """Only the async hook saves the pair. Both finalisers must run in that collection."""
+    heap = Heap()
+    hooks = AsyncGenHooks(heap, lambda exc, prefix, gen: report(exc, prefix + "AG"))
+    saved: list[Any] = []
+    calls: list[tuple[str, bool, bool, bool]] = []
+
+    def marked(obj: Any) -> bool:
+        return bool(obj.finalized) if model else gc.is_finalized(obj)
+
+    def final(obj: Any) -> None:
+        calls.append(("async", marked(obj), a() is not None, b() is not None))
+        incref(obj)
+        saved.append(obj)
+
+    def peer_final(obj: Any) -> None:
+        calls.append(("peer", marked(obj), a() is not None, b() is not None))
+
+    class Peer:
+        def __del__(self) -> None:
+            peer_final(self)
+
+    set_hooks = hooks.set_hooks if model else sys.set_asyncgen_hooks
+    set_hooks(None, final)
+    if model:
+        cls = RefClass("Peer", slots=("owner", "__weakref__"), heap=heap,
+                       attrs={"__del__": peer_final}, static=True)
+        peer: Any = RefObject(cls)
+        incref(peer)
+        g: Any = RefAsyncGenerator(hooks, peer, lambda label, obj: print(label), qualname="stream")
+        incref(g)  # local
+        incref(g)  # peer.owner
+        peer.inline["owner"] = g
+    else:
+        peer = Peer()
+        g = stream(peer, lambda label, obj: print(label), False)
+        peer.owner = g
+    ref = weak_ref if model else weakref.ref
+    a, b = ref(g), ref(peer)
+    drive(g.asend(None))
+    set_hooks(None, None)
+    decref(peer)
+    decref(g)
+    del peer, g
+    if model:
+        collect(heap)
+    else:
+        gc.collect()
+    for call in sorted(calls):  # D-04 leaves their relative order open.
+        print(*call)
+    print("kept", a() is saved[0], b() is not None, marked(a()), marked(b()))
+    decref(saved.pop())
+    if model:
+        collect(heap)
+    else:
+        gc.collect()
+    print("gone", a() is None, b() is None, len(calls))
+    decref(a)
+    decref(b)
+    assert not heap.gc.tracked
+
+
+def probes(model: bool) -> None:
+    for cycle in (False, True):
+        for action in ("untouched", "suspended", "pause"):
+            case(model, cycle, "none", action)
+        for hook in ("record", "keep", "raise"):
+            case(model, cycle, hook, "suspended")
+        case(model, cycle, "keep", "suspended", close=True)
+        case(model, cycle, "keep", "pause", close=True)
+        for hook in ("record", "keep"):
+            case(model, cycle, hook, "control")
+    for method in ("asend", "__anext__", "athrow", "aclose", "athrow0", "athrow4",
+                   "athrow3", "asend0", "aclose1", "__anext__1"):
+        case(model, False, "record", "call-" + method)
+    case(model, False, "fail", "call-asend")
+    case(model, False, "record", "manual")
+    case(model, False, "record", "abandon")
+    case(model, False, "none", "manual-pause")
+    case(model, False, "swap", "suspended")
+    case(model, False, "record", "untouched")
+    case(model, False, "none", "call-asend")
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", RuntimeWarning)
+        case(model, False, "record", "abandon")
+    group(model)
+
+
+def sweep(model: bool) -> None:
+    for args in product((False, True), ("none", "record", "keep", "raise"),
+                        ("created", "suspended", "exhausted", "closed"),
+                        ("none", "plain", "callback"), (False, True)):
+        case(model, *args)
+
+
+def trace(program: str, engine: str) -> list[str]:
+    # Isolate the thread hooks, warning filters, automatic GC and tracebacks from pytest.
+    root = Path(__file__).resolve().parents[2]
+    result = subprocess.run(
+        [sys.executable, "-P", "-s", "-m", "refmodel.tests.test_async_generator_cleanup", program, engine],
+        cwd=root, env=dict(os.environ, PYTHONHASHSEED="0", PYTHONPATH=str(root)),
+        capture_output=True, text=True,
+    )
+    assert result.returncode == 0 and not result.stderr, result.stderr
+    return result.stdout.splitlines()
+
+
+def test_cleanup() -> None:
+    assert trace("probes", "cpython") == trace("probes", "model")
+
+
+def test_cleanup_sweep() -> None:
+    assert trace("sweep", "cpython") == trace("sweep", "model")
+
+
+if __name__ == "__main__":
+    gc.disable()
+    sys.unraisablehook = unraisable
+    warnings.simplefilter("always")
+    warnings.showwarning = warning
+    if len(sys.argv) == 1:
+        test_cleanup()
+        test_cleanup_sweep()
+    else:
+        (probes if sys.argv[1] == "probes" else sweep)(sys.argv[2] == "model")

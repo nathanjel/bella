@@ -82,6 +82,8 @@ What is modelled (design document, section 3, as revised by review rounds two an
   newest first); ``dealloc`` runs the finaliser holding one count, and a count left over means the
   object lives on with its weak references, its finaliser spent; otherwise the list is cleared and
   the callbacks run, each with its reference held, before any slot or the dict is released.
+  Native async generators clear weak references before the count-path call. Both kinds are
+  marked after that call, and before the collector's call.
 
 * The cycle collector (step 3c): ``GcState`` keeps the tracked objects (every counted object from its
   creation, as in CPython) and the candidate roots, the objects a release left with a count above
@@ -101,6 +103,7 @@ type_dealloc). ``RefClass(static=True)`` stands for a built-in type: immortal.
 from __future__ import annotations
 
 import sys
+import warnings
 import weakref
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -1247,12 +1250,31 @@ class RefObject:
         (at exit, the modules' objects while the namespaces are whole) ran it first."""
         if self.finalized:
             return
-        self.finalized = True
+        self.finalized = True                # gc.c, finalize_garbage
+        self._run_finalizer()
+
+    def _run_finalizer(self) -> None:
+        """tp_finalize itself. The caller owns the once-only rule and the mark."""
         if self.tag is not None:
             self.heap.deaths.append(self.tag)
         fin = self.cls.lookup("__del__")
         if fin is not None:
             fin[0](self)
+
+    def _finalize_from_dealloc(self) -> bool:
+        """PyObject_CallFinalizerFromDealloc. A temporary count prevents re-entry while
+        the mark is still clear. Remove it directly to avoid recursively deallocating."""
+        if self.finalized:
+            return False
+        assert self.refs == 0
+        self.refs = 1
+        self._run_finalizer()
+        self.finalized = True
+        self.refs -= 1
+        if self.refs:
+            self.heap.gc.possible_root(self)
+            return True
+        return False
 
     def dealloc(self) -> None:
         """subtype_dealloc's order: the finaliser, the __slots__ of the most-derived class first
@@ -1266,13 +1288,8 @@ class RefObject:
         gc.untrack(self)
         if self.has_finalizer() and self.cls.dealloc_finalizes:
             gc.track(self)
-            if not self.finalized:              # PyObject_CallFinalizerFromDealloc: the call holds a count
-                self.refs = 1
-                self.finalize()
-                self.refs -= 1
-                if self.refs > 0:               # resurrected: it lives on, with its weak references, and the release
-                    gc.possible_root(self)      # of the finaliser's count left it above nought: a candidate
-                    return
+            if self._finalize_from_dealloc():
+                return
             gc.untrack(self)
         self.alive = False
         self.heap.died(self)
@@ -2948,3 +2965,215 @@ def coroutine_classes(heap: Heap, slots: tuple[str, ...]) -> tuple[RefClass, Ref
     owner = ("coroutine",)
     driver = RefClass("coroutine_wrapper", slots=owner, hidden=owner, release=owner, heap=heap, static=True)
     return frame, driver
+
+
+class AsyncGenHooks:
+    """One thread's hooks and the native types of the cleanup experiment."""
+
+    def __init__(self, heap: Heap, report: Callable[[BaseException, str, RefAsyncGenerator], None]) -> None:
+        self.report = report
+        self.firstiter: Callable[[RefAsyncGenerator], None] | None = None
+        self.finalizer: Callable[[RefAsyncGenerator], None] | None = None
+        fields = ("finalizer", "frame")
+        self.generator = RefClass("async_generator", slots=(*fields, "__weakref__"),
+                                  hidden=fields, release=fields, heap=heap, static=True)
+        edges = ("generator", "argument")
+        self.driver = RefClass("async_generator_driver", slots=edges, hidden=edges,
+                               release=edges, heap=heap, static=True)
+
+    def set_hooks(self, firstiter: Callable[[RefAsyncGenerator], None] | None,
+                  finalizer: Callable[[RefAsyncGenerator], None] | None) -> None:
+        incref(firstiter)
+        incref(finalizer)
+        old_first, old_final = self.firstiter, self.finalizer
+        self.firstiter, self.finalizer = firstiter, finalizer
+        decref(old_first)
+        decref(old_final)
+
+
+class RefAsyncGenerator(RefObject):
+    """One yield of 1 in try/finally. The frame holds one local and the finally
+    may pause once. The observer stands for code at entry and resumption of finally.
+    As for RefObject the caller takes the initial count. Driver methods return owned
+    drivers, which keep the generator alive even after the last send.
+    """
+
+    def __init__(self, hooks: AsyncGenHooks, frame: object,
+                 observe: Callable[[str, RefAsyncGenerator], None], *, qualname: str, pause: bool = False) -> None:
+        super().__init__(hooks.generator)
+        self.hooks = hooks
+        self.observe = observe
+        self.qualname = qualname
+        self.pause = pause
+        self.in_finally = False
+        self.ag_state = "AGEN_CREATED"
+        self.ag_running = False
+        self.closing = False
+        self.initialized = False
+        incref(frame)
+        self.state["frame"] = frame
+        self.state["finalizer"] = None
+
+    def _init_hooks(self) -> None:
+        if self.initialized:
+            return
+        self.initialized = True
+        finalizer = self.hooks.finalizer
+        incref(finalizer)
+        self.state["finalizer"] = finalizer
+        first = self.hooks.firstiter
+        if first is not None:
+            incref(first)
+            try:
+                first(self)
+            finally:
+                decref(first)
+
+    def asend(self, value: object, /) -> _AsyncGenDriver:
+        self._init_hooks()
+        return _AsyncGenDriver(self, "asend", value)
+
+    def __anext__(self, /) -> _AsyncGenDriver:
+        return self.asend(None)
+
+    def aclose(self, /) -> _AsyncGenDriver:
+        self._init_hooks()
+        return _AsyncGenDriver(self, "aclose", None)
+
+    def athrow(self, *args: object) -> _AsyncGenDriver:
+        if len(args) > 1:
+            warnings.warn("the (type, exc, tb) signature of athrow() is deprecated, use the single-arg signature instead.",
+                          DeprecationWarning, stacklevel=2)
+        self._init_hooks()
+        if not 1 <= len(args) <= 3:
+            raise TypeError
+        if any(arg is not None for arg in args[1:]):
+            raise ModelError("athrow with value or traceback outside the cleanup model")
+        return _AsyncGenDriver(self, "athrow", args[0])
+
+    def has_finalizer(self) -> bool:
+        return True
+
+    def manual_del(self) -> None:
+        """The public __del__ wrapper calls the slot directly, even after resurrection."""
+        self._run_finalizer()
+
+    def _run_finalizer(self) -> None:
+        if self.ag_state == "AGEN_CLOSED":
+            return
+        finalizer = self.state["finalizer"]
+        if finalizer is not None and not self.closing:
+            try:
+                finalizer(self)
+            except BaseException as exc:
+                self.hooks.report(exc, "Exception ignored while finalizing generator ", self)
+            return
+        # gen_close runs synchronously, without setting ag_running or driving an await.
+        if self.ag_state == "AGEN_RUNNING":
+            self.hooks.report(RuntimeError("async generator already executing"),
+                              "Exception ignored while closing generator ", self)
+        elif self.ag_state == "AGEN_SUSPENDED" and not self.in_finally and self._enter_finally():
+            self.hooks.report(RuntimeError("async generator ignored GeneratorExit"),
+                              "Exception ignored while closing generator ", self)
+        else:
+            self._finish()
+
+    def _enter_finally(self) -> bool:
+        self.in_finally = True
+        self.ag_state = "AGEN_RUNNING"
+        self.observe("finally", self)
+        if self.pause:
+            self.ag_state = "AGEN_SUSPENDED"
+        return self.pause
+
+    def _finish(self) -> None:
+        self.ag_state = "AGEN_CLOSED"
+        frame, self.state["frame"] = self.state["frame"], UNSET
+        decref(frame)
+
+    def gc_clear(self) -> None:
+        """No tp_clear. Another member of the cycle must break it."""
+
+    def dealloc(self) -> None:
+        # gen_dealloc clears weakrefs even if the hook will save the object.
+        gc = self.heap.gc
+        gc.untrack(self)
+        self.clear_weakrefs()
+        gc.track(self)
+        if self._finalize_from_dealloc():
+            return
+        gc.untrack(self)
+        self.alive = False
+        self.heap.died(self)
+        self._clear_contents(dying=True)  # cached finalizer before any remaining frame
+        gc.free(self)
+
+
+class _AsyncGenDriver(RefObject):
+    """The cleanup slice of asend/anext and athrow/aclose, stepped by send(None)."""
+
+    def __init__(self, gen: RefAsyncGenerator, method: str, argument: object) -> None:
+        super().__init__(gen.hooks.driver)
+        self.method = method
+        self.phase = "init"
+        incref(self)
+        incref(gen)
+        incref(argument)
+        self.state.update(generator=gen, argument=argument)
+
+    def has_finalizer(self) -> bool:
+        return True
+
+    def _run_finalizer(self) -> None:
+        if self.phase == "init":
+            gen: RefAsyncGenerator = self.state["generator"]
+            try:
+                warnings.warn(f"coroutine method '{self.method}' of '{gen.qualname}' was never awaited",
+                              RuntimeWarning, source=gen, stacklevel=2)
+            except BaseException as exc:
+                gen.hooks.report(exc, "Exception ignored while finalizing async generator ", gen)
+
+    def gc_clear(self) -> None:
+        """Neither native driver has tp_clear."""
+
+    def send(self, value: object) -> str:
+        if value is not None:
+            raise ModelError("only send(None) in the cleanup model")
+        gen: RefAsyncGenerator = self.state["generator"]
+        if self.phase == "closed":
+            raise RuntimeError
+        if self.phase == "init":
+            if gen.ag_running:
+                self.phase = "closed"
+                raise RuntimeError
+            if gen.ag_state == "AGEN_CLOSED":
+                self.phase = "closed"
+                if self.method == "asend":
+                    raise StopAsyncIteration
+                raise StopIteration
+            gen.ag_running = True
+            if self.method == "aclose":
+                gen.closing = True
+            if gen.ag_state == "AGEN_CREATED" and self.method == "asend":
+                gen.ag_running = False
+                self.phase = "closed"
+                if self.state["argument"] is not None:
+                    raise TypeError
+                gen.ag_state = "AGEN_SUSPENDED"
+                raise StopIteration(1)
+            if gen.in_finally and self.method == "asend":
+                raise ModelError("resuming a synchronous close outside the cleanup model")
+            if gen.ag_state == "AGEN_SUSPENDED" and not gen.in_finally and gen._enter_finally():
+                self.phase = "paused"
+                return "pause"
+        else:
+            gen.ag_state = "AGEN_RUNNING"
+            gen.observe("resume", gen)
+        gen._finish()
+        gen.ag_running = False
+        self.phase = "closed"
+        if self.method == "aclose":
+            raise StopIteration
+        if self.method == "athrow":
+            raise self.state["argument"]
+        raise StopAsyncIteration
