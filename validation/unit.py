@@ -302,13 +302,15 @@ def _entries(c: G.Code, name: str, f: Frame, src: C.Inputs, plan: C.Plan, refusa
         if entry and entry.end:
             yield Entry(sig, (Setup("no-output", (entry.end.name,)),))
             sig = Signature("sequence", entry.end.name)
-        pre = [*guard, *stop, Setup("module")]
+        pre = [*guard, Setup("module")]
     declared = tuple(n for n in layout.frame if n not in names) if split else layout.frame
     pre.append(Setup("declare", declared))
     if direct:
         pre.append(Setup("handed", names))
     elif not split and c.kind not in ("module", "classbody"):
         pre.append(bind)
+    if not direct:
+        pre.extend(stop)   # after the binding: a refused function reports a bad call as CPython does, then stops
     marked = entry.marked if entry else (src.entries and src.shown and c.kind in ("function", "lambda")) and (
         not layout.stack and not layout.native)
     need(marked is plan.native.marked, "mark policy")

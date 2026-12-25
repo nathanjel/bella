@@ -14,7 +14,7 @@ from validation.unit import InvalidUnit, check
 
 
 def plan(source: str, namespace: str = "bella::m_main", *, prelude: bool = False,
-         mode: str = "exec") -> tuple[U.Inputs, U.Unit]:
+         mode: str = "exec", refuse: tuple[tuple[str, str], ...] = ()) -> tuple[U.Inputs, U.Unit]:
     real = U.unit
     results = []
 
@@ -24,7 +24,7 @@ def plan(source: str, namespace: str = "bella::m_main", *, prelude: bool = False
         return result
 
     with patch.dict("os.environ", BELLA_CHECK_LAYOUT="on", BELLA_ENTRIES="on"), patch.object(U, "unit", capture):
-        build.to_cpp(source, "units.py", namespace, mode=mode, prelude=prelude)
+        build.to_cpp(source, "units.py", namespace, mode=mode, prelude=prelude, refuse=refuse)
     (pair,) = results
     return pair
 
@@ -452,3 +452,27 @@ def test_async_unit(body: str) -> None:
     for index, step in enumerate(f.body.steps):
         if isinstance(step, B.Action) and step.kind in ("poll", "case", "pending", "resume", "finish", "escape-row", "install-await", "delegate-step"):
             reject(pair, change(u, f, replace(f, body=B.Body(f.body.steps[:index] + f.body.steps[index+1:]))))
+
+
+
+@pytest.mark.parametrize("source", [
+    "def f(a, b=1):\n    return a\n",
+    "def f(a, *rest, key=None):\n    return a\n",
+    "def f(a):\n    def g():\n        return a\n    return g\n",
+    "class C:\n    def f(self, a, /, *, b):\n        return a\n",
+])
+def test_refused_entry(source: str) -> None:
+    """A function the manifest refuses binds its call before it stops, so that a bad call raises what CPython raises: the
+    stop follows the binding in the function's entry, and the validator takes it nowhere else (RL-1493)."""
+    pair = plan(source, refuse=(("C.f" if source.startswith("class") else "f", "the words of the stop"),))
+    _, u = pair
+    (f,) = [x for x in u.functions if any(a.kind == "stop" for e in x.entries for a in e.actions)]
+    (entry,) = [e for e in f.entries if any(a.kind == "stop" for a in e.actions)]
+    kinds = [a.kind for a in entry.actions]
+    stop = kinds.index("stop")
+    bind = next(i for i, k in enumerate(kinds) if k.startswith("rt::bind"))
+    assert bind < stop
+    moved = (*entry.actions[:bind], entry.actions[stop], *entry.actions[bind:stop], *entry.actions[stop + 1:])
+    dropped = (*entry.actions[:stop], *entry.actions[stop + 1:])
+    reject(pair, *(change(u, f, replace(f, entries=tuple(replace(entry, actions=acts) if e is entry else e for e in f.entries)))
+                   for acts in (moved, dropped)))

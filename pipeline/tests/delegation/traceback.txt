@@ -1,0 +1,103 @@
+# mypy: ignore-errors
+import traceback
+
+
+def entries(exc):
+    for f in traceback.extract_tb(exc.__traceback__):
+        print(" ", f.name, f.lineno)
+
+
+class Plain:
+    def __await__(self):
+        return self
+
+    def __next__(self):
+        return "plain"
+
+    def throw(self, *args):
+        return self.answer()
+
+    def answer(self):
+        raise LookupError
+
+
+class Bare:
+    def __await__(self):
+        return self
+
+    def __next__(self):
+        return "bare"
+
+
+class Token:
+    def __await__(self):
+        try:
+            yield 1
+        finally:
+            pass
+
+
+async def inner(x):
+    return await x
+
+
+async def outer(x):
+    try:
+        return await inner(x)
+    except LookupError as caught:
+        entries(caught)
+        return 1
+
+
+for delegate in (Plain(), Bare(), Token(), inner(Token())):
+    print(type(delegate).__name__)
+    c = outer(delegate)
+    c.send(None)
+    try:
+        c.throw(LookupError())
+    except StopIteration:
+        pass
+
+
+async def deep(x, left):
+    if left:
+        return await deep(x, left - 1)
+    return await x
+
+
+for delegate in (Token(), Bare()):
+    print("deep", type(delegate).__name__)
+    d = deep(delegate, 3)
+    d.send(None)
+    try:
+        d.throw(LookupError())
+    except LookupError as exc:
+        entries(exc)
+
+print("given")
+d = deep(Token(), 2)
+d.send(None)
+try:
+    raise KeyError
+except KeyError as made:
+    given = made
+try:
+    d.throw(given)
+except KeyError as exc:
+    print(exc is given)
+    entries(exc)
+
+print("closed")
+
+
+async def closing(x):
+    try:
+        return await x
+    except GeneratorExit as leaving:
+        entries(leaving)
+        raise
+
+
+e = closing(inner(Token()))
+e.send(None)
+e.close()
