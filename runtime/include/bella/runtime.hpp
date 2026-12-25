@@ -2487,6 +2487,7 @@ Ref gen_next(Obj gen);                           // gen_iternext: unset when it 
 Ref gen_close(Generator* g);
 void gen_raise_pending(Generator* g);            // the top of each resume, inside the body's try
 void gen_delegate_to(Generator* g, Obj iterable);   // GET_YIELD_FROM_ITER
+void gen_await(Generator* g, Obj operand);          // GET_AWAITABLE
 Ref gen_delegate_step(Generator* g);             // SEND
 [[noreturn]] void gen_uncaught(Generator* g, PyError& e);   // an exception leaving the frame: PEP 479
 void gen_caught(Generator* g, int k, const PyError& e);

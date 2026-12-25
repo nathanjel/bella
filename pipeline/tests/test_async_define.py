@@ -51,8 +51,8 @@ def test_async_define(name: str, tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(("construct", "statement"), [
-    ("await", "await f(False, xs)"),
-    ("await", "try: await f(False, xs)\n        except BaseException: print(1)\n        finally: print(2)"),
+    ("async comprehension", "[await manager.__aenter__() for _ in range(1)]"),
+    ("async comprehension", "try: [x async for x in xs]\n        except BaseException: print(1)\n        finally: print(2)"),
     ("async for", "async for x in xs: pass"),
     ("async with", "async with manager: pass"),
     ("async comprehension", "[x async for x in xs]"),

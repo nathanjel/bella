@@ -41,7 +41,7 @@ from pipeline.passes.spec import Discharge, Fact, Level, Obligation, PassSpec, r
 # the operations whose every operand is read and nothing taken from; GetAttr is one where it is no method load
 PLAIN = (G.Binary, G.InPlace, G.Unary, G.Not, G.Truth, G.Compare, G.Copy, G.GetItem, G.SetItem, G.DelItem, G.SetAttr, G.DelAttr)
 # the operations no span holds: they run code against this frame's names by another way than a call
-SPAN_ENDS = (G.CallInlined, G.Runtime, G.Locals, G.Yield, G.YieldFrom)
+SPAN_ENDS = (G.CallInlined, G.Runtime, G.Locals, G.Yield, G.YieldFrom, G.Await)
 KINDS = ("function", "lambda")
 
 

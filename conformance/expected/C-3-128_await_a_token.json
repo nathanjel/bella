@@ -1,0 +1,12 @@
+{
+ "case": "C-3-128_await_a_token.py",
+ "clause": "C-3-128",
+ "spec": "section 3",
+ "status": "P1",
+ "source": "CPython Objects/genobject.c, Python/bytecodes.c and Python/ceval.c",
+ "recorded_with": "3.15.2",
+ "authoritative": true,
+ "stdout": "CORO_CREATED False False True NoneType NoneType\nenter NoneType\ntoken\nCORO_SUSPENDED False True True generator NoneType\nerror RuntimeError\nCORO_CLOSED False False True NoneType NoneType\nsent True NoneType\ntoken finally NoneType\nresult 42\nCORO_CLOSED False False True NoneType NoneType\nerror RuntimeError\nCORO_CLOSED False False True NoneType NoneType\nerror TypeError\nCORO_CLOSED False False True NoneType NoneType\nerror TypeError\nCORO_CLOSED False False True NoneType NoneType\nenter ArithmeticError\ntoken\nCORO_SUSPENDED False True False generator ArithmeticError\ntoken finally LookupError\ncaught True True\nenter LookupError\ntoken\nCORO_SUSPENDED False True False generator ArithmeticError\nCORO_SUSPENDED False True False generator ArithmeticError\nsent True LookupError\ntoken finally LookupError\nheld True True\nfinally ArithmeticError\nresult 43\nCORO_CLOSED False False True NoneType ArithmeticError\nenter NoneType\ntoken\nCORO_SUSPENDED False True False generator NoneType\nexit\ntoken finally GeneratorExit\ndrop iterator local\ndrop token\nclosing GeneratorExit\ndrop last\ndrop first\nCORO_CLOSED False False True NoneType NoneType\nCORO_CLOSED False False True NoneType NoneType\nenter ArithmeticError\ntoken\nCORO_SUSPENDED False True True coroutine ArithmeticError\ntoken finally LookupError\ncaught True True\nenter LookupError\ntoken\nCORO_SUSPENDED False True True coroutine ArithmeticError\nCORO_SUSPENDED False True False generator ArithmeticError\nsent True LookupError\ntoken finally LookupError\nheld True True\nfinally ArithmeticError\nresult 43\nCORO_CLOSED False False True NoneType ArithmeticError\nenter NoneType\ntoken\nCORO_SUSPENDED False True True coroutine NoneType\nexit\ntoken finally GeneratorExit\ndrop iterator local\ndrop token\nclosing GeneratorExit\ndrop last\ndrop first\nCORO_CLOSED False False True NoneType NoneType\nCORO_CLOSED False False True NoneType NoneType\n",
+ "stderr": "",
+ "exit_code": 0
+}

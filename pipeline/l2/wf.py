@@ -95,7 +95,7 @@ _VIEW_PLACES: dict[type, tuple[str, ...]] = {
     G.Copy: ("a",), G.GetAttr: ("obj",), G.SetAttr: ("obj", "value"), G.DelAttr: ("obj",), G.GetItem: ("obj", "key"),
     G.SetItem: ("obj", "key", "value"), G.DelItem: ("obj", "key"),
 }
-_NO_VIEW_SPANS = (G.CallInlined, G.Runtime, G.Locals, G.Yield, G.YieldFrom)
+_NO_VIEW_SPANS = (G.CallInlined, G.Runtime, G.Locals, G.Yield, G.YieldFrom, G.Await)
 
 
 def _statement_lists(body: tuple[G.Stmt, ...]) -> list[tuple[G.Stmt, ...]]:
@@ -342,6 +342,8 @@ class _Checker:
             return []
 
     def op(self, code: G.Code, live: set[int], o: G.Op) -> None:
+        if isinstance(o, G.Await) and code.kind != "coroutine":
+            self.fail(code, "await outside a coroutine")
         if code.kind in ("coroutine", "async generator") and isinstance(o, (G.Yield, G.YieldFrom)):
             self.fail(code, "async suspension before lowering")
         if isinstance(o, (G.Load, G.CellOf)):

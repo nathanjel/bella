@@ -1,0 +1,12 @@
+import sys
+import types
+def plain():
+    yield 11
+def factory(): return plain()
+async def f():
+    return await types.coroutine(factory)()
+if len(sys.argv)>1:
+    c=f()
+    print(c.send(None))
+    c.close()
+print('end')

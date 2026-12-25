@@ -115,7 +115,7 @@ class _Replay(wf._Checker):
         _require(step.handed == handed and not (handed & (p.views.keys() | p.truths)), path, "move of non-owner")
         owners = live - handed - p.views.keys() - p.truths
         _require(step.unwind == tuple(sorted(owners, key=p.slots.__getitem__, reverse=True)), path, "unwind before result")
-        if isinstance(s, (G.Let, G.Do)) and isinstance(s.op, (G.Yield, G.YieldFrom)):
+        if isinstance(s, (G.Let, G.Do)) and isinstance(s.op, (G.Yield, G.YieldFrom, G.Await)):
             _require(all(n in p.generator for n in owners), path, "generator owner on native stack")
         result = super().stmt(code, s, live, loops)
         _require(step.success == result, path, "live set after success")
@@ -295,7 +295,7 @@ def check(code: G.Code, plan: Layout, barriers: frozenset[int], paths: CodePaths
                     bound.add(here)
                 if isinstance(op, (G.Call, G.CallEx)):
                     moves[here] = op.moved
-                if isinstance(op, (G.Yield, G.YieldFrom)):
+                if isinstance(op, (G.Yield, G.YieldFrom, G.Await)):
                     b.suspends = True
                 if isinstance(s, G.Let):
                     n = s.t.n

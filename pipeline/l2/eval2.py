@@ -44,7 +44,7 @@ from pipeline.l1.grammar import Refused, Unsupported
 from pipeline.l1.staged import flags_of
 from pipeline.l2 import grammar as G
 from pipeline.l2.resolve import moved_on_use
-from pipeline.l2.wf import _operands
+from pipeline.l2.wf import _operands, _statement_lists
 from pipeline.typevocab import admits
 
 # the oracle's types checked (phase 2's C1, the author's 4 A+C): with BELLA_CHECK_TYPES=1 every value a temporary with a type is
@@ -112,6 +112,7 @@ class _Runtime:
 
     NULL = E1.NULL                               # LOAD_ATTR's method form: no object to give first
     load_method = staticmethod(E1.load_method)
+    await_operand = staticmethod(E1.await_operand)
 
     @staticmethod
     def check_type(value: object, t: str, where: str, place: str) -> None:
@@ -262,7 +263,7 @@ class _Runtime:
 
     def make(self, fn: Any, code: G.Code, defaults: Any, kwdefaults: Any, annotate: Any, flags: int = 0) -> Any:
         """MAKE_FUNCTION's attributes on the host function the nested def made."""
-        if code.kind in ("coroutine", "async generator"):
+        if code.kind in ("coroutine", "async generator") and not inspect.iscoroutinefunction(fn):
             if id(code) not in self.async_codes:
                 params = tuple((p.name, p.kind) for p in code.params)
                 names = dict(code.meta)["co_varnames"]
@@ -589,6 +590,11 @@ class _Translator:
                 return f"{R}.tuple({a(x)})"
             case G.Yield(x):
                 return f"(yield {a(x)})"
+            case G.Await(x):
+                # Empty the temporary before GET_AWAITABLE. The later L2 Release deletes
+                # an empty slot. The iterator alone owns anything needed during SEND.
+                operand = f"({a(x)}, ({a(x)} := None))[0]" if isinstance(x, G.Temp) else a(x)
+                return f"(await {R}.await_operand({operand}, {line}))"
             case G.YieldFrom(x):
                 return f"(yield from {a(x)})"
         raise Unsupported(f"eval2: operation {type(o).__name__}")
@@ -627,10 +633,15 @@ class _Translator:
         name = self.fresh("c")
         self.codes[name] = code
         params = self.params(code)
-        if code.kind in ("coroutine", "async generator"):
+        suspends = code.kind == "coroutine" and any(
+            isinstance(s, (G.Let, G.Do)) and isinstance(s.op, G.Await)
+            for block in _statement_lists(code.body) for s in block)
+        if not suspends and code.kind in ("coroutine", "async generator"):
             # The signature wrapper transfers the already bound slots in co_varnames order.
             params = ", ".join(code.varnames[:len(code.params)])
-        self.out.add(indent, f"def {name}({params}):", code.first_line or line)
+        # A suspending body needs its own host coroutine so cr_await is the program delegate.
+        prefix = "async " if suspends else ""
+        self.out.add(indent, f"{prefix}def {name}({params}):", code.first_line or line)
         body_indent = indent + 1
         first = code.first_line or line
         param_names = {p.name for p in code.params}

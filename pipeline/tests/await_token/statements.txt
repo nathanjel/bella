@@ -1,0 +1,97 @@
+import sys
+def show(label):
+    e=sys.exception()
+    print(label,type(e).__name__,type(getattr(e,'__context__',None)).__name__,type(getattr(e,'__cause__',None)).__name__)
+class T:
+    def __init__(self,n): self.n=n
+    def __await__(self):
+        show(self.n)
+        yield self.n
+        return 2
+class M:
+    def __enter__(self): print('enter'); return self
+    def __exit__(self,t,v,b):
+        print('exit',t is type(v),type(v).__name__,b is getattr(v,'__traceback__',None),v is sys.exception())
+        return t is KeyError
+async def blocks(k):
+    try:
+        try:
+            with M():
+                await T('body')
+                if k: raise ValueError from OSError()
+        except ValueError as e:
+            show('handler')
+            await T('caught')
+            print('active',sys.exception() is e)
+            if k==2: raise ZeroDivisionError from e
+        else:
+            await T('else')
+        finally:
+            show('before fin')
+            await T('fin')
+            show('after fin')
+    except BaseException:
+        show('outer')
+        raise
+    return 17
+async def loop(k):
+    for i in range(2):
+        try:
+            await T('loop')
+            if k==0: break
+            if k==1: continue
+            if k==2: return 19
+        finally:
+            await T('finally')
+            print('left',i)
+    else: await T('else')
+    return 23
+async def closeagain(k):
+    try:
+        await T('start')
+    except GeneratorExit:
+        show('close')
+        await T('second')
+        return 3
+async def matchit(k):
+    match await T('subject'):
+        case 2 if await T('guard'):
+            await T('arm')
+            return 5
+    return 6
+g=1
+async def scopes(k):
+    global g
+    x=1
+    z=10
+    def add():
+        nonlocal x
+        x+=1
+    f=lambda: x
+    g=await T('scope')
+    add()
+    del z
+    await T('deleted')
+    try: print(z)
+    except UnboundLocalError: print('deleted')
+    def read(): return x+g
+    return f(),read(),(lambda: x)()
+def driver(fn,k,op,at):
+    print('#',fn.__name__,k,op,at)
+    c=fn(k)
+    try: raise IndexError
+    except IndexError as own:
+        for i in range(9):
+            try:
+                if i==at and op=='throw': print('out',c.throw(KeyError()))
+                elif i==at and op=='close': print('closed',c.close())
+                else: print('out',c.send(None))
+            except StopIteration as e: print('done',e.value)
+            except BaseException: show('failed')
+            print('driver',sys.exception() is own,c.cr_suspended,c.cr_await is None)
+            if not c.cr_suspended: break
+for fn,count in ((blocks,3),(loop,4),(closeagain,1),(matchit,1),(scopes,1)):
+    for k in range(count):
+        driver(fn,k,'normal',0)
+        for op in ('throw','close'):
+            for at in range(1,6): driver(fn,k,op,at)

@@ -1,0 +1,80 @@
+import sys
+class T:
+    def __await__(self):
+        yield 1
+        return KeyError
+class Holder:
+    def __await__(self):
+        return delegate
+class Bad:
+    def __await__(self):
+        raise StopIteration(8)
+class I:
+    def __next__(self): return 3
+    @property
+    def throw(self):
+        print('lookup',c.cr_running,c.cr_suspended,c.cr_await is None)
+        raise ValueError
+async def parent(x):
+    try:
+        return await x
+    except GeneratorExit: return 99
+async def handler():
+    try: raise KeyError
+    except await T():
+        print('matched',type(sys.exception()).__name__)
+        return 8
+async def t():
+    try:
+        await T()
+    except KeyError:
+        await T()
+        raise StopIteration(41)
+async def dummy():
+    return 32
+async def va(a,/,b=2,*args,k=4,**kw):
+    await T()
+    return a,b,args,k,kw
+async def nested():
+    def ordinary(a=4):
+        return a
+    async def more():
+        return await T()
+    return ordinary(),(await more()) is KeyError
+def drive(cor,ops):
+    global c
+    c=cor
+    for op in ops:
+        try:
+            if op=='n': v=c.send(None)
+            elif op=='c': v=c.close()
+            elif op=='g': v=c.throw(GeneratorExit)
+            else: v=c.throw(KeyError)
+            print(op,v,c.cr_suspended)
+        except StopIteration as e:
+            print('done',e.value)
+        except BaseException as e:
+            print(type(e).__name__,type(e.__context__).__name__,type(e.__cause__).__name__,c.cr_suspended)
+    c.close()
+for op in ('nc','ng','nt'):
+    print('#',op)
+    drive(parent(T()),op)
+print('# bad')
+drive(parent(Bad()),'n')
+print('# throw')
+delegate=I()
+drive(parent(Holder()),'ntn')
+print('# wrapper')
+delegate=dummy().__await__()
+drive(parent(Holder()),'n')
+print('# list')
+delegate=iter([10,20])
+drive(parent(Holder()),'nnn')
+print('# args')
+drive(va(2,3,7,z=1),'nn')
+print('# nested')
+drive(nested(),'nn')
+print('# stop')
+drive(t(),'ntn')
+print('# handler')
+drive(handler(),'nn')

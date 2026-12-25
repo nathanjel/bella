@@ -1,0 +1,176 @@
+class T:
+    def __init__(self,x): self.x=x
+    def __await__(self):
+        print('pause')
+        yield 1
+        print('back')
+        return self.x
+class B:
+    def __matmul__(self,other): return 42
+def p(label,x):
+    print(label)
+    return x
+def f(*args,**kwargs): return args,list(kwargs.items())
+def deco(x):
+    print('deco',x)
+    def wrap(fn): return fn
+    return wrap
+def drive(fn):
+    print('#',fn.__name__)
+    c=fn()
+    try:
+        while True: print('got',c.send(None))
+    except StopIteration as e: print('value',e.value)
+    except BaseException as e: print('error',type(e).__name__)
+async def e0():
+    return (await T(p('l',6))) + (await T(p('r',2)))
+drive(e0)
+async def e1():
+    return (await T(p('l',6)))   (await T(p('r',2)))
+drive(e1)
+async def e2():
+    return (await T(p('l',6))) * (await T(p('r',2)))
+drive(e2)
+async def e3():
+    return (await T(p('l',6))) / (await T(p('r',2)))
+drive(e3)
+async def e4():
+    return (await T(p('l',6))) // (await T(p('r',2)))
+drive(e4)
+async def e5():
+    return (await T(p('l',6))) % (await T(p('r',2)))
+drive(e5)
+async def e6():
+    return (await T(p('l',6))) ** (await T(p('r',2)))
+drive(e6)
+async def e7():
+    return (await T(p('l',6))) << (await T(p('r',2)))
+drive(e7)
+async def e8():
+    return (await T(p('l',6))) >> (await T(p('r',2)))
+drive(e8)
+async def e9():
+    return (await T(p('l',6))) | (await T(p('r',2)))
+drive(e9)
+async def e10():
+    return (await T(p('l',6))) ^ (await T(p('r',2)))
+drive(e10)
+async def e11():
+    return (await T(p('l',6))) & (await T(p('r',2)))
+drive(e11)
+async def e12():
+    return (await T(p('l',B()))) @ (await T(p('r',B())))
+drive(e12)
+async def e13():
+    return (await T(p('l',6))) < (await T(p('r',2)))
+drive(e13)
+async def e14():
+    return (await T(p('l',6))) > (await T(p('r',2)))
+drive(e14)
+async def e15():
+    return (await T(p('l',6))) <= (await T(p('r',2)))
+drive(e15)
+async def e16():
+    return (await T(p('l',6))) >= (await T(p('r',2)))
+drive(e16)
+async def e17():
+    return (await T(p('l',6))) == (await T(p('r',2)))
+drive(e17)
+async def e18():
+    return (await T(p('l',6))) != (await T(p('r',2)))
+drive(e18)
+async def e19():
+    return (await T(p('l',6))) is (await T(p('r',2)))
+drive(e19)
+async def e20():
+    return (await T(p('l',6))) is not (await T(p('r',2)))
+drive(e20)
+async def e21():
+    return (await T(p('l',2))) in (await T(p('r',[1,2])))
+drive(e21)
+async def e22():
+    return (await T(p('l',2))) not in (await T(p('r',[1,2])))
+drive(e22)
+async def e23():
+    return p('a',1)<await T(p('b',2))<await T(p('c',3))
+drive(e23)
+async def e24():
+    return p('a',3)<await T(p('b',2))<await T(p('skip',3))
+drive(e24)
+async def e25():
+    return await T(p('a',0)) and await T(p('skip',2))
+drive(e25)
+async def e26():
+    return await T(p('a',1)) or await T(p('skip',2))
+drive(e26)
+async def e27():
+    return await T(p('a',0)) or await T(p('b',1)) and await T(p('c',2))
+drive(e27)
+async def e28():
+    return await T(p('yes',3)) if await T(p('test',1)) else await T(p('skip',2))
+drive(e28)
+async def e29():
+    return (await T(p('fn',f)))(await T(p('x',1)),*await T(p('star',[2])),z=await T(p('z',3)),**await T(p('kw',{'y':4})))
+drive(e29)
+async def e30():
+    return p('fn',f)(*await T(p('a',[0])),await T(p('b',1)),*await T(p('c',[2])),**await T(p('d',{'d':3})),z=await T(p('e',4)),**await T(p('f',{'f':5})))
+drive(e30)
+async def e31():
+    return f(z=await T(p('k',3)),*await T(p('a',[1])))
+drive(e31)
+async def e32():
+    return (await T(p('obj',[1,2])))[await T(p('index',1))]
+drive(e32)
+async def e33():
+    return p('obj',[1,2,3])[await T(p('a',0)):await T(p('b',3)):await T(p('c',2))]
+drive(e33)
+async def e34():
+    return (p('l',1),await T(p('r',2)))
+drive(e34)
+async def e35():
+    return [p('l',1),*await T(p('r',[2,3]))]
+drive(e35)
+async def e36():
+    return {p('k',1):await T(p('v',2)),await T(p('k2',3)):p('v2',4),**await T(p('kw',{5:6}))}
+drive(e36)
+async def e37():
+    return sorted({p('a',1),await T(p('b',2))})
+drive(e37)
+async def e38():
+    return f"{p('a',1)} {await T(p('b',2))!r:>{await T(p('c',3))}}"
+drive(e38)
+async def e39():
+    return (x:=await T(p('x',3)))+x
+drive(e39)
+async def e40():
+    return await (await T(p('outer',T(p('inner',9)))))
+drive(e40)
+async def e41():
+    return [x+1 for x in await T(p('outer',[1,2]))]
+drive(e41)
+async def e42():
+    return await T(p('ret',7))
+drive(e42)
+async def e43():
+    a=B()
+    (await T(p('obj',a))).x=await T(p('val',2))
+    return a.x
+drive(e43)
+async def e44():
+    a=[3]
+    (await T(p('obj',a)))[await T(p('index',0))]+=await T(p('val',4))
+    return a
+drive(e44)
+async def e45():
+    a,*b,c=await T(p('rhs',[1,2,3,4]))
+    return a,b,c
+drive(e45)
+async def e46():
+    @deco(await T(p('d',1)))
+    def inner(a=await T(p('a',2))): return a
+    return inner()
+drive(e46)
+async def e47():
+    g=lambda a=await T(p('a',2)): a
+    return g()
+drive(e47)

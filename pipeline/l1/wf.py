@@ -21,6 +21,7 @@ class _Scope:
     bound: set[str]
     parent: _Scope | None = None
     unresolved: list[tuple[str, int]] = field(default_factory=list)
+    coroutine: bool = False
     is_class: bool = False     # a class body: its names are invisible to the scopes nested in it
     # holds `from m import *`: what binds which name is known only at runtime. Writes through
     # globals() reach statically known names (spec section 8); library code that binds by
@@ -214,7 +215,7 @@ class _Checker:
     def stmt(self, s: L.Stmt, scope: _Scope) -> None:
         if isinstance(s, L.FunctionDef):
             inner = _Scope(bound={p.name for p in s.params} | set(s.globals) | set(s.nonlocals), parent=scope,
-                           classdict=s.classdict)
+                           classdict=s.classdict, coroutine=s.kind == "coroutine")
             _bound_in(s.body, inner.bound)
             for d in s.decorators:
                 self.expr(d, scope)
@@ -254,6 +255,8 @@ class _Checker:
                 self.target(e, scope)
 
     def expr(self, e: L.Expr, scope: _Scope) -> None:
+        if isinstance(e, L.Await) and not scope.coroutine:
+            self.errors.append(f"line {e.line}: await outside a coroutine")
         if isinstance(e, L.Lambda):
             inner = _Scope(bound={p.name for p in e.params}, parent=scope)
             _walrus(e.body, inner.bound)

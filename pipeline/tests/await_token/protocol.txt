@@ -1,0 +1,69 @@
+import inspect
+
+
+class Iterator:
+    def __next__(self):
+        print("next")
+        return 19
+
+    def send(self, value):
+        print("send", value)
+        raise StopIteration(8)
+
+    def throw(self, error):
+        print("throw", type(error).__name__)
+        raise StopIteration(9)
+
+    def close(self):
+        print("close")
+
+    def __del__(self):
+        print("drop iterator")
+
+
+class Token:
+    def __await__(self):
+        print("convert", inspect.getcoroutinestate(c), c.cr_running, c.cr_await is None)
+        return Iterator()
+
+    def __del__(self):
+        print("drop token")
+
+
+async def test():
+    try:
+        print("answer", await Token())
+    finally:
+        print("finally")
+
+
+for end in ("send", "throw", "close"):
+    c = test()
+    print(c.send(None))
+    print(c.send(None))
+    try:
+        if end == "throw":
+            c.throw(KeyError())
+        elif end == "close":
+            c.close()
+        else:
+            c.send(12)
+    except StopIteration as done:
+        print("done", done.value)
+
+
+class Bad:
+    def __await__(self):
+        return child
+
+
+async def bad():
+    return await Bad()
+
+
+child = test()
+try:
+    bad().send(None)
+except TypeError as exc:
+    print(type(exc).__name__)
+child.close()

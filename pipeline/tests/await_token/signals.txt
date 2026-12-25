@@ -1,0 +1,38 @@
+import signal
+import sys
+
+
+class Token:
+    def __await__(self):
+        yield "pause"
+        print("resume")
+        return 7
+
+
+async def task():
+    try:
+        return await Token()
+    except LookupError:
+        print("inside")
+    finally:
+        print("finally", type(sys.exception()).__name__)
+
+
+def handler(number, frame):
+    print("handler", number == signal.SIGUSR1, type(sys.exception()).__name__)
+    if fail:
+        raise LookupError
+
+
+signal.signal(signal.SIGUSR1, handler)
+for fail in (False, True):
+    c = task()
+    print(c.send(None))
+    try:
+        signal.raise_signal(signal.SIGUSR1)
+        c.send(None)
+    except LookupError:
+        print("outside", c.cr_suspended)
+    except StopIteration as done:
+        print("done", done.value)
+    c.close()

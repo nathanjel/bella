@@ -50,6 +50,7 @@ C-3-124_an_integer_taken_through_index.py
 C-3-125_a_target_list_with_no_targets.py
 C-3-126_a_docstring_with_a_nul.py
 C-3-127_async_define.py
+C-3-128_await_a_token.py
 C-3-20_copy_protocol.py
 C-3-24_signatures_at_runtime.py
 C-3-25_calls_and_parameters.py

@@ -78,6 +78,8 @@ def _expr(e: L.Expr) -> tuple[str, int]:
         return "{" + ", ".join(items) + "}", 99
     if isinstance(e, L.Yield):
         return ("yield" if e.value is None else f"yield {expr(e.value)}"), 0
+    if isinstance(e, L.Await):
+        return f"await {expr(e.value)}", 0
     if isinstance(e, L.YieldFrom):
         return f"yield from {expr(e.value)}", 0
     if isinstance(e, L.Lambda):

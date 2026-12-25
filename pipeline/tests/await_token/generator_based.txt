@@ -1,0 +1,10 @@
+import types
+
+@types.coroutine
+def old():
+    yield 1
+
+async def f():
+    return await old()
+
+print(f().send(None))

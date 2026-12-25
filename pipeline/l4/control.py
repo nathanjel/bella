@@ -605,11 +605,12 @@ def _double_region(inp: Inputs, path: Path, body: Body, k: int) -> Region | None
         Obligation("semantics", "Preserve native catch order, handler state, pending returns and all completion routes."),
         Obligation("wf", "Separate finally copies, balanced scopes, marked exits and ordered exceptional cleanup."),
         Obligation("wf", "Persistent generator and coroutine fields and legal switch entries with restored parent and handling stacks."),
-        Obligation("semantics", "Preserve binding, suspension lines, resume, delegation, close and ordered redispatch."),
+        Obligation("semantics", "Preserve binding, suspension lines, resume, yield-from and await conversion, close and ordered redispatch."),
         Obligation("fact_sound", "Require the actual joins, ordinary operation rows and guarded range producer."),
         Obligation("terminates", "Finite block walks with strictly advancing statement indices."),
     ), status="tested", discharge=Discharge.TESTED,
-    evidence=("pipeline/tests/test_suspension.py", "validation/tests/test_suspension.py",
+    evidence=("pipeline/tests/test_await_token.py", "validation/tests/test_async_passes.py",
+              "pipeline/tests/test_suspension.py", "validation/tests/test_suspension.py",
               "pipeline/tests/test_generator_close_order.py", "validation/tests/test_completions.py", "pipeline/tests/test_completions.py",
               "pipeline/tests/test_try_parts_hidden.py", "conformance/cases/C-2-10",
               "validation/tests/test_control_plan.py", "refmodel/tests/test_control.py",
@@ -805,7 +806,7 @@ class _Native:
             key = here, self.copies
             if self.gen and isinstance(s, G.Line):
                 self.gen.line = s.n
-            elif self.gen and isinstance(s, (G.Let, G.Do)) and isinstance(s.op, (G.Yield, G.YieldFrom)):
+            elif self.gen and isinstance(s, (G.Let, G.Do)) and isinstance(s.op, (G.Yield, G.YieldFrom, G.Await)):
                 self.gen.point(key, s, s.op, self.gen.line)
             elif isinstance(s, G.Try):
                 if self.gen and here not in self.layout.native:
@@ -1019,7 +1020,7 @@ class _Generator:
             self.rows[k] = dataclasses.replace(r, finals=(*r.finals, *r.loops[start:], *drops),
                                                loops=r.loops[:start], flags=(*r.flags, site))
 
-    def point(self, key: Site, stmt: G.Let | G.Do, op: G.Yield | G.YieldFrom, line: int) -> None:
+    def point(self, key: Site, stmt: G.Let | G.Do, op: G.Yield | G.YieldFrom | G.Await, line: int) -> None:
         label = self.label()
         p = key[0]
         step = self.layout.steps.get(p)
@@ -1029,12 +1030,13 @@ class _Generator:
         failure: Route = (Event("pending"), Event("row", reason=self.current()))
         close: Route = (Event("exit"), *failure) if self.current() else (Event("clear-frame"),)
         delegate = None
-        if isinstance(op, G.YieldFrom):
+        if isinstance(op, (G.YieldFrom, G.Await)):
             release: Route = ()
             if isinstance(op.it, G.Temp):
                 live.discard(op.it.n)
                 release = (Event("clear", drops=(op.it.n,)),)
-            delegate = Delegate((Event("install"), *release), (Event("step"), Event("yield-step")),
+            install = Event("install-await" if isinstance(op, G.Await) else "install")
+            delegate = Delegate((install, *release), (Event("step"), Event("yield-step")),
                                 (Event("pop-delegate"), sent), (Event("pop-delegate"), failure[-1]),
                                 (Event("yield-forwarded"),),
                                 (Event("pending"), Event("stop-value"), Event("pop-delegate"), Event("ended"), sent),

@@ -13,6 +13,7 @@ C-3-07_slots_and_dict_capability.py
 C-3-08_rich_comparison_returns_object.py
 C-3-09_getattr_after_attributeerror.py
 C-3-101_static_attributes_in_the_object.py
+C-3-102_a_method_calls_lookup.py
 C-3-103_a_metaclass_mro_with_another_class.py
 C-3-104_a_call_on_an_imported_name.py
 C-3-105_a_store_at_one_place.py
@@ -38,6 +39,7 @@ C-3-124_an_integer_taken_through_index.py
 C-3-125_a_target_list_with_no_targets.py
 C-3-126_a_docstring_with_a_nul.py
 C-3-127_async_define.py
+C-3-128_await_a_token.py
 C-3-20_copy_protocol.py
 C-3-25_calls_and_parameters.py
 C-3-26_function_objects.py
@@ -54,6 +56,7 @@ C-3-37_bytes.py
 C-3-38_iteration_builtins.py
 C-3-39_union_types.py
 C-3-40_tuple_subclasses.py
+C-3-41_generator_state_machine.py
 C-3-42_c_types_present_their_methods.py
 C-3-43_object_reduce.py
 C-3-44_type_flags.py
@@ -256,6 +259,7 @@ C-9-17_an_instances_death_after_its_class_changes.py
 C-9-18_the_order_of_an_instances_attributes.py
 C-9-19_rings_through_containers.py
 C-9-21_operands_read_while_their_local_holds_them.py
+C-9-23_a_generators_locals_across_its_suspensions.py
 C-9-25_paired_reads_of_locals.py
 C-9-27_a_local_that_is_always_assigned.py
 X-4-01_eval_rejected.py

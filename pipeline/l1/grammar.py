@@ -25,7 +25,7 @@ class Unsupported(NotImplementedError):
 
 class Refused(BaseException):  # noqa: N818  # a refusal, not an error a program may handle
     """A runtime refusal: what the program reached is not lowered (decision P-1) or is beyond the
-    phase (await). It stops the program, stderr `bella: refused: ...` and exit 70;
+    phase (async with). It stops the program, stderr `bella: refused: ...` and exit 70;
     no except clause catches it and no finally block runs."""
 
 
@@ -166,6 +166,12 @@ class Lambda(Expr):
 class Yield(Expr):
     """``yield value``: suspends the generator; its value is what send() passes back."""
     value: Expr | None
+
+
+@dataclass(frozen=True)
+class Await(Expr):
+    """Delegate to the await iterator of value until completion."""
+    value: Expr
 
 
 @dataclass(frozen=True)

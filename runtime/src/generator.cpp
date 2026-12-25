@@ -196,7 +196,7 @@ bool matches_exit(Obj typ) {                      // PyErr_GivenExceptionMatches
 }
 // gen_close_iter: its close(), whatever it is; an AttributeError means it has none
 void close_iter(Obj yf) {
-    if (is_kind(yf, Kind::Generator)) {
+    if (is_kind(yf, Kind::Generator) || is_kind(yf, Kind::Coroutine)) {
         gen_close(gen_self(yf));
         return;
     }
@@ -260,7 +260,8 @@ Ref gen_throw_impl(Generator* g, Obj typ, Obj val = Obj{}, Obj tb = Obj{}) {   /
     Ref meth;
     bool has_throw = true;
     bool failed = false;
-    if (!is_kind(yf.get(), Kind::Generator)) {
+    bool native = is_kind(yf.get(), Kind::Generator) || is_kind(yf.get(), Kind::Coroutine);
+    if (!native) {
         try {                                    // the lookup's own error is the caller's, and the generator stays suspended (RL-455)
             meth = optional_getattr(yf.get(), BELLA_NAME("throw"));
         } catch (...) {
@@ -271,7 +272,7 @@ Ref gen_throw_impl(Generator* g, Obj typ, Obj val = Obj{}, Obj tb = Obj{}) {   /
     }
     try {
         LinkedFrame linked(g);
-        if (is_kind(yf.get(), Kind::Generator)) {
+        if (native) {
             ret = gen_throw_impl(gen_self(yf.get()), typ, val, tb);
         } else if (has_throw) {                      // PyObject_CallFunctionObjArgs(meth, typ, val, tb, NULL): as many as were given
             if (val.is_unset()) ret = invoke(meth.get(), {typ});
@@ -541,7 +542,31 @@ void gen_delegate_to(Generator* g, Obj iterable) {   // GET_YIELD_FROM_ITER
     g->delegate_shown = virtual_iterator ? Ref::share(iterable) : Ref{};
     g->sent = none_ref();
 }
-// SEND: one step of `yield from`. Unset back: the delegation ended, and g->sent is its value
+// GET_AWAITABLE: _PyCoro_GetAwaitableIter followed by _PyEval_GetAwaitable.
+// Keep the original operand alive through conversion. The emitter releases it
+// before the first SEND. A coroutine delegates directly, without its public wrapper.
+void gen_await(Generator* g, Obj operand) {
+    if (is_kind(operand, Kind::Coroutine)) {
+        Generator* child = gen_self(operand);
+        if (child->state == GenState::Suspended && !child->delegate.get().is_unset())
+            raise_new("RuntimeError", "coroutine is being awaited already");
+        g->delegate = Ref::share(operand);
+    } else {
+        if (is_kind(operand, Kind::Generator) && (gen_self(operand)->code->flags & 0x100))
+            throw NotImplemented("await of a generator-based coroutine (types.coroutine)");
+        bool has = false;
+        Ref it = call_special(operand, "__await__", {}, &has);
+        if (!has) raise_new("TypeError", "'" + name_cut(type_of(operand)->name, 100) + "' object can't be awaited");
+        bool coro = is_kind(it.get(), Kind::Coroutine) ||
+                    (is_kind(it.get(), Kind::Generator) && (gen_self(it.get())->code->flags & 0x100));
+        if (coro || (!is_kind(it.get(), Kind::Iterator) && type_lookup(type_of(it.get()), BELLA_NAME("__next__")).is_unset()))
+            raise_new("TypeError", fully_qualified_name(type_of(operand)) + ".__await__() must return an iterator, not " +
+                                   (coro ? "coroutine" : fully_qualified_name(type_of(it.get()))));
+        g->delegate = std::move(it);
+    }
+    g->sent = none_ref();
+}
+// SEND: one step of `yield from` or `await`. Unset back: the delegation ended, and g->sent is its value
 Ref gen_delegate_step(Generator* g) {
     if (g->delegate_ended) {
         g->delegate_ended = false;
@@ -550,7 +575,8 @@ Ref gen_delegate_step(Generator* g) {
     try {
         Ref sent = std::move(g->sent);
         Obj yf = g->delegate.get();              // the executing frame owns it until END_SEND or unwind
-        if (is_kind(yf, Kind::Generator)) {       // PyIter_Send: gen_am_send
+        if (is_kind(yf, Kind::Generator) || is_kind(yf, Kind::Coroutine)) {   // PyIter_Send: gen_am_send
+            if (is_kind(yf, Kind::Coroutine) && gen_self(yf)->state == GenState::Finished) reuse_error();
             bool returned = false;
             Ref value = send_ex(gen_self(yf), sent.get(), returned);
             if (!returned) return value;

@@ -351,6 +351,12 @@ class Yield(Op):
 
 
 @dataclass(frozen=True)
+class Await(Op):
+    """GET_AWAITABLE and SEND. The result is the delegate's completion value."""
+    it: Atom
+
+
+@dataclass(frozen=True)
 class YieldFrom(Op):
     """`yield from`: PEP 380 delegation; the result is the subiterator's return value."""
     it: Atom

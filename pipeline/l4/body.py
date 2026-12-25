@@ -110,12 +110,12 @@ class Lower:
                     assert isinstance(source, G.Raise)
                     self.add(k, args=() if k == "reraise" else (self.atom(source.exc), self.atom(source.cause)))
                     break  # remaining suffix is the error edge
-                case "yield" | "install":
+                case "yield" | "install" | "install-await":
                     assert isinstance(source, (G.Let, G.Do))
                     if isinstance(source.op, G.Yield):
                         self.add(k, args=(self.atom(source.op.value, True),))
                     else:
-                        assert isinstance(source.op, G.YieldFrom)
+                        assert isinstance(source.op, (G.YieldFrom, G.Await))
                         self.add(k, args=(self.atom(source.op.it),))
                 case "save-line":
                     self.add("save-frame-line")
@@ -277,7 +277,7 @@ class Lower:
             elif path in self.rows:
                 self.stmt(path, node.words if isinstance(node, C.Use) else None)
             elif isinstance(s, (G.Let, G.Do)):
-                if isinstance(s.op, (G.Yield, G.YieldFrom)):
+                if isinstance(s.op, (G.Yield, G.YieldFrom, G.Await)):
                     raise Unsupported(f"yield outside a generator in {self.inputs.context.code.qualname}")
                 raise Unsupported(f"the C++ emitter: operation {type(s.op).__name__}")
             else:

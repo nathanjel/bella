@@ -549,10 +549,10 @@ class _Simulation:
                 self.stars[site] = state.handler
             if self.gen and isinstance(s, G.Line):
                 need(row is not None and row.helper is H.LINE and row.line == s.n, "generator frame write")
-            if self.gen and isinstance(s, (G.Let, G.Do)) and isinstance(s.op, (G.YieldFrom, G.Yield)):
+            if self.gen and isinstance(s, (G.Let, G.Do)) and isinstance(s.op, (G.YieldFrom, G.Yield, G.Await)):
                 self.gen.point(site, state, s)
             if (isinstance(s, G.Raise) or (row and row.helper.value.raises != "never")
-                    or isinstance(s, (G.Let, G.Do)) and isinstance(s.op, G.YieldFrom)):
+                    or isinstance(s, (G.Let, G.Do)) and isinstance(s.op, (G.YieldFrom, G.Await))):
                 # The cut is after any transfer, before filling a result.
                 # Include borrowed raise operands, and unpack's source.
                 step = self.layout.steps.get(p)
@@ -817,7 +817,8 @@ class _Resume:
              and m.start.close == (C.Event("clear-frame"),), "created generator")
         end = C.EntryEdges((C.Event("stop"),), (C.Event("propagate"),), (C.Event("none"),))
         if code.kind != "generator":
-            need(not m.points and not m.flat and len(m.rows) == 1, "async suspension")
+            if code.kind == "async generator":
+                need(not m.points and not m.flat and len(m.rows) == 1, "async generator suspension")
             end = (C.EntryEdges((C.Event("reuse-error"),), (C.Event("reuse-error"),), (C.Event("none"),))
                    if code.kind == "coroutine" else C.EntryEdges((C.Event("stop-async"),), (), ()))
         need(m.finished == end, "finished generator or coroutine")
@@ -885,10 +886,11 @@ class _Resume:
         step = self.layout.steps.get(p)
         live = set(step.before if step else ())
         op = stmt.op
-        assert isinstance(op, (G.YieldFrom, G.Yield))
-        source = op.it if isinstance(op, G.YieldFrom) else op.value
+        assert isinstance(op, (G.YieldFrom, G.Yield, G.Await))
+        need(isinstance(op, G.Await) == (self.sim.inputs.context.code.kind == "coroutine"), "suspension kind")
+        source = op.it if isinstance(op, (G.YieldFrom, G.Await)) else op.value
         if isinstance(source, G.Temp) and step:
-            # GET_YIELD_FROM_ITER can fail before the release. The other
+            # GET_YIELD_FROM_ITER and GET_AWAITABLE can fail before the release. The other
             # cut is YIELD_VALUE's transfer or the delegated SEND.
             live.remove(source.n)
         locations = {v: i for i, v in enumerate(self.layout.generator)}
@@ -921,7 +923,7 @@ class _Resume:
             d = r.delegate
             if d is None:
                 raise InvalidControl("missing delegate")
-            install = [C.Event("install")]
+            install = [C.Event("install-await" if isinstance(op, G.Await) else "install")]
             if isinstance(source, G.Temp):
                 install.append(C.Event("clear", drops=(source.n,)))
             need(d.install == tuple(install) and r.suspend == (*save, C.Event("save-handled")), "delegate installation")

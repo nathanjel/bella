@@ -10,6 +10,7 @@ It is the oracle each later level is tested against: eval2(P(x)) must equal eval
 from __future__ import annotations
 
 import _suggestions  # type: ignore[import-not-found]  # CPython's own, private: the hint it prints
+import ast
 import builtins
 import dataclasses
 import inspect
@@ -26,7 +27,7 @@ from pathlib import Path
 from typing import Any, cast
 
 from pipeline.l1 import grammar as L
-from pipeline.l1.frontend import lower
+from pipeline.l1.frontend import _BINOPS, _CMPOPS, _UNOPS, lower
 from pipeline.l1.staged import flags_of
 from pipeline.l1.wf import _bound_in, _walrus, check
 from pipeline.l1.captures import store_order
@@ -138,31 +139,11 @@ def _instance_dict(obj: Any, tp: type) -> Any:
     return None
 
 
-def _attribute(*args: Any, **kwargs: Any) -> Any:
-    return _visible_attribute(getattr(*args, **kwargs), args)
-
-
-def _object_attribute(*args: Any, **kwargs: Any) -> Any:
-    return _visible_attribute(_GENERIC_GETATTRIBUTE(*args, **kwargs), args)
-
-
-def _callee(fn: Any) -> Any:
-    if fn is getattr:
-        return _attribute
-    if fn is _GENERIC_GETATTRIBUTE:
-        return _object_attribute
-    return fn
-
-
-def _visible_attribute(result: Any, args: tuple[Any, ...]) -> Any:
-    """The host generators implementing the evaluator are transparent to gi_yieldfrom.
-    Stop at a delegated program generator, even if it is itself delegating."""
-    obj, name = args[:2]
-    if (type(obj) is types.GeneratorType and obj.gi_code is Interpreter.run_generator.__code__
-            and str.__eq__(name, "gi_yieldfrom") is True):
-        while type(result) is types.GeneratorType and result.gi_code in _GENERATOR_HELPERS:
-            result = result.gi_yieldfrom
-    return result
+def await_operand(value: Any, line: int) -> Any:
+    if (type(value) is types.GeneratorType and value.gi_code.co_flags & inspect.CO_ITERABLE_COROUTINE
+            or type(value) is vars(types).get("_GeneratorWrapper")):
+        raise L.Refused(f"await of a generator-based coroutine (types.coroutine) (line {line})")
+    return value
 
 
 def load_method(obj: Any, name: str) -> tuple[Any, Any]:
@@ -181,8 +162,6 @@ def load_method(obj: Any, name: str) -> tuple[Any, Any]:
     method form makes none: eval1 then makes the dict sharing the class's keys that the next write would, so a plain read
     after the call, before any write, is not exact here."""
     tp = type(obj)
-    if tp is types.GeneratorType and name == "gi_yieldfrom":
-        return _attribute(obj, name), NULL
     if _type_lookup(tp, "__getattribute__") is not _GENERIC_GETATTRIBUTE or _type_lookup(tp, "__getattr__") is not _NOT_FOUND:
         return getattr(obj, name), NULL
     descr = _type_lookup(tp, name)
@@ -230,7 +209,12 @@ def method_form(e: L.Call) -> bool:
 def __bella_call__(fn: Any, args: Any, kwargs: Any) -> Any:
     # a call with no keyword items passes no dict (CALL); one with any, even an empty **{},
     # passes the dict (CALL_FUNCTION_EX): a C type that refuses keywords can tell the two apart
-    return fn(*args) if kwargs is None else fn(*args, **kwargs)
+    try:
+        return fn(*args) if kwargs is None else fn(*args, **kwargs)
+    finally:
+        # A thrown instance owns its traceback. Never retain the call arguments
+        # on that traceback after the call has unwound.
+        del kwargs, args, fn
 
 
 def caller_for(module: Scope) -> Any:
@@ -393,7 +377,7 @@ def _lowered(path: Path) -> L.Module:
     return _LOWERED[path]
 
 
-class _AsyncLocals(dict[str, Any]):
+class _ResumeLocals(dict[str, Any]):
     """The host traceback owns this mapping on escape. Release as fast slots, not in dict order."""
     order: tuple[str, ...]
 
@@ -403,9 +387,9 @@ class _AsyncLocals(dict[str, Any]):
 
 
 def async_code(kind: str, name: str, qualname: str, line: int, params: tuple[tuple[str, str], ...],
-               names: tuple[str, ...], filename: str, flags: int, doc: str | None) -> types.CodeType:
+               names: tuple[str, ...], filename: str, flags: int, doc: str | None, *, body: list[ast.stmt] | None = None) -> types.CodeType:
     """Lend the evaluators CPython's binding, code identity and coroutine protocol.
-    The host function contains only a transfer to the evaluator, no program source.
+    A suspending L1 body supplies its control around calls to the evaluator.
     Use private placeholders, then give the slots their public names (also for binding).
     Move each binding off the wrapper frame at entry so a reassignment can release it."""
     order = ("positional-only", "positional-or-keyword", "keyword-only", "*args", "**kwargs")
@@ -424,11 +408,24 @@ def async_code(kind: str, name: str, qualname: str, line: int, params: tuple[tup
     lines.extend(f"  if False: v{i} = None" for i in range(len(slots), len(names)))
     if kind == "async generator":
         lines.extend(["  if False: yield", f"  run({transferred})"])
+    elif body is not None:
+        # Keep the interpreter frame in a cell, out of the public parameter/local names.
+        lines.extend(["  if False: lambda: frame", f"  frame = run({transferred})"])
     else:
         lines.append(f"  return run({transferred})")
     lines.append(" return entry")
+    source = "\n".join(lines)
+    template: str | ast.Module = source
+    if body is not None:
+        tree = ast.parse(source)
+        factory = tree.body[0]
+        assert isinstance(factory, ast.FunctionDef)
+        entry = factory.body[0]
+        assert isinstance(entry, ast.AsyncFunctionDef)
+        entry.body.extend(body)
+        template = ast.fix_missing_locations(tree)
     space: dict[str, Any] = {}
-    exec(compile("\n".join(lines), filename, "exec", dont_inherit=True), space)  # noqa: S102  # fixed template with numbered slots
+    exec(compile(template, filename, "exec", dont_inherit=True), space)  # noqa: S102  # fixed template and L1 callbacks
     code: types.CodeType = space["factory"](None).__code__
     flags |= code.co_flags & ~inspect.CO_NESTED
     if doc is not None:
@@ -455,6 +452,7 @@ def make_function(interp: Interpreter, node: L.FunctionDef | L.Lambda, closure: 
         if id(source) not in _RESOLVED:
             _RESOLVED[id(source)] = (source, resolve(source))
         resolved = _RESOLVED[id(source)][1].of(node)
+        suspends = node.kind == "coroutine" and any(_has_yield(s) for s in node.body)
         if id(node) not in interp.async_codes:
             parent = resolved.parent
             flags = interp.caller_flags()
@@ -465,20 +463,25 @@ def make_function(interp: Interpreter, node: L.FunctionDef | L.Lambda, closure: 
                     flags |= inspect.CO_NESTED
                 parent = parent.parent
             params = tuple((p.name, p.kind) for p in node.params)
-            interp.async_codes[id(node)] = async_code(
+            plan = _Suspensions(coroutine=True)
+            code = async_code(
                 node.kind, name, node.qualname or name, node.first_line or node.line, params,
-                co_varnames(resolved), module.vars.get("__file__") or "<async>", flags, node.docstring)
-        code = interp.async_codes[id(node)]
+                co_varnames(resolved), module.vars.get("__file__") or "<async>", flags, node.docstring,
+                body=plan.block(node.body) if suspends else None)
+            interp.async_codes[id(node)] = code, plan.nodes
+        code, nodes = interp.async_codes[id(node)]
         names = code.co_varnames
 
         def resume(*values: Any) -> Any:
-            bindings = _AsyncLocals(zip(names[:len(node.params)], values, strict=True))
+            bindings = _ResumeLocals(zip(names[:len(node.params)], values, strict=True))
             bindings.order = names
             scope = Scope(bindings, closure, _local_names(node),
                           node.globals, node.nonlocals, module=module, node=node)
             del values
             if interp.staged is not None:
                 interp._check_entry(module, node.qualname)
+            if suspends:
+                return _Frame(interp, scope, nodes)
             return interp.execute_body(node, scope)
 
         return types.FunctionType(code, module.vars, name, None, (types.CellType(resume),))
@@ -685,10 +688,301 @@ _HOST_STATE = (builtins.globals, builtins.locals, builtins.vars, builtins.dir,
                builtins.eval, builtins.exec, builtins.compile)
 
 
+class _Iterator:
+    """Give FOR_ITER the iterator already acquired by a generator expression."""
+
+    def __init__(self, it: Any) -> None:
+        self.it = it
+
+    def __iter__(self) -> Any:
+        return self.it
+
+
+class _Frame:
+    """L1 operations called from a suspension frame. The evaluator's site stack
+    is live only inside callbacks, never while a delegate or the driver runs."""
+
+    refused = L.Refused
+    await_operand = staticmethod(await_operand)
+    truth = staticmethod(bool)
+
+    def __init__(self, interp: Interpreter, scope: Scope, nodes: list[L.Node]) -> None:
+        self.interp, self.scope, self.nodes = interp, scope, nodes
+        self.site = (_module_of(scope), scope.node.qualname)
+        self.matches: list[bool] = []
+
+    def expr(self, index: int) -> Any:
+        self.interp.frames.append(self.site)
+        try:
+            return self.interp.expr(cast(L.Expr, self.nodes[index]), self.scope)
+        finally:
+            self.interp.frames.pop()
+
+    def stmt(self, index: int) -> None:
+        self.interp.frames.append(self.site)
+        try:
+            self.interp.stmt(cast(L.Stmt, self.nodes[index]), self.scope)
+        finally:
+            self.interp.frames.pop()
+
+    def iterator(self, index: int, value: Any) -> _Iterator:
+        _take_iterator(cast(L.Expr, self.nodes[index]), self.scope)
+        return _Iterator(value)
+
+    def __getitem__(self, index: int) -> Any:
+        target = cast(L.NameTarget, self.nodes[index])
+        return self.interp.load(target.id, self.scope, target.line)
+
+    def __setitem__(self, index: int, value: Any) -> None:
+        dest = self.nodes[index]
+        if isinstance(dest, L.Assign):
+            self.interp.assign(dest.target, value, self.scope, _store_order(dest, self.scope))
+        else:
+            self.interp.assign(cast(L.Target, dest), value, self.scope)
+
+    def __delitem__(self, index: int) -> None:
+        self.interp.delete(cast(L.NameTarget, self.nodes[index]).id, self.scope)
+
+    def bind(self, name: str, value: Any) -> Any:
+        self.interp.store(name, value, self.scope)
+        return value
+
+    def function(self, index: int, defaults: tuple[Any, ...], kwdefaults: dict[str, Any]) -> Any:
+        node = cast(L.FunctionDef | L.Lambda, self.nodes[index])
+        self.interp.frames.append(self.site)
+        try:
+            return self.interp.make_with_defaults(node, self.scope, defaults, kwdefaults)
+        finally:
+            self.interp.frames.pop()
+
+    def callee(self, index: int, fn: Any) -> Any:
+        if not any(fn is h for h in _HOST_STATE):
+            return fn
+
+        def call(*args: Any, **kw: Any) -> Any:
+            e = cast(L.Call, self.nodes[index])
+            evaluated = dataclasses.replace(e, args=tuple(L.Const(e.line, v) for v in args),
+                                            kwargs=tuple((k, L.Const(e.line, v)) for k, v in kw.items()))
+            self.interp.frames.append(self.site)
+            try:
+                return self.interp._host_state(fn, evaluated, self.scope)
+            finally:
+                self.interp.frames.pop()
+        return call
+
+    def enter(self, name: str | None) -> None:
+        exc = sys.exception()
+        assert exc is not None
+        match = _restore(exc)
+        self.matches.append(match)
+        if match:
+            self.scope.matches.append((exc, exc.__traceback__))
+        if name:
+            self.interp.store(name, exc, self.scope)
+
+    def leave(self, name: str | None) -> None:
+        if name:
+            self.interp.store(name, None, self.scope)
+            self.interp.delete(name, self.scope)
+        if self.matches.pop():
+            self.scope.matches.pop()
+
+    @staticmethod
+    def comparison_result(value: Any) -> Any:
+        return value
+
+    @staticmethod
+    def run_finally() -> bool:
+        return not isinstance(sys.exception(), L.Refused)
+
+
+_BINARY = {op: cls for cls, op in _BINOPS.items()}
+_UNARY = {op: cls for cls, op in _UNOPS.items()}
+_COMPARE = {op: cls for cls, op in _CMPOPS.items()}
+
+
+def _frame_call(method: str, *args: ast.expr) -> ast.Call:
+    return ast.Call(ast.Attribute(ast.Name("frame", ast.Load()), method, ast.Load()), list(args), [])
+
+
+class _Suspensions:
+    """The control around L1 suspension points, as one native host frame.
+
+    An interpreter helper delegated to with yield-from is itself a protocol
+    participant. In particular close() closes that helper and discards its
+    return, and a failed lookup of throw must restore the *original* frame.
+    Instead let CPython put SEND, CLEANUP_THROW, exception handlers and the
+    operands pending across a suspension on the caller-visible frame itself.
+    No source is run. Subtrees without suspension still go through eval1,
+    by index into this definition's L1 nodes. Bindings stay in Scope.
+    """
+
+    def __init__(self, *, coroutine: bool) -> None:
+        self.coroutine = coroutine
+        self.nodes: list[L.Node] = []
+
+    def index(self, node: L.Node) -> ast.Constant:
+        self.nodes.append(node)
+        return ast.Constant(len(self.nodes) - 1)
+
+    def function(self, node: L.FunctionDef | L.Lambda) -> ast.expr:
+        defaults = [self.expr(p.default) for p in node.params if p.default is not None and p.kind != "keyword-only"]
+        keys: list[ast.expr | None] = []
+        values: list[ast.expr] = []
+        for p in node.params:
+            if p.default is not None and p.kind == "keyword-only":
+                keys.append(ast.Constant(p.name))
+                values.append(self.expr(p.default))
+        fn: ast.expr = _frame_call("function", self.index(node), ast.Tuple(defaults, ast.Load()), ast.Dict(keys, values))
+        if isinstance(node, L.FunctionDef):
+            for d in reversed(node.decorators):
+                fn = ast.Call(self.expr(d), [fn], [])
+        return fn
+
+    def expr(self, e: L.Expr) -> ast.expr:
+        x = self.expr
+        if isinstance(e, L.Starred):
+            return ast.Starred(x(e.value), ast.Load())
+        if isinstance(e, L.BoolOp):
+            # Keep even a non-suspending left and/or in the same jump chain.
+            # A desugared comparison chain produces a value
+            # whose truth an enclosing and/or must ask again (C-2-06).
+            left = x(e.left)
+            if isinstance(e.left, L.BoolOp) and e.left.chain:
+                left = _frame_call("comparison_result", left)
+            return ast.BoolOp(ast.And() if e.op == "and" else ast.Or(), [left, x(e.right)])
+        if not _has_yield(e):
+            return _frame_call("expr", self.index(e))
+        if isinstance(e, L.Yield):
+            return ast.Yield(x(e.value) if e.value is not None else None)
+        if isinstance(e, L.YieldFrom):
+            return ast.YieldFrom(x(e.value))
+        if isinstance(e, L.Await):
+            return ast.Await(_frame_call("await_operand", x(e.value), ast.Constant(e.line)))
+        if isinstance(e, L.Truth):
+            return _frame_call("truth", x(e.operand))
+        if isinstance(e, L.Not):
+            return ast.UnaryOp(ast.Not(), x(e.operand))
+        if isinstance(e, L.UnaryOp):
+            return ast.UnaryOp(_UNARY[e.op](), x(e.operand))
+        if isinstance(e, L.BinOp):
+            return ast.BinOp(x(e.left), _BINARY[e.op](), x(e.right))
+        if isinstance(e, L.Compare):
+            return ast.Compare(x(e.left), [_COMPARE[e.op]()], [x(e.right)])
+        if isinstance(e, L.IfExp):
+            return ast.IfExp(x(e.test), x(e.body), x(e.orelse))
+        if isinstance(e, L.GetAttr):
+            return ast.Attribute(x(e.obj), e.name, ast.Load())
+        if isinstance(e, L.GetItem):
+            return ast.Subscript(x(e.obj), x(e.key), ast.Load())
+        if isinstance(e, L.Call):
+            if isinstance(e.func, L.Name) and e.func.id == "__bind__":
+                return _frame_call("bind", x(e.args[0]), x(e.args[1]))
+            fn: ast.expr
+            if method_form(e):
+                assert isinstance(e.func, L.GetAttr)
+                fn = ast.Attribute(x(e.func.obj), e.func.name, ast.Load())
+            else:
+                fn = _frame_call("callee", self.index(e), x(e.func))
+            return ast.Call(fn, [x(a) for a in e.args], [ast.keyword(k, x(v)) for k, v in e.kwargs])
+        if isinstance(e, L.Lambda):
+            return self.function(e)
+        if isinstance(e, L.ListLit):
+            return ast.List([x(a) for a in e.items], ast.Load())
+        if isinstance(e, L.TupleLit):
+            return ast.Tuple([x(a) for a in e.items], ast.Load())
+        if isinstance(e, L.SetLit):
+            return ast.Set([x(a) for a in e.items])
+        if isinstance(e, L.DictLit):
+            return ast.Dict([x(k) if k is not None else None for k in e.keys], [x(v) for v in e.values])
+        raise L.Unsupported(f"suspension inside {type(e).__name__} (line {e.line})")
+
+    def slot(self, node: L.Node, ctx: ast.expr_context) -> ast.Subscript:
+        return ast.Subscript(ast.Name("frame", ast.Load()), self.index(node), ctx)
+
+    def target(self, t: L.Target, ctx: ast.expr_context) -> ast.expr:
+        if isinstance(t, L.NameTarget):
+            return self.slot(t, ctx)
+        if isinstance(t, L.AttrTarget):
+            return ast.Attribute(self.expr(t.obj), t.name, ctx)
+        if isinstance(t, L.ItemTarget):
+            return ast.Subscript(self.expr(t.obj), self.expr(t.key), ctx)
+        if isinstance(t, L.StarTarget):
+            return ast.Starred(self.target(t.target, ctx), ctx)
+        if isinstance(t, L.TupleTarget):
+            return ast.Tuple([self.target(item, ctx) for item in t.elts], ctx)
+        raise L.Unsupported(f"suspension inside {type(t).__name__} (line {t.line})")
+
+    def block(self, body: tuple[L.Stmt, ...]) -> list[ast.stmt]:
+        return [self.stmt(s) for s in body]
+
+    def handler(self, h: L.Handler) -> ast.ExceptHandler:
+        name = ast.Constant(h.name)
+        enter = ast.Expr(_frame_call("enter", name))
+        leave = ast.Expr(_frame_call("leave", name))
+        return ast.ExceptHandler(self.expr(h.type) if h.type is not None else None, None,
+                                 [enter, ast.Try(self.block(h.body), [], [], [leave])])
+
+    def stmt(self, s: L.Stmt) -> ast.stmt:
+        # Keep all branches and transfers in this frame, including a return
+        # without an operand that has to cross a suspending finally.
+        x, block = self.expr, self.block
+        if isinstance(s, L.Return):
+            return ast.Return(x(s.value) if s.value is not None else None)
+        if isinstance(s, L.Break):
+            return ast.Break()
+        if isinstance(s, L.Continue):
+            return ast.Continue()
+        if isinstance(s, L.If):
+            return ast.If(x(s.test), block(s.body), block(s.orelse))
+        if isinstance(s, L.While):
+            return ast.While(x(s.test), block(s.body), block(s.orelse))
+        if isinstance(s, L.For):
+            if not self.coroutine and _has_yield(s.target):
+                # RL-158 explicitly requires the ordinary generator's execution-time refusal.
+                message = f"a yield inside a for target is not lowered (line {s.target.line})"
+                return ast.Raise(_frame_call("refused", ast.Constant(message)))
+            it = x(s.iterable)
+            if s.iterator:
+                it = _frame_call("iterator", self.index(s.iterable), it)
+            return ast.For(self.target(s.target, ast.Store()), it, block(s.body), block(s.orelse))
+        if isinstance(s, L.Try):
+            handlers: list[ast.ExceptHandler] = []
+            if s.handlers:
+                refused = ast.Attribute(ast.Name("frame", ast.Load()), "refused", ast.Load())
+                handlers.append(ast.ExceptHandler(refused, None, [ast.Raise()]))
+                handlers.extend(self.handler(h) for h in s.handlers)
+            final = block(s.finalbody)
+            if final:
+                final = [ast.If(_frame_call("run_finally"), final, [])]
+            return ast.Try(block(s.body), handlers, block(s.orelse), final)
+        if isinstance(s, L.Raise):
+            return ast.Raise(x(s.exc) if s.exc is not None else None, x(s.cause) if s.cause is not None else None)
+        if not _has_yield(s):
+            return ast.Expr(_frame_call("stmt", self.index(s)))
+        if isinstance(s, L.ExprStmt):
+            return ast.Expr(x(s.value))
+        if isinstance(s, L.Assign):
+            target = self.target(s.target, ast.Store()) if _has_yield(s.target) else self.slot(s, ast.Store())
+            return ast.Assign([target], x(s.value))
+        if isinstance(s, L.AugAssign):
+            dest = self.target(s.target, ast.Store())
+            assert isinstance(dest, (ast.Attribute, ast.Subscript))
+            return ast.AugAssign(dest, _BINARY[s.op](), x(s.value))
+        if isinstance(s, L.Delete):
+            return ast.Delete([self.target(t, ast.Del()) for t in s.targets])
+        if isinstance(s, L.FunctionDef):
+            return ast.Expr(_frame_call("bind", ast.Constant(s.store or s.name), self.function(s)))
+        if isinstance(s, L.Assert):
+            return ast.Assert(x(s.test), x(s.msg) if s.msg is not None else None)
+        raise L.Unsupported(f"suspension inside {type(s).__name__} (line {s.line})")
+
+
 class Interpreter:
     def __init__(self, builtins_: dict[str, Any] | None = None) -> None:
         self.builtins = dict(vars(builtins)) if builtins_ is None else builtins_
-        self.async_codes: dict[int, types.CodeType] = {}     # one per resolved definition, independent of closure
+        self.async_codes: dict[int, tuple[types.CodeType, list[L.Node]]] = {}
+        self.generator_codes: dict[int, tuple[types.CodeType, list[L.Node]]] = {}
         self.prelude: dict[str, Any] | None = None
         # the running code, innermost last: (its module scope, co_qualname), as CPython's frames
         # name a staged text's site (module:qualname)
@@ -1059,7 +1353,7 @@ class Interpreter:
             except (*_SIGNALS, L.Refused):
                 raise
             except BaseException as exc:  # noqa: BLE001  # the program's handlers decide
-                inner, match = _unwrap(exc)
+                inner, match = exc, _restore(exc)
                 try:
                     handler = self._handler(s, inner, scope)
                     if handler is None:
@@ -1108,267 +1402,24 @@ class Interpreter:
                 self.store(h.name, None, scope)
                 self.delete(h.name, scope)
 
-    # ---- generators ------------------------------------------------------------------------
-    # A generator function's body runs on host generators, so the program gets a real generator
-    # object: send, throw, close, yield from and the exception context are CPython's. Only code
-    # that contains a yield runs on them; the rest goes through the plain evaluator. PEP 479
-    # would turn a StopIteration into a RuntimeError at each of these inner frames, so they carry
-    # it in a _Carrier and the program sees it again at its except clauses and at the boundary of
-    # the generator itself.
     def run_generator(self, node: L.FunctionDef | L.Lambda, scope: Scope) -> Any:
-        """The generator's body, its frame on the stack while it runs: pushed when it starts,
-        taken off at each yield and put back when resumed (gexpr), popped when it ends, so
-        site() and caller_flags() name the generator, not whoever resumed it (G6 2.5.3)."""
-        self.frames.append((_module_of(scope), node.qualname))
-        try:
-            try:
-                try:
-                    if isinstance(node, L.Lambda):
-                        yield from self.gblock(node.prelude, scope)
-                        return (yield from self.gexpr(node.body, scope))
-                    yield from self.gblock(node.body, scope)
-                    return None
-                except _Return as r:
-                    return r.value
-            except _Carrier as carried:
-                inner = carried.inner
-            raise inner             # here PEP 479 makes it the RuntimeError, as at CPython's boundary
-        finally:
-            self.frames.pop()
-
-    def gblock(self, stmts: tuple[L.Stmt, ...], scope: Scope) -> Any:
-        try:
-            for s in stmts:
-                if _has_yield(s):
-                    yield from self.gstmt(s, scope)
-                else:
-                    self.stmt(s, scope)
-        except StopIteration as exc:
-            raise _Carrier(exc) from None
-
-    def gstmt(self, s: L.Stmt, scope: Scope) -> Any:
-        try:
-            if isinstance(s, L.ExprStmt):
-                yield from self.gexpr(s.value, scope)
-            elif isinstance(s, L.Assign):
-                if _has_yield_target(s.target):
-                    raise L.Refused(f"a yield inside an assignment target is not lowered (line {s.line})")
-                self.assign(s.target, (yield from self.gexpr(s.value, scope)), scope, _store_order(s, scope))
-            elif isinstance(s, L.AugAssign):
-                if not isinstance(s.target, L.NameTarget):
-                    raise L.Refused(f"a yield in an augmented assignment to {type(s.target).__name__} is not lowered "
-                                    f"(line {s.line})")
-                cur = self.load(s.target.id, scope, s.line)
-                self.store(s.target.id, _IBIN[s.op](cur, (yield from self.gexpr(s.value, scope))), scope)
-            elif isinstance(s, L.Return):
-                raise _Return((yield from self.gexpr(s.value, scope)) if s.value is not None else None)
-            elif isinstance(s, L.If):
-                taken = yield from self.gexpr(s.test, scope)
-                yield from self.gblock(s.body if taken else s.orelse, scope)
-            elif isinstance(s, L.While):
-                broke = False
-                while (yield from self.gexpr(s.test, scope)):
-                    try:
-                        yield from self.gblock(s.body, scope)
-                    except _Break:
-                        broke = True
-                        break
-                    except _Continue:
-                        continue
-                if not broke:
-                    yield from self.gblock(s.orelse, scope)
-            elif isinstance(s, L.For):
-                if _has_yield_target(s.target):
-                    raise L.Refused(f"a yield inside a for target is not lowered (line {s.line})")
-                it = yield from self.gexpr(s.iterable, scope)
-                if not s.iterator:
-                    it = iter(it)
-                else:
-                    _take_iterator(s.iterable, scope)
-                broke = False
-                while True:
-                    v = next(it, _MISSING)
-                    if v is _MISSING:
-                        break
-                    self.assign(s.target, v, scope)
-                    try:
-                        yield from self.gblock(s.body, scope)
-                    except _Break:
-                        broke = True
-                        break
-                    except _Continue:
-                        continue
-                if not broke:
-                    yield from self.gblock(s.orelse, scope)
-            elif isinstance(s, L.Try):
-                yield from self.gtry(s, scope)
-            elif isinstance(s, L.Raise):
-                exc = (yield from self.gexpr(s.exc, scope)) if s.exc is not None else None
-                cause = (yield from self.gexpr(s.cause, scope)) if s.cause is not None else None
-                self._raise(exc, cause, s.cause is not None)
-            elif isinstance(s, L.Assert):
-                if not (yield from self.gexpr(s.test, scope)):
-                    raise AssertionError((yield from self.gexpr(s.msg, scope))) if s.msg is not None else AssertionError()
+        if id(node) not in self.generator_codes:
+            plan = _Suspensions(coroutine=False)
+            tree = ast.parse("def entry(frame):\n if False: yield")
+            entry = tree.body[0]
+            assert isinstance(entry, ast.FunctionDef)
+            if isinstance(node, L.Lambda):
+                entry.body.extend(plan.block(node.prelude))
+                entry.body.append(ast.Return(plan.expr(node.body)))
             else:
-                raise L.Refused(f"a yield inside {type(s).__name__} is not lowered (line {s.line})")
-        except StopIteration as exc:
-            raise _Carrier(exc) from None
-
-    def gtry(self, s: L.Try, scope: Scope) -> Any:
-        pending: BaseException | None = None
-        try:
-            handled = False
-            try:
-                yield from self.gblock(s.body, scope)
-            except (*_SIGNALS, L.Refused):
-                raise
-            except BaseException as exc:  # noqa: BLE001  # the program's handlers decide
-                inner, match = _unwrap(exc)
-                try:
-                    handler = self._handler(s, inner, scope)
-                    if handler is None:
-                        raise
-                    handled = True
-                finally:
-                    if not handled:
-                        del inner
-            if handled:
-                assert handler is not None
-                # the handler runs while the program's exception, not its carrier, is the one
-                # being handled (sys.exception(), the context of what the handler raises)
-                if match:
-                    scope.matches.append((inner, inner.__traceback__))
-                try:
-                    try:
-                        raise inner
-                    except BaseException:  # noqa: BLE001
-                        if handler.name:
-                            self.store(handler.name, inner, scope)
-                        try:
-                            yield from self.gblock(handler.body, scope)
-                        finally:
-                            if handler.name:
-                                self.store(handler.name, None, scope)
-                                self.delete(handler.name, scope)
-                finally:
-                    if match:
-                        scope.matches.pop()
-                    del inner  # as pending below: its traceback holds this frame
-            else:
-                yield from self.gblock(s.orelse, scope)
-        except L.Refused:
-            raise
-        except _SIGNALS as signal:
-            pending = signal
-        except BaseException:  # noqa: BLE001  # finally runs while the exception propagates
-            yield from self.gblock(s.finalbody, scope)
-            raise
-        else:
-            yield from self.gblock(s.finalbody, scope)
-            return
-        yield from self.gblock(s.finalbody, scope)
-        try:
-            raise pending
-        finally:
-            pending = None  # as in try_stmt
-
-    def gdecided(self, e: L.Expr, scope: Scope) -> Any:
-        """`decided` in a generator's frame."""
-        if isinstance(e, L.BoolOp) and not e.chain:
-            left, yes = yield from self.gdecided(e.left, scope)
-            if yes == (e.op == "and"):
-                return (yield from self.gdecided(e.right, scope))
-            return left, yes
-        value = yield from self.gexpr(e, scope)
-        return value, bool(value)
-
-    def gexpr(self, e: L.Expr, scope: Scope) -> Any:
-        try:
-            if not _has_yield(e):
-                return self.expr(e, scope)
-            if isinstance(e, L.Yield):
-                value = (yield from self.gexpr(e.value, scope)) if e.value is not None else None
-                frame = self.frames.pop()           # suspended: off the stack until resumed (G6 2.5.3)
-                try:
-                    return (yield value)
-                finally:
-                    self.frames.append(frame)
-            if isinstance(e, L.YieldFrom):
-                inner = yield from self.gexpr(e.value, scope)
-                frame = self.frames.pop()
-                try:
-                    return (yield from inner)       # PEP 380, by the host
-                finally:
-                    self.frames.append(frame)
-            if isinstance(e, L.Truth):
-                return bool((yield from self.gexpr(e.operand, scope)))
-            if isinstance(e, L.Not):
-                return not (yield from self.gexpr(e.operand, scope))
-            if isinstance(e, L.UnaryOp):
-                return _UN[e.op]((yield from self.gexpr(e.operand, scope)))
-            if isinstance(e, L.BinOp):
-                left = yield from self.gexpr(e.left, scope)
-                return _BIN[e.op](left, (yield from self.gexpr(e.right, scope)))
-            if isinstance(e, L.Compare):
-                left = yield from self.gexpr(e.left, scope)
-                return _CMP[e.op](left, (yield from self.gexpr(e.right, scope)))
-            if isinstance(e, L.BoolOp):
-                left, yes = yield from self.gdecided(e.left, scope)
-                if e.op == "and":
-                    return (yield from self.gexpr(e.right, scope)) if yes else left
-                return left if yes else (yield from self.gexpr(e.right, scope))
-            if isinstance(e, L.IfExp):
-                taken = yield from self.gexpr(e.test, scope)
-                return (yield from self.gexpr(e.body if taken else e.orelse, scope))
-            if isinstance(e, L.GetAttr):
-                return _attribute((yield from self.gexpr(e.obj, scope)), e.name)
-            if isinstance(e, L.GetItem):
-                obj = yield from self.gexpr(e.obj, scope)
-                return obj[(yield from self.gexpr(e.key, scope))]
-            if isinstance(e, L.Call) and not isinstance(e.func, L.Intrinsic) and \
-                    not (isinstance(e.func, L.Name) and e.func.id == "__bind__") and \
-                    not any(isinstance(a, L.Starred) for a in e.args) and all(k is not None for k, _ in e.kwargs):
-                owner: Any = NULL
-                if method_form(e):
-                    assert isinstance(e.func, L.GetAttr)
-                    fn, owner = load_method((yield from self.gexpr(e.func.obj, scope)), e.func.name)
-                else:
-                    fn = yield from self.gexpr(e.func, scope)
-                args: list[Any] = [] if owner is NULL else [owner]
-                for a in e.args:
-                    args.append((yield from self.gexpr(a, scope)))
-                kwargs: dict[str, Any] = {}
-                for k, v in e.kwargs:
-                    assert k is not None
-                    kwargs[k] = yield from self.gexpr(v, scope)
-                return caller_for(_module_of(scope))(_callee(fn), args, kwargs if e.kwargs else None)
-            if isinstance(e, L.Call) and isinstance(e.func, L.Name) and e.func.id == "__bind__":
-                name = e.args[0]
-                assert isinstance(name, L.Const) and isinstance(name.value, str)
-                value = yield from self.gexpr(e.args[1], scope)
-                self.store(name.value, value, scope)
-                return value
-            if isinstance(e, L.Call) and isinstance(e.func, L.Intrinsic) and \
-                    not any(isinstance(a, L.Starred) for a in e.args) and all(k is not None for k, _ in e.kwargs):
-                # an intrinsic's operands in order (an f-string's parts, a slice's bounds, the
-                # outermost iterable of a comprehension), then the intrinsic itself on their
-                # values (review 2026-11-02, G6 2.5.1)
-                operands: list[L.Expr] = []
-                for a in e.args:
-                    operands.append(L.Const(a.line, (yield from self.gexpr(a, scope))))
-                keywords: list[tuple[str | None, L.Expr]] = []
-                for k, v in e.kwargs:
-                    keywords.append((k, L.Const(v.line, (yield from self.gexpr(v, scope)))))
-                return self.expr(dataclasses.replace(e, args=tuple(operands), kwargs=tuple(keywords)), scope)
-            if isinstance(e, (L.ListLit, L.TupleLit)) and not any(isinstance(x, L.Starred) for x in e.items) \
-                    and len(e.items) <= _STACK_USE_GUIDELINE:
-                values: list[Any] = []
-                for x in e.items:
-                    values.append((yield from self.gexpr(x, scope)))
-                return tuple(values) if isinstance(e, L.TupleLit) else values
-            raise L.Refused(f"a yield inside {type(e).__name__} is not lowered (line {e.line})")
-        except StopIteration as exc:
-            raise _Carrier(exc) from None
+                entry.body.extend(plan.block(node.body))
+            space: dict[str, Any] = {}
+            exec(compile(ast.fix_missing_locations(tree), "<generator>", "exec", dont_inherit=True), space)  # noqa: S102
+            name = node.name if isinstance(node, L.FunctionDef) else "<lambda>"
+            code = space["entry"].__code__.replace(co_name=name, co_qualname=node.qualname or name)
+            self.generator_codes[id(node)] = code, plan.nodes
+        code, nodes = self.generator_codes[id(node)]
+        return types.FunctionType(code, _module_of(scope).vars)(_Frame(self, scope, nodes))
 
     def _raise(self, exc: Any, cause: Any, has_cause: bool) -> None:
         if exc is None:
@@ -1395,6 +1446,10 @@ class Interpreter:
                          if p.default is not None and p.kind in ("positional-only", "positional-or-keyword"))
         kwdefaults = {p.name: self.expr(p.default, scope) for p in node.params
                       if p.default is not None and p.kind == "keyword-only"}
+        return self.make_with_defaults(node, scope, defaults, kwdefaults)
+
+    def make_with_defaults(self, node: L.FunctionDef | L.Lambda, scope: Scope, defaults: tuple[Any, ...],
+                           kwdefaults: dict[str, Any]) -> types.FunctionType:
         fn = make_function(self, node, scope)
         fn.__defaults__ = defaults or None
         fn.__kwdefaults__ = kwdefaults or None
@@ -1420,6 +1475,13 @@ class Interpreter:
             # function's format) is a real binding, invisible to the program
             (scope.temps if name in synthetic else scope.vars)[name] = value
         if node.kind == "generator":
+            if module is not None and module.l1 is not None:
+                source = module.l1
+                if id(source) not in _RESOLVED:
+                    _RESOLVED[id(source)] = (source, resolve(source))
+                bindings = _ResumeLocals(scope.vars)
+                bindings.order = co_varnames(_RESOLVED[id(source)][1].of(node))
+                scope.vars = bindings
             gen = self.run_generator(node, scope)
             gen.__name__, gen.__qualname__ = fn.__name__, fn.__qualname__
             return gen
@@ -1739,7 +1801,10 @@ class Interpreter:
             args, kwargs = self.arguments(e, fn, scope)
             if owner is not NULL:
                 args = [owner, *args]
-            return caller_for(_module_of(scope))(_callee(fn), args, kwargs if e.kwargs else None)
+            try:
+                return caller_for(_module_of(scope))(fn, args, kwargs if e.kwargs else None)
+            finally:
+                del kwargs, args, owner, fn
         if isinstance(e, L.Lambda):
             return self.function(e, scope)
         if isinstance(e, L.Intrinsic):
@@ -1790,7 +1855,7 @@ class Interpreter:
         if isinstance(e, L.ClassBody):
             return ClassBodyFunction(self, e, scope)
         if isinstance(e, L.GetAttr):
-            return _attribute(self.expr(e.obj, scope), e.name)
+            return getattr(self.expr(e.obj, scope), e.name)
         if isinstance(e, L.GetItem):
             return self.expr(e.obj, scope)[self.expr(e.key, scope)]
         if isinstance(e, (L.ListLit, L.TupleLit, L.SetLit)):
@@ -1798,10 +1863,6 @@ class Interpreter:
         if isinstance(e, L.DictLit):
             return self.dict_display(e, scope)
         raise TypeError(f"unknown expression {type(e).__name__}")
-
-
-_GENERATOR_HELPERS = (Interpreter.gblock.__code__, Interpreter.gstmt.__code__, Interpreter.gtry.__code__,
-                      Interpreter.gdecided.__code__, Interpreter.gexpr.__code__)
 
 
 def _is_sequence(value: Any) -> bool:
@@ -1881,18 +1942,6 @@ def _display(pairs: list[tuple[Any, Any]]) -> dict[Any, Any]:
 
 _MATCH_HELPERS = frozenset({"match_is_sequence", "match_is_mapping", "match_keys", "mapping_rest", "match_class"})   # match.py's
 _PRIMITIVES = {"_bella_tp_name_of": _tp_name}    # the runtime's that the prelude's match.py takes
-
-
-class _Carrier(BaseException):
-    """A StopIteration on its way through eval1's generator frames (see run_generator)."""
-
-    def __init__(self, inner: StopIteration) -> None:
-        self.inner = inner
-
-
-def _unwrap(exc: BaseException) -> tuple[BaseException, bool]:
-    exc = exc.inner if isinstance(exc, _Carrier) else exc
-    return exc, _restore(exc)
 
 
 # ---- except* (the frontend's desugar-try-star): CPython 3.15.2's CHECK_EG_MATCH and _PyExc_PrepReraiseStar, ported ----
@@ -2140,7 +2189,7 @@ _YIELDS: dict[int, tuple[L.Node, bool]] = {}
 
 
 def _has_yield(node: L.Node) -> bool:
-    """The node's own code yields: a Yield or YieldFrom in it, not in a function or lambda
+    """The node's own code yields: a Yield, YieldFrom or Await in it, not in a function or lambda
     nested in it (a nested def's decorators and defaults count; its body does not). Cached by
     identity, the node kept with its answer so that its id cannot be reused by another."""
     entry = _YIELDS.get(id(node))
@@ -2150,7 +2199,7 @@ def _has_yield(node: L.Node) -> bool:
 
 
 def _scan_yield(node: Any) -> bool:
-    if isinstance(node, (L.Yield, L.YieldFrom)):
+    if isinstance(node, (L.Yield, L.YieldFrom, L.Await)):
         return True
     if isinstance(node, (L.Lambda, L.ClassBody)):
         return any(_scan_yield(p.default) for p in getattr(node, "params", ()) if p.default is not None)
@@ -2167,10 +2216,6 @@ def _scan_yield(node: Any) -> bool:
             if isinstance(x, tuple) and len(x) == 2 and isinstance(x[1], L.Node) and _scan_yield(x[1]):
                 return True
     return False
-
-
-def _has_yield_target(t: L.Target) -> bool:
-    return any(_scan_yield(v) for v in vars(t).values() if isinstance(v, L.Node))
 
 
 def setup_annotations(namespace: Any) -> None:

@@ -1,0 +1,23 @@
+def gen():
+    try: yield 1
+    except KeyError as e: print('context',type(e.__context__).__name__)
+g=gen()
+next(g)
+try: raise IndexError
+except IndexError:
+    try:g.throw(KeyError())
+    except StopIteration: pass
+def finish():
+    try: yield 1
+    except GeneratorExit: return 99
+g=finish()
+next(g)
+print('close',g.close())
+def second():
+    try: yield 1
+    except GeneratorExit: yield 2
+g=second()
+next(g)
+try: g.close()
+except BaseException as e: print(type(e).__name__,g.gi_suspended)
+g.close()

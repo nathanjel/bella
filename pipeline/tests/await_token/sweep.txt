@@ -1,0 +1,157 @@
+import inspect
+import sys
+class E(Exception): pass
+out=object()
+val=object()
+class Next:
+    def __next__(self):
+        print('N')
+        return out
+class Send(Next):
+    def send(self,x):
+        print('S',x is val)
+        return out
+class Full(Send):
+    def close(self):
+        print('C')
+        return 12
+    def throw(self,e):
+        print('T',e is E,type(e) is E)
+        return out
+class Raising(Send):
+    def close(self):
+        print('C!')
+        raise LookupError
+    def throw(self,e):
+        print('T!')
+        raise KeyError
+class Noncall(Send):
+    throw=7
+    close=7
+class End(Send):
+    def throw(self,e):
+        raise StopIteration((9,8))
+    def close(self):
+        raise StopIteration(14)
+class CloseOnly(Send):
+    def close(self):
+        print('C')
+class ThrowOnly(Send):
+    def throw(self,e):
+        print('T')
+        return out
+class Immediate:
+    def __next__(self):
+        raise StopIteration(result)
+def gen():
+    try:
+        try:
+            a=yield out
+            print('input',a is val,a is None)
+        except E:
+            print('caught')
+        yield out
+        return 23
+    finally:
+        print('finally')
+class Wrap:
+    def __await__(self):
+        print('convert',c.cr_running,c.cr_await is None)
+        return it
+class Sub(Wrap): pass
+class Empty: pass
+class Raises:
+    def __await__(self):
+        raise ArithmeticError
+class Desc:
+    def __get__(self,obj,cls):
+        print('get',type(obj) is D,cls is D)
+        return produce
+def produce():
+    return it
+class D:
+    __await__=Desc()
+def show(x):
+    print('value',type(x).__name__,x is result,x if type(x) in (tuple,int) else None)
+async def run(x,k):
+    y=await x
+    show(y)
+    if k=='stop': raise StopIteration(3)
+    if k=='exit': raise GeneratorExit
+    return y
+async def child():
+    return await Wrap()
+def state():
+    a=c.cr_await
+    print(inspect.getcoroutinestate(c),c.cr_running,c.cr_suspended,a is expected,a is None,type(a).__name__)
+def close(x):
+    try:
+        x.close()
+    except BaseException as e:
+        print('cleanup',type(e).__name__)
+def row(k,ops):
+    global c,it,expected,result
+    print('#',k,ops)
+    result=42
+    it=gen()
+    x=Wrap()
+    held=None
+    co=None
+    if k in factories: it=factories[k]()
+    elif k=='none': it=None
+    elif k=='bad': it=[]
+    elif k=='raises': x=Raises()
+    elif k=='absent': x=Empty()
+    elif k=='instance':
+        x=Empty()
+        x.__await__=produce
+    elif k=='desc': x=D()
+    elif k=='sub': x=Sub()
+    elif k in ('tuple','null','exc','si'):
+        result=results[k]
+        it=Immediate()
+    elif k in ('fresh','busy','done','returned'):
+        co=child()
+        if k=='returned': it=co
+        else: x=co
+        if k=='busy':
+            held=run(co,'gen')
+            held.send(None)
+        if k=='done':
+            co.send(None)
+            co.send(None)
+            try: co.send(None)
+            except StopIteration: pass
+    expected=co if co is not None else it
+    if k=='self':
+        c=selfref()
+        expected=c
+    else: c=run(x,k)
+    state()
+    for op in ops:
+        try:
+            if op=='n': y=c.send(None)
+            elif op=='v': y=c.send(val)
+            elif op=='t': y=c.throw(E)
+            elif op=='i': y=c.throw(E())
+            else: y=c.close()
+            print(op,y is out,y is None)
+        except StopIteration as e:
+            print('done')
+            show(e.value)
+        except BaseException as e:
+            print(op,type(e).__name__,type(e.__context__).__name__,type(e.__cause__).__name__)
+        state()
+    close(c)
+    if held is not None: close(held)
+    if co is not None: close(co)
+async def selfref():
+    return await c
+factories={'next':Next,'send':Send,'full':Full,'raise':Raising,'nc':Noncall,'end':End,'close':CloseOnly,'throw':ThrowOnly}
+results={'tuple':(1,2),'null':None,'exc':ValueError(),'si':StopIteration(6)}
+kinds=list(factories)+list(results)+['gen','stop','exit','none','bad','raises','absent','instance','desc','sub','fresh','busy','done','returned','self']
+opslist=OPSLIST
+for name in kinds:
+    if len(sys.argv)==1 or name in sys.argv:
+        for actions in opslist:
+            row(name,actions)

@@ -286,7 +286,7 @@ def check(ctx: Context, table: Table) -> None:
             if isinstance(s, G.Line):
                 line = s.n
             elif (not isinstance(s, (G.Store, G.Delete, G.Release, G.Unpack, G.Let, G.Do))
-                  or isinstance(s, (G.Let, G.Do)) and isinstance(s.op, (G.Yield, G.YieldFrom))):
+                  or isinstance(s, (G.Let, G.Do)) and isinstance(s.op, (G.Yield, G.YieldFrom, G.Await))):
                 line = None
                 continue
             path = (*prefix, i)

@@ -1,0 +1,91 @@
+import weakref
+import sys
+import gc
+refs=[]
+class Callback:
+    def __init__(self,n): self.n=n
+    def __call__(self,r): print("weak",self.n,r() is None)
+def watch(x,n):
+    refs.append(weakref.ref(x,Callback(n)))
+    return x
+class O:
+    def __init__(self,n):
+        self.n=n
+        watch(self,n)
+    def __del__(self):print('drop',self.n)
+class T(O):
+    def __await__(self):
+        a=O('inside')
+        try: yield 4
+        finally: print('iterator',type(sys.exception()).__name__)
+        return 9
+def use(a,b): return b
+async def task(arg,cycle):
+    a=O('local')
+    if cycle: a.link=c
+    try:
+        v=use(O('temp'),await T('token'))
+        print('after',v)
+        return v
+    finally:
+        print('finally',arg.n,a.n,type(sys.exception()).__name__)
+def cleanup():
+    print('collect')
+    gc.collect()
+    print('end')
+for what in ('finish','close','throw','drop','cycle'):
+    print('#',what)
+    c=watch(task(O('arg'),what=='cycle'),'task')
+    print(c.send(None),c.cr_await is None)
+    try:
+        if what=='finish': c.send(None)
+        if what=='throw': c.throw(KeyError())
+        if what=='close': c.close()
+    except BaseException as e: print('error',type(e).__name__)
+    print('state',c.cr_await is None)
+    del c
+    cleanup()
+class Iter(O):
+    def __next__(self):
+        if self.n=='iter':
+            self.n='last'
+            return 1
+        raise StopIteration(8)
+class First(O):
+    def __await__(self):return Iter('iter')
+async def wait():
+    v=await First('first')
+    print('after',v,c.cr_await is None)
+print('# separate')
+c=wait()
+print(c.send(None),type(c.cr_await).__name__)
+try:c.send(None)
+except StopIteration:print('done',c.cr_await is None)
+del c
+async def layer(n):
+    try:
+        if n: return await watch(layer(n-1),n-1)
+        return await T('token')
+    finally: print('unwind',n,type(sys.exception()).__name__)
+for where in ('top','middle','token'):
+    print('#',where)
+    top=watch(layer(4),4)
+    print(top.send(None))
+    mid=top.cr_await.cr_await
+    token=mid.cr_await.cr_await.cr_await
+    if where=='top':
+        del token,mid
+        print('last top')
+        del top
+    if where=='middle':
+        del token,top
+        print('last middle')
+        del mid
+    if where=='token':
+        del top,mid
+        print('last token')
+        del token
+    cleanup()
+print('# exit')
+c=task(O('exit'),False)
+print(c.send(None))

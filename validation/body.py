@@ -115,7 +115,9 @@ class Cursor:
     def check(self) -> None:
         m = self.c.machine
         if self.src.context.code.kind in ("coroutine", "async generator"):
-            need(m is not None and not m.points and not m.flat, "async body needs a machine without suspension")
+            need(m is not None, "async body needs a resume machine")
+            if self.src.context.code.kind == "async generator":
+                need(m is not None and not m.points and not m.flat, "async generator suspension")
         if m:
             self.expect(Action("line"), Action("resume"), Action("pending"), Action("switch"), Action("case"))
             if self.src.looks:
@@ -149,15 +151,15 @@ class Cursor:
     def suspension(self, s: G.Let | G.Do, q: C.Point) -> None:
         op = s.op
         pc = q.label.pc
-        if isinstance(op, G.YieldFrom):
-            self.expect(Action("install", args=(self.read(op.it),)))
+        if isinstance(op, (G.YieldFrom, G.Await)):
+            self.expect(Action("install-await" if isinstance(op, G.Await) else "install", args=(self.read(op.it),)))
             if isinstance(op.it, G.Temp):
                 self.expect(Action("clear", items=(self.l.slots[op.it.n],)))
         self.expect(Action("save-pc", number=pc), Action("save-frame-line"))
         if isinstance(op, G.Yield):
             self.expect(Action("yield", args=(self.read(op.value, True),)))
         self.expect(Action("resume-case", number=pc))
-        if isinstance(op, G.YieldFrom):
+        if isinstance(op, (G.YieldFrom, G.Await)):
             self.expect(Action("delegate-step"), Action("return-unless-end"), Action("end"))
         self.expect(Action("sent", items=(self.l.slots[s.t.n],) if isinstance(s, G.Let) else ()))
         if self.src.looks and isinstance(op, G.Yield):
@@ -212,7 +214,7 @@ class Cursor:
                 self.protected(path, s, bits)
             elif isinstance(s, (G.Raise, G.Return, G.Continue, G.Break, G.EndLoop)):
                 self.route(self.c.native.jumps[site], stmt=s)
-            elif isinstance(s, (G.Let, G.Do)) and isinstance(s.op, (G.YieldFrom, G.Yield)):
+            elif isinstance(s, (G.Let, G.Do)) and isinstance(s.op, (G.YieldFrom, G.Yield, G.Await)):
                 assert m
                 self.suspension(s, m.points[site])
             elif isinstance(node, C.Count):

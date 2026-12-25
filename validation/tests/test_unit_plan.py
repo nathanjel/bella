@@ -432,7 +432,7 @@ def test_local_status_stream() -> None:
                      "local-raise", "local-cause", "propagate"}
 
 
-@pytest.mark.parametrize("body", ["return x", "if x: yield x"])
+@pytest.mark.parametrize("body", ["return x", "if x: yield x", "return await x"])
 def test_async_unit(body: str) -> None:
     pair = plan(f"async def f(x):\n    {body}")
     _, u = pair
@@ -450,5 +450,5 @@ def test_async_unit(body: str) -> None:
             damaged = replace(entry, actions=(*entry.actions[:index], stale, *entry.actions[index+1:]))
             reject(pair, change(u, f, replace(f, entries=tuple(damaged if e is entry else e for e in f.entries))))
     for index, step in enumerate(f.body.steps):
-        if isinstance(step, B.Action) and step.kind in ("poll", "case", "pending", "resume", "finish", "escape-row"):
+        if isinstance(step, B.Action) and step.kind in ("poll", "case", "pending", "resume", "finish", "escape-row", "install-await", "delegate-step"):
             reject(pair, change(u, f, replace(f, body=B.Body(f.body.steps[:index] + f.body.steps[index+1:]))))

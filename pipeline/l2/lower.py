@@ -561,6 +561,8 @@ class _Code:
                 return self.make_function(e)
             case L.Yield(value=value):
                 return self.let(G.Yield(self.expr(value) if value is not None else G.Const(None)))
+            case L.Await(value=value):
+                return self.let(G.Await(self.expr(value)))
             case L.YieldFrom(value=value):
                 return self.let(G.YieldFrom(self.expr(value)))
             case L.GetAttr(obj=obj, name=name):
@@ -849,6 +851,7 @@ def _retyped[X](x: X, types: dict[int, str]) -> X:
     requires=frozenset({Fact.EXPLICIT_TRUTH}),
     produces=frozenset({Fact.NAMES_RESOLVED, Fact.ANF}),
     obligations=(
+        Obligation("semantics", "Evaluate each await operand once and retain the completion result at the await line."),
         Obligation("wf", "output satisfies wf2 with lifetimes=False (pipeline.l2.wf)"),
         Obligation("semantics", "eval2(to_anf(m)) == eval1(m) == CPython on the conformance corpus "
                                 "(make eval2-corpus) and the differential tests of pipeline/tests/test_l2.py"),
@@ -860,7 +863,7 @@ def _retyped[X](x: X, types: dict[int, str]) -> X:
         Obligation("terminates", "structural recursion over L1"),
     ),
     discharge=Discharge.TESTED, status="tested",
-    evidence=("pipeline/tests/test_l2.py", "pipeline/tests/test_l2_resolve.py", "pipeline/tests/test_comprehension_direct_call.py",
+    evidence=("pipeline/tests/test_await_token.py", "pipeline/tests/test_l2.py", "pipeline/tests/test_l2_resolve.py", "pipeline/tests/test_comprehension_direct_call.py",
               "pipeline/tests/test_review_2026_12_23_a100.py", "pipeline/tests/test_chain_operands.py", "conformance/cases/C-2-08", "conformance/cases/C-2-09",
               "make eval2-corpus", "make targets-eval2", "make compiled-corpus"),
 ))

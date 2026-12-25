@@ -165,11 +165,11 @@ def blocks(body: Body, path: Path = ("body",), scoped: bool = True) -> Iterator[
     produces=frozenset({Fact.LAYOUT}),
     obligations=(
         Obligation("wf", "Every operand has its location in scope, with a unique slot for each live owner."),
-        Obligation("semantics", "Preserve L2 transfers and drop order on success, unwinding and suspension."),
+        Obligation("semantics", "Preserve L2 transfers and drop order on success, unwinding, yield and await."),
         Obligation("fact_sound", "Use only wf2-checked marks and never borrow across a boxed resume."),
         Obligation("terminates", "Finite tree walks, decreasing sets of unplaced slots and candidate truths."),
     ), status="tested", discharge=Discharge.TESTED,
-    evidence=("validation/tests/test_layout_plan.py", "refmodel/tests/test_layout.py", "pipeline/tests/test_temp_slots.py",
+    evidence=("validation/tests/test_async_passes.py", "validation/tests/test_layout_plan.py", "refmodel/tests/test_layout.py", "pipeline/tests/test_temp_slots.py",
               "pipeline/tests/test_generator_close_order.py", "pipeline/tests/test_loop_edge.py",
               "pipeline/tests/test_try_parts_hidden.py", "make slice"),
 ))
@@ -314,7 +314,7 @@ def _yields(body: tuple[G.Stmt, ...]) -> bool:
     """These statements suspend the generator somewhere, a function they make being another's."""
     for s in body:
         match s:
-            case G.Let(_, G.Yield() | G.YieldFrom()) | G.Do(G.Yield() | G.YieldFrom()):
+            case G.Let(_, G.Yield() | G.YieldFrom() | G.Await()) | G.Do(G.Yield() | G.YieldFrom() | G.Await()):
                 return True
             case G.If() | G.IfEnd() | G.Loop():
                 if _yields(s.body) or _yields(s.orelse):

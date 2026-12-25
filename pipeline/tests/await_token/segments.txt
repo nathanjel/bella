@@ -1,0 +1,82 @@
+import sys
+
+sys.setrecursionlimit(20000)
+
+
+class Owner:
+    def __init__(self, name):
+        self.name = name
+
+    def __del__(self):
+        print("drop", self.name)
+
+
+class Token:
+    def __await__(self):
+        obj = Owner("iterator")
+        try:
+            print("pause", type(sys.exception()).__name__)
+            yield 5
+            print("again", type(sys.exception()).__name__)
+        finally:
+            print("token", type(sys.exception()).__name__)
+
+
+async def parked(where):
+    a = Owner("a")
+    b = Owner("b")
+    cell = 3
+    def read():
+        return cell
+    try:
+        try:
+            raise ValueError
+        except ValueError as exc:
+            held = exc
+            trace = held.__traceback__
+            print("before", trace.tb_lineno, sys.exception() is held)
+            if where == "except":
+                await Token()
+                print("after", trace.tb_lineno, sys.exception() is held, read())
+            if where == "finally":
+                raise
+            return 29
+        finally:
+            try:
+                if where != "except":
+                    await Token()
+                    print("after", trace.tb_lineno, sys.exception() is held, read())
+            finally:
+                print("end", type(sys.exception()).__name__, held.__traceback__ is trace)
+                held.__traceback__ = None
+                del trace
+    except ValueError:
+        print("caught")
+    except LookupError as error:
+        tb = error.__traceback__
+        print("throw", tb.tb_lineno, tb.tb_next.tb_lineno)
+        error.__traceback__ = None
+        del tb
+
+
+def drive(depth, c, action):
+    if depth:
+        return drive(depth - 1, c, action)
+    if action == "throw":
+        return c.throw(LookupError())
+    if action == "close":
+        return c.close()
+    return c.send(None)
+
+
+for depth in (0, 6000):
+    for where in ("except", "finally", "return"):
+        for end in ("send", "throw", "close"):
+            print(depth, where, end)
+            c = parked(where)
+            print(drive(depth, c, "send"), sys.exception() is None)
+            try:
+                print("closed", drive(6000 - depth, c, end))
+            except StopIteration as done:
+                print("done", done.value)
+            print("outside", sys.exception() is None)

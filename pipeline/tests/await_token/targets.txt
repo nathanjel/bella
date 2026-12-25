@@ -1,0 +1,42 @@
+class T:
+    def __init__(self,x): self.x=x
+    def __await__(self):
+        yield 1
+        return self.x
+
+class Box: pass
+
+async def targets():
+    b=Box()
+    a=[4,5]
+    (await T(b)).x,*(await T(b)).y,(await T(a))[await T(1)]=await T([1,2,3,4])
+    (await T(b)).x+=await T(2)
+    print(b.x,b.y,a)
+    for (await T(b)).z in await T([5,6]): print(b.z)
+    del (await T(b)).y,(await T(a))[await T(0)]
+    print(hasattr(b,'y'),a)
+    def f(x=await T(7),/,*,z=await T(8)): return x,z
+    return f()
+
+def plain():
+    class Box: pass
+    b=Box()
+    try:
+        try: raise ValueError
+        except (yield ValueError):
+            b.x=1
+            (yield b).x+=(yield 4)
+            return dict(**(yield {'x':b.x}),z=(yield 2))
+    finally: print('final')
+
+def drive(g):
+    v=None
+    try:
+        while True:
+            v=g.send(v)
+            print('sent',type(v).__name__)
+    except StopIteration as e:
+        print('result',e.value)
+
+drive(targets())
+drive(plain())

@@ -80,7 +80,7 @@ from pipeline.l4.unit import bound_on, counted_on, emit_module, entries_on, head
 from pipeline.closed_world import FROZEN, STDLIB, ProgramModule, find_program_modules, namespace_of, omitted_modules, program_main_stack, read_source, unbuilt_submodules  # noqa: E402
 from pipeline.exclusions import excluded_uses  # noqa: E402
 from pipeline.l1 import grammar as L  # noqa: E402
-from pipeline.l1.frontend import lower  # noqa: E402
+from pipeline.l1.frontend import async_comprehension, lower  # noqa: E402
 from pipeline.l1.grammar import Unsupported  # noqa: E402
 from pipeline.typevocab import Typed  # noqa: E402
 from pipeline.l1.staged import features, source_text  # noqa: E402
@@ -1121,8 +1121,6 @@ def _say_compiler_warnings(shown: str, path: Path, found: list[CompilerWarning])
 def _async_notes(node: ast.AST, asynchronous: bool = False) -> typing.Iterator[tuple[int, str]]:
     """P-1 build notes. A nested function's defaults still run in the enclosing frame."""
     match node:
-        case ast.Await():
-            yield node.lineno, "await"
         case ast.AsyncFor():
             yield node.lineno, "async for"
         case ast.AsyncWith():
@@ -1130,8 +1128,11 @@ def _async_notes(node: ast.AST, asynchronous: bool = False) -> typing.Iterator[t
         case ast.Yield() if asynchronous:
             yield node.lineno, "yield"
         case ast.ListComp() | ast.SetComp() | ast.DictComp() | ast.GeneratorExp():
-            if any(g.is_async for g in node.generators):
-                yield node.lineno, "async comprehension"
+            if async_comprehension(node):
+                yield node.lineno, "async generator expression" if isinstance(node, ast.GeneratorExp) else "async comprehension"
+                for child in ast.walk(node):
+                    if isinstance(child, ast.Await):
+                        yield child.lineno, "await"
     for field, value in ast.iter_fields(node):
         nested = asynchronous
         if field == "body" and isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)):

@@ -1,0 +1,25 @@
+class A:
+    def __init__(self,n): self.n=n
+    def __del__(self): print('del',self.n)
+def ordinary(arg):
+    print('ordinary',arg.n)
+def inner():
+    a=A(1)
+    b=A(2)
+    try:
+        try: return (yield 11)
+        except LookupError: return 12
+    finally: print('inner')
+def outer():
+    try: print('got',(yield from inner()))
+    finally: print('outer')
+ordinary(A(0))
+for i in range(3):
+    g=outer()
+    print(next(g))
+    try:
+        if i==0: g.send(10)
+        elif i==1: g.throw(KeyError())
+        else: g.close()
+    except StopIteration: print('done')
+    print('end')

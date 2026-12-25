@@ -1,0 +1,43 @@
+class Probe:
+    def __init__(self,n):
+        self.n=n
+    def __bool__(self):
+        print('truth', self.n)
+        return False
+    def __lt__(self, other):
+        print('lt',self.n,other.n)
+        return self
+    def __iter__(self):
+        print('iter',self.n)
+        return iter((self.n,))
+
+class Token:
+    def __init__(self,x):
+        self.x=x
+    def __await__(self):
+        yield 'pause'
+        return self.x
+
+def f(*args,**kw):
+    print(args,list(kw.items()))
+
+async def test():
+    f(*Probe(1),y=await Token(2))
+    f(0,*Probe(3),y=await Token(4))
+    try:
+        f(**{'x':1},x=await Token(2),y=await Token(3),**await Token({}))
+    except TypeError:
+        print('duplicate')
+    a,b,c=Probe(1),Probe(2),Probe(3)
+    print(((a and b) and await Token(c)).n)
+    print(((a < await Token(b) < c) and await Token(c)).n)
+    print(((await Token(a) and b) and await Token(c)).n)
+    print(((a and await Token(b)) or await Token(c)).n)
+    return 1
+
+co=test()
+try:
+    while True:
+        print(co.send(None))
+except StopIteration as e:
+    print('done',e.value)

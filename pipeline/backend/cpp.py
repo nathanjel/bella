@@ -572,6 +572,8 @@ class Emitter:
                 self.add(indent, self.prefix + "gen1->line = frame.line;")
             case "yield" | "return" | "save":
                 self.add(indent, ("ret = " if k == "save" else "return ") + self.argument(a.args[0], "") + ";")
+            case "install-await":
+                self.add(indent, f"rt::gen_await(gen1, {self.argument(a.args[0], '')});")
             case "install":
                 self.add(indent, f"rt::gen_delegate_to(gen1, {self.argument(a.args[0], '')});")
             case "delegate-step":

@@ -1,0 +1,14 @@
+import sys
+class A:
+    def __aiter__(self): return self
+    async def __anext__(self): raise StopAsyncIteration
+    async def __aenter__(self): return 3
+    async def __aexit__(self,*args): pass
+async def yes(): return 42
+async def f():
+    print('entered',flush=True)
+    (i async for i in A())
+if len(sys.argv)>1:
+    try: f().send(None)
+    except StopIteration: print('done')
+print('end')

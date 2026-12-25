@@ -1,0 +1,96 @@
+class T:
+    def __init__(self,x): self.x=x
+    def __await__(self):
+        print('pause')
+        yield 1
+        print('back')
+        return self.x
+class B:
+    def __matmul__(self,other): return 42
+def p(label,x):
+    print(label)
+    return x
+def f(*args,**kwargs): return args,list(kwargs.items())
+def deco(x):
+    print('deco',x)
+    def wrap(fn): return fn
+    return wrap
+def drive(fn):
+    print('#',fn.__name__)
+    c=fn()
+    try:
+        while True: print('got',c.send(None))
+    except StopIteration as e: print('value',e.value)
+    except BaseException as e: print('error',type(e).__name__)
+async def c0():
+    return (await T(p('fn',f)))(await T(p('a',1)),await T(p('b',2)),x=await T(p('x',3)),y=await T(p('y',4)))
+drive(c0)
+async def c1():
+    return f(await T(p('a',1)),p('b',2),p('c',3))
+drive(c1)
+async def c2():
+    return f(p('a',1),await T(p('b',2)),p('c',3))
+drive(c2)
+async def c3():
+    return f(p('a',1),p('b',2),await T(p('c',3)))
+drive(c3)
+async def c4():
+    return f(x=await T(p('a',1)),y=p('b',2),z=p('c',3))
+drive(c4)
+async def c5():
+    return f(x=p('a',1),y=await T(p('b',2)),z=p('c',3))
+drive(c5)
+async def c6():
+    return f(x=p('a',1),y=p('b',2),z=await T(p('c',3)))
+drive(c6)
+async def c7():
+    return [p('a',1),await T(p('b',2))]
+drive(c7)
+async def c8():
+    return dict(x=await T(p('key',1)))
+drive(c8)
+async def c9():
+    return await T(p('end',1))
+drive(c9)
+async def c10():
+    return f(*await T(p('star',[1])))
+drive(c10)
+async def c11():
+    return f(**await T(p('kw',{'y':2})))
+drive(c11)
+async def c12():
+    return f(p('a',1),*await T(p('b',[2])),p('c',3))
+drive(c12)
+async def c13():
+    return f(x=p('a',1),**await T(p('b',{'y':2})),z=p('c',3))
+drive(c13)
+async def c14():
+    return f(*p('a',[1]),*await T(p('b',[2])),*p('c',[3]))
+drive(c14)
+async def c15():
+    return f(**p('a',{'x':1}),**await T(p('b',{'y':2})),**p('c',{'z':3}))
+drive(c15)
+async def c16():
+    return f(**p('a',{'x':1}),**await T(p('b',{'x':2})),z=p('skip',3))
+drive(c16)
+async def c17():
+    return {await T(p('a',1))}
+drive(c17)
+async def c18():
+    return {1:await T(p('v',2))}
+drive(c18)
+
+async def aug():
+    a=[1]
+    p('obj',a)[p('index',0)]+=await T(p('rhs',2))
+    return a
+drive(aug)
+async def default():
+    def inner(x=await T(3)):return x
+    return inner()
+drive(default)
+async def decorate():
+    @deco(await T(3))
+    def inner():return 4
+    return inner()
+drive(decorate)

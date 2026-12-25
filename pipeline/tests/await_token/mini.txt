@@ -1,0 +1,41 @@
+import sys
+class T:
+    def __await__(self):
+        yield 1
+async def f():
+    try: await T()
+    except GeneratorExit:
+        await T()
+        return 3
+c=f()
+print(c.send(None))
+try: c.close()
+except RuntimeError: print('RuntimeError',c.cr_suspended,c.cr_await is None)
+try: c.send(None)
+except StopIteration as e: print('done',e.value)
+except BaseException as e: print(type(e).__name__)
+async def g():
+    try: await T()
+    except KeyError as e: print('context',type(e.__context__).__name__)
+c=g()
+print(c.send(None))
+try: raise IndexError
+except IndexError:
+    try: c.throw(KeyError())
+    except StopIteration: pass
+async def h():
+    await T()
+    return 3
+c=h()
+c.send(None)
+print('direct',type(c.cr_await).__name__,type(getattr(c,'cr_await')).__name__)
+c.close()
+class I:
+    def __next__(self): return 1
+    def close(self): raise StopIteration(14)
+class W:
+    def __await__(self): return I()
+async def stop():
+    print('result',await W())
+c=stop()
+print(c.send(None),c.close())

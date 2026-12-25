@@ -1,0 +1,22 @@
+async def f(go, protected):
+    print("entered", go)
+    if go:
+        if protected:
+            try:
+                await f(False, protected)
+            except BaseException:
+                print(1)
+            finally:
+                print(2)
+        else:
+            await f(False, protected)
+
+
+for protected in (False, True):
+    for go in (False, True):
+        c = f(go, protected)
+        print("created")
+        try:
+            c.send(None)
+        except StopIteration:
+            print("done")

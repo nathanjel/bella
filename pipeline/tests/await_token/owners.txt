@@ -1,0 +1,37 @@
+class Owner:
+    def __init__(self, label):
+        self.label = label
+
+    def __del__(self):
+        print(self.label)
+
+
+class Token:
+    def __del__(self):
+        print("token")
+
+    def __await__(self):
+        # locals
+        yield "pause"
+        return 10
+
+
+async def task():
+    a = Owner("a")
+    b = Owner("b")
+    return await Token()
+
+
+for end in ("close", "send", "throw"):
+    c = task()
+    print(end, c.send(None))
+    try:
+        if end == "throw":
+            c.throw(LookupError())
+        elif end == "send":
+            c.send(None)
+        else:
+            c.close()
+    except (StopIteration, LookupError) as error:
+        print(type(error).__name__)
+    print("outside")
