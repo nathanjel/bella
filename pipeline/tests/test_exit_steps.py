@@ -123,6 +123,54 @@ def test_a_code_object_weakly_referenced_when_the_process_ends(tmp_path: Path, m
     assert _observe([str(build(src, src.name, notes=False))], compiled) == (0, b"script\n", b"", None)
 
 
+STOP_INSIDE = """\
+import sys
+import weakref
+
+
+class Finalised:
+    def __del__(self):
+        sys._getframe()
+
+
+class Referent:
+    pass
+
+
+def callback(ref):
+    sys._getframe()
+
+
+print("before")
+if sys.argv[1:] == ["callback"]:
+    kept = Referent()
+    ref = weakref.ref(kept, callback)
+    del kept
+else:
+    one = Finalised()
+    del one
+print("after")
+"""
+
+
+@pytest.mark.skipif(shutil.which("g++") is None, reason="requires g++")
+def test_a_stop_where_nothing_leaves_keeps_what_was_printed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """RL-1447. A stop by name inside a finaliser or a weak reference's callback, where no exception can leave: the program
+    ends there with status 70, and what it printed before the stop is on its standard output first. With the output a pipe
+    or a file the lines were lost (the terminal path flushed the runtime's own buffer, not sys.stdout). The stop used here is
+    a frame's (E-02), which stays a stop; any other would do."""
+    monkeypatch.setenv("BELLA_ORACLE", "off")
+    src = tmp_path / "prog.py"
+    src.write_text(STOP_INSIDE)
+    exe = str(build(src, src.name, notes=False))
+    for mode in ("finaliser", "callback"):
+        folder = tmp_path / mode
+        folder.mkdir()
+        status, out, err, _ = _observe([exe, mode], folder)
+        assert (status, out) == (70, b"before\n"), (mode, status, out, err)
+        assert err.startswith(b"bella: ") and err.count(b"\n") == 1, (mode, err)
+
+
 if __name__ == "__main__":
     test_the_exit_keeps_cpython_order()
     print("ok")

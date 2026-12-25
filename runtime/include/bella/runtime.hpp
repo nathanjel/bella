@@ -1069,6 +1069,7 @@ void report_unraisable(Obj exc);                  // one whose message did not f
 void report_unraisable(const char* context, Obj shown, const PyError& e);   // context + repr(shown); no first line if the repr raises (RL-705)
 void write_stderr(const std::string& text);       // PyFile_WriteString to sys.stderr: nothing when it is None, errors ignored
 void sys_write_stderr(const std::string& text);   // PySys_WriteStderr: sys.stderr's write, else the C stream; 1000 bytes
+[[noreturn]] void stop_where_nothing_leaves(const NotImplemented& e, bool refused = false);   // a stop in a finaliser, a weak reference's callback or a dying coroutine: the program's stdout, the stop's line, status 70
 bool flush_std_stream(const char* name, bool report = false);   // flush_std_files' half for sys.stdout or sys.stderr: false when its flush raised, reported as ignored if asked
 // While an except clause runs, its exception is the one being handled: what a bare `raise`
 // re-raises and what a new exception records as __context__ (sys.exception()).

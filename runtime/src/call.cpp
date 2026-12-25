@@ -734,6 +734,20 @@ bool flush_std_stream(const char* name, bool report) {   // a closed file is lef
         return false;
     }
 }
+// A stop where no exception can leave (a finaliser, a weak reference's callback, a coroutine that dies unstarted): what the
+// program wrote to sys.stdout first, as the stop at the top has it, then the stop's line and status 70. Without the flush
+// a program whose output is a file or a pipe lost every line it had printed before the stop (A134's F5, RL-1447).
+// `refused`: the stop is P-1's refusal of a construct, whose line begins otherwise
+void stop_where_nothing_leaves(const NotImplemented& e, bool refused) {
+    try {
+        flush_std_stream("stdout");
+    } catch (...) {                              // a stream of the program's that stops or fails in its flush: the stop's line still leaves
+    }
+    out_stream().flush();
+    err_stream().write(std::string(refused ? "bella: refused: " : "bella: not implemented: ") + e.what() + "\n");
+    err_stream().flush();
+    std::_Exit(70);
+}
 // pythonrun.c's flush_io, once the main module has run (before an uncaught exception's report, RL-227): sys.stderr, then sys.stdout,
 // each flushed whatever its `closed` says, a failure cleared; Py_FinalizeEx's flush_std_files follows, so a replacement stream's flush
 // runs twice as CPython runs it (A13 #2)
@@ -4336,10 +4350,7 @@ void call_finalizer(Obj fn, Obj self) {
             report_unraisable("Exception ignored while calling deallocator ", del.get(), e);
         }
     } catch (const NotImplemented& e) {          // a refusal in a finaliser still stops the program
-        out_stream().flush();
-        err_stream().write(std::string(dynamic_cast<const RefusedAsync*>(&e) ? "bella: refused: " : "bella: not implemented: ") + e.what() + "\n");
-        err_stream().flush();
-        std::_Exit(70);
+        stop_where_nothing_leaves(e, dynamic_cast<const RefusedAsync*>(&e) != nullptr);
     }
     restore();
 }
@@ -4353,10 +4364,7 @@ void call_weakref_callback(Obj fn, Obj holder) {
     } catch (const PyError& e) {
         report_unraisable("Exception ignored while calling weakref callback ", fn, e);
     } catch (const NotImplemented& e) {          // a refusal in a callback still stops the program
-        out_stream().flush();
-        err_stream().write(std::string(dynamic_cast<const RefusedAsync*>(&e) ? "bella: refused: " : "bella: not implemented: ") + e.what() + "\n");
-        err_stream().flush();
-        std::_Exit(70);
+        stop_where_nothing_leaves(e, dynamic_cast<const RefusedAsync*>(&e) != nullptr);
     }
     detail::raising() = saved;
     detail::raising_owner() = owner;

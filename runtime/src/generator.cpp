@@ -101,16 +101,11 @@ Ref resume(Generator* g, bool& returned) {
 }
 [[noreturn]] void reuse_error() { raise_new("RuntimeError", "cannot reuse already awaited coroutine"); }
 
-// A Ref destructor cannot propagate an exception. Use the same terminal path as a
-// refusal in __del__ (call.cpp), before clear_frame releases any arguments.
-[[noreturn]] void unawaited() {
-    try {
-        throw NotImplemented("RuntimeWarning: coroutine was never awaited");
-    } catch (const NotImplemented& e) {
-        std::fprintf(stderr, "bella: not implemented: %s\n", e.what());
-        std::fflush(stderr);
-        std::_Exit(70);
-    }
+// A Ref destructor cannot propagate an exception: the terminal path of a refusal in __del__ (call.cpp), before clear_frame
+// releases any argument. The words are CPython's warning's (_PyErr_WarnUnawaitedCoroutine: its qualified name)
+[[noreturn]] void unawaited(const Generator* g) {
+    const Str* name = as_str(g->qualname.get());
+    stop_where_nothing_leaves(NotImplemented("RuntimeWarning: coroutine '" + (name ? name->text : std::string("?")) + "' was never awaited"));
 }
 
 // gen_send_ex: `arg` unset for gen_iternext. Unset back: an exhausted generator, asked by __next__
@@ -331,7 +326,7 @@ Ref del_m(Obj self, Args a) {                     // tp_finalize's wrapper
     wrapper_args(a, "__del__", 0);
     Generator* g = gen_self(self);
     if (g->state == GenState::Finished) return none_ref();
-    if (g->kind == Kind::Coroutine && g->state == GenState::Created) unawaited();
+    if (g->kind == Kind::Coroutine && g->state == GenState::Created) unawaited(g);
     try {
         gen_close(g);
     } catch (const PyError& e) {
@@ -617,7 +612,7 @@ void gen_handling_pop(Generator* g, int k) {      // POP_EXCEPT
 void gen_finalize(Object* o) {
     auto* g = static_cast<Generator*>(o);
     o->flags |= FINALIZED;
-    if (g->kind == Kind::Coroutine && g->state == GenState::Created) unawaited();
+    if (g->kind == Kind::Coroutine && g->state == GenState::Created) unawaited(g);
     if (g->state == GenState::Finished) return;
     Obj saved = detail::raising();
     const void* owner = detail::raising_owner();
@@ -635,7 +630,7 @@ const bool gen_finalizer_registered = (detail::finalizer(Kind::Coroutine) = deta
 void gen_die(Object* o) {                         // gen_dealloc: finalised once; a close may resurrect it
     auto* g = static_cast<Generator*>(o);
     if (g->state != GenState::Finished && (o->flags & FINALIZED) == 0) {
-        if (g->kind == Kind::Coroutine && g->state == GenState::Created) unawaited();
+        if (g->kind == Kind::Coroutine && g->state == GenState::Created) unawaited(g);
         o->flags &= ~DEAD;
         o->flags |= FINALIZED;
         o->refs = 1;

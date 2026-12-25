@@ -3,6 +3,6 @@ async def f() -> int:
 
 
 c = f()
-print("drop", flush=True)
+print("drop")
 del c
 print("after")

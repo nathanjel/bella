@@ -45,7 +45,7 @@ def test_async_define(name: str, tmp_path: Path) -> None:
         elif name != "drop":
             assert got == want, cmd
         elif len(cmd) == 1:
-            assert got[:2] == (70, "drop\n") and "never awaited" in got[2], got
+            assert got == (70, "drop\n", "bella: not implemented: RuntimeWarning: coroutine 'f' was never awaited\n"), got
         else:
             assert got[:2] == want[:2] and "RuntimeWarning" in got[2] and "never awaited" in got[2], got
 
