@@ -661,8 +661,8 @@ means. Order matters: 1 constrains everything after it; 4 is where the next revi
 
 ## Phase 2
 
-**Closed 2026-12-20: the gate is reached at `864c9a2` (DECISIONS, that day).** What its work list still held is phase 2.5's
-(DECISIONS, 2026-12-20): the typed path widened, imports and the general code, then C5, C6, the emitter's port onto L4 and G1.
+**Closed 2026-12-20: the gate is reached at `864c9a2` (DECISIONS, that day).** What its work list still held was phase 2.5's
+(DECISIONS, 2026-12-20; closed 2026-12-25): the typed path widened, imports and the general code, then C5, C6, the emitter's port onto L4 and G1.
 
 The work list, `docs/phase2-work-list.md` (2026-12-03): everything decided for phase 2. The gate (A1) is in design section
 11; the order (A2, the author's A): B1 (done), A3 the benchmark set and baseline, B2 with D1, the batch, C1, C2, C3, C4, C5,
@@ -773,9 +773,16 @@ enters); typed method bodies over a program's classes back to the author; C3's l
 
 ## Phase 2.5
 
+**Closed 2026-12-25 at `e56741a` (DECISIONS, that day; the author's A).** The full check on that commit is green. The closing bench, as ratios to CPython's time with Nuitka 4.4.4 in brackets (`bench/close-phase2.5.json`, `bench/close-phase2.5-general.json`): phase 2's rows `fib` 0.36 (Nuitka 1.40), the loop 0.07 (0.75), `methods` 0.99 (1.83), `strings` 0.91 (0.95), `dicts` 0.83 (0.87), `sort` 0.49 (0.96), `json` 0.88 (1.04), a program that does nothing 0.99 (2.16); the six targets, whole processes, `cli_easy_slugs` 1.24 (1.34), `cli_tricky_check` 1.58 (1.18), `data_easy_sales` 1.39 (1.35), `data_tricky_toml` 1.36 (1.06), `service_easy_tokens` 1.38 (1.27), `service_tricky_markdown` 1.43 (1.05), where phase 2's close had 1.60, 2.52, 1.96, 1.80, 1.84 and 2.45; the seven general programs escape times 0.20 (1.21), n bodies 0.65 (1.80), the spectral norm 0.41 (1.31), the matrices 0.73 (1.11), Collatz 0.11 (0.60), the sieve 0.21 (0.55), the text scan 0.54 (0.52), where the baseline of 2026-12-20 had 5.49, 5.69, 4.05, 7.19, 1.70, 2.14 and 3.37.
+
+* **The performance backlog the close leaves**, for codex sessions beside phase 4 when sessions are free, each step exact, reviewed and checked as a batch is: C6's next steps as the study of general code ranked them (the count traffic of temporaries together with direct guarded calls, then an exception's transfer inside one function, guarded global cells, an exact list's iteration, membership and truth where a profile asks); the status arm of a local `try` (Question 106's second point: a raise caught in the function that raises, with no C++ throw); the collections at the exit (about a tenth of a target's instructions; CPython runs four and each can be seen, so leaving one out needs a condition on the whole remaining run).
+* **Not built**: Question 108's wider calling conventions (0.44% of the targets' instructions at most; review A106).
+* **Open with low priority**: the linter's rules that need types; the stops by name on an attribute name given as a `str` subclass with its own `__hash__` or `__eq__` (stores into an instance's or a module's dictionary, a class namespace's keys); the evaluators' three rows (RL-1440 to RL-1442); a staged site's key that holds a NUL (RL-1434); and, by the author's words of 2026-12-24, Questions 114 and 116.
+* **With the author at phase 4's opening**: the second look G2 of the work list named for D-08 and D-25 at phase 2's end, which was not taken (the register's `expires` on D-08, D-20 and D-25).
+
 Decided 2026-12-20 (DECISIONS): wider typed code first, then imports and the general code, then C5, C6, the emitter's port onto L4, G1 and the small steps left of F.
 
-* **The baseline** (2026-12-20, seven programs the typed path has nothing for: escape times, n bodies, a spectral norm, a product of matrices, Collatz lengths, a sieve, a text scan): 1.7 to 7.2 times CPython's time, where Nuitka 4.4.4 takes 0.5 to 1.8.
+* **The baseline** (2026-12-20, seven programs the typed path has nothing for, `bench/general.py` since the close: escape times, n bodies, a spectral norm, a product of matrices, Collatz lengths, a sieve, a text scan): 1.7 to 7.2 times CPython's time, where Nuitka 4.4.4 takes 0.5 to 1.8.
 * **Two plain numbers go to their arithmetic first** (2026-12-20): exact floats, with each other or a small int, no longer pass the questions for dates, complex numbers and in-place sequences; escape times 310 -> 197 ms (CPython 55), n bodies 185 -> 135, the matrices 42 -> 33; phase 2's rows run the same instructions.
 * **How a float is held**: with the author (floats in the word, then doubles in machine locals; or the second alone). The plan's first draft was reviewed by codex (A72).
 * **Floats in the word** are the default (Question 97, 2026-12-21; `BELLA_FLOAT_WORDS=off` builds without). Doubles in machine locals (design B) is decided after the cheaper steps are measured; if built, it writes through to the slot (review A74).

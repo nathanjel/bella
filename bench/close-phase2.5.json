@@ -1,0 +1,100 @@
+{
+  "date": "2026-12-24 16:52",
+  "machine": {
+    "cpus": 16,
+    "load_before": [
+      1.37,
+      3.89,
+      5.54
+    ],
+    "load_after": [
+      8.83,
+      5.97,
+      5.54
+    ]
+  },
+  "repeat": 7,
+  "cpython": "3.15.2",
+  "authoritative": true,
+  "bella": "e56741a",
+  "nuitka": "4.4.4",
+  "built_with": {
+    "compiled": {
+      "BELLA_FIDELITY": "exact",
+      "BELLA_TYPED": "on"
+    }
+  },
+  "caller_settings_dropped": {},
+  "results": {
+    "fib": {
+      "cpython": 32.02,
+      "compiled": 11.58,
+      "nuitka": 44.97
+    },
+    "loop": {
+      "cpython": 157.6,
+      "compiled": 10.62,
+      "nuitka": 118.6
+    },
+    "methods": {
+      "cpython": 62.18,
+      "compiled": 61.51,
+      "nuitka": 113.9
+    },
+    "strings": {
+      "cpython": 99.91,
+      "compiled": 90.6,
+      "nuitka": 94.9
+    },
+    "dicts": {
+      "cpython": 157.33,
+      "compiled": 131.22,
+      "nuitka": 136.3
+    },
+    "sort": {
+      "cpython": 88.61,
+      "compiled": 43.1,
+      "nuitka": 85.16
+    },
+    "json": {
+      "cpython": 27.58,
+      "compiled": 24.37,
+      "nuitka": 28.58
+    },
+    "nothing": {
+      "cpython": 17.36,
+      "compiled": 17.13,
+      "nuitka": 37.5
+    },
+    "cli_easy_slugs": {
+      "cpython": 37.85,
+      "compiled": 46.82,
+      "nuitka": 50.63
+    },
+    "cli_tricky_check": {
+      "cpython": 49.71,
+      "compiled": 78.51,
+      "nuitka": 58.49
+    },
+    "data_easy_sales": {
+      "cpython": 38.86,
+      "compiled": 54.02,
+      "nuitka": 52.43
+    },
+    "data_tricky_toml": {
+      "cpython": 56.81,
+      "compiled": 77.08,
+      "nuitka": 60.07
+    },
+    "service_easy_tokens": {
+      "cpython": 42.13,
+      "compiled": 58.3,
+      "nuitka": 53.64
+    },
+    "service_tricky_markdown": {
+      "cpython": 70.34,
+      "compiled": 100.74,
+      "nuitka": 73.63
+    }
+  }
+}

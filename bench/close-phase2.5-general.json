@@ -1,0 +1,44 @@
+{
+ "date": "2026-12-24",
+ "how": "general.py ROW 5 a process, the least of seven interleaved rounds, milliseconds",
+ "cpython": "3.15.2",
+ "bella": "e56741a",
+ "nuitka": "4.4.4",
+ "results": {
+  "mandel": {
+   "cpython": 53.29,
+   "compiled": 10.44,
+   "nuitka": 64.51
+  },
+  "nbody": {
+   "cpython": 32.33,
+   "compiled": 20.98,
+   "nuitka": 58.17
+  },
+  "spectral": {
+   "cpython": 6.77,
+   "compiled": 2.8,
+   "nuitka": 8.85
+  },
+  "matmul": {
+   "cpython": 6.57,
+   "compiled": 4.79,
+   "nuitka": 7.3
+  },
+  "collatz": {
+   "cpython": 42.11,
+   "compiled": 4.63,
+   "nuitka": 25.36
+  },
+  "sieve": {
+   "cpython": 20.43,
+   "compiled": 4.29,
+   "nuitka": 11.18
+  },
+  "words": {
+   "cpython": 2.5,
+   "compiled": 1.35,
+   "nuitka": 1.29
+  }
+ }
+}
