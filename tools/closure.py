@@ -80,6 +80,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import builtins
 import importlib.util
 import json
 import os
@@ -367,7 +368,7 @@ class _BuiltinNames:
 
 BUILTIN_NAMES = _BuiltinNames()
 _IMPLEMENTATION_NAME = object()
-_CONSTANT_TYPES = (str, int, float, bool, type(None), tuple, frozenset)
+_CONSTANT_TYPES = (str, int, float, bool, type(None), type(Ellipsis), tuple, frozenset)
 
 
 class _Evaluator:
@@ -380,6 +381,8 @@ class _Evaluator:
     def __init__(self, platform: Platform, module: str) -> None:
         self.platform = platform
         self.module = module
+        self.reflective = False
+        self.type_checking: object = False
 
     def value(self, node: ast.expr, env: dict[str, object]) -> object:
         if isinstance(node, ast.Constant):
@@ -393,15 +396,28 @@ class _Evaluator:
                 if key == "sys.builtin_module_names":
                     return BUILTIN_NAMES
                 if key == "typing.TYPE_CHECKING":
-                    return False          # PEP 484: false whenever the program runs
+                    return self.type_checking
                 if key == "sys.implementation":
                     return _ModuleRef(key)
                 if key == "sys.implementation.name":
                     return _IMPLEMENTATION_NAME if self.platform.facts.get(key) == "cpython" else UNKNOWN
                 return self.platform.facts.get(key, UNKNOWN)
             return UNKNOWN
-        if isinstance(node, (ast.BoolOp, ast.Compare)) or (isinstance(node, ast.UnaryOp)
-                                                            and isinstance(node.op, ast.Not)):
+        if isinstance(node, ast.BoolOp):
+            # A decisive later operand can settle truth without settling value.
+            # New value deductions must not propagate a possibly stale name
+            # through a reflective write. Literal operands still decide.
+            if self.reflective:
+                env = {}
+            decisive = isinstance(node.op, ast.Or)
+            for operand in node.values[:-1]:
+                t = self.truth(operand, env)
+                if t is UNKNOWN:
+                    return UNKNOWN
+                if t is decisive:
+                    return self.value(operand, env)
+            return self.value(node.values[-1], env)
+        if isinstance(node, ast.Compare) or (isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not)):
             return self.truth(node, env)
         if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
                 and node.func.attr in ("startswith", "endswith") and len(node.args) == 1 and not node.keywords):
@@ -426,7 +442,11 @@ class _Evaluator:
             result: object = True
             for op, right_node in zip(node.ops, node.comparators, strict=True):
                 right = self.value(right_node, env)
-                r = self._compare(op, left, right)
+                if (self.reflective and (left is Ellipsis or right is Ellipsis)
+                        and any(isinstance(n, ast.Name) for n in ast.walk(node))):
+                    r: object = UNKNOWN
+                else:
+                    r = self._compare(op, left, right)
                 if r is False:
                     return False
                 if r is UNKNOWN:
@@ -470,6 +490,10 @@ class _Evaluator:
                 else:
                     return UNKNOWN
                 return found if isinstance(op, ast.In) else not found
+            # The compiler can share equal constants. Only singletons have
+            # identity independent of how the compiler built its constant pool.
+            if not any(v is None or v is Ellipsis or isinstance(v, bool) for v in (left, right)):
+                return UNKNOWN
             if isinstance(op, ast.Is):
                 return left is right
             if isinstance(op, ast.IsNot):
@@ -480,15 +504,18 @@ class _Evaluator:
 
 
 def walrus_targets(node: ast.AST) -> set[str]:
-    """The names walruses bind in the scope around a comprehension: through nested comprehensions,
-    not into a lambda, whose walrus binds in the lambda."""
+    """Walruses in this scope, including comprehension bodies and definition headers."""
     found: set[str] = set()
     stack: list[ast.AST] = [node]
     while stack:
         n = stack.pop()
         if isinstance(n, ast.NamedExpr) and isinstance(n.target, ast.Name):
             found.add(n.target.id)
-        if not isinstance(n, ast.Lambda):
+        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)):
+            # Defaults, decorators and base expressions run in the enclosing scope.
+            stack.extend(c for c in ast.iter_child_nodes(n)
+                         if not isinstance(c, ast.stmt) and c is not n.body)
+        else:
             stack.extend(ast.iter_child_nodes(n))
     return found
 
@@ -502,8 +529,10 @@ def _names_in(node: ast.AST) -> set[str]:
             out.add(n.id)
         elif isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
             out.add(n.name)
+            out.update(walrus_targets(n))
             return
         elif isinstance(n, ast.Lambda):
+            out.update(walrus_targets(n))
             return
         elif isinstance(n, (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)):
             # the iteration variables belong to the comprehension; a walrus inside binds outside,
@@ -525,6 +554,10 @@ def _names_in(node: ast.AST) -> set[str]:
     return out
 
 
+def _type_param_names(params: list[ast.type_param]) -> set[str]:
+    return {p.name for p in params if isinstance(p, (ast.TypeVar, ast.ParamSpec, ast.TypeVarTuple))}
+
+
 def _locals_of(node: ast.FunctionDef | ast.AsyncFunctionDef | ast.Lambda | ast.ClassDef) -> frozenset[str]:
     """Names bound in a function or class body: inside it they shadow the module's names."""
     names: set[str] = set()
@@ -536,7 +569,7 @@ def _locals_of(node: ast.FunctionDef | ast.AsyncFunctionDef | ast.Lambda | ast.C
     return frozenset(names)
 
 
-def _unwritten_facts(platform: Platform, tree: ast.Module) -> Platform:
+def _unwritten_facts(platform: Platform, tree: ast.Module, nodes: list[ast.AST]) -> Platform:
     """A module can change a platform attribute even through an alias or in a function.
     Invalidate the fact for the whole scan, including guards in deferred bodies."""
     writes: set[str] = set()
@@ -545,7 +578,7 @@ def _unwritten_facts(platform: Platform, tree: ast.Module) -> Platform:
     for stmt in tree.body:
         if isinstance(stmt, ast.Assign) and isinstance(stmt.value, ast.Name) and stmt.value.id in modules:
             modules.update(t.id for t in stmt.targets if isinstance(t, ast.Name))
-    for node in ast.walk(tree):
+    for node in nodes:
         if isinstance(node, ast.Attribute) and not isinstance(node.ctx, ast.Load):
             writes.add(node.attr)
         if isinstance(node, ast.Call) and len(node.args) >= 2:
@@ -567,12 +600,68 @@ def _unwritten_facts(platform: Platform, tree: ast.Module) -> Platform:
         else:
             continue
         if not isinstance(key, ast.Constant) or not isinstance(key.value, str):
-            return replace(platform, facts={})
+            return Platform()
         writes.add(key.value)
+    if "builtin_module_names" in writes:
+        platform = replace(platform, builtin_present=frozenset(), builtin_absent=frozenset())
     if not writes:
         return platform
     return replace(platform, facts={k: v for k, v in platform.facts.items()
                                     if writes.isdisjoint(k.split(".")[1:])})
+
+
+_REFLECTIVE = {
+    "setattr", "delattr", "__setattr__", "__delattr__", "vars", "globals", "locals",
+    "__dict__", "__builtins__", "__import__", "modules", "attrgetter", "__getattribute__",
+    "__globals__", "f_globals",
+}
+
+
+def _literal_string(node: ast.expr) -> str | None:
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+        left, right = _literal_string(node.left), _literal_string(node.right)
+        if left is not None and right is not None:
+            return left + right
+    return None
+
+
+def _reflective(nodes: list[ast.AST], *, pinned_subprocess: bool = False) -> bool:
+    """Veto extra deductions without trying to follow a mutable dictionary or an alias."""
+    for node in nodes:
+        if isinstance(node, ast.AugAssign) and isinstance(node.op, ast.BitOr):
+            # The pin has two integer flag updates inside the Windows implementation.
+            if pinned_subprocess and ast.unparse(node) in (
+                "startupinfo.dwFlags |= _winapi.STARTF_USESTDHANDLES",
+                "startupinfo.dwFlags |= _winapi.STARTF_USESHOWWINDOW",
+            ):
+                continue
+            return True
+        if isinstance(node, ast.Attribute) and node.attr == "update" and not isinstance(node.value, ast.Dict):
+            return True
+        # A computed getter can hide even the spelling of the cache or setter.
+        if (isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "getattr"
+                and len(node.args) >= 2 and not isinstance(node.args[1], ast.Constant)
+                and not pinned_subprocess):
+            return True
+        if isinstance(node, ast.BinOp) and _literal_string(node) in _REFLECTIVE:
+            return True
+        if isinstance(node, ast.alias) and node.name == "getattr":
+            return True
+        # Identifiers include aliases, parameters, captures and definition names.
+        for _, field_value in ast.iter_fields(node):
+            if isinstance(field_value, str) and field_value in _REFLECTIVE:
+                return True
+        if isinstance(node, (ast.Global, ast.Nonlocal)) and not _REFLECTIVE.isdisjoint(node.names):
+            return True
+        if isinstance(node, ast.MatchClass) and not _REFLECTIVE.isdisjoint(node.kwd_attrs):
+            return True
+        if isinstance(node, (ast.ImportFrom, ast.alias)):
+            module = node.module if isinstance(node, ast.ImportFrom) else node.name
+            if module and not _REFLECTIVE.isdisjoint(module.split(".")):
+                return True
+    return False
 
 
 def _asyncio_exports(stmt: ast.ImportFrom) -> frozenset[str] | None:
@@ -587,25 +676,51 @@ def _asyncio_exports(stmt: ast.ImportFrom) -> frozenset[str] | None:
     tree = ast.parse(path.read_text(encoding="utf-8"))
     names: set[str] = set()
     targets: set[ast.Name] = set()
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Assign) and len(node.targets) == 1 and node in tree.body:
-            target = node.targets[0]
-        elif isinstance(node, ast.AugAssign) and isinstance(node.op, ast.Add) and targets:
-            target = node.target
-        elif isinstance(node, ast.ImportFrom) and any(a.name == "*" for a in node.names):
+    for stmt_node in tree.body:
+        if isinstance(stmt_node, ast.Assign) and len(stmt_node.targets) == 1:
+            target = stmt_node.targets[0]
+            if isinstance(target, ast.Name) and target.id == "__all__":
+                if targets:
+                    return None
+                targets.add(target)
+    if not targets:
+        return None
+    nodes = list(ast.walk(tree))
+    if _reflective(nodes):
+        return None
+    for node in nodes:
+        if isinstance(node, ast.ImportFrom) and any(a.name == "*" for a in node.names):
             return None
+        if (isinstance(node, ast.Subscript) and not isinstance(node.ctx, ast.Load)
+                and isinstance(node.slice, ast.Constant) and node.slice.value == "__all__"):
+            return None
+        if isinstance(node, ast.Attribute) and node.attr == "__all__" and not isinstance(node.ctx, ast.Load):
+            return None
+        if isinstance(node, ast.Global) and "__all__" in node.names:
+            return None
+        if isinstance(node, ast.alias) and (node.asname or node.name.partition(".")[0]) == "__all__":
+            return None
+        if getattr(node, "name", None) == "__all__" or (isinstance(node, ast.MatchMapping) and node.rest == "__all__"):
+            return None
+        if isinstance(node, ast.Name) and node.id == "__all__" and node not in targets:
+            return None
+        if isinstance(node, ast.Assign) and node.targets[0] in targets:
+            value = node.value
+        elif (isinstance(node, ast.AugAssign) and isinstance(node.op, ast.Add)
+              and path == Path(sysconfig.get_paths()["stdlib"]) / "asyncio" / "streams.py"
+              and isinstance(node.target, ast.Name) and node.target.id == "__all__"):
+            # Pinned streams conditionally extends the immutable tuple. Both
+            # paths export a subset of the union of the two literal tuples.
+            targets.add(node.target)
+            value = node.value
         else:
             continue
-        if isinstance(target, ast.Name) and target.id == "__all__":
-            if not isinstance(node.value, ast.Tuple):
+        if not isinstance(value, ast.Tuple):
+            return None
+        for item in value.elts:
+            if not isinstance(item, ast.Constant) or not isinstance(item.value, str):
                 return None
-            for item in node.value.elts:
-                if not isinstance(item, ast.Constant) or not isinstance(item.value, str):
-                    return None
-                names.add(item.value)
-            targets.add(target)
-    if not targets or any(isinstance(n, ast.Name) and n.id == "__all__" and n not in targets for n in ast.walk(tree)):
-        return None
+            names.add(item.value)
     return frozenset(names)
 
 
@@ -625,34 +740,102 @@ class _ModuleEnv:
     the scan cannot know, so their guards see `final`: a name keeps its value there only if the
     module binds it exactly once and no function declares it `global`. Anything bound inside a
     loop, a `try`, a `with`, a `match` or a branch whose guard is UNKNOWN is UNKNOWN, and a star
-    import may rebind any public name.
+    import may rebind even private names through __all__.
     """
 
-    def __init__(self, ev: _Evaluator, tree: ast.Module, omitted: Collection[str], asyncio_package: bool) -> None:
+    def __init__(self, ev: _Evaluator, tree: ast.Module, nodes: list[ast.AST], omitted: Collection[str],
+                 asyncio_package: bool, source_dir: Path | None) -> None:
+        self.source_dir = source_dir
         self.ev = ev
         self.omitted = omitted
         self.asyncio_package = asyncio_package
         self.truth: dict[ast.AST, object] = {}
         self.env: dict[str, object] = {"__name__": ev.module}
-        self.bindings: Counter[str] = Counter()
+        self.bindings: Counter[str] = Counter({"__name__": 1})
+        # A called function or executed class may rebind a global before
+        # even the next module-level statement.
+        self.mutable = {name for n in nodes if isinstance(n, ast.Global) for name in n.names}
+        # A generator can run long after the statement that created it.
+        for n in nodes:
+            if isinstance(n, ast.GeneratorExp):
+                self.mutable.update(walrus_targets(n))
+        # A private global declaration in a method writes the mangled module name.
+        private = {k for k in self.mutable if k.startswith("__") and not k.endswith("__")}
+        if private:
+            for n in nodes:
+                if isinstance(n, ast.ClassDef) and (prefix := n.name.lstrip("_")):
+                    self.mutable.update("_" + prefix + k for k in private)
+        self.writes = {(n.value.id, n.attr) for n in nodes if isinstance(n, ast.Attribute)
+                       and isinstance(n.value, ast.Name) and not isinstance(n.ctx, ast.Load)}
+        if any(attr == "TYPE_CHECKING" for _, attr in self.writes):
+            ev.type_checking = UNKNOWN
+        self.star_names: set[str] | None = set()
+        if "__name__" in self.mutable:
+            self.env["__name__"] = UNKNOWN
         # PEP 810: the __lazy_modules__ in effect at each module-level import (a frozenset, or
         # UNKNOWN when the module binds it in a form the closure cannot follow)
         self.lazy_policy: dict[ast.AST, object] = {}
         self._lazy: object = frozenset()
         self._in_try = False
-        nested = (n for d in ast.walk(tree)
+        nested = (n for d in nodes
                   if isinstance(d, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef))
                   for n in ast.walk(d))
-        if any(isinstance(n, ast.Name) and n.id == "__lazy_modules__" for n in nested):
+        if (any(isinstance(n, ast.Name) and n.id == "__lazy_modules__" for n in nodes)
+                and any(isinstance(n, ast.Name) and n.id == "__lazy_modules__" for n in nested)):
             self._lazy = UNKNOWN          # a function or class body may change it while the module runs
         self._block(tree.body, certain=True)
-        declared_global = {n for node in ast.walk(tree) if isinstance(node, ast.Global) for n in node.names}
-        self.final = {k: (UNKNOWN if self.bindings[k] > 1 or k in declared_global else v)
-                      for k, v in self.env.items()}
+        # Before the unique binding executes a lookup can still find a
+        # builtin. __name__ already has its implicit module binding on entry.
+        self.final = {k: v for k, v in self.env.items()
+                      if self.bindings[k] == 1 and (k == "__name__" or (
+                          k not in vars(builtins) and ("builtins", k) not in self.writes
+                          and not (k.startswith("__") and k.endswith("__"))
+                          and self.star_names is not None and k not in self.star_names))}
 
     def _bind(self, name: str, value: object, certain: bool) -> None:
         self.bindings[name] += 1
-        self.env[name] = value if certain else UNKNOWN
+        self.env[name] = value if certain and name not in self.mutable else UNKNOWN
+
+    def _forget_stores(self, s: ast.stmt) -> None:
+        names = _names_in(s)
+        # Only a loop can return to an earlier guard after the star.
+        # In a try, use the actual export set when visiting the import.
+        if "*" in names and isinstance(s, (ast.While, ast.For, ast.AsyncFor)):
+            for n in ast.walk(s):
+                if isinstance(n, ast.ImportFrom) and any(a.name == "*" for a in n.names):
+                    names.update(self._star_bindings(n))
+        for name in names:
+            self._bind(name, UNKNOWN, False)
+
+    def _star_bindings(self, stmt: ast.ImportFrom) -> set[str]:
+        exported = None
+        if not stmt.level and stmt.module:
+            exported = _star_exports(stmt.module)
+            # Even a builtin can gain exports in the text being scanned.
+            changed = {attr for base, attr in self.writes if base == stmt.module}
+            if exported is not None and "__all__" not in changed:
+                exported |= changed
+            else:
+                exported = None
+        elif self.asyncio_package:
+            exported = _asyncio_exports(stmt)
+        if exported is not None:
+            if self.star_names is not None:
+                self.star_names.update(exported)
+            return self.env.keys() & exported
+        # Even a name assigned later could already be supplied by a star
+        # when a deferred body runs. __name__ needs an explicit export.
+        self.star_names = None
+        # A pathless AST with an unresolved absolute import has no file
+        # from which to read explicit private exports. Preserve the public
+        # fallback here, but do not assume a later binding is the first.
+        if (self.source_dir is None and not stmt.level and stmt.module
+                and classify(stmt.module)[0] == "missing"):
+            return {k for k in self.env if not k.startswith("_")}
+        names = set(self.env)
+        if (stmt.module, "__all__") not in self.writes and not _exports_name(stmt, self.source_dir):
+            names.discard("__name__")
+        return names
 
     def _block(self, stmts: list[ast.stmt], certain: bool) -> None:
         for s in stmts:
@@ -670,6 +853,14 @@ class _ModuleEnv:
                 self._lazy = UNKNOWN      # mutated, deleted or rebound to something not literal
         elif isinstance(s, (ast.If, ast.While)) and _mentions(s.test, "__lazy_modules__"):
             self._lazy = UNKNOWN
+        # Invalidate before evaluating the statement itself. Even another
+        # operand of the same expression can observe the assignment.
+        if isinstance(s, (ast.If, ast.Assign, ast.AnnAssign)):
+            for name in walrus_targets(s.test if isinstance(s, ast.If) else s):
+                self._bind(name, UNKNOWN, False)
+        if isinstance(s, ast.While):
+            # The same guard can see different bindings on later iterations.
+            self._forget_stores(s)
         if isinstance(s, ast.If):
             t = self.truth[s] = self.ev.truth(s.test, self.env)
             if t is not False:
@@ -687,19 +878,16 @@ class _ModuleEnv:
                 self._bind(bound, _ModuleRef(a.name if a.asname else bound), certain)
         elif isinstance(s, ast.ImportFrom) and s.module == "typing" and s.level == 0 and \
                 any(a.name == "TYPE_CHECKING" for a in s.names):
-            for a in s.names:             # `from typing import TYPE_CHECKING`: false whenever the program runs
-                self._bind(a.asname or a.name, False if a.name == "TYPE_CHECKING" else UNKNOWN, certain)
+            for a in s.names:
+                self._bind(a.asname or a.name, self.ev.type_checking if a.name == "TYPE_CHECKING" else UNKNOWN, certain)
         elif isinstance(s, ast.ImportFrom) and any(a.name == "*" for a in s.names):
-            exported = _star_exports(s.module) if s.level == 0 and s.module else None
-            if self.asyncio_package and s.level:
-                exported = _asyncio_exports(s)
-            for k in [k for k in self.env if (k in exported if exported is not None else not k.startswith("_"))]:
+            for k in self._star_bindings(s):
                 self._bind(k, UNKNOWN, certain)
         elif isinstance(s, ast.Assign) and len(s.targets) == 1 and isinstance(s.targets[0], ast.Name):
-            self._bind(s.targets[0].id, self.ev.value(s.value, self.env), certain)
+            self._bind(s.targets[0].id, self._assigned(s.value), certain)
         elif isinstance(s, ast.AnnAssign) and isinstance(s.target, ast.Name):
             if s.value is not None:
-                self._bind(s.target.id, self.ev.value(s.value, self.env), certain)
+                self._bind(s.target.id, self._assigned(s.value), certain)
         elif (isinstance(s, ast.Try) and _omitted_probe(s, self.omitted)
               and not s.finalbody and not s.handlers[0].name and len(s.handlers[0].body) == 1
               and isinstance(flag := s.handlers[0].body[0], ast.Assign)
@@ -712,8 +900,7 @@ class _ModuleEnv:
             self.lazy_policy[s.body[0]] = frozenset()
             self._stmt(flag, certain)
         elif isinstance(s, (ast.For, ast.AsyncFor, ast.With, ast.AsyncWith, ast.Try, ast.TryStar, ast.Match)):
-            for name in _names_in(s):
-                self._bind(name, UNKNOWN, False)
+            self._forget_stores(s)
             outer, self._in_try = self._in_try, self._in_try or isinstance(s, (ast.Try, ast.TryStar))
             for block in _blocks(s):
                 self._block(block, False)       # records the truth of nested guards
@@ -721,6 +908,15 @@ class _ModuleEnv:
         else:
             for name in _names_in(s):
                 self._bind(name, UNKNOWN, certain)
+
+    def _assigned(self, value: ast.expr) -> object:
+        # Even a constant Boolean expression can be saved and then replaced
+        # through a namespace dictionary. Do not extend the new operand or
+        # Ellipsis deductions across statements in that case.
+        if self.ev.reflective and any(isinstance(n, ast.BoolOp) or (
+                isinstance(n, ast.Constant) and n.value is Ellipsis) for n in ast.walk(value)):
+            return UNKNOWN
+        return self.ev.value(value, self.env)
 
 
 def _literal_lazy_modules(s: ast.stmt) -> frozenset[str] | None:
@@ -734,6 +930,32 @@ def _literal_lazy_modules(s: ast.stmt) -> frozenset[str] | None:
 
 def _mentions(node: ast.AST, name: str) -> bool:
     return any(isinstance(n, ast.Name) and n.id == name for n in ast.walk(node))
+
+
+def _exports_name(stmt: ast.ImportFrom, source_dir: Path | None) -> bool:
+    """Check for an explicit __name__ export without executing the imported module."""
+    if not stmt.module or source_dir is None:
+        return False
+    root = source_dir
+    for _ in range(max(0, stmt.level - 1)):
+        root = root.parent
+    base = root.joinpath(*stmt.module.split("."))
+    paths = [base.with_suffix(".py"), base / "__init__.py"]
+    if not stmt.level:
+        _, origin = classify(stmt.module)
+        if origin and origin.endswith(".py"):
+            paths.append(Path(origin))
+    for path in paths:
+        if path.is_file():
+            source = path.read_text(encoding="utf-8", errors="replace")
+            if "__all__" not in source:
+                return False
+            try:
+                return any(isinstance(n, ast.expr) and _literal_string(n) == "__name__"
+                           for n in ast.walk(ast.parse(source)))
+            except SyntaxError:
+                return True
+    return False
 
 
 def _star_exports(module: str) -> frozenset[str] | None:
@@ -779,7 +1001,10 @@ class _Scanner:
     """Collect import edges from one module's AST with their execution class."""
 
     def __init__(self, module: str, is_package: bool, platform: Platform | None = None, as_main: bool = False,
-                 *, omitted: Collection[str] = (), asyncio_package: bool = False) -> None:
+                 *, omitted: Collection[str] = (), asyncio_package: bool = False,
+                 source: Path | None = None) -> None:
+        self.source = source
+        self.future_annotations = False
         self.module = module
         self.omitted = omitted
         self.asyncio_package = asyncio_package
@@ -790,20 +1015,36 @@ class _Scanner:
         self.edges: list[tuple[str, str, int, str]] = []   # (target, cls, line, enclosing function)
         self.dynamic_unknown: list[tuple[int, str, str]] = []   # (line, enclosing function, name expression)
         self.functions: set[str] = set()                    # qualified names of every function defined
+        self.site_only: set[int] = set()  # requests omitted from the dependency inventory
+        self.typing_names: dict[str, str] = {}
         self.lazy_policy_unknown: list[int] = []            # imports whose laziness the closure cannot tell
 
     def scan(self, tree: ast.AST) -> None:
         if isinstance(tree, ast.Module):
-            self.ev.platform = _unwritten_facts(self.ev.platform, tree)
-            # D-20 concerns lookup in the manifest. Do not infer a failed
-            # lookup in a module that might supply its own cached answer.
-            if self.omitted and any(
-                (isinstance(n, ast.Attribute) and n.attr in ("modules", "__import__"))
-                or (isinstance(n, ast.alias) and n.name == "modules")
-                for n in ast.walk(tree)
-            ):
-                self.omitted = ()
-            self.menv = _ModuleEnv(self.ev, tree, self.omitted, self.asyncio_package)
+            # Several whole-module checks share this traversal. Effects in
+            # nested functions matter even for the first top-level guard.
+            nodes = list(ast.walk(tree))
+            self.future_annotations = any(isinstance(s, ast.ImportFrom) and not s.level and s.module == "__future__"
+                                          and any(a.name == "annotations" for a in s.names) for s in tree.body)
+            self.ev.platform = _unwritten_facts(self.ev.platform, tree, nodes)
+            self.ev.reflective = _reflective(nodes)
+            if self.ev.reflective:
+                # The two reviewed Windows flag updates in the installed
+                # subprocess.py cannot affect its earlier msvcrt probe.
+                if (self.module != "subprocess" or self.source != Path(sysconfig.get_path("stdlib")) / "subprocess.py"
+                        or _reflective(nodes, pinned_subprocess=True)):
+                    self.omitted = ()
+                self.asyncio_package = False
+                facts = self.ev.platform.facts
+                if "sys.implementation.name" in facts:
+                    self.ev.platform = replace(self.ev.platform,
+                                               facts={k: v for k, v in facts.items() if k != "sys.implementation.name"})
+            source_dir = self.source.parent if self.source else None
+            self.menv = _ModuleEnv(self.ev, tree, nodes, self.omitted, self.asyncio_package, source_dir)
+            self.typing_names = {a.asname or a.name: a.name for s in tree.body
+                                 if isinstance(s, ast.ImportFrom) and not s.level and s.module == "typing"
+                                 for a in s.names if a.name in ("TypeVar", "Generic")
+                                 and self.menv.bindings[a.asname or a.name] == 1}
         self._children(tree, _Ctx())
 
     # -- context tracking -----------------------------------------------------------------
@@ -848,7 +1089,27 @@ class _Scanner:
             return name
         return f"{ctx.qual}.<locals>.{name}" if ctx.func == ctx.qual and ctx.func else f"{ctx.qual}.{name}"
 
+    def _type_params(self, params: list[ast.type_param], ctx: _Ctx) -> _Ctx:
+        if params:
+            ctx = ctx._replace(local=ctx.local | _type_param_names(params))
+            for param in params:
+                self._visit(param, ctx)
+        return ctx
+
     def _visit(self, node: ast.AST, ctx: _Ctx) -> None:
+        if isinstance(node, ast.AnnAssign):
+            self._visit(node.target, ctx)
+            if node.value is not None:
+                self._visit(node.value, ctx)
+            # Only simple module and class annotations have an evaluator.
+            if node.simple and not self.future_annotations and (not ctx.func or ctx.qual != ctx.func):
+                self._visit(node.annotation, ctx)
+            return
+        if isinstance(node, ast.arg) and self.future_annotations:
+            return
+        if isinstance(node, ast.TypeAlias):
+            self._visit(node.value, self._type_params(node.type_params, ctx))
+            return
         if isinstance(node, ast.Import):
             for alias in node.names:
                 self._add_dotted(alias.name, self._lazy_binding(node, alias.name, ctx), node.lineno)
@@ -856,17 +1117,46 @@ class _Scanner:
         if isinstance(node, ast.ImportFrom):
             self._add_from(node, ctx)
             return
+        if isinstance(node, ast.Subscript) and isinstance(node.value, ast.Name):
+            if node.value.id not in ctx.local and self.typing_names.get(node.value.id) == "Generic":
+                self._typing_request(node, ctx)
         if isinstance(node, ast.Call):
+            if (isinstance(node.func, ast.Name) and node.func.id not in ctx.local
+                    and self.typing_names.get(node.func.id) == "TypeVar"
+                    and any(k.arg == "bound" and not (isinstance(k.value, ast.Constant) and k.value.value is None)
+                            for k in node.keywords)):
+                self._typing_request(node, ctx)
             self._maybe_dynamic(node, ctx)
             self._children(node, ctx)
+            return
+        if isinstance(node, (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)):
+            # The first iterable runs in the outer scope. All targets are
+            # local throughout the rest, including later generator clauses.
+            local = set(ctx.local)
+            for gen in node.generators:
+                local.update(_names_in(gen.target))
+            comp = ctx._replace(local=frozenset(local))
+            for i, gen in enumerate(node.generators):
+                self._visit(gen.iter, comp if i else ctx)
+                self._visit(gen.target, comp)
+                for test in gen.ifs:
+                    self._visit(test, comp)
+            if isinstance(node, ast.DictComp):
+                self._visit(node.key, comp)
+                if node.value is not None:  # PEP 798 also allows {**d for d in ds}
+                    self._visit(node.value, comp)
+            else:
+                self._visit(node.elt, comp)
             return
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
             # decorators and defaults run at definition time; the body runs later
             for part in getattr(node, "decorator_list", []):
                 self._visit(part, ctx)
-            args = node.args
-            for d in list(args.defaults) + [d for d in args.kw_defaults if d is not None]:
-                self._visit(d, ctx)
+            if not isinstance(node, ast.Lambda):
+                ctx = self._type_params(node.type_params, ctx)
+                if node.returns and not self.future_annotations:
+                    self._visit(node.returns, ctx)
+            self._visit(node.args, ctx)
             q = self._qual(ctx, node.name if not isinstance(node, ast.Lambda) else "<lambda>")
             self.functions.add(q)
             # the body runs when called: a handler around the definition does not cover the call
@@ -877,9 +1167,22 @@ class _Scanner:
             return
         if isinstance(node, ast.ClassDef):
             # the class body runs at definition time, with its own names shadowing the module's
-            for part in [*node.decorator_list, *node.bases, *(k.value for k in node.keywords)]:
+            for part in node.decorator_list:
                 self._visit(part, ctx)
-            inner = ctx._replace(local=ctx.local | _locals_of(node), qual=self._qual(ctx, node.name))
+            if node.type_params:
+                # CPython asks typing for the implicit Generic base.
+                self._typing_request(node, ctx)
+                ctx = self._type_params(node.type_params, ctx)
+            for part in [*node.bases, *(k.value for k in node.keywords)]:
+                self._visit(part, ctx)
+            class_names = ctx.local | _locals_of(node)
+            if self.menv is not None:
+                # Private names in this class and its methods are mangled.
+                # A metaclass can also prepopulate the entire namespace.
+                prefix = "_" + node.name.lstrip("_") + "__"
+                custom = any(k.arg in ("metaclass", None) for k in node.keywords)
+                class_names |= frozenset(k for k in self.menv.final if custom or k.startswith(("__", prefix)))
+            inner = ctx._replace(local=class_names, qual=self._qual(ctx, node.name))
             for stmt in node.body:
                 self._visit(stmt, inner)
             return
@@ -905,8 +1208,7 @@ class _Scanner:
         if isinstance(node, ast.Match):
             self._visit(node.subject, ctx)
             for case in node.cases:
-                for stmt in case.body:
-                    self._visit(stmt, ctx._replace(guarded=True))
+                self._visit(case, ctx._replace(guarded=True))
             return
         if isinstance(node, (ast.Try, ast.TryStar)):
             optional = any(_handler_catches_import_error(h) for h in node.handlers)
@@ -914,8 +1216,7 @@ class _Scanner:
             for stmt in node.body:
                 self._visit(stmt, tctx._replace(optional=True) if optional else tctx)
             for h in node.handlers:                  # a handler runs only when the body failed
-                for stmt in h.body:
-                    self._visit(stmt, tctx._replace(guarded=True))
+                self._visit(h, tctx._replace(guarded=True))
             blocked = isinstance(node, ast.Try) and _omitted_probe(node, self.omitted)
             for stmt in node.orelse:
                 self._visit(stmt, tctx._replace(dead=True) if blocked else tctx)
@@ -925,7 +1226,7 @@ class _Scanner:
         if isinstance(node, (ast.With, ast.AsyncWith)):
             suppressing = any(_is_suppress_import_error(item.context_expr) for item in node.items)
             for item in node.items:
-                self._visit(item.context_expr, ctx)
+                self._visit(item, ctx)
             for stmt in node.body:
                 self._visit(stmt, ctx._replace(optional=True) if suppressing else ctx)
             return
@@ -949,6 +1250,13 @@ class _Scanner:
         for i in range(1, len(parts) + 1):
             self.edges.append((".".join(parts[:i]), self._cls(ctx), line, ctx.func))
 
+    def _typing_request(self, node: ast.ClassDef | ast.Call | ast.Subscript, ctx: _Ctx) -> None:
+        # A generic class adds a dependency unless it is in typing itself.
+        # TypeVar and Generic uses already have an explicit from-import.
+        if self.module == "typing" or not isinstance(node, ast.ClassDef):
+            self.site_only.add(len(self.edges))
+        self._add_dotted("typing", ctx, node.lineno)
+
     def _add_from(self, node: ast.ImportFrom, ctx: _Ctx) -> None:
         if node.level == 0:
             base = node.module or ""
@@ -958,6 +1266,10 @@ class _Scanner:
             except (ImportError, ValueError):
                 return
         if base == "__future__":
+            # CPython still calls the importer for a compiler directive.
+            # Preserve the closure's exclusion of directives as dependencies.
+            self.site_only.add(len(self.edges))
+            self._add_dotted(base, ctx, node.lineno)
             return
         ctx = self._lazy_binding(node, base, ctx)
         if base:
@@ -977,11 +1289,16 @@ class _Scanner:
             name = fn.id                  # also `from importlib import import_module; import_module(x)`
         elif isinstance(fn, ast.Attribute) and fn.attr == "import_module":
             name = "import_module"
-        if name is None or not node.args:
+        elif (isinstance(fn, ast.Attribute) and fn.attr == "__import__"
+              and isinstance(fn.value, ast.Name) and fn.value.id == "builtins"):
+            name = fn.attr
+        if name is None:
             return
-        first = node.args[0]
-        if isinstance(first, ast.Constant) and isinstance(first.value, str):
-            target = first.value
+        first = node.args[0] if node.args else next((k.value for k in node.keywords if k.arg == "name"), None)
+        if first is None:
+            return
+        target = _literal_string(first)
+        if target is not None:
             if target.startswith("."):
                 try:
                     target = importlib.util.resolve_name(target, self.package)
@@ -1040,6 +1357,7 @@ class Scan:
     dynamic_unknown: list[tuple[int, str, str]] = field(default_factory=list)   # (line, function, expression)
     functions: set[str] = field(default_factory=set)
     lazy_policy_unknown: list[int] = field(default_factory=list)
+    site_only: set[int] = field(default_factory=set)
 
 
 def _inside(func: str, replaced: Collection[str]) -> bool:
@@ -1054,12 +1372,12 @@ def scan_module(name: str, path: str, platform: Platform, replaced: Collection[s
         tree = ast.parse(Path(path).read_text(encoding="utf-8", errors="replace"), filename=path)
     except SyntaxError:
         return Scan()
-    scanner = _Scanner(name, _is_package_path(path), platform, as_main, omitted=omitted,
+    scanner = _Scanner(name, _is_package_path(path), platform, as_main, omitted=omitted, source=Path(path),
                        asyncio_package=name == "asyncio" and Path(path) == STDLIB_DIR / "asyncio" / "__init__.py")
     scanner.scan(tree)
     edges = [Edge(name, t, REPLACED if _inside(f, replaced) else c, line, f) for (t, c, line, f) in scanner.edges]
     unknown = [(line, f, x) for (line, f, x) in scanner.dynamic_unknown if not _inside(f, replaced)]
-    return Scan(edges, unknown, scanner.functions, scanner.lazy_policy_unknown)
+    return Scan(edges, unknown, scanner.functions, scanner.lazy_policy_unknown, scanner.site_only)
 
 
 # ------------------------------------------------------------------------------------------
@@ -1193,7 +1511,7 @@ def _compute_closure(manifest: Manifest, program: Program | None) -> tuple[dict[
                 scan = scan_module(name, path, manifest.platform, manifest.replaced.get(name, set()),
                                    as_main=program is not None and name == program.root,
                                    omitted=manifest.omissions.get(name, set()) - manifest.supported)
-                info.edges = scan.edges
+                info.edges = [e for i, e in enumerate(scan.edges) if i not in scan.site_only]
                 info.dynamic_unknown_lines = [line for line, _, _ in scan.dynamic_unknown]
                 functions[name] = scan.functions
                 unknown_sites[name] = scan.dynamic_unknown

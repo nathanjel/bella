@@ -710,6 +710,328 @@ def test_phase1_is_staged_by_target_d10() -> None:
     assert "html" in incs["1c"]["list"] and "re" not in incs["1c"]["list"]   # type: ignore[operator]
 
 
+def test_guard_writes_in_expressions_and_definition_headers() -> None:
+    for s in (
+        "if (x := True): pass", "while (x := True): break", "y = (x := True)",
+        "y: bool = (x := True)", "def f(a=(x := True)): pass",
+        "f = lambda a=(x := True): None", "l = [(x := True) for _ in [0]]",
+        "g = ((x := True) for _ in [0])\nnext(g)", "class C((x := object)): pass",
+        "def f():\n    global x\n    x = True\nf()", "class C:\n    global x\n    x = True",
+        "if (x := True) and x: import math",
+    ):
+        edges, _ = _edges(f"x = False\n{s}\nif x: import math")
+        assert ("math", GUARDED) in edges and ("math", DEAD) not in edges, s
+    edges, _ = _edges("x = False\nf = lambda: (x := True)\nif x: import math")
+    assert ("math", DEAD) in edges
+
+
+def test_boolean_values_and_constant_identity() -> None:
+    for expr in ("(0 or 2) == 2", "(1 and 2) == 2", "('s' or '') == 's'", "(0 and 4) == 0",
+                 "None is None", "True is not 1", "... is ..."):
+        assert ("math", EAGER) in _edges(f"if {expr}: import math")[0], expr
+    for expr in ("(unknown or 2) == 2", "(unknown and 0) == 0", "x is 10000", "x is not 3"):
+        assert ("math", GUARDED) in _edges(f"x = 10000\nif {expr}: import math")[0], expr
+
+
+def test_loop_and_nested_scope_guards() -> None:
+    for loop in ("while True", "for i in [1, 2]", "while not x"):
+        src = f"x=False\n{loop}:\n    if x: import math\n    x=True"
+        assert ("math", GUARDED) in _edges(src)[0], loop
+    for expr in ("[E for x in [True]]", "{E for x in [True]}", "(E for x in [True])",
+                 "{x:E for x in [True]}", "(lambda x: E)(True)"):
+        edges, _ = _edges("x=False\n" + expr.replace("E", "(__import__('math') if x else None)"))
+        assert any(t == "math" and c != DEAD for t, c in edges), expr
+    edges, _ = _edges("x=False\ndef f():\n    def g(a=(x := True)): pass\n    if x: import math")
+    assert ("math", LAZY) in edges
+
+
+def test_deferred_guards_use_only_unique_unconditional_nonbuiltin_bindings() -> None:
+    for name, binding, expected in (
+        ("len", "len=False", LAZY), ("len", "try: import nt\nexcept ImportError: len=False", LAZY),
+        ("flag", "flag=False", DEAD), ("flag", "if unknown: flag=False", LAZY),
+        ("flag", "flag=True\nflag=False", LAZY), ("__name__", "__name__=False", LAZY),
+    ):
+        scanner = _Scanner("mod", False, LINUX, omitted={"nt"})
+        scanner.scan(ast.parse(f"def f():\n    if {name}: import math\nf()\n{binding}"))
+        assert ("math", expected, 2, "f") in scanner.edges, binding
+
+
+def test_writes_invalidate_builtin_membership() -> None:
+    for write in ("sys.builtin_module_names = ()", "vars(sys)['builtin_module_names'] = ()",
+                  "k = 'builtin_module_names'\nsetattr(sys, k, ())", "del sys.builtin_module_names"):
+        edges, _ = _edges(f"import sys\n{write}\nif 'posix' not in sys.builtin_module_names: import math")
+        assert ("math", GUARDED) in edges, write
+
+
+def test_star_fallback_and_hidden_export_bindings() -> None:
+    assert ("math", GUARDED) in _edges("_x=False\nfrom .peer import *\nif _x: import math")[0]
+    with tempfile.TemporaryDirectory() as tmp:
+        package = Path(tmp, "asyncio")
+        package.mkdir()
+        path = package / "__init__.py"
+        path.write_text("x=False\nfrom .peer import *\nif x: import math")
+        saved = closure.STDLIB_DIR
+        try:
+            closure.STDLIB_DIR = Path(tmp)
+            (package / "peer.py").write_text("__all__ = (computed,)")
+            scan = scan_module("asyncio", str(path), LINUX)
+            assert ("math", GUARDED) in [(e.target, e.cls) for e in scan.edges]
+            for change in (
+                "match {}:\n    case {**__all__}: pass", "other.__all__ = ()", "d['__all__'] = ()",
+                "from .leaf import names as __all__", "match (1,):\n    case [*__all__]: pass",
+                "try: pass\nexcept Exception as __all__: pass", "class __all__: pass",
+                "def __all__(): pass", "def f(): global __all__", "globals()", "vars()",
+                "locals()", "setattr(m, k, v)", "__all__ = ()", "__all__ += ()",
+            ):
+                (package / "peer.py").write_text("__all__ = ()\n" + change)
+                scan = scan_module("asyncio", str(path), LINUX)
+                assert ("math", GUARDED) in [(e.target, e.cls) for e in scan.edges], change
+        finally:
+            closure.STDLIB_DIR = saved
+
+
+def test_expression_import_positions() -> None:
+    for src in (
+        "match 1:\n    case _ if EXPR: pass", "def f(a: EXPR): pass", "def f() -> EXPR: pass",
+        "class C[T: EXPR]: pass", "def f[T = EXPR](): pass", "type A[T: EXPR] = T",
+        "try: pass\nexcept EXPR.Error: pass", "with cm as a[EXPR]: pass",
+    ):
+        assert ("math", DYNAMIC) in _edges(src.replace("EXPR", "__import__('math')"))[0], src
+    assert ("typing", EAGER) in _edges("class C[T]: pass")[0]
+
+
+def test_computed_cache_and_importer_writes_disable_omission() -> None:
+    for write in (
+        "getattr(sys, k)['nt'] = sys", "vars(sys)['modules']['nt'] = sys",
+        "attrgetter('modules')(sys)['nt'] = sys", "d = getattr(sys, k)\nd.update(nt=sys)",
+        "setattr(builtins, '__import__', f)", "builtins.__setattr__(k, f)",
+        "vars(builtins).update(__import__=f)", "setter = setattr\nsetter(builtins, k, f)",
+    ):
+        scanner = _Scanner("mod", False, LINUX, omitted={"nt"})
+        scanner.scan(ast.parse(f"import sys, builtins\n{write}\ntry: import nt\nexcept ImportError: pass\nelse: import math"))
+        assert ("math", EAGER) in [(t, c) for t, c, _, _ in scanner.edges], write
+
+
+def test_a_deferred_reader_can_see_a_star_export_before_a_later_assignment() -> None:
+    src = "from .peer import *\ndef f():\n    if flag: import math\nf()\nflag=False"
+    assert ("math", LAZY) in _edges(src)[0]
+
+
+def test_walrus_in_a_generator_can_run_after_a_later_assignment() -> None:
+    src = "g=((x:=True) for _ in [0])\nx=False\nnext(g)\nif x: import math"
+    assert ("math", GUARDED) in _edges(src)[0]
+
+
+def test_absolute_private_star_outside_the_scanners_search_path() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp, "consumer.py")
+        path.write_text("_x=False\nfrom private_peer import *\nif _x: import math")
+        (path.parent / "private_peer.py").write_text("__all__=['_x']\n_x=True")
+        scan = scan_module("consumer", str(path), LINUX)
+        assert ("math", GUARDED) in [(e.target, e.cls) for e in scan.edges]
+
+
+def test_annotations_never_evaluated_as_code() -> None:
+    for src in (
+        "from __future__ import annotations\ndef f(x: __import__('math')): pass",
+        "(x): __import__('math') = 1",
+        "from __future__ import annotations\nx: __import__('math')",
+        "from __future__ import annotations\ndef f() -> __import__('math'): pass",
+        "def f():\n    x: __import__('math') = None",
+    ):
+        assert not any(t == "math" for t, _ in _edges(src)[0]), src
+
+
+def test_a_star_in_a_loop_can_rebind_before_the_next_iteration() -> None:
+    for loop in ("while True", "for i in [1, 2]"):
+        src = f"_x=False\n{loop}:\n    if _x: import math\n    from .peer import *"
+        assert ("math", GUARDED) in _edges(src)[0], loop
+
+
+def test_a_builtin_star_in_a_try_preserves_the_modules_name() -> None:
+    src = "try: from _heapq import *\nexcept ImportError: pass\nif __name__ == '__main__': import doctest"
+    assert ("doctest", DEAD) in _edges(src)[0]
+
+
+def test_reflection_precludes_the_three_narrowings() -> None:
+    access = ("setattr", "delattr", "__setattr__", "__delattr__", "vars", "globals", "locals",
+              "__dict__", "__builtins__", "__import__", "modules", "attrgetter", "__getattribute__",
+              "__globals__", "f_globals")
+    platform = Platform({"sys.implementation.name": "cpython"})
+    with tempfile.TemporaryDirectory() as tmp:
+        package = Path(tmp, "asyncio")
+        package.mkdir()
+        path = package / "__init__.py"
+        sibling = package / "peer.py"
+        star = "x=False\nfrom .peer import *\nif x: import exported"
+        probe = ("import sys\ntry: import nt\nexcept ImportError: flag=False\nelse: import success\n"
+                 "if flag: import after\nif sys.implementation.name == 'pypy': import alternate")
+        saved = closure.STDLIB_DIR
+        try:
+            closure.STDLIB_DIR = Path(tmp)
+            for expr in [*access, *map(repr, access), "d |= other", "d.update", "obj.modules",
+                         "import sys as modules", "def f(modules): pass", "getattr(sys, 'mod'+'ules')",
+                         "'mod'+'ules'", "from builtins import getattr as get", "global modules",
+                         "match obj:\n case C(modules=_): pass", "import package.modules",
+                         "startupinfo.dwFlags |= _winapi.STARTF_USESTDHANDLES"]:
+                scanner = _Scanner("mod", False, platform, omitted={"nt"})
+                scanner.scan(ast.parse(expr + "\n" + probe))
+                edges = {(t, c) for t, c, _, _ in scanner.edges}
+                assert {("success", EAGER), ("after", GUARDED), ("alternate", GUARDED)} <= edges, expr
+                for init, peer in [(expr, ""), ("", expr)]:
+                    path.write_text(init + "\n" + star)
+                    sibling.write_text("__all__=()\n" + peer)
+                    scan = scan_module("asyncio", str(path), LINUX)
+                    assert ("exported", GUARDED) in [(e.target, e.cls) for e in scan.edges], expr
+            for expr in ("pass", "{}.update(x=1)"):
+                scanner = _Scanner("mod", False, platform, omitted={"nt"})
+                scanner.scan(ast.parse(expr + "\n" + probe))
+                assert {t for t, c, _, _ in scanner.edges if c == DEAD} == {"success", "after", "alternate"}
+                path.write_text(star)
+                sibling.write_text("__all__=()\n" + expr)
+                assert ("exported", DEAD) in [(e.target, e.cls) for e in scan_module("asyncio", str(path), LINUX).edges]
+        finally:
+            closure.STDLIB_DIR = saved
+
+
+def test_pinned_platform_guards_survive_unrelated_reflection() -> None:
+    manifest = closure.Manifest.load(closure.REPO / "manifest.toml")
+    for module, target in (("os", "nt"), ("shutil", "_winapi"), ("uuid", "platform")):
+        path = str(closure.STDLIB_DIR / (module + ".py"))
+        scan = scan_module(module, path, manifest.platform, omitted=manifest.omissions.get(module, set()))
+        assert {e.cls for e in scan.edges if e.target == target} == {DEAD}, module
+
+
+def test_star_only_overwrites_module_name_with_explicit_export() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        consumer = Path(tmp, "__init__.py")
+        peer = Path(tmp, "peer.py")
+        for source in ("peer", ".peer"):
+            consumer.write_text(f"from {source} import *\nif __name__ == '__main__': import math")
+            for exports, verdict in [("x=0", DEAD), ("__all__=['__name__']", GUARDED)]:
+                peer.write_text(exports)
+                scan = scan_module("pkg", str(consumer), LINUX)
+                assert {e.cls for e in scan.edges if e.target == "math"} == {verdict}, source
+    assert ("math", LAZY) in _edges("from sys import *\ndef f():\n if version: import math\nversion=False")[0]
+
+
+def test_nested_class_names_and_custom_namespace() -> None:
+    for source in (
+        "__private=False\nclass C:\n if __private: import math",
+        "__module__=False\nclass C:\n if __module__: import math",
+        "_C__x=False\nclass C:\n __x=True\n if _C__x: import math",
+        "x=False\nclass C(metaclass=M):\n if x: import math",
+    ):
+        assert ("math", GUARDED) in _edges(source)[0], source
+    for name in ("__file__", "__loader__", "__class__", "__package__", "__qualname__"):
+        assert ("math", LAZY) in _edges(f"def f():\n if {name}: import math\n{name}=False")[0]
+    assert ("math", DEAD) in _edges("def f():\n if __name__ == '__main__': import math")[0]
+    assert ("math", GUARDED) in _edges("class C:\n global __name__\n __name__='yes'\nif __name__=='yes': import math")[0]
+
+
+def test_literal_import_arguments_and_comprehension_scope() -> None:
+    for expr in ("__import__(name='math')", "builtins.__import__('math')", "import_module(name='math')"):
+        assert ("math", DYNAMIC) in _edges(expr)[0]
+    src = "x=False\n[y for x in ([__import__('math')] if x else []) for y in [1]]"
+    assert ("math", DEAD) in _edges(src)[0]
+    assert ("math", LAZY) in _edges("x=False\ndef f():\n (lambda y=(x:=True):0)()\n if x: import math")[0]
+
+
+def test_only_implicit_self_requests_are_filtered_from_dependencies() -> None:
+    manifest = '[reference]\npython = "3.15.2"\n[phase1]\nroots = ["rv_self"]\ncompiled = ["rv_self"]\n'
+    infos, _, _ = _closure(manifest, {"rv_self": "import rv_self\nclass C[T]: pass"})
+    assert [(e.line, e.target) for e in infos["rv_self"].edges] == [(1, "rv_self"), (2, "typing")]
+    infos, _, _ = _closure(manifest, {"rv_self": "from __future__ import annotations\nimport __future__"})
+    assert [(e.line, e.target) for e in infos["rv_self"].edges] == [(2, "__future__")]
+    manifest = manifest.replace("rv_self", "typing")
+    infos, _, _ = _closure(manifest, {})
+    assert not any(e.target == "typing" and e.line in (2988, 2999) for e in infos["typing"].edges)
+
+
+def test_requests_at_directives_and_explicit_typing_uses() -> None:
+    src = ("from __future__ import annotations\nfrom typing import TypeVar, Generic\n"
+           "A=TypeVar('A')\nB=TypeVar('B', bound=None)\nC=TypeVar('C', bound=int)\n"
+           "class H(Generic[A]): pass\n")
+    scanner = _Scanner("mod", False, LINUX)
+    scanner.scan(ast.parse(src))
+    assert [(t, line) for t, _, line, _ in scanner.edges] == [
+        ("__future__", 1), ("typing", 2), ("typing", 5), ("typing", 6)]
+    assert ("math", DYNAMIC) in _edges("__import__('ma'+'th')")[0]
+    assert ("typing", EAGER) not in _edges("class C(Generic[T]): pass\nTypeVar('T', bound=int)")[0]
+
+
+def test_reflection_limits_new_value_propagation_only() -> None:
+    for expr in ("(x or 2)==1", "x is ..."):
+        assert ("math", GUARDED) in _edges(f"x=False\ng=globals()\ng |= {{'x': True}}\nif {expr}: import math")[0]
+    for expr in ("(0 or 2)==2", "... is ..."):
+        assert ("math", EAGER) in _edges(f"globals()\nif {expr}: import math")[0]
+    assert ("math", DEAD) in _edges("x=False\nif (x or 2)==1: import math")[0]
+    assert ("math", GUARDED) in _edges("import typing as t\nt.TYPE_CHECKING=True\nif (0 or t).TYPE_CHECKING: import math")[0]
+
+
+def test_only_enclosing_walruses_and_stars_can_change_a_guard() -> None:
+    for definition in ("def f():", "class C:"):
+        src = f"x=False\n{definition}\n y=(x:=True)\nif x: import math"
+        assert ("math", DEAD) in _edges(src)[0]
+    src = "x=False\ntry:\n if x: import math\n from .peer import *\nexcept ImportError: pass"
+    assert ("math", DEAD) in _edges(src)[0]
+    src = "import sys\n_getframe=False\nsys.__all__=('_getframe',)\nfrom sys import *\nif _getframe: import math"
+    assert ("math", GUARDED) in _edges(src)[0]
+    src = "import sys\nsys.__all__=['__name__']\nfrom sys import *\nif __name__=='sys': import math"
+    assert ("math", GUARDED) in _edges(src)[0]
+
+
+def test_an_unknown_absolute_star_can_supply_a_later_name() -> None:
+    src = "from somewhere import *\ndef f():\n if x: import math\nf()\nx=False"
+    assert ("math", LAZY) in _edges(src)[0]
+
+
+def test_reflection_can_change_a_saved_boolean_result() -> None:
+    for target in ("x", "x: int"):
+        for value in ("0 or 2", "1 and 2", "(0 or 2) != 2"):
+            src = f"{target} = {value}\nglobals()['x'] = 1\nif x == 1: import math"
+            assert ("math", GUARDED) in _edges(src)[0], src
+        assert ("math", DEAD) in _edges(f"{target}=0 or 2\nif x == 1: import math")[0]
+
+
+def test_explicit_name_exports_across_packages() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        child = base / "child"
+        child.mkdir()
+        consumer = child / "__init__.py"
+        package = base / "rv_exports"
+        package.mkdir()
+        exports = package / "__init__.py"
+        sys.path.insert(0, tmp)
+        try:
+            for source in ("rv_exports", "..rv_exports"):
+                consumer.write_text(f"from {source} import *\nif __name__ == 'rv_exports': import math")
+                for text, expected in (("x='__name__'", DEAD), ("__all__=['__na'+'me__']", GUARDED)):
+                    exports.write_text(text)
+                    scan = scan_module("pkg.child", str(consumer), LINUX)
+                    assert {e.cls for e in scan.edges if e.target == "math"} == {expected}
+        finally:
+            sys.path.remove(tmp)
+
+
+def test_relative_future_and_shadowed_typing_imports() -> None:
+    src = "from .__future__ import annotations\ndef f(x:__import__('math')): pass"
+    assert ("math", DYNAMIC) in _edges(src)[0]
+    for code in ("def f(Generic, TypeVar):\n Generic[int]\n TypeVar('T', bound=int)",
+                 "Generic = TypeVar = obj\nGeneric[int]\nTypeVar('T', bound=int)"):
+        scanner = _Scanner("mod", False, LINUX)
+        scanner.scan(ast.parse("from typing import TypeVar, Generic\n" + code))
+        assert scanner.edges == [("typing", EAGER, 1, "")]
+
+
+def test_typing_uses_reuse_the_import_dependency() -> None:
+    manifest = '[reference]\npython = "3.15.2"\n[phase1]\nroots = ["rv_t"]\ncompiled = ["rv_t"]\n'
+    src = "from typing import TypeVar, Generic\nT = TypeVar('T', bound=int)\nclass C(Generic[T]): pass"
+    infos, _, _ = _closure(manifest, {"rv_t": src})
+    assert [(e.line, e.target) for e in infos["rv_t"].edges] == [(1, "typing")]
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):
