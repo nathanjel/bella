@@ -1,0 +1,115 @@
+import gc
+from _posixsubprocess import fork_exec
+
+class Probe:
+    def __init__(self, number, value=1):
+        self.number = number
+        self.value = value
+
+    def __index__(self):
+        print("index", self.number)
+        return self.value
+
+    def __bool__(self):
+        print("bool", self.number)
+        return True
+
+    def __fspath__(self):
+        print("path", self.number, gc.isenabled())
+        return self.value
+
+class Bad(Probe):
+    def __index__(self):
+        print("bad index", self.number)
+        raise ArithmeticError
+    def __bool__(self):
+        print("bad truth", self.number)
+        raise LookupError
+
+class Sequence:
+    def __len__(self):
+        print("length")
+        return 2
+    def __getitem__(self, i):
+        print("item", i)
+        return b"x" if i == 0 else "y"
+
+class Resize:
+    def __fspath__(self):
+        changing.clear()
+        return "ok"
+
+changing = [Resize(), "second"]
+
+def check(label, args, **kw):
+    print(label)
+    try:
+        fork_exec(*args, **kw)
+    except Exception as e:
+        print(type(e).__name__, e.args, gc.isenabled())
+    else:
+        raise AssertionError(label)
+
+# Fall through to an invalid uid even when all preceding conversions succeed.
+base = [[Probe("argv", "x")], [b"x"], Probe(2), (0, 3), Probe("cwd", b"x"), [b"k=v"],
+        *(Probe(i, 3) for i in range(6, 14)), Probe(14), Probe(15), Probe(16), Probe(17),
+        [1], object(), Probe(20), None]
+for count in range(22):
+    check(count, base[:count])
+check(23, base + [1])
+check("keyword", base, args0=None)
+for i in [2, *range(6, 17), 17, 19, 20]:
+    for value in (Bad(i), "bad", -(2**31)-1, 2**31, 2**80):
+        if i == 19 and value == 2**31:
+            continue
+        row = base.copy()
+        row[i] = value
+        check(i, row)
+for i, values in [
+    (3, [None, [], (), (2, 1), (2, 2), (-1,), (2**31,), (2**80,), (Probe("fd"),)]),
+    (13, [2]),
+    (1, [None, {}, [1], [b"x\0"], iter([]), Sequence()]),
+    (0, [None, 42, [42], [Probe("bad")], ["a\0"], changing, iter(["x", None])]),
+    (5, [42, {}, [1], ["k=v"], [b"x\0"], Sequence()]),
+    (4, [42, "a\0", Probe("bad")]),
+    (18, [(), [1, Probe("group")], [-2], [2**32], [1] * 65537]),
+    (17, [-2, 2**32, 2**63, 2**100]),
+    (19, [-2, 2**32, 2**63, 2**100]),
+    (21, [False, Bad("preexec")]),
+]:
+    for j, value in enumerate(values):
+        row = base.copy()
+        row[i] = value
+        check((i, j), row)
+
+# Tuple storage is read directly, while the list of groups uses PySequence.
+class Tuple(tuple):
+    def __iter__(self):
+        raise KeyError
+    def __len__(self):
+        raise KeyError
+    def __getitem__(self, i):
+        raise KeyError
+
+class Groups(list):
+    def __len__(self):
+        print("groups len")
+        return 2
+    def __getitem__(self, i):
+        print("group", i)
+        return i
+
+class Huge:
+    def __len__(self):
+        return 2**62
+
+for i, value in [(1, Huge()), (5, Huge()), (3, Tuple((False, True, 2147483647))),
+                 (18, Groups()), (18, [-1, 0, 4294967295]), (17, 4294967295)]:
+    row = base.copy()
+    row[i] = value
+    check(i, row)
+gc.disable()
+row = base.copy()
+row[21] = object()
+check("disabled", row)
+gc.enable()

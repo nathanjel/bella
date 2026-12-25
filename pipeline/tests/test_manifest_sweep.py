@@ -32,6 +32,7 @@ ROOT = Path(__file__).resolve().parents[2]
 _HASHES = {"md5", "new", "pbkdf2_hmac", "scrypt", "sha1", "sha224", "sha256", "sha384", "sha512", "sha3_224", "sha3_256",
            "sha3_384", "sha3_512", "shake_128", "shake_256"}
 KNOWN_NAMES: dict[str, tuple[set[str], str]] = {
+    "subprocess": ({"fcntl"}, "D-20"),  # Lib/subprocess.py binds None on ImportError.
     "hashlib": (_HASHES, "D-20"), "hmac": ({"compare_digest"}, "D-20"), "secrets": ({"compare_digest"}, "D-20"),
     # what site adds to the builtins: no site runs (spec section 6's Builtins row, D-18), so they are absent, a NameError
     "builtins": ({"copyright", "credits", "exit", "help", "license", "quit"}, "the Builtins row (site's names, D-18)"),
@@ -42,7 +43,6 @@ KNOWN_MODULES: dict[str, str] = {
     **{f"concurrent.futures.{pool}": f"importing 'concurrent.futures.{pool}' (the standard library: step 3b)"
        for pool in ("process", "thread", "interpreter")},
     "asyncio": "dir(asyncio) (the async milestone: [P2+], spec section 7's Concurrency row)",
-    "subprocess": "dir(subprocess) (processes: [P2+], spec section 7's Process and signals, later row)",
     # the import system's two: the runtime keeps names of its own in their namespaces (D-34)
     **{name: f"the namespace of {name} as a whole (dir, vars, __dict__ or a function's __globals__: the runtime keeps names of its "
              "own in it, which CPython's module does not have)" for name in ("_frozen_importlib", "_frozen_importlib_external")},

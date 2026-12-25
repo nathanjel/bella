@@ -11,8 +11,8 @@ start-up, before the program, and then runs the program exactly as `python scrip
   staged `compile` returned may be run. Any other text or code object stops the program with
   the E-01 refusal, which no `except` clause sees (design section 10.4: a refusal is not a
   Python exception);
-* a function in the manifest's `[refused]` table, or in a closure lock's unsupported functions,
-  stops the program when it is called;
+* a function in the manifest's `[entry_stops]` or `[refused]` table or a closure lock's
+  unsupported functions stops the program after argument binding;
 * `annotationlib` is the phase-1 shim (runtime/shims/annotationlib.py): where CPython re-runs an
   annotate function's `__code__` against substitute globals, it calls the second entry point
   the compiler generated for that `__annotate__` (decision S-1, pipeline/staging/annotations.py).
@@ -178,17 +178,28 @@ def compile(source: Any, filename: Any, mode: str, flags: int = 0, dont_inherit:
     return code
 
 
-def _refused_function(message: str) -> Any:
-    def refused(*args: object, **kwargs: object) -> NoReturn:
-        _refuse(message)
-    return refused
+def _stop() -> NoReturn:
+    _refuse(globals()["_entry_message"])
 
 
-def _unsupported_function(module: str, function: str) -> Any:
-    def refused(*args: object, **kwargs: object) -> NoReturn:
-        _refuse(f"[P2+] {module}.{function} is unsupported in phase 1: it imports a module phase 1 does not have "
-                "(manifest [lazy_unsupported])")
-    return refused
+def _patch(module: object, patches: dict[str, str]) -> None:
+    """Let CPython bind the original parameters before running the stop. The template
+    uses only globals, so its body is independent of the number of local slots."""
+    for qualname, message in patches.items():
+        owner: Any = module
+        *path, attr = qualname.split(".")
+        for part in path:
+            owner = getattr(owner, part)
+        descriptor = vars(owner)[attr]
+        fn = descriptor.__func__ if isinstance(descriptor, (classmethod, staticmethod)) else descriptor
+        c = fn.__code__
+        code = _stop.__code__.replace(co_name=c.co_name, co_qualname=c.co_qualname, co_flags=c.co_flags,
+                                      co_argcount=c.co_argcount, co_posonlyargcount=c.co_posonlyargcount,
+                                      co_kwonlyargcount=c.co_kwonlyargcount, co_nlocals=c.co_nlocals, co_varnames=c.co_varnames)
+        replacement = _FunctionType(code, {"_refuse": _refuse, "_entry_message": message, "__name__": fn.__module__},
+                                    fn.__name__, fn.__defaults__)
+        replacement.__kwdefaults__ = fn.__kwdefaults__
+        setattr(owner, attr, type(descriptor)(replacement) if descriptor is not fn else replacement)
 
 
 def _key_of(annotate: object) -> str | None:
@@ -287,7 +298,7 @@ class _PatchingLoader:
     """A module whose code reaches what a compiled program cannot provide, with that one entry
     point replaced by its refusal (model only: in Bella the refusal is where `__code__` is read)."""
 
-    patches: dict[str, dict[str, Any]] = {}   # the manifest's [refused] and the locks' unsupported functions (_install)
+    patches: dict[str, dict[str, str]] = {}   # module -> qualname -> stop message
 
     def __init__(self, loader: Any, name: str) -> None:
         self._loader, self._name = loader, name
@@ -300,12 +311,7 @@ class _PatchingLoader:
 
     def exec_module(self, module: object) -> None:
         self._loader.exec_module(module)
-        for qualname, replacement in self.patches[self._name].items():
-            owner: Any = module
-            *path, attr = qualname.split(".")
-            for part in path:            # Logger.__reduce__: the method of a class
-                owner = getattr(owner, part)
-            setattr(owner, attr, replacement)
+        _patch(module, self.patches[self._name])
 
 
 class _ShimFinder:
@@ -344,13 +350,15 @@ def _install() -> None:
         _entry_points.update(data["annotations"])
         _declined.update(data["declined"])
         _refused.update(data["refused"])
-        for site, message in data["refused"].items():    # refused on entry, not only at its exec (A6, S-4)
+        for site, message in (data["refused"] | data["entry_stops"]).items():    # refused on entry, not only at its exec (A6, S-4)
             module, _, function = site.partition(":")
-            _PatchingLoader.patches.setdefault(module, {})[function] = _refused_function(message)
+            _PatchingLoader.patches.setdefault(module, {})[function] = message
         _unstaged.update(data["unstaged"])
         for module, functions in data["unsupported"].items():
             for function in functions:
-                _PatchingLoader.patches.setdefault(module, {})[function] = _unsupported_function(module, function)
+                _PatchingLoader.patches.setdefault(module, {})[function] = (
+                    f"[P2+] {module}.{function} is unsupported in phase 1: it imports a module phase 1 does not have "
+                    "(manifest [lazy_unsupported])")
         _intrinsics.update(data["intrinsics"])
     with open(os.environ["BELLA_STAGING_RT"], "rb") as f:
         _REAL_EXEC(_REAL_COMPILE(f.read(), f.name, "exec", dont_inherit=True), vars(_rt))  # noqa: S102
@@ -360,12 +368,7 @@ def _install() -> None:
             _ShimFinder.shims[entry[:-3]] = os.path.join(shims, entry)
     sys.meta_path.insert(0, _ShimFinder)  # type: ignore[arg-type]
     for name in [n for n in _PatchingLoader.patches if sys.modules.get(n) is not None]:   # loaded at start-up
-        for qualname, replacement in _PatchingLoader.patches[name].items():
-            owner: Any = sys.modules[name]
-            *parts, attr = qualname.split(".")
-            for part in parts:
-                owner = getattr(owner, part)
-            setattr(owner, attr, replacement)
+        _patch(sys.modules[name], _PatchingLoader.patches[name])
     for loader in ("_frozen_importlib", "_frozen_importlib_external"):
         vars(sys.modules[loader]).update(exec=_REAL_EXEC, compile=_REAL_COMPILE)
     builtins.exec = exec        # type: ignore[assignment]

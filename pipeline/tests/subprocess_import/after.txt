@@ -1,0 +1,11 @@
+import os
+import uuid
+
+import asyncio
+import subprocess as sp
+
+def defaults(stdin=sp.PIPE, stdout=sp.STDOUT, stderr=sp.DEVNULL):
+    print(stdin, stdout, stderr)
+
+defaults()
+print(asyncio.__name__, sp.__name__)

@@ -21,6 +21,7 @@
 #include <unordered_map>
 
 namespace bella {
+void fill_posixsubprocess(Module*);               // runtime/src/posixsubprocess.cpp
 void fill_interpreters(Module*);                  // runtime/src/interpreters.cpp
 namespace prelude_itertools { Ref module_body(Module* m); }   // runtime/prelude/itertools.py
 namespace prelude_operator { Ref module_body(Module* m); }    // runtime/prelude/_operator.py
@@ -705,10 +706,10 @@ Ref i_bella_exec(Obj, Args a) {                  // the compiled body, in the mo
     // exec(code, module.__dict__): globals without __builtins__ get the calling frame's, the dict
     if (dict_get(m->dict, Obj::of(BELLA_NAME("__builtins__"))).is_unset())
         dict_set(m->dict, Obj::of(BELLA_NAME("__builtins__")), Obj::of(builtins_module()->dict));
-    // a shim's hooks, as the replay's sitecustomize gives them: annotationlib's and codeop's, and the two whose rest is [P2+]
-    // (tools/shim_names.py writes them: subprocess, asyncio). `socket` is the library's own module now and gets none: the
-    // hook was a name in its namespace that CPython's module does not have
-    static const std::unordered_set<std::string_view> shims = {"annotationlib", "codeop", "subprocess", "asyncio"};
+    // a shim's hooks, as the replay's sitecustomize gives them: annotationlib's and codeop's, and the one whose rest is [P2+]
+    // (tools/shim_names.py writes it: asyncio). `socket` and `subprocess` are the library's own modules now and get none: the
+    // hook was a name in their namespaces that CPython's modules do not have
+    static const std::unordered_set<std::string_view> shims = {"annotationlib", "codeop", "asyncio"};
     if (shims.contains(name->text)) {
         Ref hooks = own(new Module("_bella"));
         auto* h = static_cast<Module*>(hooks.get().object());
@@ -789,7 +790,7 @@ struct NativeModule {
 std::unordered_map<std::string, NativeModule>& native_registry() {
     static std::unordered_map<std::string, NativeModule> table{{"_types", {fill_types}}, {"_abc", {fill_abc}}, {"itertools", {fill_itertools}}, {"_operator", {fill_operator}}, {"_thread", {fill_thread}}, {"_collections", {fill_collections}}, {"_string", {fill_string}}, {"_stat", {fill_stat}}, {"_functools", {fill_functools}}, {"errno", {fill_errno}}, {"posix", {fill_posix}}, {"_sre", {fill_sre}}, {"_weakref", {fill_weakref}}, {"_codecs", {fill_codecs}}, {"_io", {fill_io}}, {"pwd", {fill_pwd}}, {"grp", {fill_grp}}, {"_locale", {fill_locale}}, {"zlib", {fill_zlib}}, {"_ast", {fill_ast}}, {"_typing", {fill_typing}}, {"_json", {fill_json}}, {"binascii", {fill_binascii}}, {"_struct", {fill_struct}}, {"time", {fill_time}}, {"_math_integer", {fill_math_integer}}, {"math", {fill_math}}, {"cmath", {fill_cmath}}, {"unicodedata", {fill_unicodedata}}, {"_md5", {fill_md5}}, {"_sha1", {fill_sha1}}, {"_sha2", {fill_sha2}},
         {"_sha3", {fill_sha3}}, {"_blake2", {fill_blake2}}, {"_hmac", {fill_hmac}}, {"_csv", {fill_csv}}, {"_contextvars", {fill_contextvars}}, {"_bisect", {fill_bisect}}, {"_random", {fill_random}}, {"_statistics", {fill_statistics}}, {"_heapq", {fill_heapq}}, {"_opcode", {fill_opcode}}, {"_warnings", {fill_warnings}}, {"_tokenize", {fill_tokenize}}, {"_suggestions", {fill_suggestions}}, {"_imp", {fill_imp}}, {"atexit", {fill_atexit}}, {"_signal", {fill_signal}}, {"gc", {fill_gc}}, {"_decimal", {fill_decimal}}, {"_datetime", {fill_datetime}},
-        {"_interpreters", {fill_interpreters}}, {"select", {fill_select}}, {"_socket", {fill_socket}}};
+        {"_posixsubprocess", {fill_posixsubprocess}}, {"_interpreters", {fill_interpreters}}, {"select", {fill_select}}, {"_socket", {fill_socket}}};
     return table;
 }
 }  // namespace

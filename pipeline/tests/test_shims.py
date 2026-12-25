@@ -1,8 +1,8 @@
 """1c's gate: the shims of the modules whose import succeeds and whose rest is [P2+] (manifest.toml [phase1.shim]:
-subprocess, asyncio; tools/shim_names.py writes them from the pin). Under CPython and compiled, one program a row: what the
+asyncio; tools/shim_names.py writes them from the pin). Under CPython and compiled, one program a row: what the
 shim answers as CPython's module does agrees (the import, the docstring, a name neither has, a probe with a default), and a
 name CPython's module has stops the program by name with the row of the spec that makes it [P2+], before the program goes on;
-so does dir(), and what the closure's importers reach of them (os.popen, unittest's IsolatedAsyncioTestCase run).
+so does dir(), and what the closure's importers reach of them (unittest's IsolatedAsyncioTestCase run).
 
 Run under pytest or directly: python3 -m pipeline.tests.test_shims
 """
@@ -41,14 +41,10 @@ class Async(unittest.IsolatedAsyncioTestCase):
 ROWS = {
     "agree": lambda: [(m.__name__, (m.__doc__ or "").split("\\n")[0], nothing(m), getattr(m, "nope", None), hasattr(m, "__wrapped__"))
                       for m in (subprocess, asyncio)] + [unittest.IsolatedAsyncioTestCase.__name__, hasattr(subprocess, "__path__")],
-    "constant": lambda: subprocess.DEVNULL,
-    "module": lambda: subprocess.os,
-    "subprocess": lambda: subprocess.PIPE,
     "asyncio": lambda: asyncio.run,
     "asyncio.policy": lambda: asyncio.DefaultEventLoopPolicy,
     "asyncio.path": lambda: asyncio.__path__,
-    "dir": lambda: dir(subprocess),
-    "popen": lambda: os.popen("true"),
+    "dir": lambda: dir(asyncio),
     "async test": lambda: unittest.TextTestRunner(stream=open(os.devnull, "w")).run(unittest.defaultTestLoader.loadTestsFromTestCase(Async)).wasSuccessful(),
 }
 print("start")
@@ -56,14 +52,10 @@ print(ROWS[sys.argv[1]]())
 '''
 # a row that stops compiled, and the words it stops with (CPython goes on)
 STOPS = {
-    "constant": "subprocess.DEVNULL (processes: [P2+], spec section 7's Process and signals, later row)",
-    "module": "subprocess.os (processes: [P2+], spec section 7's Process and signals, later row)",
-    "subprocess": "subprocess.PIPE (processes: [P2+], spec section 7's Process and signals, later row)",
     "asyncio": "asyncio.run (the async milestone: [P2+], spec section 7's Concurrency row)",
     "asyncio.policy": "asyncio.DefaultEventLoopPolicy (the async milestone: [P2+], spec section 7's Concurrency row)",
     "asyncio.path": "asyncio.__path__ (the async milestone: [P2+], spec section 7's Concurrency row)",
-    "dir": "dir(subprocess) (processes: [P2+], spec section 7's Process and signals, later row)",
-    "popen": "subprocess.Popen (processes: [P2+], spec section 7's Process and signals, later row)",
+    "dir": "dir(asyncio) (the async milestone: [P2+], spec section 7's Concurrency row)",
     "async test": "asyncio.Runner (the async milestone: [P2+], spec section 7's Concurrency row)",
 }
 

@@ -80,6 +80,7 @@ class Staged:
                     _site, _, source, _filename, mode, flags, *_ = key
                     self.code_texts[id(outcome[1])] = (outcome[1], self._lower(mode, source, flags))
             self.refused.update(data["refused"])
+            self.refused.update(data["entry_stops"])
             self.unstaged.update(data["unstaged"])
             for module, functions in data["unsupported"].items():
                 self.unsupported.setdefault(module, set()).update(functions)

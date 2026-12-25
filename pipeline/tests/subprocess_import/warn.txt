@@ -1,0 +1,11 @@
+import subprocess as s
+import sys
+import warnings
+
+def show(message, category, *args, **kw):
+    print(category.__name__, flush=True)
+
+warnings.showwarning = show
+warnings.simplefilter("always")
+s.Popen(["/bin/true"], stdout=s.PIPE, close_fds=sys.argv[1] == "fork").communicate()
+print("after")

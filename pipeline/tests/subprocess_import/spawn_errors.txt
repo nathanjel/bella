@@ -1,0 +1,31 @@
+import subprocess
+import sys
+
+class Bad:
+    def fail(self):
+        print("hook")
+        raise ArithmeticError
+    __fspath__ = __bool__ = fail
+
+exe = "/bin/true"
+changes = [
+    {"args": [exe, "\0"]},
+    {"args": [exe, None]},
+    {"args": [exe, Bad()]},
+    {"args": [exe, "\ud800"]},
+    {"args": [], "executable": exe},
+    {"args": ["/bin/tr\0ue"]},
+    {"env": {"a=b": "c"}},
+    {"env": {"x": None}},
+    {"env": {"x": "\0"}},
+    {"env": []},
+    {"restore_signals": Bad()},
+    {"stdout": 1 << 90},
+]
+print("before", sys.argv[1], flush=True)
+try:
+    subprocess.Popen(**{"args": [exe], "close_fds": False, **changes[int(sys.argv[1])]})
+except BaseException as exc:
+    print(type(exc).__name__)
+else:
+    print("returned")

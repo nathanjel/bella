@@ -6,11 +6,11 @@
    "level": "easy",
    "stage": "1a.1",
    "by_status": {
-    "compiled": 157,
-    "core": 17,
-    "mapped": 22,
+    "compiled": 160,
+    "core": 18,
+    "mapped": 24,
     "program": 1,
-    "shim": 5
+    "shim": 4
    },
    "errors": []
   },
@@ -18,11 +18,11 @@
    "level": "tricky",
    "stage": "later",
    "by_status": {
-    "compiled": 161,
+    "compiled": 163,
     "core": 18,
-    "mapped": 23,
+    "mapped": 25,
     "program": 2,
-    "shim": 5
+    "shim": 4
    },
    "errors": []
   },
@@ -30,11 +30,11 @@
    "level": "easy",
    "stage": "1a.3",
    "by_status": {
-    "compiled": 171,
-    "core": 17,
-    "mapped": 35,
+    "compiled": 174,
+    "core": 18,
+    "mapped": 37,
     "program": 8,
-    "shim": 5
+    "shim": 4
    },
    "errors": []
   },
@@ -42,11 +42,11 @@
    "level": "tricky",
    "stage": "later",
    "by_status": {
-    "compiled": 163,
-    "core": 17,
-    "mapped": 26,
+    "compiled": 166,
+    "core": 18,
+    "mapped": 28,
     "program": 12,
-    "shim": 5
+    "shim": 4
    },
    "errors": []
   },
@@ -54,11 +54,11 @@
    "level": "easy",
    "stage": "1a.2",
    "by_status": {
-    "compiled": 169,
-    "core": 17,
-    "mapped": 31,
+    "compiled": 172,
+    "core": 18,
+    "mapped": 33,
     "program": 9,
-    "shim": 5
+    "shim": 4
    },
    "errors": []
   },
@@ -66,25 +66,25 @@
    "level": "tricky",
    "stage": "later",
    "by_status": {
-    "compiled": 165,
-    "core": 17,
-    "mapped": 27,
+    "compiled": 168,
+    "core": 18,
+    "mapped": 29,
     "program": 20,
-    "shim": 5
+    "shim": 4
    },
    "errors": []
   }
  },
  "increments": {
   "1a.1": {
-   "modules": 201,
+   "modules": 206,
    "by_status": {
-    "compiled": 157,
-    "core": 17,
-    "mapped": 22,
-    "shim": 5
+    "compiled": 160,
+    "core": 18,
+    "mapped": 24,
+    "shim": 4
    },
-   "compiled_source_lines": 83748,
+   "compiled_source_lines": 86954,
    "list": {
     "__future__": "compiled",
     "_abc": "core",
@@ -106,8 +106,10 @@
     "_opcode": "mapped",
     "_opcode_metadata": "compiled",
     "_operator": "mapped",
+    "_posixsubprocess": "mapped",
     "_py_abc": "compiled",
     "_py_warnings": "compiled",
+    "_signal": "core",
     "_sre": "mapped",
     "_stat": "mapped",
     "_struct": "mapped",
@@ -268,10 +270,13 @@
     "re._constants": "compiled",
     "re._parser": "compiled",
     "reprlib": "compiled",
+    "select": "mapped",
+    "selectors": "compiled",
     "shutil": "compiled",
+    "signal": "compiled",
     "stat": "compiled",
     "struct": "compiled",
-    "subprocess": "shim",
+    "subprocess": "compiled",
     "sys": "core",
     "textwrap": "compiled",
     "threading": "compiled",
@@ -356,14 +361,14 @@
    ]
   },
   "1a": {
-   "modules": 238,
+   "modules": 243,
    "by_status": {
-    "compiled": 178,
-    "core": 17,
-    "mapped": 38,
-    "shim": 5
+    "compiled": 181,
+    "core": 18,
+    "mapped": 40,
+    "shim": 4
    },
-   "compiled_source_lines": 102861,
+   "compiled_source_lines": 106067,
    "list": {
     "__future__": "compiled",
     "_abc": "core",
@@ -394,6 +399,7 @@
     "_opcode": "mapped",
     "_opcode_metadata": "compiled",
     "_operator": "mapped",
+    "_posixsubprocess": "mapped",
     "_py_abc": "compiled",
     "_py_warnings": "compiled",
     "_pydatetime": "compiled",
@@ -402,6 +408,7 @@
     "_sha1": "mapped",
     "_sha2": "mapped",
     "_sha3": "mapped",
+    "_signal": "core",
     "_sre": "mapped",
     "_stat": "mapped",
     "_statistics": "mapped",
@@ -582,12 +589,15 @@
     "re._constants": "compiled",
     "re._parser": "compiled",
     "reprlib": "compiled",
+    "select": "mapped",
+    "selectors": "compiled",
     "shutil": "compiled",
+    "signal": "compiled",
     "stat": "compiled",
     "statistics": "compiled",
     "string": "compiled",
     "struct": "compiled",
-    "subprocess": "shim",
+    "subprocess": "compiled",
     "sys": "core",
     "textwrap": "compiled",
     "threading": "compiled",
@@ -606,10 +616,9 @@
    }
   },
   "1c": {
-   "modules": 38,
+   "modules": 34,
    "list": {
     "_interpreters": "mapped",
-    "_signal": "core",
     "_socket": "mapped",
     "asyncio": "shim",
     "cmath": "mapped",
@@ -627,9 +636,6 @@
     "optparse": "compiled",
     "pprint": "compiled",
     "secrets": "compiled",
-    "select": "mapped",
-    "selectors": "compiled",
-    "signal": "compiled",
     "socket": "compiled",
     "string.templatelib": "compiled",
     "tempfile": "compiled",
@@ -649,19 +655,16 @@
    }
   },
   "later": {
-   "modules": 6,
+   "modules": 4,
    "by_status": {
-    "compiled": 5,
-    "core": 1
+    "compiled": 4
    },
-   "compiled_source_lines": 5838,
+   "compiled_source_lines": 5744,
    "list": {
-    "_signal": "core",
     "configparser": "compiled",
     "html": "compiled",
     "html.entities": "compiled",
-    "optparse": "compiled",
-    "signal": "compiled"
+    "optparse": "compiled"
    },
    "targets": [
     "cli_tricky_check",

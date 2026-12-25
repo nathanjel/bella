@@ -1,0 +1,17 @@
+import gc
+import sys
+import _posixsubprocess as native
+
+class Cycle:
+    def __del__(self):
+        print("finalizing", sys.is_finalizing(), flush=True)
+        try:
+            native.fork_exec([], [], True, (), None, None, *([-1] * 8),
+                             False, False, -1, None, None, None, -1, object())
+        except Exception as e:
+            print(type(e).__name__, e.args, flush=True)
+
+gc.set_threshold(0)
+item = Cycle()
+item.self = item
+del item

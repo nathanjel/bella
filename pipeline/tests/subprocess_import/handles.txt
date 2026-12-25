@@ -1,0 +1,32 @@
+"""Observe Popen's preparation of both calls without ever creating a child."""
+import os
+import subprocess as sp
+
+class Reached(Exception):
+    pass
+
+def observe(*args):
+    print("fork", args[0], args[1], args[2], len(args[3]), args[4], args[5],
+          [fd > 2 for fd in args[6:14]], args[14:17], args[17:21], args[21] is not None)
+    raise Reached
+
+class Inspect(sp.Popen):
+    def _posix_spawn(self, args, executable, env, restore_signals, close_fds, *fds):
+        print("spawn", args, executable, env, restore_signals, close_fds, [fd > 2 for fd in fds])
+        raise Reached
+
+sp._fork_exec = observe
+for close in (True, False):
+    for shell in (False, True):
+        for handle in (sp.PIPE, sp.DEVNULL, None):
+            try:
+                Inspect(["/bin/true", "two words"], close_fds=close, shell=shell,
+                        stdin=handle, stdout=handle, stderr=sp.STDOUT, env={"key": "value"},
+                        bufsize=1, encoding="utf-8", errors="ignore", universal_newlines=True)
+            except Reached:
+                print("prepared")
+try:
+    Inspect(["true"], env={"PATH": "/bin:/usr/bin"}, start_new_session=True,
+            group=os.getgid(), user=os.getuid(), extra_groups=[], process_group=0, umask=7, preexec_fn=object())
+except Reached:
+    print("prepared")

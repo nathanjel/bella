@@ -605,6 +605,7 @@ def main() -> int:
                       # annotation owner is hand-written, which is not the compiler's to declare
                       "declined": dict(d.split(": ", 1) for d in declined if "matched to 0 annotation owners" not in d),
                       "intrinsics": intrinsic_code, "refused": dict(manifest.get("refused", {})),
+                      "entry_stops": dict(manifest.get("entry_stops", {})),
                       "unstaged": unstaged, "unsupported": unsupported}, binary)
     os.replace(binary_tmp, args.binary)
     os.replace(json_tmp, args.out)

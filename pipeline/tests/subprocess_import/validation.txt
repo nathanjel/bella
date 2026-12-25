@@ -1,0 +1,79 @@
+import os
+import subprocess as sp
+import warnings
+
+class Bad:
+    def __bool__(self):
+        print("bool")
+        raise ArithmeticError
+    def __index__(self):
+        print("index")
+        raise LookupError
+    def __fspath__(self):
+        print("path")
+        raise BufferError
+
+class Descriptor:
+    def fileno(self):
+        print("fileno")
+        return Bad()
+
+def check(label, args, **kw):
+    with warnings.catch_warnings(record=True) as seen:
+        warnings.simplefilter("always")
+        try:
+            sp.Popen(args, **kw)
+        except Exception as e:
+            print(label, type(e).__name__, [(w.category.__name__, str(w.message)) for w in seen])
+        else:
+            raise AssertionError(label)
+
+closed = open(os.devnull)
+closed.close()
+command = ["/bin/true"]
+for key, values in [
+    ("bufsize", ["0", object()]), ("pipesize", ["0", object()]),
+    ("startupinfo", [False]), ("creationflags", [1]), ("stdout", [sp.STDOUT]),
+    ("pass_fds", [1, ("bad",), (-1,), (2**50,)]),
+    ("process_group", ["1", Bad(), 2**50]), ("umask", [None, "0", Bad(), 2**50]),
+    ("user", [-1, [], 2**32, "bella:no:such:user"]), ("group", [-1, [], 2**32, "bella:no:such:group"]),
+    ("extra_groups", [1, "x", [-1], [2**32], [object()], ["bella:no:such:group"]]),
+    ("env", [{1: "x"}, {"key": 1}, {"k=": "x"}, {"k\0": "x"}, {"k": "x\0"}, []]),
+    ("cwd", [1, "x\0", Bad()]), ("executable", [1, "x\0", Bad()]),
+    ("restore_signals", [Bad()]), ("start_new_session", [Bad()]), ("close_fds", [Bad()]),
+    ("text", [Bad()]), ("universal_newlines", [Bad()]), ("shell", [Bad()]),
+]:
+    for i, value in enumerate(values):
+        check((key, i), command, **{key: value})
+for key in ["stdin", "stdout", "stderr"]:
+    for i, value in enumerate([object(), closed, Descriptor(), 2**40]):
+        check((key, i), command, **{key: value})
+    for i, kw in enumerate([{"encoding": "not-a-codec"}, {"encoding": 1}, {"errors": 1},
+                            {"encoding": "a\0"}, {"errors": "a\0"}, {"bufsize": 2**50}]):
+        check((key, "pipe", i), ["x\0"], **{key: sp.PIPE}, **kw)
+for text in (False, True):
+    check("conflict", command, universal_newlines=not text, text=text, errors="strict", encoding="utf-8")
+for i, args in enumerate([[], 42, [1], ["/bin/true", object()], ["x\0"], Bad()]):
+    check(("argv", i), args)
+check("shell path", Bad(), shell=True)
+check("shell list", ["true", "x\0"], shell=True)
+check("warning", command, close_fds=False, pass_fds=(-1,))
+check("preexec", ["x\0"], preexec_fn=Bad(), start_new_session=True, process_group=1)
+check("pipes", [], stdin=sp.PIPE, stderr=sp.STDOUT, stdout=sp.PIPE, pipesize=4096, text=True)
+check("spawn binding", [], close_fds=False)
+try:
+    sp.Popen._posix_spawn(None)
+except TypeError:
+    print("binding")
+for args, kw in [(command, {"stdin": sp.PIPE, "input": b"x"}),
+                 (command, {"capture_output": True, "stdout": sp.PIPE}),
+                 (command, {"capture_output": True, "stderr": sp.PIPE})]:
+    try:
+        sp.run(args, **kw)
+    except ValueError:
+        print("run conflict")
+for name in ("stdout", "check"):
+    try:
+        sp.check_output(command, **{name: None})
+    except ValueError:
+        print("check_output", name)

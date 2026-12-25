@@ -1,5 +1,5 @@
 """The phase-1 shims of the modules whose import succeeds and whose rest is [P2+] (manifest.toml [phase1.shim]:
-subprocess, asyncio; 1c's gate, Question 32). Each is written from the pinned CPython: the module's docstring, and the names
+asyncio; 1c's gate, Question 32). Each is written from the pinned CPython: the module's docstring, and the names
 CPython's module has, which stop the program by name when one is read, as dir() does; any other name is an AttributeError, as
 CPython's module answers it, so code that probes every module (pickle.whichmodule) goes on where CPython's would.
 
@@ -17,7 +17,6 @@ ROOT = Path(__file__).resolve().parents[1]
 SHIMS = ROOT / "runtime" / "shims"
 # the module: what its names are (for the stop's words), the spec's row that makes them [P2+], and who in the closure imports it
 MODULES = {
-    "subprocess": ("processes", "Process and signals, later", "os.popen and uuid's _get_command_stdout, inside the functions"),
     "asyncio": ("the async milestone", "Concurrency", "unittest.async_case, which unittest imports when IsolatedAsyncioTestCase is read"),
 }
 # what CPython's module has beyond its dict: asyncio's own __getattr__ serves two names on Linux, and it is a package

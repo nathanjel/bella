@@ -1,0 +1,5 @@
+import os
+import sys
+import uuid
+
+print("subprocess" in sys.modules, "_posixsubprocess" in sys.modules)

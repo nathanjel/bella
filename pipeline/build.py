@@ -322,10 +322,12 @@ def _unsupported() -> dict[str, list[str]]:
 
 
 def unsupported_functions(module: str) -> tuple[tuple[str, str], ...]:
-    """The functions of a module the closure's lock lists as unsupported, each with the words of its stop when it is called: the
-    eval legs' (decision S-4; C-7-04)."""
-    return tuple((q, f"[P2+] {module}:{q} is not supported in phase 1 (closure.lock.json unsupported_functions)")
-                 for q in _unsupported().get(module, ()))
+    """Library entry stops. [refused] goes to the runtime's staged text table only."""
+    refused = {site.partition(":")[2]: why for site, why in _stdlib_artefact()["entry_stops"].items()
+               if site.partition(":")[0] == module}
+    for qual in _unsupported().get(module, ()):
+        refused.setdefault(qual, f"[P2+] {module}:{qual} is not supported in phase 1 (closure.lock.json unsupported_functions)")
+    return tuple(refused.items())
 
 
 def lowered_unit(source: str, filename: str, namespace: str, mode: str = "exec", future: frozenset[str] = frozenset(),
@@ -1213,7 +1215,8 @@ def _build(program: Path, filename: str, cxx: str, std: str, keep: Path | None, 
             if m.path in typed:
                 facts[m.name] = []
             cpp = refused_in(shown, lowered_unit, source, shown, namespace_of(m.name), looks=m.name not in STAND_FOR_C,
-                             unseen=m.name in STAND_FOR_C, refuse=unsupported_functions(m.name), typed=typed.get(m.path),
+                             unseen=m.name in STAND_FOR_C, refuse=unsupported_functions(m.name) if library else (),
+                             typed=typed.get(m.path),
                              facts=facts.get(m.name))
             units.append((cpp, m.name, LIBRARY_FLAGS if library else PROGRAM_FLAGS))
             entry_points(source, shown, namespace_of(m.name), m.name, LIBRARY_FLAGS if library else PROGRAM_FLAGS)

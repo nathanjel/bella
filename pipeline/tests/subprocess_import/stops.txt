@@ -1,0 +1,38 @@
+import os
+import sys
+import uuid
+
+name, branch = sys.argv[1:]
+print("before", name, branch, flush=True)
+# These helpers supply no close_fds argument. Keep their default path
+# untouched and use a Popen subclass to request the other branch.
+if branch == "spawn" and name in ("getoutput", "getstatusoutput", "popen", "uuid"):
+    import subprocess as sp
+    class Spawn(sp.Popen):
+        def __init__(self, *args, **kw):
+            super().__init__(*args, close_fds=False, **kw)
+    sp.Popen = Spawn
+
+if name == "popen":
+    with os.popen("true") as stream:
+        stream.read()
+elif name == "uuid":
+    assert uuid._get_command_stdout("/bin/true").read() == b""
+else:
+    import subprocess as sp
+    if name in ("getoutput", "getstatusoutput"):
+        getattr(sp, name)("true")
+    else:
+        kw = {"close_fds": branch == "fork"}
+        if name == "Popen":
+            with sp.Popen(["/bin/true"], stdin=sp.PIPE, stdout=sp.PIPE, stderr=sp.PIPE, **kw) as proc:
+                proc.communicate()
+        elif name == "shell":
+            sp.run(["true", "x"], shell=True, **kw)
+        elif name == "preexec":
+            sp.run(["/bin/true"], preexec_fn=lambda: None, close_fds=False)
+        elif name == "session":
+            sp.run(["/bin/true"], start_new_session=True, close_fds=False)
+        else:
+            getattr(sp, name)(["/bin/true"], **kw)
+print("after")

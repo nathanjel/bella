@@ -1,0 +1,12 @@
+import subprocess as sp
+import _posixsubprocess as native
+import os
+
+print(sp.__name__, sp.os is os, sp._fork_exec is native.fork_exec)
+print(dir(native), native.__doc__)
+print(native.fork_exec.__module__, native.fork_exec.__name__, native.fork_exec.__doc__)
+print(sp.PIPE, sp.STDOUT, sp.DEVNULL, sp.__all__)
+print(sp._PopenSelector.__name__, sp._del_safe.waitpid is os.waitpid)
+print(sp._USE_POSIX_SPAWN, sp._HAVE_POSIX_SPAWN_CLOSEFROM, sp._can_fork_exec, sp._mswindows, sp._CAN_USE_PIDFD_OPEN)
+print(sp._deadline_remaining(None), sp._make_input_view(b""), bytes(sp._make_input_view(b"x")))
+print(sp._translate_newlines(b"a\r\nb\rc", "ascii", "strict"))

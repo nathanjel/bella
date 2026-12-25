@@ -62,6 +62,7 @@
   "signal",
   "atexit",
   "gc",
+  "subprocess",
   "select",
   "selectors",
   "socket",
@@ -92,7 +93,7 @@
    "nt"
   ]
  },
- "module_count": 274,
+ "module_count": 275,
  "errors": [],
  "notes": [],
  "unsupported_functions": {
@@ -548,6 +549,15 @@
    "kind": "builtin",
    "status": "mapped",
    "reached_by": "operator:optional:422",
+   "dynamic_unknown_lines": [],
+   "path": null,
+   "edges": []
+  },
+  "_posixsubprocess": {
+   "name": "_posixsubprocess",
+   "kind": "builtin",
+   "status": "mapped",
+   "reached_by": "subprocess:guarded:106",
    "dynamic_unknown_lines": [],
    "path": null,
    "edges": []
@@ -9300,11 +9310,173 @@
   "subprocess": {
    "name": "subprocess",
    "kind": "source",
-   "status": "shim",
-   "reached_by": "os:lazy:1056",
+   "status": "compiled",
+   "reached_by": null,
    "dynamic_unknown_lines": [],
-   "path": "runtime/shims/subprocess.py",
-   "edges": []
+   "path": "subprocess.py",
+   "edges": [
+    {
+     "importer": "subprocess",
+     "target": "builtins",
+     "cls": "eager",
+     "line": 43,
+     "func": ""
+    },
+    {
+     "importer": "subprocess",
+     "target": "errno",
+     "cls": "eager",
+     "line": 44,
+     "func": ""
+    },
+    {
+     "importer": "subprocess",
+     "target": "io",
+     "cls": "eager",
+     "line": 45,
+     "func": ""
+    },
+    {
+     "importer": "subprocess",
+     "target": "locale",
+     "cls": "eager",
+     "line": 46,
+     "func": ""
+    },
+    {
+     "importer": "subprocess",
+     "target": "os",
+     "cls": "eager",
+     "line": 47,
+     "func": ""
+    },
+    {
+     "importer": "subprocess",
+     "target": "time",
+     "cls": "eager",
+     "line": 48,
+     "func": ""
+    },
+    {
+     "importer": "subprocess",
+     "target": "signal",
+     "cls": "eager",
+     "line": 49,
+     "func": ""
+    },
+    {
+     "importer": "subprocess",
+     "target": "sys",
+     "cls": "eager",
+     "line": 50,
+     "func": ""
+    },
+    {
+     "importer": "subprocess",
+     "target": "threading",
+     "cls": "eager",
+     "line": 51,
+     "func": ""
+    },
+    {
+     "importer": "subprocess",
+     "target": "warnings",
+     "cls": "eager",
+     "line": 52,
+     "func": ""
+    },
+    {
+     "importer": "subprocess",
+     "target": "contextlib",
+     "cls": "eager",
+     "line": 53,
+     "func": ""
+    },
+    {
+     "importer": "subprocess",
+     "target": "time",
+     "cls": "eager",
+     "line": 54,
+     "func": ""
+    },
+    {
+     "importer": "subprocess",
+     "target": "types",
+     "cls": "eager",
+     "line": 55,
+     "func": ""
+    },
+    {
+     "importer": "subprocess",
+     "target": "fcntl",
+     "cls": "optional",
+     "line": 58,
+     "func": ""
+    },
+    {
+     "importer": "subprocess",
+     "target": "msvcrt",
+     "cls": "optional",
+     "line": 71,
+     "func": ""
+    },
+    {
+     "importer": "subprocess",
+     "target": "_winapi",
+     "cls": "dead",
+     "line": 81,
+     "func": ""
+    },
+    {
+     "importer": "subprocess",
+     "target": "_winapi",
+     "cls": "dead",
+     "line": 82,
+     "func": ""
+    },
+    {
+     "importer": "subprocess",
+     "target": "_posixsubprocess",
+     "cls": "guarded",
+     "line": 106,
+     "func": ""
+    },
+    {
+     "importer": "subprocess",
+     "target": "select",
+     "cls": "eager",
+     "line": 124,
+     "func": ""
+    },
+    {
+     "importer": "subprocess",
+     "target": "selectors",
+     "cls": "eager",
+     "line": 125,
+     "func": ""
+    },
+    {
+     "importer": "subprocess",
+     "target": "grp",
+     "cls": "optional",
+     "line": 1093,
+     "func": "Popen.__init__"
+    },
+    {
+     "importer": "subprocess",
+     "target": "grp",
+     "cls": "optional",
+     "line": 1121,
+     "func": "Popen.__init__"
+    },
+    {
+     "importer": "subprocess",
+     "target": "pwd",
+     "cls": "optional",
+     "line": 1149,
+     "func": "Popen.__init__"
+    }
+   ]
   },
   "sys": {
    "name": "sys",
@@ -9430,7 +9602,7 @@
    "name": "threading",
    "kind": "source",
    "status": "compiled",
-   "reached_by": "logging:eager:44",
+   "reached_by": "subprocess:eager:51",
    "dynamic_unknown_lines": [],
    "path": "threading.py",
    "edges": [

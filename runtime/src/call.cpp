@@ -2552,6 +2552,7 @@ std::string_view absent_why(std::string_view scope, std::string_view name) {
     auto it = std::ranges::lower_bound(ABSENT_BY_ENTRY, std::string_view(key), {}, &AbsentByEntry::key);
     return it != std::end(ABSENT_BY_ENTRY) && it->key == key ? it->why : "CPython has it; the runtime does not yet";
 }
+bool interpreter_finalizing() { return finalizing(); }
 bool callable_object(Obj v) { return is_callable(v); }
 std::string& stdlib_dir() {                      // sys._stdlib_dir: where the pin's standard library is, as the build found it
     static std::string dir;

@@ -52,7 +52,7 @@ roots = [
   # files and os
   "os", "os.path", "pathlib", "io", "shutil", "tempfile", "glob", "fnmatch", "stat", "errno", "sys",
   # process and signals
-  "signal", "atexit", "gc",
+  "signal", "atexit", "gc", "subprocess",
   "select", "selectors", "socket",   # phase 4, one-thread waits (Question 100)
   # hashing
   "hashlib", "hmac", "secrets", "uuid",
@@ -99,7 +99,7 @@ compiled = [
   "json.encoder", "json.scanner", "keyword", "linecache", "locale", "logging", "ntpath", "numbers",
   "opcode", "operator", "optparse", "os", "os.path", "pathlib", "pathlib._os", "posixpath",
   "pprint", "random", "re", "re._casefix", "re._compiler", "re._constants", "re._parser",
-  "reprlib", "secrets", "selectors", "shutil", "signal", "socket", "stat", "statistics", "string", "string.templatelib", "struct",
+  "reprlib", "secrets", "selectors", "shutil", "signal", "socket", "stat", "statistics", "string", "string.templatelib", "struct", "subprocess",
   "tempfile", "textwrap", "threading", "token", "tokenize", "traceback", "types", "typing", "unittest",
   "unittest.async_case", "unittest.case", "unittest.loader", "unittest.main", "unittest.result",
   "unittest._log", "unittest.runner", "unittest.signals", "unittest.suite", "unittest.util", "urllib",
@@ -119,6 +119,7 @@ mapped = [
   "_statistics", "_string", "_struct", "_typing", "math", "math.integer", "_math_integer", "_hmac",
   "_decimal",   # the C module over libmpdec 4.0.0 (runtime/prelude/_decimal.py; RL-1137, the author's C, 2026-12-03)
   "_interpreters",   # concurrent.futures probes it for __all__. Operations stop by name.
+  "_posixsubprocess",   # fork_exec validates its arguments and stops before creating a child
   "_datetime",  # the C module, transcribed (runtime/src/datetime.cpp; phase 2's B3, the author's C on RL-1168, 2026-12-08)
 ]
 
@@ -136,7 +137,6 @@ core = [
 "concurrent.futures.thread" = "stop importing concurrent.futures.thread (thread pools)"
 "concurrent.futures.interpreter" = "stop importing concurrent.futures.interpreter (interpreter pools)"
 _thread = "single-threaded primitives (runtime/prelude/_thread.py) under CPython's own threading module, which is compiled: locks, RLock, local, Event, Condition, Semaphore, the main thread; creating a thread raises with the milestone name"
-subprocess = "runtime/shims/subprocess.py (tools/shim_names.py): the import succeeds, for os.popen and uuid; each name CPython's module has stops the program by name when read, any other is an AttributeError as CPython's; processes are [P2+]"
 asyncio = "runtime/shims/asyncio.py (tools/shim_names.py): the import succeeds, for unittest.async_case; each name CPython's package has stops the program by name when read, any other is an AttributeError as CPython's; async is [P2+]"
 annotationlib = "CPython's own module (runtime/shims/annotationlib.py) with eight marked changes: where CPython rebuilds an annotate function from __code__ against substitute globals and cells, it calls the second entry point the compiler generates for each __annotate__ (spec section 3, decision S-1 of docs/staging.md), so VALUE, FORWARDREF and STRING are CPython's. Evaluating the text of a reference or annotation (ForwardRef.evaluate of an expression, eval_str=True) raises with the milestone name, as does an annotate function the compiler did not generate. dataclasses, typing, functools and inspect use it while the module runs (spec section 8; cases C-3-13, C-3-21, C-3-22)"
 _collections_abc = "CPython's own module (runtime/shims/_collections_abc.py) with one marked change: the generator, coroutine, async-generator and frame-locals-proxy types are imported from _types (core), as types.py does, instead of being probed by making a coroutine, an async generator and a frame (decision P-2, 2026-11-02; async is [P2+]). The objects are the same (case C-7-18)"
@@ -238,9 +238,16 @@ logging = ["Logger.findCaller", "Handler.handleError"]  # walk frame objects (E-
 "TestProgram.__init__: module" = []   # the module unittest.main() runs, '__main__' by default
 
 [refused]
-# Functions of phase-1 modules that phase 1 refuses with the milestone's name when they run, and
-# the refusal's text (docs/staging.md). Each is an exec of a text only known at runtime.
+# Runtime exec sites (docs/staging.md). The evaluators and replay stop at the function's
+# entry. Compiled code runs the body and stops at the exec itself.
 "gettext:c2py" = "[P2+] gettext: a catalogue's Plural-Forms header is compiled with exec at runtime (decision S-4, docs/staging.md)"
+
+[entry_stops]
+# Functions of compiled library modules, keyed by module:qualname. Wherever the module's own
+# code runs (compiled, the staging replay, an evaluator given the closure; an evaluator on the
+# host's library runs the host's) the call binds as in CPython (a bad call raises TypeError),
+# then stops with these words before the first statement of the body.
+"subprocess:Popen._posix_spawn" = "[P2+] subprocess.Popen._posix_spawn (child processes)"
 
 [unstaged]
 # What a staging miss at these functions reports, instead of E-01 (docs/staging.md).
@@ -263,6 +270,7 @@ hashlib = ["_hashlib"]           # OpenSSL (Apache-2.0); see [adaptations]
 hmac = ["_hashlib"]
 _py_warnings = ["tracemalloc"]   # 3.15 moved warnings' implementation here
 "pathlib._os" = ["fcntl", "_winapi"]   # fcntl: FICLONE cloning, copies fall back to read and write
+subprocess = ["msvcrt", "fcntl"]   # POSIX branch, no F_SETPIPE_SZ (D-20)
 ntpath = ["_winapi", "nt"]       # Windows-only modules, absent on the target (review log RL-53)
 uuid = ["_uuid"]                 # libuuid; uuid1 takes the pure-Python path
 

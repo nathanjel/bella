@@ -1467,13 +1467,13 @@ class Interpreter:
                       nonlocals_=node.nonlocals if isinstance(node, L.FunctionDef) else frozenset(), module=module,
                       module_frame=isinstance(node, L.FunctionDef) and node.module_frame,
                       classdict_scope=_nearest_class(closure) if isinstance(node, L.FunctionDef) and node.classdict else None, node=node)
-        if self.staged is not None:
-            self._check_entry(module, node.qualname)
         synthetic = self._syn(closure)
         for name, value in bind_arguments(fn, node, args, kwargs).items():
             # a parameter the frontend generated (a comprehension's iterator, the annotate
             # function's format) is a real binding, invisible to the program
             (scope.temps if name in synthetic else scope.vars)[name] = value
+        if self.staged is not None:
+            self._check_entry(module, node.qualname)
         if node.kind == "generator":
             if module is not None and module.l1 is not None:
                 source = module.l1
@@ -1505,8 +1505,7 @@ class Interpreter:
             self.frames.pop()
 
     def _check_entry(self, module: Scope | None, qualname: str) -> None:
-        """The manifest's [refused] functions and the lock's unsupported ones stop the program
-        when they are called (decision S-4), as in the replay."""
+        """Check [entry_stops], [refused] and the lock after argument binding."""
         name = module.vars.get("__name__") if module is not None else None
         site = f"{name}:{qualname}"
         if site in self.staged.refused:

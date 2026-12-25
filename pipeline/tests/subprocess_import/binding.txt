@@ -1,0 +1,41 @@
+import base64
+import logging
+import pathlib
+import shutil
+import socket
+import subprocess
+import sys
+
+# Unbound methods let us omit self. base64.main() has no parameter to omit.
+sites = [
+    ("base64:main", base64.main, (), {}),
+    ("logging:Logger.__reduce__", logging.Logger.__reduce__, (logging.getLogger("test"),), {}),
+    ("pathlib:Path.as_uri", pathlib.Path.as_uri, (pathlib.Path("/"),), {}),
+    ("pathlib:Path.from_uri", pathlib.Path.from_uri, ("file:///",), {}),
+    ("shutil:_make_tarball", shutil._make_tarball, ("a", "b"), {"dry_run": 1}),
+    ("shutil:_make_zipfile", shutil._make_zipfile, ("a", "b"), {}),
+    ("shutil:_unpack_tarfile", shutil._unpack_tarfile, ("a", "b"), {"filter": None}),
+    ("shutil:_unpack_zipfile", shutil._unpack_zipfile, ("a", "b"), {}),
+    ("socket:recv_fds", socket.recv_fds, (None, 1, 1), {}),
+    ("socket:send_fds", socket.send_fds, (None, [], []), {}),
+    ("subprocess:Popen._posix_spawn", subprocess.Popen._posix_spawn, (None,) * 12, {}),
+]
+
+def call(label, f, args, mapping):
+    try:
+        f(*args, **mapping)
+    except BaseException as exc:
+        print(site, label, type(exc).__name__)
+    else:
+        print(site, label, "returned")
+
+for site, f, args, kw in sites:
+    if sys.argv[1] in ("wrong", "through_spawn"):
+        if args:
+            call("missing", f, args[:-1], kw)
+        call("keyword", f, args, {**kw, "unexpected": None})
+        call("excess", f, (None,) * 13, kw)
+    elif sys.argv[1] == site:
+        call("valid", f, args, kw)
+if sys.argv[1] == "through_spawn":
+    call("valid", f, args, kw)

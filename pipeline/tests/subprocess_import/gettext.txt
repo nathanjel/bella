@@ -1,0 +1,22 @@
+import gettext
+import sys
+
+if sys.argv[1] == "valid":
+    print(gettext.c2py("n != 1")(2))
+else:
+    for label, plural in [
+        ("none", None), ("integer", 1), ("bytes", b"n"), ("list", []),
+        ("length", "n" * 1001),
+        ("invalid name", "bad_token"), ("invalid operator", "n & n"),
+        ("empty", ""), ("missing operand", "n +"), ("unexpected operand", "*"),
+        ("parenthesis", "(n"), ("missing colon", "n ? 1"), ("wrong colon", "n ? 1 )"),
+        ("missing else", "n ? 1 :"), ("trailing", "n n"),
+        ("depth", "(" * 21 + "n" + ")" * 21),
+        ("recursion", "(" * 1000),
+    ]:
+        try:
+            gettext.c2py(plural)
+        except BaseException as exc:
+            print(label, type(exc).__name__)
+        else:
+            print(label, "returned")

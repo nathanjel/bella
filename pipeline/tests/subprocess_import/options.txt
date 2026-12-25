@@ -1,0 +1,11 @@
+import os
+import subprocess as sp
+import sys
+
+for flag in ("0", "1", "invalid"):
+    os.environ["_PYTHON_SUBPROCESS_USE_POSIX_SPAWN"] = flag
+    print(flag, sp._use_posix_spawn())
+sys.warnoptions.append("error")
+sys._xoptions.update({"check": True, "answer": "42"})
+print(sp._optim_args_from_interpreter_flags())
+print([opt for opt in sp._args_from_interpreter_flags() if opt not in ("-P", "-s")])

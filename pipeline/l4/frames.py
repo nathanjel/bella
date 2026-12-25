@@ -132,12 +132,14 @@ def entries(inputs: C.Inputs, plan: C.Plan, f: Frame, name: str, refusal: str | 
         if abi and abi.end:
             result.append(Entry(sig, (Setup("no-output", (abi.end.name,)),)))
             sig = Signature("sequence", abi.end.name)
-        actions.extend((*retry, *stop, Setup("module")))
+        actions.extend((*retry, Setup("module")))
     actions.append(Setup("declare", tuple(n for n in layout.frame if not split or n not in params)))
     if direct:
         actions.append(Setup("handed", params))
     elif not split and f.namespace == "fast":
         actions.append(bind)
+    if not direct:
+        actions.extend(stop)   # a refused function still binds the call and reports argument errors
     actions.append(Setup("marked" if plan.native.marked else "frame", layout.frame))
     if f.namespace == "mapping":
         actions.append(Setup("expose"))

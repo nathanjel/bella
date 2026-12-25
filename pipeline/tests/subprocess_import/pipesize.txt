@@ -1,0 +1,14 @@
+import sys
+import warnings
+
+if sys.argv[1] == "omit":
+    sys.modules["fcntl"] = None
+import subprocess
+
+print(subprocess.fcntl is None)
+with warnings.catch_warnings(record=True) as caught:
+    warnings.simplefilter("always")
+    try:
+        subprocess.Popen([], stdout=subprocess.PIPE, pipesize=1 << 100)
+    except Exception as exc:
+        print(type(exc).__name__, [w.category.__name__ for w in caught])
