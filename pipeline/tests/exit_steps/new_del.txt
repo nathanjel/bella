@@ -1,0 +1,24 @@
+import gc
+import os
+import sys
+
+
+class Plain:
+    pass
+
+
+def final(self, write=os.write):
+    write(1, b"added after collection\n")
+
+
+class Trigger:
+    def __hash__(self):
+        if sys.is_finalizing():
+            Plain.__del__ = final
+        return 101
+
+
+gc.set_threshold(0)
+held = Plain()
+held.self = held
+sys.modules[Trigger()] = sys

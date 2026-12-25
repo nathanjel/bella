@@ -1,0 +1,10 @@
+import gc
+import os
+
+
+class Hold:
+    def __del__(self, write=os.write):
+        write(1, b"garbage released\n")
+
+
+gc.garbage.append(Hold())

@@ -1,0 +1,20 @@
+import gc
+import os
+
+
+class Check:
+    def __del__(self):
+        try:
+            os.fstat(fd)
+        except OSError:
+            print("closed", flush=True)
+        else:
+            print("open", flush=True)
+
+
+gc.set_threshold(0)
+fd = os.open("trace", os.O_WRONLY | os.O_CREAT)
+cycle = [open(fd, "wb", buffering=0)]
+cycle.append(cycle)
+del cycle
+check = Check()

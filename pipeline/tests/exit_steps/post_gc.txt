@@ -1,0 +1,12 @@
+import gc
+import os
+
+
+class Observer:
+    def __del__(self, write=os.write, stats=gc.get_stats):
+        write(1, b"four\n" if stats()[2]["collections"] == before + 4 else b"other\n")
+
+
+gc.set_threshold(0)
+before = gc.get_stats()[2]["collections"]
+gc.garbage.append(Observer())

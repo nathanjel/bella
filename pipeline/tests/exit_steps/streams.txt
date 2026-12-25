@@ -1,0 +1,21 @@
+import gc
+import sys
+
+
+class Writer:
+    def __del__(self):
+        print("visible", file=sys.stdout, flush=True)
+        print("lost", file=closed)
+
+
+def hook(arg):
+    print("closed", arg.exc_type.__name__, flush=True)
+
+
+gc.set_threshold(0)
+closed = open("trace", "w")
+closed.close()
+sys.unraisablehook = hook
+item = Writer()
+item.cycle = item
+del item

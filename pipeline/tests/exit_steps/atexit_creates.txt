@@ -1,0 +1,15 @@
+import atexit
+import sys
+
+
+class Added:
+    def __del__(self):
+        print("created by atexit", sys.is_finalizing(), flush=True)
+
+
+def add():
+    obj = Added()
+    obj.cycle = obj
+
+
+atexit.register(add)

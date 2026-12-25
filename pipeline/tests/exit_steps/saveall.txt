@@ -1,0 +1,21 @@
+import gc
+import sys
+
+
+class Marker:
+    pass
+
+
+class Key:
+    def __hash__(self):
+        if sys.is_finalizing():
+            print("saved", any(type(x) is Marker for x in gc.garbage), flush=True)
+        return 101
+
+
+gc.set_threshold(0)
+gc.set_debug(gc.DEBUG_SAVEALL)
+obj = Marker()
+obj.link = obj
+del obj
+sys.modules[Key()] = sys

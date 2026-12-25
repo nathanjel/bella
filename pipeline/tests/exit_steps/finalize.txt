@@ -1,0 +1,12 @@
+import atexit
+import weakref
+
+
+class Live:
+    pass
+
+
+obj = Live()
+atexit.register(print, "first")
+handle = weakref.finalize(obj, print, "finalize")
+atexit.register(print, "last")

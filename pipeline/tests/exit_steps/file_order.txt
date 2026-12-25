@@ -1,0 +1,8 @@
+import atexit
+import os
+
+pending = open("trace", "ab")
+pending.write(b"buffered\n")
+fd = os.open("trace", os.O_APPEND | os.O_WRONLY)
+os.write(fd, b"main\n")
+atexit.register(os.write, fd, b"atexit\n")

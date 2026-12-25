@@ -1,0 +1,14 @@
+import os
+import sys
+
+
+class Log:
+    def __init__(self, value):
+        self.value = value
+
+    def __del__(self, write=os.write):
+        write(1, self.value)
+
+
+sys.ordinary = Log(b"ordinary\n")
+sys._early = Log(b"underscore\n")

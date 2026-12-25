@@ -19,6 +19,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+import pytest
+
 from pipeline.build import build
 
 CASES = Path(__file__).resolve().parents[2] / "conformance" / "cases"
@@ -47,6 +49,78 @@ def test_the_exit_keeps_cpython_order() -> None:
         assert got == want, f"compiled {got!r}\nCPython {want!r}"
     finally:
         shutil.rmtree(folder, ignore_errors=True)
+
+
+ROWS = sorted(Path(__file__).with_name("exit_steps").glob("*.txt"))
+
+
+def _observe(command: list[str], folder: Path) -> tuple[int, bytes, bytes, bytes | None]:
+    env = {**os.environ, "PYTHONHASHSEED": "0"}
+    env.pop("PYTHONWARNINGS", None)
+    done = subprocess.run(command, cwd=folder, env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=60)
+    trace = folder / "trace"
+    return done.returncode, done.stdout, done.stderr, trace.read_bytes() if trace.exists() else None
+
+
+@pytest.mark.skipif(shutil.which("g++") is None, reason="requires g++")
+@pytest.mark.parametrize("row", ROWS, ids=lambda row: row.stem)
+def test_exit_effects(row: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Compare every byte, including the final file or its absence. Each run starts with an empty directory."""
+    monkeypatch.setenv("BELLA_ORACLE", "off")
+    src = tmp_path / "prog.py"
+    shutil.copyfile(row, src)
+    reference = tmp_path / "reference"
+    reference.mkdir()
+    want = _observe([sys.executable, "-P", "-s", str(src)], reference)
+    assert want[0] == {"flush": 120, "unraisable": 7, "lifecycle": 17}.get(row.stem, 0), want
+    compiled = tmp_path / "compiled"
+    compiled.mkdir()
+    exe = build(src, src.name, notes=False)
+    assert _observe([str(exe)], compiled) == want
+
+
+CODE_HELD = """\
+import gc
+import os
+import weakref
+
+
+def target():
+    pass
+
+
+def cleared(ref, write=os.write):
+    write(1, b"code cleared\\n")
+
+
+def keep(code):
+    cycle = [weakref.ref(code, cleared)]
+    cycle.append(cycle)
+    gc.garbage.append(cycle)
+
+
+keep(target.__code__)
+del target
+print("script", flush=True)
+"""
+
+
+@pytest.mark.skipif(shutil.which("g++") is None, reason="requires g++")
+def test_a_code_object_weakly_referenced_when_the_process_ends(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """RL-1446. A weak reference with a callback to a function's code object, alive when the process ends. CPython frees the
+    code object in its finalisation and calls the callback; a compiled program's code objects live to the end of the process
+    (D-19), so the callback is never called. The record that owns the code object is a unit's static, destroyed after the
+    heap's tables of weak references: its release of the code object read those tables when they were gone, which the
+    allocator reported on stderr. The record lets go of the object without a death."""
+    monkeypatch.setenv("BELLA_ORACLE", "off")
+    src = tmp_path / "prog.py"
+    src.write_text(CODE_HELD)
+    reference = tmp_path / "reference"
+    reference.mkdir()
+    assert _observe([sys.executable, "-P", "-s", str(src)], reference) == (0, b"script\ncode cleared\n", b"", None)
+    compiled = tmp_path / "compiled"
+    compiled.mkdir()
+    assert _observe([str(build(src, src.name, notes=False))], compiled) == (0, b"script\n", b"", None)
 
 
 if __name__ == "__main__":

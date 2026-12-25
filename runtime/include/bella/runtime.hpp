@@ -377,6 +377,10 @@ struct Code {
     std::size_t doc_length = 0;                  // byte length when doc contains a NUL, otherwise use its terminator
     mutable bool module_rebound = false;         // a function of this code had its __module__ rebound: a frame's name is no longer its globals'
     mutable Ref object;                          // its code object, made at the first f.__code__ (one per record: equality is identity)
+    // A record is a unit's static: it is destroyed when the process ends, and the heap's tables of weak references (a static of
+    // another unit) may be gone by then. Its code object lives to the end of the process (D-19), so the record lets go of it
+    // without a death: a weak reference to it is never cleared and its callback never called (RL-1446)
+    ~Code() { (void)object.release(); }
     // the parameters' names interned, made at the first binding with keywords: a keyword is found by its pointer first, as
     // initialize_locals' "speed hack" does, and by its text after (a name a mapping gave need not be interned)
     mutable std::vector<const Str*> interned_params;

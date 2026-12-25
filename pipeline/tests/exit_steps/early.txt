@@ -1,0 +1,13 @@
+import gc
+import sys
+
+
+class Early:
+    def __del__(self):
+        print("cycle", sys.is_finalizing(), sys.argv is not None, flush=True)
+
+
+gc.set_threshold(0)
+item = Early()
+item.self = item
+del item

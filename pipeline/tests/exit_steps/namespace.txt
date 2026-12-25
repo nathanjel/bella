@@ -1,0 +1,13 @@
+import gc
+import sys
+
+
+class Bound:
+    def __del__(self):
+        print("module", sys.argv is None, sys.modules == {}, label, flush=True)
+
+
+gc.disable()
+label = "still here"
+bound = Bound()
+bound.self = bound

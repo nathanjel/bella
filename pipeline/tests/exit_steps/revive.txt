@@ -1,0 +1,24 @@
+import gc
+import sys
+import weakref
+
+
+class Held:
+    def __del__(self):
+        print("revive", ref() is self, flush=True)
+        sys.resurrected = self
+
+
+class Key:
+    def __hash__(self):
+        if sys.is_finalizing():
+            print("still there", ref() is sys.resurrected, flush=True)
+        return 101
+
+
+gc.set_threshold(0)
+item = Held()
+item.cycle = item
+ref = weakref.ref(item)
+sys.modules[Key()] = sys
+del item

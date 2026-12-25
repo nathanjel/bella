@@ -1,0 +1,14 @@
+import atexit
+import sys
+import threading
+
+
+def phase(name):
+    print(name, sys.is_finalizing(), sys.flags.optimize, sys.flags.gil)
+
+
+threading._shutdown = lambda: phase("thread")
+atexit.register(phase, "first")
+atexit.register(phase, "second")
+phase("main")
+sys.exit(17)

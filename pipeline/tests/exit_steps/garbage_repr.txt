@@ -1,0 +1,12 @@
+import gc
+import os
+
+
+class Held:
+    def __repr__(self, write=os.write):
+        write(1, b"formatting garbage\n")
+        return "held"
+
+
+gc.garbage.append(Held())
+gc.set_debug(gc.DEBUG_UNCOLLECTABLE)

@@ -1,0 +1,15 @@
+import gc
+import os
+import warnings
+
+
+def show(message, category, *args, **kwargs):
+    print("directory", category.__name__, flush=True)
+
+
+gc.set_threshold(0)
+warnings.showwarning = show
+warnings.simplefilter("always", ResourceWarning)
+cycle = [os.scandir(".")]
+cycle.append(cycle)
+del cycle

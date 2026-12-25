@@ -1,0 +1,11 @@
+import os
+import sys
+
+
+class Late:
+    def __del__(self, write=os.write, state=sys):
+        write(1, b"sys cleared\n" if state.stdout is None else b"early\n")
+
+
+sys.keep = Late()
+sys.keep.self = sys.keep

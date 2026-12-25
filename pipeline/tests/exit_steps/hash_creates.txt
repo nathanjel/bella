@@ -1,0 +1,21 @@
+import gc
+import sys
+
+
+class Late:
+    def __del__(self):
+        print("created while removing modules", flush=True)
+
+
+class Key:
+    def __hash__(self):
+        if sys.is_finalizing():
+            item = Late()
+            item.cycle = item
+            print("hash", gc.get_stats()[2]["collections"] > before, flush=True)
+        return 101
+
+
+gc.set_threshold(0)
+before = gc.get_stats()[2]["collections"]
+sys.modules[Key()] = sys

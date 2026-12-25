@@ -1,0 +1,26 @@
+import atexit
+import gc
+import sys
+
+
+def observe(name):
+    print(name, len(gc.get_count()), len(gc.get_stats()), bool(gc.garbage),
+          gc.get_stats()[2]["collections"] > before, flush=True)
+
+
+def callback(phase, info):
+    print(phase, info["generation"], sys.is_finalizing(), flush=True)
+    if phase == "stop":
+        gc.callbacks.clear()
+
+
+class Held:
+    def __del__(self):
+        observe("del")
+
+
+gc.set_threshold(0)
+before = gc.get_stats()[2]["collections"]
+held = Held()
+atexit.register(observe, "handler")
+gc.callbacks.append(callback)

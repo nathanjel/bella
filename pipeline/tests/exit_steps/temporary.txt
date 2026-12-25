@@ -1,0 +1,12 @@
+import os
+import weakref
+
+
+class Lock:
+    pass
+
+
+handle = Lock()
+with open("trace", "w") as stream:
+    stream.write("held")
+cleanup = weakref.finalize(handle, os.unlink, "trace")

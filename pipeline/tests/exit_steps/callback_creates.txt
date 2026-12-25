@@ -1,0 +1,17 @@
+import gc
+
+
+class Late:
+    def __del__(self):
+        print("created by callback", flush=True)
+
+
+def callback(phase, info):
+    if phase == "stop":
+        item = Late()
+        item.cycle = item
+        gc.callbacks.clear()
+
+
+gc.set_threshold(0)
+gc.callbacks.append(callback)

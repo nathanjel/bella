@@ -1,0 +1,19 @@
+import gc
+import sys
+
+
+class Bad:
+    def __del__(self):
+        raise ValueError(19)
+
+
+def hook(arg):
+    print("ignored", arg.exc_type.__name__, arg.exc_value.args, flush=True)
+
+
+gc.set_threshold(0)
+sys.unraisablehook = hook
+x = Bad()
+x.cycle = x
+del x
+sys.exit(7)

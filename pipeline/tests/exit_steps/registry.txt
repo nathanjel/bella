@@ -1,0 +1,16 @@
+import codecs
+import os
+
+
+class Last:
+    def __del__(self, write=os.write):
+        write(1, b"codec released\n")
+
+
+def search(name):
+    return None
+
+
+codecs.register(search)
+held = Last()
+held.self = held

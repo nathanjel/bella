@@ -1,0 +1,15 @@
+import os
+import sys
+
+
+class Out:
+    closed = False
+
+    def flush(self):
+        os.write(1, b"late\n" if sys.is_finalizing() else b"early\n")
+        raise ValueError(3)
+
+
+sys.unraisablehook = lambda arg: os.write(1, b"ignored\n")
+sys.stdout = Out()
+sys.exit(5)

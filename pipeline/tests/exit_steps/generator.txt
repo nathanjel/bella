@@ -1,0 +1,22 @@
+import gc
+
+
+class Scope:
+    def __enter__(self):
+        print("enter")
+
+    def __exit__(self, typ, value, tb):
+        print("exit", typ is GeneratorExit, flush=True)
+
+
+def suspended():
+    with Scope():
+        try:
+            yield 1
+        finally:
+            print("finally", flush=True)
+
+
+gc.set_threshold(0)
+it = suspended()
+print(next(it))

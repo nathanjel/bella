@@ -1,0 +1,29 @@
+import gc
+import os
+import sys
+import weakref
+
+
+class Plain:
+    pass
+
+
+gc.set_threshold(0)
+before = gc.get_stats()[2]["collections"]
+obj = Plain()
+obj.self = obj
+ref = weakref.ref(obj)
+del obj
+armed = False
+
+
+class Key(str):
+    def __hash__(self, base=str.__hash__, stats=gc.get_stats, write=os.write):
+        if armed:
+            write(1, b"gone\n" if ref() is None else b"live\n")
+            write(1, b"two\n" if stats()[2]["collections"] == before + 2 else b"other\n")
+        return base(self)
+
+
+sys.__dict__[Key("_observe")] = 1
+armed = True

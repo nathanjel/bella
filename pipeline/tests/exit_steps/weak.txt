@@ -1,0 +1,13 @@
+import gc
+import weakref
+
+
+class Target:
+    pass
+
+
+gc.set_threshold(0)
+obj = Target()
+obj.cycle = obj
+handle = weakref.ref(obj, lambda ref: print("weak", ref() is None, flush=True))
+del obj
