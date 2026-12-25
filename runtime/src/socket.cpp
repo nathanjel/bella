@@ -647,7 +647,7 @@ void address_arg(Socket* s, Obj value, const std::string& caller) {
                 if (a.npos > 2) flow = bitfield_arg<32>(a.pos(2));
                 if (a.npos > 3) bitfield_arg<32>(a.pos(3));
             } catch (const PyError& e) {
-                if (!is_subclass(type_of(e.exc.get()), exception_class("OverflowError"))) throw;
+                if (!is_subclass(type_of(e.exc.get()), exception_class("OverflowError"))) rethrow(e);
                 raise_new("OverflowError", caller + "(): port must be 0-65535.");
             }
             // setipaddr handles broadcast and numeric addresses locally. Other
@@ -672,7 +672,7 @@ void address_arg(Socket* s, Obj value, const std::string& caller) {
                 for (std::size_t i = 1; i < std::min<std::size_t>(a.npos, 4); ++i) c_int_arg(a.pos(i));
                 if (a.npos == 5) { Buffer hardware(a.pos(4)); }
             } catch (const PyError& e) {
-                if (!is_subclass(type_of(e.exc.get()), exception_class("OverflowError"))) throw;
+                if (!is_subclass(type_of(e.exc.get()), exception_class("OverflowError"))) rethrow(e);
                 raise_new("OverflowError", caller + "(): address argument out of range");
             }
             deferred(caller);  // SIOCGIFINDEX precedes the hardware length and protocol checks.
