@@ -606,7 +606,7 @@
    }
   },
   "1c": {
-   "modules": 35,
+   "modules": 37,
    "list": {
     "_interpreters": "mapped",
     "_signal": "core",
@@ -626,6 +626,8 @@
     "optparse": "compiled",
     "pprint": "compiled",
     "secrets": "compiled",
+    "select": "mapped",
+    "selectors": "compiled",
     "signal": "compiled",
     "socket": "shim",
     "string.templatelib": "compiled",

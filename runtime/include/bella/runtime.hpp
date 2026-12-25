@@ -741,6 +741,8 @@ void fill_string(Module* m);                      // and runtime/prelude/_string
 void fill_stat(Module* m);                        // and runtime/prelude/_stat.py
 void fill_functools(Module* m);                   // and runtime/prelude/_functools.py
 void fill_errno(Module* m);                       // and runtime/prelude/errno.py
+void fill_select(Module* m);                      // runtime/src/select.cpp
+std::size_t select_object_size(const Object* o);
 bool unicode_is_decimal(std::uint32_t ch);        // runtime/src/unicode.cpp: Py_UNICODE_ISDECIMAL and its kin
 bool unicode_is_space(std::uint32_t ch);
 bool unicode_is_linebreak(std::uint32_t ch);

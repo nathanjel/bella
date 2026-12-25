@@ -82,7 +82,7 @@ for sample in (zlib.compressobj(), zlib.decompressobj(), _struct.iter_unpack("b"
                _string.formatter_field_name_split("a")[1], posix.scandir("."), iter(_collections.OrderedDict()),
                _collections.OrderedDict().keys(), _collections.OrderedDict().values(), _collections.OrderedDict().items(),
                itertools.tee([1])[0], next(itertools.groupby([1]))[1], _functools.cmp_to_key(len)(1), _csv.reader([]),
-               _csv.writer(sys.stdout)):
+               _csv.writer(sys.stdout), select.poll()):
     reach(sample)
 '''
 

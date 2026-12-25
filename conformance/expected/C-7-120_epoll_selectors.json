@@ -1,0 +1,12 @@
+{
+ "case": "C-7-120_epoll_selectors.py",
+ "clause": "C-7-120",
+ "spec": "section 7 (concurrency, process and signals)",
+ "status": "P1",
+ "source": "Modules/selectmodule.c (pyEpoll_Object, pyepoll_internal_ctl, select_epoll_poll_impl), Lib/selectors.py",
+ "recorded_with": "3.15.2",
+ "authoritative": true,
+ "stdout": "constructor ValueError ValueError OSError OverflowError\nopen False False True\ntype ['__doc__', '__enter__', '__exit__', '__getattribute__', '__module__', '__new__', 'close', 'closed', 'fileno', 'fromfd', 'modify', 'poll', 'register', 'unregister'] TypeError\ninvalid ValueError OverflowError ValueError FileNotFoundError ENOENT\ninitial [] FileExistsError EEXIST\nonce True []\nagain True True b'a'\nabsent [] FileNotFoundError ENOENT\nclosed True ValueError ValueError ValueError ValueError ValueError ValueError\nstill True\ndefault True\nSelectSelector []\nkey True True True read True\nduplicate KeyError []\nwriter 2 True\nremoved True 1\nmodified True True both\nsignal True b'x'\nabsent KeyError KeyError KeyError 0\nclosed True RuntimeError\nPollSelector []\nkey True True True read True\nduplicate KeyError []\nwriter 2 True\nremoved True 1\nmodified True True both\nsignal True b'x'\nabsent KeyError KeyError KeyError 0\nclosed True RuntimeError\nEpollSelector []\nkey True True True read True\nduplicate KeyError []\nwriter 2 True\nremoved True 1\nmodified True True both\nsignal True b'x'\nabsent KeyError KeyError KeyError 0\nclosed True RuntimeError\n",
+ "stderr": "",
+ "exit_code": 0
+}

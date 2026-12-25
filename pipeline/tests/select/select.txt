@@ -1,0 +1,97 @@
+import os, select, warnings, errno
+r,w = os.pipe()
+os.write(w, b".")
+class FD:
+    def __init__(self, value): self.value = value
+    def fileno(self):
+        if self.value is None: raise RuntimeError
+        return self.value
+class Index:
+    def __index__(self): return 0
+    def __float__(self): raise AssertionError
+class Float:
+    def __float__(self): return 0.0
+class Lost:
+    def __index__(self): raise TypeError("index")
+class Mutate:
+    def fileno(self):
+        source.clear()
+        source.extend((r,r))
+        return r
+def show(*args, **kw):
+    try:
+        print([len(row) for row in select.select(*args, **kw)])
+    except OSError as e:
+        print(type(e).__name__, errno.errorcode[e.errno])
+    except Exception as e:
+        print(type(e).__name__, e.args)
+print(list(vars(select)), select.select.__module__, select.select.__self__ is select,
+      select.select.__doc__, select.select.__text_signature__)
+for n in range(7):
+    show(*([[r]] * n))
+show([r], [], [], timeout=0)
+for i in range(3):
+    for seq in (None, 42, [r]*1024, [r]*1025, (r,r), iter([r]), (x for x in [r]), ""):
+        args = [[],[],[],0]
+        args[i] = seq
+        show(*args)
+    for fd in (r, -1, 1024, 2**31, 2**70, Index(), None, 1.0, "x"):
+        for o in (fd, FD(fd)):
+            args = [[],[],[],0]
+            args[i] = [o]
+            show(*args)
+    source = [Mutate(), -1]
+    args = [[],[],[],0]
+    args[i] = source
+    show(*args)
+for t in (None, 0, False, 0.0, 0.00000000001, -1e-12, -1, -0.0, 1e20, 2**100, float("nan"),
+          float("inf"), "s", 1j, Index(), Float(), Lost()):
+    show([r], [], [], t)
+    show([FD(None)], [], [], t)
+with warnings.catch_warnings():
+    warnings.simplefilter("error")
+    show([False], [], [], 0)
+os.close(r)
+os.close(w)
+show([r], [], [], 0)
+
+# Lists can shrink during fileno. A generator first runs to completion.
+r,w = os.pipe()
+class Watched:
+    def __init__(self, label, value):
+        self.label = label
+        self.value = value
+    def fileno(self):
+        print("get", self.label)
+        return self.value
+    def __del__(self): print("drop", self.label)
+def produce(label, value):
+    for i in range(3):
+        print("yield", label, i)
+        yield Watched(label + str(i), value)
+for invalid in range(4):
+    show(*(produce(k, -1 if i == invalid else r) for i,k in enumerate("rwx")), 0)
+class BadIter:
+    def __iter__(self): raise TypeError("iter")
+class BadNext:
+    def __iter__(self):
+        yield r
+        raise TypeError("next")
+class NoMethod:
+    @property
+    def fileno(self): raise AttributeError
+class BadMethod:
+    @property
+    def fileno(self): raise ArithmeticError
+class TooLarge:
+    def __index__(self): raise OverflowError
+class Sub(float):
+    def __index__(self): return -1
+for obj in [BadIter(), BadNext(), [NoMethod()], [BadMethod()], [FD(True)]]:
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        show([], [], obj, 0)
+for t in [TooLarge(), Sub(0), 9223372036, 9223372037, 9223372036.854776]:
+    show([], [w], [], t)
+os.close(r)
+os.close(w)

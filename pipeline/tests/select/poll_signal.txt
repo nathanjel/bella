@@ -1,0 +1,20 @@
+import os, signal, select
+r,w = os.pipe()
+p = select.poll()
+p.register(r)
+def handler(*args):
+    for timeout in ("bad", 0):
+        try: p.poll(timeout)
+        except Exception as e: print(type(e).__name__,e.args)
+    p.modify(r, 0)
+    os.write(w, b".")
+def stop(*args):
+    raise ArithmeticError
+for fn in [stop, handler]:
+    signal.signal(signal.SIGALRM,fn)
+    signal.setitimer(signal.ITIMER_REAL,0.02)
+    try: print("ready",p.poll(5000) == [(r,select.POLLIN)])
+    except ArithmeticError: print("raised")
+    print("next",p.poll(0))
+os.close(r)
+os.close(w)

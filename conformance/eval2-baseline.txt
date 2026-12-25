@@ -175,6 +175,9 @@ C-7-110_the_character_map_codecs.py
 C-7-111_utf_7.py
 C-7-112_the_codecs_written_in_python.py
 C-7-113_a_buffer_over_a_raw_of_the_programs.py
+C-7-118_select.py
+C-7-119_poll.py
+C-7-120_epoll_selectors.py
 C-7-127_concurrent_futures.py
 C-7-10_files_and_os.py
 C-7-11_process_signals_gc.py

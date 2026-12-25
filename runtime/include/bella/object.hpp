@@ -131,6 +131,7 @@ enum class Kind : std::uint8_t {
     Singleton, Bool, BigInt, Float, Tuple, List, Cell, PyFunction, Builtin, Method, Module,
     Range, Iterator, Traceback, Native, GetSet, Slice, Proxy, Set, DictView, Super, IntInstance, FloatInstance, Complex, ComplexInstance, Generator, LazyImport, AbcData, Bytes, ByteArray, CodeKind, Frame,
     CallableIterator,
+    Poll, Epoll,                                  // selectmodule.c: final types with only native descriptors
     // the runtime's own objects whose types a program's class may derive from (extensible_kind): their structs derive from Extensible
     Reversed, Enumerate, Zip, Map, Filter,
     Product, Permutations, Combinations, Chain, Pairwise, FilterFalse,
@@ -176,6 +177,7 @@ constexpr bool container_kind(Kind kind) {
     switch (kind) {
         case Kind::Str: case Kind::Singleton: case Kind::Bool: case Kind::BigInt: case Kind::Float: case Kind::Range:
         case Kind::Complex: case Kind::Bytes: case Kind::ByteArray: case Kind::CodeKind: case Kind::Marker:
+        case Kind::Poll: case Kind::Epoll:
             return false;
         default:
             return true;

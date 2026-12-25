@@ -1,0 +1,12 @@
+{
+ "case": "C-7-118_select.py",
+ "clause": "C-7-118",
+ "spec": "section 7 (concurrency, process and signals)",
+ "status": "P1",
+ "source": "Modules/selectmodule.c (seq2set, set2list, select_select_impl), Objects/fileobject.c, Python/pytime.c",
+ "recorded_with": "3.15.2",
+ "authoritative": true,
+ "stdout": "module True True ['EPOLLERR', 'EPOLLET', 'EPOLLHUP', 'EPOLLIN', 'EPOLLMSG', 'EPOLLONESHOT', 'EPOLLOUT', 'EPOLLPRI', 'EPOLLRDBAND', 'EPOLLRDHUP', 'EPOLLRDNORM', 'EPOLLWAKEUP', 'EPOLLWRBAND', 'EPOLLWRNORM', 'EPOLL_CLOEXEC', 'PIPE_BUF', 'POLLERR', 'POLLHUP', 'POLLIN', 'POLLMSG', 'POLLNVAL', 'POLLOUT', 'POLLPRI', 'POLLRDBAND', 'POLLRDHUP', 'POLLRDNORM', 'POLLWRBAND', 'POLLWRNORM', '__doc__', '__loader__', '__name__', '__package__', '__spec__', 'epoll', 'error', 'poll', 'select']\nempty ([], [], [])\ninitial True True []\none True\nboth True\ndrain b'a' b'b'\nTypeError\nTypeError\nLookupError\nTypeError\nValueError\nTypeError\nOverflowError\nValueError\nValueError\nValueError\nTypeError\nValueError\nOverflowError\nretry True b'x'\nraised\nOSError EBADF\n",
+ "stderr": "",
+ "exit_code": 0
+}

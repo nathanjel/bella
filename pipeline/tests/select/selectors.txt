@@ -1,0 +1,40 @@
+import os, selectors, signal
+print(selectors.DefaultSelector is selectors.EpollSelector)
+R,W = selectors.EVENT_READ,selectors.EVENT_WRITE
+class File:
+    def __init__(self,n): self.n=n
+    def fileno(self):return self.n
+    def __repr__(self):return "File"
+def interrupted(*args): raise InterruptedError
+def stop(*args): raise RuntimeError
+def wake(*args): os.write(w,b"x")
+for cls in (selectors.SelectSelector,selectors.PollSelector,selectors.EpollSelector,selectors.DefaultSelector):
+    print(cls.__name__)
+    r,w=os.pipe()
+    file=File(r)
+    with cls() as sel:
+        for fd in [-1,object(),File(-1),file]:
+            for events in [0,R,W,4]:
+                try:
+                    key=sel.register(fd,events,"data")
+                    print("key",key.fileobj is fd, sel.get_map()[key.fd] is key)
+                    sel.unregister(fd)
+                except Exception as e: print(type(e).__name__)
+        sel.register(file,R)
+        for t in (0,-1,0.00001,"bad"):
+            try: print("empty",sel.select(t))
+            except Exception as e:print(type(e).__name__)
+        for handler in (interrupted,stop,wake):
+            signal.signal(signal.SIGALRM,handler)
+            signal.setitimer(signal.ITIMER_REAL,0.02)
+            try:
+                print("wake",[(key.fileobj is file,events==R) for key,events in sel.select(3)])
+            except RuntimeError:print("raised")
+        print(os.read(r,1))
+        os.close(w)
+        print("eof",sel.select(0)==[(sel.get_key(file),R)])
+        os.close(r)
+        file.n=-1
+        print("closed file",sel.unregister(file).fd == r)
+    sel.close()
+    print("map",sel.get_map() is None)

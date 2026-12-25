@@ -1,0 +1,16 @@
+import errno, os, select
+# poll.modify of a descriptor that is not registered sets the C library's errno before it raises, and epoll.fromfd of a
+# number below -1 reports the errno it finds without a system call (review A135, its one finding)
+r, w = os.pipe()
+p = select.poll()
+p.poll(0)
+try:
+    p.modify(r, 1)
+except OSError as e:
+    print("modify", type(e).__name__, errno.errorcode.get(e.errno))
+try:
+    select.epoll.fromfd(-2)
+except OSError as e:
+    print("fromfd", type(e).__name__, errno.errorcode.get(e.errno))
+os.close(r)
+os.close(w)

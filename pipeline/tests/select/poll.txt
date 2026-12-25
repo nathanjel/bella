@@ -1,0 +1,52 @@
+import os, select, gc, weakref, errno
+r,w = os.pipe()
+p = select.poll()
+cls = type(p)
+def show(f, *args, **kw):
+    try:
+        answer = f(*args, **kw)
+        if isinstance(answer, list):
+            print("ready", [(fd == w, events == select.POLLOUT) for fd,events in answer])
+        else: print(type(answer).__name__)
+    except OSError as e: print(type(e).__name__, errno.errorcode[e.errno])
+    except KeyError as e: print("KeyError", e.args == (r,))
+    except Exception as e: print(type(e).__name__, e.args)
+print(cls.__name__, cls.__qualname__, cls.__module__, cls.__doc__, list(vars(cls)))
+print(gc.is_finalized(p), weakref.getweakrefs(p))
+for f, args in [(cls, ()), (type, ("Child",(cls,),{})), (weakref.ref,(p,)), (object.__new__,(cls,)),
+                (setattr,(cls,"x",3)), (setattr,(p,"x",3)), (select.poll, (1,)), (select.poll, ())]:
+    show(f,*args)
+show(select.poll, x=1)
+class FD:
+    def __init__(self,value): self.value=value
+    def fileno(self):
+        if self.value is None: raise LookupError
+        return self.value
+class Index:
+    def __index__(self): return select.POLLIN
+class Float:
+    def __float__(self): return 1e-12
+class Bad:
+    def __index__(self): raise RuntimeError
+for m in (p.register,p.modify,p.unregister,p.poll):
+    print(m.__name__, m.__doc__, m.__text_signature__)
+    show(m,x=1)
+    for count in range(4):
+        if m.__name__ == 'poll' and count < 2: continue
+        show(m,*([r]*count))
+    if m.__name__ != 'poll':
+        for fd in [-1,2**70,None,1j,Index(),r]:
+            for obj in [fd,FD(fd)]:
+                show(m,obj,*([select.POLLIN] if m.__name__=='modify' else []))
+show(p.unregister, FD(r))
+show(p.modify, FD(r), select.POLLIN)
+for mask in [None,-1,0,1.0,65535,65536,2**100,-2**100,False,Index(),Bad()]:
+    for f in [p.register,p.modify]:
+        show(f,r,mask)
+        show(f,-1,mask)
+p.register(w)
+for t in [None,True,0.0,0.00000001,-0.01,-1,2**32,-2**32,9223372036854,9223372036855,
+          2**64, float("nan"),float("inf"),1j,"t",Index(),Bad(),Float()]:
+    show(p.poll,t)
+os.close(r)
+os.close(w)

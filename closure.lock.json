@@ -62,6 +62,8 @@
   "signal",
   "atexit",
   "gc",
+  "select",
+  "selectors",
   "hashlib",
   "hmac",
   "secrets",
@@ -89,7 +91,7 @@
    "nt"
   ]
  },
- "module_count": 271,
+ "module_count": 273,
  "errors": [],
  "notes": [],
  "unsupported_functions": {
@@ -8723,6 +8725,74 @@
      "target": "random",
      "cls": "eager",
      "line": 18,
+     "func": ""
+    }
+   ]
+  },
+  "select": {
+   "name": "select",
+   "kind": "builtin",
+   "status": "mapped",
+   "reached_by": null,
+   "dynamic_unknown_lines": [],
+   "path": null,
+   "edges": []
+  },
+  "selectors": {
+   "name": "selectors",
+   "kind": "source",
+   "status": "compiled",
+   "reached_by": null,
+   "dynamic_unknown_lines": [],
+   "path": "selectors.py",
+   "edges": [
+    {
+     "importer": "selectors",
+     "target": "abc",
+     "cls": "eager",
+     "line": 8,
+     "func": ""
+    },
+    {
+     "importer": "selectors",
+     "target": "collections",
+     "cls": "eager",
+     "line": 9,
+     "func": ""
+    },
+    {
+     "importer": "selectors",
+     "target": "collections",
+     "cls": "eager",
+     "line": 10,
+     "func": ""
+    },
+    {
+     "importer": "selectors",
+     "target": "collections.abc",
+     "cls": "eager",
+     "line": 10,
+     "func": ""
+    },
+    {
+     "importer": "selectors",
+     "target": "math",
+     "cls": "eager",
+     "line": 11,
+     "func": ""
+    },
+    {
+     "importer": "selectors",
+     "target": "select",
+     "cls": "eager",
+     "line": 12,
+     "func": ""
+    },
+    {
+     "importer": "selectors",
+     "target": "sys",
+     "cls": "eager",
+     "line": 13,
      "func": ""
     }
    ]

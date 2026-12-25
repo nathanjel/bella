@@ -1,0 +1,18 @@
+import signal, os, select, time
+r,w = os.pipe()
+def wake(*args):
+    os.write(w, b"x")
+def stop(*args):
+    raise RuntimeError
+def expire(*args):
+    time.sleep(0.06)
+    os.write(w, b"x")
+for handler, timeout in [(wake, None), (wake, 5), (stop, 5), (expire, 0.04)]:
+    signal.signal(signal.SIGALRM, handler)
+    signal.setitimer(signal.ITIMER_REAL, 0.01)
+    try:
+        print(select.select([r], [], [], timeout)[0] == [r], os.read(r, 1))
+    except RuntimeError:
+        print("handler")
+os.close(r)
+os.close(w)

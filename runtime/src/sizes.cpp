@@ -112,6 +112,7 @@ std::size_t own_size(Obj v) {
         case Kind::Super: return sizeof(SuperObject);
         case Kind::LazyImport: return sizeof(LazyImport);
         case Kind::AbcData: return abc_data_size(o);
+        case Kind::Poll: case Kind::Epoll: return select_object_size(o);
         case Kind::CodeKind: return sizeof(CodeObject);   // the code's record is the compiled program's, shared by its functions
         case Kind::Frame: return sizeof(FrameObject) + heap(static_cast<const FrameObject*>(o)->values);
         case Kind::Generator: {

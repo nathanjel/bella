@@ -1,0 +1,111 @@
+import os, select, errno, warnings, weakref, signal
+r,w = os.pipe()
+E = select.epoll
+def show(fn, *args, **kw):
+    try:
+        answer = fn(*args, **kw)
+        if isinstance(answer, E):
+            print("epoll", answer.closed)
+        elif isinstance(answer, list):
+            print("events", [(fd == w, mask == select.EPOLLOUT) for fd,mask in answer])
+        elif isinstance(answer, int):
+            print("int", answer >= 0)
+        else:
+            print(type(answer).__name__)
+    except OSError as e:
+        print(type(e).__name__, errno.errorcode[e.errno] if e.errno else e.args)
+    except Exception as e:
+        print(type(e).__name__, e.args)
+class Index:
+    def __index__(self): return 1
+class FD:
+    def fileno(self): return r
+class Float:
+    def __float__(self): return 0.0000001
+class Error:
+    def __index__(self): raise LookupError
+print(list(vars(E)), E.__module__, E.__qualname__, E.__doc__, E.closed.__doc__)
+for hint in [-1,0,-2,1,2**40,1.0,Index(),Error()]:
+    for flags in [0,select.EPOLL_CLOEXEC,1,-1,2**40,None,Error()]:
+        show(E,hint,flags=flags)
+show(E,flags=select.EPOLL_CLOEXEC)
+show(E,1,sizehint=1)
+show(E.__new__,E)
+show(E.__new__,1)
+show(object.__new__,E)
+show(type,"Child",(E,),{})
+show(E.fromfd,FD())
+show(E.fromfd,-1)
+show(E.fromfd,2**63)
+e=E()
+show(weakref.ref,e)
+show(setattr,e,'closed',True)
+show(e.register,e)
+show(e.register,FD(),select.EPOLLIN)
+show(e.register,r)
+show(e.unregister,fd=FD())
+show(e.unregister,FD())
+show(e.modify,r,0)
+for f in [E, E.fromfd, e.close, e.fileno, e.register, e.unregister, e.modify, e.poll, e.__enter__, e.__exit__]:
+    for kw in [{"x":1},{"fd":None,"x":1}]: show(f,**kw)
+    show(f,0,0,0,0)
+for f in [e.register, e.modify, e.unregister]:
+    show(f)
+    show(f,fd=-1)
+    show(f,fd=Index())
+    show(f,fd=r,eventmask=Error())
+    show(f,r,fd=r)
+e.register(w)
+for t in [None,False,0,0.01,-1,-0.0000001, -2147483.648,2147483.647,2147483.648,
+          -2147483.65,2**50, float("inf"),float("nan"),1j,"t",Index(),Error(),Float()]:
+    for count in [-1,-2,0,1,2**40,Index(),Error(),1.0]:
+        show(e.poll,timeout=t,maxevents=count)
+for mask in [-2**80,-2**31-1,-2**31,-1,0,1,2**32-1,2**32,2**70+1,Index(),1.0,Error()]:
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        show(e.modify,w,mask)
+        print([event.category.__name__ for event in caught])
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        show(e.modify,w,mask)
+e.close()
+print(e.closed)
+for f in [e.register,e.modify]:
+    for fd in [-1,None,FD()]:
+        for mask in [None,1]: show(f,fd,mask)
+for f in [e.close,e.__enter__,e.__exit__,e.fileno]: show(f)
+show(e.poll,"bad",0)
+show(e.poll,None,"bad")
+show(e.unregister,r)
+with E() as ep:
+    alias = E.fromfd(ep.fileno())
+    alias.close()
+    print(ep.closed, alias.closed)
+    show(ep.close)
+    print(ep.closed)
+ep=E()
+fd=ep.fileno()
+del ep
+show(os.fstat,fd)
+with E() as ep:
+    ep.register(r)
+    os.close(r)
+    show(ep.unregister,r)
+os.close(w)
+
+# A small negative fraction rounds to zero milliseconds. If it blocks, wake
+# the call and report the unexpected signal. If the handler closes the epoll
+# descriptor during a positive wait the retry must see the closed descriptor.
+def stop(*args):
+    raise RuntimeError
+def close(*args):
+    ep.close()
+with E() as ep:
+    signal.signal(signal.SIGALRM,stop)
+    signal.setitimer(signal.ITIMER_REAL,1)
+    show(ep.poll,-0.0001)
+    signal.setitimer(signal.ITIMER_REAL,0)
+    signal.signal(signal.SIGALRM,close)
+    signal.setitimer(signal.ITIMER_REAL,0.02)
+    show(ep.poll,3)
+    print(ep.closed)
