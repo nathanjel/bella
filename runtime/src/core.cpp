@@ -1596,6 +1596,26 @@ void SeqEnd::list_miss() {
     });
 }
 
+void LocalRaise::prepare(Obj exc) {
+    chain_exception(exc);
+    error.emplace(Ref::share(exc));
+}
+
+void LocalRaise::index_error(const char* type) {
+    message_error("IndexError", std::string(type) + " index out of range", [this](Obj exc) { prepare(exc); });
+}
+
+void LocalRaise::propagate() {
+    if (slow) {
+        detail::raising() = slow->exc.get();
+        detail::raising_owner() = slow;
+        std::rethrow_exception(saved);
+    }
+    // Arrival has recorded this frame. Do not chain again or use the copying
+    // constructor, which would leave raising_owner pointing into this slot.
+    throw PyError(std::move(error->exc), error->recorded);
+}
+
 void raise_new(const char* type, const std::string& message) { raise_message(type, message); }
 
 // index_in (ops.cpp): keep the string temporary here too, so its destruction shares
@@ -1605,11 +1625,19 @@ void raise_new(const char* type, const std::string& message) { raise_message(typ
 }
 
 // ---- attribute errors carry name and obj (CPython 3.10+) ----
-void raise_attribute_error(Obj obj, const Str* name, const std::string& message) {
+static Ref make_attribute_error(Obj obj, const Str* name, const std::string& message) {
     Ref exc = invoke(Obj::of(exception_class("AttributeError")), {str_new(message).get()});
     set_exception_field(exc.get(), "name", Obj::of(name));
     set_exception_field(exc.get(), "obj", obj);
+    return exc;
+}
+void raise_attribute_error(Obj obj, const Str* name, const std::string& message) {
+    Ref exc = make_attribute_error(obj, name, message);
     raise_here(exc.get());
+}
+void LocalRaise::attribute_error(Obj obj, const Str* name, const std::string& message) {
+    Ref exc = make_attribute_error(obj, name, message);
+    prepare(exc.get());
 }
 
 bool is_subclass(ClassObject* c, ClassObject* base) {   // PyType_IsSubtype: is_subtype_with_mro
@@ -1637,7 +1665,7 @@ Ref instantiate(Obj cls) {
 }
 }  // namespace
 
-void raise_type(Obj value, Obj cause, bool has_cause) {
+static Ref normalize_raise(Obj value, Obj cause, bool has_cause) {
     // do_raise: the exception made or taken first, then the cause: an exception class is called,
     // an instance taken, None clears it; anything else is a TypeError. Either way the cause sets
     // __suppress_context__ (PyException_SetCause).
@@ -1653,7 +1681,15 @@ void raise_type(Obj value, Obj cause, bool has_cause) {
         set_exception_field(exc.get(), "__suppress_context__", boolean(true));
         set_exception_field(exc.get(), "__cause__", fixed.get());
     }
+    return exc;
+}
+void raise_type(Obj value, Obj cause, bool has_cause) {
+    Ref exc = normalize_raise(value, cause, has_cause);
     raise_here(exc.get());
+}
+void LocalRaise::raise_type(Obj value, Obj cause, bool has_cause) {
+    Ref exc = normalize_raise(value, cause, has_cause);
+    prepare(exc.get());
 }
 
 void check_except_type_valid(Obj spec) {         // _PyEval_CheckExceptTypeValid: a class, or a tuple whose items each are one

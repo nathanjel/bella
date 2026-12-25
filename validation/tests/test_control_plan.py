@@ -404,3 +404,30 @@ def test_genexpr_helper_does_not_survive_the_loop(body: str) -> None:
     """RL-1433. An exhausted loop cannot own a helper at the next suspension."""
     with patch.dict("os.environ", BELLA_CHECK_LAYOUT="on"):
         build.to_cpp("def f(a):\n" + indent(body, "    ") + "\n", "control.py", "bella::m_main")
+
+
+@pytest.mark.parametrize("operation", ["return a[b]", "return a.x", "raise a", "raise a from b"])
+def test_local_status_mutations(operation: str) -> None:
+    body = f"try: {operation}\nexcept LookupError: return c"
+    (inp, plan), = plans(body, BELLA_LOCAL_RAISE="on")
+    (site, t), = plan.native.tries.items()
+    edge, = t.local
+    for changed in ((), (edge, edge), (replace(edge, at=edge.at + 1),),
+                    (replace(edge, kind="wrong"),), (replace(edge, owners=(999,)),)):
+        bad = replace(plan.native, tries={site: replace(t, local=changed)})
+        with pytest.raises(InvalidControl):
+            check(inp, replace(plan, native=bad))
+    (off, ordinary), = plans(body, BELLA_LOCAL_RAISE="off")
+    with pytest.raises(InvalidControl):
+        check(inp, ordinary)
+    with pytest.raises(InvalidControl):
+        check(off, plan)
+
+
+def test_local_status_sweep() -> None:
+    (inputs, plan), = plans("try: return a[b].x\nexcept c as e: return e", BELLA_LOCAL_RAISE="on")
+    (site, t), = plan.native.tries.items()
+    assert len(t.local) == 2
+    for bad in _damage(t):
+        with pytest.raises(InvalidControl):
+            check(inputs, replace(plan, native=replace(plan.native, tries={site: bad})))

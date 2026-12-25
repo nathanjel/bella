@@ -161,7 +161,8 @@ class Cursor:
         if self.src.looks and isinstance(op, G.Yield):
             self.expect(Action("poll"))
 
-    def block(self, p: Path, body: tuple[G.Stmt, ...], bits: tuple[bool, ...], flat_match: bool = False) -> None:
+    def block(self, p: Path, body: tuple[G.Stmt, ...], bits: tuple[bool, ...], flat_match: bool = False,
+              local: tuple[C.LocalEdge, ...] = ()) -> None:
         if not body:
             return
         b = self.c.blocks[p]
@@ -196,7 +197,16 @@ class Cursor:
                 self.expect(Action("refs", items=late))
             s, path = body[i], (*p, i)
             site = path, bits
-            if isinstance(s, G.Try):
+            transfer = next((e for e in local if e.at == i), None)
+            if transfer:
+                if isinstance(s, G.Raise):
+                    self.expect(Action("local-" + transfer.kind, p[:-1], args=(self.read(s.exc), self.read(s.cause))))
+                else:
+                    row = self.src.operations.rows[path]
+                    args = tuple(self.arg(a) for a in row.args if isinstance(a, Arg))
+                    assert row.dest
+                    self.expect(Action("local-" + transfer.kind, p[:-1], args=(row.dest, *args)))
+            elif isinstance(s, G.Try):
                 self.protected(path, s, bits)
             elif isinstance(s, (G.Raise, G.Return, G.Continue, G.Break, G.EndLoop)):
                 self.route(self.c.native.jumps[site], stmt=s)
@@ -394,8 +404,8 @@ class Cursor:
         if flat or not s.handlers:
             self.expect(Action("scope"))
         else:
-            self.expect(Action("handlers", p, int(bool(s.orelse))))
-        self.block((*p, "body"), s.body, bits)
+            self.expect(Action("local-handlers" if t.local else "handlers", p, int(bool(s.orelse))))
+        self.block((*p, "body"), s.body, bits, local=t.local)
         if flat or not s.handlers:
             self.expect(Action("end"))
         if flat:
@@ -405,7 +415,7 @@ class Cursor:
                 self.block((*p, "orelse"), s.orelse, bits)
                 self.expect(Action("end"))
         if s.handlers:
-            self.expect(Action("skip-failure" if flat else "catch", p))
+            self.expect(Action("skip-failure" if flat else "local-catch" if t.local else "catch", p))
             self.route(t.catch, p)
             row = t.catch[0].reason if flat else 0
             if row:
@@ -418,6 +428,8 @@ class Cursor:
                 self.expect(Action("join", p))
             else:
                 self.expect(Action("end"))
+                if t.local:
+                    self.expect(Action("end"))
                 if s.orelse:
                     self.expect(Action("success", p))
                     self.block((*p, "orelse"), s.orelse, bits)

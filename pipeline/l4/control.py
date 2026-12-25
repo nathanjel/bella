@@ -183,6 +183,13 @@ class Handler:
 
 
 @dataclass(frozen=True)
+class LocalEdge:
+    at: int
+    kind: str
+    owners: tuple[int, ...]              # physical owners at failure, in unwind order
+
+
+@dataclass(frozen=True)
 class Protected:
     catch: Route                         # PyError, before matching
     handlers: tuple[Handler, ...]
@@ -194,6 +201,7 @@ class Protected:
     normal: Site | None
     cancel: Route                        # catch-all around the normal copy
     dispatch: tuple[tuple[int, Route], ...]
+    local: tuple[LocalEdge, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -322,6 +330,7 @@ class Inputs:
     eligible: bool                          # switch on and frame visible
     certificate: SequenceEnd | None
     doubles: bool = False
+    local_raise: bool = False
 
 
 _ORDERINGS = frozenset({"<", "<=", "==", "!=", ">", ">="})
@@ -444,6 +453,47 @@ def _counted_range(body: tuple[G.Stmt, ...], k: int, loads: frozenset[int]) -> i
             return j + 1 - k
         break
     return 0
+
+
+def local_raise_on() -> bool:
+    from pipeline.l4.joins import _switch
+    return _switch("BELLA_LOCAL_RAISE", "on")
+
+
+@register(PassSpec(
+    name="local-raise", source=Level.L2, target=Level.L4,
+    requires=frozenset({Fact.LAYOUT, Fact.OPERATIONS}),
+    obligations=(
+        Obligation("wf", "Select direct occurrences only, with the original lexical exception destination."),
+        Obligation("fact_sound", "Check physical owners, helper and source path against layout and operations."),
+        Obligation("semantics", "Keep dynamic matching and perform original destruction before arrival and handling."),
+        Obligation("terminates", "One finite scan of the protected suite."),
+    ), status="tested", discharge=Discharge.TESTED,
+    evidence=("pipeline/tests/test_local_raise.py", "validation/tests/test_control_plan.py", "conformance/cases/C-2-11"),
+))
+def local_edges(request: tuple[Inputs, G.Try, Path]) -> tuple[LocalEdge, ...]:
+    inp, s, p = request
+    code = inp.context.code
+    if not inp.local_raise or code.kind != "function" or s.finalbody or not s.handlers:
+        return ()
+    hidden = _hidden(code)
+    if any(h.type is None or (h.name and h.name.id in hidden) for h in s.handlers):
+        return ()  # includes the generated handlers of except* and with
+    layout = inp.context.layout
+    edges = []
+    for i, stmt in enumerate(s.body):
+        path = (*p, "body", i)
+        step = layout.steps.get(path)
+        if step is None:
+            continue
+        if isinstance(stmt, G.Raise) and stmt.exc is not None:
+            kind = "cause" if stmt.has_cause else "raise"
+        elif isinstance(stmt, G.Let) and (row := inp.operations.rows.get(path)) and row.helper in (O.H.GETITEM, O.H.GETATTR):
+            kind = row.helper.value.name
+        else:
+            continue
+        edges.append(LocalEdge(i, kind, tuple(layout.slots[n] for n in step.unwind)))
+    return tuple(edges)
 
 
 def is_in_on() -> bool:
@@ -882,8 +932,11 @@ class _Native:
             del self.stack[start:]
             self.copies = copies
             dispatch = [(k, self.leave(k)) for k in sorted(edge.reasons)]
+        local = local_edges((self.inp, s, p))
+        if local:
+            unmatched = (Event("propagate", p),)
         self.plan.tries[p, self.copies] = Protected(catch, tuple(handlers), unmatched, "success" if s.orelse else "absent",
-                                                   final, exceptional, rethrow, normal, cancel, tuple(dispatch))
+                                                   final, exceptional, rethrow, normal, cancel, tuple(dispatch), local)
 
 
 class _Generator:

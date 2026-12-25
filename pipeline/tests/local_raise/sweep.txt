@@ -1,0 +1,55 @@
+# mypy: ignore-errors
+import sys
+import weakref
+
+refs = []
+
+
+class Live:
+    def __init__(self, label):
+        self.label = label
+        refs.append(weakref.ref(self, lambda ref: print("weak", label)))
+
+    def __del__(self):
+        print("drop", self.label, type(sys.exception()).__name__)
+
+
+def make(active, name):
+    return Live(name) if active else None
+
+
+def target():
+    pass
+
+
+def show(label, e):
+    lines = []
+    t = e.__traceback__
+    while t is not None:
+        lines.append(t.tb_lineno)
+        t = t.tb_next
+    print(label, lines, type(e).__name__, type(e.__context__).__name__,
+          type(e.__cause__).__name__, e is sys.exception())
+
+
+def match():
+    print("test", type(sys.exception()).__name__)
+    return Exception
+
+
+def drive(fn):
+    for action in range(5):
+        for lifetime in range(3):
+            print(fn.__name__, action, lifetime)
+            try:
+                raise RuntimeError
+            except RuntimeError as previous:
+                try:
+                    print("result", fn(action, lifetime))
+                except BaseException as e:
+                    show("escape", e)
+                print("restored", sys.exception() is previous)
+            print("done", sys.exception())
+
+
+# ROWS

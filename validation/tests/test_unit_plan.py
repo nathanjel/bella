@@ -403,3 +403,30 @@ def test_doc_length() -> None:
     reject(pair, change(u, f, replace(f, record=replace(f.record, doc_length=None))),
            change(u, f, replace(f, record=replace(f.record, doc_length=3))),
            change(u, g, replace(g, record=replace(g.record, doc_length=3))))
+
+
+def test_local_status_stream() -> None:
+    with patch.dict("os.environ", BELLA_LOCAL_RAISE="on"):
+        pair = plan("""def f(x, y):
+    try:
+        raise x[y].error from y
+    except LookupError as e:
+        print(e)
+    try:
+        raise x
+    except TypeError:
+        pass
+""")
+    _, u = pair
+    fn = u.functions[1]
+    steps = fn.body.steps
+    kinds = set()
+    for i, a in enumerate(steps):
+        if not isinstance(a, B.Action) or not (a.kind.startswith("local-") or a.kind == "propagate"):
+            continue
+        kinds.add(a.kind)
+        for replacement in ((), (replace(a, path=()),), (replace(a, args=(Arg("unset"),)),)):
+            bad = B.Body((*steps[:i], *replacement, *steps[i+1:]))
+            reject(pair, change(u, fn, replace(fn, body=bad)))
+    assert kinds == {"local-handlers", "local-catch", "local-subscript", "local-getattr",
+                     "local-raise", "local-cause", "propagate"}

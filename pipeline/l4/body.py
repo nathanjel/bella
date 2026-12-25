@@ -180,7 +180,7 @@ class Lower:
             self.add("end")
         return Body(tuple(self.steps))
 
-    def block(self, p: Path, body: tuple[G.Stmt, ...], *, declare: bool = True) -> None:
+    def block(self, p: Path, body: tuple[G.Stmt, ...], *, declare: bool = True, local: tuple[C.LocalEdge, ...] = ()) -> None:
         if not body:
             return
         top = p == ("body",)
@@ -203,6 +203,7 @@ class Lower:
         starts = {s.at: i for i, s in enumerate(splices) if s.after}
         ends = dict(s.after for s in splices if s.after)
         misses = dict(pair for s in splices for pair in s.miss)
+        transfers = {e.at: e.kind for e in local}
         for node in block.nodes:
             i = node if isinstance(node, int) else node.at
             if i in ends:
@@ -216,7 +217,17 @@ class Lower:
             path = (*p, i)
             site = path, self.copies
             s = body[i]
-            if site in self.native.tries:
+            if i in transfers:
+                args: tuple[Arg, ...]
+                if isinstance(s, G.Raise):
+                    args = (self.atom(s.exc), self.atom(s.cause))
+                else:
+                    row = self.rows[path]
+                    x, y = row.args
+                    assert row.dest and isinstance(x, Arg) and isinstance(y, Arg)
+                    args = (row.dest, self.argument(x), self.argument(y))
+                self.add("local-" + transfers[i], p[:-1], args=args)
+            elif site in self.native.tries:
                 assert isinstance(s, G.Try)
                 t = self.native.tries[site]
                 if self.machine and site in self.machine.flat:
@@ -474,12 +485,14 @@ class Lower:
             self.add("reason", p)
             self.add("try")
         if t.catch:
-            self.add("handlers", p, int(t.otherwise == "success"))
-            self.block((*p, "body"), s.body)
-            self.add("catch", p)
+            self.add("local-handlers" if t.local else "handlers", p, int(t.otherwise == "success"))
+            self.block((*p, "body"), s.body, local=t.local)
+            self.add("local-catch" if t.local else "catch", p)
             self.events(t.catch, owner=p)
             self.chain(p, s, t)
             self.add("end")
+            if t.local:
+                self.add("end")
             if t.otherwise == "success":
                 self.add("success", p)
                 self.block((*p, "orelse"), s.orelse)

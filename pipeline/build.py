@@ -73,7 +73,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from pipeline.backend.cpp import c_bytes, c_string  # noqa: E402
-from pipeline.l4.control import is_in_on  # noqa: E402
+from pipeline.l4.control import is_in_on, local_raise_on  # noqa: E402
 from pipeline.l4.joins import check_layout_on, seq_end_on  # noqa: E402
 from pipeline.l4.layout import truths_on  # noqa: E402
 from pipeline.l4.unit import bound_on, counted_on, emit_module, entries_on, header_macros, typed_paths, views_on  # noqa: E402
@@ -1274,19 +1274,21 @@ SWITCHES: tuple[tuple[typing.Callable[[], bool], bytes], ...] = ((views_on, b"no
                                                                  (is_in_on, b"no is and in here"), (bound_on, b"no bound marks"),
                                                                  (seq_end_on, b"no sequence end"),
                                                                  (check_layout_on, b"checked L4 layout"),
-                                                                 (double_locals_on, b"no double locals"))
+                                                                 (double_locals_on, b"no double locals"),
+                                                                 (local_raise_on, b"no local raise"))
 SWITCH_NAMES: tuple[tuple[str, typing.Callable[[], bool]], ...] = (("BELLA_VIEWS", views_on), ("BELLA_COUNTED", counted_on),
                                                                    ("BELLA_ENTRIES", entries_on), ("BELLA_TRUTHS", truths_on),
                                                                    ("BELLA_IS_IN", is_in_on), ("BELLA_BOUND", bound_on),
                                                                    ("BELLA_SEQ_END", seq_end_on),
                                                                    ("BELLA_CHECK_LAYOUT", check_layout_on),
-                                                                   ("BELLA_DOUBLE_LOCALS", double_locals_on))
+                                                                   ("BELLA_DOUBLE_LOCALS", double_locals_on),
+                                                                   ("BELLA_LOCAL_RAISE", local_raise_on))
 _SWITCH_DEFAULTS = tuple(on is not check_layout_on for on, _ in SWITCHES)
 
 
 def _switches() -> tuple[bool, ...]:
     """The build's own settings of the internal switches (BELLA_VIEWS, BELLA_COUNTED, BELLA_ENTRIES, BELLA_TRUTHS, BELLA_IS_IN,
-    BELLA_BOUND, BELLA_SEQ_END, BELLA_CHECK_LAYOUT, BELLA_DOUBLE_LOCALS), in SWITCHES' order."""
+    BELLA_BOUND, BELLA_SEQ_END, BELLA_CHECK_LAYOUT, BELLA_DOUBLE_LOCALS, BELLA_LOCAL_RAISE), in SWITCHES' order."""
     return tuple(on() for on, _ in SWITCHES)
 
 

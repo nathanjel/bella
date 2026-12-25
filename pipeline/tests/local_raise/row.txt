@@ -1,0 +1,19 @@
+def NAME(action, life):
+    for turn in (1, 2):
+        try:
+            OP
+        except FORM:
+            show("caught", sys.exception())
+            if action == 0:
+                return turn
+            if action == 1:
+                break
+            if action == 2:
+                continue
+            if action == 3:
+                raise
+            raise OSError from None
+        else:
+            print("normal")
+
+drive(NAME)

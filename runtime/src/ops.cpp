@@ -1468,6 +1468,22 @@ namespace {
     return out;
 }
 }  // namespace
+Ref LocalRaise::getattr(Obj obj, const Str* name, Site* site) {
+    if (!is_kind(obj, Kind::PyFunction) || type_of(obj) != types().function)
+        return bella::getattr(obj, name, site);
+    // For this type generic_getattr's suppress only changes the final absence.
+    // Descriptor or function-dictionary errors still take getattr_site's catch.
+    try {
+        Ref out = generic_getattr(obj, name, true);
+        if (!out.get().is_unset()) return out;
+        attribute_error(obj, name, "'" + name_cut(type_of(obj)->name, 100) + "' object has no attribute '" + name->text + "'");
+        return Ref{};
+    } catch (const PyError& e) {
+        attribute_error_context(e.exc.get(), obj, name);
+        rethrow(e);
+    }
+}
+
 Ref getattr_site(Obj obj, const Str* name, Site* site) {
     if (site != nullptr && obj.is_object() && obj.object()->kind == Kind::Module) [[unlikely]]   // the kind first: one load
         return module_attribute(static_cast<Module*>(obj.object()), name, *site);
@@ -2113,6 +2129,31 @@ Ref dict_optional_subscript(Obj self, Obj key) {
         }
     return Ref{};
 }
+Ref LocalRaise::subscript(Obj obj, Obj key) {
+    if (is_exact_dict(obj)) {
+        Ref out = dict_optional_subscript(obj, key);
+        if (!out.get().is_unset()) return out;
+        Ref exc = invoke(Obj::of(exception_class("KeyError")), {key});
+        prepare(exc.get());
+        return Ref{};
+    }
+    if (!key.is_small()) return bella::subscript(obj, key);
+    if (is_exact_str(obj)) {
+        const Str* s = as_str(obj);
+        const auto n = static_cast<std::int64_t>(s->length);
+        const auto i = key.small_value();
+        const auto at = i < 0 ? i + n : i;
+        if (at >= 0 && at < n) return str_from_codepoint(s->at(static_cast<std::size_t>(at)));
+        index_error("string");
+    } else if (is_exact_list(obj) || is_exact_tuple(obj)) {
+        if (const Obj* found = item_here(obj, key, true)) return Ref::share(*found);
+        index_error(is_exact_list(obj) ? "list" : "tuple");
+    } else {
+        return bella::subscript(obj, key);
+    }
+    return Ref{};
+}
+
 Ref dict_subscript(Obj self, Obj key) {
     Ref value = dict_optional_subscript(self, key);
     if (!value.get().is_unset()) return value;

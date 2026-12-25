@@ -1,0 +1,12 @@
+{
+ "case": "C-2-11_local_raise.py",
+ "clause": "C-2-11",
+ "spec": "section 2 (evaluation order, release at exceptional exit and entry to a local handler)",
+ "status": "P1",
+ "source": "Python/bytecodes.c (RAISE_VARARGS, PUSH_EXC_INFO, CHECK_EXC_MATCH, exception_unwind)",
+ "recorded_with": "3.15.2",
+ "authoritative": true,
+ "stdout": "class LookupError [41] NoneType NoneType True\ndrop last LookupError\ndrop first LookupError\nmatch KeyError\ntuple KeyError [46] LookupError NoneType True\nagain KeyError [46] LookupError NoneType True\ncause OSError [57] LookupError ValueError True\nrestored True\nafter NoneType\nitem x\nelse 0\nloop IndexError [64] NoneType NoneType True\nloop IndexError [64] NoneType NoneType True\nmismatch KeyError [77] NoneType NoneType True\nenter\nexit KeyError\ndrop manager NoneType\nwith KeyError [95] NoneType NoneType True\nfinally ValueError\noutside ValueError [100] NoneType NoneType True\ngenerator KeyError [86] NoneType NoneType True\n[1]\ndone NoneType\n",
+ "stderr": "",
+ "exit_code": 0
+}

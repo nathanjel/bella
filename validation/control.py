@@ -414,6 +414,11 @@ def check(inputs: C.Inputs, plan: C.Plan) -> None:
     need(v.users == v.supplied, "missing or wrong counter words")
     need((ctx.code.kind == "generator") == (plan.machine is not None), "generator control")
     _Simulation(inputs, plan.native, plan.machine).run()
+    for (p, _), t in plan.native.tries.items():
+        if t.local:
+            need(not plan.machine, "local transfer in a generator")
+            plain = {i for i in plan.blocks[*p, "body"].nodes if type(i) is int}
+            need(all(edge.at in plain for edge in t.local), "local transfer in a control window")
 
 
 @dataclass(frozen=True)
@@ -678,6 +683,33 @@ class _Simulation:
             inner = replace(outside, exits=(final, *outside.exits), error=(final,))
         body = replace(inner, error=(C.Event("handlers", p),)) if s.handlers else inner
         self.walk(s.body, (*p, "body"), body)
+        code = self.inputs.context.code
+        names = dict(code.meta).get("hidden")
+        hidden = names if isinstance(names, frozenset) else frozenset()
+        expected: list[C.LocalEdge] = []
+        if (self.inputs.local_raise and code.kind == "function" and not s.finalbody and s.handlers
+                and all(h.type is not None and (not h.name or h.name.id not in hidden) for h in s.handlers)):
+            for i, stmt in enumerate(s.body):
+                path = (*p, "body", i)
+                step = self.layout.steps.get(path)
+                if step is None:
+                    continue
+                if isinstance(stmt, G.Raise) and stmt.exc is not None:
+                    kind = "cause" if stmt.has_cause else "raise"
+                elif isinstance(stmt, G.Let) and isinstance(stmt.op, G.GetItem):
+                    kind = "subscript"
+                elif (isinstance(stmt, G.Let) and isinstance(stmt.op, G.GetAttr) and not stmt.op.method
+                      and stmt.op.name not in self.inputs.context.state):
+                    kind = "getattr"
+                else:
+                    continue
+                owners = tuple(self.layout.slots[n] for n in step.unwind)
+                expected.append(C.LocalEdge(i, kind, owners))
+        need(t.local == tuple(expected), "local raise operation, occurrence or owners")
+        if expected:
+            bp = (*p, "body")
+            need(self.n.unwind[bp, outside.copies] == (C.Event("destroy", bp), C.Event("handlers", p)),
+                 "local raise crosses cleanup")
         need(t.otherwise == ("success" if s.orelse else "absent"), "else requires body success")
         self.walk(s.orelse, (*p, "orelse"), inner)
         need(len(t.handlers) == len(s.handlers), "handler count")
@@ -687,7 +719,8 @@ class _Simulation:
             caught = [C.Event("arrive"), C.Event("clear", drops=layout.to_handlers)]
             if s.orelse:
                 caught.append(C.Event("raised"))
-            need(t.catch == (*caught, C.Event("handling")) and t.unmatched == rethrow, "catch entry or no match")
+            unmatched = (C.Event("propagate", p),) if expected else rethrow
+            need(t.catch == (*caught, C.Event("handling")) and t.unmatched == unmatched, "catch entry or no match")
         else:
             need(not t.catch and not t.unmatched, "unexpected catch")
         chain = replace(inner.enter(C.Event("pop", p)), handler=p)

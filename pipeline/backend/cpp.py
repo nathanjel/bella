@@ -159,6 +159,7 @@ class Emitter:
         self.integer_names: dict[tuple[str, C.Site], str] = {}
         self.flags: dict[Path, str] = {}
         self.caught: dict[Path, str] = {}
+        self.status: dict[Path, str] = {}
         self.after: dict[Path, str] = {}
         self.raised: dict[Path, str] = {}
         self.matched: dict[Path, str] = {}
@@ -478,12 +479,38 @@ class Emitter:
                     self.add(indent, f"{flag} = 0;")
                 else:
                     self.add(indent, f"int {flag} = 0;                            // how the try was left")
-            case "handlers":
+            case "handlers" | "local-handlers":
                 self.raised[p], self.caught[p] = self.aux("raised"), self.aux("e")
                 if n:
                     self.add(indent, f"bool {self.raised[p]} = false;")
+                if k == "local-handlers":
+                    status = self.status[p] = self.aux("status")
+                    self.add(indent, "{")
+                    indent += 1
+                    self.add(indent, f"rt::LocalRaise {status};")
                 self.add(indent, "try {")
                 indent += 1
+            case "local-subscript" | "local-getattr":
+                dest, obj, key = (self.argument(x, "") for x in a.args)
+                status = self.status[p]
+                site = ", BELLA_SITE()" if k == "local-getattr" else ""
+                self.add(indent, f"{dest} = {status}.{k[6:]}({obj}, {key}{site});")
+                self.add(indent, f"if ({status}.error) goto {status}_handle;")
+            case "local-raise" | "local-cause":
+                exc, cause = (self.argument(x, "") for x in a.args)
+                status = self.status[p]
+                self.add(indent, f"{status}.raise_type({exc}, {cause}, {'true' if k == 'local-cause' else 'false'});")
+                self.add(indent, f"goto {status}_handle;")
+            case "local-catch":
+                status = self.status[p]
+                self.add(indent - 1, "} catch (rt::PyError& thrown) {")
+                self.add(indent, f"{status}.caught(thrown);")
+                self.add(indent - 1, "}")
+                self.add(indent - 1, f"{status}_handle:")
+                self.add(indent - 1, f"if ({status}) {{")
+                self.add(indent, f"rt::PyError& {self.caught[p]} = {status}.value();")
+            case "propagate":
+                self.add(indent, f"{self.status[p]}.propagate();")
             case "catch" | "catch-final":
                 if k == "catch-final":
                     self.caught[p] = self.aux("e")

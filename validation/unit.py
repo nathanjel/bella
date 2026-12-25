@@ -380,7 +380,7 @@ def _check(inputs: U.Inputs, unit: U.Unit) -> None:
         need(src.shown is shown and src.looks is selected.looks and src.counted is p.counted and src.entries is p.entries
              and src.eligible is (key in eligible) and src.entry is inputs.joins.entries.get(key)
              and src.fragments is inputs.joins.fragments.get(key, ()) and same(src.incoming, incoming.get(key))
-             and src.doubles is p.doubles and same(plan.path, path), "control inputs")
+             and src.doubles is p.doubles and src.local_raise is p.local_raise and same(plan.path, path), "control inputs")
         for prefix, block in plan.blocks.items():
             for node in block.nodes:
                 if isinstance(node, C.Count) and node.child:

@@ -162,6 +162,7 @@ class Policy:
     counted: bool
     sequence: bool
     doubles: bool
+    local_raise: bool
 
 
 @dataclass(frozen=True)
@@ -260,7 +261,7 @@ class Planner:
         self.module = module
         self.policy = Policy(namespace, filename, prelude, looks, state, unseen, refuse, header_macros(),
                              not (prelude or unseen) and typed_paths(), views_on(), entries_on(), C.is_in_on(),
-                             counted_on(), J.seq_end_on(), double_locals_on())
+                             counted_on(), J.seq_end_on(), double_locals_on(), C.local_raise_on())
         self.symbols: dict[int, J.Symbol] = {}
         self.parents: dict[int, G.Code] = {}
         self.names = Symbols(self.policy.macros)
@@ -314,7 +315,7 @@ class Planner:
                     raise RuntimeError(f"L4 operations checker failed for {code.qualname}") from exc
             cert = selected.ends[key][1] if key in selected.ends else None
             src = C.Inputs(ctx, rows, linked.fragments.get(key, ()), selected.looks, p.counted, entry, _shown(code, p),
-                           p.entries, incoming.get(key), key in selected.eligible, cert, p.doubles)
+                           p.entries, incoming.get(key), key in selected.eligible, cert, p.doubles, p.local_raise)
             plan = C.control(src)
             # An ordinary build checks the plans that hold a doubles region: the pass that leaves checks out answers
             # for them in every build. The other plans are checked in the checking mode, as before the pass.

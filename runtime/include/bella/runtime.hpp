@@ -618,6 +618,27 @@ struct PyError {
         }
     }
 };
+// A single execution of a native try. Its lexical scope includes the handler chain
+// but ends before the else. Keep a real throw at its original address on the slow path.
+struct LocalRaise {
+    std::optional<PyError> error;
+    std::exception_ptr saved;
+    PyError* slow = nullptr;
+
+    void caught(PyError& e) noexcept { saved = std::current_exception(); slow = &e; }
+    explicit operator bool() const noexcept { return slow || error.has_value(); }
+    PyError& value() noexcept { return slow ? *slow : *error; }
+    [[noreturn]] void propagate();
+
+    void raise_type(Obj value, Obj cause, bool has_cause);
+    Ref subscript(Obj obj, Obj key);
+    Ref getattr(Obj obj, const Str* name, Site* site);
+private:
+    void prepare(Obj exc);
+    void index_error(const char* type);
+    void attribute_error(Obj obj, const Str* name, const std::string& message);
+};
+
 // One old-sequence step owns the carrier in place, through the method's exit and the iterator's
 // finish. Only a certified tail can fill it, and only with the list subscript's own IndexError.
 struct SeqEnd {

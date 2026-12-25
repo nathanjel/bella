@@ -1,0 +1,100 @@
+# mypy: ignore-errors
+import sys
+
+
+class Sub(dict):
+    def __missing__(self, key):
+        print("missing", key)
+        raise KeyError(key)
+
+
+class Index:
+    def __index__(self):
+        print("convert")
+        raise IndexError
+
+
+class Key:
+    def __hash__(self):
+        print("hash")
+        return 2
+
+    def __eq__(self, other):
+        print("equal")
+        raise KeyError(9)
+
+
+def read(obj, k, spec):
+    try:
+        try:
+            v = obj[k]
+        except spec as err:
+            print("matched", type(err).__name__, err.args, err is sys.exception())
+        else:
+            print("got", v)
+    except BaseException as err:
+        print("outer", type(err).__name__, type(err.__context__).__name__)
+
+
+for obj in ("a", [1], (3,)):
+    for key in (-1, 1, -2, 0, Index(), slice(0, 0), 2**90):
+        read(obj, key, IndexError)
+read(Sub(), "s", LookupError)
+read({}, (1, 2), KeyError)
+read({}, 3, (KeyError, 1))
+read({Key(): 7}, Key(), KeyError)
+read({}, 42, TypeError)
+
+
+def f():
+    pass
+
+
+class D:
+    @property
+    def missing(self):
+        print("descriptor")
+        raise AttributeError
+
+
+def attr(obj):
+    try:
+        print(obj.missing)
+    except AttributeError as ex:
+        print(ex.name, ex.obj is obj, sys.exception() is ex)
+
+
+attr(f)
+f.missing = 5
+attr(f)
+attr(D())
+
+
+class X(Exception):
+    def __init__(self):
+        print("init")
+        raise LookupError
+
+
+def explicit(x, cause):
+    try:
+        raise x from cause
+    except BaseException as exc:
+        print(type(exc).__name__, type(exc.__cause__).__name__, exc.__suppress_context__)
+
+
+for value in (X, 7, TypeError, TypeError()):
+    for cause in (X, 8, None, KeyError, KeyError()):
+        explicit(value, cause)
+
+
+def rebind():
+    global KeyError
+    try:
+        raise LookupError
+    except KeyError:
+        print("rebound")
+
+
+KeyError = LookupError
+rebind()
