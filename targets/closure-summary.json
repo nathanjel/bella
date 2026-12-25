@@ -606,11 +606,18 @@
    }
   },
   "1c": {
-   "modules": 28,
+   "modules": 35,
    "list": {
+    "_interpreters": "mapped",
     "_signal": "core",
     "asyncio": "shim",
     "cmath": "mapped",
+    "concurrent": "compiled",
+    "concurrent.futures": "compiled",
+    "concurrent.futures._base": "compiled",
+    "concurrent.futures.interpreter": "shim",
+    "concurrent.futures.process": "shim",
+    "concurrent.futures.thread": "shim",
     "configparser": "compiled",
     "html": "compiled",
     "html.entities": "compiled",

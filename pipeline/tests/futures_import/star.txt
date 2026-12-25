@@ -1,0 +1,5 @@
+import concurrent.futures as cf
+
+print(cf.__all__, flush=True)
+from concurrent.futures import *
+print("loaded", [globals()[key] is vars(cf)[key] for key in cf.__all__])

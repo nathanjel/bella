@@ -1,0 +1,20 @@
+import sys
+import types
+import concurrent.futures as cf
+
+for pool in ("Thread", "Process", "Interpreter"):
+    name = pool + "PoolExecutor"
+    target = "concurrent.futures." + pool.lower()
+    saved = [vars(cf)[name]]
+    sys.modules[target] = None
+    try:
+        getattr(cf, name)
+    except ImportError as exc:
+        print(type(exc).__name__, exc.name, type(exc.__cause__).__name__, vars(cf)[name] is saved[0])
+    replacement = types.ModuleType(target)
+    setattr(replacement, name, object())
+    sys.modules[target] = replacement
+    chosen = getattr(cf, name)
+    print(name, chosen is getattr(replacement, name), chosen is vars(cf)[name])
+    del sys.modules[target]
+    print(getattr(cf, name) is chosen)

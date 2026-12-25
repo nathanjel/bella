@@ -1,0 +1,15 @@
+import sys
+import concurrent.futures as cf
+
+name = "POOL"
+target = "concurrent.futures.MODULE"
+saved = [vars(cf)[name]]
+sys.modules[target] = None
+for attempt in range(2):
+    try:
+        print(cf.POOL.__name__)
+    except ImportError as exc:
+        print(attempt, type(exc).__name__, exc.name, type(exc.__cause__).__name__, saved[0] is vars(cf)[name])
+del sys.modules[target]
+print("retry", type(vars(cf)[name]).__name__, flush=True)
+print("loaded", cf.POOL.__name__, cf.POOL is vars(cf)[name], target in sys.modules)

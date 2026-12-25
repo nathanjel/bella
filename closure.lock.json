@@ -76,7 +76,8 @@
   "locale",
   "zlib",
   "optparse",
-  "configparser"
+  "configparser",
+  "concurrent.futures"
  ],
  "platform": {
   "sys.platform": "linux",
@@ -88,7 +89,7 @@
    "nt"
   ]
  },
- "module_count": 264,
+ "module_count": 271,
  "errors": [],
  "notes": [],
  "unsupported_functions": {
@@ -450,6 +451,15 @@
    "kind": "builtin",
    "status": "core",
    "reached_by": "importlib:eager:12",
+   "dynamic_unknown_lines": [],
+   "path": null,
+   "edges": []
+  },
+  "_interpreters": {
+   "name": "_interpreters",
+   "kind": "builtin",
+   "status": "mapped",
+   "reached_by": "concurrent.futures:optional:41",
    "dynamic_unknown_lines": [],
    "path": null,
    "edges": []
@@ -1787,6 +1797,202 @@
    "reached_by": null,
    "dynamic_unknown_lines": [],
    "path": null,
+   "edges": []
+  },
+  "concurrent": {
+   "name": "concurrent",
+   "kind": "source",
+   "status": "compiled",
+   "reached_by": "concurrent.futures:eager:8",
+   "dynamic_unknown_lines": [],
+   "path": "concurrent/__init__.py",
+   "edges": []
+  },
+  "concurrent.futures": {
+   "name": "concurrent.futures",
+   "kind": "source",
+   "status": "compiled",
+   "reached_by": null,
+   "dynamic_unknown_lines": [],
+   "path": "concurrent/futures/__init__.py",
+   "edges": [
+    {
+     "importer": "concurrent.futures",
+     "target": "concurrent",
+     "cls": "eager",
+     "line": 8,
+     "func": ""
+    },
+    {
+     "importer": "concurrent.futures",
+     "target": "concurrent.futures",
+     "cls": "eager",
+     "line": 8,
+     "func": ""
+    },
+    {
+     "importer": "concurrent.futures",
+     "target": "concurrent.futures._base",
+     "cls": "eager",
+     "line": 8,
+     "func": ""
+    },
+    {
+     "importer": "concurrent.futures",
+     "target": "concurrent",
+     "cls": "first-use",
+     "line": 20,
+     "func": ""
+    },
+    {
+     "importer": "concurrent.futures",
+     "target": "concurrent.futures",
+     "cls": "first-use",
+     "line": 20,
+     "func": ""
+    },
+    {
+     "importer": "concurrent.futures",
+     "target": "concurrent.futures.process",
+     "cls": "first-use",
+     "line": 20,
+     "func": ""
+    },
+    {
+     "importer": "concurrent.futures",
+     "target": "concurrent",
+     "cls": "first-use",
+     "line": 21,
+     "func": ""
+    },
+    {
+     "importer": "concurrent.futures",
+     "target": "concurrent.futures",
+     "cls": "first-use",
+     "line": 21,
+     "func": ""
+    },
+    {
+     "importer": "concurrent.futures",
+     "target": "concurrent.futures.thread",
+     "cls": "first-use",
+     "line": 21,
+     "func": ""
+    },
+    {
+     "importer": "concurrent.futures",
+     "target": "_interpreters",
+     "cls": "optional",
+     "line": 41,
+     "func": ""
+    },
+    {
+     "importer": "concurrent.futures",
+     "target": "concurrent",
+     "cls": "first-use",
+     "line": 46,
+     "func": ""
+    },
+    {
+     "importer": "concurrent.futures",
+     "target": "concurrent.futures",
+     "cls": "first-use",
+     "line": 46,
+     "func": ""
+    },
+    {
+     "importer": "concurrent.futures",
+     "target": "concurrent.futures.interpreter",
+     "cls": "first-use",
+     "line": 46,
+     "func": ""
+    }
+   ]
+  },
+  "concurrent.futures._base": {
+   "name": "concurrent.futures._base",
+   "kind": "source",
+   "status": "compiled",
+   "reached_by": "concurrent.futures:eager:8",
+   "dynamic_unknown_lines": [],
+   "path": "concurrent/futures/_base.py",
+   "edges": [
+    {
+     "importer": "concurrent.futures._base",
+     "target": "collections",
+     "cls": "eager",
+     "line": 6,
+     "func": ""
+    },
+    {
+     "importer": "concurrent.futures._base",
+     "target": "logging",
+     "cls": "eager",
+     "line": 7,
+     "func": ""
+    },
+    {
+     "importer": "concurrent.futures._base",
+     "target": "threading",
+     "cls": "eager",
+     "line": 8,
+     "func": ""
+    },
+    {
+     "importer": "concurrent.futures._base",
+     "target": "time",
+     "cls": "eager",
+     "line": 9,
+     "func": ""
+    },
+    {
+     "importer": "concurrent.futures._base",
+     "target": "types",
+     "cls": "eager",
+     "line": 10,
+     "func": ""
+    },
+    {
+     "importer": "concurrent.futures._base",
+     "target": "weakref",
+     "cls": "eager",
+     "line": 11,
+     "func": ""
+    },
+    {
+     "importer": "concurrent.futures._base",
+     "target": "itertools",
+     "cls": "eager",
+     "line": 12,
+     "func": ""
+    }
+   ]
+  },
+  "concurrent.futures.interpreter": {
+   "name": "concurrent.futures.interpreter",
+   "kind": "source",
+   "status": "shim",
+   "reached_by": "concurrent.futures:first-use:46",
+   "dynamic_unknown_lines": [],
+   "path": "concurrent/futures/interpreter.py",
+   "edges": []
+  },
+  "concurrent.futures.process": {
+   "name": "concurrent.futures.process",
+   "kind": "source",
+   "status": "shim",
+   "reached_by": "concurrent.futures:first-use:20",
+   "dynamic_unknown_lines": [],
+   "path": "concurrent/futures/process.py",
+   "edges": []
+  },
+  "concurrent.futures.thread": {
+   "name": "concurrent.futures.thread",
+   "kind": "source",
+   "status": "shim",
+   "reached_by": "concurrent.futures:first-use:21",
+   "dynamic_unknown_lines": [],
+   "path": "concurrent/futures/thread.py",
    "edges": []
   },
   "configparser": {

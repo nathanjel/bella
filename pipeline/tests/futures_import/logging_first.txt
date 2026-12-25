@@ -1,0 +1,4 @@
+import logging
+import concurrent.futures
+print(logging.__name__, concurrent.futures.__name__)
+print(logging.getLogger("concurrent.futures") is concurrent.futures._base.LOGGER)

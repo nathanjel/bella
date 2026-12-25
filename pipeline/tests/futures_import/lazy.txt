@@ -1,0 +1,13 @@
+import sys
+lazy from concurrent.futures.thread import ThreadPoolExecutor as Pool
+
+thread = "concurrent.futures.thread"
+saved = [globals()["Pool"]]
+print(type(saved[0]).__name__, thread in sys.modules)
+sys.modules[thread] = None
+try:
+    print(Pool.__name__)
+except ImportError as exc:
+    print(type(exc).__name__, exc.name, type(exc.__cause__).__name__, globals()["Pool"] is saved[0], flush=True)
+del sys.modules[thread]
+print("loaded", Pool.__name__, Pool is globals()["Pool"], thread in sys.modules)

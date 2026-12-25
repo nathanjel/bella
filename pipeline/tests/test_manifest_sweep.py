@@ -38,6 +38,9 @@ KNOWN_NAMES: dict[str, tuple[set[str], str]] = {
 }
 # the modules that stop as their row says, with the words they stop with
 KNOWN_MODULES: dict[str, str] = {
+    # First-use imports only. test_futures_import also checks the forces through the package.
+    **{f"concurrent.futures.{pool}": f"importing 'concurrent.futures.{pool}' (the standard library: step 3b)"
+       for pool in ("process", "thread", "interpreter")},
     "asyncio": "dir(asyncio) (the async milestone: [P2+], spec section 7's Concurrency row)",
     "socket": "dir(socket) (sockets: [P2+], spec section 7's Network row)",
     "subprocess": "dir(subprocess) (processes: [P2+], spec section 7's Process and signals, later row)",
@@ -96,7 +99,11 @@ SKIP = {decided_absent()!r}.get(row, [])
 print("module", module.__name__)
 for name in sorted(dir(module)):
     if not name.startswith("_") and name not in SKIP:
-        print(name, describe(getattr(module, name)))
+        # Inspect the package's lazy bindings without ending the sweep at the first pool.
+        if row == "concurrent.futures" and name.endswith("PoolExecutor"):
+            print(name, describe(vars(module)[name]))
+        else:
+            print(name, describe(getattr(module, name)))
 '''
     return HEAD + branches + tail
 

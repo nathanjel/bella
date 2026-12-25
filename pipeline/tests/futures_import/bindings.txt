@@ -1,0 +1,10 @@
+import sys
+import concurrent.futures as cf
+
+names = ("ProcessPoolExecutor", "ThreadPoolExecutor", "InterpreterPoolExecutor")
+saved = [vars(cf)[key] for key in names]
+print([type(item).__name__ for item in saved], "_interpreters" in sys.modules)
+print(cf.__all__)
+print(dir(cf))
+print([saved[i] is vars(cf)[key] for i, key in enumerate(names)])
+print([("concurrent.futures." + pool) in sys.modules for pool in ("process", "thread", "interpreter")])

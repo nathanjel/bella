@@ -1,0 +1,12 @@
+{
+ "case": "C-7-127_concurrent_futures.py",
+ "clause": "C-7-127",
+ "spec": "section 7 (Concurrency), section 3 (Imports, PEP 810)",
+ "status": "P1",
+ "source": "Lib/concurrent/futures/__init__.py and _base.py, Question 100",
+ "recorded_with": "3.15.2",
+ "authoritative": true,
+ "stdout": "ThreadPoolExecutor True True lazy_import\nProcessPoolExecutor True True lazy_import\nInterpreterPoolExecutor True True lazy_import\nconcurrent.futures._base ['InvalidStateError', 'Error', 'Exception', 'BaseException', 'object']\nconcurrent.futures._base ['CancelledError', 'Error', 'Exception', 'BaseException', 'object']\nbuiltins ['TimeoutError', 'OSError', 'Exception', 'BaseException', 'object']\ntimeout alias True\npending False False False\npoll TimeoutError\nrunning True True False\nfirst True True 42\nraises False\nlogged concurrent.futures ERROR True\nlast 42\nfinished 42 None True False\nlast 42\nreturned\nrepeat InvalidStateError\nfailed True True\nraised True\nrepeat InvalidStateError\ncancel True True True True\nnotify False False\nresult CancelledError\nexception CancelledError\nFIRST_COMPLETED True 0\nFIRST_EXCEPTION True 0\nALL_COMPLETED True 0\ncompleted [0, 1, 2]\nThreadPoolExecutor True True lazy_import\nProcessPoolExecutor True True lazy_import\nInterpreterPoolExecutor True True lazy_import\n",
+ "stderr": "",
+ "exit_code": 0
+}

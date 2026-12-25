@@ -63,6 +63,7 @@ roots = [
   "zlib",
   # command lines and configuration files, admitted for pycodestyle (author, 2026-11-08; docs/targets.md section 5 item 3)
   "optparse", "configparser",
+  "concurrent.futures",   # Future on one thread (Question 100), with the three first-use boundaries below
 ]
 
 compiled = [
@@ -104,6 +105,7 @@ compiled = [
   "urllib.parse", "uuid", "warnings", "weakref", "_colorize",
   "_opcode_metadata", "_pydatetime", "_pydecimal", "_py_abc", "_weakrefset",
   "_strptime", "_py_warnings", "_missing_stdlib_info",
+  "concurrent", "concurrent.futures", "concurrent.futures._base",
   "_threading_local",   # threading's fallback under `from _thread import _local`, in a handler the closure cannot prove dead; never imported, since _thread has _local
   "_ast_unparse",   # ast.unparse: the annotationlib shim's FORWARDREF and STRING need it (decision S-1)
 ]
@@ -115,6 +117,7 @@ mapped = [
   "_opcode", "_operator", "_random", "_sha1", "_sha2", "_sha3", "_sre", "_stat",
   "_statistics", "_string", "_struct", "_typing", "math", "math.integer", "_math_integer", "_hmac",
   "_decimal",   # the C module over libmpdec 4.0.0 (runtime/prelude/_decimal.py; RL-1137, the author's C, 2026-12-03)
+  "_interpreters",   # concurrent.futures probes it for __all__. Operations stop by name.
   "_datetime",  # the C module, transcribed (runtime/src/datetime.cpp; phase 2's B3, the author's C on RL-1168, 2026-12-08)
 ]
 
@@ -126,6 +129,11 @@ core = [
 ]
 
 [phase1.shim]
+# PEP 810 first-use edges. No pool source or substitute class. The closed world's unbuilt
+# submodule entry stops the import at lookup, after sys.modules, including on a lazy retry.
+"concurrent.futures.process" = "stop importing concurrent.futures.process (process pools)"
+"concurrent.futures.thread" = "stop importing concurrent.futures.thread (thread pools)"
+"concurrent.futures.interpreter" = "stop importing concurrent.futures.interpreter (interpreter pools)"
 _thread = "single-threaded primitives (runtime/prelude/_thread.py) under CPython's own threading module, which is compiled: locks, RLock, local, Event, Condition, Semaphore, the main thread; creating a thread raises with the milestone name"
 socket = "runtime/shims/socket.py (tools/shim_names.py): the import succeeds, for uuid's _arp_getnode; each name CPython's module has stops the program by name when read, any other is an AttributeError as CPython's; sockets are [P2+]"
 subprocess = "runtime/shims/subprocess.py (tools/shim_names.py): the import succeeds, for os.popen and uuid; each name CPython's module has stops the program by name when read, any other is an AttributeError as CPython's; processes are [P2+]"

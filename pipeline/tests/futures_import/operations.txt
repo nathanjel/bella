@@ -1,0 +1,17 @@
+import _interpreters as api
+import sys
+
+def task():
+    pass
+
+calls = {
+    "get_main": (), "get_current": (), "list_all": (), "create": (), "new_config": (),
+    "destroy": (1,), "is_running": (0,), "whence": (0,), "get_config": (None,),
+    "incref": (1,), "decref": (1,), "set___main___attrs": (1, {"x": 0}),
+    "run_string": (1, "pass"), "run_func": (1, task), "call": (1, task), "exec": (1, "pass"),
+    "is_shareable": (42,), "capture_exception": (ValueError(),)
+}
+print(sorted(calls), flush=True)
+if len(sys.argv) > 1:
+    name = sys.argv[1]
+    getattr(api, name)(*calls[name])

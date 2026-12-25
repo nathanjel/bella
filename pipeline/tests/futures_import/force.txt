@@ -1,0 +1,7 @@
+import sys
+import concurrent.futures as cf
+
+name = "POOL"
+print(name, type(vars(cf)[name]).__name__, "concurrent.futures.MODULE" in sys.modules, flush=True)
+FORCE
+print("loaded", chosen.__name__, chosen is vars(cf)[name], "concurrent.futures.MODULE" in sys.modules)

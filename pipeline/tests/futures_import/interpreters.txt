@@ -1,0 +1,78 @@
+import _interpreters as api
+
+print(sorted(vars(api)), api.__doc__)
+for name in sorted(vars(api)):
+    if name.startswith("_"):
+        continue
+    value = getattr(api, name)
+    if isinstance(value, type):
+        print(name, value.__module__, [t.__name__ for t in value.__mro__], value.__doc__)
+    elif callable(value):
+        print(name, type(value).__name__, value.__module__, value.__name__, value.__text_signature__, value.__doc__)
+    else:
+        print(name, value)
+for error in (api.InterpreterError, api.InterpreterNotFoundError, api.NotShareableError):
+    try:
+        raise error(42)
+    except (api.InterpreterError, TypeError) as exc:
+        print(type(exc).__name__, exc.args)
+
+class Flag:
+    def __bool__(self):
+        raise LookupError
+
+class Config:
+    pass
+
+def check(fn, *args, **kwargs):
+    try:
+        fn(*args, **kwargs)
+    except Exception as exc:
+        print(fn.__name__, type(exc).__name__, exc.args)
+    else:
+        print("unexpected success", fn.__name__)
+
+check(api.CrossInterpreterBufferView)
+for name in sorted(vars(api)):
+    fn = getattr(api, name)
+    if type(fn) is type(len):
+        check(fn, 1, 2, 3, 4, 5, 6, 7)
+        check(fn, unexpected=True)
+        if name not in ("new_config", "create", "get_main", "get_current", "list_all", "capture_exception"):
+            check(fn)
+for fn in (api.destroy, api.is_running, api.get_config, api.whence, api.incref, api.decref):
+    for bad in (-1, 2**80, "bad"):
+        check(fn, bad)
+check(api.new_config, None)
+check(api.new_config, "invalid")
+check(api.new_config, allow_threads=1)
+check(api.new_config, gil="other")
+check(api.create, "invalid")
+check(api.create, 5)
+check(api.create, Config())
+check(api.create, reqrefs=Flag())
+check(api.list_all, require_ready=Flag())
+check(api.call, 0, print, [], {})
+check(api.call, 0, print, (), None)
+check(api.call, 0, print, preserve_exc=Flag())
+check(api.exec, 0, "", None)
+check(api.run_func, 0, print, None)
+check(api.run_string, 0, 3)
+check(api.run_string, 0, "", False)
+check(api.set___main___attrs, 0, [])
+check(api.capture_exception, 9)
+check(api.new_config, "isolated\0")
+check(api.new_config, gil="\u00e9" * 10)
+check(api.run_string, -1, "pass", frozendict())
+
+class BadIndex:
+    def __index__(self):
+        print("index")
+        return -1
+
+    def __repr__(self):
+        return "BadIndex()"
+
+check(api.destroy, BadIndex())
+check(api.destroy, BadIndex(), restrict=Flag())
+check(api.incref, BadIndex(), implieslink=Flag())
