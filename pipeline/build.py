@@ -1118,6 +1118,29 @@ def _say_compiler_warnings(shown: str, path: Path, found: list[CompilerWarning])
             print(f"  {lines[line - 1].strip()}", file=sys.stderr)
 
 
+def _async_notes(node: ast.AST, asynchronous: bool = False) -> typing.Iterator[tuple[int, str]]:
+    """P-1 build notes. A nested function's defaults still run in the enclosing frame."""
+    match node:
+        case ast.Await():
+            yield node.lineno, "await"
+        case ast.AsyncFor():
+            yield node.lineno, "async for"
+        case ast.AsyncWith():
+            yield node.lineno, "async with"
+        case ast.Yield() if asynchronous:
+            yield node.lineno, "yield"
+        case ast.ListComp() | ast.SetComp() | ast.DictComp() | ast.GeneratorExp():
+            if any(g.is_async for g in node.generators):
+                yield node.lineno, "async comprehension"
+    for field, value in ast.iter_fields(node):
+        nested = asynchronous
+        if field == "body" and isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)):
+            nested = isinstance(node, ast.AsyncFunctionDef)
+        for child in value if isinstance(value, list) else (value,):
+            if isinstance(child, ast.AST):
+                yield from _async_notes(child, nested)
+
+
 def _say_exclusions(program: Path, main_file: str, modules: list[ProgramModule]) -> None:
     """The build's note of the excluded constructs it sees in the program's texts, the main program's and its other modules'
     (not the standard library's), each with its id at its file and line and the line under it, as the compiler's warnings
@@ -1134,6 +1157,9 @@ def _say_exclusions(program: Path, main_file: str, modules: list[ProgramModule])
         try:
             source = read_source(path)
             uses = excluded_uses(source, shown, library, lambda name: name not in held)
+            if "async" in source:
+                for line, what in _async_notes(ast.parse(source, shown)):
+                    print(f"{shown}:{line}: [P2+] {what} stops if reached (P-1)", file=sys.stderr)
         except SyntaxError:                      # the compiler refuses the text further on, and says why
             continue
         lines = source.split("\n")

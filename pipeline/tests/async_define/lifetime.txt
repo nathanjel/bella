@@ -1,0 +1,40 @@
+class Token:
+    def __init__(self, name: str) -> None:
+        self.name = name
+
+    def __del__(self) -> None:
+        print("drop", self.name)
+
+
+async def f(a: Token, b: Token, fail: bool) -> int:
+    print("entered")
+    x = Token("x")
+    y = Token("y")
+    if fail:
+        raise ValueError
+    return 17
+
+
+def run() -> None:
+    c = f(Token("a"), Token("b"), False)
+    print("closing")
+    c.close()
+    print("closed")
+    c = f(Token("c"), Token("d"), False)
+    try:
+        c.send(None)
+    except StopIteration as result:
+        print("result", result.value)
+    c = f(Token("e"), Token("f"), True)
+    held: list[Exception] = []
+    try:
+        c.send(None)
+    except ValueError as exc:
+        held.append(exc)
+    del c
+    print("held")
+    held.clear()
+    print("cleared")
+
+
+run()

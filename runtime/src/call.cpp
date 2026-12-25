@@ -3450,6 +3450,12 @@ Ref i_reraise_star(Obj, Args a) {
 // LOAD_BUILD_CLASS (RL-1167): a class statement of the program's looks __build_class__ up in its frame's builtins, before its
 // body and bases are evaluated: CPython's NameError where they lack it, a stop by name where they hold another (E-01: the class
 // statement is compiled), else the class statement's own. The runtime's code stands for C, which makes its types without it
+struct RefusedAsync : NotImplemented {
+    using NotImplemented::NotImplemented;
+};
+Ref i_refuse_async(Obj, Args a) {
+    throw RefusedAsync(name_arg(a.pos(0))->text);
+}
 Ref i_load_build_class(Obj, Args a) {
     if (a.npos + a.nkw != 0) raise_new("TypeError", "load_build_class takes no arguments");
     detail::FrameRecord* f = detail::current_frame();
@@ -3489,7 +3495,7 @@ void register_intrinsics() {
              {"raise_handled", i_raise_handled}, {"reraise_star", i_reraise_star},
              {"call_sites", i_call_sites}, {"traceback_frame", i_traceback_frame}, {"frame_code", i_frame_code}, {"stack", i_stack},
              {"traceback_globals", i_traceback_globals}, {"traceback_clear", i_traceback_clear}, {"traceback_names", i_traceback_names},
-             {"load_build_class", i_load_build_class}, {"set_tp_name", i_set_tp_name}, {"tp_name_of", i_tp_name}}) {
+             {"refuse_async", i_refuse_async}, {"load_build_class", i_load_build_class}, {"set_tp_name", i_set_tp_name}, {"tp_name_of", i_tp_name}}) {
         Ref b = own(new Builtin(name, fn));
         dict_set(intrinsics(), Obj::of(intern(name)), b.get());
     }
@@ -4331,7 +4337,7 @@ void call_finalizer(Obj fn, Obj self) {
         }
     } catch (const NotImplemented& e) {          // a refusal in a finaliser still stops the program
         out_stream().flush();
-        err_stream().write(std::string("bella: not implemented: ") + e.what() + "\n");
+        err_stream().write(std::string(dynamic_cast<const RefusedAsync*>(&e) ? "bella: refused: " : "bella: not implemented: ") + e.what() + "\n");
         err_stream().flush();
         std::_Exit(70);
     }
@@ -4348,7 +4354,7 @@ void call_weakref_callback(Obj fn, Obj holder) {
         report_unraisable("Exception ignored while calling weakref callback ", fn, e);
     } catch (const NotImplemented& e) {          // a refusal in a callback still stops the program
         out_stream().flush();
-        err_stream().write(std::string("bella: not implemented: ") + e.what() + "\n");
+        err_stream().write(std::string(dynamic_cast<const RefusedAsync*>(&e) ? "bella: refused: " : "bella: not implemented: ") + e.what() + "\n");
         err_stream().flush();
         std::_Exit(70);
     }
@@ -5367,7 +5373,7 @@ int run_program(int argc, char** argv, ModuleBody main_body, const char* main_fi
             flush_std_stream("stdout");
         } catch (const NotImplemented&) {
         }
-        err_stream().write(std::string("bella: not implemented: ") + e.what() + "\n");
+        err_stream().write(std::string(dynamic_cast<const RefusedAsync*>(&e) ? "bella: refused: " : "bella: not implemented: ") + e.what() + "\n");
         err_stream().flush();
         return 70;
     }

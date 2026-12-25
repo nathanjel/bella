@@ -502,6 +502,11 @@ class Line(Stmt):
 CODE_KINDS = ("module", "function", "generator", "coroutine", "async generator", "classbody", "lambda")
 
 
+def resumes(kind: str) -> bool:
+    """A call constructs a frame. Only its separate resume entry can run the body."""
+    return kind in ("generator", "coroutine", "async generator")
+
+
 @dataclass(frozen=True)
 class Param:
     name: str

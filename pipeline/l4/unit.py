@@ -277,7 +277,7 @@ class Planner:
     def prepare(self) -> J.Inputs:
         self.collect(self.module.code)
         p = self.policy
-        eligible = frozenset(k for k, s in self.symbols.items() if p.sequence and not p.unseen and _shown(s.code, p))
+        eligible = frozenset(k for k, s in self.symbols.items() if p.sequence and not p.unseen and _shown(s.code, p) and not G.resumes(s.code.kind))
         return J.prepare(self.module, self.symbols, p.namespace, p.typed, frozenset(dict(p.refuse)), p.looks and not p.prelude,
                          p.views, p.entries, cpp_name, lambda q: self.names.unique("f_" + _ident(q) + "_body"),
                          eligible, sequence_end, lambda q: self.names.unique("f_seq_end_" + _ident(q)))
@@ -460,7 +460,7 @@ def record(module: G.Module, src: C.Inputs, f: F.Frame, p: Policy, parent: str, 
     requires=frozenset({Fact.LIFETIMES_EXPLICIT, Fact.LAYOUT, Fact.JOINS, Fact.OPERATIONS, Fact.CONTROL}),
     produces=frozenset({Fact.UNIT}),
     obligations=(
-        Obligation("wf", "One record and ordered definitions per code, closed symbols, literal and scope references."),
+        Obligation("wf", "One record and ordered definitions per code, distinct factory and resume for each coroutine, closed symbols, literal and scope references."),
         Obligation("semantics", "Preserve frame visibility, binding, lookup, segmented retry and all control transfers."),
         Obligation("fact_sound", "Reconstruct entry, control stream, symbol and pool links from checked inputs and policy."),
         Obligation("terminates", "Finite code, block and literal descent, fresh suffix search over finite exclusions."),

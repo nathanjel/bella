@@ -750,14 +750,14 @@ void fill_types(Module* m) {
     Dict* d = m->dict;
     auto put = [d](const char* n, ClassObject* c) { dict_set(d, Obj::of(N(n)), Obj::of(c)); };
     dict_set(d, Obj::of(BELLA_NAME("__doc__")), Obj::of(BELLA_NAME("Define names for built-in types.")));
-    put("AsyncGeneratorType", no_instances_yet("async_generator"));
+    put("AsyncGeneratorType", t.async_generator);
     put("BuiltinFunctionType", t.builtin);
     put("BuiltinMethodType", t.builtin);
     put("CapsuleType", no_instances_yet("PyCapsule"));
     put("CellType", t.cell);
     put("ClassMethodDescriptorType", t.classmethod_descriptor);
     put("CodeType", no_instances_yet("code"));
-    put("CoroutineType", no_instances_yet("coroutine"));
+    put("CoroutineType", t.coroutine);
     put("EllipsisType", t.ellipsis);
     put("FrameLocalsProxyType", no_instances_yet("FrameLocalsProxy"));
     put("FrameType", no_instances_yet("frame"));

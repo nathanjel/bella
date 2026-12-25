@@ -16,6 +16,7 @@ C-3-101_static_attributes_in_the_object.py
 C-3-103_a_metaclass_mro_with_another_class.py
 C-3-104_a_call_on_an_imported_name.py
 C-3-105_a_store_at_one_place.py
+C-3-106_a_class_call_at_one_place.py
 C-3-107_a_built_in_types_method_at_one_place.py
 C-3-108_a_programs_class_through_its_methods.py
 C-3-10_attribute_hooks_run_once.py
@@ -36,6 +37,7 @@ C-3-122_a_keywords_name_from_a_mapping.py
 C-3-124_an_integer_taken_through_index.py
 C-3-125_a_target_list_with_no_targets.py
 C-3-126_a_docstring_with_a_nul.py
+C-3-127_async_define.py
 C-3-20_copy_protocol.py
 C-3-25_calls_and_parameters.py
 C-3-26_function_objects.py

@@ -1,0 +1,36 @@
+from collections.abc import Callable, Coroutine
+from functools import partial
+import inspect
+import types
+
+
+def outer(k: int) -> Callable[[int], Coroutine[object, object, int]]:
+    async def inner(a: int, /, b: int = 2, *args: int, c: int = 4, **kw: int) -> int:
+        x = a + b + c + k
+        return x + sum(args) + sum(kw.values())
+
+    print(inner.__code__.co_varnames, inner.__code__.co_flags & 0x3a0)
+    print(inspect.iscoroutinefunction(inner), inspect.iscoroutinefunction(partial(inner, 1)))
+    obj = inner(3, 5, 6, 7, c=8, extra=9)
+    assert isinstance(obj, types.CoroutineType)
+    print(obj.__qualname__, obj.cr_code is inner.__code__)
+    try:
+        obj.__await__().send(None)
+    except StopIteration as e:
+        print(e.value)
+    return inner
+
+
+fn = outer(1)
+for i in range(20):
+    obj = fn(i)
+    try:
+        obj.send(None)
+    except StopIteration as e:
+        print(i, e.value)
+fn = outer(10)
+obj = fn(5)
+try:
+    obj.send(None)
+except StopIteration as e:
+    print(e.value)

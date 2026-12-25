@@ -342,6 +342,8 @@ class _Checker:
             return []
 
     def op(self, code: G.Code, live: set[int], o: G.Op) -> None:
+        if code.kind in ("coroutine", "async generator") and isinstance(o, (G.Yield, G.YieldFrom)):
+            self.fail(code, "async suspension before lowering")
         if isinstance(o, (G.Load, G.CellOf)):
             self.ref(code, o.ref)
             if isinstance(o, G.CellOf) and o.ref.kind not in ("cell", "free"):

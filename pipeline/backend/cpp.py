@@ -197,9 +197,9 @@ class Emitter:
             case "ordinary":
                 self.add(0, f"// {c.kind} {where}")
             case "resume":
-                self.add(0, f"// generator {where}: one resume")
+                self.add(0, f"// {c.kind} {where}: one resume")
             case "factory":
-                self.add(0, f"// the generator function {c.qualname}: its call makes the generator")
+                self.add(0, f"// the {c.kind} function {c.qualname}: its call makes the {c.kind}")
         self.add(0, signature(sig) + " {")
 
     def setup(self, fn: U.Function, a: F.Setup) -> None:
@@ -248,9 +248,10 @@ class Emitter:
                 self.add(1, f"return {ns[0]}(fn, args, nullptr);")
             case "handed":
                 self.add(1, f"{self.vars[ns[0]]} = std::move(handed);     // its one parameter, as a call's binding takes it")
-            case "frame" | "marked":
+            case "frame" | "marked" | "captured-frame":
+                code = "*gen1->code" if a.kind == "captured-frame" else fn.symbol
                 guard = "".join(", " + self.vars[n] for n in ns)
-                self.add(1, f"rt::{'MarkedFrameGuard' if a.kind == 'marked' else 'FrameGuard'} frame({fn.symbol}, M{guard});")
+                self.add(1, f"rt::{'MarkedFrameGuard' if a.kind == 'marked' else 'FrameGuard'} frame({code}, M{guard});")
             case "expose":
                 self.add(1, "frame.ns = ns;                             // what locals() is in a class body")
             case "stack":
@@ -270,13 +271,17 @@ class Emitter:
                 for i, flag in enumerate(f.integers):
                     self.add(1, f"int& {self.integer_names[flag]} = gen1->ints[{i}];")
                 self.add(1, "[[maybe_unused]] int& cur1 = gen1->handler;")
-            case "make":
-                self.add(1, f"Ref made = rt::make_generator(fn, {fn.symbol}, {ns[0]}, {len(f.fields)}, {len(f.integers)}, {f.errors});")
+            case "make" | "make-coroutine" | "make-async-generator":
+                make = "make_generator" if a.kind == "make" else a.kind.replace("-", "_")
+                code = fn.symbol if a.kind == "make" else "*fn->code"
+                self.add(1, f"Ref made = rt::{make}(fn, {code}, {ns[0]}, {len(f.fields)}, {len(f.integers)}, {f.errors});")
                 self.add(1, "auto* gen1 = static_cast<rt::Generator*>(made.get().object());")
             case "factory-aliases":
                 for name in ns:
                     self.add(1, f"Ref& {self.place(name)} = gen1->slots[{f.fields.index(name)}];")
             case "made":
+                if fn.record.kind == "coroutine":
+                    self.add(1, "gen1->state = rt::GenState::Created;")
                 self.add(1, "return made;")
             case _:
                 raise AssertionError(a)

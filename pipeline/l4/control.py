@@ -604,7 +604,7 @@ def _double_region(inp: Inputs, path: Path, body: Body, k: int) -> Region | None
         Obligation("semantics", "Preserve tests, iterator steps, look edges, release sequences, loop exits and certified slot exits."),
         Obligation("semantics", "Preserve native catch order, handler state, pending returns and all completion routes."),
         Obligation("wf", "Separate finally copies, balanced scopes, marked exits and ordered exceptional cleanup."),
-        Obligation("wf", "Persistent generator fields and legal switch entries with restored parent and handling stacks."),
+        Obligation("wf", "Persistent generator and coroutine fields and legal switch entries with restored parent and handling stacks."),
         Obligation("semantics", "Preserve binding, suspension lines, resume, delegation, close and ordered redispatch."),
         Obligation("fact_sound", "Require the actual joins, ordinary operation rows and guarded range producer."),
         Obligation("terminates", "Finite block walks with strictly advancing statement indices."),
@@ -623,7 +623,8 @@ def control(inp: Inputs) -> Plan:
         exit_edge = rest.pop() if f.region else None
         splices.append(Splice(start.at, tuple((b.at, b.label) for b in rest), (exit_edge.at, exit_edge.label) if exit_edge else None))
     whole = bool(splices and splices[0].after is None)
-    loads = _range_loads(c) if inp.counted and not whole and c.kind in ("function", "lambda") else frozenset()
+    plain = not G.resumes(c.kind)
+    loads = _range_loads(c) if plain and inp.counted and not whole and c.kind in ("function", "lambda") else frozenset()
     counters: dict[Path, Words] = {}
     if inp.incoming:
         incoming = inp.incoming
@@ -632,12 +633,12 @@ def control(inp: Inputs) -> Plan:
     # A try part starts a fresh stack here. Edges reaching through it
     # still belong to the completion dispatcher. Its own inner loops don't.
     parents: dict[Path, tuple[Loop, ...]] = {}
-    doubles = inp.doubles and c.kind == "function" and not dict(c.meta).get("inlined")
+    doubles = plain and inp.doubles and c.kind == "function" and not dict(c.meta).get("inlined")
     for path, body, scoped in blocks(c.body):
         in_loop = doubles and any(path[j] == "body" and path[:j] in layout.loops for j in range(2, len(path)))
         top = path == ("body",)
         stack = parents.get(path, ())
-        returns = c.kind != "generator" and (not layout.native or not any(path[:i] in layout.native for i in range(2, len(path))))
+        returns = not G.resumes(c.kind) and (not layout.native or not any(path[:i] in layout.native for i in range(2, len(path))))
         nodes: list[Node] = []
         k = 0
         while k < len(body):
@@ -701,7 +702,7 @@ def control(inp: Inputs) -> Plan:
             k += width
         result[path] = Block(scoped, tuple(nodes))
     routes = _Native(inp, result)
-    return Plan(layout.code_path, result, inp.looks and not inp.context.inlined and c.kind != "generator",
+    return Plan(layout.code_path, result, inp.looks and not inp.context.inlined and not G.resumes(c.kind),
                 tuple(splices), inp.incoming, routes.plan, routes.gen.build() if routes.gen else None)
 
 
@@ -742,13 +743,13 @@ class _Native:
         marked = inp.entry.marked if inp.entry else (inp.entries and inp.shown and c.kind in ("function", "lambda")
                                                      and not layout.stack and not layout.native)
         fall = ((Event("mark"),) if marked else ()) + (Event("none"), Event("destroy", ("body",)))
-        if c.kind == "generator":
+        if G.resumes(c.kind):
             fall = (Event("finish"), Event("none"))
         self.plan = Native(marked, layout.pending, fall if G.falls_through(c.body) else (), {}, {}, {}, {}, {},
                            {path: scope.refs[::-1] for path, scope in layout.scopes.items() if not scope.persistent}, {})
         self.stack: list[_Boundary] = []
         self.copies: tuple[bool, ...] = ()
-        self.gen = _Generator(self) if c.kind == "generator" else None
+        self.gen = _Generator(self) if G.resumes(c.kind) else None
         self.block(c.body, ("body",))
 
     def leave(self, reason: int, direct: G.Return | None = None) -> Route:
@@ -963,7 +964,9 @@ class _Generator:
         layout = self.layout
         kinds = ("positional-only", "positional-or-keyword", "keyword-only", "*args", "**kwargs")
         params = tuple(p.name for p in sorted(c.params, key=lambda x: kinds.index(x.kind)))
-        factory = (Event("make"), Event("aliases", drops=layout.frame), Event("arguments", drops=params), Event("frame"),
+        make = {"generator": "make", "coroutine": "make-coroutine", "async generator": "make-async-generator"}[c.kind]
+        factory = (Event(make), Event("aliases", drops=layout.frame), Event("arguments", drops=params),
+                   Event("frame" if c.kind == "generator" else "captured-frame"),
                    *(Event("closure", (name,), reason=i) for i, name in enumerate(c.freevars)),
                    *(Event("wrap" if n in params else "cell", (n,)) for n in c.cellvars), Event("made"))
         resume = (*((Event("segment"),) if self.owner.inp.shown else ()), Event("restore-handled"),
@@ -971,6 +974,10 @@ class _Generator:
         start = EntryEdges((Event("reject-non-none"), Event("case"), *((Event("poll"),) if self.owner.inp.looks else ())),
                            (Event("pending"), Event("row")), (Event("clear-frame"),))
         finished = EntryEdges((Event("stop"),), (Event("propagate"),), (Event("none"),))
+        if c.kind == "coroutine":
+            finished = EntryEdges((Event("reuse-error"),), (Event("reuse-error"),), (Event("none"),))
+        elif c.kind == "async generator":
+            finished = EntryEdges((Event("stop-async"),), (), ())
         return Machine(layout.generator, tuple(self.ints), factory, resume, start, finished,
                        (Event("arrive-resume"),),
                        (Event("clear-frame"), Event("stop-value")),

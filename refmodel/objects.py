@@ -2939,3 +2939,12 @@ def make_descriptor_class(
     if set_ is not None:
         attrs["__set__"] = set_
     return RefClass(name, (), attrs=attrs)
+
+
+def coroutine_classes(heap: Heap, slots: tuple[str, ...]) -> tuple[RefClass, RefClass]:
+    """The unsuspended frame visits slots forwards and releases backwards. The wrapper's
+    single edge keeps the entire frame alive until the driver or the frame lets go."""
+    frame = RefClass("coroutine", slots=slots, hidden=slots, release=slots[::-1], heap=heap, static=True)
+    owner = ("coroutine",)
+    driver = RefClass("coroutine_wrapper", slots=owner, hidden=owner, release=owner, heap=heap, static=True)
+    return frame, driver

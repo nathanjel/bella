@@ -1,0 +1,13 @@
+
+
+async def f() -> int:
+    return 0
+
+
+c = f()
+for v in (c, c.__await__()):
+    try:
+        v.__reduce_ex__(5)
+    except Exception as exc:
+        print(type(exc).__name__)
+c.close()

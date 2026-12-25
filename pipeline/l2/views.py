@@ -47,7 +47,7 @@ KINDS = ("function", "lambda")
 
 def fast_locals(code: G.Code) -> frozenset[str]:
     """The names whose loads may be views: the code's fast locals that are the program's own."""
-    if code.kind not in KINDS:
+    if G.resumes(code.kind) or code.kind not in KINDS:
         return frozenset()
     hidden = dict(code.meta).get("hidden", frozenset())
     own = frozenset(n for n in hidden if isinstance(n, str)) if isinstance(hidden, frozenset) else frozenset()

@@ -182,7 +182,7 @@ def layout(code: G.Code, barriers: frozenset[int] = frozenset(), *,
            code_path: Path = ()) -> Layout:
     walk = _LiveAtDefs(code)
     walk.code(code)
-    gen = code.kind == "generator"
+    gen = G.resumes(code.kind)
     slots = {} if gen or walk.errors else _temp_slots(code, walk.at.get(id(code), {}))
     reuse = bool(slots)
     views = _views(code, set(barriers))
@@ -394,7 +394,7 @@ def _truths(code: G.Code, barriers: set[int]) -> frozenset[int]:
     nothing, and letting go of it lets go of nothing. None in a generator (its temporaries are the generator's slots), and
     none whose span a label of the boxed body stands in (`barriers`, as for `_views`): a jump to that label would not have
     passed its assignment."""
-    if code.kind == "generator" or not truths_on():
+    if G.resumes(code.kind) or not truths_on():
         return frozenset()
     made: set[int] = set()
     spoiled: set[int] = set()                    # assigned or used as an object
@@ -647,7 +647,7 @@ def _creation(name: str) -> int:
 
 def _frame_locals(c: G.Code) -> list[str]:
     names = [*c.varnames, *(n for n in c.cellvars if n not in c.varnames), *c.freevars]
-    if c.kind == "generator":
+    if G.resumes(c.kind):
         # A suspended frame object takes the physical slots, a running one the guard's. Keep the same
         # prefix for the code record's local indices in both, including the generator expression's .0.
         stack = _hidden(c) - {p.name for p in c.params if p.public}

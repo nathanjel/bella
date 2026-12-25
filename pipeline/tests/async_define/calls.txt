@@ -1,0 +1,46 @@
+from collections.abc import Callable, Coroutine
+from functools import wraps
+import inspect
+import types
+import weakref
+
+
+async def f(x: int) -> int:
+    print("body f", x)
+    return x
+
+
+@wraps(f)
+def sync(x: int) -> Coroutine[object, object, int]:
+    print("sync", x)
+    return f(x + 1)
+
+
+class C:
+    async def m(self, x: int) -> int:
+        print("body m", x)
+        return x + 2
+
+
+def run(fn: Callable[[int], Coroutine[object, object, int]]) -> None:
+    print(inspect.iscoroutinefunction(fn))
+    for i in range(12):
+        c = fn(i)
+        assert isinstance(c, types.CoroutineType)
+        print("made", c.__qualname__)
+        w = c.__await__()
+        r = weakref.ref(c)
+        del c
+        print("held", r() is not None)
+        try:
+            next(w)
+        except StopIteration as e:
+            print("return", e.value)
+        del w
+        print("gone", r() is None)
+
+
+run(f)
+run(C().m)
+run(sync)
+run(f)

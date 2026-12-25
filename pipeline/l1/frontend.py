@@ -2047,8 +2047,26 @@ def desugar_chained_compare(tree: ast.Module) -> ast.Module:
     return _as_module(ast.fix_missing_locations(_ChainedCompare().visit(tree)))
 
 
+def _async_stop(what: str, line: int, operand: ast.expr) -> ast.expr:
+    """P-1. Retain the operand for scope analysis, including any walrus bindings.
+    The intrinsic never returns, so even the operand cannot run past the refusal."""
+    message = ast.Constant(f"{what} (line {line}) is [P2+]")
+    stop = ast.Call(func=_intrinsic("refuse_async"), args=[message], keywords=[])
+    return ast.fix_missing_locations(_copy_loc(ast.IfExp(stop, operand, ast.Constant(None)), operand))
+
+
 class _With(ast.NodeTransformer):
     """PEP 343 expansion with the _exc flag (CPython's documented semantics)."""
+
+    def visit_AsyncWith(self, node: ast.AsyncWith) -> Any:
+        item = node.items[0]
+        item.context_expr = _async_stop("async with", node.lineno, item.context_expr)
+        return self.visit_With(_copy_loc(ast.With(node.items, node.body), node))
+
+    def visit_AsyncFor(self, node: ast.AsyncFor) -> ast.For:
+        self.generic_visit(node)
+        start = _async_stop("async for", node.lineno, node.iter)
+        return _copy_loc(ast.For(node.target, start, node.body, node.orelse), node)
 
     def visit_With(self, node: ast.With) -> Any:
         self.generic_visit(node)
@@ -2134,12 +2152,13 @@ finally:
     name="desugar-with", source=Level.L0, target=Level.L0,
     produces=frozenset({Fact.NO_WITH}),
     obligations=(
+        Obligation("semantics", "P-1 async refusals retain scope bindings and run only at the reached construct."),
         Obligation("wf", "output contains no With node"),
         Obligation("semantics", "PEP 343: __exit__ then __enter__ looked up on the type and bound through the descriptor protocol (TypeError if missing), __exit__ receives the exception triple, a true return suppresses, __exit__ runs exactly once on every exit path"),
         Obligation("terminates", "one expansion per with-item"),
     ),
     discharge=Discharge.TESTED, status="tested",
-    evidence=("pipeline/tests/test_review_2026_12_23_a100.py", "pipeline/tests/test_frontend_eval1.py", "conformance/cases/C-3-13", "conformance/cases/C-3-41", "make eval1-corpus", "make targets-eval1", "make compiled-corpus"),
+    evidence=("pipeline/tests/test_async_define.py", "pipeline/tests/test_review_2026_12_23_a100.py", "pipeline/tests/test_frontend_eval1.py", "conformance/cases/C-3-13", "conformance/cases/C-3-41", "make eval1-corpus", "make targets-eval1", "make compiled-corpus"),
 ))
 def desugar_with(tree: ast.Module) -> ast.Module:
     return _as_module(ast.fix_missing_locations(_With().visit(tree)))
@@ -2378,7 +2397,8 @@ class _Comprehensions(ast.NodeTransformer):
         if node.value is None if isinstance(node, ast.DictComp) else isinstance(node.elt, ast.Starred):
             raise L.Unsupported("unpacking in a comprehension (PEP 798, new in 3.15) is [P2+]")
         if any(g.is_async for g in node.generators):
-            raise L.Unsupported("async comprehension")
+            first = node.generators[0]
+            first.iter = _async_stop("async comprehension", node.lineno, first.iter)
         # The outermost loop's iterator comes in as a parameter. A generator expression has a parameter before it, the
         # iterable (its `.0`). Each loop takes the iterator out of its variable when it starts (resolve.moved_on_use): in
         # CPython the iterator is a value of the frame's stack, so it goes when the loop ends, before the variables (RL-488;
@@ -2523,12 +2543,13 @@ def _hoist(stmts: list[ast.stmt], scope: str = "module", globals_: frozenset[str
     name="desugar-listcomp", source=Level.L0, target=Level.L0,
     produces=frozenset({Fact.NO_COMPREHENSIONS}),
     obligations=(
+        Obligation("semantics", "P-1 async refusals retain scope bindings and run only at the reached construct."),
         Obligation("wf", "output contains no ListComp, SetComp, DictComp or GeneratorExp node"),
         Obligation("semantics", "the outermost iterable is evaluated (and iter() called) in the enclosing scope before the loop; the helper is defined in the comprehension's own scope so it sees that scope's names; loop variables do not leak (PEP 709 observable behaviour); elements added in order, a dict's key before its value; a generator expression is a generator named <genexpr> that holds its iterable as `.0` and whose iterator is the loop's alone (3.15); walrus targets bind in the containing scope (PEP 572)"),
         Obligation("terminates", "one helper per comprehension"),
     ),
     discharge=Discharge.TESTED, status="tested",
-    evidence=("pipeline/tests/test_l1_forms.py", "conformance/cases/C-3-14", "make eval1-corpus", "make targets-eval1", "make compiled-corpus"),
+    evidence=("pipeline/tests/test_async_define.py", "pipeline/tests/test_l1_forms.py", "conformance/cases/C-3-14", "make eval1-corpus", "make targets-eval1", "make compiled-corpus"),
 ))
 def desugar_listcomp(tree: ast.Module) -> ast.Module:
     tree.body = _hoist(tree.body, "module", module_frame=True)
@@ -2775,6 +2796,7 @@ class _Unit:
     kind: str
     qualname: str
     globals: frozenset[str] = frozenset()
+    async_generator: bool = False
 
 
 class _ToL1:
@@ -2914,10 +2936,9 @@ class _ToL1:
         annotate = self.annotates.pop(getattr(f, "bella_annotate", ""), None)
         in_class = bool(self.units) and (self.units[-1].kind == "class" or self.units[-1].kind == "generic in class")
         kind_of_unit = ("generic in class" if in_class else "generic") if getattr(f, "bella_transparent", False) else "function"
-        self.units.append(_Unit(kind_of_unit, qualname, frozenset(globals_)))
+        self.units.append(_Unit(kind_of_unit, qualname, frozenset(globals_), kind == "async generator"))
         try:
-            # an async def's body runs only when its coroutine runs, which is [P2+]: not lowered
-            body = self.block(f.body) if kind in ("function", "generator") else ()
+            body = self.block(f.body)
         finally:
             self.units.pop()
         decorators = tuple(L.Name(f.lineno, t) for t in getattr(f, "bella_decorators", []))
@@ -3059,7 +3080,11 @@ class _ToL1:
                           plain=plain)
         if isinstance(e, ast.Lambda):
             return self.lambda_(e)
+        if isinstance(e, ast.Await):
+            return self.expr(_async_stop("await", ln, e.value))
         if isinstance(e, ast.Yield):
+            if self.units and self.units[-1].async_generator:
+                return self.expr(_async_stop("yield", ln, e.value or _copy_loc(ast.Constant(None), e)))
             return L.Yield(ln, self.expr(e.value) if e.value is not None else None)
         if isinstance(e, ast.YieldFrom):
             return L.YieldFrom(ln, self.expr(e.value))
@@ -3119,12 +3144,13 @@ class _ToL1WithWalrus(_ToL1):
                         Fact.ANNOTATIONS_EXPLICIT, Fact.NO_TYPE_PARAMS, Fact.FUNCTION_ANNOTATIONS_EXPLICIT}),
     produces=frozenset({Fact.EXPLICIT_TRUTH}),
     obligations=(
+        Obligation("semantics", "P-1 async refusals retain scope bindings and run only at the reached construct."),
         Obligation("wf", "output satisfies wf1 (pipeline.l1.wf)"),
         Obligation("semantics", "eval1(to_l1(t)) == CPython(t) on the conformance corpus and generated programs"),
         Obligation("terminates", "structural recursion over the ast"),
     ),
     discharge=Discharge.TESTED, status="tested",
-    evidence=("pipeline/tests/test_frontend_eval1.py", "pipeline/tests/test_l1_pretty.py", "make slice", "make eval1-corpus", "make targets-eval1", "make compiled-corpus"),
+    evidence=("pipeline/tests/test_async_define.py", "pipeline/tests/test_frontend_eval1.py", "pipeline/tests/test_l1_pretty.py", "make slice", "make eval1-corpus", "make targets-eval1", "make compiled-corpus"),
 ))
 def to_l1(tree: ast.Module) -> L.Module:
     return _ToL1WithWalrus().module(tree, getattr(tree, "bella_source", "<module>"))

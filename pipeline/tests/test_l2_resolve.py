@@ -5,10 +5,9 @@ target's closure) that CPython compiles to a code object of the same qualified n
 tables resolve-names computes must be CPython's: `co_varnames`, `co_cellvars`, `co_freevars`, in
 CPython's order. The order matters: a frame releases its locals in reverse slot order.
 
-Three differences are L1's by design and are skipped: comprehensions are functions in L1, while
+Two differences are L1's by design and are skipped: comprehensions are functions in L1, while
 CPython 3.12+ inlines them into the enclosing function (PEP 709), so their variables and the cells
-they capture move between tables; PEP 695 scopes are desugared differently; and the bodies of
-`async def` functions are not lowered in phase 1.
+they capture move between tables. PEP 695 scopes are desugared differently.
 
 Run under pytest or directly: python3 -m pipeline.tests.test_l2_resolve
 """
@@ -61,16 +60,14 @@ def differences(path: Path) -> list[str]:
         if not hs or len(hs) != 1 or len(ss) != 1 or ss[0].kind == "module":
             continue
         h, s = hs[0], ss[0]
-        if q.endswith("__annotate__") or "<generic parameters" in q or "<genexpr>" in q or h.co_flags & 0x380 or h.co_varnames[:1] == (".format",):
-            continue                     # annotate and a type parameter's lazy function (hidden parameter name), PEP 695, async bodies
+        if q.endswith("__annotate__") or "<generic parameters" in q or "<genexpr>" in q or h.co_varnames[:1] == (".format",):
+            continue                     # annotate and a type parameter's lazy function (hidden parameter name), PEP 695
         # a generic class's body captures the type parameters' tuple: CPython's hidden `.type_params`, the frontend's synthetic name
         ours = (() if s.kind == "class" else tuple(n for n in s.varnames if n not in s.synthetic),
                 tuple(n for n in s.cellvars if n not in s.synthetic), tuple(n for n in s.freevars if n not in s.synthetic))
         cpython = (() if s.kind == "class" else h.co_varnames, h.co_cellvars, tuple(n for n in h.co_freevars if not n.startswith(".")))
         if ours == cpython:
             continue
-        if any(getattr(c.node, "kind", "") in ("coroutine", "async generator") for c in s.children):
-            continue                     # what an unlowered async body captures is unknown
         comps = _comprehensions(s)
         if comps and ours[2] == cpython[2]:
             # PEP 709: CPython inlines what L1 makes a function, so the comprehensions' own

@@ -54,7 +54,7 @@ class _Replay(wf._Checker):
         super().__init__(lifetimes=True)
         self.root = c
         self.plan = plan
-        self.gen = c.kind == "generator"
+        self.gen = c.kind in ("generator", "coroutine", "async generator")
         self.reserved: set[int] = set()
         self.methods: dict[int, int] = {}
         self.unpack: set[int] = set()
@@ -253,6 +253,8 @@ def check(code: G.Code, plan: Layout, barriers: frozenset[int], paths: CodePaths
                 defined.add(st.t.n)
             elif isinstance(st, G.Unpack):
                 defined.update(t.n for t in st.targets)
+    if gen:
+        _require(all(k == v for k, v in p.slots.items()), (), "resume slot reuse")
     _require(defined == p.slots.keys() and p.truths <= defined, (), "missing or unused slot")
 
     def declarations(path: Path, b: _Block, force: bool = False) -> None:

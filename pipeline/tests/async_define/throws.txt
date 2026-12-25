@@ -1,0 +1,23 @@
+class Token:
+    def __init__(self, x: str) -> None:
+        self.x = x
+    def __del__(self) -> None:
+        print("drop", self.x)
+async def f(a: Token, b: Token) -> None:
+    print("unexpected")
+def run() -> None:
+    for wrapped in (False, True):
+        for exc in (IndexError(1), StopIteration(2), GeneratorExit(3)):
+            c = f(Token("one"), Token("two"))
+            try:
+                if wrapped:
+                    c.__await__().throw(exc)
+                else:
+                    c.throw(exc)
+            except BaseException as e:
+                print("raised", type(e).__name__, e is exc)
+            print("held")
+            exc.__traceback__ = None
+            print("clear")
+            c.close()
+run()

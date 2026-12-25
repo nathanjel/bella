@@ -1,0 +1,10 @@
+import gc
+
+
+async def f() -> int:
+    return 0
+
+
+c = f()
+c.close()
+print(gc.is_tracked(c))

@@ -254,14 +254,17 @@ def _record(inputs: U.Inputs, c: G.Code, parents: tuple[G.Code, ...], shown: boo
 def _entries(c: G.Code, name: str, f: Frame, src: C.Inputs, plan: C.Plan, refusal: str | None) -> Iterator[Entry]:
     layout = src.context.layout
     names = tuple(p.name for p in f.params)
-    if c.kind == "generator":
+    if c.kind in ("generator", "coroutine", "async generator"):
         resume = name + "_resume"
         prologue = (Setup("resume-retry", (resume,)),) if src.shown else ()
+        make = "make" if c.kind == "generator" else "make-" + c.kind.replace(" ", "-")
+        frame_kind = "frame" if c.kind == "generator" else "captured-frame"
+        stop = (Setup("stop", (refusal,)),) if refusal is not None else ()
         yield Entry(Signature("resume", resume), (*prologue, Setup("generator-module"), Setup("aliases"),
-                                                 Setup("frame", layout.frame), Setup("body")))
+                                                 Setup(frame_kind, layout.frame), *stop, Setup("body")))
         yield Entry(Signature("factory", name), (
-            Setup("module"), Setup("make", (resume,)), Setup("factory-aliases", layout.frame),
-            Setup("factory-arguments", names), Setup("frame"),
+            Setup("module"), Setup(make, (resume,)), Setup("factory-aliases", layout.frame),
+            Setup("factory-arguments", names), Setup(frame_kind),
             *(Setup("closure", (x,), i) for i, x in enumerate(c.freevars)),
             *(Setup("wrap" if x in names else "cell", (x,)) for x in c.cellvars), Setup("made")))
         return
@@ -320,12 +323,9 @@ def _entries(c: G.Code, name: str, f: Frame, src: C.Inputs, plan: C.Plan, refusa
         pre.extend(Setup("share" if direct else "closure", (x,), i) for i, x in enumerate(c.freevars))
     if c.kind not in ("classbody", "module"):
         pre.extend(Setup("wrap" if x in names else "cell", (x,)) for x in c.cellvars)
-    if c.kind in ("coroutine", "async generator"):
-        pre.append(Setup("stop", (f"running the {c.kind} {c.qualname} (step 3b: generators)",)))
-    else:
-        if layout.pending:
-            pre.append(Setup("pending"))
-        pre.append(Setup("body"))
+    if layout.pending:
+        pre.append(Setup("pending"))
+    pre.append(Setup("body"))
     yield Entry(sig, tuple(pre))
 
 
@@ -366,7 +366,7 @@ def _check(inputs: U.Inputs, unit: U.Unit) -> None:
         meta = dict(c.meta)
         inline = bool(meta.get("inlined")) and not p.unseen and not p.prelude
         shown = bool(meta.get("frame_file")) or not (p.unseen or p.prelude or meta.get("inlined"))
-        if p.sequence and shown and not p.unseen:
+        if p.sequence and shown and not p.unseen and c.kind not in ("generator", "coroutine", "async generator"):
             eligible.add(key)
         frame = c
         for parent in reversed(parents):
@@ -406,9 +406,6 @@ def _check(inputs: U.Inputs, unit: U.Unit) -> None:
             seen_entries.add(sig.symbol)
             if sig.kind not in ("module", "sequence"):
                 signatures.append(sig)
-        if c.kind in ("coroutine", "async generator"):
-            need(same((f.body, f.fragments), (Body(()), ())), "async refusal")
-            continue
         need(type(f.fragments) is tuple and len(f.fragments) == len(src.fragments), "typed coverage")
         for fragment, tree in zip(src.fragments, f.fragments, strict=True):
             pool.typed(fragment, tree)

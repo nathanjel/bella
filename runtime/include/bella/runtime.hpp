@@ -561,6 +561,7 @@ struct Types {
         *io_base_, *raw_io_base_, *buffered_io_base_, *text_io_base_,   // _io's base classes (D15)
         *string_io_, *file_io_, *buffered_reader_, *buffered_writer_, *buffered_random_, *buffered_rwpair_, *text_io_wrapper_, *nl_decoder_;
     // _datetime's, made when it is first imported (runtime/src/datetime.cpp)
+    ClassObject *coroutine, *async_generator, *coroutine_wrapper, *async_next;
     ClassObject *date_ = nullptr, *datetime_ = nullptr, *time_ = nullptr, *timedelta_ = nullptr, *tzinfo_ = nullptr, *timezone_ = nullptr,
                 *isocalendar_date_ = nullptr;
 };
@@ -2474,6 +2475,13 @@ struct Generator : Object {
     Generator(PyFunction* fn, const Code& c, Ref (*r)(Generator*), std::size_t nslots, std::size_t nints, std::size_t nerrors);
 };
 Ref make_generator(PyFunction* fn, const Code& c, Ref (*r)(Generator*), std::size_t nslots, std::size_t nints, std::size_t nerrors);
+Ref make_coroutine(PyFunction* fn, const Code& c, Ref (*r)(Generator*), std::size_t nslots, std::size_t nints, std::size_t nerrors);
+Ref make_async_generator(PyFunction* fn, const Code& c, Ref (*r)(Generator*), std::size_t nslots, std::size_t nints, std::size_t nerrors);
+struct AsyncDriver : Object {
+    Ref owner;
+    bool closed = false;                         // __anext__ only, a coroutine_wrapper has no state of its own
+    AsyncDriver(Kind k, ClassObject* type, Obj v) : Object(k), owner(Ref::share(v)) { cls = type; }
+};
 Ref gen_next(Obj gen);                           // gen_iternext: unset when it ended with None
 Ref gen_close(Generator* g);
 void gen_raise_pending(Generator* g);            // the top of each resume, inside the body's try

@@ -4363,7 +4363,7 @@ void init_types() {
     method(t.object, "__str__", object_str);
     method(t.object, "__format__", object_format);
     // __sizeof__: the compiled object's own bytes (runtime/src/sizes.cpp; spec section 2), object's and the types' that
-    // CPython gives one of their own (a coroutine and an async generator have no instances yet)
+    // CPython gives one of their own
 #define BELLA_SIZEOF(cls, text) method(cls, "__sizeof__", [](Obj self, Args a) -> Ref { noargs(a, text ".__sizeof__"); return size_ref(self); })
     BELLA_SIZEOF(t.object, "object");
     BELLA_SIZEOF(t.int_, "int");
@@ -4378,8 +4378,8 @@ void init_types() {
     BELLA_SIZEOF(t.code, "code");
     BELLA_SIZEOF(t.generator, "generator");
     BELLA_SIZEOF(no_instances_yet("frame"), "frame");
-    BELLA_SIZEOF(no_instances_yet("coroutine"), "coroutine");
-    BELLA_SIZEOF(no_instances_yet("async_generator"), "async_generator");
+    BELLA_SIZEOF(t.coroutine, "coroutine");
+    BELLA_SIZEOF(t.async_generator, "async_generator");
 #undef BELLA_SIZEOF
     method(t.object, "__setattr__", object_setattr);
     method(t.object, "__delattr__", object_delattr);
@@ -4493,6 +4493,8 @@ void init_types() {
     getset(t.function, "__type_params__", fn_type_params, set_fn_type_params);
     getset(t.function, "__code__", fn_code, set_fn_code);
     getset(t.generator, "gi_code", gen_code);
+    getset(t.coroutine, "cr_code", gen_code);
+    getset(t.async_generator, "ag_code", gen_code);
     method(t.code, "__repr__", code_repr);
     static_cast<GetSet*>(t.function->attrs.find(BELLA_NAME("__code__"))->object())->deletable = true;   // the setter refuses the delete itself
     getset(t.function, "__closure__", fn_closure);

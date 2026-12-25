@@ -431,3 +431,31 @@ def test_local_status_sweep() -> None:
     for bad in _damage(t):
         with pytest.raises(InvalidControl):
             check(inputs, replace(plan, native=replace(plan.native, tries={site: bad})))
+
+
+def test_coroutine_control() -> None:
+    real = C.control
+    found: list[tuple[C.Inputs, C.Plan]] = []
+
+    def capture(inputs: C.Inputs) -> C.Plan:
+        result: C.Plan = real(inputs)
+        if inputs.context.code.kind == "coroutine":
+            found.append((inputs, result))
+        return result
+
+    with patch.object(C, "control", capture):
+        cpp = build.to_cpp("async def f(x):\n    return x", "async.py", "bella::m_main")
+    assert "make_coroutine(fn, *fn->code," in cpp
+    assert cpp.count("FrameGuard frame(*gen1->code, M") == 2
+    (inputs, p), = found
+    check(inputs, p)
+    m = p.machine
+    assert m and not m.points and not m.flat
+    for damaged in (None, replace(m, factory=(C.Event("make"), *m.factory[1:])),
+                    replace(m, factory=(*m.factory[:3], C.Event("frame"), *m.factory[4:])),
+                    replace(m, start=replace(m.start, throw=())), replace(m, start=replace(m.start, close=())),
+                    replace(m, finished=replace(m.finished, send=(C.Event("stop"),))),
+                    replace(m, finished=replace(m.finished, throw=(C.Event("propagate"),))),
+                    replace(m, resume=m.resume[:-1]), replace(m, fields=()), replace(m, release=())):
+        with pytest.raises(InvalidControl):
+            check(inputs, replace(p, machine=damaged))

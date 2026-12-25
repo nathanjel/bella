@@ -1,0 +1,8 @@
+async def f() -> int:
+    return 1
+
+
+c = f()
+print("drop", flush=True)
+del c
+print("after")

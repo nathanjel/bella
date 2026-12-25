@@ -1,0 +1,94 @@
+import copy
+import inspect
+import types
+import weakref
+from collections.abc import Awaitable, Coroutine
+
+
+async def f(x: int) -> int:
+    print("body", x)
+    if x == 1:
+        raise LookupError
+    if x == 2:
+        raise StopIteration(8)
+    return x
+
+
+def sweep() -> None:
+    for wrapped in (False, True):
+        for op in ("send", "throw", "close", "bad"):
+            for x in range(3):
+                c: Coroutine[object, object, int] = f(x)
+                w = c.__await__()
+                print(wrapped, op, x, type(w).__name__, w is c.__await__(), iter(w) is w,
+                      inspect.isawaitable(w), isinstance(w, Awaitable), isinstance(w, Coroutine))
+                d = w if wrapped else c
+                try:
+                    if op == "bad":
+                        d.send(5)
+                    elif op == "throw":
+                        d.throw(KeyError())
+                    elif op == "send":
+                        d.send(None)
+                    else:
+                        d.close()
+                        print("closed")
+                except StopIteration as done:
+                    print("value", done.value)
+                except Exception as e:
+                    print(type(e).__name__, type(e.__cause__).__name__)
+                try:
+                    c.send(None)
+                except StopIteration as done:
+                    print("again", done.value)
+                except Exception as e:
+                    print("again", type(e).__name__)
+                try:
+                    d.throw(IndexError())
+                except Exception as e:
+                    print("throw", type(e).__name__)
+                d.close()
+                c.close()
+
+
+sweep()
+a = f(3)
+assert isinstance(a, types.CoroutineType)
+print(inspect.getcoroutinestate(a))
+for obj in (a, a.__await__()):
+    for action in (copy.copy, copy.deepcopy):
+        try:
+            action(obj)
+        except Exception as error:
+            print(type(error).__name__)
+    try:
+        obj.__reduce_ex__(4)
+    except Exception as error:
+        print(type(error).__name__)
+    try:
+        print(weakref.ref(obj)() is obj)
+    except Exception as error:
+        print(type(error).__name__)
+try:
+    next(a.__await__())
+except StopIteration as stop:
+    print(stop.value)
+print(inspect.getcoroutinestate(a))
+
+
+async def running() -> int:
+    assert isinstance(r, types.CoroutineType)
+    print(r.cr_running, r.cr_suspended, r.cr_await, inspect.getcoroutinestate(r))
+    try:
+        r.send(None)
+    except ValueError as error:
+        print(type(error).__name__)
+    return 1
+
+
+r = running()
+assert isinstance(r, types.CoroutineType)
+try:
+    r.send(None)
+except StopIteration as result:
+    print(result.value)

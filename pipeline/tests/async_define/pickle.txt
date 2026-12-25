@@ -1,0 +1,14 @@
+import pickle
+
+
+async def f() -> int:
+    return 0
+
+
+c = f()
+for v in (c, c.__await__()):
+    try:
+        pickle.dumps(v)
+    except Exception as exc:
+        print(type(exc).__name__)
+c.close()

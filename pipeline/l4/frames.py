@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from pipeline.l2 import grammar as G
 from pipeline.l4 import control as C
 
 
@@ -58,7 +59,7 @@ def frame(inputs: C.Inputs, plan: C.Plan, local: dict[str, str]) -> Frame:
     hidden_names: frozenset[str] = hidden if isinstance(hidden, frozenset) else frozenset()
     # A generator's hidden arguments without an alias are stack values.
     # Keep both physical arguments, but only the iterable has a public name (.0).
-    params = tuple(Parameter(p.name, p.public or (None if c.kind == "generator" and p.name in hidden_names else p.name), p.kind)
+    params = tuple(Parameter(p.name, p.public or (None if G.resumes(c.kind) and p.name in hidden_names else p.name), p.kind)
                    for p in sorted(c.params, key=lambda p: order.index(p.kind)))
     co_vars, co_cells = meta.get("co_varnames"), meta.get("co_cellvars")
     variables = co_vars if isinstance(co_vars, tuple) else c.varnames
@@ -96,11 +97,12 @@ def entries(inputs: C.Inputs, plan: C.Plan, f: Frame, name: str, refusal: str | 
         resume = name + "_resume"
         if m.resume[0].kind == "segment":
             actions.append(Setup("resume-retry", (resume,)))
-        actions.extend((Setup("generator-module"), Setup("aliases"), Setup("frame", layout.frame), Setup("body")))
+        guard = "frame" if c.kind == "generator" else "captured-frame"
+        actions.extend((Setup("generator-module"), Setup("aliases"), Setup(guard, layout.frame), *stop, Setup("body")))
         factory = [Setup("module")]
         for e in m.factory:
-            if e.kind == "make":
-                factory.append(Setup("make", (resume,)))
+            if e.kind in ("make", "make-coroutine", "make-async-generator"):
+                factory.append(Setup(e.kind, (resume,)))
             elif e.kind in ("aliases", "arguments"):
                 factory.append(Setup("factory-" + e.kind, tuple(str(k) for k in e.drops)))
             else:
@@ -145,11 +147,8 @@ def entries(inputs: C.Inputs, plan: C.Plan, f: Frame, name: str, refusal: str | 
         closure = [Setup("share" if direct else "closure", (n,), i) for i, n in enumerate(c.freevars)]
         cells = [Setup("wrap" if n in params and f.namespace == "fast" else "cell", (n,)) for n in c.cellvars]
         actions.extend(cells + closure if f.namespace == "mapping" else closure + cells)
-    if c.kind in ("coroutine", "async generator"):
-        actions.append(Setup("stop", (f"running the {c.kind} {c.qualname} (step 3b: generators)",)))
-    else:
-        if plan.native.pending:
-            actions.append(Setup("pending"))
-        actions.append(Setup("body"))
+    if plan.native.pending:
+        actions.append(Setup("pending"))
+    actions.append(Setup("body"))
     result.append(Entry(sig, tuple(actions)))
     return tuple(result)

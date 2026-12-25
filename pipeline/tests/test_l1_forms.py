@@ -1,7 +1,7 @@
 """Gate 0 task 4, step A5: several and starred targets with CPython's unpacking, starred, set and
 dict displays built as codegen builds them, set and dict comprehensions, generator expressions,
 walrus targets in comprehensions, generator functions on real generator objects, and async
-defs whose coroutines refuse to run; eval1 against CPython.
+defs whose await refuses to run; eval1 against CPython.
 
 Run under pytest or directly: python3 -m pipeline.tests.test_l1_forms
 """
@@ -30,10 +30,10 @@ def test_generators_comprehensions_and_async_defs() -> None:
     check(GENERATORS)
 
 
-def test_running_a_coroutine_is_refused_and_no_handler_catches_it() -> None:
+def test_await_is_refused_and_no_handler_catches_it() -> None:
     src = """
 async def co():
-    pass
+    await co()
 log = []
 try:
     try:
@@ -49,7 +49,7 @@ finally:
     except Refused as exc:
         assert "[P2+]" in str(exc)
     else:
-        raise AssertionError("running a coroutine was not refused")
+        raise AssertionError("await was not refused")
 
 
 def test_what_cpython_loads_as_a_common_constant_is_folded() -> None:

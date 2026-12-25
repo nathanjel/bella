@@ -430,3 +430,25 @@ def test_local_status_stream() -> None:
             reject(pair, change(u, fn, replace(fn, body=bad)))
     assert kinds == {"local-handlers", "local-catch", "local-subscript", "local-getattr",
                      "local-raise", "local-cause", "propagate"}
+
+
+@pytest.mark.parametrize("body", ["return x", "if x: yield x"])
+def test_async_unit(body: str) -> None:
+    pair = plan(f"async def f(x):\n    {body}")
+    _, u = pair
+    f = u.functions[1]
+    resume, factory = f.entries
+    assert (resume.signature.kind, factory.signature.kind) == ("resume", "factory")
+    assert f.record.flags & 0x3a0 == (512 if "yield" in body else 128)
+    old = replace(factory, signature=replace(factory.signature, kind="ordinary"))
+    reject(pair, change(u, f, replace(f, body=B.Body(()))), change(u, f, replace(f, entries=(old,))),
+           change(u, f, replace(f, record=replace(f.record, flags=3))))
+    for entry in f.entries:
+        for index, action in enumerate(entry.actions):
+            stale = replace(action, kind="make" if action.kind.startswith("make-") else
+                            "frame" if action.kind == "captured-frame" else "stop")
+            damaged = replace(entry, actions=(*entry.actions[:index], stale, *entry.actions[index+1:]))
+            reject(pair, change(u, f, replace(f, entries=tuple(damaged if e is entry else e for e in f.entries))))
+    for index, step in enumerate(f.body.steps):
+        if isinstance(step, B.Action) and step.kind in ("poll", "case", "pending", "resume", "finish", "escape-row"):
+            reject(pair, change(u, f, replace(f, body=B.Body(f.body.steps[:index] + f.body.steps[index+1:]))))

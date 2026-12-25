@@ -471,6 +471,9 @@ def _check(inputs: Inputs, plan: Joins) -> None:
     need(plan.entries.keys() == inputs.selected.keys() | inputs.bodies.keys() | inputs.ends.keys(), "entry coverage")
     need(plan.fragments.keys() == inputs.selected.keys(), "fragment coverage")
     need(plan.fragments.keys() <= plan.entries.keys() and (inputs.enabled or not (inputs.selected or inputs.bodies)), "missing or disabled entry")
+    for key in inputs.targets.values():
+        need(key in inputs.bodies and key in inputs.symbols and inputs.symbols[key].code.kind == "function",
+             "direct call requires an ordinary function body")
     names = {n for sym in inputs.symbols.values() for n in (sym.cname, sym.entry)}
     for k, entry in plan.entries.items():
         sym, layout = inputs.symbols[k], inputs.layouts[k]

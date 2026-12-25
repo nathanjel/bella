@@ -130,7 +130,7 @@ class _Select:
         candidates: dict[str, G.Code] = {}
         for name, codes in stores.items():
             code = codes[0] if len(codes) == 1 else None
-            if (code is not None and code.kind == "function" and not code.cellvars and not code.freevars and id(code) in self.by_code
+            if (code is not None and not G.resumes(code.kind) and code.kind == "function" and not code.cellvars and not code.freevars and id(code) in self.by_code
                     and all(p.kind in ("positional-only", "positional-or-keyword") for p in code.params)
                     and not dict(code.meta).get("inlined", False) and code.qualname not in self.refuse):
                 candidates[name] = code
@@ -211,7 +211,7 @@ class _Select:
                     named.setdefault(s.ref.id, []).append(defs.get(value.n) if isinstance(value, G.Temp) else None)
             for m, codes in named.items():
                 code = codes[0] if len(codes) == 1 else None
-                if (code is not None and code.kind == "function" and not code.cellvars and not code.freevars
+                if (code is not None and not G.resumes(code.kind) and code.kind == "function" and not code.cellvars and not code.freevars
                         and id(code) in self.by_code and code.params
                         and all(p.kind in ("positional-only", "positional-or-keyword") for p in code.params)
                         and not dict(code.meta).get("inlined", False) and code.qualname not in self.refuse):
@@ -283,7 +283,7 @@ def prepare(module: G.Module, symbols: dict[int, Symbol], namespace: str, enable
     for key, symbol in symbols.items():
         c = symbol.code
         barriers: frozenset[int] = frozenset()
-        if enabled and c.kind == "function" and c.qualname not in refuse:
+        if enabled and not G.resumes(c.kind) and c.kind == "function" and c.qualname not in refuse:
             tb = typed_body(c, *args, entry=key in select.entered)
             if tb:
                 selected[key] = (tb,)

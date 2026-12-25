@@ -115,7 +115,8 @@ std::size_t own_size(Obj v) {
         case Kind::Poll: case Kind::Epoll: return select_object_size(o);
         case Kind::CodeKind: return sizeof(CodeObject);   // the code's record is the compiled program's, shared by its functions
         case Kind::Frame: return sizeof(FrameObject) + heap(static_cast<const FrameObject*>(o)->values);
-        case Kind::Generator: {
+        case Kind::CoroutineWrapper: case Kind::AsyncNext: return sizeof(AsyncDriver);
+        case Kind::Coroutine: case Kind::AsyncGenerator: case Kind::Generator: {
             const auto* g = static_cast<const Generator*>(o);
             return sizeof(Generator) + heap(g->slots) + heap(g->ints) + heap(g->errors) + heap(g->handled);
         }

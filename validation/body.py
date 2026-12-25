@@ -114,6 +114,8 @@ class Cursor:
 
     def check(self) -> None:
         m = self.c.machine
+        if self.src.context.code.kind in ("coroutine", "async generator"):
+            need(m is not None and not m.points and not m.flat, "async body needs a machine without suspension")
         if m:
             self.expect(Action("line"), Action("resume"), Action("pending"), Action("switch"), Action("case"))
             if self.src.looks:

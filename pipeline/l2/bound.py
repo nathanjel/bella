@@ -145,7 +145,7 @@ def bound_code(code: G.Code) -> G.Code:
     fast = frozenset(code.varnames).difference(code.cellvars, code.freevars)
     if code.kind in ("module", "classbody"):
         fast &= hidden
-    elif code.kind not in ("function", "lambda", "generator"):
+    elif G.resumes(code.kind) and code.kind != "generator":
         fast = frozenset()
     slots = _Slots(fast, hidden)
     body, _ = _block(code.body, frozenset(p.name for p in code.params), slots)

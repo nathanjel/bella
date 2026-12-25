@@ -143,6 +143,7 @@ enum class Kind : std::uint8_t {
     TextIO,                                      // _io.TextIOWrapper and its subclasses (D15)
     NLDecoder,                                   // _io.IncrementalNewlineDecoder and its subclasses (D15)
     Delta, Date, DateTime, Time, TZInfo, TimeZone,   // _datetime's types and their subclasses (B3; runtime/src/datetime.cpp)
+    Coroutine, AsyncGenerator, CoroutineWrapper, AsyncNext,
     KindCount
 };
 // A kind whose type a program's class may derive from, as a C type with Py_TPFLAGS_BASETYPE (D14, the author's A of 2026-12-06):

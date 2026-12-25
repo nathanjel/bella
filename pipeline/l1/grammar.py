@@ -25,7 +25,7 @@ class Unsupported(NotImplementedError):
 
 class Refused(BaseException):  # noqa: N818  # a refusal, not an error a program may handle
     """A runtime refusal: what the program reached is not lowered (decision P-1) or is beyond the
-    phase (running a coroutine). It stops the program, stderr `bella: refused: ...` and exit 70;
+    phase (await). It stops the program, stderr `bella: refused: ...` and exit 70;
     no except clause catches it and no finally block runs."""
 
 
@@ -378,8 +378,7 @@ class FunctionDef(Stmt):
     docstring: str | None = None
     store: str = ""            # the name it is bound to, when private-name mangling changed it
     # "function"; "generator" (the body yields: a call makes a generator); "coroutine" and
-    # "async generator" (async def: a call makes the object, and running it is [P2+], so the
-    # body is not lowered)
+    # "async generator" (async def: a call makes the object, suspension is still [P2+])
     kind: str = "function"
     # names this function binds in the scope that contains it: a comprehension's walrus
     # targets (PEP 572), declared nonlocal or global in the comprehension's function, in the

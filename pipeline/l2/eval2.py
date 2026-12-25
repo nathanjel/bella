@@ -30,6 +30,7 @@ import gc
 import operator
 import os
 import string.templatelib as templatelib
+import inspect
 import sys
 import types
 import warnings
@@ -103,6 +104,12 @@ class BrokenView(BaseException):
 class _Runtime:
     """One per module: its namespace (the globals of every function it defines) and the helpers."""
 
+    refusal = Refused
+
+    @staticmethod
+    def refusing() -> bool:
+        return isinstance(sys.exception(), Refused)
+
     NULL = E1.NULL                               # LOAD_ATTR's method form: no object to give first
     load_method = staticmethod(E1.load_method)
 
@@ -125,6 +132,7 @@ class _Runtime:
     def __init__(self, interp: Interpreter, g: dict[str, Any]) -> None:
         self.interp = interp
         self.G = g
+        self.async_codes: dict[int, types.CodeType] = {}
         self.B = interp.builtins
         self.frame_ns: Any = g                   # the module frame's mapping (run_code sets it): a text's locals, else the globals
 
@@ -252,8 +260,17 @@ class _Runtime:
         if dupkey is not None:
             raise TypeError(f"{E1._function_str(fn)} got multiple values for keyword argument '{dupkey[0]}'")
 
-    def make(self, fn: Any, code: G.Code, defaults: Any, kwdefaults: Any, annotate: Any) -> Any:
+    def make(self, fn: Any, code: G.Code, defaults: Any, kwdefaults: Any, annotate: Any, flags: int = 0) -> Any:
         """MAKE_FUNCTION's attributes on the host function the nested def made."""
+        if code.kind in ("coroutine", "async generator"):
+            if id(code) not in self.async_codes:
+                params = tuple((p.name, p.kind) for p in code.params)
+                names = dict(code.meta)["co_varnames"]
+                assert isinstance(names, tuple)
+                flags |= flags_of(self.interp.future.get(id(self.G), frozenset()))
+                self.async_codes[id(code)] = E1.async_code(code.kind, code.name, code.qualname, code.first_line,
+                                                          params, names, fn.__code__.co_filename, flags, code.docstring)
+            fn = types.FunctionType(self.async_codes[id(code)], fn.__globals__, code.name, None, (types.CellType(fn),))
         fn.__name__ = code.name
         fn.__qualname__ = code.qualname
         fn.__defaults__ = defaults
@@ -610,8 +627,10 @@ class _Translator:
         name = self.fresh("c")
         self.codes[name] = code
         params = self.params(code)
-        head = "async def" if code.kind in ("coroutine", "async generator") else "def"
-        self.out.add(indent, f"{head} {name}({params}):", code.first_line or line)
+        if code.kind in ("coroutine", "async generator"):
+            # The signature wrapper transfers the already bound slots in co_varnames order.
+            params = ", ".join(code.varnames[:len(code.params)])
+        self.out.add(indent, f"def {name}({params}):", code.first_line or line)
         body_indent = indent + 1
         first = code.first_line or line
         param_names = {p.name for p in code.params}
@@ -634,12 +653,6 @@ class _Translator:
             # every free variable L2 records is one for the host too, stored to (a comprehension's
             # walrus target) or not (`super` alone makes __class__ free, symtable.c)
             self.out.add(body_indent, f"nonlocal {', '.join(code.freevars)}", first)
-        if code.kind in ("coroutine", "async generator"):
-            what = f"running the {'coroutine' if code.kind == 'coroutine' else 'async generator'} {code.qualname}"
-            self.out.add(body_indent, f"raise {RESERVED}R.refused({what + ' is [P2+] (async, decision P-1)'!r})", first)
-            if code.kind == "async generator":
-                self.out.add(body_indent, "yield", first)
-            return name
         if code.qualname in self.refused:
             # S-4: the call stops the program; the body (and what it would capture) is not run
             self.out.add(body_indent, f"raise {RESERVED}R.refused({self.refused[code.qualname]!r})", first)
@@ -660,7 +673,7 @@ class _Translator:
         # a generator expression's iterable is a real frame's argument in CPython too, and its iterator, which comes in
         # as a second parameter, a stack value (RL-488, RL-875); the other helpers' iterators (PEP 709 inlines list, set
         # and dict comprehensions) are stack values
-        arguments: set[str] = {p.name for p in code.params if code.kind != "generator" or moved_on_use(p.name, hidden)}
+        arguments: set[str] = {p.name for p in code.params if not G.resumes(code.kind) or moved_on_use(p.name, hidden)}
         self.unwind_synthetic((_synthetic_stored(code.body, hidden) | arguments) & hidden, body_indent + 1, first)
         if dict(code.meta).get("inlined", False):
             # an inlined comprehension's variables are let go of before the exception leaves it (CPython restores what
@@ -819,8 +832,14 @@ class _Translator:
             case G.Let(t, o):
                 if isinstance(o, G.MakeFunction):
                     fname = self.function(o.code, indent, line)
+                    extra = ""
+                    if o.code.kind in ("coroutine", "async generator"):
+                        flags = inspect.CO_METHOD if code.kind == "classbody" else 0
+                        if any(p.kind not in ("module", "classbody") for p in self.nest):
+                            flags |= inspect.CO_NESTED
+                        extra = f", {flags}"
                     add(indent, f"{a(t)} = {RESERVED}R.make({fname}, {RESERVED}codes[{fname!r}], {a(o.defaults)}, "
-                                f"{a(o.kwdefaults)}, {a(o.annotate)})", line)
+                                f"{a(o.kwdefaults)}, {a(o.annotate)}{extra})", line)
                     add(indent, f"del {fname}", line)
                 else:
                     sources[t.n] = o
@@ -994,6 +1013,7 @@ class _Translator:
         self.region(s.body, code, indent + 1, line, sources, loop_flag, exits=exits)
         if s.handlers:
             exc = self.fresh("x")
+            add(indent, f"except {RESERVED}R.refusal: raise", line)
             add(indent, f"except {RESERVED}BE as {exc}:", line)
             add(indent + 1, f"{RESERVED}R.strip({exc})", line)
             inner = indent + 1
@@ -1052,7 +1072,8 @@ class _Translator:
                 indent -= 1
         if s.finalbody:
             add(indent, "finally:", line)
-            line = self.region(s.finalbody, code, indent + 1, line, sources, loop_flag)
+            add(indent + 1, f"if not {RESERVED}R.refusing():", line)
+            line = self.region(s.finalbody, code, indent + 2, line, sources, loop_flag)
         if not s.handlers and not s.finalbody:
             add(indent, "finally:", line)
             add(indent + 1, "pass", line)
@@ -1178,7 +1199,7 @@ def _check_slots(code: types.CodeType, codes: dict[str, G.Code], unchecked: froz
         return tuple(n for n in names if not n.startswith(RESERVED))
     host = (visible(code.co_varnames), visible(code.co_cellvars), visible(code.co_freevars))
     want = (l2.varnames, l2.cellvars, l2.freevars)
-    if l2.kind not in ("coroutine", "async generator") and code.co_name not in unchecked and host != want:
+    if code.co_name not in unchecked and host != want:
         raise SlotMismatch(f"{l2.qualname}: the host compiled {host}, L2 says {want}")
     if l2.name == "<genexpr>":
         code = _genexpr_stack(code)
@@ -1362,6 +1383,8 @@ class Interpreter:
         """What eval1's Intrinsic evaluates to, for the names that are values."""
         if name == "build_class":
             return self.runtime("build_class")
+        if name == "refuse_async":
+            return E1.refuse_async
         if name == "load_build_class":           # LOAD_BUILD_CLASS: the host's builtins are the standard ones
             return lambda: self.runtime("build_class")
         if name == "super":

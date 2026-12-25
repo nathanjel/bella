@@ -347,7 +347,7 @@ class _Check:
                 if node.words:
                     self.users[here] = node.words
             elif stack and (isinstance(s, (G.EndLoop, G.Break, G.Continue)) or
-                            (not protected and self.inp.context.code.kind != "generator" and isinstance(s, G.Return))):
+                            (not protected and self.inp.context.code.kind not in ("generator", "coroutine", "async generator") and isinstance(s, G.Return))):
                 if not isinstance(node, C.Jump):
                     raise InvalidControl("loop exit")
                 kind = {G.EndLoop: "end", G.Break: "break", G.Continue: "continue", G.Return: "return"}[type(s)]
@@ -391,7 +391,10 @@ def check(inputs: C.Inputs, plan: C.Plan) -> None:
         raise InvalidControl("control record shape") from exc
     ctx = inputs.context
     need(plan.path == ctx.layout.code_path and plan.incoming == inputs.incoming, "code or parent ABI")
-    need(plan.entry_look == (inputs.looks and not ctx.inlined and ctx.code.kind != "generator"), "entry look")
+    resumes = ctx.code.kind in ("generator", "coroutine", "async generator")
+    if resumes:
+        need(not (inputs.entry or inputs.eligible or inputs.fragments or inputs.incoming or ctx.inlined), "resume ABI")
+    need(plan.entry_look == (inputs.looks and not ctx.inlined and not resumes), "entry look")
     v = _Check(inputs, plan)
     if inputs.incoming:
         v.supplied[_receive(ctx.code, inputs.incoming)] = inputs.incoming.words
@@ -412,7 +415,7 @@ def check(inputs: C.Inputs, plan: C.Plan) -> None:
     need(not v.tails, "slot exit missing or inside a window")
     need(v.paths == plan.blocks.keys(), "unused block")
     need(v.users == v.supplied, "missing or wrong counter words")
-    need((ctx.code.kind == "generator") == (plan.machine is not None), "generator control")
+    need(resumes == (plan.machine is not None), "generator control")
     _Simulation(inputs, plan.native, plan.machine).run()
     for (p, _), t in plan.native.tries.items():
         if t.local:
@@ -798,7 +801,9 @@ class _Resume:
         need(set(m.fields) == set(layout.frame) | set(layout.escape) | ({None} if layout.pending else set()), "frame coverage")
         args = tuple(p.name for kind in ("positional-only", "positional-or-keyword", "keyword-only", "*args", "**kwargs")
                      for p in code.params if p.kind == kind)
-        init = [C.Event("make"), C.Event("aliases", drops=layout.frame), C.Event("arguments", drops=args), C.Event("frame")]
+        make = "make" if code.kind == "generator" else "make-" + code.kind.replace(" ", "-")
+        init = [C.Event(make), C.Event("aliases", drops=layout.frame), C.Event("arguments", drops=args),
+                C.Event("frame" if code.kind == "generator" else "captured-frame")]
         for i, n in enumerate(code.freevars):
             init.append(C.Event("closure", (n,), reason=i))
         for n in code.cellvars:
@@ -810,8 +815,12 @@ class _Resume:
         entry = (C.Event("case"), C.Event("poll")) if inp.looks else (C.Event("case"),)
         need(m.start.send == (C.Event("reject-non-none"), *entry) and m.start.throw == (C.Event("pending"), C.Event("row"))
              and m.start.close == (C.Event("clear-frame"),), "created generator")
-        need(m.finished == C.EntryEdges((C.Event("stop"),), (C.Event("propagate"),), (C.Event("none"),)),
-             "finished generator")
+        end = C.EntryEdges((C.Event("stop"),), (C.Event("propagate"),), (C.Event("none"),))
+        if code.kind != "generator":
+            need(not m.points and not m.flat and len(m.rows) == 1, "async suspension")
+            end = (C.EntryEdges((C.Event("reuse-error"),), (C.Event("reuse-error"),), (C.Event("none"),))
+                   if code.kind == "coroutine" else C.EntryEdges((C.Event("stop-async"),), (), ()))
+        need(m.finished == end, "finished generator or coroutine")
         need(m.arrived == (C.Event("arrive-resume"),) and m.returned == (C.Event("clear-frame"), C.Event("stop-value")),
              "frame arrival or StopIteration value")
         need(m.close_result == (C.Event("swallow-exit"), C.Event("return-value"), C.Event("ignored-exit"),

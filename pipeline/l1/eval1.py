@@ -12,6 +12,7 @@ from __future__ import annotations
 import _suggestions  # type: ignore[import-not-found]  # CPython's own, private: the hint it prints
 import builtins
 import dataclasses
+import inspect
 import operator
 import string.templatelib as templatelib
 import sys
@@ -392,6 +393,53 @@ def _lowered(path: Path) -> L.Module:
     return _LOWERED[path]
 
 
+class _AsyncLocals(dict[str, Any]):
+    """The host traceback owns this mapping on escape. Release as fast slots, not in dict order."""
+    order: tuple[str, ...]
+
+    def __del__(self) -> None:
+        for name in reversed(self.order):
+            self.pop(name, None)
+
+
+def async_code(kind: str, name: str, qualname: str, line: int, params: tuple[tuple[str, str], ...],
+               names: tuple[str, ...], filename: str, flags: int, doc: str | None) -> types.CodeType:
+    """Lend the evaluators CPython's binding, code identity and coroutine protocol.
+    The host function contains only a transfer to the evaluator, no program source.
+    Use private placeholders, then give the slots their public names (also for binding).
+    Move each binding off the wrapper frame at entry so a reassignment can release it."""
+    order = ("positional-only", "positional-or-keyword", "keyword-only", "*args", "**kwargs")
+    slots = sorted(params, key=lambda p: order.index(p[1]))
+    args = [f"p{i}" for i in range(len(slots))]
+    parts: list[str] = []
+    for k in L.PARAM_KINDS:
+        group = [arg for arg, (_, tag) in zip(args, slots, strict=True) if tag == k]
+        if k == "keyword-only" and group and not any(tag == "*args" for _, tag in slots):
+            parts.append("*")
+        parts.extend({"*args": "*", "**kwargs": "**"}.get(k, "") + arg for arg in group)
+        if k == "positional-only" and group:
+            parts.append("/")
+    transferred = ", ".join(f"({a}, ({a} := None))[0]" for a in args)
+    lines = ["def factory(run):", f" async def entry({', '.join(parts)}):"]
+    lines.extend(f"  if False: v{i} = None" for i in range(len(slots), len(names)))
+    if kind == "async generator":
+        lines.extend(["  if False: yield", f"  run({transferred})"])
+    else:
+        lines.append(f"  return run({transferred})")
+    lines.append(" return entry")
+    space: dict[str, Any] = {}
+    exec(compile("\n".join(lines), filename, "exec", dont_inherit=True), space)  # noqa: S102  # fixed template with numbered slots
+    code: types.CodeType = space["factory"](None).__code__
+    flags |= code.co_flags & ~inspect.CO_NESTED
+    if doc is not None:
+        flags |= inspect.CO_HAS_DOCSTRING
+    return code.replace(co_name=name, co_qualname=qualname, co_varnames=names, co_firstlineno=line, co_flags=flags)
+
+
+def refuse_async(message: str) -> None:
+    raise L.Refused(message)
+
+
 def make_function(interp: Interpreter, node: L.FunctionDef | L.Lambda, closure: Scope) -> types.FunctionType:
     """A real CPython function object for an L1 function, so that binding as a method,
     ``staticmethod``, ``functools.wraps`` and ``type.__new__``'s checks see CPython's function
@@ -401,6 +449,39 @@ def make_function(interp: Interpreter, node: L.FunctionDef | L.Lambda, closure: 
     module = closure if closure.is_module() else closure.module
     assert module is not None
     name = node.name if isinstance(node, L.FunctionDef) else "<lambda>"
+
+    if isinstance(node, L.FunctionDef) and node.kind in ("coroutine", "async generator"):
+        source = module.l1
+        if id(source) not in _RESOLVED:
+            _RESOLVED[id(source)] = (source, resolve(source))
+        resolved = _RESOLVED[id(source)][1].of(node)
+        if id(node) not in interp.async_codes:
+            parent = resolved.parent
+            flags = interp.caller_flags()
+            if parent.kind == "class":
+                flags |= inspect.CO_METHOD
+            while parent is not None:
+                if parent.function_like:
+                    flags |= inspect.CO_NESTED
+                parent = parent.parent
+            params = tuple((p.name, p.kind) for p in node.params)
+            interp.async_codes[id(node)] = async_code(
+                node.kind, name, node.qualname or name, node.first_line or node.line, params,
+                co_varnames(resolved), module.vars.get("__file__") or "<async>", flags, node.docstring)
+        code = interp.async_codes[id(node)]
+        names = code.co_varnames
+
+        def resume(*values: Any) -> Any:
+            bindings = _AsyncLocals(zip(names[:len(node.params)], values, strict=True))
+            bindings.order = names
+            scope = Scope(bindings, closure, _local_names(node),
+                          node.globals, node.nonlocals, module=module, node=node)
+            del values
+            if interp.staged is not None:
+                interp._check_entry(module, node.qualname)
+            return interp.execute_body(node, scope)
+
+        return types.FunctionType(code, module.vars, name, None, (types.CellType(resume),))
 
     def __bella_l1__(*args: Any, **kwargs: Any) -> Any:
         return interp.call(fn, node, closure, args, kwargs)
@@ -607,6 +688,7 @@ _HOST_STATE = (builtins.globals, builtins.locals, builtins.vars, builtins.dir,
 class Interpreter:
     def __init__(self, builtins_: dict[str, Any] | None = None) -> None:
         self.builtins = dict(vars(builtins)) if builtins_ is None else builtins_
+        self.async_codes: dict[int, types.CodeType] = {}     # one per resolved definition, independent of closure
         self.prelude: dict[str, Any] | None = None
         # the running code, innermost last: (its module scope, co_qualname), as CPython's frames
         # name a staged text's site (module:qualname)
@@ -943,7 +1025,10 @@ class Interpreter:
             # RAISE_VARARGS: both expressions are evaluated, then do_raise instantiates them
             exc = self.expr(s.exc, scope) if s.exc is not None else None
             cause = self.expr(s.cause, scope) if s.cause is not None else None
-            self._raise(exc, cause, s.cause is not None)
+            try:
+                self._raise(exc, cause, s.cause is not None)
+            finally:
+                del exc, cause
         elif isinstance(s, L.Try):
             self.try_stmt(s, scope)
         elif isinstance(s, L.Delete):
@@ -1293,8 +1378,14 @@ class Interpreter:
         if has_cause:
             if isinstance(cause, type) and issubclass(cause, BaseException):
                 cause = cause()
-            raise exc from cause
-        raise exc
+            try:
+                raise exc from cause
+            finally:
+                del exc, cause
+        try:
+            raise exc
+        finally:
+            del exc
 
     # ---- functions and calls -----------------------------------------------------------------
     def function(self, node: L.FunctionDef | L.Lambda, scope: Scope) -> types.FunctionType:
@@ -1316,7 +1407,6 @@ class Interpreter:
     def call(self, fn: types.FunctionType, node: L.FunctionDef | L.Lambda, closure: Scope,
              args: tuple[Any, ...], kwargs: dict[str, Any]) -> Any:
         module = closure if closure.is_module() else closure.module
-        is_def = isinstance(node, L.FunctionDef)
         scope = Scope(vars={}, parent=closure, locals_=_local_names(node),
                       globals_=node.globals if isinstance(node, L.FunctionDef) else frozenset(),
                       nonlocals_=node.nonlocals if isinstance(node, L.FunctionDef) else frozenset(), module=module,
@@ -1333,15 +1423,14 @@ class Interpreter:
             gen = self.run_generator(node, scope)
             gen.__name__, gen.__qualname__ = fn.__name__, fn.__qualname__
             return gen
-        if node.kind in ("coroutine", "async generator"):
-            made: Any = (_refused_coroutine if node.kind == "coroutine" else _refused_async_generator)(fn.__qualname__)
-            made.__name__, made.__qualname__ = fn.__name__, fn.__qualname__
-            return made
+        return self.execute_body(node, scope)
+
+    def execute_body(self, node: L.FunctionDef | L.Lambda, scope: Scope) -> Any:
+        module = scope.module
         assert module is not None
         self.frames.append((module, node.qualname))
         try:
-            if not is_def:
-                assert isinstance(node, L.Lambda)
+            if isinstance(node, L.Lambda):
                 self.block(node.prelude, scope)
                 return self.expr(node.body, scope)
             assert isinstance(node, L.FunctionDef)
@@ -1656,6 +1745,8 @@ class Interpreter:
         if isinstance(e, L.Intrinsic):
             if e.name == "build_class":
                 return self.runtime("build_class")
+            if e.name == "refuse_async":
+                return refuse_async
             if e.name == "load_build_class":        # LOAD_BUILD_CLASS: the host's builtins are the standard ones
                 return lambda: self.runtime("build_class")
             if e.name == "classcell":
@@ -2043,16 +2134,6 @@ def _take_iterator(iterable: L.Expr, scope: Scope) -> None:
 def _map_add(target: dict[Any, Any], key: Any, value: Any) -> None:
     """MAP_ADD: a dict comprehension's item, the key evaluated before the value."""
     dict.__setitem__(target, key, value)
-
-
-async def _refused_coroutine(what: str) -> Any:
-    """What calling an async def makes: a real coroutine, which refuses when it runs."""
-    raise L.Refused(f"running the coroutine {what} is [P2+] (async, decision P-1)")
-
-
-async def _refused_async_generator(what: str) -> Any:
-    raise L.Refused(f"running the async generator {what} is [P2+] (async, decision P-1)")
-    yield  # type: ignore[unreachable]  # makes it an async generator
 
 
 _YIELDS: dict[int, tuple[L.Node, bool]] = {}

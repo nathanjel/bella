@@ -1,0 +1,12 @@
+{
+ "case": "C-3-127_async_define.py",
+ "clause": "C-3-127",
+ "spec": "section 3",
+ "status": "P2+",
+ "source": "CPython Objects/genobject.c, Lib/inspect.py, RL-1443 to RL-1445",
+ "recorded_with": "3.15.2",
+ "authoritative": true,
+ "stdout": "128 ('x',)\nTrue True True False\nTypeError\nTrue True True\nTrue True True True\nf f False False None None\na A.a f f\nTrue\nTrue\nbody 4\ndone 4\nFalse False None True\ndone 7\nbody 9\ndone 9\n",
+ "stderr": "",
+ "exit_code": 0
+}

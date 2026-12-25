@@ -1,0 +1,17 @@
+import types
+async def f(x: int) -> int:
+    return x
+class C:
+    async def meth(self) -> None:
+        pass
+def make() -> object:
+    async def g() -> None:
+        pass
+    return g
+g1 = make()
+g2 = make()
+for fn in [f, C.meth, g1, g2]:
+    assert isinstance(fn, types.FunctionType)
+    print(fn.__name__, hex(fn.__code__.co_flags), fn.__code__.co_varnames)
+assert isinstance(g1, types.FunctionType) and isinstance(g2, types.FunctionType)
+print(g1.__code__ is g2.__code__)
