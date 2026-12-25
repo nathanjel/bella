@@ -820,6 +820,14 @@ Decided 2026-12-20 (DECISIONS): wider typed code first, then imports and the gen
 * **Question 99** (2026-12-21): RL-1254 is D-58 and RL-1270 is D-59. **Question 101** (2026-12-21): RL-1275 is D-60 (the author's A; spec v1.02, the row's words approved 2026-12-22).
 * **After phase 2.5** (Question 100, 2026-12-21; DECISIONS, design section 11): phase 4 before phase 3. `async` first (coroutines, asynchronous generators, `select` and `_socket`, `asyncio` on one thread), then the threaded core; whether the island or the rest of phase 4 follows is decided at the core's gate, after a stock-take on numpy or scipy of the bridges the island would still need, on which its approach is weighed again. Phase 4 opens with the bar for single-thread speed and the four protocols of section 14, each a question to the author.
 
+## Phase 4
+
+Opened 2026-12-25 with its first increment, `async` on one thread (Question 100; design section 11, "The order after phase 2.5").
+
+* **The study and its validation** (2026-12-25; review-log, the worker's study and A130): a proposal of 43 steps in six tracks, and a review that keeps its direction and asks for five small experiments before the steps are scheduled: (1) one typed `async def` made, called, closed and completed on all three legs, with its flags, its code's identity and the abstract classes (RL-1443 to RL-1445 end there); (2) one `await` of a token inside `try`/`finally` across a change of stack segment and a pending signal, which fixes how a coroutine resumes and what the validators hold; (3) an asynchronous generator's cleanup in the reference model first (the hooks, the finalised mark on the acyclic and the cyclic route, resurrection); (4) the import of `asyncio` proved: the closure's ledger, the guards, the lazy pools, the cycle with `_asyncio`; (5) the smallest loop: `sleep(0)`, a cancelled read on a socket pair, the wake-up, an interrupted main program.
+* **Begun** (2026-12-25, codex sessions): the module `select` in C++ with `selectors` compiled (cases C-7-118 to C-7-120; Question 100 names it); the closure's ledger for `asyncio` (the fourth experiment).
+* **With the author** (the session of questions): what the increment covers and leaves to stops by name (the thread pool, and with it host names through `asyncio`; TLS; child processes), `types.coroutine` under E-02, the frames a coroutine and a task show under E-02, the two target programs and the gate, the second look at D-08 and D-25. Before phase 4's core, by measurement or model: the bar for single-thread speed and the four protocols of design section 14.
+
 ## After Gate 0
 
 * Consolidate the documents (review log D-2): rewrite design sections 3-10 around the final
