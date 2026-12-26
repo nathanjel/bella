@@ -301,6 +301,10 @@ C-7-96_secrets.py
 C-7-97_uuid.py
 C-7-98_unittests_loader_and_runner.py
 C-7-99_loggings_handlers_and_formatters.py
+C-7-123_socket_addresses.py
+C-7-124_socket_tcp.py
+C-7-125_socket_datagrams.py
+C-7-126_sendmsg.py
 C-8-01_partially_initialised_module.py
 C-8-02_builtins_fallthrough.py
 C-8-03_locals_detached.py
