@@ -1,0 +1,14 @@
+import importlib.machinery
+import importlib.util
+import sys
+
+spec = importlib.util.find_spec("ssl")
+print(spec.name)
+print(importlib.util.find_spec("_ssl") is None)
+for name in ("ssl", "_ssl"):
+    print(name, name in sys.stdlib_module_names)
+print("ssl" in sys.modules)
+# PathFinder.discover searches sys.path, initially just the program directory
+# in a compiled program (D-18, D-34). Include the actual library directory.
+sys.path.append(spec.origin.rpartition("/")[0])
+print(sorted(m.name for m in importlib.machinery.PathFinder.discover() if m.name in ("ssl", "_ssl")))

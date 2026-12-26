@@ -450,3 +450,15 @@ def test_syntax_subsets() -> None:
     assert not sites("C.__abstractmethods__ = frozenset([])")
     assert sites("try: f()\nexcept Exception as e: print('why ' + repr(e))") == [("D-08", 2)]
     assert sites("import sys\ntry: f()\nexcept:\n _, e, _ = sys.exc_info()\n print(e.args)") == [("D-08", 5)]
+
+
+def test_d20_ssl() -> None:
+    for module in ("ssl", "_ssl"):
+        for source in (f"import {module}", f"from {module} import SSLContext"):
+            for alias in ("", " as tls"):
+                assert sites(source + alias) == [("D-20", 1)], source + alias
+        assert sites(f"from .{module} import SSLContext") == []
+        for call in (f'__import__("{module}")', f'import importlib\nimportlib.import_module("{module}")',
+                     f'from importlib import import_module as im\nim("{module}")'):
+            assert "D-20" in [code for code, _ in sites(call)], call
+        assert sites(f'name = "{module}"\nprint(name)') == []

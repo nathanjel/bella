@@ -1,0 +1,12 @@
+{
+ "case": "C-7-129_ssl_absent.py",
+ "clause": "C-7-129",
+ "spec": "section 7 (Network, module omissions), D-20, D-30 (sys.modules)",
+ "status": "P1",
+ "source": "Lib/ssl.py and the import guard in Lib/asyncio/base_events.py on CPython 3.15.2",
+ "recorded_with": "3.15.2",
+ "authoritative": true,
+ "stdout": "0 ssl\nTrue False\nTrue True True\n1 ssl\nTrue False\nTrue True True\nguard False\nssl True True\n_ssl True True\n",
+ "stderr": "",
+ "exit_code": 0
+}

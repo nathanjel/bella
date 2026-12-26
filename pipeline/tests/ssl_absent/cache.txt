@@ -1,0 +1,12 @@
+import sys
+import types
+
+own = types.ModuleType("ssl")
+sys.modules["ssl"] = own
+import ssl
+print(ssl is own)
+del sys.modules["ssl"]
+try:
+    import ssl as fresh
+except ImportError as exc:
+    print(type(exc).__name__, exc.name, exc.path, "ssl" in sys.modules)

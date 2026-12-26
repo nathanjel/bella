@@ -91,7 +91,18 @@ def decided_absent() -> dict[str, list[str]]:
 
 
 def program(names: list[str]) -> str:
-    branches = "".join(f'{"if" if i == 0 else "elif"} row == {name!r}:\n    import {name} as module\n' for i, name in enumerate(names))
+    def load(name: str) -> str:
+        if name != "ssl":
+            return f"    import {name} as module\n"
+        # ssl.py is compiled but its unguarded import fails. Keep the error in the sweep.
+        return """    try:
+        import ssl as module
+    except ModuleNotFoundError as error:
+        print(type(error).__name__, error.name, error.path, "ssl" in sys.modules)
+        raise SystemExit
+"""
+
+    branches = "".join(f'{"if" if i == 0 else "elif"} row == {name!r}:\n{load(name)}' for i, name in enumerate(names))
     tail = f'''else:
     raise SystemExit("no such row")
 SKIP = {decided_absent()!r}.get(row, [])
@@ -126,8 +137,12 @@ def sweep(only: list[str] | None = None) -> dict[str, str]:
         env = {**os.environ, "PYTHONHASHSEED": "0"}
 
         def both(name: str) -> tuple[subprocess.CompletedProcess[str], subprocess.CompletedProcess[str]]:
+            # D-20. The pin must also lack _ssl for the ssl row.
+            reference = [sys.executable, str(prog)]
+            if name == "ssl":
+                reference = [sys.executable, "-c", "import sys\nsys.modules['_ssl'] = None\n" + prog.read_text(encoding="utf-8")]
             ref, got = (subprocess.run([*command, name], capture_output=True, text=True, env=env, cwd=folder, timeout=300,
-                                       stdin=subprocess.DEVNULL) for command in ([sys.executable, str(prog)], [binary]))
+                                       stdin=subprocess.DEVNULL) for command in (reference, [binary]))
             return ref, got
 
         asked = only or names

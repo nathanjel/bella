@@ -616,7 +616,7 @@
    }
   },
   "1c": {
-   "modules": 34,
+   "modules": 35,
    "list": {
     "_interpreters": "mapped",
     "_socket": "mapped",
@@ -637,6 +637,7 @@
     "pprint": "compiled",
     "secrets": "compiled",
     "socket": "compiled",
+    "ssl": "compiled",
     "string.templatelib": "compiled",
     "tempfile": "compiled",
     "unittest": "compiled",

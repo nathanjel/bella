@@ -17,8 +17,8 @@ The build compiles the entry module and every module an import in it can reach, 
 What an import can reach is read from each module's source: every import statement in it,
 function-local and conditional ones included (an import that never runs costs only its
 compilation), each `from` name that may be a submodule, what `from pkg import *` imports (the names
-of the package's `__all__`, or every submodule when its `__all__` is computed), and `__import__` or
-`import_module` with literal arguments. A name found nowhere is the runtime's to refuse (a
+of the package's `__all__`, or every submodule when its `__all__` is computed), and `__import__`,
+`import_module` or `find_spec` with literal arguments. A name found nowhere is the runtime's to refuse (a
 standard-library module it does not have) or ModuleNotFoundError (one that is not installed), when
 the import runs. The manifest's omissions behave as not installed (spec section 7).
 """
@@ -168,7 +168,7 @@ def _literal_strs(node: ast.expr | None) -> tuple[str, ...] | None:
 
 
 def _called_import(call: ast.Call, package: str | None) -> tuple[str, tuple[str, ...]] | None:
-    """What a call of `__import__` or `import_module` with literal arguments imports, by whatever
+    """What `__import__`, `import_module` or `find_spec` with literal arguments needs, by whatever
     name it is reached (`builtins.__import__`, `il.import_module`, `from importlib import
     import_module`). A call of something else of that name only costs a compilation."""
     f = call.func
@@ -180,7 +180,7 @@ def _called_import(call: ast.Call, package: str | None) -> tuple[str, tuple[str,
         level = _argument(call, 4, "level")
         base = _resolve(name, package, level.value if isinstance(level, ast.Constant) and isinstance(level.value, int) else 0)
         return None if base is None else (base, _literal_strs(_argument(call, 3, "fromlist")) or ())
-    if called == "import_module":
+    if called in ("import_module", "find_spec"):
         dots = len(name) - len(name.lstrip("."))
         if not dots:
             return name, ()

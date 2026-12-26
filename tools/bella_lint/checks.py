@@ -244,6 +244,8 @@ class Checks(_Finder):
                     del self.facts[key]
 
     def visit_Import(self, node: ast.Import) -> None:
+        if any(a.name in {"ssl", "_ssl"} and self.library(a.name) for a in node.names):
+            self.emit(node, "D-20")
         if any(a.name == "traceback" for a in node.names) and self.library("traceback"):
             self.emit(node, "D-06")
         if not self.stack and any(a.name in self.removed for a in node.names):
@@ -252,6 +254,8 @@ class Checks(_Finder):
     def visit_ImportFrom(self, node: ast.ImportFrom) -> None:
         if not node.module or node.level or not self.library(node.module):
             return
+        if node.module in {"ssl", "_ssl"}:
+            self.emit(node, "D-20")
         if node.module == "traceback":
             self.emit(node, "D-06")
         for a in node.names:
@@ -598,6 +602,9 @@ class Checks(_Finder):
         if (func in {"importlib.import_module", "builtins.__import__"} and not self.stack
                 and node.args and string(node.args[0]) in self.removed):
             self.emit(node, "E-04")
+        if (func in {"importlib.import_module", "builtins.__import__"} and node.args
+                and string(node.args[0]) in {"ssl", "_ssl"} and self.library(str(string(node.args[0])))):
+            self.emit(node, "D-20")   # the import statement's rule, for a name given as a literal
         if func == "builtins.print" or func in {"sys.stdout.write", "sys.stderr.write"}:
             for arg in node.args:
                 self.output(arg)

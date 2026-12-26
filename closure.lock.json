@@ -66,6 +66,7 @@
   "select",
   "selectors",
   "socket",
+  "ssl",
   "hashlib",
   "hmac",
   "secrets",
@@ -93,7 +94,7 @@
    "nt"
   ]
  },
- "module_count": 275,
+ "module_count": 276,
  "errors": [],
  "notes": [],
  "unsupported_functions": {
@@ -9093,6 +9094,177 @@
      "cls": "lazy",
      "line": 586,
      "func": "recv_fds"
+    }
+   ]
+  },
+  "ssl": {
+   "name": "ssl",
+   "kind": "source",
+   "status": "compiled",
+   "reached_by": null,
+   "dynamic_unknown_lines": [],
+   "path": "ssl.py",
+   "edges": [
+    {
+     "importer": "ssl",
+     "target": "sys",
+     "cls": "eager",
+     "line": 97,
+     "func": ""
+    },
+    {
+     "importer": "ssl",
+     "target": "os",
+     "cls": "eager",
+     "line": 98,
+     "func": ""
+    },
+    {
+     "importer": "ssl",
+     "target": "collections",
+     "cls": "eager",
+     "line": 99,
+     "func": ""
+    },
+    {
+     "importer": "ssl",
+     "target": "enum",
+     "cls": "eager",
+     "line": 100,
+     "func": ""
+    },
+    {
+     "importer": "ssl",
+     "target": "enum",
+     "cls": "eager",
+     "line": 101,
+     "func": ""
+    },
+    {
+     "importer": "ssl",
+     "target": "_ssl",
+     "cls": "eager",
+     "line": 103,
+     "func": ""
+    },
+    {
+     "importer": "ssl",
+     "target": "_ssl",
+     "cls": "eager",
+     "line": 105,
+     "func": ""
+    },
+    {
+     "importer": "ssl",
+     "target": "_ssl",
+     "cls": "eager",
+     "line": 106,
+     "func": ""
+    },
+    {
+     "importer": "ssl",
+     "target": "_ssl",
+     "cls": "eager",
+     "line": 107,
+     "func": ""
+    },
+    {
+     "importer": "ssl",
+     "target": "_ssl",
+     "cls": "eager",
+     "line": 111,
+     "func": ""
+    },
+    {
+     "importer": "ssl",
+     "target": "_ssl",
+     "cls": "eager",
+     "line": 112,
+     "func": ""
+    },
+    {
+     "importer": "ssl",
+     "target": "_ssl",
+     "cls": "eager",
+     "line": 113,
+     "func": ""
+    },
+    {
+     "importer": "ssl",
+     "target": "_ssl",
+     "cls": "eager",
+     "line": 116,
+     "func": ""
+    },
+    {
+     "importer": "ssl",
+     "target": "_ssl",
+     "cls": "eager",
+     "line": 120,
+     "func": ""
+    },
+    {
+     "importer": "ssl",
+     "target": "_ssl",
+     "cls": "dead",
+     "line": 258,
+     "func": ""
+    },
+    {
+     "importer": "ssl",
+     "target": "socket",
+     "cls": "eager",
+     "line": 260,
+     "func": ""
+    },
+    {
+     "importer": "ssl",
+     "target": "socket",
+     "cls": "eager",
+     "line": 261,
+     "func": ""
+    },
+    {
+     "importer": "ssl",
+     "target": "socket",
+     "cls": "eager",
+     "line": 262,
+     "func": ""
+    },
+    {
+     "importer": "ssl",
+     "target": "base64",
+     "cls": "eager",
+     "line": 263,
+     "func": ""
+    },
+    {
+     "importer": "ssl",
+     "target": "errno",
+     "cls": "eager",
+     "line": 264,
+     "func": ""
+    },
+    {
+     "importer": "ssl",
+     "target": "warnings",
+     "cls": "eager",
+     "line": 265,
+     "func": ""
+    },
+    {
+     "importer": "ssl",
+     "target": "time",
+     "cls": "lazy",
+     "line": 1534,
+     "func": "cert_time_to_seconds"
+    },
+    {
+     "importer": "ssl",
+     "target": "calendar",
+     "cls": "lazy",
+     "line": 1535,
+     "func": "cert_time_to_seconds"
     }
    ]
   },

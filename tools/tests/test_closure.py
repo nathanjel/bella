@@ -1032,6 +1032,24 @@ def test_typing_uses_reuse_the_import_dependency() -> None:
     assert [(e.line, e.target) for e in infos["rv_t"].edges] == [(1, "typing")]
 
 
+
+
+def test_ssl_propagates_its_missing_extension() -> None:
+    manifest = closure.Manifest.load(closure.REPO / "manifest.toml")
+    infos, problems = closure.compute_closure(manifest)
+    assert not problems, problems
+    assert "_ssl" not in infos and infos["ssl"].status == "compiled"
+    assert any(e.cls == EAGER and e.target == "_ssl" for e in infos["ssl"].edges)
+    # Dynamic observation accepts only the expected failure of the ssl root.
+    observed = closure.observe_runtime_imports(["ssl", "_ssl"], ["_ssl"])
+    assert not any(m.startswith("<import failed") for m in observed["ssl"])
+    assert observed["_ssl"][0].startswith("<import failed: ModuleNotFoundError:")
+    # A different eager edge still needs a provider even with an omission.
+    _, errors, _ = _closure(BT_MANIFEST + '[omissions]\nbt_app = ["_ssl"]\n',
+                            BT_FILES | {"bt_app": "import _ssl\n"})
+    assert any("_ssl" in e and "required but not in manifest" in e for e in errors), errors
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

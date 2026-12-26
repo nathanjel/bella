@@ -1,0 +1,22 @@
+import sys
+
+for i in range(2):
+    try:
+        import ssl
+    except ImportError as exc:
+        print(type(exc).__name__, exc.name, exc.path)
+    print("ssl" in sys.modules, sys.modules.get("_ssl") is None)
+    print("collections" in sys.modules, "enum" in sys.modules, "socket" in sys.modules)
+
+try:
+    import _ssl
+except ImportError as exc:
+    print(type(exc).__name__, exc.name, exc.path)
+
+import importlib
+for name in ("ssl", "_ssl"):
+    for load in (importlib.import_module, lambda n: __import__(n, fromlist=("SSLContext",))):
+        try:
+            load(name)
+        except ImportError as exc:
+            print(name, type(exc).__name__, exc.name, exc.path, "ssl" in sys.modules)

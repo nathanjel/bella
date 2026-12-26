@@ -49,8 +49,9 @@ How it works
    asked for (difflib._test imports doctest; that does not make doctest a phase-1 dependency,
    it makes difflib._test unsupported). An optional edge is followed when its target is in the
    manifest; otherwise it must appear in `[omissions]` (the import resolves to ImportError at
-   runtime, as if not installed), and `[omissions]` may hold nothing else; neither table may
-   name a module the manifest provides. Modules with status `core` are provided by the runtime
+   runtime, as if not installed). The reviewed exception is ssl.py, which lets its missing
+   _ssl propagate to its importers. Neither table may name a module the manifest provides.
+   Modules with status `core` are provided by the runtime
    and are not scanned. A shim replaces the real module, so the real module's imports do not
    count; a shim written in Python (runtime/shims/<name>.py) is scanned instead, since its
    imports run (review 2026-11-01 gemini-4-argon-high-04, 3.2). Likewise a function listed in `[replaced]` is replaced by the
@@ -1392,8 +1393,10 @@ def observe_runtime_imports(roots: list[str], blocked: list[str] | tuple[str, ..
     code = r"""
 import json, sys
 roots = json.loads(sys.argv[1])
-sys.path[0:0] = json.loads(sys.argv[3])
-for name in json.loads(sys.argv[2]):
+search = json.loads(sys.argv[3])
+sys.path[0:0] = search
+blocked = json.loads(sys.argv[2])
+for name in blocked:
     sys.modules[name] = None      # an omission resolves to ImportError, as in phase 1
 before = set(sys.modules)
 result = {}
@@ -1401,9 +1404,12 @@ for r in roots:
     prior = set(sys.modules)
     try:
         __import__(r)
-    except Exception as exc:  # report, never hide
-        result[r] = ["<import failed: %s: %s>" % (type(exc).__name__, exc)]
-        continue
+    except Exception as exc:
+        # D-20. Lib/ssl.py propagates its missing extension. Count what stayed loaded.
+        if not (r == "ssl" and not search and "_ssl" in blocked
+                and isinstance(exc, ModuleNotFoundError) and exc.name == "_ssl"):
+            result[r] = ["<import failed: %s: %s>" % (type(exc).__name__, exc)]
+            continue
     result[r] = sorted(set(sys.modules) - prior)
 print(json.dumps({"baseline": sorted(before), "per_root": result}))
 """
@@ -1479,6 +1485,12 @@ def compute_closure(manifest: Manifest, program: Program | None = None) -> tuple
             del sys.modules[name]
 
 
+def _ssl_extension(info: ModuleInfo, edge: Edge) -> bool:
+    """D-20. Only the pinned ssl.py propagates an unguarded omission to its callers."""
+    return (info.name == "ssl" and info.status == "compiled" and info.path == str(STDLIB_DIR / "ssl.py")
+            and edge.cls == EAGER and edge.target == "_ssl")
+
+
 def _compute_closure(manifest: Manifest, program: Program | None) -> tuple[dict[str, ModuleInfo], list[str]]:
     infos: dict[str, ModuleInfo] = {}
     problems: list[str] = []
@@ -1535,6 +1547,8 @@ def _compute_closure(manifest: Manifest, program: Program | None) -> tuple[dict[
             processed.add(name)
             info = ensure(name, reached_by)
             for e in info.edges:
+                if _ssl_extension(info, e) and e.target in manifest.omissions.get(name, set()):
+                    continue
                 follow = e.cls in FOLLOWED_CLASSES
                 if e.cls in (LAZY, OPTIONAL):
                     if supported(e.target):
@@ -1582,8 +1596,8 @@ def _compute_closure(manifest: Manifest, program: Program | None) -> tuple[dict[
         for t in sorted(targets):
             if t not in declared:      # also when t is missing here: absence is not a decision (A3-2)
                 problems.append(f"{importer}: optional import of {t} outside the manifest and not declared in [omissions]")
-    # [omissions] holds imports under an ImportError guard and nothing else (review log D-3)
-    optional_edges = {(e.importer, e.target) for i in infos.values() for e in i.edges if e.cls == OPTIONAL}
+    # ImportError guards (review log D-3) and the missing extension ssl propagates.
+    optional_edges = {(e.importer, e.target) for i in infos.values() for e in i.edges if e.cls == OPTIONAL or _ssl_extension(i, e)}
     for importer, omitted in sorted(manifest.omissions.items()):
         if importer not in infos:
             continue
