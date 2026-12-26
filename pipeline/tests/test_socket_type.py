@@ -52,9 +52,10 @@ def test_socket_stops_at_call(tmp_path: Path) -> None:
     exe = binary(tmp_path, "stops")
     for name in ("bind", "listen", "connect", "connect_ex", "_accept", "recvmsg", "sendmsg",
                  "recvfrom_into", "sendmsg_afalg", "setsockopt", "recvmsg_into", "recvfrom", "sendto",
-                 "getsockopt", "CMSG_LEN", "CMSG_SPACE"):
+                 "getsockopt"):
         done = subprocess.run([exe, name], cwd=tmp_path, capture_output=True, timeout=30)
-        check_output(done, 70, b"True True\n", f"bella: not implemented: _socket.{name} (sockets: step 3 or later)\n".encode())
+        reason = "sendmsg ancillary data" if name == "sendmsg" else f"{name} (sockets: step 3 or later)"
+        check_output(done, 70, b"True True\n", f"bella: not implemented: _socket.{reason}\n".encode())
 
 
 @pytest.mark.parametrize("name", ["idna", "delegating"])

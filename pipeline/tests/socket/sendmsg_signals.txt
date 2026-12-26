@@ -1,0 +1,42 @@
+# mypy: ignore-errors
+import signal
+import socket
+
+class Alarm(Exception):
+    pass
+
+def handler(sig, frame):
+    for part in pieces:
+        try:
+            part.append(0)
+        except BufferError:
+            print("pinned")
+    if action == "raise":
+        raise Alarm
+    print(reader.recv(filled, socket.MSG_WAITALL) == b"x" * filled)
+
+signal.signal(signal.SIGALRM, handler)
+for wait, action in ((.01, "timeout"), (None, "raise"), (2, "raise"), (None, "resume"), (2, "resume")):
+    writer, reader = socket.socketpair()
+    with writer, reader:
+        pieces = [bytearray(b"a"), bytearray(b"bc")]
+        writer.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 4096)
+        filled = 0
+        try:
+            while True:
+                filled += writer.sendmsg([b"x" * 8192], [], socket.MSG_DONTWAIT)
+        except BlockingIOError as e:
+            print(type(e).__name__, e.errno, writer.getblocking())
+        writer.settimeout(wait)
+        if action != "timeout":
+            signal.setitimer(signal.ITIMER_REAL, .05)
+        try:
+            count = writer.sendmsg(pieces)
+        except (OSError, Alarm) as e:
+            print(type(e).__name__, getattr(e, "errno", None))
+        else:
+            print(count, reader.recv(count, socket.MSG_WAITALL))
+        finally:
+            signal.setitimer(signal.ITIMER_REAL, 0)
+        for part in pieces:
+            part.clear()

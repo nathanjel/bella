@@ -1,0 +1,12 @@
+{
+ "case": "C-7-126_sendmsg.py",
+ "clause": "C-7-126",
+ "spec": "section 7 (network)",
+ "status": "P1",
+ "source": "Modules/socketmodule.c (sock_sendmsg_iovec, sock_sendmsg_impl, socket_CMSG_LEN, socket_CMSG_SPACE)",
+ "recorded_with": "3.15.2",
+ "authoritative": true,
+ "stdout": "6 b'abcdef'\n0\n4\nb'cd!g'\nBufferError\nOverflowError\nOSError EBADF\n6 b'abcdef'\n0\n4\nb'cd!g'\nBufferError\nOverflowError\nOSError EBADF\nTrue True\nTrue True\nTrue True\nTrue True\nOverflowError\nOverflowError\n",
+ "stderr": "",
+ "exit_code": 0
+}

@@ -1,0 +1,38 @@
+# mypy: ignore-errors
+import errno
+import os
+import socket as m
+
+class Index:
+    def __index__(self):
+        print("index")
+        return 17
+
+for fn in (m.CMSG_LEN, m.CMSG_SPACE):
+    for n in [None, False, True, 1.5, Index(), -2**80, -1, 2**63-1, 2**63, 2**80, *range(33),
+              *range(2**31 - 34, 2**31 + 1)]:
+        try:
+            print(fn.__name__, fn(n))
+        except Exception as e:
+            print(fn.__name__, type(e).__name__)
+
+limit = os.sysconf('SC_IOV_MAX')
+for kind in (m.SOCK_STREAM, m.SOCK_DGRAM):
+    a, b = m.socketpair(type=kind)
+    with a, b:
+        for n in (0, 1, limit - 1, limit, limit + 1):
+            try:
+                sent = a.sendmsg([b''] * n)
+            except OSError as e:
+                print(type(e).__name__, errno.errorcode[e.errno])
+            else:
+                print(sent)
+                if kind == m.SOCK_DGRAM:
+                    print(b.recv(1))
+        print(a.sendmsg([b'x'] * limit), b.recv(limit, m.MSG_WAITALL) == b'x' * limit)
+        # Repeated references exceed the control size limit without allocating 2 GiB.
+        item = (1, 2, bytes(1024 * 1024))
+        try:
+            a.sendmsg([b'x'], [item] * 2048 + [None])
+        except OSError as e:
+            print(type(e).__name__, e.errno)

@@ -41,6 +41,7 @@ methods = {
     'setsockopt': [0, 0, 0], 'null': [0, 0, None, 4], 'getsockopt': [0, 0, 0],
     'recv': [1, 0], 'recv_into': [bytearray(1), 1, 0],
     'recvfrom': [1, 0], 'recvfrom_into': [bytearray(1), 1, 0], 'sendto': [b'', 0, (ip, 0)],
+    'sendmsg': [[b'x'], [], 0, (ip, 0)],
     'send': [b'x', 0], 'sendall': [b'x', 0], 'shutdown': [0],
 }
 address = operation in ('bind4', 'bind6', 'connect4', 'connect6', 'connect_ex4', 'connect_ex6')

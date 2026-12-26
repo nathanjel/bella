@@ -159,6 +159,7 @@ for fn in (m.ntohs, m.ntohl, m.htons, m.htonl, m.if_indextoname):
         check('unsigned range', fn, (n,), {})
 # Successful conversion now reaches the closed Unix descriptor.
 for fn, args in ((s.bind, (b'',)), (s.connect, (b'\0x',)), (s.listen, ()), (s._accept, ()),
+                 (s.sendmsg, ([b'x'], (), 0, None)), (s.sendmsg, ([], [], 0, b'\0x')),
                  (s.sendto, (b'x', 0, b'\0x')), (s.recvfrom, (0,)),
                  (s.setsockopt, (0, 0, None, 1)), (s.getsockopt, (0, 0, 1024))):
     check(fn.__name__, fn, args, {})

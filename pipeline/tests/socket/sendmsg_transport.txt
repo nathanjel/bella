@@ -1,0 +1,50 @@
+# mypy: ignore-errors
+import collections
+import itertools
+import os
+import selectors
+import socket
+
+limit = os.sysconf("SC_IOV_MAX")
+# More than one vector's worth, with a slice left after the first short write.
+payload = [bytes([i % 251]) * 257 for i in range(limit + 15)]
+buffer = collections.deque(memoryview(p) for p in payload)
+expected = b"".join(payload)
+remaining = len(expected)
+received = bytearray()
+partial = False
+writer, reader = socket.socketpair()
+with writer, reader, selectors.DefaultSelector() as selector:
+    writer.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 4096)
+    writer.setblocking(False)
+    reader.setblocking(False)
+    selector.register(writer, selectors.EVENT_WRITE)
+    selector.register(reader, selectors.EVENT_READ)
+    while len(received) < len(expected):
+        events = selector.select(2)
+        assert events
+        for key, mask in events:
+            if key.fileobj is reader:
+                chunk = reader.recv(503)
+                assert chunk
+                received.extend(chunk)
+                continue
+            try:
+                nbytes = writer.sendmsg(itertools.islice(buffer, limit))
+            except (BlockingIOError, InterruptedError):
+                continue
+            assert nbytes > 0
+            # selector_events._SelectorSocketTransport._adjust_leftover_buffer
+            remaining -= nbytes
+            while nbytes:
+                b = buffer.popleft()
+                b_len = len(b)
+                if b_len <= nbytes:
+                    nbytes -= b_len
+                else:
+                    buffer.appendleft(b[nbytes:])
+                    partial = True
+                    break
+            if not buffer:
+                selector.unregister(writer)
+    print(partial, remaining, len(buffer), received == expected)

@@ -1,0 +1,144 @@
+# mypy: ignore-errors
+"""One parameter per process. Construct a new sender for each attempt."""
+import errno
+import socket as m
+import sys
+
+
+class Hook:
+    def __init__(self, fail):
+        self.fail = fail
+
+    def __index__(self):
+        print('index', self.fail)
+        if self.fail:
+            raise LookupError
+        return 0
+
+    def __iter__(self):
+        print('iter', self.fail)
+        yield data
+        if self.fail:
+            raise ArithmeticError
+        print('end')
+
+    def __buffer__(self, flags):
+        print('export', flags)
+        if self.fail:
+            raise RuntimeError
+        return b'bad'
+
+
+class Control:
+    def __len__(self):
+        print('length')
+        return 3
+
+    def __getitem__(self, i):
+        print('item', i)
+        return (Hook(False), 2, scratch)[i]
+
+
+def check(args, kw):
+    with m.socket(family, kind) as s:
+        peer = None
+        if state == 'bound':
+            s.bind(local)
+        elif state == 'connected':
+            s.connect(target)
+            if kind == m.SOCK_STREAM:
+                peer, remote = server.accept()
+        elif state == 'closed':
+            s.close()
+        elif state == 'detached':
+            m.close(s.detach())
+        if s.fileno() >= 0:
+            s.setblocking(False)
+        try:
+            n = s.sendmsg(*args, **kw)
+        except Exception as exc:
+            print(type(exc).__name__, errno.errorcode.get(getattr(exc, 'errno', None)))
+        else:
+            print('sent', n)
+            if kind == m.SOCK_DGRAM:
+                print(server.recv(16))
+            elif peer is not None and n:
+                print(peer.recv(n, m.MSG_WAITALL))
+        finally:
+            if peer is not None:
+                peer.close()
+    for b in (data, scratch):
+        b.append(0)
+        b.pop()
+
+
+def sweep(i):
+    valid = [[data, b'', memoryview(b'yz')], (), Hook(False), target]
+    key = ('buffers', 'ancdata', 'flags', 'address')[i]
+    check(valid, {})
+    check([], {})
+    check(valid + [Hook(True)], {})
+    check(valid, {key: Hook(True)})
+    check(valid[:i], {key: valid[i]})
+    check(valid[:i], {})
+    bad = Hook(True)
+    released = memoryview(b'x')
+    released.release()
+    wrong = [None, False, 0, 1.5, 1j, '', b'', bytearray(), [], (), {}, object(), Hook(False), bad,
+             memoryview(b'abcd')[::2], released, -2**80, -2**31-1, 2**31, 2**80]
+    if i == 0:
+        values = [*wrong, (x for x in (b'a', data)), {b'b': 3}, b'x', 'x']
+        values.extend([data, scratch, x, bad, bad] for x in wrong)
+    elif i == 1:
+        values = [*wrong, iter(()), [()], [(1,)], [(1, 2)], [(1, 2, data, 3)]]
+        good = (1, 2, scratch)
+        # Parse a valid first item, then fail before the syscall.
+        for item in (good, list(good), Control(), *wrong):
+            values.append([good, item, None])
+        for j in range(3):
+            for x in [*wrong, -2**31, 2**31-1, b'bytes', memoryview(b'x')]:
+                item = list(good)
+                item[j] = x
+                values.append([good, tuple(item), bad])
+    elif i == 2:
+        values = [*wrong, m.MSG_DONTWAIT, m.MSG_NOSIGNAL]
+        for x in (-2**31, 2**31-1):
+            check([None, None, x, bad], {})
+    else:
+        values = wrong
+        if family == m.AF_UNIX:
+            values.extend(['x' * 108, memoryview(target), bytearray(target)])
+        else:
+            values.extend([(local[0], n) for n in (-1, 65536, bad, 2**80)])
+            if family == m.AF_INET6:
+                values.extend([('::1', 0, 2**20), ('::1', 0, 0, bad)])
+    for number, value in enumerate(values):
+        print(i, number)
+        row = valid[:]
+        row[i] = value
+        check(row, {})
+        for j in range(i + 1, 4):
+            other = row[:]
+            other[j] = bad
+            check(other, {})
+
+
+af, label, state, slot = sys.argv[1:]
+family, local = {'unix': (m.AF_UNIX, ''), 'v4': (m.AF_INET, ('127.0.0.1', 0)),
+                 'v6': (m.AF_INET6, ('::1', 0))}[af]
+kind = m.SOCK_STREAM if label == 'stream' else m.SOCK_DGRAM
+data, scratch = bytearray(b'x'), bytearray(b'q')
+try:
+    server = m.socket(family, kind)
+    server.bind(local)
+except OSError as e:
+    if af != 'v6' or e.errno not in (errno.EAFNOSUPPORT, errno.EADDRNOTAVAIL):
+        raise
+    print(type(e).__name__, e.errno)
+else:
+    with server:
+        server.settimeout(2)
+        target = server.getsockname()
+        if kind == m.SOCK_STREAM:
+            server.listen()
+        sweep(int(slot))

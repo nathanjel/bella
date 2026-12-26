@@ -855,7 +855,7 @@ struct SocketAddress {
     const sockaddr* data() const { return reinterpret_cast<const sockaddr*>(this); }
 };
 
-// Bind, connect and sendto consume the resulting address. Deferred operations must
+// Bind, connect, sendto and sendmsg consume the resulting address. Deferred operations must
 // finish this same conversion before they can stop.
 void address_arg(Socket* s, Obj value, const std::string& caller, SocketAddress* output = nullptr) {
     int family = s->family, proto = s->proto;
@@ -1098,7 +1098,7 @@ Ref socket_cmsg(Obj, Args a) {
     std::size_t size;
     if (length < 0 || !cmsg_size<Space>(length, size))
         raise_new("OverflowError", std::string(name) + "() argument out of range");
-    deferred(name);
+    return int_from_i64(size);
 }
 
 Ref message_tuple(Obj value, const char* argument) {
@@ -1111,17 +1111,20 @@ Ref message_tuple(Obj value, const char* argument) {
 
 struct MessageBuffers {
     std::vector<std::optional<Buffer>> buffers;
-    void acquire(Args items, bool writable) {
+    void acquire(Args items, bool writable, std::unique_ptr<iovec[]>* iov = nullptr) {
         const char* name = writable ? "recvmsg_into" : "sendmsg";
         if (items.npos > INT_MAX) raise_new("OSError", std::string(name) + "() argument 1 is too long");
+        if (iov && items.npos) *iov = std::make_unique_for_overwrite<iovec[]>(items.npos);
         buffers = decltype(buffers)(items.npos);
-        for (std::size_t i = 0; i < items.npos; ++i)
-            buffers[i].emplace(items.pos(i), writable ? name : nullptr);
+        for (std::size_t i = 0; i < items.npos; ++i) {
+            auto& buf = buffers[i].emplace(items.pos(i), writable ? name : nullptr);
+            if (iov) (*iov)[i] = {buf.data, static_cast<std::size_t>(buf.length)};
+        }
     }
-    void send_iovec(Obj value) {
+    void send_iovec(Obj value, std::unique_ptr<iovec[]>* iov = nullptr) {
         // sock_sendmsg_iovec drops the tuple before parsing control data.
         Ref parts = message_tuple(value, "sendmsg() argument 1");
-        acquire(tuple_fields(parts.get()), false);
+        acquire(tuple_fields(parts.get()), false, iov);
     }
     ~MessageBuffers() {
         for (auto& buf : buffers) buf.reset();  // PyBuffer_Release in acquisition order
@@ -1151,8 +1154,13 @@ Ref socket_recvmsg(Obj self, Args a) {
     deferred(name);
 }
 
+struct ControlItem {
+    int level, type;
+    std::optional<Buffer> data;
+};
+
 // Python/getargs.c converttuple for the nested (iiy*) in sendmsg.
-void control_item(Obj value, std::optional<Buffer>& data) {
+void control_item(Obj value, ControlItem& item) {
     Ref converted;
     if (!is_kind(value, Kind::Tuple)) {
         if (!is_sequence(value) || as_str(value) || is_bytes_like(value))
@@ -1166,32 +1174,83 @@ void control_item(Obj value, std::optional<Buffer>& data) {
     auto fields = tuple_fields(value);
     if (fields.npos != 3)
         raise_new("TypeError", "argument must be tuple of length 3, not " + std::to_string(fields.npos));
-    format_i(fields.pos(0));
-    format_i(fields.pos(1));
-    data.emplace(fields.pos(2));
+    item.level = format_i(fields.pos(0));
+    item.type = format_i(fields.pos(1));
+    item.data.emplace(fields.pos(2));
+}
+
+// _socket_socket_sendmsg_impl. Even a deferred control message must pass
+// all the conversions, space checks and allocation before the call.
+void send_controls(Args items) {
+    struct Controls {
+        std::vector<ControlItem> entries;
+        ~Controls() {
+            for (auto& item : entries) item.data.reset();
+        }
+    } controls{std::vector<ControlItem>(items.npos)};
+    std::size_t total = 0;
+    for (std::size_t i = 0; i < items.npos; ++i) {
+        auto& item = controls.entries[i];
+        control_item(items.pos(i), item);
+        std::size_t space;
+        if (!cmsg_size<true>(item.data->length, space)) raise_new("OSError", "ancillary data item too large");
+        if (space > socklen_limit - total) raise_new("OSError", "too much ancillary data");
+        total += space;
+    }
+
+    auto block = std::make_unique<unsigned char[]>(total);  // CMSG_NXTHDR needs the zero fill
+    msghdr msg{};
+    msg.msg_control = block.get();
+    msg.msg_controllen = total;
+    cmsghdr* header = nullptr;
+    for (auto& item : controls.entries) {
+        bool first = !header;
+        header = first ? CMSG_FIRSTHDR(&msg) : CMSG_NXTHDR(&msg, header);
+        if (!header)
+            raise_new("RuntimeError", first ? "unexpected NULL result from CMSG_FIRSTHDR()" :
+                                              "unexpected NULL result from CMSG_NXTHDR()");
+        std::size_t length = item.data->length, size;
+        if (!cmsg_size<false>(length, size)) raise_new("RuntimeError", "item size out of range for CMSG_LEN()");
+        auto fits = [&](unsigned char* start, std::size_t need) {
+            auto offset = static_cast<std::size_t>(start - block.get());
+            return offset <= total && need <= total - offset;
+        };
+        if (!fits(reinterpret_cast<unsigned char*>(header), size) || !fits(CMSG_DATA(header), length))
+            raise_new("RuntimeError", "ancillary data does not fit in calculated space");
+        header->cmsg_len = size;
+        header->cmsg_level = item.level;
+        header->cmsg_type = item.type;
+        if (length) std::memcpy(CMSG_DATA(header), item.data->data, length);
+    }
+    throw NotImplemented("_socket.sendmsg ancillary data");
 }
 
 Ref socket_sendmsg(Obj self, Args a) {
     clinic(a, "sendmsg", "socket.sendmsg", 1, 4);
-    if (a.npos >= 3) c_int_arg(a.pos(2));
-    if (a.npos == 4 && a.pos(3) != None()) address_arg(sock(self), a.pos(3), "sendmsg");
-    MessageBuffers data;
-    data.send_iovec(a.pos(0));
-    if (a.npos >= 2) {
-        Ref controls = message_tuple(a.pos(1), "sendmsg() argument 2");
-        auto items = tuple_fields(controls.get());
-        MessageBuffers ancillary{std::vector<std::optional<Buffer>>(items.npos)};
-        std::size_t total = 0;
-        for (std::size_t i = 0; i < items.npos; ++i) {
-            auto& item = ancillary.buffers[i];
-            control_item(items.pos(i), item);
-            std::size_t space;
-            if (!cmsg_size<true>(item->length, space)) raise_new("OSError", "ancillary data item too large");
-            total += space;
-            if (total > socklen_limit) raise_new("OSError", "too much ancillary data");
-        }
+    int flags = a.npos >= 3 ? c_int_arg(a.pos(2)) : 0;
+    auto* s = sock(self);
+    int family = s->family;
+    SocketAddress address{};
+    msghdr msg{};
+    if (a.npos == 4 && a.pos(3) != None()) {
+        address_arg(s, a.pos(3), "sendmsg", &address);
+        msg.msg_name = &address;
+        msg.msg_namelen = address.length;
     }
-    deferred("sendmsg");
+    MessageBuffers data;
+    std::unique_ptr<iovec[]> iov;
+    data.send_iovec(a.pos(0), &iov);
+    msg.msg_iov = iov.get();
+    msg.msg_iovlen = data.buffers.size();
+    Ref controls;
+    if (a.npos >= 2) {
+        controls = message_tuple(a.pos(1), "sendmsg() argument 2");
+        auto items = tuple_fields(controls.get());
+        if (items.npos) send_controls(items);
+    }
+    require_family(family, "sendmsg");
+    auto n = sock_call(s, true, s->timeout, [&](int fd) { return ::sendmsg(fd, &msg, flags); });
+    return int_from_i64(n);
 }
 
 Ref socket_sendmsg_afalg(Obj self, Args a) {

@@ -1,0 +1,28 @@
+# mypy: ignore-errors
+import socket
+import sys
+
+
+class Export:
+    def __buffer__(self, flags):
+        print("export", flags)
+        return memoryview(b'x')
+
+
+mode = sys.argv[1]
+a, b = socket.socketpair()
+with a, b:
+    try:
+        if mode == 'buffer':
+            print(a.sendmsg([b'a', Export()]))
+        elif mode == 'control':
+            print(a.sendmsg([b'x'], [(1, 2, Export())]))
+        elif mode == 'multiple':
+            print(a.sendmsg([b'x'], [(0, 0, b'x'), [0, 0, bytearray(3)]]))
+        elif mode == 'send_fds':
+            print(socket.send_fds(a, [b'x'], []))
+        elif mode == 'recv_fds':
+            b.send(b'x')
+            print(socket.recv_fds(a, 1, 1))
+    except OSError as e:
+        print(type(e).__name__, e.errno)

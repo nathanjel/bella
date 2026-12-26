@@ -1,0 +1,38 @@
+# mypy: ignore-errors
+import socket
+
+left, right = socket.socketpair()
+with left, right:
+    left.setblocking(False)
+    raw = left.makefile("rwb", buffering=0)
+    print(isinstance(raw, socket.SocketIO), raw.readable(), raw.writable(), raw.fileno() == left.fileno())
+    b = bytearray(4)
+    print(raw.readinto(b))
+    print(right.sendmsg([b"ab", b"cd"]), raw.readinto(b), b)
+    print(raw.write(b), right.recv(4, socket.MSG_WAITALL))
+    while raw.write(b"x" * 8192) is not None:
+        pass
+    print(raw.write(b"x"), left._io_refs)
+    other = left.makefile("rb", buffering=0)
+    print(left._io_refs)
+    left.close()
+    raw.close()
+    raw.close()
+    print(raw.closed, left._io_refs, left.fileno() >= 0)
+    other.close()
+    print(left._io_refs, left.fileno())
+
+for mode in ("rb", "wb", "rwb", "rw"):
+    for buffering in ((0, -1) if "b" in mode else (-1,)):
+        left, right = socket.socketpair()
+        with left, right:
+            print(mode, buffering, left._io_refs)
+            with left.makefile(mode, buffering, encoding=None if "b" in mode else "utf-8") as f:
+                print(left._io_refs, f.readable(), f.writable())
+                if "r" in mode:
+                    print(right.sendmsg([b"ab", b"c\n"]), f.readline())
+                if "w" in mode:
+                    print(f.write(b"xyz" if "b" in mode else "xyz"))
+                    f.flush()
+                    print(right.recv(3, socket.MSG_WAITALL))
+            print(f.closed, left._io_refs, left.fileno() >= 0)
