@@ -6,10 +6,25 @@ class Alarm(Exception):
     pass
 
 def handler(sig, frame):
+    # The alarm is wall-clock time: on a busy machine it can come before the call
+    # has begun, or before the call has taken its buffer. Then it is set again and
+    # nothing else is done, so that what is printed does not depend on the machine.
+    global inside
+    if not armed:
+        return
+    if not inside:
+        signal.setitimer(signal.ITIMER_REAL, .02)
+        return
     try:
         data.clear()
     except BufferError:
         print('pinned')
+    else:
+        if op != 'recvfrom':
+            data[:] = b'hello'
+            signal.setitimer(signal.ITIMER_REAL, .02)
+            return
+    inside = False
     if action == 'raise':
         raise Alarm
     if op == 'sendto':
@@ -17,6 +32,7 @@ def handler(sig, frame):
     else:
         sender.sendto(b'reply', address)
 
+armed = inside = False
 signal.signal(signal.SIGALRM, handler)
 for op in ('recvfrom', 'recvfrom_into', 'sendto'):
     for wait, action in ((.01, 'timeout'), (None, 'raise'), (2, 'raise'), (None, 'resume'), (2, 'resume')):
@@ -39,14 +55,20 @@ for op in ('recvfrom', 'recvfrom_into', 'sendto'):
                 receiver.settimeout(wait)
                 fn = getattr(receiver, op)
                 args = (5,) if op == 'recvfrom' else (data,)
-            if action != 'timeout':
-                signal.setitimer(signal.ITIMER_REAL, .02)
+            armed = action != 'timeout'
+            inside = False
             try:
+                if armed:
+                    signal.setitimer(signal.ITIMER_REAL, .02)
+                inside = True
                 result = fn(*args)
             except (OSError, Alarm) as e:
+                inside = False
                 print(op, type(e).__name__, getattr(e, 'errno', None))
             else:
+                inside = False
                 print(op, result, data)
             finally:
+                armed = False
                 signal.setitimer(signal.ITIMER_REAL, 0)
             data.clear()
