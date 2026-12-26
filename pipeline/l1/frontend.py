@@ -2183,7 +2183,7 @@ finally:
     name="desugar-with", source=Level.L0, target=Level.L0,
     produces=frozenset({Fact.NO_WITH}),
     obligations=(
-        Obligation("semantics", "Preserve scope bindings and evaluation order through await and the remaining P-1 async refusals."),
+        Obligation("semantics", "Preserve bindings and evaluation order through await, async generator yields and P-1 async refusals."),
         Obligation("wf", "output contains no With, AsyncWith or AsyncFor node"),
         Obligation("semantics", "Await both async manager calls and protect only the turn of an asynchronous loop."),
         Obligation("semantics", "PEP 343: __exit__ then __enter__ looked up on the type and bound through the descriptor protocol (TypeError if missing), __exit__ receives the exception triple, a true return suppresses, __exit__ runs exactly once on every exit path"),
@@ -2579,7 +2579,7 @@ def _hoist(stmts: list[ast.stmt], scope: str = "module", globals_: frozenset[str
     name="desugar-listcomp", source=Level.L0, target=Level.L0,
     produces=frozenset({Fact.NO_COMPREHENSIONS}),
     obligations=(
-        Obligation("semantics", "Preserve scope bindings and evaluation order through await and the remaining P-1 async refusals."),
+        Obligation("semantics", "Preserve bindings and evaluation order through await, async generator yields and P-1 async refusals."),
         Obligation("wf", "output contains no ListComp, SetComp, DictComp or GeneratorExp node"),
         Obligation("semantics", "the outermost iterable is evaluated (and iter() called) in the enclosing scope before the loop; the helper is defined in the comprehension's own scope so it sees that scope's names; loop variables do not leak (PEP 709 observable behaviour); elements added in order, a dict's key before its value; a generator expression is a generator named <genexpr> that holds its iterable as `.0` and whose iterator is the loop's alone (3.15); walrus targets bind in the containing scope (PEP 572)"),
         Obligation("terminates", "one helper per comprehension"),
@@ -2832,8 +2832,7 @@ class _Unit:
     kind: str
     qualname: str
     globals: frozenset[str] = frozenset()
-    async_generator: bool = False
-    coroutine: bool = False
+    asynchronous: bool = False
 
 
 class _ToL1:
@@ -2911,7 +2910,7 @@ class _ToL1:
             return L.While(ln, self.condition(s.test), self.block(s.body), self.block(s.orelse))
         if isinstance(s, ast.For):
             asynchronous = bool(getattr(s, "bella_async", False))
-            if asynchronous and not self.units[-1].coroutine:
+            if asynchronous and not self.units[-1].asynchronous:
                 return L.For(ln, self.target(s.target), self.expr(_async_stop("async for", ln, s.iter)),
                              self.block(s.body), self.block(s.orelse))
             iterable = self.expr(s.iter)
@@ -2979,7 +2978,7 @@ class _ToL1:
         annotate = self.annotates.pop(getattr(f, "bella_annotate", ""), None)
         in_class = bool(self.units) and (self.units[-1].kind == "class" or self.units[-1].kind == "generic in class")
         kind_of_unit = ("generic in class" if in_class else "generic") if getattr(f, "bella_transparent", False) else "function"
-        self.units.append(_Unit(kind_of_unit, qualname, frozenset(globals_), kind == "async generator", kind == "coroutine"))
+        self.units.append(_Unit(kind_of_unit, qualname, frozenset(globals_), isinstance(f, ast.AsyncFunctionDef)))
         try:
             body = self.block(f.body)
         finally:
@@ -3124,12 +3123,10 @@ class _ToL1:
         if isinstance(e, ast.Lambda):
             return self.lambda_(e)
         if isinstance(e, ast.Await):
-            if self.units[-1].coroutine:
+            if self.units[-1].asynchronous:
                 return L.Await(ln, self.expr(e.value), getattr(e, "bella_mode", "await"))
             return self.expr(_async_stop("await", ln, e.value))
         if isinstance(e, ast.Yield):
-            if self.units and self.units[-1].async_generator:
-                return self.expr(_async_stop("yield", ln, e.value or _copy_loc(ast.Constant(None), e)))
             return L.Yield(ln, self.expr(e.value) if e.value is not None else None)
         if isinstance(e, ast.YieldFrom):
             return L.YieldFrom(ln, self.expr(e.value))
@@ -3189,13 +3186,13 @@ class _ToL1WithWalrus(_ToL1):
                         Fact.ANNOTATIONS_EXPLICIT, Fact.NO_TYPE_PARAMS, Fact.FUNCTION_ANNOTATIONS_EXPLICIT}),
     produces=frozenset({Fact.EXPLICIT_TRUTH}),
     obligations=(
-        Obligation("semantics", "Preserve scope bindings and evaluation order through await and the remaining P-1 async refusals."),
+        Obligation("semantics", "Preserve bindings and evaluation order through await, async generator yields and P-1 async refusals."),
         Obligation("wf", "output satisfies wf1 (pipeline.l1.wf)"),
         Obligation("semantics", "eval1(to_l1(t)) == CPython(t) on the conformance corpus and generated programs"),
         Obligation("terminates", "structural recursion over the ast"),
     ),
     discharge=Discharge.TESTED, status="tested",
-    evidence=("pipeline/tests/test_await_token.py", "pipeline/tests/test_async_define.py", "pipeline/tests/test_frontend_eval1.py", "pipeline/tests/test_l1_pretty.py", "make slice", "make eval1-corpus", "make targets-eval1", "make compiled-corpus"),
+    evidence=("pipeline/tests/test_async_generator.py", "pipeline/tests/test_await_token.py", "pipeline/tests/test_async_define.py", "pipeline/tests/test_frontend_eval1.py", "pipeline/tests/test_l1_pretty.py", "make slice", "make eval1-corpus", "make targets-eval1", "make compiled-corpus"),
 ))
 def to_l1(tree: ast.Module) -> L.Module:
     return _ToL1WithWalrus().module(tree, getattr(tree, "bella_source", "<module>"))

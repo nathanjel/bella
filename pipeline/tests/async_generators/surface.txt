@@ -1,0 +1,31 @@
+async def stream():
+    yield 1
+    yield 2
+
+def outer():
+    async def inner():
+        yield 3
+    return inner
+
+class C:
+    async def method(self):
+        yield 4
+
+for fn in (stream, C().method, outer()):
+    g = fn()
+    print(g.ag_code.co_flags, g.ag_code is fn.__code__)
+
+def surface(obj, names):
+    cls = type(obj)
+    print(cls.__name__, cls.__basicsize__, cls.__itemsize__)
+    for name in names:
+        print(name, type(getattr(cls, name)).__name__, type(getattr(obj, name)).__name__)
+
+g = stream()
+surface(g, ("__aiter__", "__anext__", "__del__", "__repr__", "asend"))
+for d in (g.__anext__(), g.asend(None)):
+    surface(d, ("__await__", "__del__", "__iter__", "__next__", "send", "throw", "close"))
+    try:
+        next(d)
+    except StopIteration as done:
+        print(done.value)

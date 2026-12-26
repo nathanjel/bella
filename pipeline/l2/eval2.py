@@ -278,7 +278,19 @@ class _Runtime:
 
     def make(self, fn: Any, code: G.Code, defaults: Any, kwdefaults: Any, annotate: Any, flags: int = 0) -> Any:
         """MAKE_FUNCTION's attributes on the host function the nested def made."""
-        if code.kind in ("coroutine", "async generator") and not inspect.iscoroutinefunction(fn):
+        if code.kind == "async generator":
+            # The translated def is always nested in the module factory.
+            # Use the program's enclosing scopes, preserving code identity.
+            if id(code) not in self.async_codes:
+                flags |= flags_of(self.interp.future.get(id(self.G), frozenset()))
+                if code.docstring is not None:
+                    flags |= inspect.CO_HAS_DOCSTRING
+                flags |= fn.__code__.co_flags & ~inspect.CO_NESTED
+                public = fn.__code__.replace(co_flags=flags)
+                coroutines.register(public, False)
+                self.async_codes[id(code)] = public
+            fn.__code__ = self.async_codes[id(code)]
+        elif code.kind == "coroutine" and not inspect.iscoroutinefunction(fn):
             if id(code) not in self.async_codes:
                 params = tuple((p.name, p.kind) for p in code.params)
                 names = dict(code.meta)["co_varnames"]
@@ -659,10 +671,10 @@ class _Translator:
         name = self.fresh("c")
         self.codes[name] = code
         params = self.params(code)
-        suspends = code.kind == "coroutine" and any(
+        suspends = code.kind == "async generator" or code.kind == "coroutine" and any(
             isinstance(s, (G.Let, G.Do)) and isinstance(s.op, G.Await)
             for block in _statement_lists(code.body) for s in block)
-        if not suspends and code.kind in ("coroutine", "async generator"):
+        if not suspends and code.kind == "coroutine":
             # The signature wrapper transfers the already bound slots in co_varnames order.
             params = ", ".join(code.varnames[:len(code.params)])
         # A suspending body needs its own host coroutine so cr_await is the program delegate.
@@ -684,7 +696,7 @@ class _Translator:
             # host, in L2's order (co_varnames follows first appearance, dead code included),
             # and a cell nothing assigns starts empty (a class's __class__, a walrus target)
             self.out.add(body_indent, f"if False: {' = '.join(dict.fromkeys(declared))} = None", first)
-        if code.kind == "generator":
+        if code.kind in ("generator", "async generator"):
             self.out.add(body_indent, "if False: yield", first)        # a generator even without a yield
         if code.freevars:
             # every free variable L2 records is one for the host too, stored to (a comprehension's
@@ -976,7 +988,10 @@ class _Translator:
                     add(indent, f"{loop_flag} = True", line)
                 add(indent, "break", line)
             case G.Return(v):
-                if isinstance(v, G.Temp):
+                if code.kind == "async generator":
+                    assert isinstance(v, G.Const) and v.value is None
+                    add(indent, "return", line)
+                elif isinstance(v, G.Temp):
                     # Return consumes its value: a `finally` that runs on the way out cannot use it. Nor does a variable
                     # of the frame keep it: the host holds the value it returns on its own stack while the `finally` blocks
                     # run, and lets go of it when one of them raises, before any handler (review A93, RL-1331's half that

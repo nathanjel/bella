@@ -1,0 +1,12 @@
+{
+ "case": "C-3-132_async_generator.py",
+ "clause": "C-3-132",
+ "spec": "section 3",
+ "status": "P1",
+ "source": "CPython Objects/genobject.c and Python/intrinsics.c",
+ "recorded_with": "3.15.2",
+ "authoritative": true,
+ "stdout": "async_generator True\nFalse False NoneType True\npark\nTrue True generator True\nbusy\nasync_generator_asend 4\nFalse True NoneType True\nreceived 9\npark\nTrue True generator True\nnext 16\nleaving 0\nend\nexit StopIteration NoneType NoneType\nFalse False NoneType True\nempty\nasync_generator True\nFalse False NoneType True\npark\nTrue True generator True\nbusy\nasync_generator_asend 4\nFalse True NoneType True\nreceived 9\npark\nTrue True generator True\nnext 16\nleaving 1\nend\nexit StopIteration NoneType NoneType\nFalse False NoneType True\nempty\nasync_generator True\nFalse False NoneType True\npark\nTrue True generator True\nbusy\nasync_generator_asend 4\nFalse True NoneType True\nreceived 9\npark\nTrue True generator True\nnext 16\nleaving 2\nexit ValueError NoneType NoneType\nFalse False NoneType True\nempty\nasync_generator True\nFalse False NoneType True\npark\nTrue True generator True\nbusy\nasync_generator_asend 4\nFalse True NoneType True\nreceived 9\npark\nTrue True generator True\nnext 16\nleaving 3\nexit RuntimeError StopIteration StopIteration\nFalse False NoneType True\nempty\nasync_generator True\nFalse False NoneType True\npark\nTrue True generator True\nbusy\nasync_generator_asend 4\nFalse True NoneType True\nreceived 9\npark\nTrue True generator True\nnext 16\nleaving 4\nexit RuntimeError StopAsyncIteration StopAsyncIteration\nFalse False NoneType True\nempty\n",
+ "stderr": "",
+ "exit_code": 0
+}

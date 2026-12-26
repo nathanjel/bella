@@ -1,0 +1,47 @@
+import warnings
+
+class Mark:
+    def __init__(self, value):
+        self.value = value
+    def __del__(self):
+        print("drop", self.value)
+
+async def f(arg):
+    try:
+        yield arg.value
+        yield "second"
+    except KeyError:
+        return
+    finally:
+        print("leaving")
+
+def step(d, op):
+    try:
+        op(d)
+    except BaseException as e:
+        print(type(e).__name__, e.args)
+
+for op in (lambda d: d.send(), lambda d: d.throw(), lambda d: d.throw(1,2,3,4),
+           lambda d: d.throw(x=1), lambda d: d.close(x=2), lambda d: d.send(1,2),
+           lambda d: d.throw(7), lambda d: d.throw(StopAsyncIteration), lambda d: d.throw(StopIteration)):
+    g = f(Mark("arg"))
+    d = g.__anext__()
+    step(d, op)
+    print(g.ag_running, g.ag_state)
+    step(d, next)
+    del d, g
+
+g = f(Mark("held"))
+step(g.__anext__(), next)
+d = g.asend(Mark("sent"))
+step(d, next)
+del g
+print("driver")
+del d
+
+g = f(Mark("throw"))
+step(g.__anext__(), next)
+with warnings.catch_warnings(record=True) as caught:
+    warnings.simplefilter("always")
+    step(g.__anext__(), lambda d: d.throw(KeyError, "test"))
+    print([w.category.__name__ for w in caught])

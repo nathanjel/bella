@@ -1,0 +1,10 @@
+async def leak():
+    raise StopAsyncIteration(3)
+    yield
+
+g = leak()
+for i in range(2):
+    try:
+        g.__anext__().send(None)
+    except Exception as e:
+        print(type(e).__name__, type(e.__cause__).__name__, type(e.__context__).__name__)

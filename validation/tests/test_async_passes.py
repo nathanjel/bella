@@ -263,3 +263,78 @@ def test_failed_lookup_stack_order(asynchronous: bool) -> None:
                     layout.check(code, bad, frozenset(), layout.CodePaths(inp.module.code))
                 return
     pytest.fail("no acquisition cleanup")
+
+
+def test_async_generator_wrap() -> None:
+    from pipeline.l4 import body as B
+    from validation.tests.test_unit_plan import change, reject
+
+    inp, _, key = pair("return", "try:\n    a = yield a + await b\nfinally:\n    yield b\n")
+    src, plan = inp.controls[key]
+    m = plan.machine
+    assert m
+    unit = U.unit(inp)
+    f = next(f for f in unit.functions if f.key == key)
+    steps = f.body.steps
+    kinds = {"yield-async": "yield", "return-unless-end": "yield-async"}
+    seen = set()
+    for i, step in enumerate(steps):
+        if isinstance(step, B.Action) and step.kind in kinds:
+            seen.add(step.kind)
+            wrong = replace(step, kind=kinds[step.kind])
+            reject((inp, unit), change(unit, f, replace(f, body=B.Body((*steps[:i], wrong, *steps[i + 1:])))))
+    assert seen == kinds.keys()
+    for site, point in m.points.items():
+        bad = replace(point, suspend=(*point.suspend[:-2], C.Event("yield"), point.suspend[-1]))
+        for mutation in (bad, replace(point, close=()), replace(point, send=())):
+            altered = replace(m, points=m.points | {site: mutation})
+            with pytest.raises(control.InvalidControl):
+                control.check(src, replace(plan, machine=altered))
+    c, storage = src.context.code, src.context.layout
+    path = next(p for p, step in storage.steps.items() if step.handed)
+    damaged = replace(storage.steps[path], handed=frozenset())
+    with pytest.raises(layout.InvalidLayout):
+        layout.check(c, replace(storage, steps=storage.steps | {path: damaged}), frozenset(), layout.CodePaths(inp.module.code))
+
+
+@pytest.mark.parametrize("head", ["with", "async with"])
+def test_async_generator_folded_exit(head: str) -> None:
+    # Each inactive sibling's saved exit must be dead even if both loops
+    # share the escape row. The handler resets the flag before testing the exit.
+    loop = f"for item in a:\n    {head} item:\n        yield item\n"
+    inp, _, key = pair("return", loop * 2)
+    src, plan = inp.controls[key]
+    control.check(src, plan)
+    from pipeline.l2.views import lists
+
+    regions = [(block[i-1], s) for block in lists(src.context.code.body)
+               for i, s in enumerate(block) if i and isinstance(s, G.Try) and s.finalbody]
+    assert len(regions) == 2
+    prior, region = regions[0]
+    inner, = region.body
+    assert isinstance(inner, G.Try)
+    clause, = inner.handlers
+    clear, flag, *test = clause.body
+    assert isinstance(flag, G.Store) and isinstance(test[-1], G.If)
+    branch = region.finalbody[-1]
+    assert isinstance(branch, G.If)
+    reset, = branch.orelse
+    assert isinstance(reset, G.Store)
+    hidden = frozenset(src.context.layout.stack)
+    assert control._hot_with_exit(prior, region, hidden) == reset.ref.id
+
+    def changed_handler(*body: G.Stmt) -> G.Try:
+        wrong = replace(clause, body=body)
+        return replace(region, body=(replace(inner, handlers=(wrong,)),))
+
+    # Neither a third state nor a falsey integer is the frontend's False.
+    for value in (None, 0):
+        bad = changed_handler(clear, replace(flag, value=G.Const(value)), *test)
+        assert control._hot_with_exit(prior, bad, hidden) is None
+    # A store after the truth test would be skipped on a bare re-raise.
+    assert control._hot_with_exit(prior, changed_handler(clear, *test, flag), hidden) is None
+    # Each arm must reset the same slot unconditionally.
+    for wrong_branch in (replace(branch, orelse=()), replace(branch, orelse=(replace(reset, ref=flag.ref),)),
+                         replace(branch, body=tuple(s for s in branch.body if s != reset))):
+        bad = replace(region, finalbody=(*region.finalbody[:-1], wrong_branch))
+        assert control._hot_with_exit(prior, bad, hidden) is None

@@ -56,16 +56,14 @@ def test_async_define(name: str, tmp_path: Path) -> None:
     ("async comprehension", "{x async for x in xs}"),
     ("async comprehension", "{x: x async for x in xs}"),
     ("async comprehension", "(x async for x in xs)"),
-    ("yield", "yield 1"),
 ])
 def test_refuse_at_statement(construct: str, statement: str, tmp_path: Path) -> None:
-    gen = construct == "yield"
     src = tmp_path / "prog.py"
     src.write_text(f"""from collections.abc import AsyncGenerator, AsyncIterable
 from contextlib import AbstractAsyncContextManager
 
 manager: AbstractAsyncContextManager[object]
-async def f(go: bool, xs: AsyncIterable[int]) -> {"AsyncGenerator[int, None]" if gen else "None"}:
+async def f(go: bool, xs: AsyncIterable[int]) -> None:
     print("entered", go, flush=True)
     if go:
         {statement}
@@ -79,7 +77,7 @@ for go in (False, True):
     c = f(go, xs)
     print("created", flush=True)
     try:
-        {"c.__anext__()" if gen else "c"}.send(None)
+        c.send(None)
     except (StopIteration, StopAsyncIteration):
         print("done", flush=True)
 """)
@@ -102,7 +100,8 @@ def test_async_build_notes(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -
     _say_exclusions(src, src.name, [])
     err = capsys.readouterr().err
     assert "async for" not in err and "async with" not in err
-    for line, construct in ((6, "yield"), (6, "async comprehension"), (6, "await")):
+    assert "[P2+] yield" not in err
+    for line, construct in ((6, "async comprehension"), (6, "await")):
         assert f"prog.py:{line}: [P2+] {construct}" in err
     assert "prog.py:3:" not in err
 

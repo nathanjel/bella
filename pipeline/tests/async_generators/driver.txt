@@ -1,0 +1,69 @@
+class Token:
+    def __await__(self):
+        try:
+            print("token", g.ag_running, g.ag_state)
+            return (yield "park")
+        finally:
+            print("release")
+
+async def stream():
+    try:
+        print("body", g.ag_running, g.ag_suspended, g.ag_state)
+        x = yield
+        print("value", x)
+        try:
+            yield await Token()
+        except KeyError:
+            yield ("caught", 7)
+        except GeneratorExit:
+            print("closing")
+            await Token()
+            yield 8
+    finally:
+        print("finally")
+
+def describe():
+    print(g.ag_running, g.ag_suspended, g.ag_state, type(g.ag_await).__name__,
+          g.ag_code is stream.__code__)
+
+def step(fn, *args):
+    try:
+        print("result", fn(*args))
+    except BaseException as e:
+        print(type(e).__name__, e.args)
+    describe()
+
+for action in ("send", "next", "throw", "close"):
+    g = stream()
+    print(type(g).__name__, g.__name__, g.__qualname__, hasattr(g, "athrow"), hasattr(g, "aclose"))
+    g.__name__ = "other"
+    g.__qualname__ = "new"
+    print(g.__name__, g.__qualname__, repr(g).startswith("<async_generator object new at "))
+    describe()
+    step(g.asend(3).send, None)
+    step(g.__anext__().send, "bad")
+    d = g.__anext__()
+    print(type(d).__name__, iter(d) is d, d.__await__() is d)
+    step(next, d)
+    step(d.throw, TypeError)
+    step(d.close)
+    d = g.asend(5)
+    step(d.send, 6)
+    other = g.asend(7)
+    print(other is d)
+    step(other.throw, ValueError)
+    step(other.send, None)
+    step(g.__anext__().close)
+    if action == "send":
+        step(d.send, 4)
+    if action == "next":
+        step(next, d)
+    if action == "throw":
+        step(d.throw, KeyError)
+    if action == "close":
+        step(d.close)
+        step(d.send, None)
+    step(next, d)
+    step(next, g.__anext__())
+    step(next, g.__anext__())
+    step(g.__anext__().throw, ValueError)

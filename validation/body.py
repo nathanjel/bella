@@ -116,8 +116,6 @@ class Cursor:
         m = self.c.machine
         if self.src.context.code.kind in ("coroutine", "async generator"):
             need(m is not None, "async body needs a resume machine")
-            if self.src.context.code.kind == "async generator":
-                need(m is not None and not m.points and not m.flat, "async generator suspension")
         if m:
             self.expect(Action("line"), Action("resume"), Action("pending"), Action("switch"), Action("case"))
             if self.src.looks:
@@ -157,7 +155,8 @@ class Cursor:
                 self.expect(Action("clear", items=(self.l.slots[op.it.n],)))
         self.expect(Action("save-pc", number=pc), Action("save-frame-line"))
         if isinstance(op, G.Yield):
-            self.expect(Action("yield", args=(self.read(op.value, True),)))
+            action = "yield-async" if self.src.context.code.kind == "async generator" else "yield"
+            self.expect(Action(action, args=(self.read(op.value, True),)))
         self.expect(Action("resume-case", number=pc))
         if isinstance(op, (G.YieldFrom, G.Await)):
             self.expect(Action("delegate-step"), Action("return-unless-end"), Action("end"))

@@ -570,6 +570,8 @@ class Emitter:
                 self.prefix = f"gen1->pc = {n}; "
             case "save-frame-line":
                 self.add(indent, self.prefix + "gen1->line = frame.line;")
+            case "yield-async":
+                self.add(indent, f"return rt::gen_async_yield(gen1, {self.argument(a.args[0], '')});")
             case "yield" | "return" | "save":
                 self.add(indent, ("ret = " if k == "save" else "return ") + self.argument(a.args[0], "") + ";")
             case "install-anext":

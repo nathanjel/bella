@@ -21,7 +21,7 @@ enabled = False
 def needs_sites(node: Any) -> bool:
     if isinstance(node, L.GetAttr) and node.name in ("cr_origin", "set_coroutine_origin_tracking_depth"):
         return True
-    if isinstance(node, L.FunctionDef) and node.kind == "coroutine":
+    if isinstance(node, L.FunctionDef) and node.kind in ("coroutine", "async generator"):
         return True
     if isinstance(node, tuple):
         return any(needs_sites(item) for item in node)
@@ -157,6 +157,9 @@ def callee(fn: Any) -> Any:
     This leaves cr_origin itself correct after close or resurrection and
     for indirect reads such as operator.attrgetter.
     """
+    if (type(fn) is types.BuiltinMethodType and type(fn.__self__) is types.AsyncGeneratorType
+            and fn.__name__ in ("athrow", "aclose")) or fn is types.AsyncGeneratorType.athrow or fn is types.AsyncGeneratorType.aclose:
+        raise L.Refused(f"async_generator.{fn.__name__}")
     if not _depth:
         return fn
     if type(fn) is types.FunctionType and not fn.__code__.co_flags & inspect.CO_COROUTINE:

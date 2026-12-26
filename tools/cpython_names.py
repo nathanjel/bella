@@ -183,7 +183,14 @@ def type_names():
         tb = e.__traceback__
     def gen():
         yield 1
-    samples = [iter(int, 1), iter([]), iter(()), iter(""), iter("é"), iter({}), iter({}.values()), iter({}.items()),
+    async def agen():
+        yield 1
+    # types.AsyncGeneratorType covers the generator. Both __anext__ and
+    # asend return this driver, which types does not export. Finish its
+    # first step to avoid a warning when the probe drops it.
+    driver = agen().__anext__()
+    next(driver, None)
+    samples = [driver, iter(int, 1), iter([]), iter(()), iter(""), iter("é"), iter({}), iter({}.values()), iter({}.items()),
                iter(set()), iter(range(1)), iter(range(2**64)), iter(Seq()), reversed([]), {}.keys(), {}.values(), {}.items(),
                iter(b""), iter(bytearray()), iter(memoryview(b"")), reversed({}), reversed({}.values()), reversed({}.items()),
                outer, outer().__closure__[0], outer.__code__, type.__dict__, [].append, list.append,

@@ -431,7 +431,8 @@ bool register_deaths() {
     destroyer(Kind::BigInt) = [](Object* o) { destroy<BigInt>(o); };
     destroyer(Kind::Float) = [](Object* o) { destroy<Float>(o); };
     destroyer(Kind::Complex) = [](Object* o) { destroy<Complex>(o); };
-    destroyer(Kind::CoroutineWrapper) = destroyer(Kind::AsyncNext) = [](Object* o) { destroy<AsyncDriver>(o); };
+    destroyer(Kind::AsyncNext) = asend_die;
+    destroyer(Kind::CoroutineWrapper) = [](Object* o) { destroy<AsyncDriver>(o); };
     destroyer(Kind::Coroutine) = destroyer(Kind::AsyncGenerator) = destroyer(Kind::Generator) = [](Object* o) { gen_die(o); };
     destroyer(Kind::Iterator) = [](Object* o) {  // dictiter_dealloc: the dict, then the pair it kept
         auto* it = static_cast<Iterator*>(o);
@@ -632,6 +633,7 @@ bool register_traversals() {
     detail::traverser(Kind::Proxy) = [](Object* o, std::vector<Object*>& out) { visit_ref(static_cast<Proxy*>(o)->mapping, out); };
     detail::traverser(Kind::CoroutineWrapper) = detail::traverser(Kind::AsyncNext) = [](Object* o, std::vector<Object*>& out) {
         visit_ref(static_cast<AsyncDriver*>(o)->owner, out);
+        if (o->kind == Kind::AsyncNext) visit_ref(static_cast<AsyncSend*>(o)->value, out);
     };
     detail::traverser(Kind::Coroutine) = detail::traverser(Kind::AsyncGenerator) = detail::traverser(Kind::Generator) = [](Object* o, std::vector<Object*>& out) {   // gen_traverse: its names, its frame, its exc_state
         auto* g = static_cast<Generator*>(o);

@@ -1,0 +1,124 @@
+import gc
+import warnings
+import sys
+
+def hook(report):
+    print("ignored", report.exc_type.__name__)
+
+sys.unraisablehook = hook
+
+class Token:
+    def __await__(self):
+        try:
+            yield "park"
+        finally:
+            print("released")
+
+class Manager:
+    async def __aenter__(self):
+        await Token()
+        return 2
+    async def __aexit__(self, *exc):
+        print("exit", type(exc[1]).__name__)
+        await Token()
+
+async def items():
+    try:
+        yield 3
+    finally:
+        print("items done")
+
+async def stream(shape, end):
+    try:
+        if shape == "plain":
+            yield
+        elif shape == "await":
+            await Token()
+            yield 1
+        elif shape == "finally":
+            try:
+                yield 2
+            finally:
+                print("cleanup")
+        elif shape == "with":
+            async with Manager() as value:
+                yield value
+        elif shape == "for":
+            async for value in items():
+                yield value
+        elif shape == "expr":
+            print("sent", (yield 4))
+        print("end", end)
+        if end == "return":
+            return
+        if end == "value":
+            raise ValueError
+        if end == "stop":
+            raise StopIteration
+        if end == "async":
+            raise StopAsyncIteration
+        if end == "forever":
+            while True:
+                await Token()
+    finally:
+        print("done")
+
+async def consume(g):
+    async for x in g:
+        print("item", x)
+
+def step(g, d, op):
+    try:
+        if op == "close":
+            v = d.close()
+        elif op == "throw":
+            v = d.throw(KeyError)
+        elif op == "next":
+            v = next(d)
+        else:
+            v = d.send(None)
+        print(op, "out", v)
+    except BaseException as e:
+        print(op, type(e).__name__, getattr(e, "value", None),
+              type(e.__cause__).__name__, type(e.__context__).__name__)
+        return isinstance(e, StopIteration)
+    finally:
+        print(g.ag_state, g.ag_running, g.ag_suspended, type(g.ag_await).__name__)
+    return False
+
+def exercise(shape, end, action, index):
+    print(shape, end, action, index)
+    g = stream(shape, end)
+    if action == "loop":
+        c = consume(g)
+        for i in range(5):
+            if step(g, c, "send"):
+                break
+        step(g, c, "close")
+        return
+    d = g.__anext__()
+    for i in range(5):
+        if i == index:
+            if action == "drop":
+                del d
+                print("dropped", g.ag_running)
+                return
+            if action == "other":
+                step(g, g.asend(9), "send")
+            if action in ("close", "throw"):
+                step(g, d, action)
+        yielded = step(g, d, "next" if action == "next" else "send")
+        if yielded or not g.ag_running:
+            step(g, d, "throw")
+            step(g, d, "close")
+            step(g, d, "send")
+            if g.ag_state == "AGEN_CLOSED":
+                return
+            d = g.asend(6) if action == "asend" else g.__anext__()
+    step(g, d, "close")
+
+gc.disable()
+warnings.simplefilter("ignore", RuntimeWarning)
+for row in ROWS:
+    exercise(*row)
+gc.collect()

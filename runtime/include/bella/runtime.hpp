@@ -2456,7 +2456,9 @@ Ref str_replace_m(Obj self, Args a);
 enum class GenState : std::uint8_t { Created, Suspended, Executing, Finished };
 constexpr int GEN_RETURNED = -1;                 // g->pc when the body has returned
 struct Generator : Object {
-    bool has_origin = false;                     // in Object's tail padding; only a tracked coroutine has the extra Ref
+    bool has_origin : 1 = false;                     // in Object's tail padding; only a tracked coroutine has the extra Ref
+    bool async_running : 1 = false;              // owns a drive, including across delegated suspensions
+    bool async_yield : 1 = false;                // ASYNC_GEN_WRAP tag on the next value returned to the driver
     const Code* code;
     Module* module;
     Ref (*resume)(Generator*);                   // the state machine: from `pc` to the next yield, or the end
@@ -2489,9 +2491,18 @@ Ref make_coroutine(PyFunction* fn, const Code& c, Ref (*r)(Generator*), std::siz
 Ref make_async_generator(PyFunction* fn, const Code& c, Ref (*r)(Generator*), std::size_t nslots, std::size_t nints, std::size_t nerrors);
 struct AsyncDriver : Object {
     Ref owner;
-    bool closed = false;                         // __anext__ only, a coroutine_wrapper has no state of its own
     AsyncDriver(Kind k, ClassObject* type, Obj v) : Object(k), owner(Ref::share(v)) { cls = type; }
 };
+struct AsyncSend : AsyncDriver {
+    enum State : std::uint8_t { Init, Iter, Closed } state = Init;
+    Ref value;                                   // asend's argument lives until deallocation, even after substitution
+    AsyncSend(Obj gen, Obj arg) : AsyncDriver(Kind::AsyncNext, types().async_next, gen), value(Ref::share(arg)) {}
+};
+void asend_die(Object* o);
+inline Ref gen_async_yield(Generator* g, Ref payload) {
+    g->async_yield = true;
+    return payload;
+}
 Ref gen_next(Obj gen);                           // gen_iternext: unset when it ended with None
 Ref gen_close(Generator* g);
 void gen_raise_pending(Generator* g);            // the top of each resume, inside the body's try

@@ -23,13 +23,13 @@ def test_lifetimes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     compare(tmp_path, monkeypatch, "lifetime", repr(rows))
 
 
-def test_async_generator_stops(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_async_generator_items(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from pipeline.tests.test_async_define import PY, legs, run
 
     monkeypatch.setenv("BELLA_ORACLE", "off")
     path = tmp_path / "prog.py"
     path.write_text((Path(__file__).with_name("async_statements") / "async_generator.txt").read_text())
-    assert run([*PY, str(path)]) == (0, "1\n", "")
+    want = run([*PY, str(path)])
+    assert want == (0, "1\n", "")
     for cmd in legs(path):
-        status, out, err = run(cmd)
-        assert status == 70 and not out and "asynchronous generator" in err and "line 5" in err, (cmd, err)
+        assert run(cmd) == want, cmd

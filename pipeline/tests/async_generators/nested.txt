@@ -1,0 +1,25 @@
+class Context:
+    def __enter__(self):
+        return 3
+    def __exit__(self, *exc):
+        print("exit", type(exc[1]).__name__)
+
+async def stream():
+    with Context() as n:
+        try:
+            raise OSError
+        except OSError:
+            values = [None]
+            values[(yield "index")] = (yield n)
+            yield (values, (yield "nested"))
+        finally:
+            yield "last"
+
+g = stream()
+for v in (None, 42, 0, None, "answer", None, None):
+    try:
+        next(g.asend(v))
+    except StopIteration as e:
+        print(e.args)
+    except StopAsyncIteration:
+        print("finished")

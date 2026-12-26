@@ -1,0 +1,44 @@
+import sys
+
+def state(label):
+    print(label, type(sys.exception()).__name__)
+
+class Token:
+    def __await__(self):
+        state("token")
+        yield "pause"
+        state("reply")
+
+async def stream():
+    state("enter")
+    yield 1
+    try:
+        raise KeyError
+    except KeyError:
+        state("caught")
+        yield 2
+        state("resumed")
+        await Token()
+        state("after await")
+    yield 3
+    state("ending")
+
+def step(d):
+    try:
+        print(next(d))
+    except StopIteration as e:
+        print("item", e.value)
+    except StopAsyncIteration:
+        print("stop")
+    state("caller")
+
+g = stream()
+step(g.__anext__())
+try:
+    raise ArithmeticError
+except ArithmeticError:
+    step(g.__anext__())
+    d = g.__anext__()
+    step(d)
+step(d)
+step(g.__anext__())

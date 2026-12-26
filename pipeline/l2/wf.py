@@ -344,10 +344,12 @@ class _Checker:
     def op(self, code: G.Code, live: set[int], o: G.Op) -> None:
         if isinstance(o, G.Await) and o.mode not in ("await", "enter", "exit", "anext"):
             self.fail(code, "unknown await mode")
-        if isinstance(o, G.Await) and code.kind != "coroutine":
+        if isinstance(o, G.Await) and code.kind not in ("coroutine", "async generator"):
             self.fail(code, "await outside a coroutine")
-        if code.kind in ("coroutine", "async generator") and isinstance(o, (G.Yield, G.YieldFrom)):
-            self.fail(code, "async suspension before lowering")
+        if isinstance(o, G.Yield) and code.kind == "coroutine":
+            self.fail(code, "yield inside coroutine")
+        if isinstance(o, G.YieldFrom) and code.kind in ("coroutine", "async generator"):
+            self.fail(code, "yield from inside async function")
         if isinstance(o, (G.Load, G.CellOf)):
             self.ref(code, o.ref)
             if isinstance(o, G.CellOf) and o.ref.kind not in ("cell", "free"):
@@ -643,6 +645,8 @@ class _Checker:
                 self.leave(live, len(loops))
                 return None
             case G.Return(v):
+                if code.kind == "async generator" and not (isinstance(v, G.Const) and v.value is None):
+                    self.fail(code, "valued return in async generator")
                 self.consume(code, live, v)
                 self.leaving(code, live, loops, "return")
                 self.leave(live, None)

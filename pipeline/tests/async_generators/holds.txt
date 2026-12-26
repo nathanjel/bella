@@ -1,0 +1,46 @@
+import gc
+import warnings
+
+gc.disable()
+
+async def f(x):
+    try:
+        yield x
+    finally:
+        print("leaving")
+
+def cycle():
+    held = []
+    held.append(f(held).__anext__())
+
+def step(d):
+    try:
+        next(d)
+    except StopIteration as done:
+        print("item", done.value)
+    except StopAsyncIteration:
+        print("end")
+
+with warnings.catch_warnings(record=True) as caught:
+    warnings.simplefilter("always")
+    g = f(3)
+    d = g.__anext__()
+    d.__del__()
+    print("explicit", caught[-1].source is g)
+    step(d)
+    del d
+    print(len(caught))
+    del g
+    print("retained")
+    step(caught.pop().source.__anext__())
+    cycle()
+    gc.collect()
+    print("cycle", len(caught), caught[0].category.__name__, type(caught[0].source).__name__)
+    caught.clear()
+    gc.collect()
+
+g = f(9)
+step(g.__anext__())
+g.__del__()
+print(g.ag_state)
+step(g.__anext__())

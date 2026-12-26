@@ -21,7 +21,7 @@ class _Scope:
     bound: set[str]
     parent: _Scope | None = None
     unresolved: list[tuple[str, int]] = field(default_factory=list)
-    coroutine: bool = False
+    async_kind: str = ""
     is_class: bool = False     # a class body: its names are invisible to the scopes nested in it
     # holds `from m import *`: what binds which name is known only at runtime. Writes through
     # globals() reach statically known names (spec section 8); library code that binds by
@@ -213,12 +213,14 @@ class _Checker:
             self.stmt(s, scope)
 
     def stmt(self, s: L.Stmt, scope: _Scope) -> None:
+        if isinstance(s, L.Return) and s.value is not None and scope.async_kind == "async generator":
+            self.errors.append(f"line {s.line}: valued return in async generator")
         if isinstance(s, L.For) and s.asynchronous:
-            if not scope.coroutine or s.iterator or not isinstance(s.target, L.NameTarget):
+            if not scope.async_kind or s.iterator or not isinstance(s.target, L.NameTarget):
                 self.errors.append(f"line {s.line}: invalid async for")
         if isinstance(s, L.FunctionDef):
             inner = _Scope(bound={p.name for p in s.params} | set(s.globals) | set(s.nonlocals), parent=scope,
-                           classdict=s.classdict, coroutine=s.kind == "coroutine")
+                           classdict=s.classdict, async_kind=s.kind if s.kind in ("coroutine", "async generator") else "")
             _bound_in(s.body, inner.bound)
             for d in s.decorators:
                 self.expr(d, scope)
@@ -258,9 +260,13 @@ class _Checker:
                 self.target(e, scope)
 
     def expr(self, e: L.Expr, scope: _Scope) -> None:
+        if scope.async_kind and isinstance(e, L.YieldFrom):
+            self.errors.append(f"line {e.line}: yield from inside async function")
+        if scope.async_kind == "coroutine" and isinstance(e, L.Yield):
+            self.errors.append(f"line {e.line}: yield inside coroutine")
         if isinstance(e, L.Await) and e.mode not in ("await", "enter", "exit"):
             self.errors.append(f"line {e.line}: invalid await mode")
-        if isinstance(e, L.Await) and not scope.coroutine:
+        if isinstance(e, L.Await) and not scope.async_kind:
             self.errors.append(f"line {e.line}: await outside a coroutine")
         if isinstance(e, L.Lambda):
             inner = _Scope(bound={p.name for p in e.params}, parent=scope)

@@ -423,8 +423,8 @@ def async_code(kind: str, name: str, qualname: str, line: int, params: tuple[tup
     lines = ["def factory(run):", f" async def entry({', '.join(parts)}):"]
     lines.extend(f"  if False: v{i} = None" for i in range(len(slots), len(names)))
     if kind == "async generator":
-        lines.extend(["  if False: yield", f"  run({transferred})"])
-    elif body is not None:
+        lines.append("  if False: yield")
+    if body is not None:
         # Keep the interpreter frame in a cell, out of the public parameter/local names.
         lines.extend(["  if False: lambda: frame", f"  frame = run({transferred})"])
     else:
@@ -470,7 +470,7 @@ def make_function(interp: Interpreter, node: L.FunctionDef | L.Lambda, closure: 
         if id(source) not in _RESOLVED:
             _RESOLVED[id(source)] = (source, resolve(source))
         resolved = _RESOLVED[id(source)][1].of(node)
-        suspends = node.kind == "coroutine" and any(_has_yield(s) for s in node.body)
+        suspends = node.kind == "async generator" or any(_has_yield(s) for s in node.body)
         if id(node) not in interp.async_codes:
             parent = resolved.parent
             flags = interp.caller_flags()
@@ -709,8 +709,6 @@ class _Ready:
 def async_turn(it: Any, line: int) -> Any:
     """GET_ANEXT wraps conversion errors only, never slot or SEND errors."""
     try:
-        if type(it) is types.AsyncGeneratorType:
-            raise L.Refused(f"async for over an asynchronous generator (line {line})")
         value = async_special(it, "__anext__")()
     finally:
         del it

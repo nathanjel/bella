@@ -386,7 +386,7 @@ class FunctionDef(Stmt):
     docstring: str | None = None
     store: str = ""            # the name it is bound to, when private-name mangling changed it
     # "function"; "generator" (the body yields: a call makes a generator); "coroutine" and
-    # "async generator" (async def: a call makes the object, suspension is still [P2+])
+    # "async generator" (async def with a source yield)
     kind: str = "function"
     # names this function binds in the scope that contains it: a comprehension's walrus
     # targets (PEP 572), declared nonlocal or global in the comprehension's function, in the

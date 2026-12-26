@@ -1120,24 +1120,14 @@ def _say_compiler_warnings(shown: str, path: Path, found: list[CompilerWarning])
             print(f"  {lines[line - 1].strip()}", file=sys.stderr)
 
 
-def _async_notes(node: ast.AST, asynchronous: bool = False) -> typing.Iterator[tuple[int, str]]:
-    """P-1 build notes. A nested function's defaults still run in the enclosing frame."""
-    match node:
-        case ast.Yield() if asynchronous:
-            yield node.lineno, "yield"
-        case ast.ListComp() | ast.SetComp() | ast.DictComp() | ast.GeneratorExp():
-            if async_comprehension(node):
-                yield node.lineno, "async generator expression" if isinstance(node, ast.GeneratorExp) else "async comprehension"
-                for child in ast.walk(node):
-                    if isinstance(child, ast.Await):
-                        yield child.lineno, "await"
-    for field, value in ast.iter_fields(node):
-        nested = asynchronous
-        if field == "body" and isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)):
-            nested = isinstance(node, ast.AsyncFunctionDef)
-        for child in value if isinstance(value, list) else (value,):
-            if isinstance(child, ast.AST):
-                yield from _async_notes(child, nested)
+def _async_notes(node: ast.AST) -> typing.Iterator[tuple[int, str]]:
+    """P-1 build notes for unsupported asynchronous comprehensions."""
+    for part in ast.walk(node):
+        if isinstance(part, (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)) and async_comprehension(part):
+            yield part.lineno, "async generator expression" if isinstance(part, ast.GeneratorExp) else "async comprehension"
+            for child in ast.walk(part):
+                if isinstance(child, ast.Await):
+                    yield child.lineno, "await"
 
 
 def _say_exclusions(program: Path, main_file: str, modules: list[ProgramModule]) -> None:

@@ -605,11 +605,11 @@ def _double_region(inp: Inputs, path: Path, body: Body, k: int) -> Region | None
         Obligation("semantics", "Preserve native catch order, handler state, pending returns and all completion routes."),
         Obligation("wf", "Separate finally copies, balanced scopes, marked exits and ordered exceptional cleanup."),
         Obligation("wf", "Persistent generator and coroutine fields and legal switch entries with restored parent and handling stacks."),
-        Obligation("semantics", "Preserve binding, suspension lines, resume, yield-from and await conversion, close and ordered redispatch."),
+        Obligation("semantics", "Preserve binding, suspension lines, resume, delegation, async yield wrapping, close and ordered redispatch."),
         Obligation("fact_sound", "Require the actual joins, ordinary operation rows and guarded range producer."),
         Obligation("terminates", "Finite block walks with strictly advancing statement indices."),
     ), status="tested", discharge=Discharge.TESTED,
-    evidence=("pipeline/tests/test_await_token.py", "validation/tests/test_async_passes.py",
+    evidence=("pipeline/tests/test_async_generator.py", "pipeline/tests/test_await_token.py", "validation/tests/test_async_passes.py",
               "pipeline/tests/test_suspension.py", "validation/tests/test_suspension.py",
               "pipeline/tests/test_generator_close_order.py", "validation/tests/test_completions.py", "pipeline/tests/test_completions.py",
               "pipeline/tests/test_try_parts_hidden.py", "conformance/cases/C-2-10",
@@ -978,10 +978,10 @@ class _Generator:
         if c.kind == "coroutine":
             finished = EntryEdges((Event("reuse-error"),), (Event("reuse-error"),), (Event("none"),))
         elif c.kind == "async generator":
-            finished = EntryEdges((Event("stop-async"),), (), ())
+            finished = EntryEdges((Event("stop-async"),), (Event("propagate"),), (Event("none"),))
         return Machine(layout.generator, tuple(self.ints), factory, resume, start, finished,
                        (Event("arrive-resume"),),
-                       (Event("clear-frame"), Event("stop-value")),
+                       (Event("clear-frame"), Event("stop-async" if c.kind == "async generator" else "stop-value")),
                        (Event("swallow-exit"), Event("return-value"), Event("ignored-exit"), Event("propagate")),
                        tuple(reversed(range(len(layout.generator)))), tuple(self.rows), self.points, self.flat)
 
@@ -1046,7 +1046,8 @@ class _Generator:
             close = delegate.exit
             failure = (Event("throw-delegate"), *failure)
         else:
-            save = (*save, Event("yield"))
+            kind = "yield-async" if self.owner.inp.context.code.kind == "async generator" else "yield"
+            save = (*save, Event(kind))
             send = (sent, *((Event("poll"),) if self.owner.inp.looks else ()))
         fields = tuple(i for i, n in enumerate(self.layout.generator) if n in live)
         self.points[key] = Point(send, failure, close, label, line, self.bindings, tuple(self.active), fields, tuple(self.pending),

@@ -1,0 +1,17 @@
+async def empty():
+    return
+    yield
+
+async def run():
+    g = empty()
+    d = g.__anext__()
+    print(iter(d) is d, hasattr(d, "__await__"))
+    try:
+        await d
+    except Exception as e:
+        print(type(e).__name__)
+
+try:
+    run().send(None)
+except StopIteration:
+    print("done")

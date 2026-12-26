@@ -120,7 +120,12 @@ class _Replay(wf._Checker):
             elif isinstance(op, G.CallInlined):
                 given = [op.it]
             elif isinstance(op, G.Yield):
+                _require(code.kind in ("generator", "async generator"), path, "yield outside generator")
                 given = [op.value]
+            elif isinstance(op, G.Await):
+                _require(code.kind in ("coroutine", "async generator"), path, "await outside async function")
+            elif isinstance(op, G.YieldFrom):
+                _require(code.kind == "generator", path, "yield from outside ordinary generator")
         elif isinstance(s, (G.Store, G.Return)):
             given = [s.value]
         handed = {a.n for a in given if isinstance(a, G.Temp)}

@@ -817,12 +817,11 @@ class _Resume:
              and m.start.close == (C.Event("clear-frame"),), "created generator")
         end = C.EntryEdges((C.Event("stop"),), (C.Event("propagate"),), (C.Event("none"),))
         if code.kind != "generator":
-            if code.kind == "async generator":
-                need(not m.points and not m.flat and len(m.rows) == 1, "async generator suspension")
             end = (C.EntryEdges((C.Event("reuse-error"),), (C.Event("reuse-error"),), (C.Event("none"),))
-                   if code.kind == "coroutine" else C.EntryEdges((C.Event("stop-async"),), (), ()))
+                   if code.kind == "coroutine" else C.EntryEdges((C.Event("stop-async"),), (C.Event("propagate"),), (C.Event("none"),)))
         need(m.finished == end, "finished generator or coroutine")
-        need(m.arrived == (C.Event("arrive-resume"),) and m.returned == (C.Event("clear-frame"), C.Event("stop-value")),
+        stop = "stop-async" if code.kind == "async generator" else "stop-value"
+        need(m.arrived == (C.Event("arrive-resume"),) and m.returned == (C.Event("clear-frame"), C.Event(stop)),
              "frame arrival or StopIteration value")
         need(m.close_result == (C.Event("swallow-exit"), C.Event("return-value"), C.Event("ignored-exit"),
                                 C.Event("propagate")), "close outcome")
@@ -887,7 +886,10 @@ class _Resume:
         live = set(step.before if step else ())
         op = stmt.op
         assert isinstance(op, (G.YieldFrom, G.Yield, G.Await))
-        need(isinstance(op, G.Await) == (self.sim.inputs.context.code.kind == "coroutine"), "suspension kind")
+        kind = self.sim.inputs.context.code.kind
+        need((kind == "generator" and not isinstance(op, G.Await))
+             or (kind == "coroutine" and isinstance(op, G.Await))
+             or (kind == "async generator" and not isinstance(op, G.YieldFrom)), "suspension kind")
         source = op.it if isinstance(op, (G.YieldFrom, G.Await)) else op.value
         if isinstance(source, G.Temp) and step:
             # GET_YIELD_FROM_ITER and GET_AWAITABLE can fail before the release. The other
@@ -895,11 +897,11 @@ class _Resume:
             live.remove(source.n)
         locations = {v: i for i, v in enumerate(self.layout.generator)}
         flags = []
-        for i, (kind, (origin, copies)) in enumerate(self.ints):
+        for i, (flag_kind, (origin, copies)) in enumerate(self.ints):
             if p[:len(origin)] != origin or state.copies[:len(copies)] != copies:
                 continue
             part = p[len(origin)]
-            if kind == "fin":
+            if flag_kind == "fin":
                 if part != "finalbody" or not state.copies[len(copies)]:
                     flags.append(i)
             elif part == "body":
@@ -914,7 +916,8 @@ class _Resume:
         sink = C.Event("row", reason=state.current)
         pending = (C.Event("pending"), sink)
         if isinstance(op, G.Yield):
-            need(r.suspend == (*save, C.Event("yield"), C.Event("save-handled")) and r.delegate is None, "yield")
+            action = "yield-async" if kind == "async generator" else "yield"
+            need(r.suspend == (*save, C.Event(action), C.Event("save-handled")) and r.delegate is None, "yield")
             need(r.send == ((take, C.Event("poll")) if self.sim.inputs.looks else (take,)), "sent or look")
             need(r.throw == pending, "throw route")
             close = (C.Event("exit"), *pending) if state.parents else (C.Event("clear-frame"),)
@@ -1068,6 +1071,72 @@ class _Resume:
         self.sim.walk(s.finalbody, fp, cold)
 
 
+def _hot_with_exit(previous: G.Stmt | None, region: G.Try, hidden: frozenset[str]) -> str | None:
+    """Recognise _expand's saved exit on normal transfers through finally.
+
+    The handler sets False before calling the exit. On falling through,
+    either the normal call consumes the saved exit or the else clears it.
+    Check both resets against the callable actually loaded by the handler.
+    """
+    from pipeline.l2.views import lists
+
+    def steps(block: Body) -> Body:
+        return tuple(s for s in block if not isinstance(s, (G.Line, G.Release)))
+
+    if not (isinstance(previous, G.Store) and isinstance(previous.value, G.Const) and previous.value.value is True
+            and previous.ref.kind == "local" and previous.ref.id in hidden and not region.handlers and not region.orelse):
+        return None
+    flag = previous.ref
+    match region.body:
+        case (G.Try(body, (G.Handler(pattern, caught, error, handler),), (), ()),):
+            if caught is None or steps(pattern) != (G.Let(caught, G.Builtin("BaseException")),) or error is None:
+                return None
+        case _:
+            return None
+    for block in lists(body):
+        for stmt in block:
+            if isinstance(stmt, (G.Store, G.Delete)) and stmt.ref == flag:
+                return None
+            if isinstance(stmt, G.Try) and any(h.name == flag for h in stmt.handlers):
+                return None
+    match steps(handler):
+        case (G.Store(value, G.Const(None)), G.Store(target, G.Const(False)), G.Let(fn, G.Load(slot)),
+              G.Let(e1, G.Load(a)), G.Let(typ, G.Runtime("type", (b,), ())), G.Let(exc, G.Load(c)),
+              G.Let(e2, G.Load(d)), G.Let(tb, G.Runtime("exception_traceback", (e,), ())),
+              G.Let(result, G.Call(f, args, ())), *wait, G.Let(t, G.Truth(arg)), G.Let(n, G.Not(x)),
+              G.Let(u, G.Truth(y)), G.If(test, (G.Raise(None, None, False),), ())):
+            if (target != flag or value.kind != "local" or value.id not in hidden or slot.kind != "local"
+                    or slot.id not in hidden or len({flag, value, slot, error}) != 4
+                    or not a == c == d == error or b != e1 or e != e2 or fn != f or args != (typ, exc, tb)
+                    or x != t or y != n or test != u):
+                return None
+            if wait:
+                if not isinstance(arg, G.Temp) or wait != [G.Let(arg, G.Await(result, "exit"))]:
+                    return None
+            elif arg != result:
+                return None
+        case _:
+            return None
+    match steps(region.finalbody):
+        case (G.Let(v, G.Load(ref)), G.Let(truth, G.Truth(w)), G.If(cond, yes, (G.Store(other, G.Const(None)),))):
+            if ref != flag or v != w or truth != cond or other != slot:
+                return None
+        case _:
+            return None
+    match steps(yes):
+        case (G.Let(saved, G.Load(source)), G.Store(dest, G.Const(None)),
+              G.Let(out, G.Call(call, (G.Const(None), G.Const(None), G.Const(None)), ())), *tail):
+            if source != slot or dest != slot or call != saved:
+                return None
+            if wait:
+                if len(tail) != 1 or not isinstance(tail[0], G.Let) or tail[0].op != G.Await(out, "exit"):
+                    return None
+            elif tail:
+                return None
+            return slot.id
+    return None
+
+
 def _hidden_owners(code: G.Code, stack: tuple[str, ...]) -> dict[Path, set[str]]:
     """May a folded synthetic still hold a user value? Union predecessors,
     separating loop exits until their destination. A None reset can leave
@@ -1118,9 +1187,12 @@ def _hidden_owners(code: G.Code, stack: tuple[str, ...]) -> dict[Path, set[str]]
                     # Cold copy always rethrows. A normal copy preserves the
                     # incoming completion exactly on its fallthrough.
                     run(s.finalbody, (*p, "finalbody"), names)
+                    cleared = _hot_with_exit(body[i-1] if i else None, s, hidden)
                     for reason, live in exits.items():
                         final = run(s.finalbody, (*p, "finalbody"), live)
                         if 0 in final:
+                            if cleared is not None:
+                                final[0].discard(cleared)
                             merge(out, {reason: final[0]})
                 else:
                     merge(out, exits)
