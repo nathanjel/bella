@@ -12,8 +12,8 @@ argument, and goes before the arguments are evaluated when it was not (the insta
 prints what was called with what, or the class of the exception. An AttributeError a descriptor raises in such a call
 (a property, an empty slot) has no name and object, where reading the attribute gives them; a class with `__getattr__`
 gives them to both, and so does a name nothing has."""
-# ruff: noqa: B009, B010
-# (getattr and setattr with a name written out: a class's function replaced and an instance's function stored)
+# ruff: noqa: B009, B010, F821
+# (getattr and setattr with a name written out, to replace and to store a function; a row's object deleted after its lambdas ran)
 from __future__ import annotations
 
 from collections.abc import Callable
@@ -124,6 +124,7 @@ def row_what_is_called() -> None:
         k.nothing()  # type: ignore[attr-defined]  # on purpose
     except AttributeError as e:
         print(f"  the error's name and object: {e.name} {e.obj is k}")
+    del k                                        # the row's object goes at a statement, not with whatever holds the row's names
 
 
 def row_the_order() -> None:
@@ -145,6 +146,7 @@ def row_the_order() -> None:
     print(f"  deleted by an argument: {k.m(remove())} [{took()}]")
     print(f"  then: {outcome(lambda: k.m(1))}")
     setattr(Owner, "m", saved)
+    del k
 
 
 def row_lifetimes() -> None:
@@ -181,6 +183,7 @@ def row_other_classes() -> None:
     out: list[int] = []
     out.append(1)
     print(f"  a list's own: {out} {', '.join(['a', 'b'])} {dict(a=1).get('a')}")
+    del h
 
 
 def row_a_site_that_changes() -> None:
@@ -198,6 +201,7 @@ def row_a_site_that_changes() -> None:
             setattr(Owner, "m", saved)
         seen.append(k.m(turn))
     print(f"  {seen} [{took()}]")
+    del k
 
 
 def row_a_method_kept() -> None:
@@ -217,6 +221,7 @@ def row_starred() -> None:
     t = (1, 2)
     d = {"x": 3}
     print(f"  {k.m(*t)} {outcome(lambda: k.m(**d))} [{took()}]")
+    del k
 
 
 class Raising:
