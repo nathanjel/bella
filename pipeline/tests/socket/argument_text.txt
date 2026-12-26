@@ -1,0 +1,78 @@
+# mypy: ignore-errors
+"""A142. One process per operation and parameter, comparing full error messages."""
+import _socket as m
+import sys
+import warnings
+
+warnings.simplefilter('error', DeprecationWarning)
+operation, slot = sys.argv[1:]
+i = int(slot)
+ip = '127.0.0.1'
+numeric = m.NI_NUMERICHOST | m.NI_NUMERICSERV
+# The parser only needs the declared family. No IPv6 kernel support required.
+a, b = m.socketpair()
+s = m.socket(m.AF_INET6 if operation in ('bind6', 'address6') else m.AF_INET, m.SOCK_STREAM, 0, a.detach())
+b.close()
+s.close()
+
+# All descriptors supplied to close and dup are invalid even after the C long
+# is cast to int. sethostname never receives a valid name. Lookups are numeric.
+functions = {
+    'socket': [m.AF_INET, m.SOCK_STREAM, 0, None], 'socketpair': [m.AF_UNIX, m.SOCK_STREAM, 0],
+    'close': [0], 'dup': [0], 'getdefaulttimeout': [], 'setdefaulttimeout': [0],
+    'inet_aton': [ip], 'inet_ntoa': [bytes(4)], 'inet_pton': [m.AF_INET, ip], 'inet_ntop': [m.AF_INET, bytes(4)],
+    'getaddrinfo': [ip, 80, m.AF_INET, m.SOCK_STREAM, 0, m.AI_NUMERICHOST | m.AI_NUMERICSERV],
+    'getnameinfo': [(ip, 80), numeric], 'gethostname': [], 'sethostname': ['x' * 1024],
+    'gethostbyname': [ip], 'gethostbyname_ex': [ip], 'gethostbyaddr': [ip],
+    'getservbyname': ['http', 'tcp'], 'getservbyport': [80, 'tcp'], 'getprotobyname': ['tcp'],
+    'if_nameindex': [], 'if_nametoindex': ['lo'], 'if_indextoname': [1],
+    'name4': [ip, 80], 'name6': ['::1', 80, 0, 0],
+    'CMSG_LEN': [0], 'CMSG_SPACE': [0],
+}
+methods = {
+    '__new__': [m.socket], '__init__': functions['socket'], '__repr__': [], '__del__': [], 'socket.close': [], 'detach': [], 'fileno': [],
+    'getblocking': [], 'setblocking': [True], 'gettimeout': [], 'settimeout': [0],
+    'bind': [(ip, 0)], 'address6': [('::1', 0)], 'getsockname': [], 'getpeername': [],
+    'bind4': [ip, 0], 'bind6': ['::1', 0, 0, 0],
+    'recv': [1, 0], 'recv_into': [bytearray(1), 1, 0],
+    'send': [b'x', 0], 'sendall': [b'x', 0], 'shutdown': [0],
+}
+name = operation
+if operation in ('name4', 'name6'):
+    name = 'getnameinfo'
+elif operation in ('bind4', 'bind6', 'address6'):
+    name = 'bind'
+elif operation == 'socket.close':
+    name = 'close'
+if operation == '__new__':
+    fn, args = m.socket.__new__, methods[operation]
+elif operation in methods:
+    fn, args = getattr(s, name), methods[operation]
+else:
+    fn, args = getattr(m, name), functions[operation]
+values = [None, type('A' * 80, (), {})(), 1.5]
+if args and (type(args[i]) is int or (i == 3 and name in ('socket', '__init__'))):
+    values.extend([2**31, -2**31 - 1, 2**63, -2**63 - 1])
+if name == 'bind' and len(args) == 1 or args and type(args[i]) is bytes:
+    values.append(type('B' * 510, (), {})())
+# getargs, Clinic and raw buffer/address diagnostics cut type names differently.
+for n in (48, 49, 50, 99, 199, 499):
+    values.append(type('C' * n + 'é', (), {})())
+for size in (99, 199, 499):
+    values.append(type('D' * size, (), {})())
+for j, value in enumerate(values):
+    row = args[:]
+    row[i:i+1] = [value]
+    if operation in ('bind4', 'bind6'):
+        row = [tuple(row)]
+    elif operation in ('name4', 'name6'):
+        row = [tuple(row), numeric]
+    try:
+        result = fn(*row)
+    except Exception as e:
+        print(j, type(e).__name__, str(e))
+    else:
+        print(j, 'ok', type(result).__name__)
+        if isinstance(result, m.socket):
+            result.close()
+s.close()

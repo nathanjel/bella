@@ -14,7 +14,7 @@ def check(fn, *args):
         raise AssertionError(fn.__name__)
 
 
-inet = (('<broadcast>', -1), (b'255.255.255.255', 65536), (1, 0), (b'\0', 0), ('\0', 0), ('', None), ('', 2**31))
+inet = (('<broadcast>', -1), (b'255.255.255.255', 65536), (1, 0), (b'\0', 0), ('\0', 0), ('', -1), ('', 65536), ('', None), ('', 2**31))
 interface = 'x' * 16
 for family, proto, addresses in (
     (m.AF_UNIX, 0, (b'x' * 108, b'\0' * 109, 'x' * 108, '\ud800')),

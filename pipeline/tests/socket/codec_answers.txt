@@ -1,0 +1,137 @@
+# mypy: ignore-errors
+import _socket as m
+import warnings
+
+
+def row(tag, fn, *args):
+    try:
+        result = fn(*args)
+    except BaseException as e:
+        print(tag, type(e).__name__, str(e), type(e.__context__).__name__,
+              getattr(e, 'start', '-'), getattr(e, 'end', '-'), getattr(e, '__notes__', '-'))
+    else:
+        print(tag, 'ok', type(result).__name__)
+
+
+class Plain(str):
+    pass
+
+
+class Host(str):
+    def __bool__(self):
+        print('truth')
+        return mode != 'false'
+
+    def encode(self, encoding):
+        print('encode', encoding)
+        if isinstance(mode, BaseException):
+            raise mode
+        return mode
+
+    def __len__(self):
+        print('length')
+        return 1
+
+
+class Broken(ValueError):
+    def add_note(self, text):
+        raise AssertionError('override')
+
+    @property
+    def __notes__(self):
+        raise LookupError('get')
+
+
+class Setter(ValueError):
+    def __setattr__(self, key, value):
+        if key == '__notes__':
+            print('set', len(value))
+            raise LookupError('set')
+        super().__setattr__(key, value)
+
+
+class Descriptor:
+    def __set_name__(self, owner, name):
+        raise mode
+
+
+def make_class():
+    class Owner:
+        field = Descriptor()
+
+
+ip = '127.0.0.1'
+bad = ValueError('v')
+bad.__notes__ = 1
+with warnings.catch_warnings(record=True) as caught:
+    warnings.simplefilter('always')
+    for mode in (bad, Broken(), Setter(), ValueError('v'), ip.encode(), bytearray(ip.encode()),
+                 b'a..b', bytearray(b'x' * 64), 'false'):
+        row('host', m.gethostbyname, Host('x'))
+        if isinstance(mode, BaseException):
+            row('set_name', make_class)
+    print([(w.category.__name__, str(w.message)) for w in caught])
+row('plain', m.gethostbyname, Plain(ip))
+row('labels', m.getaddrinfo, Plain('a..b'), 80)
+
+
+class Index:
+    def __index__(self):
+        raise KeyError('port')
+
+
+for address in ((ip, Index()), (ip, 80, Index()), (ip, 80, 0, Index()), ('a\0b', 80), ('\udcff', 80)):
+    row('inner', m.getnameinfo, address, m.NI_NUMERICHOST | m.NI_NUMERICSERV)
+
+# Change the declared family while keeping an IPv6 descriptor. Only ::1 can be bound.
+class Port:
+    def __index__(self):
+        other = m.socket(m.AF_INET6, m.SOCK_DGRAM)
+        s.__init__(m.AF_INET, m.SOCK_DGRAM, 0, other.detach())
+        return 0
+
+
+try:
+    s = m.socket(m.AF_INET6, m.SOCK_DGRAM)
+except OSError as e:
+    print('reinit socket', type(e).__name__, e.errno)
+else:
+    s.close()
+    try:
+        row('reinit', s.bind, ('::1', Port()))
+    finally:
+        s.close()
+
+
+# type_new_set_names only annotates failure of the call, after binding.
+class Lookup:
+    @property
+    def __set_name__(self):
+        raise error
+
+
+class Call:
+    def __set_name__(self, owner, name):
+        raise error
+
+
+class Getter(KeyError):
+    @property
+    def __notes__(self):
+        print('get')
+        raise LookupError
+
+
+for descriptor in (Lookup(), Call()):
+    malformed = ValueError()
+    malformed.__notes__ = 1
+    for error in (KeyError(), malformed, Getter(), Setter()):
+        try:
+            class C:
+                f = descriptor
+        except Exception as e:
+            print(type(descriptor).__name__, type(error).__name__, type(e).__name__, e is error,
+                  type(e.__context__).__name__, e.__context__ is error,
+                  '-' if isinstance(e, Getter) else getattr(e, '__notes__', None))
+        else:
+            raise AssertionError('missing exception')

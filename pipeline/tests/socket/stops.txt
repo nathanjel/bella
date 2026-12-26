@@ -13,13 +13,6 @@ if name == 'sendmsg_afalg':
 else:
     s.__init__(_socket.AF_UNIX)
     s.close()
-class T(tuple):                                   # address shapes CPython's parser accepts: each must reach the stop, never an exception
-    pass
-class I:
-    def __index__(self):
-        return 0
-t = _socket.socket(_socket.AF_INET, _socket.SOCK_DGRAM)
-t.close()
 if name == 'recvfrom_into':
     kw = {'buffer': bytearray(1), 'nbytes': 1}
 call, args = {
@@ -36,18 +29,8 @@ call, args = {
     'sendmsg_afalg': (s.sendmsg_afalg, ()),
     'setsockopt': (s.setsockopt, (0, 0, None, 1)),
     'getsockopt': (s.getsockopt, (0, 0, 1024)),
-    'getaddrinfo': (_socket.getaddrinfo, (None, None)),
-    'getnameinfo': (_socket.getnameinfo, (('::1', 0, 0xfffff, 0), 0)),
-    'getservbyport': (_socket.getservbyport, (65535,)),
-    'inet_aton': (_socket.inet_aton, ('127.0.0.1',)),
-    'inet_ntoa': (_socket.inet_ntoa, (bytes(4),)),
-    'inet_ntop': (_socket.inet_ntop, (_socket.AF_INET6, bytes(16))),
     'CMSG_LEN': (_socket.CMSG_LEN, (2**31 - 17,)),
     'CMSG_SPACE': (_socket.CMSG_SPACE, (2**31 - 25,)),
-    'bind:a tuple subclass': (t.bind, (T(('127.0.0.1', 0)),)),
-    'bind:a bool port': (t.bind, (('127.0.0.1', False),)),
-    'bind:a bytearray host, a port by __index__': (t.bind, ((bytearray(b'127.0.0.1'), I()),)),
-    'bind:the broadcast name': (t.bind, (('<broadcast>', 65535),)),
 }[name]
 print(hasattr(s, 'sendmsg'), callable(call))
 try:

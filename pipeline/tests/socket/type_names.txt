@@ -1,0 +1,59 @@
+# mypy: ignore-errors
+"""Nested and deferred converters in addition to argument_text and deferred_ints."""
+import _socket as m
+
+
+def check(fn, *args, **kw):
+    try:
+        fn(*args, **kw)
+    except Exception as e:
+        print(n, fn.__name__, type(e).__name__, str(e))
+    else:
+        raise AssertionError(fn.__name__)
+
+
+def closed(family):
+    a, b = m.socketpair()
+    sock = m.socket(family, m.SOCK_STREAM, m.CAN_RAW if family == m.AF_CAN else 0, a.detach())
+    sock.close()
+    b.close()
+    return sock
+
+
+families = (m.AF_ALG, m.AF_CAN, m.AF_NETLINK, m.AF_PACKET, m.AF_RDS, m.AF_TIPC, m.AF_UNIX, m.AF_VSOCK)
+sockets = [closed(family) for family in families]
+alg = sockets[0]
+s = m.socket()
+s.close()
+n = 0
+check(s.sendmsg, [], [None])
+names = ['A' * n + 'é' for n in (48, 49, 50, 99, 199, 499)]
+names.extend(['B' * n for n in (99, 199, 499)])
+for n, name in enumerate(names, 1):
+    x = type(name, (), {})()
+    for sock in sockets:
+        check(sock.bind, x)
+    for fn in (m.ntohl, m.ntohs, m.htonl, m.htons):
+        check(fn, x)
+    check(s.sendmsg, [], [x])
+    check(s.sendmsg, [], [(1, 2, x)])
+    check(s.sendmsg, [x])
+    check(alg.sendmsg_afalg, [x], op=0)
+    check(alg.sendmsg_afalg, op=x)
+    check(alg.sendmsg_afalg, op=0, assoclen=x)
+    check(alg.sendmsg_afalg, op=0, iv=x)
+    check(s.recvfrom, x)
+    check(s.recvfrom_into, x)
+    check(s.recvfrom_into, bytearray(1), x)
+    check(s.recvmsg, x)
+    check(s.recvmsg, 1, x)
+    check(s.recvmsg_into, [], x)
+    check(s.sendto, x, ('127.0.0.1', 0))
+    check(s.setsockopt, 0, 0, x)
+    check(s.setsockopt, 0, 0, x, 1)
+    check(s.setsockopt, 0, 0, None, x)
+    for address in (x, (x, 0), ('127.0.0.1', x)):
+        check(s.connect, address)
+        check(s.connect_ex, address)
+        check(s.sendto, b'', address)
+        check(s.sendmsg, [], [], 0, address)

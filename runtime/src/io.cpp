@@ -18,6 +18,7 @@
 #include "bella/runtime.hpp"
 
 namespace bella {
+int format_i(Obj v);  // getargs.c i, ops.cpp
 std::size_t own_size(Obj v);                     // runtime/src/sizes.cpp
 Ref buffered_iternext(Obj self);
 namespace {
@@ -2805,13 +2806,6 @@ std::string utf8_no_nul(Obj s) {
     std::string u = utf8_of(s);
     if (u.find('\0') != std::string::npos) raise_new("ValueError", "embedded null character");
     return u;
-}
-// getargs' "i": PyLong_AsLong, then a C int's range
-int format_i(Obj v) {
-    std::int64_t x = c_long(v);
-    if (x > INT32_MAX) raise_new("OverflowError", "signed integer is greater than maximum");
-    if (x < INT32_MIN) raise_new("OverflowError", "signed integer is less than minimum");
-    return static_cast<int>(x);
 }
 // PyUnicode_Join("", pieces): the one piece itself when it is an exact str, else the characters of all in a new one
 Ref join_pieces(Obj list) {

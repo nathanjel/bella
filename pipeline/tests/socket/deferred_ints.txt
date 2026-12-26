@@ -1,0 +1,39 @@
+# mypy: ignore-errors
+"""Only argument conversion, before the deferred operations."""
+import _socket as m
+import sys
+
+a, b = m.socketpair()
+alg = m.socket(m.AF_ALG, m.SOCK_STREAM, 0, a.detach())
+alg.close()
+b.close()
+operation, slot = sys.argv[1:]
+i = int(slot)
+values = [None, type('A' * 80, (), {})(), 1.5, 2**31, -2**31 - 1, 2**63, -2**63 - 1]
+for size in (48, 49, 50, 99, 199, 499):
+    values.append(type('A' * size + 'é', (), {})())
+for size in (99, 199, 499):
+    values.append(type('D' * size, (), {})())
+for n in values:
+    if operation == 'setsockopt' and i == 2 and type(n) is not int:
+        continue  # only the index overload parses this value as i
+    try:
+        if operation in ('setsockopt', 'getsockopt'):
+            args = [0, 0, 0]
+            args[i] = n
+            getattr(b, operation)(*args)
+        elif operation == 'control':
+            fields = [0, 0, b'']
+            fields[i] = n
+            b.sendmsg([], [tuple(fields)])
+        elif operation == 'sendmsg_afalg':
+            alg.sendmsg_afalg(op=0, flags=n)
+        else:
+            args = {'listen': [n], 'recvfrom': [1, n], 'recvfrom_into': [bytearray(1), 1, n],
+                    'recvmsg': [1, 0, n], 'recvmsg_into': [[], 0, n],
+                    'sendto': [b'', n, ()], 'sendmsg': [[], [], n]}[operation]
+            getattr(b, operation)(*args)
+    except Exception as e:
+        print(type(e).__name__, str(e))
+    else:
+        raise AssertionError(operation)

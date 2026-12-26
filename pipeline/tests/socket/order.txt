@@ -55,7 +55,7 @@ b.close()
 # O passes through the parser, then the method validates it. Keep earlier
 # arguments valid so the failing converter is reached even in those slots.
 valid = dict(i=0, n=0, w=bytearray(1), y=b'x', O=None, s='x', p=False, f=None,
-             I=0, t=0, path='x')
+             I=0, t=0, path='x' * 1024)
 def sweep(name, fn, names, fmt, required, named=False, positional=None):
     keys = names.split()
     assert len(keys) == len(fmt)
@@ -156,3 +156,8 @@ for args in ((Bad(), None), (b'', Bad(), None)):
 for fn in (s.recv_into, s.recvfrom_into):
     for n in (-1, 2):
         check('size', fn, (bytearray(1), n), {})
+
+# Host conversion follows the four C integers but precedes the port's __index__.
+for host in ('a..b', '127.0.0.1'):
+    check('gai host and port', m.getaddrinfo, [host, Bad()], {})
+    check('gai host and flags', m.getaddrinfo, [host, Bad()], {'flags': Bad()})

@@ -1,0 +1,101 @@
+# mypy: ignore-errors
+import _socket as m
+import os
+import socket
+
+
+def check(fn, *args):
+    try:
+        value = fn(*args)
+    except Exception as e:
+        print(fn.__name__, type(e).__name__, getattr(e, "errno", None))
+    else:
+        print(fn.__name__, type(value).__name__, value)
+
+
+# Numeric hosts and services avoid DNS, search domains and reverse lookups.
+# Leave family and kind open in one row. Validate every answer without
+# depending on how many entries the resolver supplies or in what order.
+ip = '127.0.0.1'
+numeric = m.AI_NUMERICHOST | m.AI_NUMERICSERV
+reverse = m.NI_NUMERICHOST | m.NI_NUMERICSERV
+machine = m.gethostname()
+print(type(machine).__name__, machine == os.uname().nodename)
+for host in (ip, ip.encode()):
+    answers = m.getaddrinfo(host, 80, 0, 0, 0, numeric)
+    valid = type(answers) is list and bool(answers)
+    for entry in answers:
+        family, kind, proto, canonical, address = entry
+        valid = (valid and type(entry) is tuple and type(family) is int and family == m.AF_INET
+                 and type(kind) is int and type(proto) is int and type(canonical) is str
+                 and type(address) is tuple and address == (ip, 80))
+    print('getaddrinfo', valid)
+    check(m.getaddrinfo, host, '80', m.AF_INET, m.SOCK_STREAM, 0, numeric | m.AI_CANONNAME)
+    check(m.gethostbyname, host)
+    name, aliases, addresses = m.gethostbyname_ex(host)
+    print(type(name).__name__, name == ip, type(aliases).__name__, all(type(a) is str for a in aliases),
+          type(addresses).__name__, ip in addresses, all(type(a) is str for a in addresses))
+for host in (ip, '::1'):
+    check(m.gethostbyaddr, host + '\0')
+    check(m.getnameinfo, (host, 80), reverse)
+check(m.getaddrinfo, None, None)
+check(m.getaddrinfo, None, 0, m.AF_INET, m.SOCK_DGRAM, 0, m.AI_PASSIVE)
+check(m.getnameinfo, ('::1', 0, 0xfffff, 0), reverse)
+for proto in ('tcp', 'udp', 'no-such-protocol'):
+    check(m.getprotobyname, proto)
+    check(m.getservbyname, 'http', proto)
+    check(m.getservbyport, 80, proto)
+check(m.getservbyname, 'http')
+check(m.getservbyport, 65535)
+
+# Linux loopback has index 1. Other interfaces can disappear even during
+# this process, so only check their entries in the returned snapshot.
+interfaces = m.if_nameindex()
+loopback = m.if_indextoname(1)
+print(type(interfaces).__name__, (1, loopback) in interfaces,
+      all(type(item) is tuple and len(item) == 2 and type(item[0]) is int and item[0] > 0
+          and type(item[1]) is str and bool(item[1]) for item in interfaces))
+print(m.if_nametoindex(loopback) == 1, m.if_nametoindex(os.fsencode(loopback)) == 1,
+      m.if_indextoname(m.if_nametoindex(loopback)) == loopback)
+for scoped in ('fe80::1%1', 'fe80::1%' + loopback, '::1%1'):
+    check(m.getaddrinfo, scoped, 0, m.AF_INET6, m.SOCK_DGRAM, 0, m.AI_NUMERICHOST)
+    check(m.getnameinfo, (scoped, 0), m.NI_NUMERICHOST | m.NI_NUMERICSERV)
+    a, b = m.socketpair()
+    s = m.socket(m.AF_INET6, m.SOCK_DGRAM, 0, a.detach())
+    s.close()
+    b.close()
+    check(s.bind, (scoped, 0))
+    check(s.connect, (scoped, 65536))
+for af, host in ((socket.AF_INET, ip), (socket.AF_INET, '127.1'), (socket.AF_INET6, '::1')):
+    for kind in (socket.SOCK_STREAM, socket.SOCK_DGRAM):
+        try:
+            with socket.socket(af, kind) as s:
+                check(s.getsockname)
+                s.bind((host, 0))
+                address = s.getsockname()
+                print(len(address), address[0] in ('127.0.0.1', '::1'), address[1] > 0, address[2:])
+                check(s.getpeername)
+                check(s.bind, (host, 0))
+        except OSError as e:
+            print(type(e).__name__, e.errno)
+
+# Empty input takes setipaddr's wildcard path. Avoid the subsequent
+# gethostbyname_ex('') query, whose h_errno depends on the resolver.
+for fn in (m.gethostbyname, m.gethostbyaddr):
+    check(fn, '')
+gai = m.gaierror
+m.gaierror = RuntimeError
+try:
+    m.getaddrinfo(None, None)
+except OSError as e:
+    print(type(e) is gai, e.errno, e.args[0] == e.errno)
+finally:
+    m.gaierror = gai
+
+# These use the C entry point through the library's enum conversion.
+check(socket.getaddrinfo, '127.0.0.1', '80', socket.AF_INET, socket.SOCK_STREAM, 0,
+      socket.AI_NUMERICHOST | socket.AI_NUMERICSERV)
+check(socket.getaddrinfo, b'::1', 123, socket.AF_INET6, socket.SOCK_DGRAM, 0, socket.AI_NUMERICHOST)
+check(m.getnameinfo, ('::1', 65536, 0, 0), m.NI_NUMERICHOST | m.NI_NUMERICSERV)
+check(m.getnameinfo, ('fe80::1', 0, 123, 1), m.NI_NUMERICHOST | m.NI_NUMERICSERV)
+check(m.getnameinfo, ('127.0.0.1', 0), -1)

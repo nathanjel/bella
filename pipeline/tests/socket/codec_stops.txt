@@ -1,0 +1,80 @@
+# mypy: ignore-errors
+"""A142 and rows e1-e3, e5 and e6. A separate process for each stop."""
+import _socket as m
+import sys
+
+name, mode = sys.argv[1:]
+ip = '127.0.0.1'
+events = []
+
+
+class Fake:
+    def split(self, sep):
+        print('split')
+        return [b'a']
+
+
+class Label:
+    def __len__(self):
+        print('length')
+        return 64 + len(events)
+
+
+class Bytes(bytes):
+    def split(self, sep):
+        print('split')
+        if mode == 'iterator':
+            return iter([b'127', b'0', b'0', b'1'])
+        if mode == 'mapping':
+            return {b'a': 1}
+        if mode == 'label':
+            return [Label()]
+        return super().split(sep)
+
+    def __del__(self):
+        events.append('del')
+
+
+class Array(bytearray):
+    pass
+
+
+class Host(str):
+    def __bool__(self):
+        return True
+
+    def encode(self, encoding):
+        print('encode', encoding)
+        if mode == 'fake':
+            return Fake()
+        if mode == 'array':
+            return Array(ip.encode())
+        if mode in ('empty', 'long', 'dots', 'fallback'):
+            raise UnicodeEncodeError('ascii', 'x', 0, 1, 'y')
+        return Bytes(ip.encode())
+
+
+class Port:
+    def __index__(self):
+        print('index')
+        return 65536 if events else 0
+
+
+host = Host({'empty': '', 'long': 'a' * 70 + '.b', 'dots': 'a..b'}.get(mode, ip))
+s = m.socket()
+s.close()
+try:
+    if name == 'getaddrinfo':
+        m.getaddrinfo(host, Port(), flags=m.AI_NUMERICHOST)
+    elif name == 'bind':
+        s.bind((host, Port()))
+    elif name == 'sendto':
+        s.sendto(b'', (host, Port()))
+    elif name == 'sendmsg':
+        s.sendmsg([], [], 0, (host, Port()))
+    elif name in ('connect', 'connect_ex'):
+        getattr(s, name)((host, Port()))
+    else:
+        getattr(m, name)(host)
+except Exception as e:
+    print(type(e).__name__)

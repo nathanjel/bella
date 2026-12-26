@@ -1,0 +1,72 @@
+# mypy: ignore-errors
+import _socket as m
+
+class Text(str):
+    def encode(self, encoding):
+        print('encode', encoding)
+        return str.encode(self, encoding)
+
+class Broken(str):
+    def encode(self, encoding):
+        raise LookupError
+
+class Address(tuple):
+    pass
+
+class Port:
+    def __index__(self):
+        print('port')
+        return 0
+
+def check(fn, host, *args):
+    try:
+        result = fn(*args)
+    except UnicodeEncodeError as e:
+        print(fn.__name__, type(e).__name__, e.encoding, e.object is host, e.start, e.end, e.reason, e.__notes__)
+    except Exception as e:
+        print(fn.__name__, type(e).__name__, getattr(e, 'errno', None), getattr(e, '__notes__', None))
+    else:
+        print(fn.__name__, type(result).__name__)
+
+s = m.socket(m.AF_INET, m.SOCK_DGRAM)
+s.close()
+for h in ('127.0.0.1\0b', 'a..' + 'b' * 70, 'x' * 64 + '..x', '127.' + 'x' * 64, '.', '.x',
+          Text('127.0.0.1'), Text('a..b'), Broken('127.0.0.1')):
+    for fn in (m.gethostbyname, m.gethostbyname_ex, m.gethostbyaddr):
+        # Keep the encode hook but reject the address before a reverse lookup.
+        arg = Text(h + '\0') if fn is m.gethostbyaddr and h == '127.0.0.1' and type(h) is Text else h
+        check(fn, arg, arg)
+    for port in (0, object()):
+        check(m.getaddrinfo, h, h, port, 0, 0, 0, m.AI_NUMERICHOST)
+    if isinstance(h, Text) or isinstance(h, Broken):
+        for fn in (s.bind, s.connect, s.connect_ex):
+            check(fn, h, (h, -1))
+        check(s.sendmsg, h, [], [], 0, (h, -1))
+        check(s.sendto, h, b'', (h, -1))
+for address in (Address(('127.0.0.1', 0)), ('127.0.0.1', False), (bytearray(b'127.0.0.1'), Port()),
+                ('<broadcast>', 65535), ('255.255.255.255', 0)):
+    check(s.bind, None, address)
+for h in ('127.0.0.1\0x', b'127.0.0.1\0x', 'x' * 63 + '.', 'x.' + 'a' * 63, ''):
+    check(m.getaddrinfo, h, h, b'80\0x', m.AF_INET, 0, 0, m.AI_NUMERICHOST)
+
+# The compact ASCII and octet shortcuts do not validate labels. An
+# exception from the port keeps even the invalid text away from NSS.
+class BadPort:
+    def __index__(self):
+        print('bad port')
+        raise LookupError
+
+for h in ('a..b', 'x' * 64, b'a..b', bytearray(b'x' * 64), Text('x' * 64)):
+    for fn in (s.bind, s.connect, s.connect_ex):
+        check(fn, h, (h, BadPort()))
+    check(s.sendmsg, h, [], [], 0, (h, BadPort()))
+    check(s.sendto, h, b'', (h, BadPort()))
+
+# Holding the converted host does not prevent an in-place update.
+mutable = bytearray(b'127.0.0.1')
+class Edit:
+    def __index__(self):
+        mutable[:] = b'127.0.0.2'
+        print('updated')
+        return 0
+check(s.bind, None, (mutable, Edit()))

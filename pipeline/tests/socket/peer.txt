@@ -1,0 +1,9 @@
+# mypy: ignore-errors
+import _socket
+import sys
+s = _socket.socket(fileno=int(sys.argv[1]))
+try:
+    for address, port in ((s.getsockname(), sys.argv[2]), (s.getpeername(), sys.argv[3])):
+        print(s.family, len(address), address[0] in ('127.0.0.1', '::1'), address[1] == int(port), address[2:])
+finally:
+    s.close()

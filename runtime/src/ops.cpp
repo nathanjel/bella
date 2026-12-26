@@ -1074,6 +1074,15 @@ int c_int_arg(Obj v) {
     if (!int_fits_i64(i.get(), x) || x < INT32_MIN || x > INT32_MAX) raise_new("OverflowError", "Python int too large to convert to C int");
     return static_cast<int>(x);
 }
+// getargs' "i": PyLong_AsLong, then a C int's range
+int format_i(Obj v) {
+    Ref i = is_int(v) ? Ref::share(v) : int_index_of(v);
+    std::int64_t x;
+    if (!int_fits_i64(i.get(), x)) raise_new("OverflowError", "Python int too large to convert to C long");
+    if (x > INT32_MAX) raise_new("OverflowError", "signed integer is greater than maximum");
+    if (x < INT32_MIN) raise_new("OverflowError", "signed integer is less than minimum");
+    return static_cast<int>(x);
+}
 std::int64_t clipped_index(Obj v) {
     Ref i = int_index_of(v);
     std::int64_t x;

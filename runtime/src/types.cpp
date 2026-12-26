@@ -1393,19 +1393,27 @@ Ref type_new(ClassObject* meta, Obj name_obj, Obj bases_obj, Obj ns_obj, Args kw
     }
     // inherit_patma_flags: the first base in the MRO with either
     for (std::size_t i = 1; i < c->mro.size() && c->collection_flags == 0; ++i) c->collection_flags = collection_flags_of(c->mro[i]);
-    // type_new_set_names: __set_name__, in the order of the class's attributes; what it raises gets a note
+    // type_new_set_names: only a failed call gets a note. Lookup includes binding the descriptor.
     for (auto& [k, v] : c->attrs.items()) {
         Ref hold = Ref::share(v);
+        // Only the name is constant. An earlier hook can change the next value's type.
+        Obj f = type_lookup(type_of(v), BELLA_NAME("__set_name__"));
+        if (f.is_unset()) continue;
+        Ref bound = bind_found(f, v, Obj::of(type_of(v)));
         try {
-            // Only the name is constant. An earlier hook can change the next value's type.
-            Obj f = type_lookup(type_of(v), BELLA_NAME("__set_name__"));
-            if (!f.is_unset()) {
-                Obj args[]{Obj::of(c), Obj::of(k)};
-                call_as_method(f, v, args);
-            }
+            Ref result = invoke(bound.get(), {Obj::of(c), Obj::of(k)});
+            bound = Ref{};     // CPython drops the callable before the result or the error note.
         } catch (const PyError& e) {
+            bound = Ref{};
             Ref key = repr_of(Obj::of(k));
-            add_note(e.exc.get(), "Error calling __set_name__ on '" + name_cut(type_of(v)->name, 100) + "' instance " + name_arg(key.get())->text + " in '" + name_cut(c->name, 100) + "'");
+            std::string note = "Error calling __set_name__ on '";
+            note += name_cut(type_of(v)->name, 100);
+            note += "' instance ";
+            note += name_arg(key.get())->text;
+            note += " in '";
+            note += name_cut(c->name, 100);
+            note += "'";
+            add_note(e.exc.get(), note);
             rethrow(e);
         }
     }
@@ -4258,16 +4266,17 @@ void present_native_class(ClassObject* c, const std::string& module) {
     if (cpython_has(c->name, "__add__") && !cpython_has(c->name, "__radd__")) c->sequence_slots = true;
 }
 
-// _PyErr_FormatNote / BaseException.add_note: appended to __notes__, made a list if absent
+// _PyErr_FormatNote calls BaseException.add_note directly, even on a subclass.
+// A failure to add the note replaces the pending exception (_PyErr_ChainExceptions1).
 void add_note(Obj exc, const std::string& text) {
-    Ref note = str_new(text);
-    Ref notes = optional_getattr(exc, BELLA_NAME("__notes__"));
-    if (notes.get().is_unset() || !is_kind(notes.get(), Kind::List)) {
-        notes = list_new({note.get()});
-        setattr(exc, BELLA_NAME("__notes__"), notes.get());
-        return;
+    try {
+        Ref note = str_new(text);
+        Obj arg = note.get();
+        exception_add_note(exc, Args{&arg, 1});
+    } catch (const PyError& failed) {
+        set_exception_field(failed.exc.get(), "__context__", exc);
+        rethrow(failed);
     }
-    list_append(notes.get(), note.get());
 }
 
 // Python/suggestions.c: levenshtein_distance and _Py_CalculateSuggestions, over the names' UTF-8

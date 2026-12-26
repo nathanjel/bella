@@ -1,0 +1,12 @@
+{
+ "case": "C-7-123_socket_addresses.py",
+ "clause": "C-7-123",
+ "spec": "section 7 (network)",
+ "status": "P1",
+ "source": "Modules/socketmodule.c (setipaddr, getsockaddrarg, makesockaddr, socket_getaddrinfo, socket_getnameinfo)",
+ "recorded_with": "3.15.2",
+ "authoritative": true,
+ "stdout": "7f000001 127.0.0.1\n7f000001 127.0.0.1\nffffffff 255.255.255.255\n7f000001 127.0.0.1\n2 2 17  ('127.0.0.1', 65535)\n('127.0.0.1', '65535')\n00000000000000000000000000000001 ::1\n10 2 17  ('::1', 65535, 0, 0)\n('::1', '65535')\n00000000000000000000ffff7f000001 ::ffff:127.0.0.1\n10 2 17  ('::ffff:127.0.0.1', 65535, 0, 0)\n('::ffff:127.0.0.1', '65535')\nOSError None\nOSError None\nOSError None\nOSError 97\nValueError\ngaierror -9\nOverflowError\nOSError None\nTypeError\nOverflowError\n2 True True\nOSError 107\nOSError 9\n",
+ "stderr": "",
+ "exit_code": 0
+}

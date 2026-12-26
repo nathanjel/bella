@@ -12,6 +12,7 @@
 #include <linux/if_alg.h>
 #include <linux/netlink.h>
 #include <linux/tipc.h>
+#include <netdb.h>
 #include <netinet/in.h>
 #include <net/if.h>
 #include <netpacket/packet.h>
@@ -25,6 +26,7 @@
 #include <unistd.h>
 
 namespace bella {
+int format_i(Obj v);  // getargs.c i, ops.cpp
 Ref fs_converter(Obj arg);  // PyUnicode_FSConverter, io.cpp
 namespace {
 using Time = std::int64_t;
@@ -154,9 +156,9 @@ void tuple_args(Args a, const std::string& name, std::size_t lo, std::size_t hi)
 }
 Ref pair(Obj, Args a) {
     tuple_args(a, "socketpair", 0, 3);
-    int family = a.npos ? c_int_arg(a.pos(0)) : AF_UNIX;
-    int type = a.npos >= 2 ? c_int_arg(a.pos(1)) : SOCK_STREAM;
-    int proto = a.npos >= 3 ? c_int_arg(a.pos(2)) : 0;
+    int family = a.npos ? format_i(a.pos(0)) : AF_UNIX;
+    int type = a.npos >= 2 ? format_i(a.pos(1)) : SOCK_STREAM;
+    int proto = a.npos >= 3 ? format_i(a.pos(2)) : 0;
     int fds[2];
     if (::socketpair(family, type | SOCK_CLOEXEC, proto, fds) < 0) os_error(errno);
     Ref ends[2];
@@ -245,6 +247,103 @@ socklen_t address_length(int family) {
     }
 }
 
+// Module state keeps the exception classes even if a program rebinds their names.
+Ref& resolver_error(bool host) {
+    static Ref herror_type, gaierror_type;
+    return host ? herror_type : gaierror_type;
+}
+
+Ref fs_string(const char* data) {
+    static const std::string escape = "surrogateescape";
+    return unicode_decode(data, nullptr, &escape);
+}
+
+[[noreturn]] void lookup_error(int code, bool host = false) {
+    if (!host && code == EAI_SYSTEM) os_error(errno);
+    Ref number = int_from_i64(code), message = fs_string(host ? ::hstrerror(code) : ::gai_strerror(code));
+    Ref exc = invoke(resolver_error(host).get(), {number.get(), message.get()});
+    raise(exc.get());
+}
+
+using Addresses = std::unique_ptr<addrinfo, decltype(&::freeaddrinfo)>;
+Addresses resolve(const char* host, const char* port, const addrinfo& hints) {
+    addrinfo* result;
+    int error = ::getaddrinfo(host, port, &hints, &result);
+    if (error) lookup_error(error);
+    return Addresses(result, ::freeaddrinfo);
+}
+
+Ref ip_text(int family, const void* packed) {
+    char text[INET6_ADDRSTRLEN];
+    if (!::inet_ntop(family, packed, text, sizeof(text))) os_error(errno);
+    return str_new(text);
+}
+
+// setipaddr. The wildcard asks for a single passive datagram address.
+// A scoped literal needs the resolver even if its address is numeric.
+union InternetAddress {
+    sockaddr_in v4;
+    sockaddr_in6 v6;
+};
+int set_ip_address(const char* name, int family, InternetAddress& out) {
+    if (!*name) {
+        addrinfo hints{};
+        hints.ai_family = family;
+        hints.ai_socktype = SOCK_DGRAM;
+        hints.ai_flags = AI_PASSIVE;
+        auto result = resolve(nullptr, "0", hints);
+        if (result->ai_family != AF_INET && result->ai_family != AF_INET6)
+            raise_new("OSError", "unsupported address family");
+        if (result->ai_next) raise_new("OSError", "wildcard resolved to multiple address");
+        std::memcpy(&out, result->ai_addr, std::min<std::size_t>(result->ai_addrlen, sizeof(out)));
+        return result->ai_family;
+    }
+    if (!std::strcmp(name, "255.255.255.255") || !std::strcmp(name, "<broadcast>")) {
+        if (family != AF_INET && family != AF_UNSPEC) raise_new("OSError", "address family mismatched");
+        out.v4 = {};
+        out.v4.sin_family = AF_INET;
+        out.v4.sin_addr.s_addr = INADDR_BROADCAST;
+        return AF_INET;
+    }
+    if (family == AF_UNSPEC || family == AF_INET) {
+        out.v4 = {};
+        if (::inet_pton(AF_INET, name, &out.v4.sin_addr) > 0) {
+            out.v4.sin_family = AF_INET;
+            return AF_INET;
+        }
+    }
+    if ((family == AF_UNSPEC || family == AF_INET6) && !std::strchr(name, '%')) {
+        out.v6 = {};
+        if (::inet_pton(AF_INET6, name, &out.v6.sin6_addr) > 0) {
+            out.v6.sin6_family = AF_INET6;
+            return AF_INET6;
+        }
+    }
+    addrinfo hints{};
+    hints.ai_family = family;
+    auto result = resolve(name, nullptr, hints);
+    std::memcpy(&out, result->ai_addr, std::min<std::size_t>(result->ai_addrlen, sizeof(out)));
+    if (result->ai_family != AF_INET && result->ai_family != AF_INET6)
+        raise_new("OSError", "unknown address family");
+    return result->ai_family;
+}
+
+// makesockaddr, shared by getaddrinfo and the descriptor queries.
+Ref internet_tuple(const sockaddr* address) {
+    if (address->sa_family == AF_INET) {
+        auto* v4 = reinterpret_cast<const sockaddr_in*>(address);
+        Ref host = ip_text(AF_INET, &v4->sin_addr);
+        return tuple_new({host.get(), Obj::small(ntohs(v4->sin_port))});
+    }
+    if (address->sa_family == AF_INET6) {
+        auto* v6 = reinterpret_cast<const sockaddr_in6*>(address);
+        Ref host = ip_text(AF_INET6, &v6->sin6_addr);
+        return tuple_new({host.get(), Obj::small(ntohs(v6->sin6_port)),
+                          Obj::small(ntohl(v6->sin6_flowinfo)), Obj::small(v6->sin6_scope_id)});
+    }
+    throw NotImplemented("_socket.makesockaddr for family " + std::to_string(address->sa_family));
+}
+
 // Lib/socket.py's repr asks both, including for an unnamed Unix pair.
 template<bool Peer>
 Ref socket_name(Obj self, Args a) {
@@ -254,6 +353,9 @@ Ref socket_name(Obj self, Args a) {
     socklen_t len = address_length(sock(self)->family);
     if ((Peer ? ::getpeername : ::getsockname)(sock(self)->fd, reinterpret_cast<sockaddr*>(&addr), &len) < 0)
         os_error(errno);
+    if (!len) return none_ref();
+    if (addr.ss_family == AF_INET || addr.ss_family == AF_INET6)
+        return internet_tuple(reinterpret_cast<sockaddr*>(&addr));
     if (addr.ss_family == AF_UNIX && len == sizeof(sa_family_t)) return str_new("");
     throw NotImplemented(std::string("_socket.") + name + " (sockets: step 3, addresses)");
 }
@@ -345,15 +447,14 @@ struct Buffer {
             }
         } else {
             if (writable) readonly(v, writable);
-            raise_new("TypeError", "a bytes-like object is required, not '" + type_of(v)->name + "'");
+            raise_new("TypeError", "a bytes-like object is required, not '" + name_cut(type_of(v)->name, 100) + "'");
         }
         Obj args[] = {v, Obj::small(1)};
         i_buffer_export(Obj{}, Args{args, 2});
         exporter = Ref::share(v);
     }
     [[noreturn]] static void readonly(Obj v, const std::string& name) {
-        raise_new("TypeError", name + "() argument 1 must be read-write bytes-like object, not " +
-                               (v == None() ? std::string("None") : type_of(v)->name));
+        raise_new("TypeError", parsed_argument_message(name + "() argument 1 must be read-write bytes-like object, not ", v));
     }
     ~Buffer() {
         Obj args[] = {exporter.get(), Obj::small(-1)};
@@ -382,7 +483,7 @@ Ref socket_recv(Obj self, Args a) {
     const char* name = From ? "recvfrom" : "recv";
     tuple_args(a, name, 1, 2);
     auto size = ssize_arg(a.pos(0));
-    int flags = a.npos == 2 ? c_int_arg(a.pos(1)) : 0;
+    int flags = a.npos == 2 ? format_i(a.pos(1)) : 0;
     if (size < 0) raise_new("ValueError", std::string("negative buffersize in ") + name);
     auto data = receive_storage(size);
     if (From) {
@@ -447,7 +548,7 @@ Ref socket_recv_into(Obj self, Args a) {
     parse_keywords(a, name, {"buffer", "nbytes", "flags"}, 1, 3, [&](std::size_t i, Obj v) {
         if (i == 0) buf.emplace(v, name);
         else if (i == 1) size = ssize_arg(v);
-        else flags = c_int_arg(v);
+        else flags = format_i(v);
     });
     if (size < 0) {
         buf.reset();
@@ -500,18 +601,23 @@ using Entry = std::pair<const char*, NativeFn>;
 
 // Install even the later steps' descriptors. Parse arguments up to the
 // deferred operation, including calls to the program's conversion methods.
-void string_arg(Obj v, const std::string& where) {
-    if (!as_str(v)) raise_new("TypeError", where + " must be str, not " + type_of(v)->name);
+const char* string_data(Obj v) {
     if (utf8_with_errors(v, "strict").find('\0') != std::string::npos)
         raise_new("ValueError", "embedded null character");
+    return as_str(v)->text.c_str();
+}
+const char* string_arg(Obj v, const std::string& where) {
+    if (!as_str(v)) raise_new("TypeError", parsed_argument_message(where + " must be str, not ", v));
+    return string_data(v);
 }
 
-void unsigned_arg(Obj v, std::int64_t limit, const std::string& type) {
+unsigned unsigned_arg(Obj v, std::int64_t limit, const std::string& type) {
     Ref i = int_index_of(v);
     if (int_is_negative(i.get())) raise_new("ValueError", "Cannot convert negative int");
     std::int64_t value;
     if (!int_fits_i64(i.get(), value) || value > limit)
         raise_new("OverflowError", "Python int too large for C " + type);
+    return static_cast<unsigned>(value);
 }
 
 // getargs.c B, H, I, k and K: accept signed and unsigned values, warn
@@ -535,7 +641,7 @@ void parse_tuple(Args a, const std::string& name, std::size_t required, std::str
     for (std::size_t i = 0; i < a.npos; ++i) {
         switch (format[i]) {
             case 'O': break;
-            case 'i': c_int_arg(a.pos(i)); break;
+            case 'i': format_i(a.pos(i)); break;
             case 'n': ssize_arg(a.pos(i)); break;
             case 's': string_arg(a.pos(i), name + "() argument " + std::to_string(i + 1)); break;
             case 'I': bitfield_arg<32>(a.pos(i)); break;
@@ -544,15 +650,90 @@ void parse_tuple(Args a, const std::string& name, std::size_t required, std::str
     }
 }
 
-void host_arg(Args a, const std::string& name) {
+// Lib/encodings/idna.py Codec.encode, ASCII path. Empty labels (except
+// the last) win even over an earlier long label. The exception holds the
+// original object. A str subclass can override truth, encode and len.
+[[noreturn]] void label_error(Obj host, std::size_t offset, std::size_t length) {
+    Ref exc = invoke(Obj::of(exception_class("UnicodeEncodeError")),
+                     {Obj::of(BELLA_NAME("idna")), host, Obj::small(offset),
+                      Obj::small(offset + (length ? length : 1)),
+                      str_new(length ? "label too long" : "label empty").get()});
+    raise(exc.get());
+}
+
+void check_labels(Obj host, std::string_view text) {
+    std::size_t first_long = std::string_view::npos, length = 0;
+    for (std::size_t start = 0; start < text.size();) {
+        auto end = text.find('.', start);
+        if (end == start) label_error(host, start, 0);
+        if (end == std::string_view::npos) end = text.size();
+        if (end - start >= 64 && first_long == std::string_view::npos) {
+            first_long = start;
+            length = end - start;
+        }
+        start = end + 1;
+    }
+    if (length) label_error(host, first_long, length);
+}
+
+std::string idna_ascii(Obj host) {
+    auto* text = as_str(host);
+    if (!text->ascii)
+        throw NotImplemented("the idna codec for a host name with a character outside ASCII");
+    Ref encoded;
+    try {
+        if (type_of(host) == types().str) {
+            check_labels(host, text->text);
+            return text->text;
+        }
+        if (!truth(host)) return {};
+        // A UnicodeEncodeError switches to the codec's second path. A non-exact
+        // result can supply its own split, labels and finalizer.
+        constexpr auto custom = "the idna codec for a host name whose encode is the program's own";
+        try {
+            encoded = invoke(getattr(host, BELLA_NAME("encode")).get(), {Obj::of(BELLA_NAME("ascii"))});
+        } catch (const PyError& e) {
+            if (is_subclass(type_of(e.exc.get()), exception_class("UnicodeEncodeError"))) throw NotImplemented(custom);
+            rethrow(e);
+        }
+        auto* result = type_of(encoded.get());
+        if (result != types().bytes && result != types().bytearray) throw NotImplemented(custom);
+        check_labels(host, bytes_data(encoded.get()));
+        object_size(host);
+    } catch (const PyError& e) {
+        add_note(e.exc.get(), "encoding with 'idna' codec failed");
+        rethrow(e);
+    }
+    if (is_kind(encoded.get(), Kind::ByteArray))
+        warn_ex("RuntimeWarning", "encoder idna returned bytearray instead of bytes; use codecs.encode() to encode to arbitrary types");
+    return bytes_data(encoded.get());
+}
+
+// getargs.c 'et' copies the encoded result and rejects embedded NULs.
+std::string host_arg(Args a, const std::string& name) {
     tuple_args(a, name, 1, 1);
     Obj v = a.pos(0);
-    // et with idna: bytes and bytearray bypass the deferred codec.
-    if (as_str(v)) deferred(name);
-    if (!is_bytes_like(v))
-        raise_new("TypeError", name + "() argument 1 must be str, bytes or bytearray, not " + type_of(v)->name);
-    if (bytes_data(v).find('\0') != std::string::npos)
-        raise_new("TypeError", name + "() argument 1 must be encoded string without null bytes, not " + type_of(v)->name);
+    if (!as_str(v) && !is_bytes_like(v))
+        raise_new("TypeError", parsed_argument_message(name + "() argument 1 must be str, bytes or bytearray, not ", v));
+    auto text = as_str(v) ? idna_ascii(v) : bytes_data(v);
+    if (text.find('\0') != std::string::npos)
+        raise_new("TypeError", parsed_argument_message(name + "() argument 1 must be encoded string without null bytes, not ", v));
+    return text;
+}
+
+// idna_converter borrows octets and compact ASCII directly. In particular
+// a bytearray is not pinned while the port's __index__ runs.
+const std::string& address_host(Obj host, std::string& encoded) {
+    if (is_bytes_like(host)) return bytes_data(host);
+    auto* text = as_str(host);
+    if (!text) raise_new("TypeError", "str, bytes or bytearray expected, not " + type_of(host)->name);
+    if (text->ascii && type_of(host) == types().str) return text->text;
+    try {
+        encoded = idna_ascii(host);
+    } catch (const PyError&) {
+        raise_new("TypeError", "encoding of hostname failed");
+    }
+    return encoded;
 }
 
 Ref socket_setsockopt(Obj self, Args a) {
@@ -566,7 +747,7 @@ Ref socket_setsockopt(Obj self, Args a) {
         // AF_VSOCK uses K instead of i (64-bit unsigned bitfield).
         bitfield_arg<64>(value);
     } else if (is_int(value) || !type_lookup(type_of(value), BELLA_NAME("__index__")).is_unset()) {
-        c_int_arg(value);
+        format_i(value);
     } else if (value != None()) {
         if (!is_bytes_like(value) && !is_memoryview(value) && type_lookup(type_of(value), BELLA_NAME("__buffer__")).is_unset())
             raise_new("TypeError", "socket option should be int, bytes-like object or None (got " + type_of(value)->name + ")");
@@ -577,9 +758,9 @@ Ref socket_setsockopt(Obj self, Args a) {
 
 Ref socket_getsockopt(Obj self, Args a) {
     tuple_args(a, "getsockopt", 2, 3);
-    c_int_arg(a.pos(0));
-    c_int_arg(a.pos(1));
-    int size = a.npos == 3 ? c_int_arg(a.pos(2)) : 0;
+    format_i(a.pos(0));
+    format_i(a.pos(1));
+    int size = a.npos == 3 ? format_i(a.pos(2)) : 0;
     if (size && sock(self)->family == AF_VSOCK)
         raise_new("OSError", "getsockopt string buffer not allowed");
     if (size < 0 || size > 1024) raise_new("OSError", "getsockopt buflen out of range");
@@ -591,8 +772,9 @@ Args tuple_fields(Obj v) {
     return Args{items.data(), items.size()};
 }
 
-// getsockaddrarg, up to the address lookup or descriptor operation.
-void address_arg(Socket* s, Obj value, const std::string& caller) {
+// Only bind consumes the resulting address. Deferred operations must
+// finish this same conversion before they can stop.
+void address_arg(Socket* s, Obj value, const std::string& caller, InternetAddress* output = nullptr) {
     int family = s->family, proto = s->proto;
     if (family == AF_UNIX) {
         Ref path = as_str(value) ? fs_encode(value) : Ref::share(value);
@@ -606,7 +788,7 @@ void address_arg(Socket* s, Obj value, const std::string& caller) {
         if (!is_kind(value, Kind::Tuple)) {
             if (!af) raise_new("SystemError", "new style getargs format but argument is not a tuple");
             auto where = family == AF_VSOCK ? std::string("getsockaddrarg: ") : caller + "(): ";
-            raise_new("TypeError", where + af + " address must be tuple, not " + type_of(value)->name);
+            raise_new("TypeError", where + af + " address must be tuple, not " + name_cut(type_of(value)->name, 500));
         }
         Args a = tuple_fields(value);
         if (message && (a.npos < lo || a.npos > hi)) raise_new("TypeError", message);
@@ -629,47 +811,41 @@ void address_arg(Socket* s, Obj value, const std::string& caller) {
             bool v6 = family == AF_INET6;
             auto a = v6 ? fields("AF_INET6", 2, 4, "AF_INET6 address must be a tuple (host, port[, flowinfo[, scopeid]])")
                         : fields("AF_INET", 2, 2, "AF_INET address must be a pair (host, port)");
-            // idna_converter bypasses the codec for compact ASCII and octets.
-            Obj host = a.pos(0);
-            auto* text = as_str(host);
-            if (text) {
-                if (!text->ascii || type_of(host) != types().str) deferred(caller);
-            } else if (!is_bytes_like(host)) {
-                raise_new("TypeError", "str, bytes or bytearray expected, not " + type_of(host)->name);
-            }
-            const auto& name = text ? text->text : bytes_data(host);
+            std::string encoded;
+            const auto& name = address_host(a.pos(0), encoded);
             if (name.find('\0') != std::string::npos)
                 raise_new("TypeError", "host name must not contain null character");
             int port;
-            std::uint64_t flow = 0;
+            std::uint32_t flow = 0, scope = 0;
             try {
-                port = c_int_arg(a.pos(1));
+                port = format_i(a.pos(1));
                 if (a.npos > 2) flow = bitfield_arg<32>(a.pos(2));
-                if (a.npos > 3) bitfield_arg<32>(a.pos(3));
+                if (a.npos > 3) scope = bitfield_arg<32>(a.pos(3));
             } catch (const PyError& e) {
                 if (!is_subclass(type_of(e.exc.get()), exception_class("OverflowError"))) rethrow(e);
                 raise_new("OverflowError", caller + "(): port must be 0-65535.");
             }
-            // setipaddr handles broadcast and numeric addresses locally. Other
-            // hosts, including the wildcard and scoped IPv6, need getaddrinfo.
-            if (name == "255.255.255.255" || name == "<broadcast>") {
-                if (v6) raise_new("OSError", "address family mismatched");
-            } else {
-                in_addr ipv4;
-                in6_addr ipv6;
-                if (name.empty() || (v6 && name.find('%') != std::string::npos)) deferred(caller);
-                if ((v6 ? ::inet_pton(AF_INET6, name.c_str(), &ipv6)
-                        : ::inet_pton(AF_INET, name.c_str(), &ipv4)) <= 0) deferred(caller);
-            }
+            InternetAddress local{};
+            auto& address = output ? *output : local;
+            set_ip_address(name.c_str(), v6 ? AF_INET6 : AF_INET, address);
             if (port < 0 || port > 65535) raise_new("OverflowError", caller + "(): port must be 0-65535.");
             if (flow > 0xfffff) raise_new("OverflowError", caller + "(): flowinfo must be 0-1048575.");
+            if (v6) {
+                address.v6.sin6_family = s->family;
+                address.v6.sin6_port = htons(port);
+                address.v6.sin6_flowinfo = htonl(flow);
+                address.v6.sin6_scope_id = scope;
+            } else {
+                address.v4.sin_family = AF_INET;
+                address.v4.sin_port = htons(port);
+            }
             return;
         }
         case AF_PACKET: {
             auto a = fields("AF_PACKET", 2, 5, "AF_PACKET address must be a tuple of two to five elements");
             try {
                 string_arg(a.pos(0), "AF_PACKET interface");
-                for (std::size_t i = 1; i < std::min<std::size_t>(a.npos, 4); ++i) c_int_arg(a.pos(i));
+                for (std::size_t i = 1; i < std::min<std::size_t>(a.npos, 4); ++i) format_i(a.pos(i));
                 if (a.npos == 5) { Buffer hardware(a.pos(4)); }
             } catch (const PyError& e) {
                 if (!is_subclass(type_of(e.exc.get()), exception_class("OverflowError"))) rethrow(e);
@@ -720,12 +896,23 @@ void address_arg(Socket* s, Obj value, const std::string& caller) {
     }
 }
 
+Ref socket_bind(Obj self, Args a) {
+    onearg(a, "socket.bind");
+    auto* s = sock(self);
+    int family = s->family;
+    InternetAddress address{};
+    address_arg(s, a.pos(0), "bind", &address);
+    if (family != AF_INET && family != AF_INET6) deferred("bind");
+    if (::bind(s->fd, reinterpret_cast<sockaddr*>(&address), address_length(family)) < 0) os_error(errno);
+    return none_ref();
+}
+
 Ref socket_sendto(Obj self, Args a) {
     if (a.nkw) raise_new("TypeError", "socket.sendto() takes no keyword arguments");
     if (a.npos != 2 && a.npos != 3)
         raise_new("TypeError", "sendto() takes 2 or 3 arguments (" + std::to_string(a.npos) + " given)");
     Buffer buf(a.pos(0));
-    if (a.npos == 3) c_int_arg(a.pos(1));
+    if (a.npos == 3) format_i(a.pos(1));
     address_arg(sock(self), a.pos(a.npos - 1), "sendto");
     deferred("sendto");
 }
@@ -783,7 +970,7 @@ Ref socket_recvmsg(Obj self, Args a) {
     tuple_args(a, name, 1, 3);
     auto size = Into ? 0 : ssize_arg(a.pos(0));
     auto control = a.npos > 1 ? ssize_arg(a.pos(1)) : 0;
-    if (a.npos > 2) c_int_arg(a.pos(2));
+    if (a.npos > 2) format_i(a.pos(2));
     Ref parts;
     MessageBuffers data;
     std::unique_ptr<char[]> storage;
@@ -805,7 +992,8 @@ void control_item(Obj value, std::optional<Buffer>& data) {
     Ref converted;
     if (!is_kind(value, Kind::Tuple)) {
         if (!is_sequence(value) || as_str(value) || is_bytes_like(value))
-            raise_new("TypeError", "argument must be 3-item tuple, not " + type_of(value)->name);
+            raise_new("TypeError", parsed_argument_message(
+                "[sendmsg() ancillary data items]() argument must be 3-item tuple, not ", value));
         auto n = index_value(i_sequence_size(Obj{}, Args{&value, 1}).get());
         if (n != 3) raise_new("TypeError", "argument must be sequence of length 3, not " + std::to_string(n));
         converted = sequence_tuple(value);
@@ -814,8 +1002,8 @@ void control_item(Obj value, std::optional<Buffer>& data) {
     auto fields = tuple_fields(value);
     if (fields.npos != 3)
         raise_new("TypeError", "argument must be tuple of length 3, not " + std::to_string(fields.npos));
-    c_int_arg(fields.pos(0));
-    c_int_arg(fields.pos(1));
+    format_i(fields.pos(0));
+    format_i(fields.pos(1));
     data.emplace(fields.pos(2));
 }
 
@@ -851,11 +1039,11 @@ Ref socket_sendmsg_afalg(Obj self, Args a) {
                    [&](std::size_t i, Obj v) {
         if (i == 0) msg = v;
         else if (i == 1 || i == 3) {  // O! checks the type here, converts after parsing
-            if (!is_int(v)) raise_new("TypeError", "sendmsg_afalg() argument " + std::to_string(i + 1) +
-                                                   " must be int, not " + type_of(v)->name);
+            if (!is_int(v)) raise_new("TypeError", parsed_argument_message(
+                "sendmsg_afalg() argument " + std::to_string(i + 1) + " must be int, not ", v));
             (i == 1 ? op : assoclen) = v;
         } else if (i == 2) iv.emplace(v);
-        else if (i == 4) c_int_arg(v);
+        else if (i == 4) format_i(v);
     });
     std::int64_t n;
     if (op.is_unset() || !int_fits_i64(op, n) || n < 0 || n > INT_MAX)
@@ -866,55 +1054,239 @@ Ref socket_sendmsg_afalg(Obj self, Args a) {
     deferred("sendmsg_afalg");
 }
 
-Ref getaddrinfo_args(Obj, Args a) {
+Ref get_address_info(Obj, Args a) {
     Obj host, port;
+    addrinfo hints{};
+    hints.ai_family = AF_UNSPEC;
     parse_keywords(a, "getaddrinfo", {"host", "port", "family", "type", "proto", "flags"},
                    2, 6, [&](std::size_t i, Obj v) {
-        if (i == 0) host = v;
-        else if (i == 1) port = v;
-        else c_int_arg(v);
+        switch (i) {
+            case 0: host = v; break;
+            case 1: port = v; break;
+            case 2: hints.ai_family = format_i(v); break;
+            case 3: hints.ai_socktype = format_i(v); break;
+            case 4: hints.ai_protocol = format_i(v); break;
+            case 5: hints.ai_flags = format_i(v); break;
+        }
     });
-    if (as_str(host)) deferred("getaddrinfo");  // PyUnicode_AsEncodedString(host, "idna", NULL)
-    if (host != None() && !is_kind(host, Kind::Bytes))
-        raise_new("TypeError", "getaddrinfo() argument 1 must be string or None");
+    // These are C strings, unlike the et and idna_converter arguments.
+    std::string hostname, service;
+    if (as_str(host)) hostname = idna_ascii(host);
+    else if (is_kind(host, Kind::Bytes)) hostname = bytes_data(host);
+    else if (host != None()) raise_new("TypeError", "getaddrinfo() argument 1 must be string or None");
     if (is_int(port) || !type_lookup(type_of(port), BELLA_NAME("__index__")).is_unset())
-        str_of(int_index_of(port).get());
-    else if (as_str(port)) utf8_with_errors(port, "strict");
-    else if (port != None() && !is_kind(port, Kind::Bytes)) raise_new("OSError", "Int or String expected");
-    deferred("getaddrinfo");
+        service = as_str(str_of(int_index_of(port).get()).get())->text;
+    else if (as_str(port)) service = utf8_with_errors(port, "strict");
+    else if (is_kind(port, Kind::Bytes)) service = bytes_data(port);
+    else if (port != None()) raise_new("OSError", "Int or String expected");
+
+    auto results = resolve(host == None() ? nullptr : hostname.c_str(),
+                           port == None() ? nullptr : service.c_str(), hints);
+    Ref all = list_new({});
+    for (auto* p = results.get(); p; p = p->ai_next) {
+        Ref address = internet_tuple(p->ai_addr);
+        Ref canonical = unicode_decode(p->ai_canonname ? p->ai_canonname : "", nullptr, nullptr);
+        Ref item = tuple_new({Obj::small(p->ai_family), Obj::small(p->ai_socktype), Obj::small(p->ai_protocol),
+                              canonical.get(), address.get()});
+        list_append(all.get(), item.get());
+    }
+    return all;
 }
 
-Ref getnameinfo_args(Obj, Args a) {
-    parse_tuple(a, "getnameinfo", 2, "Oi");
+Ref get_name_info(Obj, Args a) {
+    tuple_args(a, "getnameinfo", 2, 2);
+    int flags = format_i(a.pos(1));
     if (!is_kind(a.pos(0), Kind::Tuple)) raise_new("TypeError", "getnameinfo() argument 1 must be a tuple");
     auto address = tuple_fields(a.pos(0));
-    if (address.npos < 2 || address.npos > 4)
+    if (address.npos < 2 || address.npos > 4 || !as_str(address.pos(0)))
         raise_new("TypeError", "getnameinfo(): illegal sockaddr argument");
-    string_arg(address.pos(0), "getnameinfo() host");
-    c_int_arg(address.pos(1));
+    auto* host = string_data(address.pos(0));
+    int port = format_i(address.pos(1));
     auto flow = address.npos > 2 ? bitfield_arg<32>(address.pos(2)) : 0;
-    if (address.npos > 3) bitfield_arg<32>(address.pos(3));
+    auto scope = address.npos > 3 ? bitfield_arg<32>(address.pos(3)) : 0;
     if (flow > 0xfffff) raise_new("OverflowError", "getnameinfo(): flowinfo must be 0-1048575.");
-    deferred("getnameinfo");
+
+    addrinfo hints{};
+    hints.ai_family = AF_UNSPEC;
+    hints.ai_socktype = SOCK_DGRAM;
+    hints.ai_flags = AI_NUMERICHOST;
+    auto result = resolve(host, std::to_string(port).c_str(), hints);
+    if (result->ai_next) raise_new("OSError", "sockaddr resolved to multiple addresses");
+    if (result->ai_family == AF_INET && address.npos != 2)
+        raise_new("OSError", "IPv4 sockaddr must be 2 tuple");
+    if (result->ai_family == AF_INET6) {
+        auto* v6 = reinterpret_cast<sockaddr_in6*>(result->ai_addr);
+        v6->sin6_flowinfo = htonl(flow);
+        v6->sin6_scope_id = scope;
+    }
+    char hbuf[NI_MAXHOST], pbuf[NI_MAXSERV];
+    int error = ::getnameinfo(result->ai_addr, result->ai_addrlen, hbuf, sizeof(hbuf), pbuf, sizeof(pbuf), flags);
+    if (error) lookup_error(error);
+    Ref name = unicode_decode(hbuf, nullptr, nullptr);
+    return tuple_new({name.get(), unicode_decode(pbuf, nullptr, nullptr).get()});
 }
 
-Ref getservbyport_args(Obj, Args a) {
+Ref get_hostname(Obj, Args a) {
+    noargs(a, "_socket.gethostname");
+    char name[1024];
+    if (::gethostname(name, sizeof(name) - 1) < 0) os_error(errno);
+    name[sizeof(name) - 1] = 0;
+    return fs_string(name);
+}
+
+Ref set_hostname(Obj, Args a) {
+    tuple_args(a, "sethostname", 1, 1);
+    Ref name = is_kind(a.pos(0), Kind::Bytes) ? Ref::share(a.pos(0)) : fs_converter(a.pos(0));
+    int result;
+    {
+        Buffer buffer(name.get());
+        result = ::sethostname(buffer.data, buffer.length);
+    }
+    name = Ref{};
+    if (result) os_error(errno);
+    return none_ref();
+}
+
+Ref host_by_name(Obj, Args a) {
+    auto name = host_arg(a, "gethostbyname");
+    InternetAddress addr{};
+    set_ip_address(name.c_str(), AF_INET, addr);
+    return ip_text(AF_INET, &addr.v4.sin_addr);
+}
+
+// gethost_common. The pin uses glibc's reentrant calls, with a fixed
+// scratch buffer. Its alias and address pointers may be unaligned.
+template<bool Reverse>
+Ref host_record(Obj, Args a) {
+    auto name = host_arg(a, Reverse ? "gethostbyaddr" : "gethostbyname_ex");
+    InternetAddress addr{};
+    int family = set_ip_address(name.c_str(), Reverse ? AF_UNSPEC : AF_INET, addr);
+    alignas(8) char buffer[16384];
+    hostent storage, *result = nullptr;
+    int error = 0;
+    if constexpr (Reverse) {
+        const void* ip = family == AF_INET ? static_cast<void*>(&addr.v4.sin_addr)
+                                           : static_cast<void*>(&addr.v6.sin6_addr);
+        ::gethostbyaddr_r(ip, family == AF_INET ? sizeof(in_addr) : sizeof(in6_addr), family,
+                          &storage, buffer, sizeof(buffer) - 1, &result, &error);
+    } else {
+        ::gethostbyname_r(name.c_str(), &storage, buffer, sizeof(buffer) - 1, &result, &error);
+    }
+    if (!result) lookup_error(error, true);
+    if (result->h_addrtype != family) os_error(EAFNOSUPPORT);
+    Ref aliases = list_new({}), addresses = list_new({});
+    for (char** p = result->h_aliases; p; ++p) {
+        char* alias;
+        std::memcpy(&alias, p, sizeof(alias));
+        if (!alias) break;
+        list_append(aliases.get(), unicode_decode(alias, nullptr, nullptr).get());
+    }
+    for (char** p = result->h_addr_list; ; ++p) {
+        char* ip;
+        std::memcpy(&ip, p, sizeof(ip));
+        if (!ip) break;
+        list_append(addresses.get(), ip_text(family, ip).get());
+    }
+    return tuple_new({unicode_decode(result->h_name, nullptr, nullptr).get(), aliases.get(), addresses.get()});
+}
+
+Ref service_by_name(Obj, Args a) {
+    tuple_args(a, "getservbyname", 1, 2);
+    auto* name = string_arg(a.pos(0), "getservbyname() argument 1");
+    auto* proto = a.npos == 2 ? string_arg(a.pos(1), "getservbyname() argument 2") : nullptr;
+    auto* result = ::getservbyname(name, proto);
+    if (!result) raise_new("OSError", "service/proto not found");
+    return int_from_i64(ntohs(result->s_port));
+}
+
+Ref service_by_port(Obj, Args a) {
     tuple_args(a, "getservbyport", 1, 2);
-    int port = c_int_arg(a.pos(0));
-    if (a.npos == 2) string_arg(a.pos(1), "getservbyport() argument 2");
+    int port = format_i(a.pos(0));
+    auto* proto = a.npos == 2 ? string_arg(a.pos(1), "getservbyport() argument 2") : nullptr;
     if (port < 0 || port > 65535) raise_new("OverflowError", "getservbyport: port must be 0-65535.");
-    deferred("getservbyport");
+    auto* result = ::getservbyport(htons(port), proto);
+    if (!result) raise_new("OSError", "port/proto not found");
+    return unicode_decode(result->s_name, nullptr, nullptr);
 }
 
-Ref inet_ntop_args(Obj, Args a) {
+Ref protocol_by_name(Obj, Args a) {
+    tuple_args(a, "getprotobyname", 1, 1);
+    auto* result = ::getprotobyname(string_arg(a.pos(0), "getprotobyname() argument 1"));
+    if (!result) raise_new("OSError", "protocol not found");
+    return int_from_i64(result->p_proto);
+}
+
+Ref inet_aton_call(Obj, Args a) {
+    onearg(a, "_socket.inet_aton");
+    if (!as_str(a.pos(0))) raise_new("TypeError", "inet_aton() argument must be str, not " + bad_argument_type(a.pos(0)));
+    in_addr packed;
+    if (!::inet_aton(string_data(a.pos(0)), &packed))
+        raise_new("OSError", "illegal IP address string passed to inet_aton");
+    return bytes_new({reinterpret_cast<char*>(&packed), sizeof(packed)});
+}
+
+Ref inet_ntoa_call(Obj, Args a) {
+    onearg(a, "_socket.inet_ntoa");
+    in_addr packed;
+    {
+        Buffer buf(a.pos(0));
+        if (buf.length != sizeof(packed)) raise_new("OSError", "packed IP wrong length for inet_ntoa");
+        std::memcpy(&packed, buf.data, sizeof(packed));
+    }
+    return str_new(::inet_ntoa(packed));
+}
+
+Ref inet_pton_call(Obj, Args a) {
+    tuple_args(a, "inet_pton", 2, 2);
+    int family = format_i(a.pos(0));
+    auto* name = string_arg(a.pos(1), "inet_pton() argument 2");
+    char packed[sizeof(in6_addr)];
+    int result = ::inet_pton(family, name, packed);
+    if (result < 0) os_error(errno);
+    if (!result) raise_new("OSError", "illegal IP address string passed to inet_pton");
+    if (family != AF_INET && family != AF_INET6) raise_new("OSError", "unknown address family");
+    return bytes_new({packed, family == AF_INET ? sizeof(in_addr) : sizeof(in6_addr)});
+}
+
+Ref inet_ntop_call(Obj, Args a) {
     tuple_args(a, "inet_ntop", 2, 2);
-    int family = c_int_arg(a.pos(0));
+    int family = format_i(a.pos(0));
     Buffer packed(a.pos(1));
     if (family != AF_INET && family != AF_INET6)
         raise_new("ValueError", "unknown address family " + std::to_string(family));
     if (std::size_t(packed.length) != (family == AF_INET ? sizeof(in_addr) : sizeof(in6_addr)))
         raise_new("ValueError", "invalid length of packed IP address string");
-    deferred("inet_ntop");
+    return ip_text(family, packed.data);
+}
+
+Ref interfaces(Obj, Args a) {
+    noargs(a, "_socket.if_nameindex");
+    Ref all = list_new({});
+    std::unique_ptr<struct if_nameindex, decltype(&::if_freenameindex)> names(::if_nameindex(), ::if_freenameindex);
+    if (!names) os_error(errno);
+    for (auto* p = names.get(); p->if_index; ++p) {
+        Ref item = tuple_new({Obj::small(p->if_index), fs_string(p->if_name).get()});
+        list_append(all.get(), item.get());
+    }
+    return all;
+}
+
+Ref interface_index(Obj, Args a) {
+    onearg(a, "_socket.if_nametoindex");
+    Ref name = fs_converter(a.pos(0));
+    errno = ENODEV;
+    auto index = ::if_nametoindex(bytes_data(name.get()).c_str());
+    if (!index) os_error(errno);
+    return int_from_i64(index);
+}
+
+Ref interface_name(Obj, Args a) {
+    onearg(a, "_socket.if_indextoname");
+    unsigned index = unsigned_arg(a.pos(0), UINT_MAX, "unsigned int");
+    char name[IF_NAMESIZE + 1];
+    errno = ENXIO;
+    if (!::if_indextoname(index, name)) os_error(errno);
+    return fs_string(name);
 }
 
 #define STOP(name, ...) {#name, [](Obj, Args a) -> Ref { __VA_ARGS__; deferred(#name); }}
@@ -940,7 +1312,7 @@ ClassObject* socket_class() {
                  address_length(sock(self)->family);
                  deferred("_accept");
              }},
-             ADDRESS(bind), {"close", socket_close}, ADDRESS(connect), ADDRESS(connect_ex),
+             {"bind", socket_bind}, {"close", socket_close}, ADDRESS(connect), ADDRESS(connect_ex),
              {"detach", detach}, {"fileno", fileno}, {"getpeername", socket_name<true>}, {"getsockname", socket_name<false>},
              {"getsockopt", socket_getsockopt}, TUPLE(listen, 0, "i"),
              {"recv", socket_recv<false>}, {"recv_into", socket_recv_into<false>},
@@ -979,23 +1351,19 @@ void fill_socket(Module* m) {
     auto put = [m](const char* name, Obj v) { dict_set(m->dict, Obj::of(intern(name)), v); };
     put("__doc__", cpython_doc("_socket"));
     for (auto [name, fn] : std::initializer_list<Entry>{
-             STOP(gethostbyname, host_arg(a, "gethostbyname")), STOP(gethostbyname_ex, host_arg(a, "gethostbyname_ex")),
-             STOP(gethostbyaddr, host_arg(a, "gethostbyaddr")), STOP(gethostname, noargs(a, "_socket.gethostname")),
-             STOP(sethostname, tuple_args(a, "sethostname", 1, 1); if (!is_kind(a.pos(0), Kind::Bytes)) fs_converter(a.pos(0))),
-             TUPLE(getservbyname, 1, "ss"), {"getservbyport", getservbyport_args}, TUPLE(getprotobyname, 1, "s"),
+             {"gethostbyname", host_by_name}, {"gethostbyname_ex", host_record<false>},
+             {"gethostbyaddr", host_record<true>}, {"gethostname", get_hostname}, {"sethostname", set_hostname},
+             {"getservbyname", service_by_name}, {"getservbyport", service_by_port}, {"getprotobyname", protocol_by_name},
              {"close", module_close}, {"dup", duplicate}, {"socketpair", pair},
              ONE(ntohs, unsigned_arg(a.pos(0), UINT16_MAX, "uint16_t")),
              ONE(ntohl, unsigned_arg(a.pos(0), UINT32_MAX, "uint32_t")),
              ONE(htons, unsigned_arg(a.pos(0), UINT16_MAX, "uint16_t")),
              ONE(htonl, unsigned_arg(a.pos(0), UINT32_MAX, "uint32_t")),
-             ONE(inet_aton, string_arg(a.pos(0), "inet_aton() argument")),
-             ONE(inet_ntoa, Buffer buf(a.pos(0)); if (buf.length != sizeof(in_addr))
-                     raise_new("OSError", "packed IP wrong length for inet_ntoa")),
-             TUPLE(inet_pton, 2, "is"), {"inet_ntop", inet_ntop_args},
-             {"getaddrinfo", getaddrinfo_args}, {"getnameinfo", getnameinfo_args},
+             {"inet_aton", inet_aton_call}, {"inet_ntoa", inet_ntoa_call},
+             {"inet_pton", inet_pton_call}, {"inet_ntop", inet_ntop_call},
+             {"getaddrinfo", get_address_info}, {"getnameinfo", get_name_info},
              {"getdefaulttimeout", get_default}, {"setdefaulttimeout", set_default},
-             STOP(if_nameindex, noargs(a, "_socket.if_nameindex")), ONE(if_nametoindex, fs_converter(a.pos(0))),
-             ONE(if_indextoname, unsigned_arg(a.pos(0), UINT_MAX, "unsigned int")),
+             {"if_nameindex", interfaces}, {"if_nametoindex", interface_index}, {"if_indextoname", interface_name},
              {"CMSG_LEN", socket_cmsg<false>}, {"CMSG_SPACE", socket_cmsg<true>}}) {
         Ref f = own(new Builtin(name, fn));
         put(name, f.get());
@@ -1004,6 +1372,7 @@ void fill_socket(Module* m) {
         Ref bases = tuple_new({Obj::of(exception_class("OSError"))}), ns = dict_new();
         dict_set(static_cast<Dict*>(ns.get().object()), Obj::of(BELLA_NAME("__module__")), Obj::of(BELLA_NAME("socket")));
         Ref cls = invoke(Obj::of(types().type), {Obj::of(intern(name)), bases.get(), ns.get()});
+        resolver_error(std::string_view(name) == "herror") = cls;
         put(name, cls.get());
     }
     put("error", Obj::of(exception_class("OSError")));

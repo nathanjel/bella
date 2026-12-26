@@ -1,13 +1,21 @@
 # mypy: ignore-errors
 import _socket as m
 import sys
-for name in ('gethostbyname', 'gethostbyname_ex', 'gethostbyaddr'):
-    for i, host in enumerate(('a\0b', 'a..' + 'b' * 70, '\udcff')):
-        if sys.argv[1:] and sys.argv[1:] != [name, str(i)]:
-            continue
-        try:
-            getattr(m, name)(host)
-        except Exception as e:
-            print(name, type(e).__name__)
-        else:
-            print(name, 'returned')
+
+name, mode = sys.argv[1:]
+host = 'é..' if mode == 'unicode' else '\udcff'
+s = m.socket()
+s.close()
+try:
+    if name == 'sendmsg':
+        s.sendmsg([], [], 0, (host, 0))
+    elif name == 'sendto':
+        s.sendto(b'', (host, 0))
+    elif name in ('bind', 'connect', 'connect_ex'):
+        getattr(s, name)((host, 0))
+    elif name == 'getaddrinfo':
+        m.getaddrinfo(host, 0, flags=m.AI_NUMERICHOST)
+    else:
+        getattr(m, name)(host)
+except Exception as e:
+    print(type(e).__name__)
