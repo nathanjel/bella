@@ -330,15 +330,18 @@ def test_rl_1222_a_name_is_stored_at_its_targets_line() -> None:
 def test_rl_1222_a_signal_at_a_loops_turn_says_the_targets_line() -> None:
     """The finding's own program and its variants: a signal at a loop's turn, the body's last statement a multi-line store
     (a name, an augmented name, two names, a float, after a subscript store), in a region, a typed body and a boxed loop."""
-    same_regions('''
-        import signal
-
-        class Interrupted(Exception):
-            pass
-
+    # Function entry and the call to range can each catch a tick before the first turn.
+    # Wait for the same location twice, without assuming which line the loop reports.
+    same_regions('''\
+        import signal, traceback
         def interrupt(signum: int, frame: object) -> None:
-            raise Interrupted
-
+            global armed, previous
+            if not armed: return
+            armed = False
+            if (entry := traceback.extract_stack()[-2]).name == spin.__name__ and entry.lineno == previous:
+                signal.setitimer(signal.ITIMER_REAL, 0)
+                raise Interrupted
+            previous = (entry.lineno or -1) if entry.name == spin.__name__ else -1; armed = True
         def assign(n: int) -> None:
             ends: list[int] = []
             for i in range(n):
@@ -389,11 +392,11 @@ def test_rl_1222_a_signal_at_a_loops_turn_says_the_targets_line() -> None:
                         j
                     )
             return k
-
-        signal.signal(signal.SIGALRM, interrupt)
+        class Interrupted(Exception): pass
+        armed = False; signal.signal(signal.SIGALRM, interrupt)
         for spin in (assign, augmented, unpacked, floats, boxed, nested, assign):
-            signal.setitimer(signal.ITIMER_REAL, 0.05)
             try:
+                previous = -1; signal.setitimer(signal.ITIMER_REAL, 0.05, 0.05); armed = True
                 spin(10**14)
             except Interrupted as exc:
                 tb = exc.__traceback__
@@ -402,7 +405,9 @@ def test_rl_1222_a_signal_at_a_loops_turn_says_the_targets_line() -> None:
                     lines.append(tb.tb_lineno)
                     tb = tb.tb_next
                 print(spin.__name__, lines)
-            signal.setitimer(signal.ITIMER_REAL, 0)
+            finally:
+                armed = False
+                signal.setitimer(signal.ITIMER_REAL, 0)
     ''', {"assign": 1, "boxed": 1}, typed=frozenset({"augmented"}))
 
 

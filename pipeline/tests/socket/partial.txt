@@ -3,18 +3,29 @@ import socket, signal
 a,b = socket.socketpair()
 payload = bytearray(b'y' * (4 * 1024 * 1024))
 received = bytearray()
-held = False
+held = draining = armed = False
 def drain(sig, frame):
-    global held
+    global held, draining
+    if not armed or draining:
+        return
+    draining = True
     try:
-        payload.append(0)
-    except BufferError:
-        held = True
-    while True:
+        # A tick before sendall takes the buffer or after it lets go must
+        # neither change the payload nor make room for the first send.
         try:
-            received.extend(b.recv(262144))
-        except BlockingIOError:
+            payload.append(0)
+        except BufferError:
+            held = True
+        else:
+            payload.pop()
             return
+        try:
+            while True:
+                received.extend(b.recv(262144))
+        except BlockingIOError:
+            pass
+    finally:
+        draining = False
 
 with a,b:
     a.setblocking(False)
@@ -25,12 +36,16 @@ with a,b:
             filled += a.send(b'x' * 65536)
         except BlockingIOError:
             break
-    a.settimeout(8)
+    # sendall has one deadline for the whole payload. Allow about twenty
+    # drains even if each takes twenty times the 30 ms timer interval.
+    a.settimeout(20)
     signal.signal(signal.SIGALRM, drain)
-    signal.setitimer(signal.ITIMER_REAL, .03, .03)
+    armed = True
     try:
+        signal.setitimer(signal.ITIMER_REAL, .03, .03)
         a.sendall(payload)
     finally:
+        armed = False
         signal.setitimer(signal.ITIMER_REAL, 0)
     print(filled > 0, len(received) > filled, held)
     a.close()

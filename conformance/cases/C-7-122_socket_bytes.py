@@ -24,15 +24,33 @@ a, b = socket.socketpair()
 data = bytearray(b"....")
 
 
+armed = False
+
+
 def deliver(signum: int, frame: types.FrameType | None) -> None:
+    global armed
+    if not armed:
+        return
+    armed = False
     try:
         data.extend(b"x")
     except BufferError:
+        signal.setitimer(signal.ITIMER_REAL, 0)
         print("held")
+    else:
+        # recv_into has not yet taken the buffer.
+        data.pop()
+        armed = True
+        return
     os.write(b.fileno(), b"!")
 
 
 def interrupt(signum: int, frame: types.FrameType | None) -> None:
+    global armed
+    if not armed:
+        return
+    armed = False
+    signal.setitimer(signal.ITIMER_REAL, 0)
     raise LookupError
 
 
@@ -55,15 +73,25 @@ with a, b:
     print("rest", a.recv(2, socket.MSG_WAITALL))
     a.settimeout(0.01)
     rejected(a.recv, 1)
-    a.settimeout(3)
+    a.settimeout(10)
+    signal.signal(signal.SIGALRM, deliver)
     try:
-        signal.signal(signal.SIGALRM, deliver)
-        signal.setitimer(signal.ITIMER_REAL, 0.02)
-        print("resume", a.recv_into(data, 1), bytes(data))
-        signal.signal(signal.SIGALRM, interrupt)
-        signal.setitimer(signal.ITIMER_REAL, 0.02)
-        rejected(a.recv, 1)
+        signal.setitimer(signal.ITIMER_REAL, 0.02, 0.02)
+        armed = True
+        received = a.recv_into(data, 1)
     finally:
+        armed = False
+        signal.setitimer(signal.ITIMER_REAL, 0)
+    print("resume", received, bytes(data))
+    signal.signal(signal.SIGALRM, interrupt)
+    try:
+        signal.setitimer(signal.ITIMER_REAL, 0.02, 0.02)
+        armed = True
+        a.recv(1)
+    except Exception as e:
+        print(type(e).__name__)
+    finally:
+        armed = False
         signal.setitimer(signal.ITIMER_REAL, 0)
         signal.signal(signal.SIGALRM, signal.SIG_DFL)
     data.extend(b"x")

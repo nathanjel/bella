@@ -60,15 +60,34 @@ p.unregister(w)
 print("read", os.read(r, 1))
 
 
+armed = False
+
+
 def reenter(signum: int, frame: types.FrameType | None) -> None:
-    print("nested", error(lambda: p.poll(0)))
+    global armed
+    if not armed:
+        return
+    armed = False
+    nested = error(lambda: p.poll(0))
+    if nested == "returned":
+        # No active snapshot. The outer poll may already have timed out.
+        armed = True
+        return
+    signal.setitimer(signal.ITIMER_REAL, 0)
+    print("nested", nested)
     p.unregister(r)
     os.write(w, b"x")
 
 
 signal.signal(signal.SIGALRM, reenter)
-signal.setitimer(signal.ITIMER_REAL, 0.02)
-print("snapshot", p.poll(3000) == [(r, select.POLLIN)], p.poll(0), os.read(r, 1))
+try:
+    signal.setitimer(signal.ITIMER_REAL, 0.02, 0.02)
+    armed = True
+    snapshot = p.poll(10000)
+finally:
+    armed = False
+    signal.setitimer(signal.ITIMER_REAL, 0)
+print("snapshot", snapshot == [(r, select.POLLIN)], p.poll(0), os.read(r, 1) if snapshot else b"")
 signal.signal(signal.SIGALRM, signal.SIG_DFL)
 p.register(r, 0)
 os.close(w)

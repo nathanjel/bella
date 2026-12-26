@@ -624,10 +624,9 @@ def test_an_uncaught_keyboard_interrupt_ends_the_process_by_sigint() -> None:
 # a signal that arrives after the program's last look: the look after the main module, and the first exit flush before it
 # ---------------------------------------------------------------------------------------------------------------------------
 
-# The last thing the program does is compare two lists of 200 million places in all: no call, no loop and no function's
-# entry, so neither CPython's evaluation loop nor generated code looks again, and a timer set 10 ms ahead fires inside it
-# (0.28 s under CPython here; a compiled program must take longer than 10 ms over it too, see expectations.md). Then the
-# module ends, or raises a SystemExit made before the timer was set (`raise exc` makes no call, so it does not look).
+# Leave SIGALRM owed at the last look, as in C-7-85. The lower-numbered handler raises first. The list comparison
+# makes no call and neither it nor the optional raise of an existing SystemExit looks again. This needs no assumption
+# about how long a comparison takes or when a timer expires.
 # What is left is the program's end: CPython flushes the streams (Python/pythonrun.c:539 and 1353-1375, flush_io: an error
 # there is cleared; the buffered writer advances its position after its raw write and only then looks for signals,
 # Modules/_io/bufferedio.c:2051-2058), reports a SystemExit by handing its status back (Modules/main.c:109-128), and then
@@ -662,7 +661,21 @@ a, b = [row] * 200, [other] * 200
 exc = SystemExit(3)
 if buffered:
     sys.stdout.write("written, and still in the buffer\n")
-signal.setitimer(signal.ITIMER_REAL, 0.01)
+
+
+def first(signum, frame):
+    raise LookupError
+
+
+signal.signal(signal.SIGUSR1, first)
+signals = [signal.SIGUSR1, signal.SIGALRM]
+signal.pthread_sigmask(signal.SIG_BLOCK, signals)
+signal.raise_signal(signal.SIGALRM)
+signal.raise_signal(signal.SIGUSR1)
+try:
+    signal.pthread_sigmask(signal.SIG_UNBLOCK, signals)
+except LookupError:
+    pass
 a == b
 if ending == "SystemExit":
     raise exc
@@ -1775,14 +1788,12 @@ def test_interrupt_main_uncaught_ends_the_process_by_sigint() -> None:
 # handler that ran before the wait began gives the same lines). The row "a handler owed when the wait begins" has no timer:
 # its handler is owed on purpose, and the row shows that the wait does not look before it waits (expectations.md, the
 # section on the look before a call).
-LOCK_WAITS_TIMED = r"""
+LOCK_WAIT = r"""
 import _thread
 import signal
 import threading
-import time
 
 SOON = 0.05
-count = []
 lock = _thread.lock()
 lock.acquire()
 
@@ -1791,13 +1802,54 @@ class Stop(Exception):
     pass
 
 
+def stop(signum, frame):
+    raise Stop(signum)
+
+
+def set_event(signum, frame):
+    event.set()
+
+
+pending = False
+
+
+def disarm():
+    global pending
+    pending = False
+    signal.setitimer(signal.ITIMER_REAL, 0)
+
+
+def arm(action):
+    global pending
+    # A signal between the last check and the system wait needs another
+    # tick to wake the wait. Only the first usable tick takes the action.
+
+    def tick(signum, frame):
+        global pending
+        if not pending:
+            return
+        pending = False
+        # Event.wait holds its non-recursive lock until the waiter is queued.
+        # Calling set then would wait for our own thread to release that lock.
+        if action is set_event and event._cond.locked():
+            pending = True
+            return
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        action(signum, frame)
+
+    signal.signal(signal.SIGALRM, tick)
+    signal.setitimer(signal.ITIMER_REAL, SOON, SOON)
+    pending = True
+"""
+
+LOCK_WAITS_TIMED = LOCK_WAIT + r"""
+import time
+count = []
+
+
 def release(signum, frame):
     count.append(type(frame).__name__)
     lock.release()
-
-
-def stop(signum, frame):
-    raise Stop(signum)
 
 
 def note(signum, frame):
@@ -1805,26 +1857,31 @@ def note(signum, frame):
 
 
 # a handler that releases the lock ends the wait at once, long before its time is up
-signal.signal(signal.SIGALRM, release)
 started = time.monotonic()
-signal.setitimer(signal.ITIMER_REAL, SOON)
-print("released by a handler:", lock.acquire(True, 30), count, time.monotonic() - started < 10, lock.locked())
+try:
+    arm(release)
+    print("released by a handler:", lock.acquire(True, 30), count, time.monotonic() - started < 10, lock.locked())
+finally:
+    disarm()
 
 # what a handler raises comes out of the wait, and the lock is as it was
-signal.signal(signal.SIGALRM, stop)
 started = time.monotonic()
-signal.setitimer(signal.ITIMER_REAL, SOON)
 try:
+    arm(stop)
     print(lock.acquire(True, 30))
 except Stop as e:
     print("left by a handler's exception:", e.args, time.monotonic() - started < 10, lock.locked())
+finally:
+    disarm()
 
 # a handler that returns leaves the wait waiting, to its first deadline
 count.clear()
-signal.signal(signal.SIGALRM, note)
 started = time.monotonic()
-signal.setitimer(signal.ITIMER_REAL, SOON)
-print("a handler that returns:", lock.acquire(True, 0.3), count, 0.3 <= time.monotonic() - started < 10)
+try:
+    arm(note)
+    print("a handler that returns:", lock.acquire(True, 0.3), count, 0.3 <= time.monotonic() - started < 10)
+finally:
+    disarm()
 
 # a handler owed when the wait begins (SIGINT's default_int_handler raised in the call that unblocked both, and its note is
 # still up): the wait does not look before it begins (the lock's wait handles signals only when one interrupts it,
@@ -1845,15 +1902,19 @@ signal.signal(signal.SIGUSR1, signal.SIG_DFL)
 
 # the same through threading: an RLock held by a handle's join, a Condition's and an Event's timed wait
 event = threading.Event()
-signal.signal(signal.SIGALRM, lambda signum, frame: event.set())
 started = time.monotonic()
-signal.setitimer(signal.ITIMER_REAL, SOON)
-print("an Event set by a handler:", event.wait(30), time.monotonic() - started < 10)
+try:
+    arm(set_event)
+    print("an Event set by a handler:", event.wait(30), time.monotonic() - started < 10)
+finally:
+    disarm()
 with_lock = threading.Lock()
 with_lock.acquire()
-signal.signal(signal.SIGALRM, lambda signum, frame: with_lock.release())
-signal.setitimer(signal.ITIMER_REAL, SOON)
-print("threading.Lock:", with_lock.acquire(timeout=30))
+try:
+    arm(lambda signum, frame: with_lock.release())
+    print("threading.Lock:", with_lock.acquire(timeout=30))
+finally:
+    disarm()
 print(signal.getitimer(signal.ITIMER_REAL))
 """
 
@@ -1861,48 +1922,40 @@ print(signal.getitimer(signal.ITIMER_REAL))
 # 2026-11-05 stopped it by name "since hanging would be right only with signals, which are not there yet". Such a program now
 # waits for ever, as it does under CPython, until a handler frees the lock or raises; this takes the place of the rows that
 # stopped (test_thread.py REFUSED, test_system_modules.py test_what_is_absent_stops_by_name).
-LOCK_WAITS_UNTIMED = r"""
-import _thread
-import signal
-import threading
-
-SOON = 0.05
-lock = _thread.lock()
-lock.acquire()
-
-
-class Stop(Exception):
-    pass
-
-
-def stop(signum, frame):
-    raise Stop(signum)
-
-
-signal.signal(signal.SIGALRM, lambda signum, frame: lock.release())
-signal.setitimer(signal.ITIMER_REAL, SOON)
-print("released by a handler:", lock.acquire(), lock.locked())
-signal.signal(signal.SIGALRM, stop)
-signal.setitimer(signal.ITIMER_REAL, SOON)
+LOCK_WAITS_UNTIMED = LOCK_WAIT + r"""
 try:
+    arm(lambda signum, frame: lock.release())
+    print("released by a handler:", lock.acquire(), lock.locked())
+finally:
+    disarm()
+try:
+    arm(stop)
     print(lock.acquire())
 except Stop as e:
     print("left by a handler's exception:", e.args, lock.locked())
-signal.setitimer(signal.ITIMER_REAL, SOON)
+finally:
+    disarm()
 try:
+    arm(stop)
     with lock:
         print("not reached")
 except Stop as e:
     print("a with statement:", e.args, lock.locked())
+finally:
+    disarm()
 event = threading.Event()
-signal.signal(signal.SIGALRM, lambda signum, frame: event.set())
-signal.setitimer(signal.ITIMER_REAL, SOON)
-print("an Event set by a handler:", event.wait())
+try:
+    arm(set_event)
+    print("an Event set by a handler:", event.wait())
+finally:
+    disarm()
 held = threading.Lock()
 held.acquire()
-signal.signal(signal.SIGALRM, lambda signum, frame: held.release())
-signal.setitimer(signal.ITIMER_REAL, SOON)
-print("threading.Lock:", held.acquire())
+try:
+    arm(lambda signum, frame: held.release())
+    print("threading.Lock:", held.acquire())
+finally:
+    disarm()
 print(signal.getitimer(signal.ITIMER_REAL))
 """
 

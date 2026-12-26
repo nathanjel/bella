@@ -2,7 +2,7 @@
 # spec: section 7 (concurrency, process and signals)
 # status: P1
 # source: Modules/selectmodule.c (seq2set, set2list, select_select_impl), Objects/fileobject.c, Python/pytime.c
-"""Readiness preserves the original objects, their order and repetitions. Interrupt a wait twice."""
+"""Readiness preserves objects, order and repetitions. Interrupt two waits, one to retry and one to raise."""
 import errno
 import os
 import select
@@ -60,24 +60,45 @@ for timeout in (-1, -1e-12, "0", float("nan"), float("inf")):
     rejected([], [], [], timeout)
 
 
+armed = False
+
+
 def deliver(signum: int, frame: types.FrameType | None) -> None:
+    global armed
+    if not armed:
+        return
+    armed = False
+    signal.setitimer(signal.ITIMER_REAL, 0)
     os.write(w, b"x")
 
 
 def interrupt(signum: int, frame: types.FrameType | None) -> None:
+    global armed
+    if not armed:
+        return
+    armed = False
+    signal.setitimer(signal.ITIMER_REAL, 0)
     raise InterruptedError("handler")
 
 
 signal.signal(signal.SIGALRM, deliver)
-signal.setitimer(signal.ITIMER_REAL, 0.02)
-print("retry", select.select([r], [], [], 3.0)[0] == [r], os.read(r, 1))
+try:
+    signal.setitimer(signal.ITIMER_REAL, 0.02, 0.02)
+    armed = True
+    ready = select.select([r], [], [], 10.0)[0]
+finally:
+    armed = False
+    signal.setitimer(signal.ITIMER_REAL, 0)
+print("retry", ready == [r], os.read(r, 1) if ready else b"")
 signal.signal(signal.SIGALRM, interrupt)
 try:
-    signal.setitimer(signal.ITIMER_REAL, 0.02)
-    select.select([r], [], [], 3.0)
+    signal.setitimer(signal.ITIMER_REAL, 0.02, 0.02)
+    armed = True
+    select.select([r], [], [], 10.0)
 except InterruptedError:
     print("raised")
 finally:
+    armed = False
     signal.setitimer(signal.ITIMER_REAL, 0)
     signal.signal(signal.SIGALRM, signal.SIG_DFL)
 for fd in (r, w, s, t):

@@ -2,19 +2,40 @@ import os, signal, select
 r,w = os.pipe()
 p = select.poll()
 p.register(r)
+armed = False
 def handler(*args):
+    global armed
+    if not armed:
+        return
+    armed = False
+    if stop:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        raise ArithmeticError
+    # Only the outer poll's snapshot makes re-entry fail.
+    try:
+        p.poll(0)
+    except RuntimeError:
+        pass
+    else:
+        armed = True
+        return
+    signal.setitimer(signal.ITIMER_REAL, 0)
     for timeout in ("bad", 0):
         try: p.poll(timeout)
         except Exception as e: print(type(e).__name__,e.args)
     p.modify(r, 0)
     os.write(w, b".")
-def stop(*args):
-    raise ArithmeticError
-for fn in [stop, handler]:
-    signal.signal(signal.SIGALRM,fn)
-    signal.setitimer(signal.ITIMER_REAL,0.02)
-    try: print("ready",p.poll(5000) == [(r,select.POLLIN)])
-    except ArithmeticError: print("raised")
+signal.signal(signal.SIGALRM, handler)
+for stop in [True, False]:
+    try:
+        signal.setitimer(signal.ITIMER_REAL, 0.02, 0.02)
+        armed = True
+        print("ready",p.poll(10000) == [(r,select.POLLIN)])
+    except ArithmeticError:
+        print("raised")
+    finally:
+        armed = False
+        signal.setitimer(signal.ITIMER_REAL, 0)
     print("next",p.poll(0))
 os.close(r)
 os.close(w)

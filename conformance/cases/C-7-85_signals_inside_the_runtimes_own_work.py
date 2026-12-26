@@ -3,7 +3,7 @@
 # status: P1
 # source: Modules/_sre/sre_lib.h (MAYBE_CHECK_SIGNALS: every 4096 steps of a match), Objects/longobject.c (SIGCHECK in x_mul, x_divrem and long_to_decimal_string_internal),
 #         Objects/object.c (PyObject_Str and PyObject_Repr begin with PyErr_CheckSignals), Modules/signalmodule.c (PyErr_CheckSignals, _PyErr_CheckSignalsTstate),
-#         Python/ceval_gil.c (handle_signals), deviation D-25 (e)
+#         Python/ceval_gil.c (handle_signals), Lib/_pylong.py (large quotient and decimal conversions), deviation D-25 (e)
 """Signals where the interpreter looks for them inside long work of its own, and not only between a program's statements.
 A regular expression that would run for seconds, or for ever, is left when a timer's handler raises, and goes on after a
 handler that returns; the pattern serves again afterwards. The same for arithmetic on very large integers: a product, a
@@ -12,8 +12,8 @@ formatting that asks an object for its text look before they ask: a handler that
 own __str__ or __repr__, in the frame that made the call, and what it raises comes out of the call. What does not ask an
 object for its text through them (its __str__ called by hand, a __format__ of its own, len, int) does not look."""
 # ruff: noqa: E501, UP018, UP031, UP032  # str() of a literal, % and str.format are what the rows are about
-# A clock is involved in the first half, so nothing is printed that depends on when the signal came: a timer that came
-# before the work began ends it at the work's first look, with the same line. Work that no handler ended runs to its end
+# A clock is involved in the first half, so nothing is printed that depends on when the signal came: a tick that comes before the handler is enabled is not counted;
+# one that comes after that and before the work began is counted, and if it is the requested arrival it ends the attempt there, with the same line. Work that no handler ended runs to its end
 # (seconds) and says so. The second half has no clock: SIGUSR1 and SIGUSR2 are let in together, handlers run lowest number
 # first, the first raises, and the second's is owed until something calls the C's own check; the evaluation loop does not
 # see it (its note was taken down when the first handler's frame began).
@@ -48,10 +48,13 @@ def on_timer(signum: int, frame: types.FrameType | None) -> None:
     global arrivals, armed
     if not armed:
         return                               # an arrival that was on its way when the work was over
+    # Do not let a second tick count past the requested arrival while
+    # the handler for that arrival is still running.
+    armed = False
     arrivals += 1
     if arrivals < wanted:
+        armed = True
         return
-    armed = False
     signal.setitimer(signal.ITIMER_REAL, 0)
     raise Interrupted
 
@@ -59,9 +62,10 @@ def on_timer(signum: int, frame: types.FrameType | None) -> None:
 def cut_short(work: Callable[[], object], after: int = 1) -> str:
     """Run `work`, which takes seconds by itself, under a timer whose handler raises at its `after`th arrival."""
     global arrivals, wanted, armed
-    arrivals, wanted, armed = 0, after, True
-    signal.setitimer(signal.ITIMER_REAL, SOON, EVERY)
+    arrivals, wanted = 0, after
     try:
+        signal.setitimer(signal.ITIMER_REAL, SOON, EVERY)
+        armed = True
         work()
     except Interrupted:
         return f"left at arrival {arrivals}"
@@ -85,6 +89,9 @@ sys.set_int_max_str_digits(0)
 big = (1 << 300_000_000) - 1
 half = (1 << 150_000_000) + 12345
 print("a product:", cut_short(lambda: big * big), "|", cut_short(lambda: big * half, after=2), "|", cut_short(lambda: big ** 2))
+# CPython imports _pylong on the first large division. Let that import
+# finish before testing interruption of the division itself.
+assert (1 << 20_000) // (1 << 10_000) == 1 << 10_000
 print("a quotient:", cut_short(lambda: big // half), "|", cut_short(lambda: big % half), "|", cut_short(lambda: divmod(big, half)))
 print("a power:", cut_short(lambda: 3 ** 400_000_000), "|", cut_short(lambda: pow(3, 400_000_000)))
 print("to decimal:", cut_short(lambda: str(1 << 30_000_000)), "|", cut_short(lambda: repr(big >> 250_000_000)), "|", cut_short(lambda: f"{big >> 250_000_000}"))

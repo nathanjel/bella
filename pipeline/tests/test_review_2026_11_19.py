@@ -384,13 +384,25 @@ for name in ("match", "search", "fullmatch", "findall", "split", "sub", "findite
     subject = bytearray(b"a" * 30 + b"b")
 
     def on_alarm(signum, frame, subject=subject):
-        signal.setitimer(signal.ITIMER_REAL, 0)
-        subject.extend(b"c" * 4096)
+        global armed
+        if not armed:
+            return
+        armed = False
+        try:
+            subject.extend(b"c" * 4096)
+        except BufferError:
+            signal.setitimer(signal.ITIMER_REAL, 0)
+            raise
+        # No BufferError yet. Restore the subject and try again during the match.
+        del subject[-4096:]
+        armed = True
 
+    armed = False
     signal.signal(signal.SIGALRM, on_alarm)
-    signal.setitimer(signal.ITIMER_REAL, 0.05)
     pattern = re.compile(rb"(a+)+$")
     try:
+        signal.setitimer(signal.ITIMER_REAL, 0.05, 0.05)
+        armed = True
         if name == "sub":
             out = pattern.sub(b"x", subject)
         elif name == "finditer":
@@ -401,6 +413,7 @@ for name in ("match", "search", "fullmatch", "findall", "split", "sub", "findite
     except BufferError as exc:
         print(name, "BufferError", exc.args, len(subject))
     finally:
+        armed = False
         signal.setitimer(signal.ITIMER_REAL, 0)
     subject.append(1)
     print("   afterwards the bytearray grows again:", len(subject))

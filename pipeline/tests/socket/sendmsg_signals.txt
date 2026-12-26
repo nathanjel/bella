@@ -6,17 +6,28 @@ class Alarm(Exception):
     pass
 
 def handler(sig, frame):
+    global armed
+    if not armed:
+        return
+    armed = False
+    # Do not print or drain until sendmsg has taken every buffer.
     for part in pieces:
         try:
             part.append(0)
         except BufferError:
-            print("pinned")
+            continue
+        part.pop()
+        armed = True
+        return
+    signal.setitimer(signal.ITIMER_REAL, 0)
+    for part in pieces:
+        print("pinned")
     if action == "raise":
         raise Alarm
     print(reader.recv(filled, socket.MSG_WAITALL) == b"x" * filled)
 
 signal.signal(signal.SIGALRM, handler)
-for wait, action in ((.01, "timeout"), (None, "raise"), (2, "raise"), (None, "resume"), (2, "resume")):
+for wait, action in ((.01, "timeout"), (None, "raise"), (10, "raise"), (None, "resume"), (10, "resume")):
     writer, reader = socket.socketpair()
     with writer, reader:
         pieces = [bytearray(b"a"), bytearray(b"bc")]
@@ -28,15 +39,18 @@ for wait, action in ((.01, "timeout"), (None, "raise"), (2, "raise"), (None, "re
         except BlockingIOError as e:
             print(type(e).__name__, e.errno, writer.getblocking())
         writer.settimeout(wait)
-        if action != "timeout":
-            signal.setitimer(signal.ITIMER_REAL, .05)
+        armed = action != "timeout"
         try:
+            if armed:
+                # A tick just before the system wait needs a follow-up.
+                signal.setitimer(signal.ITIMER_REAL, .05, .05)
             count = writer.sendmsg(pieces)
         except (OSError, Alarm) as e:
             print(type(e).__name__, getattr(e, "errno", None))
         else:
             print(count, reader.recv(count, socket.MSG_WAITALL))
         finally:
+            armed = False
             signal.setitimer(signal.ITIMER_REAL, 0)
         for part in pieces:
             part.clear()

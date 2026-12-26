@@ -1,30 +1,44 @@
 # mypy: ignore-errors
 import socket, signal, os
 data = bytearray(b'abc')
+armed = False
 def handle(sig, frame):
+    global armed
+    if not armed:
+        return
+    armed = False
     try:
         data.extend(b'x')
     except BufferError:
+        signal.setitimer(signal.ITIMER_REAL, 0)
         print("held")
+    else:
+        # Still outside recv_into. Undo the probe and wait for the export.
+        data.pop()
+        armed = True
+        return
     if action == 'raise':
         raise RuntimeError
     if action == 'resume':
         os.write(b.fileno(), b'y')
 
 signal.signal(signal.SIGALRM, handle)
-for timeout in (None, .3):
+for timeout in (None, 10):
     for action in ('resume', 'raise', 'timeout'):
         if timeout is None and action == 'timeout':
             continue
         a,b = socket.socketpair()
         with a,b:
-            a.settimeout(timeout)
-            signal.setitimer(signal.ITIMER_REAL, .02)
+            # Leave room for a slow handler before the timed retry.
+            a.settimeout(.3 if action == 'timeout' else timeout)
+            armed = True
             try:
+                signal.setitimer(signal.ITIMER_REAL, .02, .02)
                 print(a.recv_into(data, 1), data[0])
             except (RuntimeError, TimeoutError) as e:
                 print(type(e).__name__)
             finally:
+                armed = False
                 signal.setitimer(signal.ITIMER_REAL, 0)
             data.extend(b'x')
             print(len(data))

@@ -6,30 +6,34 @@ import socket
 class Alarm(Exception):
     pass
 
-def arm(delay):
-    signal.setitimer(signal.ITIMER_REAL, delay)
+inside = False
 
 def handle(sig, frame):
-    global ticks
+    global ticks, inside
+    if not inside:
+        return
     ticks += 1
+    if action == 'resume' and ticks == 1:
+        # Interrupt accept once without connecting. The next tick wakes it.
+        return
+    inside = False
+    signal.setitimer(signal.ITIMER_REAL, 0)
     if action == 'raise':
         raise Alarm
     if action == 'resume':
-        if ticks == 1:
-            arm(.02)
-        else:
-            c.connect(server.getsockname())
+        c.connect(server.getsockname())
     if action == 'drain':
         queued, addr = server.accept()
         queued.close()
 
 def attempt(fn, *args):
-    global ticks
+    global ticks, inside
     ticks = 0
-    if action != 'timeout':
-        arm(.02)
     try:
         try:
+            if action != 'timeout':
+                signal.setitimer(signal.ITIMER_REAL, .02, .02)
+                inside = True
             result = fn(*args)
         except (OSError, Alarm) as exc:
             print(type(exc).__name__, getattr(exc, 'errno', None), ticks)
@@ -41,7 +45,8 @@ def attempt(fn, *args):
             else:
                 print(errno.errorcode.get(result, result), ticks)
     finally:
-        arm(0)
+        inside = False
+        signal.setitimer(signal.ITIMER_REAL, 0)
 
 signal.signal(signal.SIGALRM, handle)
 print(socket.timeout is TimeoutError)
@@ -49,7 +54,7 @@ with socket.create_server(('127.0.0.1', 0)) as server:
     server.settimeout(.01)
     action = 'timeout'
     attempt(server.accept)
-    for wait in (None, 3):
+    for wait in (None, 10):
         server.settimeout(wait)
         for action in ('raise', 'resume'):
             with socket.socket() as c:
@@ -61,7 +66,7 @@ with socket.create_server(('127.0.0.1', 0), backlog=0) as server, socket.socket(
     target = server.getsockname()
     first.connect(target)
     for name in ('connect', 'connect_ex'):
-        for action, wait in (('timeout', .01), ('raise', None), ('raise', 3)):
+        for action, wait in (('timeout', .01), ('raise', None), ('raise', 10)):
             with socket.socket() as c:
                 c.settimeout(wait)
                 attempt(getattr(c, name), target)

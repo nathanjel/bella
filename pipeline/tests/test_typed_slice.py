@@ -179,35 +179,39 @@ def test_a_signal_handler_interrupts_the_typed_loop() -> None:
     runs again from the start afterwards, typed, as the boxed one would."""
     if not _HAVE_CXX:
         return
+    # Function entry and the call to range can each catch a tick before the first turn.
+    # Wait for the same location twice, without assuming which line the loop reports.
     same_typed('''
-        import signal
-        import traceback
+        import signal, traceback
         from types import FrameType
-
-
-        class Stop(Exception):
-            pass
-
+        class Stop(Exception): pass
 
         def handler(signum: int, frame: FrameType | None) -> None:
-            raise Stop()
-
-
+            global armed, previous
+            if not armed: return
+            armed = False
+            if (entry := traceback.extract_stack()[-2]).name == spin.__name__ and entry.lineno == previous:
+                signal.setitimer(signal.ITIMER_REAL, 0)
+                raise Stop()
+            previous = (entry.lineno or -1) if entry.name == spin.__name__ else -1
+            armed = True
         def spin(n: int) -> int:
             total = 0
             for i in range(n):
                 total += i % 7
             return total
-
-
+        armed = False; previous = -1
         signal.signal(signal.SIGALRM, handler)
-        signal.setitimer(signal.ITIMER_REAL, 0.05)
         try:
+            signal.setitimer(signal.ITIMER_REAL, 0.05, 0.05)
+            armed = True
             spin(10 ** 12)
             print("not interrupted")
         except Stop as exc:
             print([(entry.name, entry.lineno) for entry in traceback.extract_tb(exc.__traceback__)])   # the source text: D-06
-        signal.setitimer(signal.ITIMER_REAL, 0)
+        finally:
+            armed = False
+            signal.setitimer(signal.ITIMER_REAL, 0)
         print(spin(100))
     ''', {"spin"})
 

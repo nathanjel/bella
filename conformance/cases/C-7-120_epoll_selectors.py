@@ -47,11 +47,20 @@ ep.close()
 print("still", ep.closed)
 
 
+armed = False
+
+
 def wake(signum: int, frame: types.FrameType | None) -> None:
+    global armed
+    if not armed:
+        return
+    armed = False
+    signal.setitimer(signal.ITIMER_REAL, 0)
     os.write(w, b"x")
 
 
 def exercise(selector: selectors.BaseSelector) -> None:
+    global armed
     read, write = selectors.EVENT_READ, selectors.EVENT_WRITE
     with selector:
         print(type(selector).__name__, selector.select(0))
@@ -66,8 +75,14 @@ def exercise(selector: selectors.BaseSelector) -> None:
         updated = selector.modify(r, read | write, "both")
         print("modified", selector.get_key(r) is updated, mapping[r].events == read | write, updated.data)
         latest = selector.modify(r, read | write, "latest")
-        signal.setitimer(signal.ITIMER_REAL, 0.02)
-        print("signal", selector.select(3) == [(latest, read)], os.read(r, 1))
+        try:
+            signal.setitimer(signal.ITIMER_REAL, 0.02, 0.02)
+            armed = True
+            ready = selector.select(10)
+        finally:
+            armed = False
+            signal.setitimer(signal.ITIMER_REAL, 0)
+        print("signal", ready == [(latest, read)], os.read(r, 1) if ready else b"")
         selector.unregister(r)
         print("absent", error(lambda: selector.get_key(r)), error(lambda: selector.unregister(r)),
               error(lambda: selector.modify(r, read)), len(mapping))

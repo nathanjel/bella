@@ -1,18 +1,44 @@
-import signal, os, select, time
+import signal, os, select, time, traceback
 r,w = os.pipe()
-def wake(*args):
+# Even the expiry row expects a byte. A missed alarm must not stall the read.
+os.set_blocking(r, False)
+# select calls fileno while building its read set. Until then an early
+# expire would make the pipe ready before the timeout even started.
+class Reader:
+    def fileno(self):
+        global inside
+        inside = True
+        return r
+reader = Reader()
+armed = False
+def handler(*args):
+    global armed
+    if not armed:
+        return
+    armed = False
+    if action == "expire" and (not inside or any(entry.name == "fileno" for entry in traceback.extract_stack())):
+        armed = True
+        return
+    signal.setitimer(signal.ITIMER_REAL, 0)
+    if action == "stop":
+        raise RuntimeError
+    if action == "expire":
+        time.sleep(0.06)
     os.write(w, b"x")
-def stop(*args):
-    raise RuntimeError
-def expire(*args):
-    time.sleep(0.06)
-    os.write(w, b"x")
-for handler, timeout in [(wake, None), (wake, 5), (stop, 5), (expire, 0.04)]:
-    signal.signal(signal.SIGALRM, handler)
-    signal.setitimer(signal.ITIMER_REAL, 0.01)
+
+signal.signal(signal.SIGALRM, handler)
+for action, timeout in [("wake", None), ("wake", 10), ("stop", 10), ("expire", 0.04)]:
+    inside = False
     try:
-        print(select.select([r], [], [], timeout)[0] == [r], os.read(r, 1))
+        signal.setitimer(signal.ITIMER_REAL, 0.01, 0.01)
+        armed = True
+        print(select.select([reader], [], [], timeout)[0] == [reader], os.read(r, 1))
+    except BlockingIOError:
+        print("missing byte")
     except RuntimeError:
         print("handler")
+    finally:
+        armed = False
+        signal.setitimer(signal.ITIMER_REAL, 0)
 os.close(r)
 os.close(w)

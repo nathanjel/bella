@@ -93,19 +93,29 @@ with E() as ep:
     show(ep.unregister,r)
 os.close(w)
 
-# A small negative fraction rounds to zero milliseconds. If it blocks, wake
-# the call and report the unexpected signal. If the handler closes the epoll
-# descriptor during a positive wait the retry must see the closed descriptor.
-def stop(*args):
-    raise RuntimeError
+# The subprocess timeout guards the negative fraction (rounds to zero).
+# Arm during timeout conversion, after poll has checked that ep is open.
+# Closing before that check would give ValueError instead of EBADF on retry.
+armed = False
+class CloseDuringPoll:
+    def __index__(self):
+        global armed
+        signal.setitimer(signal.ITIMER_REAL, 0.02, 0.02)
+        armed = True
+        return 10
 def close(*args):
+    global armed
+    if not armed:
+        return
+    armed = False
+    signal.setitimer(signal.ITIMER_REAL, 0)
     ep.close()
 with E() as ep:
-    signal.signal(signal.SIGALRM,stop)
-    signal.setitimer(signal.ITIMER_REAL,1)
     show(ep.poll,-0.0001)
-    signal.setitimer(signal.ITIMER_REAL,0)
     signal.signal(signal.SIGALRM,close)
-    signal.setitimer(signal.ITIMER_REAL,0.02)
-    show(ep.poll,3)
+    try:
+        show(ep.poll,CloseDuringPoll())
+    finally:
+        armed = False
+        signal.setitimer(signal.ITIMER_REAL, 0)
     print(ep.closed)
