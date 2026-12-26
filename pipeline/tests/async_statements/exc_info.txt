@@ -1,0 +1,49 @@
+import sys
+
+
+class Boom(Exception):
+    @property
+    def __traceback__(self):
+        print("property")
+        raise OSError
+
+
+def info(e):
+    here = sys.exc_info()
+    print(here[0] is Boom, here[1] is e, type(here[2]).__name__)
+    print(here[2] is BaseException.__dict__["__traceback__"].__get__(e))
+
+
+try:
+    raise Boom
+except Boom as e:
+    info(e)
+
+
+def gen():
+    try:
+        yield 1
+    except Boom as e:
+        info(e)
+        yield 2
+
+
+g = gen()
+print(next(g))
+print(g.throw(Boom()))
+g.close()
+
+
+class M:
+    def __enter__(self):
+        return self
+
+    def __exit__(self, t, v, tb):
+        here = sys.exc_info()
+        print(t is Boom, v is here[1], tb is here[2], type(tb).__name__)
+        return True
+
+
+with M():
+    raise Boom
+print("end")

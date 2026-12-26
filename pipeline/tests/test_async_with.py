@@ -77,3 +77,10 @@ def test_replaced_class_builder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch)
             assert got[:2] == (70, "") and "__build_class__ was replaced" in got[2], got
         else:
             assert got == want, cmd
+
+
+def test_exc_info_gives_the_exceptions_own_traceback(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # sys.exc_info() gives the exception's own traceback (PyException_GetTraceback), whatever property its class has
+    # under that name; the compiled program read the attribute. Found by the independent read S53 of the two
+    # statements (RL-1497), beside the exits' own reading of the traceback (review A141).
+    compare(tmp_path, monkeypatch, "exc_info", "")

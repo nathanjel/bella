@@ -1599,7 +1599,7 @@ Ref sys_exc_info(Obj, Args a) {                   // sys_exc_info_impl: (type, v
     const auto& stack = handled_exceptions();
     if (stack.empty()) return tuple_new({None(), None(), None()});
     Obj exc = stack.back();
-    Ref tb = getattr(exc, BELLA_NAME("__traceback__"));
+    Ref tb = exception_traceback_get(exc);        // PyException_GetTraceback: the exception's own, whatever its class defines
     return tuple_new({Obj::of(type_of(exc)), exc, tb.get()});
 }
 void print_traceback(Obj exc);
