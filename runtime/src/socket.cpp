@@ -34,6 +34,26 @@ using Time = std::int64_t;
 constexpr Time second = 1000000000;
 Time default_timeout = -1;  // module state, in nanoseconds
 
+// A callable borrowed for the span of one call, as C++26's std::function_ref: the developer-machine
+// build is C++23, whose library does not have it. The callable is an object, never a plain function.
+template <class Signature>
+class FunctionRef;
+template <class R, class... A>
+class FunctionRef<R(A...)> {
+    void* target_;
+    R (*call_)(void*, A...);
+
+public:
+    template <class F>
+        requires(!std::is_same_v<std::remove_cvref_t<F>, FunctionRef>)
+    FunctionRef(F&& f) noexcept
+        : target_(const_cast<void*>(static_cast<const void*>(std::addressof(f)))),
+          call_([](void* target, A... args) -> R {
+              return (*static_cast<std::remove_reference_t<F>*>(target))(std::forward<A>(args)...);
+          }) {}
+    R operator()(A... args) const { return call_(target_, std::forward<A>(args)...); }
+};
+
 struct Socket : Extensible {
     int fd = -1, family = 0, type = 0, proto = 0;
     Time timeout = -second;
@@ -395,7 +415,7 @@ Time deadline_after(Time ns) {
 
 // sock_call_ex. The wait and the syscall have different EINTR
 // loops. After a false readiness indication go back to poll on the original deadline.
-ssize_t sock_call(Socket* s, bool writing, Time timeout, std::function_ref<ssize_t(int)> operation,
+ssize_t sock_call(Socket* s, bool writing, Time timeout, FunctionRef<ssize_t(int)> operation,
                   bool connecting = false, int* error = nullptr) {
     Time end = 0;
     for (;;) {
@@ -563,7 +583,7 @@ Ref socket_recv(Obj self, Args a) {
 // Unlike Clinic, convert each slot as it is found, before checking leftovers.
 // The only '$' in socketmodule.c follows an unconverted O (sendmsg_afalg).
 void parse_keywords(Args a, const std::string& name, std::initializer_list<const char*> names,
-                    std::size_t required, std::size_t positional, std::function_ref<void(std::size_t, Obj)> convert) {
+                    std::size_t required, std::size_t positional, FunctionRef<void(std::size_t, Obj)> convert) {
     if (a.npos + a.nkw > names.size())
         raise_new("TypeError", name + "() takes at most " + std::to_string(names.size()) +
                                (a.npos ? " arguments (" : " keyword arguments (") +
@@ -1025,7 +1045,7 @@ Ref socket_connect(Obj self, Args a) {
         // repeat connect. The handler may raise or change the socket's mode.
         if (error == EINTR) check_signals();
         bool wait = error == EINTR ? s->timeout != 0 : s->timeout > 0 && error == EINPROGRESS;
-        if (wait) sock_call(s, true, s->timeout, connect_status, true, Ex ? &error : nullptr);
+        if (wait) sock_call(s, true, s->timeout, [](int fd) { return connect_status(fd); }, true, Ex ? &error : nullptr);
         else if (!Ex) os_error(error);
     }
     return Ex ? int_from_i64(error) : none_ref();
