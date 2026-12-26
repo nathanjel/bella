@@ -19,3 +19,25 @@ def test_wrapper_owns_frame_until_close() -> None:
     assert not heap.deaths
     decref(driver)
     assert heap.deaths == ["b", "a"]
+
+
+def test_warning_source_can_keep_unstarted_frame_alive() -> None:
+    heap = Heap()
+    recorded: list[RefObject] = []
+
+    def warn(source: RefObject) -> None:
+        assert not source.finalized
+        assert not heap.deaths
+        incref(source)
+        recorded.append(source)
+
+    coroutine, _ = coroutine_classes(heap, ("arg",), warn)
+    frame = RefObject(coroutine)
+    incref(frame)
+    item = RefObject(RefClass("Token", heap=heap), tag="arg")
+    incref(item)
+    frame.state["arg"] = item
+    decref(frame)
+    assert recorded == [frame] and frame.finalized and not heap.deaths
+    decref(recorded.pop())
+    assert not recorded and heap.deaths == ["arg"]

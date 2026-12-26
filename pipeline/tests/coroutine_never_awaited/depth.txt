@@ -1,0 +1,104 @@
+import atexit
+import functools
+import operator
+import sys
+import warnings
+import weakref
+
+g = sys.get_coroutine_origin_tracking_depth
+s = sys.set_coroutine_origin_tracking_depth
+suffix = "_coroutine_origin_tracking_depth"
+
+async def task(arg):
+    pass
+
+def default(write, after, read=g, change=s):
+    return change(after) if write else read()
+
+class Token:
+    read = g
+    change = s
+
+def run(path, before, write, after):
+    s(before)
+    fn = s if write else g
+    args = (after,) if write else ()
+    results = []
+    def callback(ignored=None):
+        results.append(functools.partial(fn)(*args))
+    if path == "direct":
+        results.append(fn(*args))
+    elif path == "class":
+        results.append(Token().change(after) if write else Token().read())
+    elif path == "partial":
+        results.append(functools.partial(fn)(*args))
+    elif path == "map":
+        results.extend(map(s, args) if write else map(operator.call, [g]))
+    elif path == "operator":
+        results.append(operator.call(fn, *args))
+    elif path == "sorted":
+        if write:
+            sorted(args, key=s)
+        else:
+            sorted([0], key=callback)
+    elif path == "getattr":
+        name = ("set" if write else "get") + suffix
+        results.append(functools.partial(getattr(sys, name))(*args))
+    elif path == "default":
+        results.append(default(write, after))
+    elif path == "weakref":
+        obj = Token()
+        ref = weakref.ref(obj, callback)
+        del obj
+        assert ref() is None
+    elif path == "warning":
+        original = warnings._warn_unawaited_coroutine
+        warnings._warn_unawaited_coroutine = callback
+        task(None)
+        warnings._warn_unawaited_coroutine = original
+    elif path == "destructor":
+        class Arg:
+            def __del__(self):
+                callback()
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            task(Arg())
+    print(path, before, write, after, results, g())
+    c = task(None)
+    print(None if c.cr_origin is None else len(c.cr_origin))
+    c.close()
+
+def report(before, write, after):
+    print("atexit", before, write, after, functools.partial(g)())
+
+for before in (0, 1, 2, 5, 2147483647):
+    for write, after in ((False, None), (True, 0), (True, 3), (True, 9)):
+        for path in ("direct", "class", "partial", "map", "operator", "sorted", "getattr",
+                     "default", "weakref", "warning", "destructor"):
+            run(path, before, write, after)
+        atexit.register(report, before, write, after)
+        if write:
+            atexit.register(functools.partial(s), after)
+        atexit.register(s, before)
+s(0)
+
+# Conversion runs inside the setter. A nested update survives a failed
+# conversion, and the outer setting wins on success.
+class Index:
+    def __init__(self, value):
+        self.value = value
+    def __index__(self):
+        print("index", operator.call(g))
+        functools.partial(s)(7)
+        if self.value is None:
+            raise ValueError
+        return self.value
+
+for value in (Index(5), Index(-1), Index(None), -1, 2**65, 1.0, False, True):
+    s(6)
+    try:
+        functools.partial(s)(depth=value)
+    except Exception as exc:
+        print(type(exc).__name__)
+    print("converted", g())
+s(0)

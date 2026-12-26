@@ -1,0 +1,32 @@
+import sys, warnings, types, operator
+
+async def f():
+    pass
+
+def hook(u):
+    print("unraisable", u.exc_type.__name__, u.object is None)
+
+class Fake:
+    def __getattr__(self, key):
+        if key == "_warn_unawaited_coroutine":
+            raise RuntimeWarning
+        return getattr(warnings, key)
+
+if sys.argv[1] == "inspect":
+    print(type(warnings) is types.ModuleType)
+    h = vars(warnings)["_warn_unawaited_coroutine"]
+    print(warnings._warn_unawaited_coroutine is h, operator.attrgetter("_warn_unawaited_coroutine")(warnings) is h)
+    del warnings._warn_unawaited_coroutine
+    print(hasattr(warnings, "_warn_unawaited_coroutine"), getattr(warnings, "_warn_unawaited_coroutine", None) is None)
+    warnings._warn_unawaited_coroutine = h
+else:
+    sys.unraisablehook = hook
+    with warnings.catch_warnings(record=True) as bag:
+        warnings.simplefilter("always")
+        sys.modules["warnings"] = Fake()
+        c = f()
+        ident = id(c)
+        del c
+        print(len(bag))
+        for w in bag:
+            print(w.category.__name__, w.filename, w.lineno, id(w.source) == ident)

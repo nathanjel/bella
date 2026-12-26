@@ -101,11 +101,52 @@ Ref resume(Generator* g, bool& returned) {
 }
 [[noreturn]] void reuse_error() { raise_new("RuntimeError", "cannot reuse already awaited coroutine"); }
 
-// A Ref destructor cannot propagate an exception: the terminal path of a refusal in __del__ (call.cpp), before clear_frame
-// releases any argument. The words are CPython's warning's (_PyErr_WarnUnawaitedCoroutine: its qualified name)
-[[noreturn]] void unawaited(const Generator* g) {
-    const Str* name = as_str(g->qualname.get());
-    stop_where_nothing_leaves(NotImplemented("RuntimeWarning: coroutine '" + (name ? name->text : std::string("?")) + "' was never awaited"));
+// _PyErr_WarnUnawaitedCoroutine. A hook that failed with RuntimeWarning
+// has already warned. For any other failure report it and still try the C path.
+void unawaited(Generator* g) {
+    Obj self = Obj::of(g);
+    constexpr const char* context = "Exception ignored while finalizing coroutine ";
+    Ref hook;
+    try {
+        hook = unawaited_hook();
+        if (!hook.get().is_unset()) {
+            invoke(hook.get(), {self});
+            return;
+        }
+    } catch (const PyError& e) {
+        // An error looking up the helper has not warned, even if it is
+        // itself a RuntimeWarning. Only an error from the call can have.
+        bool warned = !hook.get().is_unset() && isinstance(e.exc.get(), exception_class("RuntimeWarning"));
+        hook = Ref{};
+        report_unraisable(context, self, e);
+        if (warned) return;
+    }
+    try {
+        Ref name = str_of(g->qualname.get());
+        Ref message = str_new("coroutine '" + name_arg(name.get())->text + "' was never awaited");
+        invoke(warning_function(false), {message.get(), Obj::of(exception_class("RuntimeWarning")), Obj::small(1), self});
+    } catch (const PyError& e) {
+        report_unraisable(context, self, e);
+    }
+}
+
+// Like cr_origin_or_finalizer, this survives close and return. It cannot
+// participate in a cycle (only tuples, strings and integers, gen_traverse).
+struct TrackedCoroutine : Generator {
+    using Generator::Generator;
+    Ref origin;
+};
+int origin_depth = 0;                            // the single interpreter thread
+
+Ref compute_origin() {
+    std::vector<Obj> sites;
+    for (auto* f = detail::current_frame(); f && sites.size() < static_cast<std::size_t>(origin_depth); f = f->caller) {
+        if (!f->code->shown) continue;
+        Ref file = str_new(f->code->filename);
+        Ref site = tuple_new({file.get(), Obj::small(f->line), Obj::of(f->code->name_object())});
+        sites.push_back(site.release());
+    }
+    return tuple_steal(std::move(sites));
 }
 
 // gen_send_ex: `arg` unset for gen_iternext. Unset back: an exhausted generator, asked by __next__
@@ -323,16 +364,23 @@ Ref throw_m(Obj self, Args a) {                   // gen_throw
     if (a.npos > 1) warn_ex("DeprecationWarning", "the (type, exc, tb) signature of throw() is deprecated, use the single-arg signature instead.");
     return gen_throw_impl(gen_self(self), a.pos(0), a.npos > 1 ? a.pos(1) : Obj{}, a.npos > 2 ? a.pos(2) : Obj{});
 }
-Ref del_m(Obj self, Args a) {                     // tp_finalize's wrapper
-    wrapper_args(a, "__del__", 0);
-    Generator* g = gen_self(self);
-    if (g->state == GenState::Finished) return none_ref();
-    if (g->kind == Kind::Coroutine && g->state == GenState::Created) unawaited(g);
+// Share the body of tp_finalize without going through the method wrapper
+// (argument checks and a Python return value) on every suspended drop.
+[[gnu::always_inline]] inline void finalize_body(Generator* g) {
+    if (g->state == GenState::Finished) return;
+    if (g->kind == Kind::Coroutine && g->state == GenState::Created) {
+        unawaited(g);
+        return;
+    }
     try {
         gen_close(g);
     } catch (const PyError& e) {
-        report_unraisable("Exception ignored while closing generator ", self, e);
+        report_unraisable("Exception ignored while closing generator ", Obj::of(g), e);
     }
+}
+Ref del_m(Obj self, Args a) {                     // tp_finalize's wrapper
+    wrapper_args(a, "__del__", 0);
+    finalize_body(gen_self(self));
     return none_ref();
 }
 Ref repr_slot(Obj self, Args a) {
@@ -374,7 +422,10 @@ Ref cr_state(Obj self) {
         default: return Ref::share(Obj::of(BELLA_NAME("CORO_CLOSED")));
     }
 }
-Ref cr_origin(Obj) { return none_ref(); }         // origin tracking is off, its sys hooks still stop
+Ref cr_origin(Obj self) {
+    auto* g = gen_self(self);
+    return g->has_origin ? static_cast<TrackedCoroutine*>(g)->origin : none_ref();
+}
 Ref cr_frame(Obj) { throw NotImplemented("coroutine.cr_frame (E-02)"); }
 Ref coro_send(Generator* g, Obj arg) {
     if (g->state == GenState::Finished) reuse_error();
@@ -446,8 +497,35 @@ Generator::Generator(PyFunction* fn, const Code& c, Ref (*r)(Generator*), std::s
 Ref make_generator(PyFunction* fn, const Code& c, Ref (*r)(Generator*), std::size_t nslots, std::size_t nints, std::size_t nerrors) {
     return own(new Generator(fn, c, r, nslots, nints, nerrors));
 }
+Ref sys_get_coroutine_origin_tracking_depth(Obj, Args a) {
+    noargs(a, "sys.get_coroutine_origin_tracking_depth");
+    return int_from_i64(origin_depth);
+}
+Ref sys_set_coroutine_origin_tracking_depth(Obj, Args a) {
+    if (a.npos + a.nkw > 1)
+        raise_new("TypeError", std::string("set_coroutine_origin_tracking_depth() takes at most 1 ") +
+                  (a.npos ? "" : "keyword ") + "argument (" + std::to_string(a.npos + a.nkw) + " given)");
+    if (!a.npos && (!a.nkw || !kw_is(a.kwnames[0], BELLA_NAME("depth"))))
+        raise_new("TypeError", "set_coroutine_origin_tracking_depth() missing required argument 'depth' (pos 1)");
+    Ref index = int_index_of(a.npos ? a.pos(0) : a.kw(0));
+    std::int64_t depth = 0;
+    if (!int_fits_i64(index.get(), depth) || depth > INT32_MAX || depth < INT32_MIN)
+        raise_new("OverflowError", "Python int too large to convert to C int");
+    if (depth < 0) raise_new("ValueError", "depth must be >= 0");
+    origin_depth = static_cast<int>(depth);
+    return none_ref();
+}
 Ref make_coroutine(PyFunction* fn, const Code& c, Ref (*r)(Generator*), std::size_t nslots, std::size_t nints, std::size_t nerrors) {
-    auto* g = new Generator(fn, c, r, nslots, nints, nerrors);
+    Generator* g;
+    if (origin_depth) [[unlikely]] {
+        Ref origin = compute_origin();
+        auto* tracked = new TrackedCoroutine(fn, c, r, nslots, nints, nerrors);
+        tracked->origin = std::move(origin);
+        tracked->has_origin = true;
+        g = tracked;
+    } else {
+        g = new Generator(fn, c, r, nslots, nints, nerrors);
+    }
     g->kind = Kind::Coroutine;
     g->cls = types().coroutine;
     g->state = GenState::Finished;                // arm the warning only when the factory's bind has succeeded
@@ -696,43 +774,33 @@ void gen_handling_pop(Generator* g, int k) {      // POP_EXCEPT
     std::unique_ptr<PyError> taken = std::move(g->errors[static_cast<std::size_t>(k)]);
     throw PyError(taken->exc, taken->recorded);
 }
-// _PyGen_Finalize for the collection's pass (finalize_garbage): the flag first, then the close of one that has not ended,
-// what it raises reported; the collection holds the generator meanwhile
-void gen_finalize(Object* o) {
+// _PyGen_Finalize. Both callers hold the generator across the warning or close.
+[[gnu::always_inline]] static inline void finish_generator(Object* o) {
     auto* g = static_cast<Generator*>(o);
-    o->flags |= FINALIZED;
-    if (g->kind == Kind::Coroutine && g->state == GenState::Created) unawaited(g);
     if (g->state == GenState::Finished) return;
     Obj saved = detail::raising();
     const void* owner = detail::raising_owner();
     try {
-        Ref ignored = gen_close(g);
-    } catch (const PyError& e) {
-        Ref self = Ref::share(Obj::of(o));
-        report_unraisable("Exception ignored while closing generator ", self.get(), e);
+        finalize_body(g);
+    } catch (const NotImplemented& e) {
+        stop_where_nothing_leaves(e);
     }
     detail::raising() = saved;
     detail::raising_owner() = owner;
+}
+void gen_finalize(Object* o) {
+    o->flags |= FINALIZED;                       // finalize_garbage sets the flag before the call
+    finish_generator(o);
 }
 const bool gen_finalizer_registered = (detail::finalizer(Kind::Coroutine) = detail::finalizer(Kind::AsyncGenerator) =
                                        detail::finalizer(Kind::Generator) = gen_finalize, true);
 void gen_die(Object* o) {                         // gen_dealloc: finalised once; a close may resurrect it
     auto* g = static_cast<Generator*>(o);
     if (g->state != GenState::Finished && (o->flags & FINALIZED) == 0) {
-        if (g->kind == Kind::Coroutine && g->state == GenState::Created) unawaited(g);
         o->flags &= ~DEAD;
-        o->flags |= FINALIZED;
         o->refs = 1;
-        Obj saved = detail::raising();
-        const void* owner = detail::raising_owner();
-        try {
-            Ref ignored = gen_close(g);
-        } catch (const PyError& e) {
-            Ref self = Ref::share(Obj::of(o));
-            report_unraisable("Exception ignored while closing generator ", self.get(), e);
-        }
-        detail::raising() = saved;
-        detail::raising_owner() = owner;
+        finish_generator(o);                     // a recorded warning owns its source, still in Created
+        o->flags |= FINALIZED;                   // PyObject_CallFinalizer sets the flag after the call
         if (--o->refs != 0) {                    // revived by its close: the release left it above nought (a candidate)
             detail::released_above_nought(o);
             return;
@@ -742,7 +810,8 @@ void gen_die(Object* o) {                         // gen_dealloc: finalised once
     if (g->state != GenState::Finished) clear_frame(g);
     g->name = Ref{};
     g->qualname = Ref{};
-    detail::free_object(g);
+    if (g->has_origin) [[unlikely]] detail::free_object(static_cast<TrackedCoroutine*>(g));
+    else detail::free_object(g);
 }
 void init_generator() {
     ClassObject* c = types().generator;

@@ -977,6 +977,7 @@ std::uint8_t collection_flags_of(const ClassObject* c);   // tp_flags & (Py_TPFL
 void set_collection_flag_recursive(ClassObject* child, std::uint8_t flag);   // Modules/_abc.c
 std::optional<std::string_view> cpython_doc_text(std::string_view name);   // a row of the docstrings' table, if any
 Obj cpython_doc(std::string_view name);          // a built-in module's or type's docstring (cpython_names.inc)
+bool interpreter_finalizing();                   // from the end of pre-finalization calls (before finalize_modules)
 bool& shutting_down();                           // finalize_modules has begun: imports fail as CPython's do
 Ref i_bella_shutting_down(Obj, Args a);
 Module* native_module_made(const char* name);    // a built-in module if it was ever created, without creating it
@@ -2455,6 +2456,7 @@ Ref str_replace_m(Obj self, Args a);
 enum class GenState : std::uint8_t { Created, Suspended, Executing, Finished };
 constexpr int GEN_RETURNED = -1;                 // g->pc when the body has returned
 struct Generator : Object {
+    bool has_origin = false;                     // in Object's tail padding; only a tracked coroutine has the extra Ref
     const Code* code;
     Module* module;
     Ref (*resume)(Generator*);                   // the state machine: from `pc` to the next yield, or the end
@@ -2480,6 +2482,9 @@ struct Generator : Object {
     Generator(PyFunction* fn, const Code& c, Ref (*r)(Generator*), std::size_t nslots, std::size_t nints, std::size_t nerrors);
 };
 Ref make_generator(PyFunction* fn, const Code& c, Ref (*r)(Generator*), std::size_t nslots, std::size_t nints, std::size_t nerrors);
+Ref sys_get_coroutine_origin_tracking_depth(Obj, Args);
+Ref sys_set_coroutine_origin_tracking_depth(Obj, Args);
+Ref unawaited_hook();                            // warnings._warn_unawaited_coroutine, Unset if absent
 Ref make_coroutine(PyFunction* fn, const Code& c, Ref (*r)(Generator*), std::size_t nslots, std::size_t nints, std::size_t nerrors);
 Ref make_async_generator(PyFunction* fn, const Code& c, Ref (*r)(Generator*), std::size_t nslots, std::size_t nints, std::size_t nerrors);
 struct AsyncDriver : Object {

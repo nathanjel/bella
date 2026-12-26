@@ -1,0 +1,8 @@
+import sys
+
+async def f():
+    pass
+
+print("warnings" in sys.modules)
+f()
+print("warnings" in sys.modules)

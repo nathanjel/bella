@@ -1,0 +1,34 @@
+import os
+import sys
+import atexit
+from functools import partial
+
+# No dependency on an intact module, builtins or sys.stderr after atexit.
+class First:
+    __del__ = staticmethod(partial(os.write, 2, b"1\n"))
+
+class Second:
+    __del__ = staticmethod(partial(os.write, 2, b"2\n"))
+
+async def f():
+    pass
+
+atexit.register(print, "atexit", file=sys.stderr)
+one = First()
+if sys.argv[1] == "global":
+    c = f()
+elif sys.argv[1] == "held":
+    kept = [f()]
+elif sys.argv[1] == "other":
+    atexit.keep = [f()]
+elif sys.argv[1] == "list":
+    sys.keep = [f()]
+elif sys.argv[1] == "cycle":
+    cycle = [f()]
+    cycle.append(cycle)
+else:
+    cycle = [f()]
+    cycle.append(cycle)
+    del cycle
+two = Second()
+print("end", file=sys.stderr)

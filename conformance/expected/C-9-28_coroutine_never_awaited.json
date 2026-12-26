@@ -1,0 +1,12 @@
+{
+ "case": "C-9-28_coroutine_never_awaited.py",
+ "clause": "C-9-28",
+ "spec": "section 9 (D-01)",
+ "status": "P1",
+ "source": "Objects/genobject.c, Python/_warnings.c and Lib/_py_warnings.py, RL-1447 and RL-1467",
+ "recorded_with": "3.15.2",
+ "authoritative": true,
+ "stdout": "same True\nbefore wrapper 4\ncount 5\nRuntimeWarning True f C-9-28_coroutine_never_awaited.py 75 f CORO_CREATED\nRuntimeWarning True C.method C-9-28_coroutine_never_awaited.py 78 C.method CORO_CREATED\nRuntimeWarning True local.<locals>.nested C-9-28_coroutine_never_awaited.py 79 local.<locals>.nested CORO_CREATED\nRuntimeWarning True f C-9-28_coroutine_never_awaited.py 83 f CORO_CREATED\nRuntimeWarning True f C-9-28_coroutine_never_awaited.py 86 f CORO_CREATED\nerror RuntimeWarning True traceback True True True\ncount 0\ncount 3\nRuntimeWarning True f C-9-28_coroutine_never_awaited.py 117 f CORO_CREATED\nRuntimeWarning True f C-9-28_coroutine_never_awaited.py 119 f CORO_CREATED\nRuntimeWarning True f C-9-28_coroutine_never_awaited.py 121 f CORO_CREATED\nshown f RuntimeWarning C-9-28_coroutine_never_awaited.py 128 None\nkept 1 True\nerror LookupError True traceback True True True\nerror RuntimeWarning True traceback True True True\ncount 2\nRuntimeWarning True f C-9-28_coroutine_never_awaited.py 141 f CORO_CREATED\nRuntimeWarning True f C-9-28_coroutine_never_awaited.py 144 f CORO_CREATED\ndepth 0\norigin NoneType True\ncount 1\nRuntimeWarning True f C-9-28_coroutine_never_awaited.py 165 f CORO_CREATED\ncreation False 0\ndepth 1\norigin tuple True\nC-9-28_coroutine_never_awaited.py 64 inner\ncount 1\nRuntimeWarning True f C-9-28_coroutine_never_awaited.py 165 f CORO_CREATED\ncreation True 2\ninner\ndepth 3\norigin tuple True\nC-9-28_coroutine_never_awaited.py 64 inner\nC-9-28_coroutine_never_awaited.py 68 outer\nC-9-28_coroutine_never_awaited.py 157 <module>\ncount 1\nRuntimeWarning True f C-9-28_coroutine_never_awaited.py 165 f CORO_CREATED\ncreation True 6\n<module>\nouter\ninner\nValueError 0\nexplicit 1 True\n",
+ "stderr": "",
+ "exit_code": 0
+}

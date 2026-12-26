@@ -29,7 +29,7 @@ def evaluators(src: Path) -> list[list[str]]:
 
 
 def legs(src: Path) -> list[list[str]]:
-    return [*evaluators(src), [str(build(src, src.name, notes=False))]]
+    return [*evaluators(src), [str(build(src, str(src), notes=False))]]
 
 
 @pytest.mark.parametrize("name", ["lifetime", "protocol", "binding", "calls", "flags", "throws", "drop", "tracked"])
@@ -42,12 +42,11 @@ def test_async_define(name: str, tmp_path: Path) -> None:
         got = run(cmd)
         if name == "tracked" and len(cmd) == 1:
             assert got[0] == 70 and "gc.is_tracked" in got[2], got
-        elif name != "drop":
-            assert got == want, cmd
-        elif len(cmd) == 1:
-            assert got == (70, "drop\n", "bella: not implemented: RuntimeWarning: coroutine 'f' was never awaited\n"), got
+        elif name == "drop" and len(cmd) == 1:
+            hint = "RuntimeWarning: Enable tracemalloc to get the object allocation traceback\n"
+            assert got == (*want[:2], want[2].removesuffix(hint)), got  # D-20
         else:
-            assert got[:2] == want[:2] and "RuntimeWarning" in got[2] and "never awaited" in got[2], got
+            assert got == want, cmd
 
 
 @pytest.mark.parametrize(("construct", "statement"), [

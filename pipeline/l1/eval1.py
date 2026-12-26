@@ -27,7 +27,7 @@ from importlib._bootstrap import _calc___package__, _resolve_name  # type: ignor
 from pathlib import Path
 from typing import Any, cast
 
-from pipeline.l1 import grammar as L
+from pipeline.l1 import coroutines, grammar as L
 from pipeline.l1.frontend import _BINOPS, _CMPOPS, _UNOPS, lower
 from pipeline.l1.staged import flags_of
 from pipeline.l1.wf import _bound_in, _walrus, check
@@ -301,7 +301,7 @@ def import_star(module: Any, namespace: Any) -> None:
 
 
 with warnings.catch_warnings():
-    warnings.simplefilter("ignore")              # "'str' object is not callable": placeholders
+    warnings.simplefilter("ignore", SyntaxWarning)  # "'str' object is not callable": placeholders
     # compiled now: nothing on eval1's path may import or warn while a program runs
     _AT_MODULE_LEVEL = compile("'bella:f'('bella:0', 'bella:1', 'bella:2', 'bella:3', 'bella:4')",
                                "<bella import>", "eval", dont_inherit=True)
@@ -750,22 +750,33 @@ def special_lookup(obj: Any, name: str) -> Any:
 
 
 _RESOLVED: dict[int, tuple[L.Module, Any]] = {}   # a module's scopes as level 2 resolves them, kept with the module
+_SLOTS: dict[int, tuple[Any, tuple[str, ...]]] = {}  # a function's fast names, kept with its node: asked at every return
 
 
-def _fast_names(scope: Scope) -> frozenset[str]:
+def _fast_slots(scope: Scope) -> tuple[str, ...]:
     """The names CPython stores with STORE_FAST in this scope: the variables of a function's code that are no cells
     there. The scopes are level 2's to resolve (pipeline/l2/resolve.py), and this level asks it, so that the two
     evaluators and the compiled program store in one order. (The resolver is imported with this module: an import made
     here would run under the evaluator's own importer, in the middle of what it evaluates.)"""
     if scope.node is None or scope.module is None or scope.module.l1 is None:
-        return frozenset()
+        return ()
+    held = _SLOTS.get(id(scope.node))
+    if held is not None and held[0] is scope.node:
+        return held[1]
     module = scope.module.l1
     if id(module) not in _RESOLVED:
         _RESOLVED[id(module)] = (module, resolve(module))
     resolved = _RESOLVED[id(module)][1].of(scope.node)
-    if not resolved.function_like:
-        return frozenset()
-    return frozenset(co_varnames(resolved)) - frozenset(co_cellvars(resolved))
+    slots: tuple[str, ...] = ()
+    if resolved.function_like:
+        cells = frozenset(co_cellvars(resolved))
+        slots = tuple(name for name in co_varnames(resolved) if name not in cells)
+    _SLOTS[id(scope.node)] = (scope.node, slots)
+    return slots
+
+
+def _fast_names(scope: Scope) -> frozenset[str]:
+    return frozenset(_fast_slots(scope))
 
 
 def _store_order(s: L.Assign, scope: Scope) -> tuple[int, ...] | None:
@@ -1323,16 +1334,18 @@ class Interpreter:
 
     def store(self, name: str, value: Any, scope: Scope) -> None:
         if name in self._syn(scope) or (name == "__conditional_annotations__" and scope.is_class):
-            scope.temps[name] = value      # a class's set of the annotations that ran is a cell of its body (RL-1142)
-            return
-        if name in scope.globals_:
+            dest = scope.temps             # a class's set of the annotations that ran is a cell of its body (RL-1142)
+        elif name in scope.globals_:
             assert scope.module is not None
-            scope.module.vars[name] = value
-            return
-        if name in scope.nonlocals_:
-            self._enclosing_binding(name, scope).vars[name] = value
-            return
-        scope.vars[name] = value           # a class body stores through its mapping
+            dest = scope.module.vars
+        elif name in scope.nonlocals_:
+            dest = self._enclosing_binding(name, scope).vars
+        else:
+            dest = scope.vars              # a class body stores through its mapping
+        if coroutines.enabled:
+            coroutines.at_site(coroutines.store)(dest, name, value)
+        else:
+            dest[name] = value
 
     def delete(self, name: str, scope: Scope) -> None:
         """Python's del of a name (review 2026-11-01, gemini 2.2.5.4): an unbound local raises
@@ -1346,27 +1359,30 @@ class Interpreter:
             assert module is not None
             if name not in module.vars:
                 raise NameError(f"name '{name}' is not defined", name=name)
-            del module.vars[name]
-            return
-        if name in scope.nonlocals_:
-            s = self._enclosing_binding(name, scope)
-            if name not in s.vars:
+            dest = module.vars
+        elif name in scope.nonlocals_:
+            dest = self._enclosing_binding(name, scope).vars
+            if name not in dest:
                 raise NameError(f"cannot access free variable '{name}' where it is not associated with a value "
                                 "in enclosing scope", name=name)
-            del s.vars[name]
-            return
-        if scope.is_class:
-            failed = False
+        elif scope.is_class:
             try:
-                del scope.vars[name]
+                if coroutines.enabled:
+                    coroutines.at_site(coroutines.delete)(scope.vars, name)
+                else:
+                    del scope.vars[name]
+                return
             except Exception:  # noqa: BLE001  # DELETE_NAME replaces any failure with NameError
-                failed = True
-            if failed:
-                raise NameError(f"name '{name}' is not defined", name=name)
-            return
-        if name not in scope.vars:
-            raise UnboundLocalError(f"cannot access local variable '{name}' where it is not associated with a value")
-        del scope.vars[name]
+                pass
+            raise NameError(f"name '{name}' is not defined", name=name)
+        else:
+            dest = scope.vars
+            if name not in dest:
+                raise UnboundLocalError(f"cannot access local variable '{name}' where it is not associated with a value")
+        if coroutines.enabled:
+            coroutines.at_site(coroutines.delete)(dest, name)
+        else:
+            del dest[name]
 
     # ---- statements ------------------------------------------------------------------------
     def block(self, stmts: tuple[L.Stmt, ...], scope: Scope) -> None:
@@ -1377,9 +1393,15 @@ class Interpreter:
         if isinstance(t, L.NameTarget):
             self.store(t.id, value, scope)
         elif isinstance(t, L.AttrTarget):
-            setattr(self.expr(t.obj, scope), t.name, value)
+            if coroutines.enabled:
+                coroutines.at_site(coroutines.positional)([(self.expr(t.obj, scope), t.name, value), setattr])
+            else:
+                setattr(self.expr(t.obj, scope), t.name, value)
         elif isinstance(t, L.ItemTarget):
-            self.expr(t.obj, scope)[self.expr(t.key, scope)] = value
+            if coroutines.enabled:
+                coroutines.at_site(coroutines.store)(self.expr(t.obj, scope), self.expr(t.key, scope), value)
+            else:
+                self.expr(t.obj, scope)[self.expr(t.key, scope)] = value
         elif isinstance(t, L.TupleTarget):
             star = next((i for i, x in enumerate(t.elts) if isinstance(x, L.StarTarget)), None)
             before = len(t.elts) if star is None else star
@@ -1394,7 +1416,10 @@ class Interpreter:
 
     def stmt(self, s: L.Stmt, scope: Scope) -> None:
         if isinstance(s, L.ExprStmt):
-            self.expr(s.value, scope)
+            if coroutines.enabled:
+                coroutines.at_site(coroutines.discard)([self.expr(s.value, scope)])
+            else:
+                self.expr(s.value, scope)
         elif isinstance(s, L.Assign):
             self.assign(s.target, self.expr(s.value, scope), scope, _store_order(s, scope))
         elif isinstance(s, L.AugAssign):
@@ -1436,10 +1461,11 @@ class Interpreter:
             try:
                 while True:
                     try:
-                        v = next(it)
+                        v = coroutines.callee(_unpack_next)(it) if coroutines.enabled else next(it)
                     except StopIteration:
                         break
                     self.assign(s.target, v, scope)
+                    del v  # FOR_ITER has handed the item to the target
                     try:
                         self.block(s.body, scope)
                     except _Break:
@@ -1479,9 +1505,15 @@ class Interpreter:
                 if isinstance(t, L.NameTarget):
                     self.delete(t.id, scope)
                 elif isinstance(t, L.AttrTarget):
-                    delattr(self.expr(t.obj, scope), t.name)
+                    if coroutines.enabled:
+                        coroutines.at_site(coroutines.positional)([(self.expr(t.obj, scope), t.name), delattr])
+                    else:
+                        delattr(self.expr(t.obj, scope), t.name)
                 elif isinstance(t, L.ItemTarget):
-                    del self.expr(t.obj, scope)[self.expr(t.key, scope)]
+                    if coroutines.enabled:
+                        coroutines.at_site(coroutines.delete)(self.expr(t.obj, scope), self.expr(t.key, scope))
+                    else:
+                        del self.expr(t.obj, scope)[self.expr(t.key, scope)]
                 else:
                     raise TypeError("illegal delete target")
         elif isinstance(s, L.Assert):
@@ -1640,7 +1672,13 @@ class Interpreter:
             gen = self.run_generator(node, scope)
             gen.__name__, gen.__qualname__ = fn.__name__, fn.__qualname__
             return gen
-        return self.execute_body(node, scope)
+        result = self.execute_body(node, scope)
+        if coroutines.enabled:
+            # A nested definition may keep the lexical Scope alive. Only cells
+            # survive normal return. A warning here belongs to the caller.
+            for local in reversed(_fast_slots(scope)):
+                coroutines.at_site(coroutines.release)(scope.vars, local)
+        return result
 
     def execute_body(self, node: L.FunctionDef | L.Lambda, scope: Scope) -> Any:
         module = scope.module
@@ -1955,6 +1993,13 @@ class Interpreter:
             args, kwargs = self.arguments(e, fn, scope)
             if owner is not NULL:
                 args = [owner, *args]
+            if coroutines.enabled:
+                # Transfer the operands too. Their last release after CALL
+                # (or on its failure) belongs to this same program line.
+                target = coroutines.callee(fn)
+                stack = [kwargs, args, target] if e.kwargs else [args, target]
+                del target, kwargs, args, owner, fn
+                return coroutines.at_site(coroutines.keywords if e.kwargs else coroutines.positional)(stack)
             try:
                 return caller_for(_module_of(scope))(fn, args, kwargs if e.kwargs else None)
             finally:
@@ -2023,6 +2068,9 @@ class Interpreter:
         if isinstance(e, L.DictLit):
             return self.dict_display(e, scope)
         raise TypeError(f"unknown expression {type(e).__name__}")
+
+
+coroutines.walkers = (Interpreter.expr.__code__, Interpreter.stmt.__code__)
 
 
 def _is_sequence(value: Any) -> bool:

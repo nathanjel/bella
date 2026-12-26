@@ -1,0 +1,12 @@
+import sys
+import warnings
+
+async def f():
+    pass
+
+if not sys.warnoptions:
+    warnings.simplefilter("error")
+print("before")
+c = f()
+del c
+print("after")

@@ -73,8 +73,7 @@ EXCLUDED = {
                                           "_clear_type_cache", "_clear_internal_caches", "_debugmallocstats", "_dump_tracelets")},
     # Question 113 (spec v1.08): two numbers of CPython's own storage
     "bytearray:__alloc__": "E-05", **{f"{scope}:__vectorcalloffset__": "E-05" for scope in GETTERS},
-    **{f"sys:{name}": "[P2+]" for name in ("get_asyncgen_hooks", "set_asyncgen_hooks", "get_coroutine_origin_tracking_depth",
-                                           "set_coroutine_origin_tracking_depth")},
+    **{f"sys:{name}": "[P2+]" for name in ("get_asyncgen_hooks", "set_asyncgen_hooks")},
 }
 # what the runtime has under a name the type's own dict lacks, and gives as CPython does
 READS = {"frame:__doc__": "read NoneType\n"}

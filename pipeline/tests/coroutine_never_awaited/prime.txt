@@ -1,0 +1,12 @@
+import sys
+async def f(): pass
+__warningregistry__ = {"version": 0, ("coroutine 'f' was never awaited", RuntimeWarning, 4): True}
+f()
+print(__warningregistry__["version"], len(__warningregistry__))
+import warnings
+with warnings.catch_warnings(record=True) as caught:
+    for action in ("default", "once", "ignore", "always"):
+        warnings.simplefilter(action)
+        for i in range(2):
+            f()
+        print(action, __warningregistry__["version"], len(__warningregistry__), len(caught))

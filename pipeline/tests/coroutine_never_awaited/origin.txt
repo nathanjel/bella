@@ -1,0 +1,47 @@
+import sys
+import warnings
+import functools
+
+class Index:
+    def __index__(self):
+        return 2
+
+async def f(x):
+    pass
+
+def make():
+    return functools.partial(f, 2)()
+
+for depth in (1, Index(), 9, True, 0, -1, 1.5, 2**40):
+    try:
+        sys.set_coroutine_origin_tracking_depth(depth=depth)
+    except Exception as e:
+        print(type(e).__name__)
+        continue
+    c = make()
+    print(sys.get_coroutine_origin_tracking_depth(), c.cr_origin)
+    c.close()
+    print(c.cr_origin)
+sys.set_coroutine_origin_tracking_depth(2)
+with warnings.catch_warnings(record=True) as caught:
+    for c in [f(x) for x in range(2)]:
+        print(c.cr_origin)
+        c.close()
+    make()
+    print(caught[0].message)
+
+import operator
+def indirect():
+    return list(map(f, [1]))[0]
+
+sys.set_coroutine_origin_tracking_depth(5)
+with warnings.catch_warnings(record=True) as caught:
+    for c in [f(2), indirect()]:
+        print(c.cr_origin, operator.attrgetter("cr_origin")(c) is c.cr_origin)
+        del c
+    print(len(caught))
+    for w in caught:
+        print(w.message)
+for c in map(f, [3, 4]):
+    print(c.cr_origin)
+    c.close()

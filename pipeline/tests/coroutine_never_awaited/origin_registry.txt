@@ -1,0 +1,24 @@
+import sys
+
+async def f():
+    pass
+
+def a(depth):
+    return f() if not depth else a(depth - 1)
+
+def b(depth):
+    return f() if not depth else b(depth - 1)
+
+# Same release line, distinct origins, then the same origin again.
+# At depth zero both callers share a key. At larger depths the
+# traceback formatter folds runs of more than three equal frames.
+for depth in (0, 1, 2, 5, 10):
+    for make in (a, b, a):
+        for count in (0, 4, 5, 4):
+            sys.set_coroutine_origin_tracking_depth(depth)
+            c = make(count)
+            sys.set_coroutine_origin_tracking_depth(0)
+            del c
+print("warnings" in sys.modules)
+for text, category, line in (k for k in globals()["__warningregistry__"] if isinstance(k, tuple)):
+    print(text, category.__name__, line)

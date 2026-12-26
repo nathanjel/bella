@@ -1,0 +1,36 @@
+import sys
+import warnings
+
+async def f():
+    pass
+
+class Derived(RuntimeWarning):
+    pass
+
+def report(u):
+    print("error", u.exc_type.__name__, u.object is None)
+
+def invoke(c):
+    print("called", id(c) == ident)
+    raise error
+
+class Module:
+    def __getattr__(self, name):
+        if name != "_warn_unawaited_coroutine":
+            return getattr(warnings, name)
+        if stage == "lookup":
+            raise error
+        return invoke
+
+sys.unraisablehook = report
+for stage in ("lookup", "call"):
+    for error in (RuntimeWarning, Derived, UserWarning, ValueError, AttributeError):
+        print(stage, error.__name__)
+        with warnings.catch_warnings(record=True) as bag:
+            warnings.simplefilter("always")
+            sys.modules["warnings"] = Module()
+            c = f()
+            ident = id(c)
+            del c
+            sys.modules["warnings"] = warnings
+            print([(w.category.__name__, w.filename, w.lineno, id(w.source) == ident) for w in bag])

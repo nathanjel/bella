@@ -1,0 +1,64 @@
+import warnings
+import weakref
+import sys
+
+class Arg:
+    def __del__(self):
+        print("arg")
+
+async def f(x):
+    print("body")
+
+def keep(c):
+    print("keep", c.cr_state)
+    held.append(c)
+
+def hook(u):
+    print(u.exc_type.__name__, u.exc_traceback is u.exc_value.__traceback__)
+
+def fails(c):
+    raise ArithmeticError
+
+sys.unraisablehook = hook
+held = []
+with warnings.catch_warnings(record=True) as caught:
+    warnings.simplefilter("always")
+    c = f(Arg())
+    ref = weakref.ref(c, lambda _: print("weak"))
+    c.__qualname__ = "other"
+    del c
+    print(caught[0].message, ref() is None)
+    try:
+        caught.pop().source.send(None)
+    except StopIteration:
+        print("returned")
+    warnings._warn_unawaited_coroutine = keep
+    f(Arg())
+    held.clear()
+    del warnings._warn_unawaited_coroutine
+    f(Arg())
+    warnings._warn_unawaited_coroutine = fails
+    f(Arg())
+    print([(w.lineno, w.source.cr_state) for w in caught])
+    caught.clear()
+    warnings.simplefilter("error")
+    f(Arg())
+print("done")
+import gc
+import warnings
+
+async def fresh():
+    pass
+
+def helper(coro):
+    print(gc.is_finalized(coro))
+    kept.append(coro)
+kept = []
+warnings._warn_unawaited_coroutine = helper
+fresh()
+print(gc.is_finalized(kept.pop()))
+loop = [fresh()]
+loop.append(loop)
+del loop
+gc.collect()
+print(gc.is_finalized(kept.pop()))

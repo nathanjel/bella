@@ -1,0 +1,9 @@
+import sys, warnings
+async def f(): pass
+def go():
+    try:
+        c=f()
+        sys.exit()
+    finally:
+        print("finally")
+go()

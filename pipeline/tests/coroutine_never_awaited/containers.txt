@@ -1,0 +1,24 @@
+import warnings
+async def f():
+    pass
+class Holder:
+    pass
+
+with warnings.catch_warnings(record=True) as bag:
+    warnings.simplefilter("always")
+    for action in ("replace", "delete"):
+        for key in ("item", "attr"):
+            owner = Holder()
+            if key == "item":
+                table = [f()]
+                if action == "delete":
+                    del table[0]
+                else:
+                    table[0] = None
+            else:
+                owner.c = f()
+                if action == "delete":
+                    del owner.c
+                else:
+                    owner.c = None
+            print(action, key, len(bag), bag[-1].filename, bag[-1].lineno)

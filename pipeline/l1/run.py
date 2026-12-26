@@ -40,11 +40,39 @@ def _refuse(message: str, prefix: str = "bella-eval1: unsupported") -> int:
     return REFUSED
 
 
+def _compiler_warnings(startup: list[str]) -> dict[str, types.ModuleType]:
+    """Give the compiler its own warnings module and filter version.
+
+    Every catch_warnings and simplefilter used to compile host code would
+    otherwise advance the C accelerator's counter. It is interpreter-wide:
+    reimporting warnings cannot undo a single increment. Keep the compiler's
+    counter in its Python module, including when lowering a later import.
+    """
+    from functools import partial
+
+    saved: dict[str, types.ModuleType] = {name: sys.modules.pop(name) for name in ("warnings", "_py_warnings") if name in startup}
+    options = sys.warnoptions
+    try:
+        # Startup has already applied these to the native filters.
+        sys.warnoptions = []
+        import warnings
+        implementation = sys.modules["_py_warnings"]
+    finally:
+        sys.warnoptions = options
+    host: Any = warnings
+    host._filters_mutated_lock_held = implementation._filters_mutated_lock_held
+    host.catch_warnings = partial(host.catch_warnings, module=host)
+    return saved
+
+
 def main(argv: list[str], level: int = 1, startup: list[str] | None = None) -> int:
     """`level` 2 runs the program through L2 and eval2 (pipeline/l2/run.py) instead of eval1."""
+    startup = STARTUP if startup is None else startup
+    saved_warnings = _compiler_warnings(startup)
     sys.path.insert(0, str(ROOT))
     import importlib.machinery
 
+    from pipeline.l1 import coroutines
     from pipeline.l1.eval1 import Interpreter
     from pipeline.l1.frontend import lower
     from pipeline.l1.grammar import DialectError, Refused, Unsupported
@@ -139,6 +167,13 @@ def main(argv: list[str], level: int = 1, startup: list[str] | None = None) -> i
     sys.argv = list(argv)
     if sys.path and not sys.flags.safe_path:
         sys.path[0] = str(path.resolve().parent)       # run.py's directory was there
+    needs_sites = coroutines.needs_sites(program)
+    if needs_sites:
+        # Collect the frontend's cycles before allocating __main__. Keeping
+        # the module and its contents in the same generation matters to the
+        # order of the host's exit collection (including unawaited warnings).
+        import gc
+        gc.collect()
     main_module = types.ModuleType("__main__")
     main_module.__dict__["__builtins__"] = __import__("builtins")
     main_module.__file__ = str(path.resolve())
@@ -146,7 +181,13 @@ def main(argv: list[str], level: int = 1, startup: list[str] | None = None) -> i
     sys.modules["__main__"] = main_module
     for name in blocked:
         sys.modules[name] = None  # type: ignore[assignment]  # D-20: absent in phase 1, as the replay blocks it
-    system.activate(STARTUP if startup is None else startup)   # start-up's imports already see D-20's omissions (G6 2.7.4)
+    sys.modules.pop("warnings", None)
+    sys.modules.pop("_py_warnings", None)
+    sys.modules.update(saved_warnings)
+    coroutines.install_depth_hooks()
+    system.activate(startup)   # start-up's imports already see D-20's omissions (G6 2.7.4)
+    if needs_sites:
+        coroutines.enabled = True
     sys.setrecursionlimit(max(sys.getrecursionlimit(), 20000))
     status = _run_program(interp, program if level == 1 else lowered, main_module, system, unsupported)
     if level == 2:
@@ -166,10 +207,15 @@ def main(argv: list[str], level: int = 1, startup: list[str] | None = None) -> i
 
 def _run_program(interp: Any, module: Any, main_module: types.ModuleType, system: Any, unsupported: str) -> int:
     """The program's body under the evaluator, and the status it ends with, as `python program.py` ends."""
+    from pipeline.l1 import coroutines
     from pipeline.l1.grammar import Refused, Unsupported   # main imported it, with the repository on the path
     try:
         interp.run_in(module, main_module.__dict__)
     except SystemExit as exc:
+        # Let the host release the exit traceback after the launcher's
+        # frames have unwound, before running atexit.
+        if coroutines.enabled:
+            raise
         code = exc.code
         if code is None or isinstance(code, int):
             return code or 0
@@ -181,6 +227,11 @@ def _run_program(interp: Any, module: Any, main_module: types.ModuleType, system
         return _refuse(str(exc), unsupported)
     except BaseException as exc:  # noqa: BLE001  # the program's uncaught exception ends it, as in CPython
         sys.stdout.flush()
+        if coroutines.enabled:
+            # _PyErr_PrintEx holds the traceback through the exit callbacks.
+            sys.last_exc = sys.last_value = exc
+            sys.last_type = type(exc)
+            sys.last_traceback = exc.__traceback__
         system.deactivate()                             # the host's traceback, warnings, linecache
         if os.environ.get("BELLA_EVAL1_TRACEBACK"):     # development: eval1's own frames too
             traceback.print_exc()

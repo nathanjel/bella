@@ -386,6 +386,11 @@ EntryHit search_entry(const std::string& entry, const std::string& name) {
 }
 void search_changed_path(const Str* name, const Compiled* compiled) {
     Obj path = dict_get(sys_module()->dict, Obj::of(BELLA_NAME("path")));
+    // finalize_modules_delete_special clears path before last_traceback, then
+    // meta_path. PathFinder._get_spec cannot iterate None in this interval.
+    // _py_warnings._formatwarnmsg_impl catches that error from linecache.
+    if (path == None() && interpreter_finalizing())
+        raise_new("TypeError", "'NoneType' object is not iterable");
     if (!path.is_unset() && sys_path_as_started(path)) return;
     auto stop = [&](const std::string& why) {
         throw NotImplemented("importing '" + name->text + "' with sys.path as the program changed it: " + why + " (spec section 8)");
@@ -1597,7 +1602,8 @@ Obj warning_function(bool explicitly) {
 void fill_warnings(Module* m) {
     fill_in_python(m, "_warnings", "_warnings", prelude_warnings::module_body,
                    {{"_bella_refuse", i_bella_refuse}, {"_tp_name", i_tp_name}, {"_number_index", i_number_index}, {"_frame", i_warnings_frame}, {"_quiet_callers", i_warnings_quiet_callers},
-                    {"_bella_shutting_down", i_bella_shutting_down}, {"_bella_import_if_held", i_bella_import_if_held},
+                    {"_bella_finalizing", [](Obj, Args) { return Ref::steal(boolean(interpreter_finalizing())); }},
+                    {"_bella_import_if_held", i_bella_import_if_held},
                     {"_find_source_encoding", i_find_source_encoding}, {"_fd_seek", i_fd_seek}, {"_bella_holds", i_bella_holds}});
     warning_hooks().warn = Ref::share(dict_get(m->dict, Obj::of(BELLA_NAME("warn"))));
     warning_hooks().warn_explicit = Ref::share(dict_get(m->dict, Obj::of(BELLA_NAME("warn_explicit"))));

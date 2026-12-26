@@ -1,0 +1,25 @@
+import sys, atexit, os, gc, warnings
+from functools import partial
+
+class Before:
+    __del__ = staticmethod(partial(os.write, 2, b"first\n"))
+class After:
+    __del__ = staticmethod(partial(os.write, 2, b"second\n"))
+class Arg:
+    __del__ = staticmethod(partial(os.write, 2, b"arg\n"))
+
+async def f(x):
+    pass
+
+def go():
+    local = f(Arg())
+    raise ValueError
+
+gc.disable()
+atexit.register(print, "callback", file=sys.stderr)
+a = Before()
+b = After()
+try:
+    go()
+finally:
+    print("finally", file=sys.stderr)

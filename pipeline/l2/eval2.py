@@ -39,9 +39,9 @@ from dataclasses import dataclass, field
 from opcode import opmap
 from typing import Any
 
-from pipeline.l1 import eval1 as E1
+from pipeline.l1 import coroutines, eval1 as E1
 from pipeline.l1.grammar import Refused, Unsupported
-from pipeline.l1.staged import flags_of
+from pipeline.l1.staged import compilers_own_warnings, flags_of
 from pipeline.l2 import grammar as G
 from pipeline.l2.resolve import moved_on_use, synthetic_unwind
 from pipeline.l2.wf import _operands, _statement_lists
@@ -115,6 +115,7 @@ class _Runtime:
     await_operand = staticmethod(E1.await_operand)
     async_turn = staticmethod(E1.async_turn)
     async_iter = staticmethod(E1.async_iter)
+    callee = staticmethod(coroutines.callee)
 
     @staticmethod
     def check_type(value: object, t: str, where: str, place: str) -> None:
@@ -151,12 +152,18 @@ class _Runtime:
         raise NameError(f"name '{name}' is not defined", name=name)
 
     def sg(self, name: str, value: Any) -> None:
-        self.G[name] = value
+        if coroutines.enabled:
+            coroutines.at_site(coroutines.store)(self.G, name, value)
+        else:
+            self.G[name] = value
 
     def dg(self, name: str) -> None:
         if name not in self.G:
             raise NameError(f"name '{name}' is not defined", name=name)
-        del self.G[name]
+        if coroutines.enabled:
+            coroutines.at_site(coroutines.delete)(self.G, name)
+        else:
+            del self.G[name]
 
     def ln(self, ns: Any, name: str) -> Any:
         """LOAD_NAME: the namespace mapping (a KeyError means absent), then globals, builtins."""
@@ -171,13 +178,19 @@ class _Runtime:
         return self.lg(name)
 
     def sn(self, ns: Any, name: str, value: Any) -> None:
-        ns[name] = value
+        if coroutines.enabled:
+            coroutines.at_site(coroutines.store)(ns, name, value)
+        else:
+            ns[name] = value
 
     def dn(self, ns: Any, name: str) -> None:
         """DELETE_NAME: any failure is a NameError."""
         failed = False
         try:
-            del ns[name]
+            if coroutines.enabled:
+                coroutines.at_site(coroutines.delete)(ns, name)
+            else:
+                del ns[name]
         except Exception:  # noqa: BLE001
             failed = True
         if failed:
@@ -229,7 +242,7 @@ class _Runtime:
 
     @staticmethod
     def next(it: Any) -> Any:
-        return _iter_next(it, END)
+        return coroutines.callee(_iter_next)(it, END) if coroutines.enabled else _iter_next(it, END)
 
     @staticmethod
     def inplace(op: str, a: Any, b: Any) -> Any:
@@ -552,7 +565,10 @@ class _Translator:
                 parts += [f"{k}={given(len(args) + j, v)}" for j, (k, v) in enumerate(kw)]
                 if method:                       # after a method load: its object first, unless the load emptied it
                     plain = self.call(a(f), parts[1:], code, callee=given(-1, f))
-                    return f"({plain} if {a(args[0])} is {R}.NULL else {given(-1, f)}({', '.join(parts)}))"
+                    direct = given(-1, f)
+                    if coroutines.enabled:
+                        direct = f"{R}.callee({direct})"
+                    return f"({plain} if {a(args[0])} is {R}.NULL else {direct}({', '.join(parts)}))"
                 return self.call(a(f), parts, code, callee=given(-1, f))
             case G.CallEx(f, args, kwargs, moved):
                 # a moved tuple or dict is handed over: the host's CALL_FUNCTION_EX then holds its only reference
@@ -629,6 +645,8 @@ class _Translator:
         hidden = self.atom(G.Const(_hidden(code)))
         special = " or ".join(f"{f} is {RESERVED}h{i}" for i in range(len(_HOST_STATE)))
         state = f"{RESERVED}R.host_state({', '.join([f, ns, f'{RESERVED}locals_()', hidden, *parts])})"
+        if coroutines.enabled:
+            callee = f"{RESERVED}R.callee({callee or f})"
         return f"({state} if ({special}) else {callee or f}({', '.join(parts)}))"
 
     # code objects ------------------------------------------------------------------------------
@@ -1222,7 +1240,10 @@ def _check_slots(code: types.CodeType, codes: dict[str, G.Code], unchecked: froz
     taken = {*code.co_cellvars, *code.co_freevars}
     public = {p.name: p.public for p in l2.params if p.public is not None and p.public != p.name and p.public not in taken}
     varnames = tuple(public.get(n, n) for n in code.co_varnames) if public else code.co_varnames
-    return code.replace(co_consts=consts, co_name=l2.name, co_qualname=l2.qualname, co_varnames=varnames)
+    public_code = code.replace(co_consts=consts, co_name=l2.name, co_qualname=l2.qualname, co_varnames=varnames)
+    # An imported module may define the first coroutine after the caller was translated.
+    coroutines.register(public_code, bool(dict(l2.meta).get("inlined")))
+    return public_code
 
 
 def compile_module(m: G.Module, refused: dict[str, str] | None = None, audit: bool = False) -> tuple[_Compiled, str]:
@@ -1235,7 +1256,9 @@ def compile_module(m: G.Module, refused: dict[str, str] | None = None, audit: bo
     source = "\n".join(tr.out.lines) + "\n"
     # the translation's own text: what its compiler would warn of is the translation's (a folded constant written as a
     # literal beside `is`), never the program's, whose warnings its own text gives (C-8-19)
-    with warnings.catch_warnings(module=warnings):   # the host's own: under `--modules closure` sys.modules has the program's, or none
+    # the host's own module, and in the place where the host's C looks for the filters: sys.modules has the program's
+    # (another object since the launcher keeps the compiler's apart; its own under `--modules closure`), or none
+    with compilers_own_warnings(), warnings.catch_warnings(module=warnings):
         warnings.simplefilter("ignore", SyntaxWarning)
         try:
             tree = ast.parse(source)

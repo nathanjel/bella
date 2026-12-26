@@ -1,0 +1,61 @@
+import gc
+import sys
+import warnings
+
+class Pause:
+    def __await__(self):
+        yield "token"
+
+async def f():
+    if state == "suspended":
+        await Pause()
+
+def error(u):
+    print("error", u.exc_type.__name__, u.object is None)
+
+def die(state, way):
+    c = f()
+    if state == "closed":
+        c.close()
+    elif state == "wrapped":
+        c = c.__await__()
+    elif state == "rejected":
+        try:
+            c.send(1)
+        except TypeError:
+            pass
+    elif state != "fresh":
+        try:
+            if state == "thrown":
+                c.throw(KeyError())
+            elif state == "next":
+                next(c.__await__())
+            else:
+                c.send(None)
+        except (KeyError, StopIteration):
+            pass
+    if way == "del":
+        del c
+    elif way == "store":
+        c = None
+    elif way == "pop":
+        box = [c]
+        del c
+        box.pop()
+    elif way == "cycle":
+        box = [c]
+        box.append(box)
+        del c, box
+        gc.collect()
+
+sys.unraisablehook = error
+gc.disable()
+for state in ("fresh", "closed", "sent", "suspended", "wrapped", "next", "thrown", "rejected"):
+    for way in ("del", "store", "pop", "cycle", "return"):
+        for action in ("always", "default", "ignore", "error", "module", "once"):
+            print(state, way, action)
+            with warnings.catch_warnings(record=True) as caught:
+                warnings.simplefilter(action)
+                for _ in range(2):
+                    die(state, way)
+                print([(w.lineno, w.category.__name__, w.source.cr_state) for w in caught])

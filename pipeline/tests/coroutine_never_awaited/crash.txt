@@ -1,0 +1,6 @@
+import warnings
+async def f(): pass
+def go():
+    c=f()
+    raise ValueError
+go()

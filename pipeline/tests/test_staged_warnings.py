@@ -64,3 +64,35 @@ def test_staged_warnings_leaving_finally(mode: str) -> None:
                 else:
                     assert [(w.category.__name__, str(w.message), w.lineno) for w in seen] == (
                         [] if action == "ignore" else [(category, message, line)])
+
+
+RECORDED = '''\
+import warnings
+with warnings.catch_warnings(record=True) as seen:
+    warnings.simplefilter("always")
+    print("eval", eval("1 is 1", globals()), len(seen))
+    print("eval", eval("1 is 1", globals()), len(seen))
+    import helper_mod
+    for w in seen:
+        print(w.category.__name__, str(w.message)[:40], str(w.filename).rsplit("/", 1)[-1], w.lineno)
+    print("records", len(seen), helper_mod.value)
+'''
+
+
+@pytest.mark.parametrize("level", ["l1", "l2"])
+def test_an_evaluators_own_compiles_do_not_warn_the_program(level: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The launcher keeps the compiler's `warnings` module apart from the program's (pipeline/l1/run.py), and the
+    host's C finds the filters in sys.modules. A host compile an evaluator makes while the program runs (the staged
+    texts, lowered at the first staged call; the second evaluator's translation of a module at its import) must still
+    be silent: under a recorder the first evaluator gave C-8-33 fourteen records for one, and the second gave an
+    imported module's warning twice."""
+    monkeypatch.delenv("BELLA_ORACLE", raising=False)
+    (tmp_path / "helper_mod.py").write_text("value = 1 is 1\nword = '\\q'\n", encoding="utf-8")
+    source = tmp_path / "prog.py"
+    source.write_text(RECORDED, encoding="utf-8")
+    env = dict(os.environ, PYTHONHASHSEED="0", PYTHONDONTWRITEBYTECODE="1")
+    env.pop("BELLA_ORACLE", None)
+    want = subprocess.run([sys.executable, "-s", str(source)], cwd=tmp_path, env=env, capture_output=True, check=True)
+    runner = Path(__file__).resolve().parents[1] / level / "run.py"
+    got = subprocess.run([sys.executable, "-s", str(runner), str(source)], cwd=tmp_path, env=env, capture_output=True, check=False)
+    assert want.stdout.count(b"\n") == 7 and (got.returncode, got.stdout, got.stderr) == (0, want.stdout, want.stderr)

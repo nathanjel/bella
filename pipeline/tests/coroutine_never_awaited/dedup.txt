@@ -1,0 +1,8 @@
+import sys
+async def f(): pass
+def a(): return f()
+def b(): return f()
+sys.set_coroutine_origin_tracking_depth(2)
+for make in (a,b,a):
+    make()
+print('warnings' in sys.modules)

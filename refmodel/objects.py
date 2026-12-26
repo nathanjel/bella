@@ -2958,10 +2958,14 @@ def make_descriptor_class(
     return RefClass(name, (), attrs=attrs)
 
 
-def coroutine_classes(heap: Heap, slots: tuple[str, ...]) -> tuple[RefClass, RefClass]:
+def coroutine_classes(heap: Heap, slots: tuple[str, ...],
+                      finalize: Callable[[RefObject], None] | None = None) -> tuple[RefClass, RefClass]:
     """The unsuspended frame visits slots forwards and releases backwards. The wrapper's
-    single edge keeps the entire frame alive until the driver or the frame lets go."""
-    frame = RefClass("coroutine", slots=slots, hidden=slots, release=slots[::-1], heap=heap, static=True)
+    single edge keeps the entire frame alive until the driver or the frame lets go.
+    A finalizer can record the unstarted coroutine as a warning's source. The frame
+    then keeps its arguments until it resumes, closes or dies a second time."""
+    attrs = {"__del__": finalize} if finalize is not None else {}
+    frame = RefClass("coroutine", attrs=attrs, slots=slots, hidden=slots, release=slots[::-1], heap=heap, static=True)
     owner = ("coroutine",)
     driver = RefClass("coroutine_wrapper", slots=owner, hidden=owner, release=owner, heap=heap, static=True)
     return frame, driver

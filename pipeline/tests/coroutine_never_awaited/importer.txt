@@ -1,0 +1,4 @@
+import mod_async
+
+c = mod_async.f()
+del c

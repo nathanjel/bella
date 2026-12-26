@@ -13,10 +13,13 @@ functions stop the program, as in the replay.
 from __future__ import annotations
 
 import __future__
+import contextlib
 import io
 import marshal
+import sys
 import tokenize
 import warnings
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -54,6 +57,25 @@ def source_text(kind: str, source: str | bytes) -> str:
     return text.lstrip(" \t") if kind == "eval" else text
 
 
+@contextlib.contextmanager
+def compilers_own_warnings() -> Iterator[None]:
+    """For the span of a host compile, the compiler's own `warnings` module where the host's C looks for the filters
+    (`sys.modules`). The launcher gives the program another module object than the compiler's (pipeline/l1/run.py),
+    and the texts are lowered at the program's first staged call: a filter set on the compiler's module alone would
+    not reach the warnings the host's compiler gives, and they would go to the program, to its recorder if it has one
+    (C-8-33). The program's module and the filters' version are left as they are."""
+    absent = object()
+    held = sys.modules.get("warnings", absent)
+    sys.modules["warnings"] = warnings
+    try:
+        yield
+    finally:
+        if held is absent:
+            sys.modules.pop("warnings", None)
+        else:
+            sys.modules["warnings"] = held  # type: ignore[assignment]
+
+
 class Staged:
     def __init__(self, artefacts: list[Path]) -> None:
         self.texts: dict[tuple[str, str, str | bytes], tuple[int, L.Module | str]] = {}
@@ -89,7 +111,7 @@ class Staged:
     def _lower(kind: str, source: str | bytes, flags: int) -> L.Module | str:
         """The text as L1, or why it does not lower (a refusal when it is reached)."""
         try:
-            with warnings.catch_warnings():
+            with compilers_own_warnings(), warnings.catch_warnings():
                 warnings.simplefilter("ignore", SyntaxWarning)   # given at the call
                 module = lower(source_text(kind, source), "<string>", mode=kind, inherit_future=features(flags))
             check(module, frozenset({"__file__"}), strict=False)

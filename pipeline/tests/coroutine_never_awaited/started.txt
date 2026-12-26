@@ -1,0 +1,36 @@
+import gc
+import sys
+import warnings
+
+class Pause:
+    def __await__(self):
+        yield 1
+
+async def work(box, fail):
+    try:
+        await Pause()
+    finally:
+        print("finally", fail)
+        if fail:
+            raise ValueError
+
+def report(u):
+    print("error", u.exc_type.__name__, u.object is None)
+
+gc.disable()
+sys.unraisablehook = report
+for path in ("drop", "cycle", "explicit"):
+    for fail in (False, True):
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            box = []
+            c = work(box, fail)
+            print(path, fail, c.send(None))
+            if path == "cycle":
+                box.append(c)
+            elif path == "explicit":
+                c.__del__()
+                print(c.cr_state)
+            del c, box
+            gc.collect()
+            print("after", len(caught))

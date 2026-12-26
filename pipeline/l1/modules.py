@@ -33,7 +33,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
-from pipeline.l1 import grammar as L
+from pipeline.l1 import coroutines, grammar as L
 from pipeline.l1.frontend import lower
 from pipeline.l1.grammar import DialectError, Refused, Unsupported
 from pipeline.l1.wf import WellFormednessError, check
@@ -71,6 +71,9 @@ def eval1_loader(system: ModuleSystem, fullname: str, path: Path) -> importlib.m
 
     def exec_module(module: types.ModuleType) -> None:
         lowered = system.lowered(path)
+        if not coroutines.enabled and coroutines.needs_sites(lowered):
+            # The first async definition can be in an imported module.
+            coroutines.enabled = True
         # exec() of a module's code gives its globals __builtins__ (the builtins dict)
         module.__dict__.setdefault("__builtins__", vars(__import__("builtins")))
         system.interp.run_in(lowered, module.__dict__)

@@ -1,0 +1,12 @@
+import sys, warnings, atexit
+async def f(): pass
+def hook(c):
+    print("hook", c.__qualname__, sys.is_finalizing(), sys.path is None, sys.last_exc is None, sys.last_traceback is None, file=sys.stderr)
+def stop():
+    print("callback", sys.is_finalizing(), sys.path is None, sys.last_exc is None, sys.last_traceback is None, file=sys.stderr)
+atexit.register(stop)
+warnings._warn_unawaited_coroutine=hook
+def go():
+    local=f()
+    raise ValueError
+go()

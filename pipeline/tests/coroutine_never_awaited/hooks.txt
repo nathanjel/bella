@@ -1,0 +1,33 @@
+import sys
+import warnings
+
+async def f():
+    pass
+
+helper = warnings._warn_unawaited_coroutine
+original = helper is vars(warnings)["_warn_unawaited_coroutine"]
+print("lookup", original)
+del warnings._warn_unawaited_coroutine
+print(hasattr(warnings, "_warn_unawaited_coroutine"))
+warnings._warn_unawaited_coroutine = helper
+
+def replace(c):
+    print("custom", c.__qualname__, c.cr_origin)
+
+def drop():
+    c = f()
+    del c
+
+warnings._warn_unawaited_coroutine = replace
+print(warnings._warn_unawaited_coroutine is replace)
+sys.set_coroutine_origin_tracking_depth(2)
+drop()
+warnings._warn_unawaited_coroutine = helper
+sys.set_coroutine_origin_tracking_depth(0)
+with warnings.catch_warnings(record=True) as caught:
+    c = f()
+    c.__del__()
+    print("explicit", caught[-1].source is c, caught[-1].lineno, c.cr_state)
+    c.close()
+    drop()
+    print([w.lineno for w in caught])

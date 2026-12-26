@@ -2307,6 +2307,8 @@ Module* make_sys(int argc, char** argv) {
     put_builtin(d, "_getframemodulename", sys_getframemodulename);
     put_builtin(d, "_getframe", sys_getframe);
     put(d, "maxsize", int_from_i64(INT64_MAX).get());
+    put_builtin(d, "get_coroutine_origin_tracking_depth", sys_get_coroutine_origin_tracking_depth);
+    put_builtin(d, "set_coroutine_origin_tracking_depth", sys_set_coroutine_origin_tracking_depth);
     put_builtin(d, "getrecursionlimit", sys_getrecursionlimit);
     put_builtin(d, "get_lazy_imports", sys_get_lazy_imports);
     put_builtin(d, "get_lazy_imports_filter", sys_get_lazy_imports_filter);
@@ -2523,12 +2525,12 @@ constexpr AbsentByEntry ABSENT_BY_ENTRY[] = {
     {"sys:_setprofileallthreads", TRACING}, {"sys:_settraceallthreads", TRACING},
     {"sys:activate_stack_trampoline", TRAMPOLINE}, {"sys:addaudithook", AUDIT}, {"sys:call_tracing", TRACING},
     {"sys:deactivate_stack_trampoline", TRAMPOLINE}, {"sys:get_asyncgen_hooks", ASYNC_HOOKS},
-    {"sys:get_coroutine_origin_tracking_depth", ASYNC_HOOKS}, {"sys:getallocatedblocks", REFCOUNT},
+    {"sys:getallocatedblocks", REFCOUNT},
     {"sys:getprofile", TRACING}, {"sys:getrefcount", REFCOUNT}, {"sys:gettrace", TRACING},
     {"sys:getunicodeinternedsize", REFCOUNT}, {"sys:is_remote_debug_enabled", REMOTE_DEBUG},
     {"sys:is_stack_trampoline_active", TRAMPOLINE}, {"sys:lazy_modules", START_LAZY}, {"sys:monitoring", TRACING},
     {"sys:path_hooks", IMPORT_CUSTOMISATION}, {"sys:remote_exec", REMOTE_DEBUG}, {"sys:set_asyncgen_hooks", ASYNC_HOOKS},
-    {"sys:set_coroutine_origin_tracking_depth", ASYNC_HOOKS}, {"sys:set_lazy_imports", IMPORT_CUSTOMISATION},
+    {"sys:set_lazy_imports", IMPORT_CUSTOMISATION},
     {"sys:set_lazy_imports_filter", IMPORT_CUSTOMISATION}, {"sys:setprofile", TRACING}, {"sys:settrace", TRACING},
     {"traceback:tb_frame", FRAMES},       {"traceback:tb_lasti", BYTECODE},
 };
@@ -3010,6 +3012,17 @@ Ref i_class_fullname(Obj, Args a) {              // %N: PyType_GetFullyQualified
     positional_only(a, "_class_fullname", 1, 1);
     if (!is_kind(a.pos(0), Kind::Class)) raise_new("TypeError", "_class_fullname: a class is wanted");
     return str_new(fully_qualified_name(static_cast<ClassObject*>(a.pos(0).object())));
+}
+
+// GET_WARNINGS_ATTR with try_import=1. Use the same private namespace and
+// import policy (D-27) as the warning machinery. Once finalizing, only look
+// in sys.modules, even during the first collection before modules are cleared.
+Ref unawaited_hook() {
+    Dict* ns = as_function(warning_function(false))->module->dict;
+    Obj lookup = dict_get(ns, Obj::of(BELLA_NAME("_unawaited_hook")));
+    Ref fn = invoke(lookup, {});
+    if (fn.get() == dict_get(ns, Obj::of(BELLA_NAME("_ABSENT")))) return Ref{};
+    return fn;
 }
 // _frame(n) for the _warnings prelude (setup_context): the n-th frame above the one that called into the prelude, as
 // (globals, filename, lineno), or None past the outermost; a prelude's own frames are not on the chain, as C functions' are not

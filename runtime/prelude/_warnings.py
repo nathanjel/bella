@@ -20,7 +20,7 @@ try:
     _frame                                       # noqa: B018  # the frame n callers above the one calling into this module: (globals, filename, lineno), or None
     _quiet_callers                               # noqa: B018  # the frames of a Python module that stands for a C module, with no frame of the program's between them and here
     _unpack_keywords                             # noqa: B018  # _PyArg_UnpackKeywords
-    _bella_shutting_down                         # noqa: B018  # _Py_IsInterpreterFinalizing
+    _bella_finalizing                         # noqa: B018  # _Py_IsInterpreterFinalizing
     _bella_import_if_held                        # noqa: B018  # (importer, name): importer(name), where a module of that name the program does not hold is not found
     _find_source_encoding                        # noqa: B018  # (fd, filename, io): _PyTokenizer_FindEncodingFilename's answer or None, and whether it left an error set
     _fd_seek                                     # noqa: B018  # lseek(fd, offset, SEEK_SET) worked
@@ -63,7 +63,7 @@ except NameError:
             return None
         return (f.f_globals, f.f_code.co_filename, f.f_lineno)
 
-    def _bella_shutting_down() -> bool:
+    def _bella_finalizing() -> bool:
         import sys as _s
         return _s.is_finalizing()
 
@@ -107,7 +107,7 @@ _state: dict[str, object] = {"filters": filters, "once_registry": _onceregistry,
 
 
 def _warnings_attr(name: str, try_import: bool) -> object:   # get_warnings_attr: the warnings module's attribute, or _ABSENT
-    if try_import and not _bella_shutting_down():   # "don't try to import after the start of the Python finalization"
+    if try_import and not _bella_finalizing():   # "don't try to import after the start of the Python finalization"
         try:                                     # PyImport_Import. A program that holds no `warnings` module has none to find: the
             wm = _bella_import_if_held(__import__, "warnings")   # import fails as for a module that is not installed (D-27)
         except ImportError:
@@ -117,6 +117,86 @@ def _warnings_attr(name: str, try_import: bool) -> object:   # get_warnings_attr
         if wm is None:
             return _ABSENT
     return getattr(wm, name, _ABSENT)
+
+
+# A closure without warnings (D-27) still needs the Python helper's text:
+# the *whole message* is the filter input and part of the registry key.
+# A program blocking the import, deleting the helper or replacing the
+# module gets the C fallback instead, as does a late shutdown warning.
+def _unawaited_hook() -> object:
+    hook = _warnings_attr("_warn_unawaited_coroutine", True)
+    if hook is _ABSENT and not _bella_finalizing() and "warnings" not in sys.modules and not _bella_holds("warnings"):
+        return _warn_without_library
+    return hook
+
+
+_origin_lines: dict[str, list[str]] = {}
+
+
+def _origin_line(filename: str, lineno: int) -> str:
+    # linecache.getline without a loader or module_globals. As in updatecache,
+    # keep the lines of a file once read. A missing file is tried again.
+    if not filename or (filename.startswith("<") and filename.endswith(">")):
+        return ""
+    if filename not in _origin_lines:
+        paths = [filename]
+        if not filename.startswith("/"):
+            for directory in sys.path:
+                if issubclass(type(directory), str) and directory:   # os.fspath's test of a str (PyUnicode_Check)
+                    paths.append(directory.rstrip("/") + "/" + filename)
+        for path in paths:
+            try:
+                raw = _io.open(path, "rb")
+            except (OSError, ValueError):
+                continue
+            try:
+                encoding, failed = _find_source_encoding(raw.fileno(), path, _io)
+                if failed or not _fd_seek(raw.fileno(), 0):
+                    return ""
+                # tokenize.open consumes a UTF-8 signature before the first line.
+                if raw.read(3) != b"\xef\xbb\xbf":
+                    raw.seek(0)
+                text = _io.TextIOWrapper(raw, "utf-8" if encoding is None else encoding)
+                try:
+                    _origin_lines[filename] = text.readlines()
+                finally:
+                    text.close()
+            except (OSError, UnicodeDecodeError, SyntaxError):
+                return ""
+            finally:
+                raw.close()
+            break
+    lines = _origin_lines.get(filename)
+    return lines[lineno - 1].strip() if lines and 1 <= lineno <= len(lines) else ""
+
+
+def _warn_without_library(coro: object) -> None:
+    # _py_warnings._warn_unawaited_coroutine and traceback.format_list for
+    # (filename, line, name, source) tuples, with StackSummary's cutoff of 3.
+    message = f"coroutine '{coro.__qualname__}' was never awaited"  # type: ignore[attr-defined]
+    origin: tuple[tuple[str, int, str], ...] | None = coro.cr_origin  # type: ignore[attr-defined]
+    if origin is not None:
+        parts = [message, "Coroutine created at (most recent call last)"]
+        end = len(origin)
+        while end:
+            filename, lineno, name = origin[end - 1]
+            start = end - 1
+            while start and origin[start - 1] == origin[end - 1]:
+                start -= 1
+            source = _origin_line(filename, lineno)
+            if filename.startswith("<stdin-") and filename.endswith(">"):
+                filename = "<stdin>"
+            for _ in range(min(end - start, 3)):
+                parts.append(f'  File "{filename}", line {lineno}, in {name}')
+                if source:
+                    parts.append("    " + source)
+            more = end - start - 3
+            if more > 0:
+                times = "time" if more == 1 else "times"
+                parts.append(f"  [Previous line repeated {more} more {times}]")
+            end = start
+        message = "\n".join(parts)
+    warn(message, RuntimeWarning, 1, coro)  # prelude frames are invisible to _setup_context
 
 
 def _acquire_lock(*args: object, **kwds: object) -> None:
@@ -319,7 +399,7 @@ def _show_warning(filename: object, lineno: int, text: object, category: object,
             pass
         return
     assert issubclass(type(filename), str)
-    if _bella_shutting_down():
+    if _bella_finalizing():
         return
     try:
         _display_source_line(f_stderr, filename, lineno)
