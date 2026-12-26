@@ -131,6 +131,8 @@ C-3-96_the_containers_repr.py
 C-3-97_plain_missing_names.py
 C-3-98_operator_turns.py
 C-3-99_class_making_order.py
+C-3-130_async_with.py
+C-3-131_async_for.py
 C-6-01_int_exactness.py
 C-6-02_float_int_exact_comparison.py
 C-6-03_container_order.py
@@ -359,6 +361,7 @@ C-9-24_locals_of_each_scope_and_their_snapshots.py
 C-9-25_paired_reads_of_locals.py
 C-9-26_a_local_checked_handed_and_left.py
 C-9-27_a_local_that_is_always_assigned.py
+C-9-28_coroutine_never_awaited.py
 X-4-01_eval_rejected.py
 X-4-02_set_lazy_imports_rejected.py
 X-4-03_second_builtin_module_rejected.py
