@@ -869,11 +869,13 @@ Ref native_compare(CmpOp op, Obj a, Obj b) {
     }
     if (is_kind(a, Kind::CodeKind) && is_kind(b, Kind::CodeKind)) {   // code_richcompare: == and != only
         if (op != CmpOp::Eq && op != CmpOp::Ne) return Ref::steal(Obj::of(NOTIMPLEMENTED));
-        // a staged compile's code objects compare as the ones CPython made did (the build groups them); a function's
-        // is one per code record, as is CPython's
-        const StagedCompile* s0 = static_cast<CodeObject*>(a.object())->staged;
-        const StagedCompile* s1 = static_cast<CodeObject*>(b.object())->staged;
-        bool eq = a == b || (s0 != nullptr && s1 != nullptr && s0->group == s1->group);
+        // A staged compile has the group the build assigned. A function's
+        // copies share one compiled body, and may differ only in co_flags.
+        auto* left = static_cast<CodeObject*>(a.object());
+        auto* right = static_cast<CodeObject*>(b.object());
+        bool eq = left->staged || right->staged
+            ? left->staged && right->staged && left->staged->group == right->staged->group
+            : left->body == right->body && left->code->flags == right->code->flags;
         return Ref::steal(boolean(eq == (op == CmpOp::Eq)));
     }
     if (is_kind(a, Kind::Cell) && is_kind(b, Kind::Cell)) {   // cell_richcompare: by what they hold, an empty cell before anything else

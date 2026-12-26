@@ -973,7 +973,13 @@ std::int64_t full_hash(Obj v) {
         case Kind::CodeKind: {                   // code_hash mixes the bytecode, which only CPython's code object has
             if (static_cast<CodeObject*>(o)->staged != nullptr)
                 throw NotImplemented("hash() of a code object a staged compile() made (code_hash: its bytecode, E-02)");
-            auto h = pointer_hash(o);            // a function's: one code object per code record, whose == is identity
+            // Equal copies share the original identity hash. The only bit that can differ for one body is
+            // CO_ITERABLE_COROUTINE; code_hash folds the flags in and multiplies on, so a marked copy's hash stands in
+            // no simple relation to the original's, and neither does this one (review A152).
+            auto* c = static_cast<CodeObject*>(o);
+            auto h = pointer_hash(c->body->object.get().object());
+            if (c->code->flags & 0x100)
+                h = static_cast<std::int64_t>((static_cast<std::uint64_t>(h) ^ 0x100) * 1000003ULL);
             return h == -1 ? -2 : h;
         }
         default:

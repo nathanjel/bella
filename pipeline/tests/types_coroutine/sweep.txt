@@ -1,0 +1,62 @@
+import sys, types
+
+def plain(): pass
+def gen(): yield 1
+def other(): yield 2
+async def native(): pass
+async def agen(): yield 1
+lam = lambda: None
+glam = lambda: (yield 1)
+class C:
+    def method(self): yield 4
+    def normal(self): return 5
+    @classmethod
+    def cm(cls): yield 6
+
+def nested(x):
+    def inner(): yield x
+    def peer(): yield x + 1
+    return inner, peer
+inner, peer = nested(7)
+functions = (plain, gen, other, native, agen, lam, glam, C.method, C.normal, C.cm.__func__, inner, peer)
+op, index, key = sys.argv[1:]
+f = functions[int(index)]
+if op == "marked": types.coroutine(f)
+co = f.__code__
+flags = co.co_flags | 256
+try:
+    if op == "assign":
+        if key == "del": del f.__code__
+        elif key == "invalid": f.__code__ = 0
+        elif key == "self": f.__code__ = co
+        elif key == "own":
+            f.__code__ = co.replace(co_flags=flags)
+            print("new", f.__code__ == co, f.__code__ is co)
+            f.__code__ = co
+        elif key == "plain": f.__code__ = plain.__code__
+        elif key == "other": f.__code__ = other.__code__
+        else:
+            donor = functions[int(key)].__code__
+            f.__code__ = donor.replace(co_flags=donor.co_flags | 256)
+        print("assigned", f.__code__ == co, f.__code__ is co)
+    else:
+        kw = {}
+        if op in ("bit", "marked"): kw["co_flags"] = co.co_flags ^ (1 << int(key))
+        elif op == "same": kw["co_flags"] = co.co_flags
+        elif op == "add": kw["co_flags"] = flags
+        elif op in ("single", "pair"):
+            kw[key] = {"co_code": b"", "co_consts": (), "co_names": (), "co_varnames": (),
+                       "co_freevars": (), "co_cellvars": (), "co_filename": "file", "co_name": "gen",
+                       "co_qualname": "gen", "co_linetable": b"", "co_exceptiontable": b""}.get(key, 0)
+            if op == "pair": kw["co_flags"] = flags
+        if op == "alias":
+            change = getattr(co, "replace")
+            copy = change(co_name="alias")
+        elif op == "unbound": copy = types.CodeType.replace(co, co_name="renamed")
+        elif op == "positional": copy = co.replace(flags)
+        elif op == "bad": copy = co.replace(co_flags="flags")
+        elif op == "unknown": copy = co.replace(unknown=0)
+        else: copy = co.replace(**kw)
+        print("copy", copy is co, copy == co, hash(copy) == hash(co), copy.co_flags == flags)
+except (ValueError, TypeError, OverflowError) as exc:
+    print("error", type(exc).__name__)

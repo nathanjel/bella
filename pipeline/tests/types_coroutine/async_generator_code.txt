@@ -1,0 +1,62 @@
+import sys
+import types
+
+@types.coroutine
+def pause():
+    yield "pause"
+
+async def stream():
+    await pause()
+    yield 1
+
+async def other():
+    yield 2
+
+def nested(x):
+    async def inner():
+        yield x
+    return inner
+
+def show(label):
+    print(label, g.ag_code is old, g.ag_code is stream.__code__, g.ag_code.co_flags,
+          stream.__code__.co_flags, g.ag_state, g.ag_await is not None, flush=True)
+
+op = sys.argv[1]
+old = stream.__code__
+g = stream()
+d = g.__anext__()
+print(next(d))
+show("before")
+try:
+    if op == "self":
+        stream.__code__ = g.ag_code
+    elif op == "closure":
+        stream.__code__ = nested(3).__code__
+    elif op == "invalid":
+        stream.__code__ = g
+    elif op == "delete":
+        del stream.__code__
+    elif op == "other":
+        stream.__code__ = other.__code__
+    elif op == "from_marked":
+        stream.__code__ = pause.__code__
+    elif op == "to_marked":
+        pause.__code__ = g.ag_code
+    elif op == "copy":
+        stream.__code__ = g.ag_code.replace()
+    elif op == "same":
+        stream.__code__ = old.replace(co_flags=old.co_flags)
+    elif op == "mark":
+        stream.__code__ = old.replace(co_flags=old.co_flags | 0x100)
+except (ValueError, TypeError) as e:
+    print("error", type(e).__name__)
+show("after")
+try:
+    next(d)
+except StopIteration as e:
+    print("item", e.value)
+show("yield")
+try:
+    next(g.__anext__())
+except StopAsyncIteration:
+    show("end")

@@ -27,7 +27,7 @@ from importlib._bootstrap import _calc___package__, _resolve_name  # type: ignor
 from pathlib import Path
 from typing import Any, cast
 
-from pipeline.l1 import coroutines, grammar as L
+from pipeline.l1 import code_objects, coroutines, grammar as L
 from pipeline.l1.frontend import _BINOPS, _CMPOPS, _UNOPS, lower
 from pipeline.l1.staged import flags_of
 from pipeline.l1.wf import _bound_in, _walrus, check
@@ -138,13 +138,6 @@ def _instance_dict(obj: Any, tp: type) -> Any:
             except AttributeError:
                 return None
     return None
-
-
-def await_operand(value: Any, line: int) -> Any:
-    if (type(value) is types.GeneratorType and value.gi_code.co_flags & inspect.CO_ITERABLE_COROUTINE
-            or type(value) is vars(types).get("_GeneratorWrapper")):
-        raise L.Refused(f"await of a generator-based coroutine (types.coroutine) (line {line})")
-    return value
 
 
 def load_method(obj: Any, name: str) -> tuple[Any, Any]:
@@ -402,7 +395,7 @@ class _ResumeLocals(dict[str, Any]):
             self.pop(name, None)
 
 
-def async_code(kind: str, name: str, qualname: str, line: int, params: tuple[tuple[str, str], ...],
+def suspension_code(kind: str, name: str, qualname: str, line: int, params: tuple[tuple[str, str], ...],
                names: tuple[str, ...], filename: str, flags: int, doc: str | None, *, body: list[ast.stmt] | None = None) -> types.CodeType:
     """Lend the evaluators CPython's binding, code identity and coroutine protocol.
     A suspending L1 body supplies its control around calls to the evaluator.
@@ -420,9 +413,10 @@ def async_code(kind: str, name: str, qualname: str, line: int, params: tuple[tup
         if k == "positional-only" and group:
             parts.append("/")
     transferred = ", ".join(f"({a}, ({a} := None))[0]" for a in args)
-    lines = ["def factory(run):", f" async def entry({', '.join(parts)}):"]
+    prefix = "" if kind == "generator" else "async "
+    lines = ["def factory(run):", f" {prefix}def entry({', '.join(parts)}):"]
     lines.extend(f"  if False: v{i} = None" for i in range(len(slots), len(names)))
-    if kind == "async generator":
+    if kind in ("generator", "async generator"):
         lines.append("  if False: yield")
     if body is not None:
         # Keep the interpreter frame in a cell, out of the public parameter/local names.
@@ -437,7 +431,7 @@ def async_code(kind: str, name: str, qualname: str, line: int, params: tuple[tup
         factory = tree.body[0]
         assert isinstance(factory, ast.FunctionDef)
         entry = factory.body[0]
-        assert isinstance(entry, ast.AsyncFunctionDef)
+        assert isinstance(entry, (ast.FunctionDef, ast.AsyncFunctionDef))
         # Keep the statement lines below absolute when co_firstlineno is replaced.
         entry.lineno = entry.end_lineno = line
         entry.body.extend(body)
@@ -448,7 +442,10 @@ def async_code(kind: str, name: str, qualname: str, line: int, params: tuple[tup
     flags |= code.co_flags & ~inspect.CO_NESTED
     if doc is not None:
         flags |= inspect.CO_HAS_DOCSTRING
-    return code.replace(co_name=name, co_qualname=qualname, co_varnames=names, co_firstlineno=line, co_flags=flags)
+    # Keep private cell names disjoint from user locals. replace() merges
+    # a cell with a fast slot of the same name (e.g. a parameter "frame").
+    return code.replace(co_name=name, co_qualname=qualname, co_varnames=names, co_firstlineno=line, co_flags=flags,
+                        co_cellvars=tuple("." + n for n in code.co_cellvars), co_freevars=(".run",))
 
 
 def refuse_async(message: str) -> None:
@@ -465,13 +462,17 @@ def make_function(interp: Interpreter, node: L.FunctionDef | L.Lambda, closure: 
     assert module is not None
     name = node.name if isinstance(node, L.FunctionDef) else "<lambda>"
 
-    if isinstance(node, L.FunctionDef) and node.kind in ("coroutine", "async generator"):
-        source = module.l1
-        if id(source) not in _RESOLVED:
-            _RESOLVED[id(source)] = (source, resolve(source))
-        resolved = _RESOLVED[id(source)][1].of(node)
-        suspends = node.kind == "async generator" or any(_has_yield(s) for s in node.body)
-        if id(node) not in interp.async_codes:
+    source = module.l1
+    if id(source) not in _RESOLVED:
+        _RESOLVED[id(source)] = (source, resolve(source))
+    resolved = _RESOLVED[id(source)][1].of(node)
+
+    # A generator function must itself own the native suspension code. The
+    # genexpr helper still takes a separate, eagerly acquired iterator.
+    if node.kind in ("generator", "coroutine", "async generator") and name != "<genexpr>":
+        suspends = node.kind in ("generator", "async generator") or (
+            isinstance(node, L.FunctionDef) and any(_has_yield(s) for s in node.body))
+        if id(node) not in interp.suspension_codes:
             parent = resolved.parent
             flags = interp.caller_flags()
             if parent.kind == "class":
@@ -481,20 +482,27 @@ def make_function(interp: Interpreter, node: L.FunctionDef | L.Lambda, closure: 
                     flags |= inspect.CO_NESTED
                 parent = parent.parent
             params = tuple((p.name, p.kind) for p in node.params)
-            plan = _Suspensions(coroutine=True)
-            code = async_code(
-                node.kind, name, node.qualname or name, node.first_line or node.line, params,
-                co_varnames(resolved), module.vars.get("__file__") or "<async>", flags, node.docstring,
-                body=plan.block(node.body) if suspends else None)
-            interp.async_codes[id(node)] = code, plan.nodes
-        code, nodes = interp.async_codes[id(node)]
+            plan = _Suspensions(coroutine=node.kind != "generator")
+            body: list[ast.stmt] | None
+            if isinstance(node, L.Lambda):
+                body = [*plan.block(node.prelude), ast.Return(plan.expr(node.body))]
+                first, doc = node.line, None
+            else:
+                body = plan.block(node.body) if suspends else None
+                first, doc = node.first_line or node.line, node.docstring
+            layout = code_objects.Body(co_varnames(resolved), co_cellvars(resolved), resolved.freevars)
+            code = layout.attach(suspension_code(node.kind, name, node.qualname or name, first, params, layout.varnames,
+                                            module.vars.get("__file__") or "<async>", flags, doc, body=body))
+            interp.suspension_codes[id(node)] = code, plan.nodes
+        code, nodes = interp.suspension_codes[id(node)]
         names = code.co_varnames
 
         def resume(*values: Any) -> Any:
             bindings = _ResumeLocals(zip(names[:len(node.params)], values, strict=True))
             bindings.order = names
             scope = Scope(bindings, closure, _local_names(node),
-                          node.globals, node.nonlocals, module=module, node=node)
+                          node.globals if isinstance(node, L.FunctionDef) else frozenset(),
+                          node.nonlocals if isinstance(node, L.FunctionDef) else frozenset(), module=module, node=node)
             del values
             if interp.staged is not None:
                 interp._check_entry(module, node.qualname)
@@ -512,7 +520,10 @@ def make_function(interp: Interpreter, node: L.FunctionDef | L.Lambda, closure: 
             # traceback must not keep another copy in the wrapper.
             del args, kwargs
 
-    made = types.FunctionType(__bella_l1__.__code__, module.vars, name, None, __bella_l1__.__closure__)
+    if id(node) not in interp.plain_codes:
+        layout = code_objects.Body(co_varnames(resolved), co_cellvars(resolved), resolved.freevars)
+        interp.plain_codes[id(node)] = layout.attach(__bella_l1__.__code__)
+    made = types.FunctionType(interp.plain_codes[id(node)], module.vars, name, None, __bella_l1__.__closure__)
     made.__qualname__ = node.qualname or name
     # _genexpr holds its helper through the call. A strong back reference from the
     # wrapper would keep the helper and its enclosing scope alive until cyclic GC.
@@ -713,7 +724,8 @@ def async_turn(it: Any, line: int) -> Any:
     finally:
         del it
     try:
-        await_operand(value, line)
+        if type(value) is types.GeneratorType and value.gi_code.co_flags & inspect.CO_ITERABLE_COROUTINE:
+            return value
         if type(value) is types.CoroutineType:
             # GET_ANEXT skips the GET_AWAITABLE check for an existing delegate.
             return _Ready(value.__await__(), value) if value.cr_await is not None else value
@@ -841,7 +853,6 @@ class _Frame:
     is live only inside callbacks, never while a delegate or the driver runs."""
 
     refused = L.Refused
-    await_operand = staticmethod(await_operand)
     async_iterator = _AsyncIterator
     async_iter = staticmethod(async_iter)
     truth = staticmethod(bool)
@@ -897,7 +908,7 @@ class _Frame:
 
     def callee(self, index: int, fn: Any) -> Any:
         if not any(fn is h for h in _HOST_STATE):
-            return fn
+            return code_objects.callee(fn)
 
         def call(*args: Any, **kw: Any) -> Any:
             e = cast(L.Call, self.nodes[index])
@@ -1001,7 +1012,7 @@ class _Suspensions:
         if isinstance(e, L.YieldFrom):
             return ast.YieldFrom(x(e.value))
         if isinstance(e, L.Await):
-            return ast.Await(_frame_call("await_operand", x(e.value), ast.Constant(e.line)))
+            return ast.Await(x(e.value))
         if isinstance(e, L.Truth):
             return _frame_call("truth", x(e.operand))
         if isinstance(e, L.Not):
@@ -1022,8 +1033,7 @@ class _Suspensions:
             if isinstance(e.func, L.Name) and e.func.id == "__bind__":
                 return _frame_call("bind", x(e.args[0]), x(e.args[1]))
             fn: ast.expr
-            if method_form(e):
-                assert isinstance(e.func, L.GetAttr)
+            if method_form(e) and isinstance(e.func, L.GetAttr) and e.func.name != "replace":
                 fn = ast.Attribute(x(e.func.obj), e.func.name, ast.Load())
             else:
                 fn = _frame_call("callee", self.index(e), x(e.func))
@@ -1133,8 +1143,9 @@ class _Suspensions:
 class Interpreter:
     def __init__(self, builtins_: dict[str, Any] | None = None) -> None:
         self.builtins = dict(vars(builtins)) if builtins_ is None else builtins_
-        self.async_codes: dict[int, tuple[types.CodeType, list[L.Node]]] = {}
-        self.generator_codes: dict[int, tuple[types.CodeType, list[L.Node]]] = {}
+        self.plain_codes: dict[int, types.CodeType] = {}
+        self.suspension_codes: dict[int, tuple[types.CodeType, list[L.Node]]] = {}
+        self.genexpr_codes: dict[int, tuple[types.CodeType, list[L.Node]]] = {}
         self.prelude: dict[str, Any] | None = None
         # the running code, innermost last: (its module scope, co_qualname), as CPython's frames
         # name a staged text's site (module:qualname)
@@ -1391,10 +1402,11 @@ class Interpreter:
         if isinstance(t, L.NameTarget):
             self.store(t.id, value, scope)
         elif isinstance(t, L.AttrTarget):
+            setter = code_objects.store if t.name == "__code__" else setattr
             if coroutines.enabled:
-                coroutines.at_site(coroutines.positional)([(self.expr(t.obj, scope), t.name, value), setattr])
+                coroutines.at_site(coroutines.positional)([(self.expr(t.obj, scope), t.name, value), setter])
             else:
-                setattr(self.expr(t.obj, scope), t.name, value)
+                setter(self.expr(t.obj, scope), t.name, value)
         elif isinstance(t, L.ItemTarget):
             if coroutines.enabled:
                 coroutines.at_site(coroutines.store)(self.expr(t.obj, scope), self.expr(t.key, scope), value)
@@ -1582,23 +1594,18 @@ class Interpreter:
                 self.store(h.name, None, scope)
                 self.delete(h.name, scope)
 
-    def run_generator(self, node: L.FunctionDef | L.Lambda, scope: Scope) -> Any:
-        if id(node) not in self.generator_codes:
+    def run_genexpr(self, node: L.FunctionDef, scope: Scope) -> Any:
+        if id(node) not in self.genexpr_codes:
             plan = _Suspensions(coroutine=False)
             tree = ast.parse("def entry(frame):\n if False: yield")
             entry = tree.body[0]
             assert isinstance(entry, ast.FunctionDef)
-            if isinstance(node, L.Lambda):
-                entry.body.extend(plan.block(node.prelude))
-                entry.body.append(ast.Return(plan.expr(node.body)))
-            else:
-                entry.body.extend(plan.block(node.body))
+            entry.body.extend(plan.block(node.body))
             space: dict[str, Any] = {}
             exec(compile(ast.fix_missing_locations(tree), "<generator>", "exec", dont_inherit=True), space)  # noqa: S102
-            name = node.name if isinstance(node, L.FunctionDef) else "<lambda>"
-            code = space["entry"].__code__.replace(co_name=name, co_qualname=node.qualname or name)
-            self.generator_codes[id(node)] = code, plan.nodes
-        code, nodes = self.generator_codes[id(node)]
+            code = space["entry"].__code__.replace(co_name=node.name, co_qualname=node.qualname or node.name)
+            self.genexpr_codes[id(node)] = code, plan.nodes
+        code, nodes = self.genexpr_codes[id(node)]
         return types.FunctionType(code, _module_of(scope).vars)(_Frame(self, scope, nodes))
 
     def _raise(self, exc: Any, cause: Any, has_cause: bool) -> None:
@@ -1667,7 +1674,8 @@ class Interpreter:
                 bindings = _ResumeLocals(scope.vars)
                 bindings.order = co_varnames(_RESOLVED[id(source)][1].of(node))
                 scope.vars = bindings
-            gen = self.run_generator(node, scope)
+            assert isinstance(node, L.FunctionDef) and node.name == "<genexpr>"
+            gen = self.run_genexpr(node, scope)
             gen.__name__, gen.__qualname__ = fn.__name__, fn.__qualname__
             return gen
         result = self.execute_body(node, scope)
@@ -1991,6 +1999,7 @@ class Interpreter:
             args, kwargs = self.arguments(e, fn, scope)
             if owner is not NULL:
                 args = [owner, *args]
+            fn = code_objects.callee(fn)
             if coroutines.enabled:
                 # Transfer the operands too. Their last release after CALL
                 # (or on its failure) belongs to this same program line.
@@ -2058,7 +2067,7 @@ class Interpreter:
         if isinstance(e, L.ClassBody):
             return ClassBodyFunction(self, e, scope)
         if isinstance(e, L.GetAttr):
-            return getattr(self.expr(e.obj, scope), e.name)
+            return code_objects.read(self.expr(e.obj, scope), e.name)
         if isinstance(e, L.GetItem):
             return self.expr(e.obj, scope)[self.expr(e.key, scope)]
         if isinstance(e, (L.ListLit, L.TupleLit, L.SetLit)):

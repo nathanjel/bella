@@ -50,14 +50,14 @@ print("read", type(value).__name__)
 '''
 # what each exclusion names (docs/dialect-spec.md, section 11), and the register's entries beside them
 BYTECODE = ("__new__", "__replace__", "_co_code_adaptive", "_varname_from_oparg", "co_branches", "co_code", "co_consts",
-            "co_exceptiontable", "co_lines", "co_linetable", "co_names", "co_positions", "co_stacksize", "replace")
+            "co_exceptiontable", "co_lines", "co_linetable", "co_names", "co_positions", "co_stacksize")
 FRAME = ("clear", "f_back", "f_builtins", "f_code", "f_generator", "f_globals", "f_lasti", "f_lineno", "f_locals", "f_trace",
          "f_trace_lines", "f_trace_opcodes")
 TRACING = ("settrace", "setprofile", "monitoring", "_settraceallthreads", "_setprofileallthreads", "gettrace", "getprofile",
            "call_tracing")
 EXCLUDED = {
     "builtins:aiter": "[P2+]", "builtins:anext": "[P2+]",   # async iteration (spec section 3, Statements, async)
-    **{f"code:{name}": "E-02" for name in BYTECODE},   # a code object's bytecode side, types.CodeType(...), code.replace
+    **{f"code:{name}": "E-02" for name in BYTECODE},   # a code object's bytecode side, types.CodeType(...)
     **{f"frame:{name}": "E-02" for name in FRAME},     # frame objects and their attributes
     "sys:_current_frames": "E-02", "traceback:tb_frame": "E-02", "traceback:tb_lasti": "E-02",
     **{f"sys:{name}": "E-03" for name in TRACING},     # tracing and profiling hooks
@@ -75,8 +75,9 @@ EXCLUDED = {
     "bytearray:__alloc__": "E-05", **{f"{scope}:__vectorcalloffset__": "E-05" for scope in GETTERS},
     **{f"sys:{name}": "[P2+]" for name in ("get_asyncgen_hooks", "set_asyncgen_hooks")},
 }
-# what the runtime has under a name the type's own dict lacks, and gives as CPython does
-READS = {"frame:__doc__": "read NoneType\n"}
+# Readable names still listed in the baseline. For code.replace only the call
+# can decide whether this is an allowed copy (test_types_coroutine).
+READS = {"frame:__doc__": "read NoneType\n", "code:replace": "read builtin_function_or_method\n"}
 NOT_YET = "(CPython has it; the runtime does not yet)"
 
 

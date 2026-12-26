@@ -594,8 +594,8 @@ Generator::Generator(PyFunction* fn, const Code& c, Ref (*r)(Generator*), std::s
       function(Ref::share(Obj::of(fn))), name(fn->name), qualname(fn->qualname) {
     cls = types().generator;
 }
-Ref make_generator(PyFunction* fn, const Code& c, Ref (*r)(Generator*), std::size_t nslots, std::size_t nints, std::size_t nerrors) {
-    return own(new Generator(fn, c, r, nslots, nints, nerrors));
+Ref make_generator(PyFunction* fn, const Code&, Ref (*r)(Generator*), std::size_t nslots, std::size_t nints, std::size_t nerrors) {
+    return own(new Generator(fn, *fn->code, r, nslots, nints, nerrors));
 }
 Ref sys_get_coroutine_origin_tracking_depth(Obj, Args a) {
     noargs(a, "sys.get_coroutine_origin_tracking_depth");
@@ -717,7 +717,15 @@ void gen_raise_pending(Generator* g) {
     throw PyError(std::move(exc));
 }
 void gen_delegate_to(Generator* g, Obj iterable) {   // GET_YIELD_FROM_ITER
-    g->delegate = iter(iterable);
+    // _PyEval_GetIter checks only a native coroutine. A marked generator
+    // remains its own iterator even for an ordinary yield from.
+    if (is_kind(iterable, Kind::Coroutine)) {
+        if (!(g->code->flags & 0x100))
+            raise_new("TypeError", "cannot 'yield from' a coroutine object in a non-coroutine generator");
+        g->delegate = Ref::share(iterable);
+    } else {
+        g->delegate = iter(iterable);
+    }
     // _PyEval_GetIter: exact list, tuple, str and bytes stay on the stack with an index, with no iterator to show
     bool virtual_iterator = is_exact_list(iterable) || is_exact_tuple(iterable) || is_exact_str(iterable) ||
                             (is_kind(iterable, Kind::Bytes) && !has_attributes(iterable.object()));
@@ -760,10 +768,11 @@ Ref async_iter(Ref source) {
 namespace {
 // _PyCoro_GetAwaitableIter. Only GET_AWAITABLE checks for a suspended child
 // already in delegation. GET_ANEXT chains errors from this conversion alone.
+bool is_coroutine_or_marked(Obj v) {
+    return is_kind(v, Kind::Coroutine) || (is_kind(v, Kind::Generator) && (gen_self(v)->code->flags & 0x100));
+}
 Ref await_iterator(Obj operand, const char* method) {
-    if (is_kind(operand, Kind::Coroutine)) return Ref::share(operand);
-    if (is_kind(operand, Kind::Generator) && (gen_self(operand)->code->flags & 0x100))
-        throw NotImplemented("await of a generator-based coroutine (types.coroutine)");
+    if (is_coroutine_or_marked(operand)) return Ref::share(operand);
     bool has = false;
     Ref it = call_special(operand, "__await__", {}, &has);
     if (!has) {
@@ -772,8 +781,7 @@ Ref await_iterator(Obj operand, const char* method) {
                                    " that does not implement __await__: " + name_cut(type_of(operand)->name, 100));
         raise_new("TypeError", "'" + name_cut(type_of(operand)->name, 100) + "' object can't be awaited");
     }
-    bool coro = is_kind(it.get(), Kind::Coroutine) ||
-                (is_kind(it.get(), Kind::Generator) && (gen_self(it.get())->code->flags & 0x100));
+    bool coro = is_coroutine_or_marked(it.get());
     if (coro || (!is_kind(it.get(), Kind::Iterator) && type_lookup(type_of(it.get()), BELLA_NAME("__next__")).is_unset()))
         raise_new("TypeError", fully_qualified_name(type_of(operand)) + ".__await__() must return an iterator, not " +
                                (coro ? "coroutine" : fully_qualified_name(type_of(it.get()))));

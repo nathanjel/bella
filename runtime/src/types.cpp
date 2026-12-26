@@ -2516,9 +2516,37 @@ Ref code_repr(Obj self, Args a) {
     no_arguments(a, "__repr__");
     return repr_of(self);
 }
-void set_fn_code(Obj, Obj v) {                   // func_set_code: a delete is refused; a store needs the bytecode side (E-02, E-07)
+// Lib/types.py marks a generator with a new code object. The executable body
+// stays the original static record's, including across copies of copies.
+Ref code_replace(Obj self, Args a) {
+    auto* from = static_cast<CodeObject*>(self.object());
+    const int flags = from->code->flags;
+    std::int64_t to = flags;
+    if (from->staged || (flags & (0x20 | 0x80 | 0x200)) != 0x20 || a.npos ||
+        (a.nkw && (a.nkw != 1 || a.kwnames[0]->text != "co_flags" || !is_exact_int(a.kw(0)) ||
+                   !int_fits_i64(a.kw(0), to) || (to != flags && to != (flags | 0x100)))))
+        throw NotImplemented("code.replace (" + std::string(absent_why("code", "replace")) + ")");
+
+    // Like a unit's Code, a replacement lives to process exit (D-19).
+    // Only the function that installs it changes. Already created generators
+    // retain their own record, even when the function restores its old code.
+    auto* copy = new Code(*from->body);
+    copy->flags = static_cast<int>(to);
+    auto* result = new CodeObject(copy);
+    result->body = from->body;
+    copy->object = own(result);
+    return copy->object;
+}
+void set_fn_code(Obj self, Obj v) {              // func_set_code (audit hooks excluded, E-03)
     if (v.is_unset() || !is_kind(v, Kind::CodeKind)) raise_new("TypeError", "__code__ must be set to a code object");
-    throw NotImplemented("function.__code__ assignment (E-07: a function from a code object)");
+    PyFunction* fn = fn_of(self);
+    auto* next = static_cast<CodeObject*>(v.object());
+    if (fn->closure.size() != next->code->freevars.size())
+        raise_new("ValueError", as_str(fn->name.get())->text + "() requires a code object with " +
+                  std::to_string(fn->closure.size()) + " free vars, not " + std::to_string(next->code->freevars.size()));
+    if (next->staged || static_cast<CodeObject*>(code_object(fn->code).get().object())->body != next->body)
+        throw NotImplemented("function.__code__ assignment (E-07: a function from a code object)");
+    fn->code = next->code;
 }
 Ref fn_closure(Obj self) {                       // the function's closure tuple, one object (A14 #7)
     PyFunction* f = fn_of(self);
@@ -2538,7 +2566,12 @@ Ref names_tuple(const std::vector<const char*>& names) {
 }
 Ref co_name(Obj self) { return Ref::share(Obj::of(code_of(self)->name_object())); }
 Ref co_qualname(Obj self) { return Ref::share(Obj::of(code_of(self)->qualname_object())); }
-Ref co_filename(Obj self) { return str_new(code_of(self)->filename); }
+Ref co_filename(Obj self) {
+    auto* source = static_cast<CodeObject*>(self.object());
+    if (!source->staged) source = static_cast<CodeObject*>(source->body->object.get().object());
+    if (source->filename.get().is_unset()) source->filename = str_new(source->code->filename);
+    return source->filename;
+}
 Ref co_firstlineno(Obj self) { return int_from_i64(code_of(self)->first_line); }
 Ref co_argcount(Obj self) { return int_from_i64(code_of(self)->argcount); }
 Ref co_posonlyargcount(Obj self) { return int_from_i64(code_of(self)->posonlyargcount); }
@@ -4507,6 +4540,7 @@ void init_types() {
     getset(t.coroutine, "cr_code", gen_code);
     getset(t.async_generator, "ag_code", gen_code);
     method(t.code, "__repr__", code_repr);
+    method(t.code, "replace", code_replace);
     static_cast<GetSet*>(t.function->attrs.find(BELLA_NAME("__code__"))->object())->deletable = true;   // the setter refuses the delete itself
     getset(t.function, "__closure__", fn_closure);
     for (auto [name, get] : std::initializer_list<std::pair<const char*, Ref (*)(Obj)>>{

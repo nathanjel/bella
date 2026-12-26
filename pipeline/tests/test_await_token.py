@@ -77,13 +77,10 @@ def test_switches(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 def test_generator_based(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("BELLA_ORACLE", "off")
     src = program(tmp_path, "generator_based")
-    assert run([*PY, str(src)]) == (0, "1\n", "")
+    want = run([*PY, str(src)])
+    assert want == (0, "1\n", "")
     for cmd in [*evaluators(src), [str(build.build(src, src.name, notes=False))]]:
-        status, out, err = run(cmd)
-        assert status == 70 and not out, (cmd, err)
-        assert "types.coroutine" in err or "code.replace" in err, (cmd, err)
-        if len(cmd) > 1:
-            assert "line 8" in err, (cmd, err)
+        assert run(cmd) == want, cmd
 
 
 def test_owners(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -132,13 +129,10 @@ def test_async_generator_expression(tmp_path: Path, monkeypatch: pytest.MonkeyPa
         assert "async generator expression" in err and "line 10" in err, (cmd, err)
 
 
-def test_wrapper_diagnostic(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_generator_wrapper(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("BELLA_ORACLE", "off")
     src = program(tmp_path, "s_proxy")
     want = run([*PY, str(src), "run"])
     assert want == (0, "11\nend\n", "")
-    for cmd in evaluators(src):
-        status, out, err = run([*cmd, "run"])
-        assert (status, out) == (70, "")
-        assert "types.coroutine" in err and "line 7" in err, (cmd, err)
-    assert run([str(build.build(src, src.name, notes=False)), "run"]) == want
+    for cmd in [*evaluators(src), [str(build.build(src, src.name, notes=False))]]:
+        assert run([*cmd, "run"]) == want, cmd

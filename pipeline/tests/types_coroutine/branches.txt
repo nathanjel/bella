@@ -1,0 +1,54 @@
+import inspect, types
+from collections.abc import Awaitable, Generator, Coroutine
+
+def plain():
+    yield 11
+
+@types.coroutine
+def marked():
+    yield 12
+
+async def native():
+    return 13
+
+class Duck:
+    def send(self, value): return value
+    def throw(self, *args): raise args[0]
+    def close(self): print("closed")
+    def __iter__(self): return self
+    def __next__(self): return 14
+
+class Both(Duck):
+    def __await__(self): return self
+
+class Factory:
+    def __call__(self, value):
+        return value
+
+def factory(value): return value
+
+for f in (marked, native):
+    code = f.__code__
+    print("unchanged", types.coroutine(f) is f, f.__code__ is code)
+try:
+    types.coroutine(4)
+except TypeError as exc:
+    print("bad", type(exc).__name__)
+
+for f in (factory, Factory()):
+    wrapped = types.coroutine(f)
+    print("wrap", wrapped is f, wrapped.__wrapped__ is f)
+    for value in (plain(), marked(), native(), Duck(), Both(), 42):
+        result = wrapped(value)
+        print(type(value).__name__, isinstance(value, Generator), isinstance(value, Coroutine),
+              type(result).__name__, value is result, inspect.isawaitable(result), isinstance(result, Awaitable))
+        if result is not value:
+            print("proxy", iter(result) is value, result.__await__() is result, next(result))
+            if isinstance(value, Duck):
+                print("send", result.send(4))
+                try: result.throw(KeyError)
+                except KeyError: print("throw")
+            result.close()
+        elif hasattr(value, "close"):
+            value.close()
+marked()

@@ -1,0 +1,12 @@
+{
+ "case": "C-7-115_types_coroutine.py",
+ "clause": "C-7-115",
+ "spec": "sections 3 and 7 (generator-based coroutines)",
+ "status": "P1",
+ "source": "Lib/types.py, Objects/genobject.c, Objects/funcobject.c and Python/ceval.c",
+ "recorded_with": "3.15.2",
+ "authoritative": true,
+ "stdout": "function True False False True\nagain True True\nkinds True False\ninstances True True False True\nprotocol False False\nrestored True False True\nbefore TypeError\nyield pause True\nreturn 42 True\nsleep None\nwake 17\n",
+ "stderr": "",
+ "exit_code": 0
+}

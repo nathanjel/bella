@@ -1,0 +1,58 @@
+import types
+
+@types.coroutine
+def step(label, result):
+    yield label
+    if label == "done": raise StopAsyncIteration
+    return result
+
+class Context:
+    def __aenter__(self): return step("enter", 10)
+    def __aexit__(self, *exc): return step("exit", False)
+    def __aiter__(self): return self
+    count = 0
+    def __anext__(self):
+        self.count += 1
+        return step("done" if self.count > 2 else "next", self.count)
+
+async def main():
+    c = Context()
+    async with c as name:
+        print("in", name)
+        async for i in c:
+            print("item", i)
+        else:
+            print("exhausted")
+
+it = main()
+while True:
+    try: print("yield", it.send(None))
+    except StopIteration: break
+
+class Invalid:
+    def __await__(self):
+        return step("unreachable", None)
+
+class Broken(Context):
+    def __init__(self, fail):
+        self.fail = fail
+    def __aenter__(self):
+        return Invalid() if self.fail == "enter" else step("enter", 1)
+    def __aexit__(self, *exc):
+        return Invalid() if self.fail == "exit" else step("exit", False)
+    def __anext__(self):
+        return Invalid() if self.fail == "next" else step("done", None)
+
+async def check(fail):
+    it = Broken(fail)
+    async with it:
+        async for x in it:
+            print(x)
+
+for fail in ("enter", "next", "exit"):
+    driver = check(fail)
+    try:
+        while True:
+            print(fail, driver.send(None))
+    except TypeError as e:
+        print(fail, type(e).__name__, type(e.__cause__).__name__)

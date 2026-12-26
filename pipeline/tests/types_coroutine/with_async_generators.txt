@@ -1,0 +1,142 @@
+import inspect
+import types
+
+@types.coroutine
+def pause(label):
+    try:
+        first = yield (label, 1)
+        second = yield (label, 2)
+        return (label, first, second)
+    except KeyError:
+        print("caught", label)
+        return (label, "caught")
+    finally:
+        print("leave", label)
+
+async def stream():
+    try:
+        before = await pause("before")
+        sent = yield before
+        print("received", sent)
+        after = await pause("after")
+        yield after
+    finally:
+        print("end stream")
+
+def factory():
+    return stream()
+
+async def take(it):
+    return await it
+
+@types.coroutine
+def bridge(it):
+    return (yield from it)
+
+async def consume(g):
+    async for value in g:
+        print("item", value, await pause("loop"))
+    return "done"
+
+def state(g):
+    child = g.ag_await
+    print(g.ag_state, g.ag_running, g.ag_suspended, g.ag_code is stream.__code__,
+          type(child).__name__, child is not None and child.gi_code is pause.__code__)
+
+def step(g, driver, action, arg):
+    try:
+        if action == "throw":
+            result = driver.throw(KeyError())
+        elif action == "close":
+            result = driver.close()
+        else:
+            result = driver.send(arg)
+        print(action, "out", result)
+    except BaseException as e:
+        print(action, type(e).__name__, getattr(e, "value", None))
+        return isinstance(e, StopIteration)
+    finally:
+        state(g)
+    return False
+
+def exercise(make, mode, method, action, at):
+    print("row", mode, method, action, at)
+    g = make()
+    state(g)
+    if mode == "loop":
+        child = consume(g)
+        link = bridge(child)
+        driver = take(link)
+    else:
+        driver = None
+    for i in range(10):
+        arg = i if i else None
+        if driver is None:
+            current = g.__anext__() if method == "next" else g.asend(None if i == 0 else 42)
+            if mode == "chain":
+                driver = take(bridge(current))
+            elif mode == "await":
+                driver = take(current)
+            else:
+                driver = current
+            arg = None
+        op = action if i == at else "send"
+        done = step(g, driver, op, arg)
+        if mode == "loop":
+            print("chain", driver.cr_await is link, link.gi_yieldfrom is child)
+            if done or op == "close" or driver.cr_await is None:
+                break
+        elif done:
+            driver = None
+        elif op == "close" or not g.ag_running:
+            break
+
+    # An unstarted outer coroutine never took ownership of its delegate.
+    if mode == "loop":
+        child.close()
+    elif mode != "direct":
+        current.close()
+
+for make in (stream, factory):
+    original = make.__code__
+    wrapped = types.coroutine(make)
+    print("wrapper", make.__name__, wrapped is make, wrapped.__wrapped__ is make,
+          make.__code__ is original, inspect.isasyncgenfunction(make), inspect.isasyncgenfunction(wrapped))
+    for fn in (make, wrapped):
+        g = fn()
+        print("product", type(g).__name__, inspect.isawaitable(g), g.ag_code.co_flags)
+        for driver in (take(g), bridge(g), take(bridge(g))):
+            step(g, driver, "send", None)
+        for mode in ("direct", "await", "chain", "loop"):
+            for method in (("next",) if mode == "loop" else ("next", "asend")):
+                exercise(fn, mode, method, "send", -1)
+                # Direct drivers have three starts and four pauses. The loop
+                # suspends twice more per item while the source rests at yield.
+                for at in range(9 if mode == "loop" else 7):
+                    for action in ("throw", "close"):
+                        exercise(fn, mode, method, action, at)
+
+# Repeated definitions share code, while the mark belongs to one function.
+def pair(value):
+    def token():
+        yield value
+    async def items():
+        await token()
+        yield value
+    return token, items
+
+first, left = pair(3)
+second, right = pair(4)
+print("shared", first.__code__ is second.__code__, left.__code__ is right.__code__)
+types.coroutine(first)
+left.__code__ = right.__code__
+for token, items in ((first, left), (second, right)):
+    g = items()
+    print("nested", g.ag_code is left.__code__, g.ag_code.co_freevars, g.ag_code.co_flags)
+    driver = g.__anext__()
+    if step(g, driver, "send", None):
+        raise AssertionError
+    if g.ag_running:
+        print("delegate", g.ag_await.gi_code is token.__code__)
+        step(g, driver, "send", None)
+        step(g, g.__anext__(), "send", None)

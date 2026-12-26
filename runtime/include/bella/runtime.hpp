@@ -376,7 +376,7 @@ struct Code {
     Ref (*sequence_entry)(PyFunction*, Args, SeqEnd*) = nullptr;   // only SeqIt gives this entry an error output
     std::size_t doc_length = 0;                  // byte length when doc contains a NUL, otherwise use its terminator
     mutable bool module_rebound = false;         // a function of this code had its __module__ rebound: a frame's name is no longer its globals'
-    mutable Ref object;                          // its code object, made at the first f.__code__ (one per record: equality is identity)
+    mutable Ref object;                          // its code object, made at the first f.__code__ (one per record, including each replacement)
     // A record is a unit's static: it is destroyed when the process ends, and the heap's tables of weak references (a static of
     // another unit) may be gone by then. Its code object lives to the end of the process (D-19), so the record lets go of it
     // without a death: a weak reference to it is never cleared and its callback never called (RL-1446)
@@ -402,6 +402,8 @@ struct Code {
 struct StagedCompile;
 struct CodeObject : Object {                     // `code`: the names and counts of a Code; its bytecode side stops by name
     const Code* code;
+    const Code* body = code;                    // the original static record, shared by generator code copies
+    Ref filename;                               // co_filename, shared by copies through the original object
     const StagedCompile* staged = nullptr;       // what a staged compile() returned: exec and eval run its body
     explicit CodeObject(const Code* c);
 };
@@ -1906,7 +1908,7 @@ inline Owned sub_fast(Obj a, Obj b, bool inplace_ = false) {
     return inplace_ ? inplace(BinOp::Sub, a, b) : binary(BinOp::Sub, a, b);
 }
 // a function object whose code is `code` (a direct call's guard: the name still holds a function of that code; a function
-// cannot be subclassed, so its kind says it, and its code is never replaced: __code__ assignment stops, E-07)
+// cannot be subclassed. Installing a generator code copy makes the guard miss until the original is restored.)
 inline bool is_function_of(Obj v, const Code* code) {
     return v.is_object() && v.object()->kind == Kind::PyFunction && static_cast<const PyFunction*>(v.object())->code == code;
 }

@@ -37,16 +37,6 @@ _thread._ExceptHookArgs:n_fields
 _thread._ExceptHookArgs:n_sequence_fields
 _thread._ExceptHookArgs:n_unnamed_fields
 _thread._ExceptHookArgs:thread
-async_generator:__del__
-async_generator:__repr__
-async_generator:aclose
-async_generator:ag_await
-async_generator:ag_frame
-async_generator:ag_running
-async_generator:ag_state
-async_generator:ag_suspended
-async_generator:asend
-async_generator:athrow
 builtins:aiter
 builtins:anext
 bytearray:__alloc__
@@ -63,7 +53,6 @@ code:co_linetable
 code:co_names
 code:co_positions
 code:co_stacksize
-code:replace
 frame:__repr__
 frame:clear
 frame:f_back

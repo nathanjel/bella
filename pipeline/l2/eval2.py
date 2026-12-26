@@ -39,7 +39,7 @@ from dataclasses import dataclass, field
 from opcode import opmap
 from typing import Any
 
-from pipeline.l1 import coroutines, eval1 as E1
+from pipeline.l1 import code_objects, coroutines, eval1 as E1
 from pipeline.l1.grammar import Refused, Unsupported
 from pipeline.l1.staged import compilers_own_warnings, flags_of
 from pipeline.l2 import grammar as G
@@ -112,7 +112,9 @@ class _Runtime:
 
     NULL = E1.NULL                               # LOAD_ATTR's method form: no object to give first
     load_method = staticmethod(E1.load_method)
-    await_operand = staticmethod(E1.await_operand)
+    code_read = staticmethod(code_objects.read)
+    code_store = staticmethod(code_objects.store)
+    code_callee = staticmethod(code_objects.callee)
     async_turn = staticmethod(E1.async_turn)
     async_iter = staticmethod(E1.async_iter)
     callee = staticmethod(coroutines.callee)
@@ -136,7 +138,7 @@ class _Runtime:
     def __init__(self, interp: Interpreter, g: dict[str, Any]) -> None:
         self.interp = interp
         self.G = g
-        self.async_codes: dict[int, types.CodeType] = {}
+        self.suspension_codes: dict[int, types.CodeType] = {}
         self.B = interp.builtins
         self.frame_ns: Any = g                   # the module frame's mapping (run_code sets it): a text's locals, else the globals
 
@@ -278,27 +280,28 @@ class _Runtime:
 
     def make(self, fn: Any, code: G.Code, defaults: Any, kwdefaults: Any, annotate: Any, flags: int = 0) -> Any:
         """MAKE_FUNCTION's attributes on the host function the nested def made."""
-        if code.kind == "async generator":
-            # The translated def is always nested in the module factory.
-            # Use the program's enclosing scopes, preserving code identity.
-            if id(code) not in self.async_codes:
-                flags |= flags_of(self.interp.future.get(id(self.G), frozenset()))
-                if code.docstring is not None:
-                    flags |= inspect.CO_HAS_DOCSTRING
-                flags |= fn.__code__.co_flags & ~inspect.CO_NESTED
-                public = fn.__code__.replace(co_flags=flags)
-                coroutines.register(public, False)
-                self.async_codes[id(code)] = public
-            fn.__code__ = self.async_codes[id(code)]
-        elif code.kind == "coroutine" and not inspect.iscoroutinefunction(fn):
-            if id(code) not in self.async_codes:
+        if code.kind == "coroutine" and not inspect.iscoroutinefunction(fn):
+            if id(code) not in self.suspension_codes:
                 params = tuple((p.name, p.kind) for p in code.params)
                 names = dict(code.meta)["co_varnames"]
                 assert isinstance(names, tuple)
                 flags |= flags_of(self.interp.future.get(id(self.G), frozenset()))
-                self.async_codes[id(code)] = E1.async_code(code.kind, code.name, code.qualname, code.first_line,
-                                                          params, names, fn.__code__.co_filename, flags, code.docstring)
-            fn = types.FunctionType(self.async_codes[id(code)], fn.__globals__, code.name, None, (types.CellType(fn),))
+                wrapper = E1.suspension_code(code.kind, code.name, code.qualname, code.first_line,
+                                             params, names, fn.__code__.co_filename, flags, code.docstring)
+                self.suspension_codes[id(code)] = code_objects.Body(names, (), code.freevars).attach(wrapper)
+            fn = types.FunctionType(self.suspension_codes[id(code)], fn.__globals__, code.name, None, (types.CellType(fn),))
+        elif code.kind in ("generator", "async generator"):
+            # The translated def is always nested in the module factory.
+            # Use the program's enclosing scopes, preserving code identity.
+            if id(code) not in self.suspension_codes:
+                flags |= flags_of(self.interp.future.get(id(self.G), frozenset()))
+                if code.docstring is not None:
+                    flags |= inspect.CO_HAS_DOCSTRING
+                flags |= fn.__code__.co_flags & ~inspect.CO_NESTED
+                first = code.first_line if code.kind == "generator" else fn.__code__.co_firstlineno
+                self.suspension_codes[id(code)] = fn.__code__.replace(co_flags=flags, co_firstlineno=first)
+                coroutines.register(self.suspension_codes[id(code)], False)
+            fn.__code__ = self.suspension_codes[id(code)]
         fn.__name__ = code.name
         fn.__qualname__ = code.qualname
         fn.__defaults__ = defaults
@@ -546,6 +549,10 @@ class _Translator:
                 return f"(True if {a(x)} else False)"
             case G.Compare(op_, x, y):
                 return f"{a(x)} {_CMP[op_]} {a(y)}"
+            case G.GetAttr(obj, name, _) if name in ("co_varnames", "co_freevars", "co_cellvars", "co_nlocals"):
+                return f"{R}.code_read({a(obj)}, {name!r})"
+            case G.SetAttr(obj, "__code__", value):
+                return f"{R}.code_store({a(obj)}, '__code__', {a(value)})"
             case G.GetAttr(obj, name, _):
                 return f"{a(obj)}.{name}"
             case G.SetAttr(obj, name, value):
@@ -577,7 +584,7 @@ class _Translator:
                 parts += [f"{k}={given(len(args) + j, v)}" for j, (k, v) in enumerate(kw)]
                 if method:                       # after a method load: its object first, unless the load emptied it
                     plain = self.call(a(f), parts[1:], code, callee=given(-1, f))
-                    direct = given(-1, f)
+                    direct = f"{R}.code_callee({given(-1, f)})"
                     if coroutines.enabled:
                         direct = f"{R}.callee({direct})"
                     return f"({plain} if {a(args[0])} is {R}.NULL else {direct}({', '.join(parts)}))"
@@ -630,7 +637,7 @@ class _Translator:
                 operand = f"({a(x)}, ({a(x)} := None))[0]" if isinstance(x, G.Temp) else a(x)
                 if mode == "anext":
                     return f"(await {R}.async_turn({operand}, {line}))"
-                return f"(await {R}.await_operand({operand}, {line}))"
+                return f"(await {operand})"
             case G.YieldFrom(x):
                 return f"(yield from {a(x)})"
         raise Unsupported(f"eval2: operation {type(o).__name__}")
@@ -657,6 +664,7 @@ class _Translator:
         hidden = self.atom(G.Const(_hidden(code)))
         special = " or ".join(f"{f} is {RESERVED}h{i}" for i in range(len(_HOST_STATE)))
         state = f"{RESERVED}R.host_state({', '.join([f, ns, f'{RESERVED}locals_()', hidden, *parts])})"
+        callee = f"{RESERVED}R.code_callee({callee or f})"
         if coroutines.enabled:
             callee = f"{RESERVED}R.callee({callee or f})"
         return f"({state} if ({special}) else {callee or f}({', '.join(parts)}))"
@@ -882,7 +890,7 @@ class _Translator:
                 if isinstance(o, G.MakeFunction):
                     fname = self.function(o.code, indent, line)
                     extra = ""
-                    if o.code.kind in ("coroutine", "async generator"):
+                    if o.code.kind in ("generator", "coroutine", "async generator"):
                         flags = inspect.CO_METHOD if code.kind == "classbody" else 0
                         if any(p.kind not in ("module", "classbody") for p in self.nest):
                             flags |= inspect.CO_NESTED
@@ -1255,7 +1263,11 @@ def _check_slots(code: types.CodeType, codes: dict[str, G.Code], unchecked: froz
     taken = {*code.co_cellvars, *code.co_freevars}
     public = {p.name: p.public for p in l2.params if p.public is not None and p.public != p.name and p.public not in taken}
     varnames = tuple(public.get(n, n) for n in code.co_varnames) if public else code.co_varnames
-    public_code = code.replace(co_consts=consts, co_name=l2.name, co_qualname=l2.qualname, co_varnames=varnames)
+    meta = dict(l2.meta)
+    names, cells = meta.get("co_varnames", l2.varnames), meta.get("co_cellvars", l2.cellvars)
+    assert isinstance(names, tuple) and isinstance(cells, tuple)
+    layout = code_objects.Body(names, cells, l2.freevars)
+    public_code = code.replace(co_consts=(*consts, layout), co_name=l2.name, co_qualname=l2.qualname, co_varnames=varnames)
     # An imported module may define the first coroutine after the caller was translated.
     coroutines.register(public_code, bool(dict(l2.meta).get("inlined")))
     return public_code

@@ -1,0 +1,40 @@
+import types, inspect
+
+def outer(x):
+    def gen(a, /, b=1, *args, k=2, **kw):
+        y = x + a
+        def child(): return y
+        yield child()
+    return gen
+
+f = outer(1)
+other = outer(2)
+old = f.__code__
+before = f(3)
+types.coroutine(f)
+marked = f.__code__
+print("independent", other.__code__ is old, inspect.isawaitable(other(3)), next(before))
+for c in (old.replace(), old.replace(co_flags=old.co_flags), old.replace(co_flags=old.co_flags | 256), marked.replace()):
+    print(c is old, c == old, hash(c) == hash(old), c is marked, c == marked, hash(c) == hash(marked))
+    print("relation", hash(c) ^ hash(old) == 256, hash(c) ^ hash(marked) == 256)  # the mark is folded in, not flipped
+    for attr in ("co_name", "co_qualname", "co_filename", "co_firstlineno", "co_argcount", "co_posonlyargcount",
+                 "co_kwonlyargcount", "co_nlocals", "co_varnames", "co_cellvars", "co_freevars"):
+        print(attr, getattr(old, attr) == getattr(c, attr))
+    f.__code__ = c
+    g = f(3)
+    print(g.gi_code is c, inspect.isawaitable(g), next(g))
+    f.__code__ = old
+    print(g.gi_code is c, inspect.isawaitable(g), inspect.isawaitable(f(3)))
+
+def same_names(frame, run):
+    yield frame + run
+
+for fn in (f, same_names):
+    co = fn.__code__
+    print("layout", co.co_name, co.co_qualname, co.co_flags, co.co_firstlineno, co.co_nlocals,
+          co.co_argcount, co.co_posonlyargcount, co.co_kwonlyargcount, co.co_varnames, co.co_cellvars, co.co_freevars)
+    copy = types.CodeType.replace(co, co_flags=co.co_flags | 256)
+    print("names", copy.co_name is co.co_name, copy.co_qualname is co.co_qualname, copy.co_filename is co.co_filename)
+    setattr(fn, "__code__", copy)
+    obj = fn(5, 6)
+    print("marked", obj.gi_code is copy, inspect.isawaitable(obj), next(obj))

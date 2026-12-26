@@ -1,0 +1,79 @@
+import types, inspect
+
+@types.coroutine
+def leaf():
+    try:
+        try:
+            v = yield "token"
+            return v
+        except KeyError:
+            print("caught")
+            return 9
+    finally:
+        print("finally")
+
+async def take(it):
+    return await it
+
+def bridge(it):
+    return (yield from it)
+
+for child in (leaf(), take(leaf())):
+    before = bridge(child)
+    old = bridge.__code__
+    types.coroutine(bridge)
+    after = bridge(child)
+    bridge.__code__ = old
+    for g in (before, after):
+        print("flags", g.gi_code is old, inspect.isawaitable(g))
+        try:
+            print("yield", next(g), g.gi_yieldfrom is child)
+        except (TypeError, StopIteration, RuntimeError) as e:
+            print("error", type(e).__name__)
+        g.close()
+    child.close()
+
+types.coroutine(bridge)
+for op in ("send", "throw", "close"):
+    inner = leaf()
+    child = take(inner)
+    gen = bridge(child)
+    outer = take(gen)
+    print(op, outer.send(None), outer.cr_await is gen, gen.gi_yieldfrom is child, child.cr_await is inner)
+    try:
+        if op == "send": outer.send(37)
+        elif op == "throw": outer.throw(KeyError())
+        else: print("closed", outer.close())
+    except StopIteration as e:
+        print("return", e.value)
+    print("end", outer.cr_await is None, gen.gi_yieldfrom is None, child.cr_await is None)
+
+class Bad:
+    def __await__(self): return leaf()
+
+try: take(Bad()).send(None)
+except TypeError as e: print("invalid", type(e).__name__)
+
+@types.coroutine
+def __sleep0():
+    yield
+
+async def sleep():
+    await __sleep0()
+    return 8
+
+task = sleep()
+print("sleep", task.send(None))
+try: task.send(None)
+except StopIteration as e: print("wake", e.value)
+
+def changed_inside(it):
+    changed_inside.__code__ = unmarked
+    return (yield from it)
+
+unmarked = changed_inside.__code__
+types.coroutine(changed_inside)
+it = changed_inside(sleep())
+print("running", next(it), inspect.isawaitable(it), it.gi_code is unmarked)
+try: next(it)
+except StopIteration as e: print("awake", e.value)
