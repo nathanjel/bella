@@ -1,0 +1,43 @@
+class T:
+    def __init__(self,k):self.k=k
+    def __await__(self):
+        yield self.k
+        return 2
+class I:
+    n=0
+    def __aiter__(self):return self
+    def __anext__(self):
+        if self.n:raise StopAsyncIteration
+        self.n=1
+        return T('next')
+class M:
+    def __aenter__(self):return T('enter')
+    def __aexit__(self,t,e,b):
+        print('exit',type(e).__name__)
+        return T('exit')
+class Store:
+    def __setitem__(self,k,v):
+        print('store',k,v)
+        raise StopAsyncIteration
+async def f(kind):
+    s=Store()
+    if kind=='with':
+        async with M() as s[await T('key')]:print('body')
+    else:
+        async for s[await T('key')] in I():print('body')
+        else:print('else')
+    print('tail')
+for kind in ('with','for'):
+    for action in ('send','close','throw'):
+        print('ROW',kind,action)
+        c=f(kind)
+        try:
+            print(c.send(None))
+            print(c.send(None))
+            if action=='close':
+                try:c.close()
+                except RuntimeError:print('RuntimeError')
+            elif action=='throw':print(c.throw(ValueError()))
+            else:print(c.send(None))
+            print(c.send(None))
+        except BaseException as e:print(type(e).__name__)

@@ -1,0 +1,46 @@
+class T:
+    def __await__(self):
+        return self
+
+    def __next__(self):
+        return 1
+
+    def throw(self, e):
+        try:
+            raise e
+        finally:
+            del e
+
+    def __del__(self):
+        print("delegate")
+
+
+class M:
+    def __aenter__(self):
+        return T()
+
+    def __aexit__(self, *args):
+        return T()
+
+
+async def f():
+    async with M():
+        pass
+
+
+async def g():
+    await T()
+
+
+def drive(c):
+    print(c.send(None))
+    try:
+        c.throw(ValueError())
+    except ValueError:
+        print("caught")
+    print("after")
+
+
+for fn in (f, g):
+    drive(fn())
+    print("end")

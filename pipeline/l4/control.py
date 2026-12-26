@@ -1035,7 +1035,7 @@ class _Generator:
             if isinstance(op.it, G.Temp):
                 live.discard(op.it.n)
                 release = (Event("clear", drops=(op.it.n,)),)
-            install = Event("install-await" if isinstance(op, G.Await) else "install")
+            install = Event("install-" + op.mode if isinstance(op, G.Await) else "install")
             delegate = Delegate((install, *release), (Event("step"), Event("yield-step")),
                                 (Event("pop-delegate"), sent), (Event("pop-delegate"), failure[-1]),
                                 (Event("yield-forwarded"),),

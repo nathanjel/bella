@@ -16,7 +16,7 @@ from itertools import product
 
 from pipeline.l2 import grammar as G
 from pipeline.l2 import wf as _wf2
-from pipeline.l2.resolve import moved_on_use
+from pipeline.l2.resolve import creation_order, moved_on_use, synthetic_unwind
 from pipeline.l2.views import lists as _view_lists
 from pipeline.passes.spec import Discharge, Fact, Level, Obligation, PassSpec, register
 
@@ -191,7 +191,7 @@ def layout(code: G.Code, barriers: frozenset[int] = frozenset(), *,
     hidden = _hidden(code)
     frame = tuple(_frame_locals(code))
     arguments = {p.name for p in code.params if not gen or moved_on_use(p.name, hidden)}
-    stack = tuple(sorted((_synthetic_stored(code.body, hidden) | arguments) & hidden, key=_creation, reverse=True))
+    stack = tuple(sorted((_synthetic_stored(code.body, hidden) | arguments) & hidden, key=creation_order, reverse=True))
     pending = _returns_through_finally(code.body)
     scopes: dict[Path, Scope] = {}
     loops: dict[Path, Loop] = {}
@@ -205,7 +205,7 @@ def layout(code: G.Code, barriers: frozenset[int] = frozenset(), *,
     persistent: set[int] = set()
 
     def synthetic(body: Body) -> tuple[str, ...]:
-        return tuple(sorted(_synthetic_stored(body, hidden), key=_creation, reverse=True)) if hidden else ()
+        return synthetic_unwind(_synthetic_stored(body, hidden)) if hidden else ()
 
     def refs(body: Body) -> tuple[int, ...]:
         return tuple(sorted({slots[n] for n in _assigned(body) - omitted}))
@@ -638,11 +638,6 @@ def _synthetic_stored(body: tuple[G.Stmt, ...], hidden: frozenset[str]) -> set[s
             for h in s.handlers:
                 out |= _synthetic_stored(h.match, hidden) | _synthetic_stored(h.body, hidden)
     return out
-
-
-def _creation(name: str) -> int:
-    digits = len(name) - len(name.rstrip("0123456789"))
-    return int(name[-digits:]) if digits else -1
 
 
 def _frame_locals(c: G.Code) -> list[str]:

@@ -79,7 +79,7 @@ def _expr(e: L.Expr) -> tuple[str, int]:
     if isinstance(e, L.Yield):
         return ("yield" if e.value is None else f"yield {expr(e.value)}"), 0
     if isinstance(e, L.Await):
-        return f"await {expr(e.value)}", 0
+        return f"{e.mode} {expr(e.value)}", 0
     if isinstance(e, L.YieldFrom):
         return f"yield from {expr(e.value)}", 0
     if isinstance(e, L.Lambda):
@@ -166,7 +166,7 @@ class _Printer:
                 self.emit(depth, "else:")
                 self.block(s.orelse, depth + 1)
         elif isinstance(s, L.For):
-            self.emit(depth, f"for {target(s.target)} in {'iterator ' if s.iterator else ''}{expr(s.iterable)}:")
+            self.emit(depth, f"{'async ' if s.asynchronous else ''}for {target(s.target)} in {'iterator ' if s.iterator else ''}{expr(s.iterable)}:")
             self.block(s.body, depth + 1)
             if s.orelse:
                 self.emit(depth, "else:")

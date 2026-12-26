@@ -1,0 +1,24 @@
+class T:
+    def __await__(self):
+        yield 'pause'
+        return 0
+class End:
+    def __init__(self):self.n=0
+    def __del__(self):print('drop result')
+def step(self):
+    if self.n:raise StopAsyncIteration
+    self.n=1
+    return T()
+class Source:
+    def __aiter__(self):return End()
+    def __del__(self):
+        print('drop source')
+        if mode=='install':End.__anext__=step
+async def run():
+    async for x in Source():print('got',x)
+    else:print('else')
+for mode in ('invalid','install'):
+    c=run()
+    try:
+        for i in range(3):print(c.send(None))
+    except BaseException as e:print(type(e).__name__)

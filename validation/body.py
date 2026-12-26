@@ -152,7 +152,7 @@ class Cursor:
         op = s.op
         pc = q.label.pc
         if isinstance(op, (G.YieldFrom, G.Await)):
-            self.expect(Action("install-await" if isinstance(op, G.Await) else "install", args=(self.read(op.it),)))
+            self.expect(Action(f"install-{op.mode}" if isinstance(op, G.Await) else "install", args=(self.read(op.it),)))
             if isinstance(op.it, G.Temp):
                 self.expect(Action("clear", items=(self.l.slots[op.it.n],)))
         self.expect(Action("save-pc", number=pc), Action("save-frame-line"))

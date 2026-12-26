@@ -53,8 +53,6 @@ def test_async_define(name: str, tmp_path: Path) -> None:
 @pytest.mark.parametrize(("construct", "statement"), [
     ("async comprehension", "[await manager.__aenter__() for _ in range(1)]"),
     ("async comprehension", "try: [x async for x in xs]\n        except BaseException: print(1)\n        finally: print(2)"),
-    ("async for", "async for x in xs: pass"),
-    ("async with", "async with manager: pass"),
     ("async comprehension", "[x async for x in xs]"),
     ("async comprehension", "{x async for x in xs}"),
     ("async comprehension", "{x: x async for x in xs}"),
@@ -104,7 +102,8 @@ def test_async_build_notes(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -
 """)
     _say_exclusions(src, src.name, [])
     err = capsys.readouterr().err
-    for line, construct in ((4, "async for"), (5, "async with"), (6, "yield"), (6, "async comprehension"), (6, "await")):
+    assert "async for" not in err and "async with" not in err
+    for line, construct in ((6, "yield"), (6, "async comprehension"), (6, "await")):
         assert f"prog.py:{line}: [P2+] {construct}" in err
     assert "prog.py:3:" not in err
 

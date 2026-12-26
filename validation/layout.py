@@ -25,8 +25,20 @@ def _require(ok: bool, path: Path, reason: str) -> None:
         raise InvalidLayout(f"{path}: {reason}")
 
 
-def _newest(names: set[str]) -> tuple[str, ...]:
+def _created(names: set[str]) -> tuple[str, ...]:
     return tuple(sorted(names, key=lambda n: int(m[0]) if (m := re.search(r"[0-9]+$", n)) else -1, reverse=True))
+
+
+def _newest(names: set[str]) -> tuple[str, ...]:
+    # Reconstruct the stack bottom up. At the second LOAD_SPECIAL the
+    # manager is on top of the exit callable, even on a failed lookup.
+    stack: list[str] = []
+    for name in reversed(_created(names)):
+        if re.fullmatch(r"_exit[0-9]+", name) and stack and re.fullmatch(r"_mgr[0-9]+", stack[-1]):
+            stack.insert(-1, name)
+        else:
+            stack.append(name)
+    return tuple(reversed(stack))
 
 
 @dataclass
@@ -420,7 +432,7 @@ def check(code: G.Code, plan: Layout, barriers: frozenset[int], paths: CodePaths
     _require(all(n in views and views[n] == name for n, name in p.views.items()), (), "unmarked view")
     _require(not any(min(at) < k <= max(at) for at in spans.values() for k in barriers), (), "bool across resume")
     args = {a.name for a in code.params if a.name in hidden and (not gen or moved_on_use(a.name, hidden))}
-    _require(p.stack == _newest(root.stores | args), (), "hidden guard")
+    _require(p.stack == _created(root.stores | args), (), "hidden guard")
     _require(p.pending == returns, (), "pending return")
     if gen:
         # A combined row spans several regions. Even a native sibling's number can be

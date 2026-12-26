@@ -1,0 +1,51 @@
+class Exit:
+    def __del__(self):
+        print("exit")
+
+
+class Lookup:
+    def __init__(self, key):
+        self.key = key
+
+    def __get__(self, obj, cls):
+        print("get", self.key)
+        if mode != "retains":
+            del obj
+        if mode in ("raises", "retains") and self.key == failing:
+            raise LookupError
+        return Exit()
+
+
+class Manager:
+    def __init__(self):
+        if mode == "instance":
+            setattr(self, failing, None)
+
+    def __del__(self):
+        print("manager")
+
+
+async def run():
+    async with Manager():
+        print("body")
+
+
+for asynchronous, enter, mode in ROWS:
+    names = ("__aexit__", "__aenter__") if asynchronous else ("__exit__", "__enter__")
+    failing = names[enter]
+    print("row", failing, mode)
+    for name in names:
+        if name != failing or mode in ("raises", "retains"):
+            setattr(Manager, name, Lookup(name))
+    try:
+        if asynchronous:
+            run().send(None)
+        else:
+            with Manager():
+                print("body")
+    except (TypeError, LookupError) as error:
+        print(type(error).__name__)
+    for name in names:
+        if name in Manager.__dict__:
+            delattr(Manager, name)
+    print("end")

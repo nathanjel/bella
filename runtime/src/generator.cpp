@@ -542,27 +542,90 @@ void gen_delegate_to(Generator* g, Obj iterable) {   // GET_YIELD_FROM_ITER
     g->delegate_shown = virtual_iterator ? Ref::share(iterable) : Ref{};
     g->sent = none_ref();
 }
-// GET_AWAITABLE: _PyCoro_GetAwaitableIter followed by _PyEval_GetAwaitable.
-// Keep the original operand alive through conversion. The emitter releases it
-// before the first SEND. A coroutine delegates directly, without its public wrapper.
-void gen_await(Generator* g, Obj operand) {
-    if (is_kind(operand, Kind::Coroutine)) {
-        Generator* child = gen_self(operand);
+// LOAD_SPECIAL for async with, using the same binding as i_special.
+Ref async_special(Obj obj, Obj method) {
+    auto* cls = type_of(obj);
+    const Str* name = name_arg(method);
+    Obj found = type_lookup(cls, intern(name->text));
+    if (found.is_unset()) {
+        auto descriptor = [cls](const char* key) {
+            Obj v = type_lookup(cls, intern(key));
+            return !v.is_unset() && !type_lookup(type_of(v), BELLA_NAME("__get__")).is_unset();
+        };
+        std::string message = "'" + fully_qualified_name(cls) + "' object does not support the asynchronous "
+                              "context manager protocol (missed " + name->text + " method)";
+        if (descriptor("__enter__") && descriptor("__exit__"))
+            message += " but it supports the context manager protocol. Did you mean to use 'with'?";
+        raise_new("TypeError", message);
+    }
+    if (is_kind(found, Kind::PyFunction) && !presents_as_builtin(found)) return own(new Method(found, obj));
+    return descr_get(found, obj, Obj::of(cls));
+}
+
+// GET_AITER checks the slot without binding a descriptor or awaiting the result.
+Ref async_iter(Ref source) {
+    bool found = false;
+    Ref it = call_special(source.get(), "__aiter__", {}, &found);
+    if (!found)
+        raise_new("TypeError", "'async for' requires an object with __aiter__ method, got " + name_cut(type_of(source.get())->name, 100));
+    source = Ref{};   // its finaliser may install or remove __anext__
+    if (type_lookup(type_of(it.get()), BELLA_NAME("__anext__")).is_unset())
+        raise_new("TypeError", "'async for' received an object from __aiter__ that does not implement __anext__: " +
+                               name_cut(type_of(it.get())->name, 100));
+    return it;
+}
+
+namespace {
+// _PyCoro_GetAwaitableIter. Only GET_AWAITABLE checks for a suspended child
+// already in delegation. GET_ANEXT chains errors from this conversion alone.
+Ref await_iterator(Obj operand, const char* method) {
+    if (is_kind(operand, Kind::Coroutine)) return Ref::share(operand);
+    if (is_kind(operand, Kind::Generator) && (gen_self(operand)->code->flags & 0x100))
+        throw NotImplemented("await of a generator-based coroutine (types.coroutine)");
+    bool has = false;
+    Ref it = call_special(operand, "__await__", {}, &has);
+    if (!has) {
+        if (method)
+            raise_new("TypeError", std::string("'async with' received an object from ") + method +
+                                   " that does not implement __await__: " + name_cut(type_of(operand)->name, 100));
+        raise_new("TypeError", "'" + name_cut(type_of(operand)->name, 100) + "' object can't be awaited");
+    }
+    bool coro = is_kind(it.get(), Kind::Coroutine) ||
+                (is_kind(it.get(), Kind::Generator) && (gen_self(it.get())->code->flags & 0x100));
+    if (coro || (!is_kind(it.get(), Kind::Iterator) && type_lookup(type_of(it.get()), BELLA_NAME("__next__")).is_unset()))
+        raise_new("TypeError", fully_qualified_name(type_of(operand)) + ".__await__() must return an iterator, not " +
+                               (coro ? "coroutine" : fully_qualified_name(type_of(it.get()))));
+    return it;
+}
+}  // namespace
+
+void gen_await(Generator* g, Obj operand, const char* method) {
+    Ref it = await_iterator(operand, method);
+    if (is_kind(it.get(), Kind::Coroutine)) {
+        Generator* child = gen_self(it.get());
         if (child->state == GenState::Suspended && !child->delegate.get().is_unset())
             raise_new("RuntimeError", "coroutine is being awaited already");
-        g->delegate = Ref::share(operand);
-    } else {
-        if (is_kind(operand, Kind::Generator) && (gen_self(operand)->code->flags & 0x100))
-            throw NotImplemented("await of a generator-based coroutine (types.coroutine)");
-        bool has = false;
-        Ref it = call_special(operand, "__await__", {}, &has);
-        if (!has) raise_new("TypeError", "'" + name_cut(type_of(operand)->name, 100) + "' object can't be awaited");
-        bool coro = is_kind(it.get(), Kind::Coroutine) ||
-                    (is_kind(it.get(), Kind::Generator) && (gen_self(it.get())->code->flags & 0x100));
-        if (coro || (!is_kind(it.get(), Kind::Iterator) && type_lookup(type_of(it.get()), BELLA_NAME("__next__")).is_unset()))
-            raise_new("TypeError", fully_qualified_name(type_of(operand)) + ".__await__() must return an iterator, not " +
-                                   (coro ? "coroutine" : fully_qualified_name(type_of(it.get()))));
-        g->delegate = std::move(it);
+    }
+    g->delegate = std::move(it);
+    g->sent = none_ref();
+}
+
+void gen_anext(Generator* g, Obj iterator, int line) {
+    if (is_kind(iterator, Kind::AsyncGenerator))
+        throw NotImplemented("async for over an asynchronous generator (line " + std::to_string(line) + ")");
+    bool found = false;
+    Ref next = call_special(iterator, "__anext__", {}, &found);
+    if (!found)
+        raise_new("TypeError", "'async for' requires an iterator with __anext__ method, got " + name_cut(type_of(iterator)->name, 100));
+    try {
+        g->delegate = await_iterator(next.get(), nullptr);
+    } catch (const PyError& cause) {
+        Ref text = str_new("'async for' received an invalid object from __anext__: " + name_cut(type_of(next.get())->name, 100));
+        Ref exc = invoke(Obj::of(exception_class("TypeError")), {text.get()});
+        set_exception_field(exc.get(), "__cause__", cause.exc.get());
+        set_exception_field(exc.get(), "__suppress_context__", boolean(true));
+        set_exception_field(exc.get(), "__context__", cause.exc.get());
+        reraise_as_is(exc.get());
     }
     g->sent = none_ref();
 }

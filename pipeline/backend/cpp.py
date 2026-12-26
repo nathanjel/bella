@@ -572,6 +572,11 @@ class Emitter:
                 self.add(indent, self.prefix + "gen1->line = frame.line;")
             case "yield" | "return" | "save":
                 self.add(indent, ("ret = " if k == "save" else "return ") + self.argument(a.args[0], "") + ";")
+            case "install-anext":
+                self.add(indent, f"rt::gen_anext(gen1, {self.argument(a.args[0], '')}, frame.line);")
+            case "install-enter" | "install-exit":
+                method = "__aenter__" if k == "install-enter" else "__aexit__"
+                self.add(indent, f'rt::gen_await(gen1, {self.argument(a.args[0], "")}, "{method}");')
             case "install-await":
                 self.add(indent, f"rt::gen_await(gen1, {self.argument(a.args[0], '')});")
             case "install":

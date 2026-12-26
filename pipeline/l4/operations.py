@@ -111,6 +111,9 @@ class H(Enum):
     TO_TUPLE = Contract("list_to_tuple", "Obj")
     UPDATE = Contract("dict_update", "Obj Obj", "void")
     MERGE = Contract("dict_merge", "Obj Obj Obj", "void")
+    ASYNC_SPECIAL = Contract("async_special", "Obj Obj")
+    ASYNC_ITER = Contract("async_iter", "Ref", ownership="consume source")
+    TRACEBACK = Contract("exception_traceback_get", "Obj", raises="never", reenters=False, ownership="share")
     SLICE = Contract("build_slice", "Obj Obj Obj")
     STAR = Contract("prep_reraise_star_from", "handler Obj Obj", ownership="consume original")
     RUNTIME = Contract("runtime_call", "text namespace M {Obj} [{name} {Obj}]")
@@ -345,6 +348,12 @@ class _Plan:
                 return row(H.TO_TUPLE, (a(x),))
             case G.DictMerge(x, y, z):
                 return row(H.MERGE, (a(x), a(y), a(z)))
+            case G.Runtime("async_special", (x, y), ()):
+                return row(H.ASYNC_SPECIAL, (a(x), a(y)))
+            case G.Runtime("async_iter", (x,), ()):
+                return row(H.ASYNC_ITER, (a(x, "move"),))
+            case G.Runtime("exception_traceback", (x,), ()):
+                return row(H.TRACEBACK, (a(x),))
             case G.Runtime("slice", (x, y, z), ()):
                 return row(H.SLICE, (a(x), a(y), a(z)))
             case G.Runtime("prep_reraise_star", (x, y), ()):

@@ -25,7 +25,7 @@ class Unsupported(NotImplementedError):
 
 class Refused(BaseException):  # noqa: N818  # a refusal, not an error a program may handle
     """A runtime refusal: what the program reached is not lowered (decision P-1) or is beyond the
-    phase (async with). It stops the program, stderr `bella: refused: ...` and exit 70;
+    phase (async comprehensions). It stops the program, stderr `bella: refused: ...` and exit 70;
     no except clause catches it and no finally block runs."""
 
 
@@ -170,8 +170,9 @@ class Yield(Expr):
 
 @dataclass(frozen=True)
 class Await(Expr):
-    """Delegate to the await iterator of value until completion."""
+    """Delegate until completion. Enter and exit identify the two async with calls."""
     value: Expr
+    mode: str = "await"
 
 
 @dataclass(frozen=True)
@@ -333,6 +334,7 @@ class For(Stmt):
     body: tuple[Stmt, ...]
     orelse: tuple[Stmt, ...]
     iterator: bool = False
+    asynchronous: bool = False  # GET_ANEXT and await, storing into a single-use synthetic name
 
 
 @dataclass(frozen=True)

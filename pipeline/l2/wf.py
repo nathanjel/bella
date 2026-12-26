@@ -342,6 +342,8 @@ class _Checker:
             return []
 
     def op(self, code: G.Code, live: set[int], o: G.Op) -> None:
+        if isinstance(o, G.Await) and o.mode not in ("await", "enter", "exit", "anext"):
+            self.fail(code, "unknown await mode")
         if isinstance(o, G.Await) and code.kind != "coroutine":
             self.fail(code, "await outside a coroutine")
         if code.kind in ("coroutine", "async generator") and isinstance(o, (G.Yield, G.YieldFrom)):

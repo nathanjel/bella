@@ -352,8 +352,9 @@ class Yield(Op):
 
 @dataclass(frozen=True)
 class Await(Op):
-    """GET_AWAITABLE and SEND. The result is the delegate's completion value."""
+    """GET_AWAITABLE (ordinary, enter, exit) or GET_ANEXT, then SEND."""
     it: Atom
+    mode: str = "await"
 
 
 @dataclass(frozen=True)

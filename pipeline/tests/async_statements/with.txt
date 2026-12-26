@@ -1,0 +1,140 @@
+import sys
+
+class Token:
+    def __init__(self, step, mode, result):
+        self.step, self.mode, self.result = step, mode, result
+
+    def __await__(self):
+        print("start", self.step, type(sys.exception()).__name__)
+        try:
+            yield self.step
+            if self.mode == "raise-" + self.step:
+                raise ArithmeticError
+            return self.result
+        finally:
+            print("finally", self.step, type(sys.exception()).__name__)
+
+class Truth:
+    def __init__(self, mode):
+        self.mode = mode
+
+    def __bool__(self):
+        print("truth", type(sys.exception()).__name__)
+        if self.mode == "bad":
+            raise BufferError
+        return self.mode == "yes"
+
+class Manager:
+    def __init__(self, mode, truth):
+        self.mode, self.truth = mode, truth
+
+    def __aenter__(self):
+        print("enter call")
+        if self.mode == "invalid-enter":
+            return 0
+        return Token("enter", self.mode, 8)
+
+    def __aexit__(self, typ, value, tb):
+        print("exit call", typ is None if value is None else typ is type(value),
+              value is sys.exception(), tb is None if value is None else tb is value.__traceback__,
+              type(value).__name__)
+        if self.mode == "invalid-exit":
+            return 0
+        return Token("exit", self.mode, Truth(self.truth))
+
+    def __del__(self):
+        print("drop manager")
+
+async def exercise(mode, truth):
+    try:
+        async with Manager(mode, truth) as x:
+            print("body", x)
+            await Token("body", mode, None)
+            if mode == "return":
+                return 2
+            if mode == "error":
+                raise KeyError
+    finally:
+        print("outer", type(sys.exception()).__name__)
+    return 3
+
+def drive(c, action="", step=""):
+    try:
+        v = c.send(None)
+        while True:
+            print("yielded", v)
+            if v == step and action == "throw":
+                v = c.throw(IndexError())
+            elif v == step and action == "close":
+                c.close()
+                print("closed")
+                break
+            else:
+                v = c.send(None)
+    except StopIteration as e:
+        print("returned", e.value)
+    except BaseException as e:
+        print("error", type(e).__name__, type(e.__context__).__name__)
+    finally:
+        c.close()
+
+for mode, truth, action, step in ROWS:
+    print(mode, truth, action, step)
+    drive(exercise(mode, truth), action, step)
+
+class Target:
+    def __setattr__(self, name, value):
+        print("attr", value)
+        raise AttributeError
+    def __setitem__(self, key, value):
+        print("subscript", value)
+        raise KeyError
+
+async def nested(mode):
+    async with Manager("ok", "yes"):
+        if mode == "attr":
+            async with Manager("ok", "no") as Target().x: print("miss")
+        elif mode == "sub":
+            async with Manager("ok", "no") as Target()[0]: print("miss")
+        else:
+            async with Manager("raise-enter", "no"): print("miss")
+    print("suppressed")
+
+for mode in ("attr", "sub", "second"):
+    drive(nested(mode))
+
+async def jump(mode):
+    for i in range(2):
+        async with Manager("ok", "bad"):
+            try:
+                if mode == "break": break
+                if mode == "continue": continue
+                return i
+            finally:
+                print("inner", i)
+    else:
+        print("else")
+
+for mode in ("break", "continue", "return"):
+    drive(jump(mode))
+
+class Failing:
+    def __aenter__(self):
+        return Token("first", "ok", 1)
+    def __aexit__(self, typ, value, tb):
+        print("replacement", value is body_error, tb is value.__traceback__)
+        raise BufferError
+
+body_error = KeyError()
+
+async def chain():
+    try:
+        raise OSError
+    except OSError as first:
+        try:
+            async with Failing():
+                raise body_error
+        except BufferError as last:
+            print("chain", last.__context__ is body_error, body_error.__context__ is first)
+
+drive(chain())

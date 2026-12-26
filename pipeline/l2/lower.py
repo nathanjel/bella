@@ -239,6 +239,23 @@ class _Code:
                 self.emit(G.If(t, self.sub(body), (G.EndLoop(),)))
                 loop_body = self.captured()
                 self.emit(G.Loop(loop_body, (), self.sub(orelse)))
+            case L.For(target=target, iterable=iterable, body=body, orelse=orelse, asynchronous=True):
+                it = self.expr(iterable)
+                assert isinstance(it, G.Temp) and isinstance(target, L.NameTarget)
+                self.capture()
+                self.again_at(st.line)
+                self.capture()
+                # GET_ANEXT keeps the loop iterator below the delegate. Only
+                # the copy is popped by the ordinary installation transfer.
+                item = self.let(G.Await(self.let(G.Copy(it)), "anext"))
+                self.assign(target, item)
+                turn = self.captured()
+                self.capture()
+                end = self.let(G.Builtin("StopAsyncIteration"))
+                handler = G.Handler(self.captured(), end, None, (G.EndLoop(),))
+                self.emit(G.Try(turn, (handler,), (), ()))
+                self.block(body)
+                self.emit(G.Loop(self.captured(), (it,), self.sub(orelse)))
             case L.For(target=target, iterable=iterable, body=body, orelse=orelse, iterator=iterator):
                 source = self.expr(iterable)
                 it = source if iterator and isinstance(source, G.Temp) else self.let(G.Iter(source))
@@ -561,8 +578,8 @@ class _Code:
                 return self.make_function(e)
             case L.Yield(value=value):
                 return self.let(G.Yield(self.expr(value) if value is not None else G.Const(None)))
-            case L.Await(value=value):
-                return self.let(G.Await(self.expr(value)))
+            case L.Await(value=value, mode=mode):
+                return self.let(G.Await(self.expr(value), mode))
             case L.YieldFrom(value=value):
                 return self.let(G.YieldFrom(self.expr(value)))
             case L.GetAttr(obj=obj, name=name):

@@ -674,6 +674,7 @@ std::pair<Ref, Ref> eg_match(Obj exc, Obj match_type);
 Ref prep_reraise_star(Obj orig, Obj excs);
 Ref prep_reraise_star_from(PyError& caught, Obj orig, Obj raised);   // the handler's catch or row lets go of orig (RL-1225)
 Obj traceback_of(Obj exc);
+Ref exception_traceback_get(Obj exc);            // WITH_EXCEPT_START and BaseException.__traceback__
 bool is_exception_instance(Obj v);               // PyExceptionInstance_Check
 bool is_sequence(Obj v);                         // PySequence_Check
 bool callable_object(Obj v);                     // PyCallable_Check (call.cpp)
@@ -2490,7 +2491,10 @@ Ref gen_next(Obj gen);                           // gen_iternext: unset when it 
 Ref gen_close(Generator* g);
 void gen_raise_pending(Generator* g);            // the top of each resume, inside the body's try
 void gen_delegate_to(Generator* g, Obj iterable);   // GET_YIELD_FROM_ITER
-void gen_await(Generator* g, Obj operand);          // GET_AWAITABLE
+Ref async_special(Obj obj, Obj method);
+Ref async_iter(Ref source);
+void gen_anext(Generator* g, Obj iterator, int line);         // GET_ANEXT
+void gen_await(Generator* g, Obj operand, const char* method = nullptr);          // GET_AWAITABLE
 Ref gen_delegate_step(Generator* g);             // SEND
 [[noreturn]] void gen_uncaught(Generator* g, PyError& e);   // an exception leaving the frame: PEP 479
 void gen_caught(Generator* g, int k, const PyError& e);

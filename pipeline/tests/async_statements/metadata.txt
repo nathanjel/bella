@@ -1,0 +1,51 @@
+class Token:
+    def __init__(self, value):
+        self.value = value
+
+    def __await__(self):
+        yield "pause"
+        return self.value
+
+class Manager:
+    def __enter__(self):
+        pass
+
+    def __exit__(self, cls, error, tb):
+        print(cls is E, error is err, tb is None)
+        return suppress
+
+    def __aenter__(self):
+        return Token(None)
+
+    def __aexit__(self, cls, error, tb):
+        return Token(self.__exit__(cls, error, tb))
+
+def gen():
+    yield "ready"
+    with Manager():
+        raise err
+    yield "suppressed"
+
+async def run():
+    async with Manager():
+        raise err
+    return "suppressed"
+
+def hidden(self):
+    print("read")
+    raise AssertionError
+
+for name, suppress, asynchronous in ROWS:
+    print(name, suppress, asynchronous)
+    class E(Exception):
+        pass
+    setattr(E, name, property(hidden))
+    err = E()
+    g = run() if asynchronous else gen()
+    try:
+        while True:
+            print(g.send(None))
+    except StopIteration as stop:
+        print("done", stop.value)
+    except E as caught:
+        print("caught", caught is err)

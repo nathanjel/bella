@@ -3668,7 +3668,6 @@ void exception_args_set(Obj self, Obj v) {          // PySequence_Tuple
     Ref t = sequence_tuple(v);                       // a subclass is iterated, as anything else is (review F17 #12); what was
     set_exception_field(self, "args", t.get());      // taken goes when the iterator fails (it leaked, RL-821)
 }
-Ref exception_traceback_get(Obj self) { return field_or_none(self, "__traceback__"); }
 Ref exception_context_get(Obj self) { return field_or_none(self, "__context__"); }
 void exception_context_set(Obj self, Obj v) {
     if (v.is_unset()) raise_new("TypeError", "__context__ may not be deleted");
@@ -3784,6 +3783,8 @@ void mapping_set(Obj mapping, Obj key, Obj value) {          // STORE_NAME: an e
     if (is_exact_dict(mapping)) dict_set(static_cast<Dict*>(mapping.object()), key, value);
     else setitem(mapping, key, value);
 }
+
+Ref exception_traceback_get(Obj self) { return field_or_none(self, "__traceback__"); }
 
 Ref load_classdict(Obj mapping, Module* m, const Str* name) {
     Ref v = mapping_get(mapping, Obj::of(name));

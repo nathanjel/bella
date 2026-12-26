@@ -174,3 +174,92 @@ def test_await_point() -> None:
     bad = replace(storage, scopes=storage.scopes | {scope: replace(storage.scopes[scope], persistent=False)})
     with pytest.raises(layout.InvalidLayout):
         layout.check(c, bad, frozenset(), layout.CodePaths(inp.module.code))
+
+
+@pytest.mark.parametrize(("statement", "modes", "helper"), [
+    ("async with a: await b", {"enter", "exit"}, "ASYNC_SPECIAL"),
+    ("async for x in a: await b", {"anext"}, "ASYNC_ITER"),
+])
+def test_statement_installation(statement: str, modes: set[str], helper: str) -> None:
+    from pipeline.l4 import body as B
+    from validation import operations
+    from validation.tests.test_unit_plan import change, reject
+
+    inp, _, key = pair("return a", statement + "\n")
+    src, plan = inp.controls[key]
+    machine = plan.machine
+    assert machine
+    unit = U.unit(inp)
+    f = next(f for f in unit.functions if f.key == key)
+    rows = src.operations.rows
+    helpers = [p for p, r in rows.items() if r.helper.name == helper]
+    assert helpers
+    for p in helpers:
+        damaged = replace(src.operations, rows=rows | {p: replace(rows[p], args=())})
+        with pytest.raises(operations.InvalidOperation):
+            operations.check(src.context, damaged)
+    for mode in modes:
+        kind = f"install-{mode}"
+        sites = [k for k, point in machine.points.items() if point.delegate and point.delegate.install[0].kind == kind]
+        assert sites
+        for site in sites:
+            point = machine.points[site]
+            d = point.delegate
+            assert d and len(d.install) == 2
+            for install in (d.install[:1], (C.Event("install-await"), *d.install[1:])):
+                altered = replace(point, delegate=replace(d, install=install))
+                bad = replace(machine, points=machine.points | {site: altered})
+                with pytest.raises(control.InvalidControl):
+                    control.check(src, replace(plan, machine=bad))
+            if mode == "anext":
+                assert point.live
+                bad = replace(machine, points=machine.points | {site: replace(point, live=())})
+                with pytest.raises(control.InvalidControl):
+                    control.check(src, replace(plan, machine=bad))
+        steps = f.body.steps
+        actions = [i for i, step in enumerate(steps) if isinstance(step, B.Action) and step.kind == kind]
+        assert actions
+        for i in actions:
+            reject((inp, unit), change(unit, f, replace(f, body=B.Body(steps[:i] + steps[i+1:]))))
+
+
+@pytest.mark.parametrize(("statement", "helper", "access"), [
+    ("async with a: await b", "TRACEBACK", "read"),
+    ("with a: await b", "TRACEBACK", "read"),
+    ("async for x in a: await b", "ASYNC_ITER", "move"),
+])
+def test_statement_ownership(statement: str, helper: str, access: str) -> None:
+    from pipeline.l4.operations import Arg
+    from validation import operations
+
+    inp, _, key = pair("return a", statement + "\n")
+    src, _ = inp.controls[key]
+    rows = src.operations.rows
+    path = next(p for p, r in rows.items() if r.helper.name == helper)
+    row = rows[path]
+    arg, = row.args
+    assert isinstance(arg, Arg) and arg.mode == access
+    wrong = arg._replace(mode="read" if access == "move" else "move")
+    damaged = replace(src.operations, rows=rows | {path: replace(row, args=(wrong,))})
+    with pytest.raises(operations.InvalidOperation):
+        operations.check(src.context, damaged)
+
+
+@pytest.mark.parametrize("asynchronous", [False, True])
+def test_failed_lookup_stack_order(asynchronous: bool) -> None:
+    inp, ordinary, delayed = pair("with a: pass", "async with b: pass\n")
+    key = delayed if asynchronous else ordinary
+    code, plan = inp.selection.symbols[key].code, inp.selection.layouts[key]
+    # Put the saved exit back above the manager in the acquisition region.
+    for path, scope in plan.scopes.items():
+        if path == ("body",) or path[-1] != "body":
+            continue
+        hidden = list(scope.hidden)
+        for i, name in enumerate(hidden[:-1]):
+            if name.startswith("_mgr") and hidden[i + 1].startswith("_exit"):
+                hidden[i], hidden[i + 1] = hidden[i + 1], name
+                bad = replace(plan, scopes={**plan.scopes, path: replace(scope, hidden=tuple(hidden))})
+                with pytest.raises(layout.InvalidLayout, match="hidden exception order"):
+                    layout.check(code, bad, frozenset(), layout.CodePaths(inp.module.code))
+                return
+    pytest.fail("no acquisition cleanup")

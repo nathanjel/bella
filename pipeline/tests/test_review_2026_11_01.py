@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from pipeline.l1 import frontend as fe
-from pipeline.l1.eval1 import special_lookup
+from pipeline.l1.eval1 import exception_traceback, special_lookup
 from pipeline.l1.grammar import DialectError, Refused, Unsupported
 from pipeline.slice import run_cpp, run_cpython, run_eval1
 from pipeline.tests.test_frontend_eval1 import both
@@ -348,7 +348,8 @@ def test_with_desugaring_binds_through_the_descriptor_protocol() -> None:
     ast.fix_missing_locations(tree)
     desugared, original = io.StringIO(), io.StringIO()
     # the desugaring calls intrinsics, names no source can spell; bind them to the builtins
-    env: dict[str, Any] = {"bella:special": special_lookup, "bella:type": type, "bella:BaseException": BaseException}
+    env: dict[str, Any] = {"bella:special": special_lookup, "bella:type": type, "bella:BaseException": BaseException,
+                           "bella:exception_traceback": exception_traceback}
     with contextlib.redirect_stdout(desugared):
         exec(compile(tree, "<desugared>", "exec", dont_inherit=True), env)  # noqa: S102 -- the desugaring under test
     with contextlib.redirect_stdout(original):

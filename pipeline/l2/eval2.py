@@ -43,7 +43,7 @@ from pipeline.l1 import eval1 as E1
 from pipeline.l1.grammar import Refused, Unsupported
 from pipeline.l1.staged import flags_of
 from pipeline.l2 import grammar as G
-from pipeline.l2.resolve import moved_on_use
+from pipeline.l2.resolve import moved_on_use, synthetic_unwind
 from pipeline.l2.wf import _operands, _statement_lists
 from pipeline.typevocab import admits
 
@@ -113,6 +113,8 @@ class _Runtime:
     NULL = E1.NULL                               # LOAD_ATTR's method form: no object to give first
     load_method = staticmethod(E1.load_method)
     await_operand = staticmethod(E1.await_operand)
+    async_turn = staticmethod(E1.async_turn)
+    async_iter = staticmethod(E1.async_iter)
 
     @staticmethod
     def check_type(value: object, t: str, where: str, place: str) -> None:
@@ -351,12 +353,12 @@ class _Runtime:
 
     @staticmethod
     def metadata(exc: BaseException) -> tuple[Any, Any]:
-        return BaseException.__dict__["__traceback__"].__get__(exc), BaseException.__dict__["__context__"].__get__(exc)
+        return E1.exception_traceback(exc), E1.exception_context(exc)
 
     @staticmethod
     def restore(exc: BaseException, saved: tuple[Any, Any]) -> None:
-        BaseException.__dict__["__traceback__"].__set__(exc, saved[0])
-        BaseException.__dict__["__context__"].__set__(exc, saved[1])
+        E1.set_traceback(exc, saved[0])
+        E1.set_context(exc, saved[1])
 
     def strip(self, exc: BaseException) -> None:
         """CPython's instructions keep no frame: an operation that fails releases its operands
@@ -373,7 +375,7 @@ class _Runtime:
             if e is None or id(e) in seen:
                 continue
             seen.add(id(e))
-            prev, tb = None, e.__traceback__
+            prev, tb = None, E1.exception_traceback(e)
             while tb is not None:
                 nxt = tb.tb_next
                 # MATCH_CLASS and LOAD_BUILD_CLASS use L2 preludes. Drop their private frames at the
@@ -382,7 +384,7 @@ class _Runtime:
                 if (tb.tb_frame.f_code.co_filename in _IMPLEMENTATION or
                         (namespace is not self.G and any(namespace is g for g in self.interp.helper_globals))):
                     if prev is None:
-                        e.__traceback__ = nxt
+                        E1.set_traceback(e, nxt)
                     else:
                         prev.tb_next = nxt
                     with contextlib.suppress(RuntimeError):     # a frame still running is not ours to clear
@@ -390,7 +392,7 @@ class _Runtime:
                 else:
                     prev = tb
                 tb = nxt
-            todo += [e.__context__, e.__cause__]
+            todo += [E1.exception_context(e), E1.exception_cause(e)]
 
     @staticmethod
     def call_args_tuple(value: Any) -> builtins.tuple[Any, ...]:
@@ -558,6 +560,10 @@ class _Translator:
                     return f"({a(x)}, {a(x)} := None)[0]" if i in moved else a(x)
                 parts = [f"*{ex(0, args)}"] + ([] if kwargs is None else [f"**{ex(1, kwargs)}"])
                 return self.call(a(f), parts, code)
+            case G.Runtime("async_iter", (x,), ()):
+                # GET_AITER drops its source before checking the result.
+                source = f"({a(x)}, ({a(x)} := None))[0]" if isinstance(x, G.Temp) else a(x)
+                return f"{R}.async_iter({source})"
             case G.Runtime(name, args, kw):
                 ns = f"{RESERVED}ns" if code.kind in ("module", "classbody") else "None"
                 parts = [repr(name), ns, *map(a, args), *(f"{k}={a(v)}" for k, v in kw)]
@@ -590,10 +596,12 @@ class _Translator:
                 return f"{R}.tuple({a(x)})"
             case G.Yield(x):
                 return f"(yield {a(x)})"
-            case G.Await(x):
+            case G.Await(x, mode):
                 # Empty the temporary before GET_AWAITABLE. The later L2 Release deletes
                 # an empty slot. The iterator alone owns anything needed during SEND.
                 operand = f"({a(x)}, ({a(x)} := None))[0]" if isinstance(x, G.Temp) else a(x)
+                if mode == "anext":
+                    return f"(await {R}.async_turn({operand}, {line}))"
                 return f"(await {R}.await_operand({operand}, {line}))"
             case G.YieldFrom(x):
                 return f"(yield from {a(x)})"
@@ -755,7 +763,7 @@ class _Translator:
         manager, a chained assignment's value, an inlined comprehension's iterator and result),
         so they die during unwinding as well, newest first: a construct's names are numbered as
         they are made, after those of the constructs inside it (review 2026-11-02, RL-186)."""
-        for n in sorted(names, key=_creation, reverse=True):
+        for n in synthetic_unwind(names):
             self.out.add(indent, f"{n} = None", line)
             self.out.add(indent, f"{RESERVED}live{n} = False", line)
 
@@ -1128,12 +1136,6 @@ def _leaves(body: tuple[G.Stmt, ...], looped: bool = False) -> bool:
     return False
 
 
-def _creation(name: str) -> int:
-    """A synthetic name's number: the order the frontend made it in."""
-    digits = len(name) - len(name.rstrip("0123456789"))
-    return int(name[-digits:]) if digits else -1
-
-
 def _assigned(body: tuple[G.Stmt, ...]) -> set[int]:
     """Temporaries a region assigns, nested regions included (not nested code objects)."""
     out: set[int] = set()
@@ -1326,7 +1328,7 @@ class Interpreter:
         rt = _Runtime(self, g)
         rt.frame_ns = ns                         # the module frame's mapping: the locals a text was given, else its globals
         factory = types.FunctionType(compiled.factory, g, f"{RESERVED}factory")
-        body = factory(rt, compiled.codes, END, _caller_locals, compiled.consts, builtins.BaseException, *_HOST_STATE)
+        body = factory(rt, compiled.codes, END, _caller_locals, compiled.consts, E1.FIXED_EXCEPTIONS["BaseException"], *_HOST_STATE)
         try:
             return body(ns)
         finally:
@@ -1396,14 +1398,16 @@ class Interpreter:
             return self.runtime("build_class")
         if name == "refuse_async":
             return E1.refuse_async
-        if name == "load_build_class":           # LOAD_BUILD_CLASS: the host's builtins are the standard ones
-            return lambda: self.runtime("build_class")
         if name == "super":
             return E1.zero_arg_super
         if name == "missing":
             return E1._MISSING
         if name == "import_from":
             return E1.import_from
+        if name == "exception_traceback":
+            return E1.exception_traceback
+        if name == "async_special":
+            return E1.async_special
         if name == "special":
             return E1.special_lookup
         if name == "map_add":
@@ -1428,11 +1432,15 @@ class Interpreter:
             return templatelib.Interpolation
         if name in E1._MATCH_HELPERS:
             return self.runtime(name)
+        if name in E1.FIXED_EXCEPTIONS:
+            return E1.FIXED_EXCEPTIONS[name]
         return getattr(builtins, name)
 
     def call_intrinsic(self, rt: _Runtime, name: str, ns: Any, args: tuple[Any, ...], kwargs: dict[str, Any]) -> Any:
         if name in ("type_params", "generic_class", "typealias"):
             return E1._pep695(name, list(args), rt.G.get("__name__", "__main__"))
+        if name == "load_build_class":
+            return E1.load_build_class(rt.G, self)
         if name == "class_module":               # a class body's LOAD_NAME __name__ (RL-1130)
             assert ns is not None, "the __module__ prologue runs in a class body"
             return rt.ln(ns, "__name__")

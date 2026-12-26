@@ -102,8 +102,8 @@ def op(o: G.Op) -> str:
             return f"call_inlined(<code {code.qualname}>, {atom(it)}{cells})"
         case G.Yield(a):
             return f"yield({atom(a)})"
-        case G.Await(a):
-            return f"await({atom(a)})"
+        case G.Await(a, mode):
+            return f"{mode}({atom(a)})"
         case G.YieldFrom(a):
             return f"yield_from({atom(a)})"
     # the two-operand container operations share one spelling

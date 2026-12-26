@@ -1123,10 +1123,6 @@ def _say_compiler_warnings(shown: str, path: Path, found: list[CompilerWarning])
 def _async_notes(node: ast.AST, asynchronous: bool = False) -> typing.Iterator[tuple[int, str]]:
     """P-1 build notes. A nested function's defaults still run in the enclosing frame."""
     match node:
-        case ast.AsyncFor():
-            yield node.lineno, "async for"
-        case ast.AsyncWith():
-            yield node.lineno, "async with"
         case ast.Yield() if asynchronous:
             yield node.lineno, "yield"
         case ast.ListComp() | ast.SetComp() | ast.DictComp() | ast.GeneratorExp():

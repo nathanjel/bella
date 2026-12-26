@@ -30,10 +30,10 @@ def test_generators_comprehensions_and_async_defs() -> None:
     check(GENERATORS)
 
 
-def test_async_for_is_refused_and_no_handler_catches_it() -> None:
+def test_async_comprehension_is_refused_and_no_handler_catches_it() -> None:
     src = """
 async def co():
-    async for x in (): pass
+    [x async for x in ()]
 log = []
 try:
     try:
@@ -49,7 +49,7 @@ finally:
     except Refused as exc:
         assert "[P2+]" in str(exc)
     else:
-        raise AssertionError("async for was not refused")
+        raise AssertionError("async comprehension was not refused")
 
 
 def test_what_cpython_loads_as_a_common_constant_is_folded() -> None:

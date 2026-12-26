@@ -1,0 +1,171 @@
+import sys
+
+class Token:
+    def __init__(self, value):
+        self.value = value
+    def __await__(self):
+        print("await", type(sys.exception()).__name__)
+        yield self.value
+        return (self.value,)
+
+class Wrong:
+    def __await__(self):
+        raise StopAsyncIteration
+
+class Items:
+    def __init__(self, mode):
+        self.mode = mode
+        self.i = 0
+    def __aiter__(self):
+        return self
+    def __anext__(self):
+        print("next", self.i, type(sys.exception()).__name__)
+        self.i += 1
+        if self.i > 2 or self.mode == "empty": raise StopAsyncIteration
+        if self.mode == "stop": raise StopIteration
+        if self.mode == "exit": raise GeneratorExit
+        if self.mode == "error": raise LookupError
+        if self.mode == "invalid": return None
+        if self.mode == "wrong": return Wrong()
+        return Token("turn")
+
+async def exercise(mode, body):
+    try:
+        if body == "unpack":
+            async for a, b in Items(mode):
+                print("unexpected")
+            return
+        async for x in Items(mode):
+            try:
+                print("item", x)
+                await Token("body")
+                if body == "continue": continue
+                if body == "break": break
+                if body == "return": return 7
+                if body == "stop": raise StopIteration
+                if body == "end": raise StopAsyncIteration
+                if body == "exit": raise GeneratorExit
+                if body == "nested":
+                    async for y in Items("normal"):
+                        print("nested", y)
+                        break
+                print("bottom")
+            finally:
+                print("finally", type(sys.exception()).__name__)
+        else:
+            print("else", type(sys.exception()).__name__)
+    finally:
+        print("outer", type(sys.exception()).__name__)
+
+def drive(c, action, step):
+    try:
+        v = c.send(None)
+        while True:
+            print("yielded", v)
+            if step == v and action == "close":
+                c.close()
+                print("closed")
+                break
+            if step == v:
+                v = c.throw(action())
+            else:
+                v = c.send(None)
+    except StopIteration as e:
+        print("returned", e.value)
+    except BaseException as e:
+        print("error", type(e).__name__, type(e.__cause__).__name__, type(e.__context__).__name__)
+
+for mode, body, action, step in ROWS:
+    print(mode, body, step)
+    drive(exercise(mode, body), action, step)
+
+class Next:
+    def __get__(self, obj, owner):
+        print("lookup")
+        raise StopAsyncIteration
+
+class Special:
+    def __aiter__(self):
+        return self
+    __anext__ = Next()
+
+class Old:
+    def __aiter__(self):
+        return Token("old")
+
+class Bad:
+    def __aiter__(self):
+        return object()
+
+class Lost:
+    def __aiter__(self):
+        return self
+    def __anext__(self):
+        del Lost.__anext__
+        return Token("first")
+
+class Nothing:
+    pass
+
+async def run(a):
+    async for x in a:
+        print("item", x)
+    else:
+        print("else")
+
+missing = Nothing()
+missing.__aiter__ = Items("normal").__aiter__
+for a in (missing, Old(), Bad(), Special(), Lost()):
+    drive(run(a), "", "")
+
+class Native:
+    def __init__(self):
+        self.n = 0
+    def __aiter__(self):
+        return self
+    async def __anext__(self):
+        self.n += 1
+        await Token("native")
+        if self.n == 2:
+            raise StopAsyncIteration
+        return self.n
+
+class Existing:
+    def __init__(self, value):
+        self.value = value
+    def __aiter__(self):
+        return self
+    def __anext__(self):
+        value, self.value = self.value, None
+        if value is None:
+            raise StopAsyncIteration
+        return value
+
+drive(run(Native()), "", "")
+drive(run(Native()), "close", "native")
+drive(run(Native()), KeyError, "native")
+child = Native().__anext__()
+print("started", child.send(None))
+drive(run(Existing(child)), "", "")
+drive(run(Existing(child)), "", "")
+
+class Ready:
+    def __await__(self):
+        print("convert")
+        return Token("standalone").__await__()
+    def __del__(self):
+        print("released before send")
+
+drive(run(Existing(Ready())), "", "")
+
+class StopTarget:
+    def __setitem__(self, key, value):
+        raise StopAsyncIteration
+
+async def store():
+    async for StopTarget()[0] in Native():
+        print("bad")
+    else:
+        print("unexpected else")
+
+drive(store(), "", "")

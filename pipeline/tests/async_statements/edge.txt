@@ -1,0 +1,21 @@
+class T:
+    def __await__(self):
+        yield 'pause'
+        return 1
+class I:
+    def __aiter__(self):return self
+    def __anext__(self):
+        if mode=='bad':return 0
+        return T()
+async def f():
+    async for x in I():raise StopAsyncIteration
+for mode in ('bad','next','body'):
+    c=f()
+    try:raise KeyError
+    except KeyError:
+        try:
+            print(c.send(None))
+            if mode=='next':c.throw(ValueError())
+            else:c.send(None)
+        except BaseException as e:
+            print(type(e).__name__,type(e.__context__).__name__,type(e.__cause__).__name__)

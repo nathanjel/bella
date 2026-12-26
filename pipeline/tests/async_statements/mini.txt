@@ -1,0 +1,23 @@
+class T:
+    def __init__(self,n=1):self.n=n
+    def __await__(self):
+        if self.n:yield 'wait'
+        return True
+class E(Exception):
+    @property
+    def __traceback__(self):return None
+class M:
+    def __aenter__(self):return T(0)
+    def __aexit__(self,t,e,tb):
+        print('exit',t.__name__,tb is None)
+        return T()
+async def f(err):
+    async with M():raise err
+for err in (E(),ValueError()):
+    c=f(err)
+    try:
+        print(c.send(None))
+        if type(err) is E:c.send(None)
+        else:c.throw(GeneratorExit())
+    except BaseException as e:
+        print(type(e).__name__,type(e.__context__).__name__)

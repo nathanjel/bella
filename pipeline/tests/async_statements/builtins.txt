@@ -1,0 +1,72 @@
+import builtins
+
+end = StopAsyncIteration
+
+
+class I:
+    def __aiter__(self):
+        return self
+
+    def __anext__(self):
+        raise err
+
+
+async def f():
+    async for x in I():
+        pass
+    else:
+        print("else")
+
+
+for err in (end, ValueError):
+    print(err.__name__)
+    try:
+        builtins.StopAsyncIteration = ValueError
+        f().send(None)
+    except BaseException as e:
+        print(type(e).__name__)
+    finally:
+        builtins.StopAsyncIteration = end
+
+original = AssertionError
+try:
+    builtins.AssertionError = ValueError
+    assert False, "fail"
+except Exception as error:
+    print(type(error) is original)
+finally:
+    builtins.AssertionError = original
+
+
+def annotated(x: int):
+    pass
+
+
+original = NotImplementedError
+try:
+    builtins.NotImplementedError = ValueError
+    annotated.__annotate__(3)
+except Exception as error:
+    print(type(error) is original)
+finally:
+    builtins.NotImplementedError = original
+
+
+class Manager:
+    def __enter__(self):
+        pass
+
+    def __exit__(self, kind, value, tb):
+        print(kind is KeyError)
+        return True
+
+
+original = BaseException
+try:
+    builtins.BaseException = ValueError
+    with Manager():
+        raise KeyError
+except Exception as error:
+    print(type(error).__name__)
+finally:
+    builtins.BaseException = original

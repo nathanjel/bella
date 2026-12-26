@@ -1,0 +1,79 @@
+class D:
+    def __next__(self):
+        raise AssertionError
+
+    def send(self, x):
+        print("send", x)
+        raise StopIteration(4)
+
+
+class T:
+    def __await__(self):
+        return D()
+
+    def __del__(self):
+        del D.__next__
+
+
+class I:
+    def __aiter__(self):
+        return self
+
+    def __anext__(self):
+        return T()
+
+
+async def f():
+    async for x in I():
+        print("body", x)
+        break
+
+
+try:
+    f().send(None)
+except BaseException as e:
+    print(type(e).__name__, type(e.__cause__).__name__)
+
+
+class D:
+    pass
+
+
+def step(self):
+    print("step")
+    raise StopIteration(4)
+
+
+class T:
+    def __await__(self):
+        D.__next__ = step
+        return D()
+
+    def __del__(self):
+        print("drop")
+        del D.__next__
+
+
+class I:
+    def __aiter__(self):
+        return self
+
+    def __anext__(self):
+        return T()
+
+
+async def f():
+    async for x in I():
+        print("body", x)
+        break
+
+
+async def g():
+    print("value", await T())
+
+
+for fn in (f, g):
+    try:
+        fn().send(None)
+    except BaseException as e:
+        print(type(e).__name__, type(e.__cause__).__name__)

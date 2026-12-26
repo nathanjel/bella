@@ -250,7 +250,13 @@ def _verify(ctx: Context, path: Path, s: G.Stmt, r: Row) -> None:
     elif isinstance(o, G.Runtime):
         items = tuple(map(read, o.args))
         extra = (tuple(Arg("intern", k) for k, _ in o.kw), tuple(read(v) for _, v in o.kw)) if o.kw else ()
-        if o.name == "slice" and len(items) == 3 and not extra:
+        if o.name == "async_special" and len(items) == 2 and not extra:
+            expect(H.ASYNC_SPECIAL, *items)
+        elif o.name == "async_iter" and len(items) == 1 and not extra:
+            expect(H.ASYNC_ITER, read(o.args[0], "move"))
+        elif o.name == "exception_traceback" and len(items) == 1 and not extra:
+            expect(H.TRACEBACK, *items)
+        elif o.name == "slice" and len(items) == 3 and not extra:
             expect(H.SLICE, *items)
         elif o.name == "prep_reraise_star" and len(items) == 2 and not extra:
             expect(H.STAR, Arg("handler"), *items)

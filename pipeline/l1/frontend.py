@@ -2074,27 +2074,40 @@ class _With(ast.NodeTransformer):
     """PEP 343 expansion with the _exc flag (CPython's documented semantics)."""
 
     def visit_AsyncWith(self, node: ast.AsyncWith) -> Any:
-        item = node.items[0]
-        item.context_expr = _async_stop("async with", node.lineno, item.context_expr)
-        return self.visit_With(_copy_loc(ast.With(node.items, node.body), node))
+        return self._with(node, True)
 
     def visit_AsyncFor(self, node: ast.AsyncFor) -> ast.For:
         self.generic_visit(node)
-        start = _async_stop("async for", node.lineno, node.iter)
-        return _copy_loc(ast.For(node.target, start, node.body, node.orelse), node)
+        # Only the turn lies inside END_ASYNC_FOR. Move the result into the
+        # user's target outside that region, even if the target is an unpack.
+        item = _tmp("aitem")
+        target = _copy_loc(ast.Name(item, ast.Store()), node)
+        bind = _copy_loc(ast.Assign([node.target], ast.Name(item, ast.Load())), node.target)
+        start = _copy_loc(ast.Call(_intrinsic("async_iter"), [node.iter], []), node.iter)
+        loop = _copy_loc(ast.For(target, start, [bind, *node.body], node.orelse), node)
+        loop.bella_async = True  # type: ignore[attr-defined]
+        return loop
 
     def visit_With(self, node: ast.With) -> Any:
+        return self._with(node, False)
+
+    def _with(self, node: ast.With | ast.AsyncWith, asynchronous: bool) -> list[ast.stmt]:
         self.generic_visit(node)
         body: list[ast.stmt] = list(node.body)
         for item in reversed(node.items):
-            body = self._expand(item, body)
+            body = self._expand(item, body, asynchronous)
         return body
 
-    def _expand(self, item: ast.withitem, body: list[ast.stmt]) -> list[ast.stmt]:
+    def _expand(self, item: ast.withitem, body: list[ast.stmt], asynchronous: bool) -> list[ast.stmt]:
         # %special is CPython's special-method lookup (_PyObject_LookupSpecial): the type's MRO,
         # bound through the descriptor protocol, TypeError when missing. CPython 3.15 looks up
         # __exit__ before __enter__ (review 2026-11-01, gemini 2.2.5.2; measured on 3.15.2).
-        mgr, exit_, enter, value, exc, err = (_tmp("mgr"), _tmp("exit"), _tmp("enter"), _tmp("val"), _tmp("exc"), _tmp("err"))
+        # The async enter callable and result are single-use stack values.
+        mgr, exit_ = _tmp("mgr"), _tmp("exit")
+        enter, value = (_tmp("aenter"), _tmp("aval")) if asynchronous else (_tmp("enter"), _tmp("val"))
+        exc, err = _tmp("exc"), _tmp("err")
+        enter_name, exit_name = ("__aenter__", "__aexit__") if asynchronous else ("__enter__", "__exit__")
+        wait = "await " if asynchronous else ""
         # The references die where CPython's stack drops them (measured on 3.15.2 with __del__
         # probes): the manager is held only through the bound __exit__ once both methods are looked
         # up, the bound __enter__ dies after its call, the value once the target holds it (at once
@@ -2110,10 +2123,10 @@ class _With(ast.NodeTransformer):
 {exit_} = None
 {enter} = None
 try:
-    {exit_} = __special__({mgr}, "__exit__")
-    {enter} = __special__({mgr}, "__enter__")
+    {exit_} = __special__({mgr}, "{exit_name}")
+    {enter} = __special__({mgr}, "{enter_name}")
     {mgr} = None
-    {value} = {enter}()
+    {value} = {wait}{enter}()
     {enter} = None
 except BaseException:
     {mgr} = None
@@ -2127,20 +2140,23 @@ try:
     except BaseException as {err}:
         {value} = None
         {exc} = False
-        if not {exit_}(type({err}), {err}, {err}.__traceback__):
+        if not {wait}{exit_}(type({err}), {err}, exception_traceback({err})):
             raise
 finally:
     if {exc}:
-        {exit_}(None, None, ({exit_} := None))
+        {wait}{exit_}(None, None, ({exit_} := None))
     else:
         {exit_} = None
 """
         stmts = ast.parse(src).body
         for n in ast.walk(ast.Module(stmts, [])):
-            if isinstance(n, ast.Name) and n.id in ("type", "BaseException"):
+            if isinstance(n, ast.Name) and n.id in ("type", "BaseException", "exception_traceback"):
                 n.id = _INTRINSIC + n.id
             elif isinstance(n, ast.Name) and n.id == "__special__":
-                n.id = _INTRINSIC + "special"     # an intrinsic too: no program binding reaches it
+                n.id = _INTRINSIC + ("async_special" if asynchronous else "special")
+            elif isinstance(n, ast.Await):
+                assert isinstance(n.value, ast.Call) and isinstance(n.value.func, ast.Name)
+                n.bella_mode = "enter" if n.value.func.id == enter else "exit"  # type: ignore[attr-defined]
             # what the statement does itself (the lookups, __enter__, __exit__ on every way out) is at the item's expression,
             # as codegen_with_inner's locations are: the with's line, an item's own line, an expression's first line (C-3-61).
             # Before the program's nodes go in, so that they keep theirs
@@ -2168,12 +2184,14 @@ finally:
     produces=frozenset({Fact.NO_WITH}),
     obligations=(
         Obligation("semantics", "Preserve scope bindings and evaluation order through await and the remaining P-1 async refusals."),
-        Obligation("wf", "output contains no With node"),
+        Obligation("wf", "output contains no With, AsyncWith or AsyncFor node"),
+        Obligation("semantics", "Await both async manager calls and protect only the turn of an asynchronous loop."),
         Obligation("semantics", "PEP 343: __exit__ then __enter__ looked up on the type and bound through the descriptor protocol (TypeError if missing), __exit__ receives the exception triple, a true return suppresses, __exit__ runs exactly once on every exit path"),
         Obligation("terminates", "one expansion per with-item"),
     ),
     discharge=Discharge.TESTED, status="tested",
-    evidence=("pipeline/tests/test_async_define.py", "pipeline/tests/test_review_2026_12_23_a100.py", "pipeline/tests/test_frontend_eval1.py", "conformance/cases/C-3-13", "conformance/cases/C-3-41", "make eval1-corpus", "make targets-eval1", "make compiled-corpus"),
+    evidence=("pipeline/tests/test_async_with.py", "pipeline/tests/test_async_for.py",
+              "pipeline/tests/test_async_define.py", "pipeline/tests/test_review_2026_12_23_a100.py", "pipeline/tests/test_frontend_eval1.py", "conformance/cases/C-3-13", "conformance/cases/C-3-41", "make eval1-corpus", "make targets-eval1", "make compiled-corpus"),
 ))
 def desugar_with(tree: ast.Module) -> ast.Module:
     return _as_module(ast.fix_missing_locations(_With().visit(tree)))
@@ -2892,7 +2910,13 @@ class _ToL1:
         if isinstance(s, ast.While):
             return L.While(ln, self.condition(s.test), self.block(s.body), self.block(s.orelse))
         if isinstance(s, ast.For):
+            asynchronous = bool(getattr(s, "bella_async", False))
+            if asynchronous and not self.units[-1].coroutine:
+                return L.For(ln, self.target(s.target), self.expr(_async_stop("async for", ln, s.iter)),
+                             self.block(s.body), self.block(s.orelse))
             iterable = self.expr(s.iter)
+            if asynchronous:
+                return L.For(ln, self.target(s.target), iterable, self.block(s.body), self.block(s.orelse), asynchronous=True)
             # GET_ITER and FOR_ITER at the iterable's position (codegen_for: LOC(s->v.For.iter); RL-1160)
             return L.For(s.iter.lineno, self.target(s.target), iterable, self.block(s.body), self.block(s.orelse),
                          iterator=bool(getattr(s, "bella_iterator", False)))
@@ -3101,7 +3125,7 @@ class _ToL1:
             return self.lambda_(e)
         if isinstance(e, ast.Await):
             if self.units[-1].coroutine:
-                return L.Await(ln, self.expr(e.value))
+                return L.Await(ln, self.expr(e.value), getattr(e, "bella_mode", "await"))
             return self.expr(_async_stop("await", ln, e.value))
         if isinstance(e, ast.Yield):
             if self.units and self.units[-1].async_generator:

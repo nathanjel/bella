@@ -1,0 +1,34 @@
+import builtins
+
+
+def hook(name, *args):
+    print("import", name)
+    return 17
+
+
+saved = builtins.__import__
+try:
+    builtins.__import__ = hook
+    import math
+
+    print(math)
+finally:
+    builtins.__import__ = saved
+
+builder = builtins.__build_class__
+
+
+def base():
+    print("base")
+    return object
+
+
+try:
+    del builtins.__build_class__
+
+    class Missing(base()):
+        pass
+except NameError:
+    print("missing")
+finally:
+    builtins.__build_class__ = builder

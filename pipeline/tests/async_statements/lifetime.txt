@@ -1,0 +1,66 @@
+import weakref
+import sys
+refs = []
+
+def gone(ref):
+    print("gone", ref() is None)
+
+class Owner:
+    def __init__(self, name):
+        self.name = name
+        refs.append(weakref.ref(self, gone))
+    def __del__(self):
+        print("drop", self.name, type(sys.exception()).__name__)
+
+class Pending(Owner):
+    def __await__(self):
+        yield self.name
+        if self.name == "turn":
+            return Owner("item")
+        return None
+
+class Items(Owner):
+    def __aiter__(self):
+        self.n = 0
+        return self
+    def __anext__(self):
+        self.n += 1
+        if self.n > 2:
+            raise StopAsyncIteration
+        return Pending("turn")
+
+async def run(mode):
+    try:
+        async for x in Items("iterator"):
+            print("item", x.name)
+            await Pending("body")
+            if mode == "break": break
+            if mode == "return": return
+            if mode == "error": raise LookupError
+        else:
+            print("else")
+    finally:
+        print("finally")
+    print("after")
+
+def drive(mode, step):
+    c = run(mode)
+    try:
+        v = c.send(None)
+        while True:
+            print("yielded", v)
+            if step == v:
+                if mode == "close":
+                    c.close()
+                    print("closed")
+                    break
+                v = c.throw(ValueError())
+            else:
+                v = c.send(None)
+    except BaseException as e:
+        print("caught", type(e).__name__)
+    print("done")
+
+for mode, step in ROWS:
+    print(mode, step)
+    drive(mode, step)

@@ -1,0 +1,13 @@
+class T:
+    def __await__(self):
+        yield 'key'
+        return 0
+async def f():
+    x=[0]
+    x[await T()]=2
+    print(x[0])
+c=f()
+try:
+    print(c.send(None))
+    c.send(None)
+except StopIteration:print('done')

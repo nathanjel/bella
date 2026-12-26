@@ -1,0 +1,34 @@
+class Descriptor:
+    def __init__(self, step):
+        self.step = step
+    def __get__(self, obj, owner):
+        print("lookup", self.step, type(obj) is owner)
+        if obj.fail == self.step:
+            raise OSError
+        return self
+    async def __call__(self, *args):
+        print("call", self.step, len(args))
+        return 1
+
+class Manager:
+    pass
+
+async def use(obj):
+    async with obj as value:
+        print("bound", value)
+
+for enter, exit, fail in ROWS:
+    print(enter, exit, fail)
+    obj = Manager()
+    obj.fail = fail
+    for where, name in ((enter, "__aenter__"), (exit, "__aexit__")):
+        if hasattr(Manager, name):
+            delattr(Manager, name)
+        if where == "class":
+            setattr(Manager, name, Descriptor(name))
+        elif where == "instance":
+            setattr(obj, name, Descriptor(name))
+    try:
+        use(obj).send(None)
+    except Exception as e:
+        print(type(e).__name__)

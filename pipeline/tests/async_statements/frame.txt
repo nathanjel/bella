@@ -1,0 +1,19 @@
+class T:
+    def __await__(self):
+        yield 'wait'
+
+async def plain():
+    await T()
+    raise ValueError
+
+print(plain.__code__.co_varnames)
+c = plain()
+try:
+    print(c.send(None))
+    c.send(None)
+except ValueError as e:
+    b = e.__traceback__
+    while b:
+        if b.tb_frame.f_code.co_name == 'plain':
+            print('plain', b.tb_lineno)
+        b = b.tb_next

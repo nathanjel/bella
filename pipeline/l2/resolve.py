@@ -300,6 +300,25 @@ def expression_temporary(name: str, synthetic: frozenset[str]) -> bool:
     return name in synthetic and name.startswith("_cmp")
 
 
+def creation_order(name: str) -> int:
+    """Synthetic names are numbered as the frontend makes them."""
+    digits = len(name) - len(name.rstrip("0123456789"))
+    return int(name[-digits:]) if digits else -1
+
+
+def synthetic_unwind(names: set[str]) -> tuple[str, ...]:
+    """Pop a region's hidden stack entries, newest first. The with expansion
+    allocates manager then exit together, but LOAD_SPECIAL leaves the manager
+    above the saved exit for the second lookup (both forms of with). Hygiene
+    can skip numbers, so use their order, not a fixed difference of indices.
+    """
+    order = sorted(names, key=creation_order, reverse=True)
+    for i, name in enumerate(order):
+        if name.startswith("_mgr") and i and order[i - 1].startswith("_exit"):
+            order[i - 1], order[i] = name, order[i - 1]
+    return tuple(order)
+
+
 def moved_on_use(name: str, synthetic: frozenset[str]) -> bool:
     """A decorator's value (`_dec*`), evaluated before the definition and loaded exactly once,
     where it is applied: the load moves it into a temporary, so it dies after its call as the
@@ -309,7 +328,9 @@ def moved_on_use(name: str, synthetic: frozenset[str]) -> bool:
     loop ends, before the frame's variables, and first of all when the frame is given up (RL-488). A list, set or dict
     comprehension's iterator too (`_compit*`), its one parameter: PEP 709 keeps it on the enclosing frame's stack, so it
     goes at the loop's end, before the comprehension's variables (RL-695's comprehension instance, 2026-12-06)."""
-    return name in synthetic and name.startswith(("_dec", "_loopit", "_compit"))
+    # The async enter callable, its result and each turn's result likewise
+    # leave the stack at their single load, before another suspension.
+    return name in synthetic and name.startswith(("_dec", "_loopit", "_compit", "_aenter", "_aval", "_aitem"))
 
 
 def _param_order(params: tuple[L.Param, ...]) -> list[str]:

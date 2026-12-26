@@ -923,7 +923,11 @@ class _Resume:
             d = r.delegate
             if d is None:
                 raise InvalidControl("missing delegate")
-            install = [C.Event("install-await" if isinstance(op, G.Await) else "install")]
+            kind = "install"
+            if isinstance(op, G.Await):
+                need(op.mode in ("await", "enter", "exit", "anext"), "await conversion")
+                kind = f"install-{op.mode}"
+            install = [C.Event(kind)]
             if isinstance(source, G.Temp):
                 install.append(C.Event("clear", drops=(source.n,)))
             need(d.install == tuple(install) and r.suspend == (*save, C.Event("save-handled")), "delegate installation")

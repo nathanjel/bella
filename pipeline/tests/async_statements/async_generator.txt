@@ -1,0 +1,11 @@
+async def source():
+    yield 1
+
+async def run():
+    async for item in source():
+        print(item)
+
+try:
+    run().send(None)
+except StopIteration:
+    pass

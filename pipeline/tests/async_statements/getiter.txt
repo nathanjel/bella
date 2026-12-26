@@ -1,0 +1,14 @@
+class End:
+    def __del__(self): print("drop result")
+
+def step(self): raise StopIteration
+
+class Source:
+    def __iter__(self): return End()
+    def __del__(self):
+        print("drop source")
+        End.__next__ = step
+
+try:
+    for x in Source(): print(x)
+except TypeError: print("TypeError")

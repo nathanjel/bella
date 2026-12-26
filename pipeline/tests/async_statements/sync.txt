@@ -1,0 +1,22 @@
+class E(Exception):
+    @property
+    def __traceback__(self):return None
+class M:
+    def __enter__(self):pass
+    def __exit__(self,t,e,b):
+        print('sync',b is None)
+        return True
+with M():raise E
+class F(Exception):
+    @property
+    def __context__(self):
+        print('context')
+        return None
+def gen():
+    yield 1
+    try:raise F
+    except F:yield 2
+it=gen()
+try:
+    for x in it:print(x)
+except BaseException as e:print(type(e).__name__)

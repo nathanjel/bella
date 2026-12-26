@@ -20,6 +20,7 @@ import sys
 import types
 import warnings
 import weakref
+from builtins import AssertionError, BaseException
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from importlib._bootstrap import _calc___package__, _resolve_name  # type: ignore[attr-defined]  # the import system's own
@@ -326,6 +327,21 @@ def _frame_builtins(globals_: dict[str, Any]) -> Any:
     return vars(b) if isinstance(b, types.ModuleType) else b
 
 
+_BUILD_CLASS = builtins.__build_class__
+
+
+def load_build_class(globals_: dict[str, Any], interp: Any) -> Any:
+    """LOAD_BUILD_CLASS looks in the frame's builtins before evaluating bases.
+    Only the original builder is implemented by the evaluator's prelude."""
+    try:
+        builder = _frame_builtins(globals_)["__build_class__"]
+    except KeyError:
+        pass
+    else:
+        return interp.runtime("build_class") if builder is _BUILD_CLASS else builder
+    raise NameError("__build_class__ not found")
+
+
 def import_name(name: str, fromlist: Any, level: int, mode: str, globals_: dict[str, Any], locals_: Any) -> Any:
     """IMPORT_NAME (_PyEval_LazyImportName, _PyEval_ImportName; Python/ceval.c, 3.15.2). A
     default-mode import (module scope, outside try/except/finally) is lazy when the lazy-imports
@@ -422,6 +438,8 @@ def async_code(kind: str, name: str, qualname: str, line: int, params: tuple[tup
         assert isinstance(factory, ast.FunctionDef)
         entry = factory.body[0]
         assert isinstance(entry, ast.AsyncFunctionDef)
+        # Keep the statement lines below absolute when co_firstlineno is replaced.
+        entry.lineno = entry.end_lineno = line
         entry.body.extend(body)
         template = ast.fix_missing_locations(tree)
     space: dict[str, Any] = {}
@@ -487,7 +505,12 @@ def make_function(interp: Interpreter, node: L.FunctionDef | L.Lambda, closure: 
         return types.FunctionType(code, module.vars, name, None, (types.CellType(resume),))
 
     def __bella_l1__(*args: Any, **kwargs: Any) -> Any:
-        return interp.call(fn, node, closure, args, kwargs)
+        try:
+            return interp.call(fn, node, closure, args, kwargs)
+        finally:
+            # The program may have deleted a parameter before raising. Its
+            # traceback must not keep another copy in the wrapper.
+            del args, kwargs
 
     made = types.FunctionType(__bella_l1__.__code__, module.vars, name, None, __bella_l1__.__closure__)
     made.__qualname__ = node.qualname or name
@@ -626,17 +649,104 @@ def bind_arguments(fn: types.FunctionType, node: L.FunctionDef | L.Lambda,
     return {internal[k]: v for k, v in bound.items()}
 
 
+# LOAD_COMMON_CONSTANT and the implicit handler of a with statement use
+# interpreter objects, even while the program changes the builtins module.
+FIXED_EXCEPTIONS = {cls.__name__: cls for cls in (AssertionError, BaseException, NotImplementedError, StopAsyncIteration)}
+
+# Read the fields used by the interpreter itself, even on an exception
+# whose class replaces the public attribute with a descriptor.
+_TRACEBACK = BaseException.__dict__["__traceback__"]
+_CONTEXT = BaseException.__dict__["__context__"]
+_CAUSE = BaseException.__dict__["__cause__"]
+exception_traceback = _TRACEBACK.__get__
+exception_context = _CONTEXT.__get__
+exception_cause = _CAUSE.__get__
+set_traceback = _TRACEBACK.__set__
+set_context = _CONTEXT.__set__
+
+
+def async_special(obj: Any, name: str) -> Any:
+    """Bind on the type alone, including descriptors in a base class."""
+    try:
+        cls = type(obj)
+        member = _type_lookup(cls, name)
+        if member is _NOT_FOUND:
+            if name in ("__aenter__", "__aexit__"):
+                message = f"'{cls.__qualname__}' object does not support the asynchronous context manager protocol (missed {name} method)"
+                if all(_type_lookup(type(_type_lookup(cls, key)), "__get__") is not _NOT_FOUND for key in ("__enter__", "__exit__")):
+                    message += " but it supports the context manager protocol. Did you mean to use 'with'?"
+                raise TypeError(message)
+            raise TypeError(f"missing {name} on {_tp_name(cls)}")
+        get = _type_lookup(type(member), "__get__")
+        return member if get is _NOT_FOUND else get(member, obj, cls)
+    finally:
+        del obj
+
+
+def async_iter(source: Any) -> Any:
+    try:
+        it = async_special(source, "__aiter__")()
+    finally:
+        del source
+    if _type_lookup(type(it), "__anext__") is _NOT_FOUND:
+        name = _tp_name(type(it))
+        del it
+        raise TypeError(f"'async for' received an object from __aiter__ that does not implement __anext__: {name}")
+    return it
+
+
+class _Ready:
+    """Pass an already converted iterator to host await without calling its own __await__."""
+    def __init__(self, it: Any, token: Any) -> None:
+        # The host checks the iterator returned by __await__ before it drops
+        # this wrapper. Only then may the token's finalizer change its slots.
+        self.it, self.token = it, token
+
+    def __await__(self) -> Any:
+        return self.it
+
+
+def async_turn(it: Any, line: int) -> Any:
+    """GET_ANEXT wraps conversion errors only, never slot or SEND errors."""
+    try:
+        if type(it) is types.AsyncGeneratorType:
+            raise L.Refused(f"async for over an asynchronous generator (line {line})")
+        value = async_special(it, "__anext__")()
+    finally:
+        del it
+    try:
+        await_operand(value, line)
+        if type(value) is types.CoroutineType:
+            # GET_ANEXT skips the GET_AWAITABLE check for an existing delegate.
+            return _Ready(value.__await__(), value) if value.cr_await is not None else value
+        iterator = async_special(value, "__await__")()
+        if (type(iterator) is types.CoroutineType or _type_lookup(type(iterator), "__next__") is _NOT_FOUND
+                or type(iterator) is types.GeneratorType and iterator.gi_code.co_flags & inspect.CO_ITERABLE_COROUTINE):
+            del iterator
+            raise TypeError("__await__ must return an iterator")
+        return _Ready(iterator, value)
+    except L.Refused:
+        raise
+    except BaseException as exc:  # noqa: BLE001  # _PyErr_FormatFromCause
+        raise TypeError(f"'async for' received an invalid object from __anext__: {_tp_name(type(value))}") from exc
+    finally:
+        del value
+
+
 def special_lookup(obj: Any, name: str) -> Any:
     """CPython's special-method lookup (_PyObject_LookupSpecial) as the with-statement uses it:
     the name is looked up on the type's MRO, never on the instance, and bound through the
     descriptor protocol; a missing method is a TypeError. The L1 intrinsic ``special``."""
-    t = type(obj)
-    for k in t.__mro__:
-        if name in k.__dict__:
-            v = k.__dict__[name]
-            get = getattr(type(v), "__get__", None)
-            return get(v, obj, t) if get is not None else v
-    raise TypeError(f"'{t.__name__}' object does not support the context manager protocol")
+    try:
+        t = type(obj)
+        for k in t.__mro__:
+            if name in k.__dict__:
+                v = k.__dict__[name]
+                get = getattr(type(v), "__get__", None)
+                return get(v, obj, t) if get is not None else v
+        raise TypeError(f"'{t.__name__}' object does not support the context manager protocol")
+    finally:
+        del obj  # LOAD_SPECIAL leaves only the stack's manager on failure
 
 
 _RESOLVED: dict[int, tuple[L.Module, Any]] = {}   # a module's scopes as level 2 resolves them, kept with the module
@@ -698,12 +808,33 @@ class _Iterator:
         return self.it
 
 
+class _AsyncIterator:
+    """Supply the acquired iterator's turns to the suspension frame.
+    The host keeps the loop owner and handles exhaustion around SEND only.
+    No extra delegating frame participates in throw or close.
+    """
+
+    def __init__(self, it: Any, line: int) -> None:
+        self.it, self.line = it, line
+
+    def __aiter__(self) -> _AsyncIterator:
+        return self
+
+    def __anext__(self) -> Any:
+        try:
+            return async_turn(self.it, self.line)
+        finally:
+            del self  # a failed call's traceback must not keep the loop owner
+
+
 class _Frame:
     """L1 operations called from a suspension frame. The evaluator's site stack
     is live only inside callbacks, never while a delegate or the driver runs."""
 
     refused = L.Refused
     await_operand = staticmethod(await_operand)
+    async_iterator = _AsyncIterator
+    async_iter = staticmethod(async_iter)
     truth = staticmethod(bool)
 
     def __init__(self, interp: Interpreter, scope: Scope, nodes: list[L.Node]) -> None:
@@ -776,7 +907,7 @@ class _Frame:
         match = _restore(exc)
         self.matches.append(match)
         if match:
-            self.scope.matches.append((exc, exc.__traceback__))
+            self.scope.matches.append((exc, exception_traceback(exc)))
         if name:
             self.interp.store(name, exc, self.scope)
 
@@ -851,6 +982,9 @@ class _Suspensions:
             if isinstance(e.left, L.BoolOp) and e.left.chain:
                 left = _frame_call("comparison_result", left)
             return ast.BoolOp(ast.And() if e.op == "and" else ast.Or(), [left, x(e.right)])
+        if isinstance(e, L.Call) and isinstance(e.func, L.Intrinsic) and e.func.name == "async_iter":
+            # Hand over the source directly, without the walker's argument list.
+            return _frame_call("async_iter", x(e.args[0]))
         if not _has_yield(e):
             return _frame_call("expr", self.index(e))
         if isinstance(e, L.Yield):
@@ -914,7 +1048,13 @@ class _Suspensions:
         raise L.Unsupported(f"suspension inside {type(t).__name__} (line {t.line})")
 
     def block(self, body: tuple[L.Stmt, ...]) -> list[ast.stmt]:
-        return [self.stmt(s) for s in body]
+        out = []
+        for s in body:
+            statement = self.stmt(s)
+            if self.coroutine and s.line:
+                statement.lineno = statement.end_lineno = s.line
+            out.append(statement)
+        return out
 
     def handler(self, h: L.Handler) -> ast.ExceptHandler:
         name = ast.Constant(h.name)
@@ -943,6 +1083,9 @@ class _Suspensions:
                 message = f"a yield inside a for target is not lowered (line {s.target.line})"
                 return ast.Raise(_frame_call("refused", ast.Constant(message)))
             it = x(s.iterable)
+            if s.asynchronous:
+                turns = _frame_call("async_iterator", it, ast.Constant(s.line))
+                return ast.AsyncFor(self.target(s.target, ast.Store()), turns, block(s.body), block(s.orelse))
             if s.iterator:
                 it = _frame_call("iterator", self.index(s.iterable), it)
             return ast.For(self.target(s.target, ast.Store()), it, block(s.body), block(s.orelse))
@@ -1079,6 +1222,8 @@ class Interpreter:
 
     def load(self, name: str, scope: Scope, line: int) -> Any:
         if name in self._syn(scope):
+            if name.startswith(("_aitem", "_aenter", "_aval")):
+                return scope.temps.pop(name)
             if type(code := scope.temps.get(name)) is L.FunctionDef:  # isinstance can read a decorator's __class__
                 return self.function(code, scope)
             return self._load_synthetic(name, scope)
@@ -1281,25 +1426,29 @@ class Interpreter:
             if not broke:
                 self.block(s.orelse, scope)
         elif isinstance(s, L.For):
-            it = self.expr(s.iterable, scope)
-            if not s.iterator:
-                it = iter(it)
-            else:
+            if s.iterator:
+                it = self.expr(s.iterable, scope)
                 _take_iterator(s.iterable, scope)
+            else:
+                # A failed GET_ITER drops its source before entering the handler.
+                it = iter(self.expr(s.iterable, scope))
             broke = False
-            while True:
-                try:
-                    v = next(it)
-                except StopIteration:
-                    break
-                self.assign(s.target, v, scope)
-                try:
-                    self.block(s.body, scope)
-                except _Break:
-                    broke = True
-                    break
-                except _Continue:
-                    continue
+            try:
+                while True:
+                    try:
+                        v = next(it)
+                    except StopIteration:
+                        break
+                    self.assign(s.target, v, scope)
+                    try:
+                        self.block(s.body, scope)
+                    except _Break:
+                        broke = True
+                        break
+                    except _Continue:
+                        continue
+            finally:
+                del it  # POP_ITER precedes the else suite
             if not broke:
                 self.block(s.orelse, scope)
         elif isinstance(s, L.Break):
@@ -1360,7 +1509,7 @@ class Interpreter:
                         raise
                     handled = True
                     if match:
-                        scope.matches.append((inner, inner.__traceback__))
+                        scope.matches.append((inner, exception_traceback(inner)))
                     try:
                         self._run_handler(handler, inner, scope)
                     finally:
@@ -1395,6 +1544,7 @@ class Interpreter:
     def _run_handler(self, h: L.Handler, exc: BaseException, scope: Scope) -> None:
         if h.name:
             self.store(h.name, exc, scope)
+        del exc  # a bare reraise must not link the handler frame back to its exception
         try:
             self.block(h.body, scope)
         finally:
@@ -1468,10 +1618,15 @@ class Interpreter:
                       module_frame=isinstance(node, L.FunctionDef) and node.module_frame,
                       classdict_scope=_nearest_class(closure) if isinstance(node, L.FunctionDef) and node.classdict else None, node=node)
         synthetic = self._syn(closure)
-        for name, value in bind_arguments(fn, node, args, kwargs).items():
+        try:
+            bound = bind_arguments(fn, node, args, kwargs)
+        finally:
+            del args, kwargs
+        for name in bound:
             # a parameter the frontend generated (a comprehension's iterator, the annotate
             # function's format) is a real binding, invisible to the program
-            (scope.temps if name in synthetic else scope.vars)[name] = value
+            (scope.temps if name in synthetic else scope.vars)[name] = bound[name]
+        del bound
         if self.staged is not None:
             self._check_entry(module, node.qualname)
         if node.kind == "generator":
@@ -1811,8 +1966,8 @@ class Interpreter:
                 return self.runtime("build_class")
             if e.name == "refuse_async":
                 return refuse_async
-            if e.name == "load_build_class":        # LOAD_BUILD_CLASS: the host's builtins are the standard ones
-                return lambda: self.runtime("build_class")
+            if e.name == "load_build_class":
+                return lambda: load_build_class(_module_of(scope).vars, self)
             if e.name == "classcell":
                 return self.class_cell(scope)
             if e.name == "classdictcell":
@@ -1824,6 +1979,10 @@ class Interpreter:
                 return _MISSING
             if e.name == "import_from":
                 return import_from
+            if e.name == "async_special":
+                return async_special
+            if e.name == "exception_traceback":
+                return exception_traceback
             if e.name == "special":
                 return special_lookup
             if e.name == "map_add":
@@ -1850,6 +2009,8 @@ class Interpreter:
                 return templatelib.Interpolation
             if e.name in _MATCH_HELPERS:
                 return self.runtime(e.name)
+            if e.name in FIXED_EXCEPTIONS:
+                return FIXED_EXCEPTIONS[e.name]
             return getattr(builtins, e.name)
         if isinstance(e, L.ClassBody):
             return ClassBodyFunction(self, e, scope)
@@ -1948,15 +2109,17 @@ _PRIMITIVES = {"_bella_tp_name_of": _tp_name}    # the runtime's that the prelud
 # Carry its prior metadata on that raise's own traceback. No evaluator table should keep an
 # exception (and thus the whole frame) alive past a handler, even in a suspended generator.
 def _raise_keeping(exc: BaseException, match: bool = False) -> None:
-    saved = exc.__traceback__, exc.__context__, match  # noqa: F841  # read by _restore
+    saved = exception_traceback(exc), exception_context(exc), match  # noqa: F841  # read by _restore
     raise exc
 
 
 def _restore(exc: BaseException) -> bool:
-    tb = exc.__traceback__
+    tb = exception_traceback(exc)
     while tb is not None:
         if tb.tb_frame.f_code is _raise_keeping.__code__:
-            exc.__traceback__, exc.__context__, match = tb.tb_frame.f_locals["saved"]
+            original, context, match = tb.tb_frame.f_locals["saved"]
+            set_traceback(exc, original)
+            set_context(exc, context)
             return bool(match)
         tb = tb.tb_next
     return False
@@ -1968,11 +2131,11 @@ def _star_exception(scope: Scope) -> BaseException | None:
     exc = sys.exception()
     for handled, original in reversed(scope.matches):
         if exc is handled:
-            tb = exc.__traceback__
+            tb = exception_traceback(exc)
             while tb is not None and tb is not original:
                 tb = tb.tb_next
             if tb is original:
-                exc.__traceback__ = original
+                set_traceback(exc, original)
             break
     return exc
 
@@ -2032,7 +2195,8 @@ def prep_reraise_star(orig: BaseException, excs: list[Any]) -> Any:
     for e in excs:
         if e is None:
             continue
-        same = e.__traceback__ is orig.__traceback__ and e.__cause__ is orig.__cause__ and e.__context__ is orig.__context__
+        same = (exception_traceback(e) is exception_traceback(orig) and exception_cause(e) is exception_cause(orig)
+                and exception_context(e) is exception_context(orig))
         (reraised if same else raised).append(e)
     ids: set[int] = set()
     for e in reraised:
@@ -2198,6 +2362,8 @@ def _has_yield(node: L.Node) -> bool:
 
 
 def _scan_yield(node: Any) -> bool:
+    if isinstance(node, L.For) and node.asynchronous:
+        return True
     if isinstance(node, (L.Yield, L.YieldFrom, L.Await)):
         return True
     if isinstance(node, (L.Lambda, L.ClassBody)):

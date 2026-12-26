@@ -1,0 +1,42 @@
+class I:
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        raise StopIteration
+
+    def __del__(self):
+        print("drop")
+
+
+for x in I():
+    pass
+else:
+    print("else")
+print("after")
+
+
+class End:
+    def __del__(self):
+        print("result")
+
+
+def step(self):
+    raise StopIteration
+
+
+class S:
+    def __iter__(self):
+        return End()
+
+    def __del__(self):
+        print("source")
+        End.__next__ = step
+
+
+try:
+    for x in S():
+        pass
+except TypeError:
+    print("type")
+print("end")

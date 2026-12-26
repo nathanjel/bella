@@ -1,0 +1,18 @@
+import builtins
+
+
+def hook(body, name, *bases):
+    print("build", name)
+    return 23
+
+
+saved = builtins.__build_class__
+try:
+    builtins.__build_class__ = hook
+
+    class Example:
+        pass
+
+    print(Example)
+finally:
+    builtins.__build_class__ = saved

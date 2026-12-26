@@ -213,6 +213,9 @@ class _Checker:
             self.stmt(s, scope)
 
     def stmt(self, s: L.Stmt, scope: _Scope) -> None:
+        if isinstance(s, L.For) and s.asynchronous:
+            if not scope.coroutine or s.iterator or not isinstance(s.target, L.NameTarget):
+                self.errors.append(f"line {s.line}: invalid async for")
         if isinstance(s, L.FunctionDef):
             inner = _Scope(bound={p.name for p in s.params} | set(s.globals) | set(s.nonlocals), parent=scope,
                            classdict=s.classdict, coroutine=s.kind == "coroutine")
@@ -255,6 +258,8 @@ class _Checker:
                 self.target(e, scope)
 
     def expr(self, e: L.Expr, scope: _Scope) -> None:
+        if isinstance(e, L.Await) and e.mode not in ("await", "enter", "exit"):
+            self.errors.append(f"line {e.line}: invalid await mode")
         if isinstance(e, L.Await) and not scope.coroutine:
             self.errors.append(f"line {e.line}: await outside a coroutine")
         if isinstance(e, L.Lambda):

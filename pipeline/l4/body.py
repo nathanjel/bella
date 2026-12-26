@@ -110,7 +110,7 @@ class Lower:
                     assert isinstance(source, G.Raise)
                     self.add(k, args=() if k == "reraise" else (self.atom(source.exc), self.atom(source.cause)))
                     break  # remaining suffix is the error edge
-                case "yield" | "install" | "install-await":
+                case "yield" | "install" | "install-await" | "install-enter" | "install-exit" | "install-anext":
                     assert isinstance(source, (G.Let, G.Do))
                     if isinstance(source.op, G.Yield):
                         self.add(k, args=(self.atom(source.op.value, True),))
