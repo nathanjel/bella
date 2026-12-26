@@ -117,6 +117,7 @@ C-3-97_plain_missing_names.py
 C-3-98_operator_turns.py
 C-3-130_async_with.py
 C-3-131_async_for.py
+C-3-132_async_generator.py
 C-6-01_int_exactness.py
 C-6-02_float_int_exact_comparison.py
 C-6-03_container_order.py
@@ -264,6 +265,7 @@ C-7-96_secrets.py
 C-7-97_uuid.py
 C-7-98_unittests_loader_and_runner.py
 C-7-99_loggings_handlers_and_formatters.py
+C-7-115_types_coroutine.py
 C-7-123_socket_addresses.py
 C-7-124_socket_tcp.py
 C-7-125_socket_datagrams.py
