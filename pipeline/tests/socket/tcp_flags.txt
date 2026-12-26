@@ -1,0 +1,36 @@
+# mypy: ignore-errors
+import errno
+import signal
+import socket as m
+import struct
+
+def call(fn, *args):
+    try:
+        print(fn(*args))
+    except OSError as exc:
+        print(type(exc).__name__, errno.errorcode[exc.errno])
+
+print(signal.getsignal(signal.SIGPIPE) == signal.SIG_IGN)
+with m.create_server(('127.0.0.1', 0)) as listener:
+    with m.create_connection(listener.getsockname()) as c:
+        peer, remote = listener.accept()
+        with peer:
+            call(peer.recv, 1, m.MSG_DONTWAIT)
+            call(peer.recv, 1, m.MSG_OOB)
+            c.sendall(b'abcdef')
+            call(peer.recv, 3, m.MSG_PEEK | m.MSG_WAITALL)
+            call(peer.recv, 6, m.MSG_WAITALL)
+            c.sendall(b'end')
+            c.shutdown(m.SHUT_WR)
+            call(peer.recv, 4, m.MSG_WAITALL)
+            call(peer.recv, 1)
+            peer.sendall(b'back')
+            peer.shutdown(m.SHUT_WR)
+            call(c.recv, 4, m.MSG_WAITALL)
+            call(c.recv, 1)
+    with m.create_connection(listener.getsockname()) as c:
+        peer, remote = listener.accept()
+        with peer:
+            peer.setsockopt(m.SOL_SOCKET, m.SO_LINGER, struct.pack('ii', 1, 0))
+        call(c.recv, 1)
+        call(c.send, b'x')

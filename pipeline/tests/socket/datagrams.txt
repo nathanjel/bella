@@ -1,0 +1,108 @@
+# mypy: ignore-errors
+import socket as m
+import errno
+import os
+
+def error(fn, *args):
+    try:
+        fn(*args)
+    except Exception as exc:
+        print(type(exc).__name__, errno.errorcode.get(getattr(exc, 'errno', None)))
+    else:
+        raise AssertionError(fn.__name__)
+
+def exchange(family, addr, timeout):
+    with m.socket(family, m.SOCK_DGRAM) as sender, m.socket(family, m.SOCK_DGRAM) as receiver:
+        receiver.bind(addr)
+        dest = receiver.getsockname()
+        sender.settimeout(timeout)
+        receiver.settimeout(timeout)
+        if family == m.AF_UNIX:
+            print(sender.sendto(b'unbound', dest), receiver.recvfrom(10))
+            sender.bind(b'name-\xff')
+        else:
+            sender.bind(addr)
+        source = sender.getsockname()
+        print(type(source).__name__, type(dest).__name__)
+        view = memoryview(bytearray(b'12345'))
+        for connected in (False, True):
+            if connected:
+                print(sender.connect_ex(dest))
+                receiver.connect(source)
+                print(receiver.getpeername() == source, sender.getpeername() == dest)
+                print(sender.send(b'abc'), receiver.recv(2))
+                print(receiver.send(b''), sender.recv(1))
+            for data in (b'', b'ab\0c', bytearray(b'array'), memoryview(b'ro'), view, view[1:-1],
+                         view.toreadonly(), view.cast('c'), view.cast('b')):
+                for flags in ((), (0,), (m.MSG_DONTWAIT,)):
+                    try:
+                        sent = sender.sendto(data, *flags, dest)
+                    except OSError as exc:
+                        print(type(exc).__name__, errno.errorcode.get(exc.errno))
+                        continue
+                    payload, origin = receiver.recvfrom(12, m.MSG_PEEK)
+                    print(sent, payload, origin == source)
+                    target = bytearray(b'--------')
+                    n, origin = receiver.recvfrom_into(buffer=target, nbytes=0, flags=m.MSG_DONTWAIT)
+                    print(n, target, origin == source)
+        for fmt in ('B', 'b', 'c'):
+            target = bytearray(b'----')
+            sub = memoryview(target).cast(fmt)[1:3]
+            sender.send(b'abcdefgh')
+            n, origin = receiver.recvfrom_into(sub, 1, m.MSG_PEEK)
+            print(n, target, origin == source)
+            n, origin = receiver.recvfrom_into(sub, 0, m.MSG_TRUNC)
+            print(n, target, origin == source)
+        sender.send(b'long')
+        error(receiver.recvfrom, 2, m.MSG_TRUNC)
+        sender.send(b'long')
+        error(receiver.recv, 2, m.MSG_TRUNC)
+        sender.send(b'next')
+        data, peer = receiver.recvfrom(0)
+        print(data, peer == source)
+        sender.send(b'zero')
+        n, peer = receiver.recvfrom_into(bytearray())
+        print(n, peer == source)
+        sender.send(b'abcd')
+        data, peer = receiver.recvfrom(2)
+        print(data, peer == source)
+        receiver.setblocking(True)
+        error(receiver.recvfrom, 1, m.MSG_DONTWAIT)
+        error(receiver.recvfrom_into, bytearray(1), 0, m.MSG_DONTWAIT)
+        for delay in (0, .005):
+            receiver.settimeout(delay)
+            error(receiver.recvfrom, 0)
+            error(receiver.recvfrom_into, bytearray(1))
+        if family == m.AF_UNIX:
+            os.unlink(source)
+
+for delay in (None, 2, 0):
+    exchange(m.AF_INET, ('127.0.0.1', 0), delay)
+    exchange(m.AF_UNIX, '', delay)
+    try:
+        exchange(m.AF_INET6, ('::1', 0), delay)
+    except OSError as exc:
+        print(type(exc).__name__, errno.errorcode.get(exc.errno))
+
+with m.socket(type=m.SOCK_DGRAM) as udp, m.socket(type=m.SOCK_DGRAM) as peer:
+    for level, opt, value in ((m.SOL_SOCKET, m.SO_BROADCAST, 1), (m.IPPROTO_IP, m.IP_MULTICAST_TTL, 3),
+                              (m.IPPROTO_IP, m.IP_MULTICAST_LOOP, 0)):
+        udp.setsockopt(level, opt, value)
+        print(udp.getsockopt(level, opt), udp.getsockopt(level, opt, 1))
+    udp.setsockopt(m.IPPROTO_IP, m.IP_MULTICAST_IF, m.inet_aton('127.0.0.1'))
+    print(udp.getsockopt(m.IPPROTO_IP, m.IP_MULTICAST_IF, 4))
+    peer.bind(('127.0.0.1', 0))
+    udp.connect(peer.getsockname())
+    peer.close()
+    udp.settimeout(2)
+    print(udp.send(b'x'))
+    error(udp.recvfrom, 1)
+
+try:
+    with m.socket(m.AF_INET6, m.SOCK_DGRAM) as udp:
+        for opt, value in ((m.IPV6_MULTICAST_HOPS, 3), (m.IPV6_MULTICAST_LOOP, 0),
+                           (m.IPV6_MULTICAST_IF, m.if_nametoindex('lo'))):
+            udp.setsockopt(m.IPPROTO_IPV6, opt, value)
+            print(udp.getsockopt(m.IPPROTO_IPV6, opt) == value)
+except OSError as exc:
+    print(type(exc).__name__, errno.errorcode.get(exc.errno))

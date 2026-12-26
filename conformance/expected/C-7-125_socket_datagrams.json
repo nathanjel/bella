@@ -1,0 +1,12 @@
+{
+ "case": "C-7-125_socket_datagrams.py",
+ "clause": "C-7-125",
+ "spec": "section 7 (network)",
+ "status": "P1",
+ "source": "Modules/socketmodule.c (getsockaddrarg, makesockaddr, sock_sendto, sock_recvfrom, sock_recvfrom_into)",
+ "recorded_with": "3.15.2",
+ "authoritative": true,
+ "stdout": "str str str str\nTrue True\nb'hello'\nb'reply'\n8\nb'abcd' str True\n3\n3 b'xyz\\x00\\x00' True\nbytes True True\n(b'', None)\nOSError EADDRINUSE\nFileNotFoundError ENOENT\nOSError None\n4\nb'ping' True True\n4\nb'pong' True\n",
+ "stderr": "",
+ "exit_code": 0
+}

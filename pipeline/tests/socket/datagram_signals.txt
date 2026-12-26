@@ -1,0 +1,52 @@
+# mypy: ignore-errors
+import signal
+import socket as m
+
+class Alarm(Exception):
+    pass
+
+def handler(sig, frame):
+    try:
+        data.clear()
+    except BufferError:
+        print('pinned')
+    if action == 'raise':
+        raise Alarm
+    if op == 'sendto':
+        print(receiver.recv(1))
+    else:
+        sender.sendto(b'reply', address)
+
+signal.signal(signal.SIGALRM, handler)
+for op in ('recvfrom', 'recvfrom_into', 'sendto'):
+    for wait, action in ((.01, 'timeout'), (None, 'raise'), (2, 'raise'), (None, 'resume'), (2, 'resume')):
+        with m.socket(m.AF_UNIX, m.SOCK_DGRAM) as receiver, m.socket(m.AF_UNIX, m.SOCK_DGRAM) as sender:
+            receiver.bind('')
+            address = receiver.getsockname()
+            data = bytearray(b'hello')
+            if op == 'sendto':
+                # Fill the receive queue until a send would block. The alarm
+                # makes room for one more datagram or raises from the wait.
+                sender.setblocking(False)
+                try:
+                    while True:
+                        sender.sendto(b'x', address)
+                except BlockingIOError:
+                    pass
+                sender.settimeout(wait)
+                fn, args = sender.sendto, (data, address)
+            else:
+                receiver.settimeout(wait)
+                fn = getattr(receiver, op)
+                args = (5,) if op == 'recvfrom' else (data,)
+            if action != 'timeout':
+                signal.setitimer(signal.ITIMER_REAL, .02)
+            try:
+                result = fn(*args)
+            except (OSError, Alarm) as e:
+                print(op, type(e).__name__, getattr(e, 'errno', None))
+            else:
+                print(op, result, data)
+            finally:
+                signal.setitimer(signal.ITIMER_REAL, 0)
+            data.clear()

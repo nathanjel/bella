@@ -90,7 +90,7 @@ def sweep(name, fn, names, fmt, required, named=False, positional=None):
 
 for name in ('gethostname', 'if_nameindex', 'getdefaulttimeout'):
     sweep(name, getattr(m, name), '', '', 0)
-for name in ('_accept', 'close', 'detach', 'fileno', 'getpeername', 'getsockname',
+for name in ('close', 'detach', 'fileno', 'getpeername', 'getsockname',
              'getblocking', 'gettimeout', '__del__', '__repr__'):
     sweep(name, getattr(s, name), '', '', 0)
 for name in ('close', 'dup', 'ntohs', 'ntohl', 'htons', 'htonl', 'if_indextoname', 'CMSG_LEN', 'CMSG_SPACE'):
@@ -110,11 +110,16 @@ sweep('setdefaulttimeout', m.setdefaulttimeout, 'timeout', 'f', 1)
 sweep('socketpair', m.socketpair, 'family type proto', 'iii', 0)
 for fn in (m.socket, s.__init__):
     sweep('socket', fn, 'family type proto fileno', 'iiii', 0, True)
-for name in ('bind', 'connect', 'connect_ex'):
-    sweep(name, getattr(s, name), 'address', 'O', 1)
-sweep('listen', s.listen, 'backlog', 'i', 0)
-sweep('getsockopt', s.getsockopt, 'level optname buflen', 'iii', 2)
-sweep('setsockopt', s.setsockopt, 'level optname value optlen', 'iiOI', 3)
+sweep('bind', s.bind, 'address', 'O', 1)
+inet = m.socket()
+inet.close()
+for endpoint in (s, inet):
+    sweep('_accept', endpoint._accept, '', '', 0)
+    for name in ('connect', 'connect_ex'):
+        sweep(name, getattr(endpoint, name), 'address', 'O', 1)
+    sweep('listen', endpoint.listen, 'backlog', 'i', 0)
+    sweep('getsockopt', endpoint.getsockopt, 'level optname buflen', 'iii', 2)
+    sweep('setsockopt', endpoint.setsockopt, 'level optname value optlen', 'iiOI', 3)
 sweep('setblocking', s.setblocking, 'flag', 'p', 1)
 sweep('settimeout', s.settimeout, 'value', 'f', 1)
 sweep('shutdown', s.shutdown, 'how', 'i', 1)
@@ -124,6 +129,7 @@ for name in ('recv_into', 'recvfrom_into'):
     sweep(name, getattr(s, name), 'buffer nbytes flags', 'wni', 1, True)
 for name in ('send', 'sendall'):
     sweep(name, getattr(s, name), 'data flags', 'yi', 1)
+sweep('sendto', s.sendto, 'data address', 'yO', 2)
 sweep('sendto', s.sendto, 'data flags address', 'yiO', 3)
 sweep('recvmsg', s.recvmsg, 'bufsize ancbufsize flags', 'nni', 1)
 sweep('recvmsg_into', s.recvmsg_into, 'buffers ancbufsize flags', 'Oni', 1)
@@ -151,6 +157,13 @@ check('afalg missing', alg.sendmsg_afalg, (), {})
 for fn in (m.ntohs, m.ntohl, m.htons, m.htonl, m.if_indextoname):
     for n in (-1, 2**80):
         check('unsigned range', fn, (n,), {})
+# Successful conversion now reaches the closed Unix descriptor.
+for fn, args in ((s.bind, (b'',)), (s.connect, (b'\0x',)), (s.listen, ()), (s._accept, ()),
+                 (s.sendto, (b'x', 0, b'\0x')), (s.recvfrom, (0,)),
+                 (s.setsockopt, (0, 0, None, 1)), (s.getsockopt, (0, 0, 1024))):
+    check(fn.__name__, fn, args, {})
+check('recvfrom_into', s.recvfrom_into, (), {'buffer': bytearray(1), 'nbytes': 1})
+print(s.connect_ex(b'\0x'))
 for args in ((Bad(), None), (b'', Bad(), None)):
     check('sendto', s.sendto, args, {})
 for fn in (s.recv_into, s.recvfrom_into):

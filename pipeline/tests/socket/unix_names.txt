@@ -1,0 +1,100 @@
+# mypy: ignore-errors
+import errno
+import os
+import socket as m
+import struct
+
+class Path:
+    def __fspath__(self):
+        print('unexpected fspath')
+        return 'path'
+
+def error(fn, *args):
+    try:
+        fn(*args)
+    except OSError as exc:
+        print(type(exc).__name__, errno.errorcode.get(exc.errno), exc.filename)
+    except Exception as exc:
+        print(type(exc).__name__)
+    else:
+        raise AssertionError(fn.__name__)
+
+def credentials(sock):
+    raw = sock.getsockopt(m.SOL_SOCKET, m.SO_PEERCRED, 64)
+    pid, uid, gid = struct.unpack('iII', raw)
+    print(type(raw).__name__, len(raw), pid == os.getpid(), uid == os.getuid(), gid == os.getgid())
+    for enabled in (1, 0):
+        sock.setsockopt(m.SOL_SOCKET, m.SO_PASSCRED, enabled)
+        print(sock.getsockopt(m.SOL_SOCKET, m.SO_PASSCRED))
+
+prefix = b'\0bella-' + str(os.getpid()).encode() + b'\0'
+for path in ('café', b'bad-\xff', 'bad-\udcfe', b'file\0ignored', 'x'*107, bytearray(b'abc'),
+             memoryview(b'!def')[1:], prefix + b'x'*(108-len(prefix)), prefix + b'tail\0',
+             prefix.decode() + 'é', '', b''):
+    with m.socket(m.AF_UNIX) as server, m.socket(m.AF_UNIX) as client:
+        print(type(path).__name__, server.family == m.AF_UNIX, server.getsockname() == '')
+        server.bind(path)
+        name = server.getsockname()
+        try:
+            raw = os.fsencode(path) if isinstance(path, str) else bytes(path)
+            if not raw:
+                print(type(name).__name__, len(name), name.startswith(b'\0'))
+            elif raw.startswith(b'\0'):
+                print(type(name).__name__, name == raw)
+            else:
+                print(type(name).__name__, os.fsencode(name) == raw.split(b'\0')[0])
+            desc = repr(server)
+            print(type(desc).__name__, desc.endswith('laddr=' + str(name) + '>'))
+            server.listen(1)
+            client.bind(prefix + b'client\0')
+            print(client.connect_ex(path if raw else name))
+            fd, remote = server._accept()
+            with m.socket(fileno=fd) as peer:
+                print(type(remote).__name__, remote == client.getsockname() == peer.getpeername(),
+                      client.getpeername() == name == peer.getsockname(), peer.get_inheritable())
+                credentials(peer)
+                with client.makefile('wb') as out, peer.makefile('rb') as src:
+                    print(out.write(b'first\nsecond\n'))
+                    out.flush()
+                    print(src.readline(), src.readline())
+        finally:
+            if isinstance(name, str):
+                os.unlink(name)
+
+for kind in m.SOCK_STREAM, m.SOCK_DGRAM:
+    with m.socket(m.AF_UNIX, kind) as s, m.socket(m.AF_UNIX, kind) as other:
+        for path in (Path(), 'missing/file', b'a'*108, 'é'*54, b'a\0' + b'z'*106, b'\0'*109, '\ud800'):
+            error(s.bind, path)
+        error(s.getpeername)
+        print(errno.errorcode[s.connect_ex('missing')])
+        error(s.connect, 'missing')
+        s.bind('here')
+        try:
+            error(other.bind, b'here\0extra')
+            if kind == m.SOCK_DGRAM:
+                error(s.listen)
+                error(s._accept)
+            else:
+                error(other.connect, 'here')
+        finally:
+            os.unlink('here')
+
+for timeout in (None, 2, 0):
+    with m.socket(m.AF_UNIX) as srv, m.socket(m.AF_UNIX) as first, m.socket(m.AF_UNIX) as extra:
+        srv.bind('')
+        srv.listen(0)
+        target = srv.getsockname()
+        first.settimeout(timeout)
+        srv.settimeout(timeout)
+        first.connect(target)
+        extra.setblocking(False)
+        print(errno.errorcode[extra.connect_ex(target)])
+        error(extra.connect, target)
+        peer, remote = srv.accept()
+        with peer:
+            print(remote == '', peer.gettimeout(), peer.getsockname() == target)
+            first.sendall(b'x')
+            print(peer.recvfrom(4))
+        for delay in (0, .01):
+            srv.settimeout(delay)
+            error(srv.accept)

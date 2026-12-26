@@ -10,7 +10,7 @@ def row(tag, fn, *args):
         print(tag, type(e).__name__, str(e), type(e.__context__).__name__,
               getattr(e, 'start', '-'), getattr(e, 'end', '-'), getattr(e, '__notes__', '-'))
     else:
-        print(tag, 'ok', type(result).__name__)
+        print(tag, 'ok', result if tag == 'connect_ex' else type(result).__name__)
 
 
 class Plain(str):
@@ -61,6 +61,8 @@ def make_class():
 
 
 ip = '127.0.0.1'
+closed = m.socket()
+closed.close()
 bad = ValueError('v')
 bad.__notes__ = 1
 with warnings.catch_warnings(record=True) as caught:
@@ -68,6 +70,8 @@ with warnings.catch_warnings(record=True) as caught:
     for mode in (bad, Broken(), Setter(), ValueError('v'), ip.encode(), bytearray(ip.encode()),
                  b'a..b', bytearray(b'x' * 64), 'false'):
         row('host', m.gethostbyname, Host('x'))
+        row('connect', closed.connect, (Host('x'), 0))
+        row('connect_ex', closed.connect_ex, (Host('x'), 0))
         if isinstance(mode, BaseException):
             row('set_name', make_class)
     print([(w.category.__name__, str(w.message)) for w in caught])
@@ -83,22 +87,28 @@ class Index:
 for address in ((ip, Index()), (ip, 80, Index()), (ip, 80, 0, Index()), ('a\0b', 80), ('\udcff', 80)):
     row('inner', m.getnameinfo, address, m.NI_NUMERICHOST | m.NI_NUMERICSERV)
 
-# Change the declared family while keeping an IPv6 descriptor. Only ::1 can be bound.
+
+
 class Port:
+    # Change the declared family while keeping an IPv6 descriptor.
     def __index__(self):
         other = m.socket(m.AF_INET6, m.SOCK_DGRAM)
+        if method != 'bind':
+            # A dual-stack descriptor could accept both families.
+            other.setsockopt(m.IPPROTO_IPV6, m.IPV6_V6ONLY, 1)
         s.__init__(m.AF_INET, m.SOCK_DGRAM, 0, other.detach())
         return 0
 
 
-try:
-    s = m.socket(m.AF_INET6, m.SOCK_DGRAM)
-except OSError as e:
-    print('reinit socket', type(e).__name__, e.errno)
-else:
+for method in ('bind', 'connect', 'connect_ex'):
+    try:
+        s = m.socket(m.AF_INET6, m.SOCK_DGRAM)
+    except OSError as e:
+        print(method, 'socket', type(e).__name__, e.errno)
+        continue
     s.close()
     try:
-        row('reinit', s.bind, ('::1', Port()))
+        row(method, getattr(s, method), ('::1', Port()))
     finally:
         s.close()
 

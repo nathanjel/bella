@@ -1,0 +1,45 @@
+# mypy: ignore-errors
+import errno
+import socket as m
+
+endpoint = ('127.0.0.1', 0)
+for kw in ({}, {'reuse_port': True, 'backlog': 4}):
+    with m.create_server(endpoint, **kw) as listener:
+        print(listener.getsockopt(m.SOL_SOCKET, m.SO_REUSEPORT))
+        with m.create_connection(listener.getsockname(), timeout=2, source_address=endpoint, all_errors=True) as c:
+            peer, remote = listener.accept()
+            with peer, m.fromfd(c.fileno(), c.family, c.type, c.proto) as dup:
+                print(c.gettimeout(), remote == c.getsockname(), c.fileno() != dup.fileno(),
+                      dup.getpeername() == c.getpeername(), dup.get_inheritable())
+                c.close()
+                with dup.makefile('wb') as out, peer.makefile('rb') as src:
+                    print(out.write(b'first\nsecond\n'))
+                    out.flush()
+                    print(src.readline(), src.readline())
+                peer.sendall(b'reply')
+                print(dup.recv(5, m.MSG_WAITALL))
+
+with m.socket() as bound:
+    bound.bind(endpoint)
+    for all_errors in (True, False):
+        try:
+            m.create_connection(bound.getsockname(), all_errors=all_errors)
+        except ExceptionGroup as group:
+            print(type(group).__name__, [errno.errorcode[e.errno] for e in group.exceptions])
+        except OSError as exc:
+            print(type(exc).__name__, errno.errorcode[exc.errno])
+print(m.has_dualstack_ipv6())
+for dual in (False, True):
+    try:
+        srv = m.create_server(('::1', 0), family=m.AF_INET6, dualstack_ipv6=dual)
+    except (OSError, ValueError) as exc:
+        print(type(exc).__name__, getattr(exc, 'errno', None))
+        continue
+    with srv:
+        print(srv.getsockopt(m.IPPROTO_IPV6, m.IPV6_V6ONLY))
+        with m.create_connection(('::1', srv.getsockname()[1])) as client:
+            conn, remote = srv.accept()
+            with conn:
+                print(len(remote), client.getsockname() == remote)
+                conn.sendall(b'6')
+                print(client.recv(1))

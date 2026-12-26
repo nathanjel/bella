@@ -1,0 +1,34 @@
+# mypy: ignore-errors
+import selectors
+import socket as m
+
+messages = [b'abc', b'', b'last\0' * 40]
+for family in m.AF_INET, m.AF_UNIX:
+    address = ('127.0.0.1', 0) if family == m.AF_INET else ''
+    clients = []
+    replies = [None] * 3
+    with selectors.DefaultSelector() as loop, m.socket(family, m.SOCK_DGRAM) as server:
+        server.setblocking(False)
+        server.bind(address)
+        loop.register(server, selectors.EVENT_READ, 'echo')
+        for i in range(3):
+            c = m.socket(family, m.SOCK_DGRAM)
+            clients.append(c)
+            c.bind(address)
+            c.setblocking(False)
+            loop.register(c, selectors.EVENT_READ, i)
+            c.sendto(messages[i], server.getsockname())
+        while None in replies:
+            ready = loop.select(5)
+            assert ready
+            for key, mask in ready:
+                sock = key.fileobj
+                data, peer = sock.recvfrom(512)
+                if key.data == 'echo':
+                    sock.sendto(data, 0, peer)
+                else:
+                    assert peer == server.getsockname()
+                    replies[key.data] = data
+                    loop.unregister(sock)
+                    sock.close()
+    print(replies == messages, [len(reply) for reply in replies])

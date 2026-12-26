@@ -1,0 +1,112 @@
+# mypy: ignore-errors
+"""Isolate each socket state, operation and argument in its own pair of processes."""
+import errno
+import socket as m
+import sys
+import warnings
+
+class Index:
+    def __init__(self, value):
+        self.value = value
+    def __index__(self):
+        print('index')
+        return self.value
+
+class BadIndex:
+    def __index__(self):
+        print('bad index')
+        raise LookupError
+    def __buffer__(self, flags):
+        print('wrong converter')
+        raise AssertionError
+
+class Export:
+    def __buffer__(self, flags):
+        print('buffer', flags)
+        raise ArithmeticError
+
+class BadExport:
+    def __buffer__(self, flags):
+        print('invalid buffer', flags)
+        return b'bad'
+
+class Number(int):
+    def __index__(self):
+        raise AssertionError
+
+class Address(tuple):
+    pass
+
+def attempt(args, kw):
+    with m.socket() as s:
+        if state in ('bound', 'listening'):
+            s.bind(local)
+            if state == 'listening':
+                s.listen()
+        elif state == 'connected':
+            s.connect(server.getsockname())
+            peer, remote = server.accept()
+        elif state == 'closed':
+            s.close()
+        elif state == 'detached':
+            m.close(s.detach())
+        if method == '_accept' and s.fileno() >= 0:
+            s.setblocking(False)
+        try:
+            result = getattr(s, method)(*args, **kw)
+        except Exception as exc:
+            print(type(exc).__name__, errno.errorcode.get(getattr(exc, 'errno', None)))
+        else:
+            print(type(result).__name__, result)
+        finally:
+            if state == 'connected':
+                peer.close()
+
+warnings.simplefilter('error', DeprecationWarning)
+state, name, position = sys.argv[1:]
+i = int(position)
+local = ('127.0.0.1', 0)
+with m.create_server(local) as server, m.socket() as bound:
+    bound.bind(local)
+    target = bound.getsockname()
+    host, port = target
+    method, keys, valid = {
+        'connect': ('connect', ['address'], [target]),
+        'connect_ex': ('connect_ex', ['address'], [target]),
+        'listen': ('listen', ['backlog'], [2]),
+        '_accept': ('_accept', [], []),
+        'setsockopt': ('setsockopt', ['level', 'optname', 'value'], [m.SOL_SOCKET, m.SO_REUSEADDR, 1]),
+        'null': ('setsockopt', ['level', 'optname', 'value', 'optlen'], [m.SOL_SOCKET, m.SO_REUSEADDR, None, 4]),
+        'getsockopt': ('getsockopt', ['level', 'optname', 'buflen'], [m.SOL_SOCKET, m.SO_TYPE, 4]),
+    }[name]
+    attempt(valid, {})
+    attempt(valid + [BadIndex()] * (2 if name == 'setsockopt' else 1), {})
+    attempt(valid, {'unknown': Export()})
+    if not valid:
+        attempt([BadIndex()], {})
+        sys.exit(0)
+    attempt(valid[:i], {})
+    attempt(valid[:i], {keys[i]: BadIndex()})
+    attempt(valid, {keys[i]: Export()})
+    wrong = [None, 1.5, 1j, '1', b'1234', bytearray(4), memoryview(b'1234'), [], (), {}, object(),
+             -2**80, -2**31 - 1, 2**31, 2**32, 2**80, BadIndex(), Export(), BadExport()]
+    values = wrong + [True, Number(1), Index(1), Index(2**80), -1, 0, 1, 2**31-1, -2**31, 2**32-1]
+    if name in ('connect', 'connect_ex'):
+        values += [Address(target), (host,), (host, port, 0), (host.encode(), port), (host, Index(port)),
+                   (host, -1), (host, 65536), (None, BadIndex()), (host + '\0', BadIndex())]
+        values += [(host, v) for v in wrong]
+        values += [(v, port) for v in (None, 1, 1.5, [], memoryview(b'1234'), BadIndex(), Export())]
+    if name == 'getsockopt' and i == 2:
+        values += [1024, 1025]
+    if name == 'setsockopt' and i == 2:
+        view = memoryview(b'1234')
+        view.release()
+        values += [b'', b'x', memoryview(b'12345678')[::2], view]
+    for j, v in enumerate(values):
+        print(j)
+        args = valid[:]
+        args[i] = v
+        attempt(args, {})
+        if i + 1 < len(args):
+            args[i + 1] = BadIndex()
+            attempt(args, {})

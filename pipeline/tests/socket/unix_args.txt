@@ -1,0 +1,130 @@
+# mypy: ignore-errors
+"""One process per socket kind, state, operation and parameter."""
+import errno
+import os
+import socket as m
+import sys
+
+class Index:
+    def __init__(self, value):
+        self.value = value
+    def __index__(self):
+        print('index')
+        return self.value
+
+class Path:
+    def __fspath__(self):
+        print('fspath')
+        return 'unexpected'
+
+class Bad:
+    def __index__(self):
+        print('index error')
+        raise LookupError
+    def __fspath__(self):
+        print('path error')
+        raise ArithmeticError
+    def __buffer__(self, flags):
+        print('export error', flags)
+        raise RuntimeError
+
+class Invalid:
+    def __buffer__(self, flags):
+        print('invalid export', flags)
+        return b'bad'
+
+class Resize:
+    def __index__(self):
+        print('resize')
+        data.append(0)
+        return 0
+
+def attempt(args, kw):
+    with m.socket(m.AF_UNIX, kind) as s, m.socket(m.AF_UNIX, kind) as server:
+        server.bind('')
+        target = server.getsockname()
+        if kind == m.SOCK_STREAM:
+            server.listen()
+        if state == 'bound':
+            s.bind('')
+        elif state == 'connected':
+            s.connect(target)
+            if kind == m.SOCK_STREAM:
+                peer, remote = server.accept()
+        elif state == 'closed':
+            s.close()
+        elif state == 'detached':
+            m.close(s.detach())
+        if s.fileno() >= 0:
+            s.setblocking(False)
+        row = [target if x is destination else x for x in args]
+        try:
+            result = getattr(s, method)(*row, **kw)
+        except Exception as exc:
+            print(type(exc).__name__, errno.errorcode.get(getattr(exc, 'errno', None)))
+        else:
+            if method in ('getsockname', 'getpeername'):
+                print(type(result).__name__, result == '', result == target)
+            elif method == 'bind':
+                name = s.getsockname()
+                print(type(name).__name__, len(name))
+                if isinstance(name, str):
+                    os.unlink(name)
+            else:
+                print(type(result).__name__, result)
+        finally:
+            if state == 'connected' and kind == m.SOCK_STREAM:
+                peer.close()
+
+label, state, name, slot = sys.argv[1:]
+kind = m.SOCK_STREAM if label == 'stream' else m.SOCK_DGRAM
+i = int(slot)
+destination = object()
+data = bytearray(b'abc')
+method, keys, valid = {
+    'bind': ('bind', ['address'], [b'']),
+    'connect': ('connect', ['address'], [destination]),
+    'connect_ex': ('connect_ex', ['address'], [destination]),
+    'listen': ('listen', ['backlog'], [1]),
+    '_accept': ('_accept', [], []),
+    'getsockname': ('getsockname', [], []),
+    'getpeername': ('getpeername', [], []),
+    'sendto': ('sendto', ['data', 'address'], [data, destination]),
+    'sendto_flags': ('sendto', ['data', 'flags', 'address'], [data, 0, destination]),
+    'recvfrom': ('recvfrom', ['bufsize', 'flags'], [2, 0]),
+    'recvfrom_into': ('recvfrom_into', ['buffer', 'nbytes', 'flags'], [data, 2, 0]),
+}[name]
+attempt(valid, {})
+attempt([], {})
+attempt(valid + [Bad(), Bad()], {})
+attempt(valid, {'unknown': Bad()})
+if keys:
+    attempt(valid[:i], {})
+    attempt(valid, {keys[i]: Bad()})
+    attempt(valid[:i], {keys[i]: valid[i]})
+    attempt(valid[:i], {keys[i]: Bad()})
+    released = memoryview(b'x')
+    released.release()
+    view = memoryview(bytearray(b'1234'))
+    values = [None, False, 0, 1, -1, 4, 1.5, 1j, 'file', b'bytes', bytearray(b'array'), [], (), {}, object(),
+              view, view[1:3], view[::2], view.toreadonly(), released, Path(), Bad(), Invalid(), Index(1),
+              Index(2**80), Resize(), -2**80, -2**63-1, 2**63, 2**80]
+    if keys[i] not in ('bufsize', 'nbytes'):
+        values.extend([-2**31-1, -2**31, 2**31-1, 2**31])
+    else:
+        values.extend([-2**63, 2**63-1])
+    if keys[i] == 'address':
+        abstract = b'\0' + str(os.getpid()).encode() + b'\0'
+        values.extend(['', b'', 'bad\udcff', '\ud800', 'a\0b', 'x'*107, 'x'*108, 'é'*54,
+                       abstract + b'z'*(108-len(abstract)), abstract + b'z'*(109-len(abstract))])
+    for j, value in enumerate(values):
+        print(j)
+        row = valid[:]
+        row[i] = value
+        attempt(row, {})
+        if i + 1 < len(row):
+            row[i+1] = Bad()
+            attempt(row, {})
+        if method == 'recvfrom_into':
+            attempt(valid[:i], {keys[i]: value})
+    data.clear()

@@ -1,0 +1,76 @@
+# mypy: ignore-errors
+import errno
+import selectors
+import socket
+
+read = selectors.EVENT_READ
+write = selectors.EVENT_WRITE
+messages = [b'one', b'two\x00three', b'four' * 8]
+clients = []
+replies = [b'' for msg in messages]
+pending = {}
+eof = set()
+accepted = sent = received = finished = 0
+
+with selectors.DefaultSelector() as loop, socket.socket(socket.AF_UNIX) as listener:
+    listener.bind('')
+    listener.listen()
+    listener.setblocking(False)
+    loop.register(listener, read, 'listen')
+    for index in range(len(messages)):
+        c = socket.socket(socket.AF_UNIX)
+        clients.append(c)
+        c.setblocking(False)
+        code = c.connect_ex(listener.getsockname())
+        assert code in (0, errno.EINPROGRESS)
+        pending[c] = messages[index]
+        loop.register(c, write, index)
+
+    while finished < len(clients):
+        ready = loop.select(5)
+        assert ready
+        for key, mask in ready:
+            s = key.fileobj
+            if key.data == 'listen':
+                conn, remote = listener.accept()
+                conn.setblocking(False)
+                pending[conn] = b''
+                loop.register(conn, read, 'echo')
+                accepted += 1
+            elif key.data == 'echo':
+                if mask & read:
+                    block = s.recv(7)
+                    if block:
+                        pending[s] += block
+                        received += len(block)
+                    else:
+                        eof.add(s)
+                if mask & write:
+                    n = s.send(pending[s][:3])
+                    pending[s] = pending[s][n:]
+                    sent += n
+                events = (0 if s in eof else read) | (write if pending[s] else 0)
+                if events:
+                    loop.modify(s, events, 'echo')
+                else:
+                    loop.unregister(s)
+                    s.close()
+            elif mask & write:
+                assert s.getsockopt(socket.SOL_SOCKET, socket.SO_ERROR) == 0
+                n = s.send(pending[s][:5])
+                pending[s] = pending[s][n:]
+                if not pending[s]:
+                    s.shutdown(socket.SHUT_WR)
+                    loop.modify(s, read, key.data)
+            else:
+                block = s.recv(4)
+                if block:
+                    replies[key.data] += block
+                else:
+                    loop.unregister(s)
+                    s.close()
+                    finished += 1
+
+for reply in replies:
+    print(reply)
+print(accepted, received, sent, finished)

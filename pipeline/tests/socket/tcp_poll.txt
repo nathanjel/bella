@@ -1,0 +1,25 @@
+# mypy: ignore-errors
+"""A143-1. The parent lowers RLIMIT_NOFILE once all three sockets are open."""
+import socket
+
+with socket.create_server(('127.0.0.1', 0)) as server, socket.socket() as a, socket.socket() as b:
+    target = server.getsockname()
+    a.settimeout(1)
+    b.settimeout(1)
+    print('ready', flush=True)
+    input()
+    for client in (a, b):
+        try:
+            if client is a:
+                client.connect(target)
+            else:
+                client.connect_ex(target)
+        except Exception as e:
+            cause = e.__cause__
+            context = e.__context__
+            print(type(e).__name__, getattr(e, 'errno', None),
+                  type(cause).__name__, getattr(cause, 'errno', None),
+                  type(context).__name__, getattr(context, 'errno', None),
+                  cause is context, e.__suppress_context__)
+        else:
+            raise AssertionError('expected poll to fail')

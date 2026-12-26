@@ -1,0 +1,15 @@
+# mypy: ignore-errors
+import socket as m
+import errno
+
+for family in (None, m.AF_UNIX, m.AF_INET, m.AF_INET6):
+    for kind in (m.SOCK_STREAM, m.SOCK_DGRAM, m.SOCK_RAW, m.SOCK_SEQPACKET, m.SOCK_RDM,
+                 m.SOCK_DGRAM | m.SOCK_NONBLOCK, m.SOCK_STREAM | m.SOCK_CLOEXEC):
+        try:
+            a, b = m.socketpair(family, kind)
+        except OSError as e:
+            print(type(e).__name__, errno.errorcode.get(e.errno))
+            continue
+        with a, b:
+            print(a.family, a.type, b.getblocking(), a.getsockname() == b.getpeername() == '')
+            print(a.send(b'abc'), b.recvfrom(3))

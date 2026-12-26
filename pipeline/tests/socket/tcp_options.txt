@@ -1,0 +1,63 @@
+# mypy: ignore-errors
+import errno
+import socket as m
+import struct
+
+class Number(int):
+    def __index__(self):
+        raise AssertionError
+
+class Index:
+    def __index__(self):
+        print('index')
+        return 42
+
+for fn, bits in ((m.htons, 16), (m.ntohs, 16), (m.htonl, 32), (m.ntohl, 32)):
+    for x in (0, 1, 0x1234, (1 << bits) - 1, True, Number(0x5678), Index()):
+        n = fn(x)
+        print(type(n).__name__, n)
+
+def show(fn, *args):
+    try:
+        result = fn(*args)
+        print(type(result).__name__, result)
+    except OSError as exc:
+        print(type(exc).__name__, errno.errorcode.get(exc.errno))
+
+level = m.SOL_SOCKET
+with m.socket() as s:
+    for key in (m.SO_REUSEADDR, m.SO_REUSEPORT, m.SO_KEEPALIVE):
+        for value in (1, struct.pack('i', 0), bytearray(struct.pack('i', 1)), memoryview(struct.pack('i', 0))):
+            show(s.setsockopt, level, key, value)
+            show(s.getsockopt, level, key)
+            show(s.getsockopt, level, key, 1024)
+            if isinstance(value, bytearray):
+                value.clear()
+    for key in (m.SO_RCVBUF, m.SO_SNDBUF):
+        s.setsockopt(level, key, 1024)
+        small = s.getsockopt(level, key)
+        s.setsockopt(level, key, 32768)
+        large = s.getsockopt(level, key)
+        print(small > 0, small <= large, large >= 32768, large == 65536)
+    for key, fmt, value in ((m.SO_LINGER, 'ii', (1, 3)), (m.SO_RCVTIMEO, 'll', (1, 0))):
+        s.setsockopt(level, key, struct.pack(fmt, *value))
+        raw = s.getsockopt(level, key, 1024)
+        print(len(raw), struct.unpack(fmt, raw))
+        show(s.getsockopt, level, key, 1)
+    for size in (0, 1, 2, 4, 8, 1024):
+        show(s.getsockopt, level, m.SO_TYPE, size)
+    show(s.getsockopt, level, m.SO_ERROR)
+    show(s.getsockopt, level, m.SO_ACCEPTCONN)
+    s.bind(('127.0.0.1', 0))
+    s.listen(-1)
+    show(s.getsockopt, level, m.SO_ACCEPTCONN)
+    s.setsockopt(m.IPPROTO_TCP, m.TCP_NODELAY, True)
+    show(s.getsockopt, m.IPPROTO_TCP, m.TCP_NODELAY)
+    for lvl, opt in ((level, 65535), (65535, 1)):
+        show(s.getsockopt, lvl, opt)
+        show(s.getsockopt, lvl, opt, 4)
+        show(s.setsockopt, lvl, opt, 1)
+    for length in (0, 1, 4, -1):
+        show(s.setsockopt, level, m.SO_REUSEADDR, None, length)
+show(s.getsockopt, level, m.SO_ERROR)
+show(s.setsockopt, level, m.SO_REUSEADDR, 1)

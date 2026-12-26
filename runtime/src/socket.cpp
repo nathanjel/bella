@@ -5,6 +5,7 @@
 #include <cerrno>
 #include <climits>
 #include <ctime>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <arpa/inet.h>
@@ -107,10 +108,10 @@ void init_socket(Socket* s, int fd, int family, int type, int proto) {
 Ref socket_new(Obj self, Args a) {
     return own(new Socket(new_wrapper_class(a, static_cast<ClassObject*>(self.object()))));
 }
-int option(int fd, int key) {
-    int result;
+int option(int fd, int key, int level = SOL_SOCKET) {
+    int result = 0;
     socklen_t len = sizeof(result);
-    if (::getsockopt(fd, SOL_SOCKET, key, &result, &len) < 0) os_error(errno);
+    if (::getsockopt(fd, level, key, &result, &len) < 0) os_error(errno);
     return result;
 }
 Ref socket_init(Obj self, Args a) {
@@ -344,6 +345,17 @@ Ref internet_tuple(const sockaddr* address) {
     throw NotImplemented("_socket.makesockaddr for family " + std::to_string(address->sa_family));
 }
 
+// A zero address length (e.g. recvfrom from an unbound Unix sender)
+// differs from an unnamed Unix address, which still has a family.
+Ref make_address(const sockaddr* address, socklen_t len) {
+    if (!len) return none_ref();
+    if (address->sa_family != AF_UNIX) return internet_tuple(address);
+    auto* path = reinterpret_cast<const sockaddr_un*>(address)->sun_path;
+    constexpr auto offset = offsetof(sockaddr_un, sun_path);
+    if (len > offset && !path[0]) return bytes_new({path, len - offset});
+    return fs_string(path);
+}
+
 // Lib/socket.py's repr asks both, including for an unnamed Unix pair.
 template<bool Peer>
 Ref socket_name(Obj self, Args a) {
@@ -353,11 +365,7 @@ Ref socket_name(Obj self, Args a) {
     socklen_t len = address_length(sock(self)->family);
     if ((Peer ? ::getpeername : ::getsockname)(sock(self)->fd, reinterpret_cast<sockaddr*>(&addr), &len) < 0)
         os_error(errno);
-    if (!len) return none_ref();
-    if (addr.ss_family == AF_INET || addr.ss_family == AF_INET6)
-        return internet_tuple(reinterpret_cast<sockaddr*>(&addr));
-    if (addr.ss_family == AF_UNIX && len == sizeof(sa_family_t)) return str_new("");
-    throw NotImplemented(std::string("_socket.") + name + " (sockets: step 3, addresses)");
+    return make_address(reinterpret_cast<sockaddr*>(&addr), len);
 }
 
 Time monotonic() {
@@ -371,38 +379,68 @@ Time deadline_after(Time ns) {
 }
 [[noreturn]] void timed_out() { raise_new("TimeoutError", "timed out"); }
 
-// sock_call_ex, excluding connect. The wait and the syscall have different EINTR
+// Only connect_ex passes an errno pointer to sock_call_ex. When poll itself
+// fails, internal_connect returns that errno with the OSError still set.
+// _Py_CheckFunctionResult raises a SystemError from the pending exception.
+[[noreturn]] void connect_ex_poll_error(int code) {
+    try {
+        os_error(code);
+    } catch (const PyError& e) {
+        Ref text = str_new("<method 'connect_ex' of '_socket.socket' objects> returned a result with an exception set");
+        Ref exc = invoke(Obj::of(exception_class("SystemError")), {text.get()});
+        Handling pending(e.exc);
+        raise_type(exc.get(), e.exc.get(), true);
+    }
+}
+
+// sock_call_ex. The wait and the syscall have different EINTR
 // loops. After a false readiness indication go back to poll on the original deadline.
-template<class Operation>
-ssize_t sock_call(Socket* s, bool writing, Time timeout, Operation operation) {
+ssize_t sock_call(Socket* s, bool writing, Time timeout, std::function_ref<ssize_t(int)> operation,
+                  bool connecting = false, int* error = nullptr) {
     Time end = 0;
     for (;;) {
-        if (timeout > 0) {
+        if (timeout > 0 || connecting) {
             Time left = timeout;
-            if (end) left = end - monotonic();
-            else end = deadline_after(timeout);
-            if (left < 0) timed_out();
-            if (s->fd != -1) {
+            if (timeout > 0) {
+                if (end) left = end - monotonic();
+                else end = deadline_after(timeout);
+            }
+            int ready = 1;
+            if (timeout > 0 && left < 0) ready = 0;
+            else if (s->fd != -1) {
                 constexpr Time ms = 1000000;
-                Time wait = left / ms + (left % ms != 0);
+                Time wait = left < 0 ? -1 : left / ms + (left % ms != 0);
                 pollfd fd{s->fd, static_cast<short>(writing ? POLLOUT : POLLIN), 0};
-                int ready = ::poll(&fd, 1, static_cast<int>(std::min<Time>(wait, INT_MAX)));
+                if (connecting) fd.events |= POLLERR;
+                ready = ::poll(&fd, 1, static_cast<int>(std::min<Time>(wait, INT_MAX)));
                 if (ready < 0) {
-                    if (errno != EINTR) os_error(errno);
+                    if (errno != EINTR) {
+                        if (error) connect_ex_poll_error(errno);
+                        os_error(errno);
+                    }
                     check_signals();
                     continue;
                 }
-                if (!ready) timed_out();
+            }
+            if (!ready) {
+                if (!error) timed_out();
+                *error = EWOULDBLOCK;
+                return -1;
             }
         }
         for (;;) {
             ssize_t n = operation(s->fd);
-            if (n >= 0) return n;
+            if (n >= 0) {
+                if (error) *error = 0;
+                return n;
+            }
             if (errno != EINTR) break;
             check_signals();
         }
         if (s->timeout > 0 && (errno == EWOULDBLOCK || errno == EAGAIN)) continue;
-        os_error(errno);
+        if (!error) os_error(errno);
+        *error = errno;
+        return -1;
     }
 }
 
@@ -425,8 +463,8 @@ struct Buffer {
                     raise_new("TypeError", type_of(v)->name + ".__buffer__() must return a memoryview, not " +
                                            type_of(result.get())->name);
                 throw NotImplemented("[P2+] the buffer protocol (__buffer__)");
-            } catch (const PyError&) {
-                if (!writable) throw;
+            } catch (const PyError& e) {
+                if (!writable) rethrow(e);
             }
             readonly(v, writable);
         }
@@ -465,10 +503,9 @@ struct Buffer {
     }
 };
 
-ssize_t receive(Socket* s, char* buf, std::int64_t size, int flags) {
-    if (!size) return 0;
-    return sock_call(s, false, s->timeout, [&](int fd) { return ::recv(fd, buf, size, flags); });
-}
+// Allocation failure is observable before address conversion and even
+// before a deferred recvmsg. Inlining lets GCC elide that unused allocation.
+[[gnu::noinline]]
 std::unique_ptr<char[]> receive_storage(std::int64_t size) {
     // PyBytesWriter_Create -> _PyBytes_FromSize. _PyBytesObject_SIZE is
     // offsetof(PyBytesObject, ob_sval) + 1 (bytes.__basicsize__ on the pin).
@@ -478,27 +515,55 @@ std::unique_ptr<char[]> receive_storage(std::int64_t size) {
 [[noreturn]] void deferred(const std::string& name) {
     throw NotImplemented("_socket." + name + " (sockets: step 3 or later)");
 }
-template<bool From>
-Ref socket_recv(Obj self, Args a) {
-    const char* name = From ? "recvfrom" : "recv";
+void require_family(int family, const char* name) {
+    if (family != AF_INET && family != AF_INET6 && family != AF_UNIX) deferred(name);
+}
+
+// sock_recv_guts and sock_recvfrom_guts. Only recv and recv_into
+// return immediately for a zero length. recvfrom consumes a datagram.
+ssize_t receive(Socket* s, char* buf, std::int64_t size, int flags, const char* name, Ref* sender) {
+    socklen_t len = 0;
+    if (sender) {
+        len = address_length(s->family);
+        require_family(s->family, name);
+    } else if (!size) return 0;
+    sockaddr_storage storage;
+    auto* address = reinterpret_cast<sockaddr*>(&storage);
+    auto n = sock_call(s, false, s->timeout, [&](int fd) {
+        if (!sender) return ::recv(fd, buf, size, flags);
+        storage = {};
+        return ::recvfrom(fd, buf, size, flags, address, &len);
+    });
+    if (sender) *sender = make_address(address, len);
+    return n;
+}
+
+Ref socket_recv_impl(Obj self, Args a, bool from) {
+    const char* name = from ? "recvfrom" : "recv";
     tuple_args(a, name, 1, 2);
     auto size = ssize_arg(a.pos(0));
     int flags = a.npos == 2 ? format_i(a.pos(1)) : 0;
     if (size < 0) raise_new("ValueError", std::string("negative buffersize in ") + name);
     auto data = receive_storage(size);
-    if (From) {
-        address_length(sock(self)->family);
-        deferred(name);
-    }
-    auto n = receive(sock(self), data.get(), size, flags);
-    return bytes_new(std::string_view(data.get(), n));
+    Ref sender;
+    auto n = receive(sock(self), data.get(), size, flags, name, from ? &sender : nullptr);
+    // MSG_TRUNC can report the whole datagram. PyBytesWriter_FinishWithSize
+    // refuses a size larger than the allocation, unlike the into methods.
+    if (n > size) raise_new("ValueError", "size larger than allocated size");
+    Ref bytes = bytes_new(std::string_view(data.get(), n));
+    if (from) return tuple_new({bytes.get(), sender.get()});
+    return bytes;
 }
+template<bool From>
+Ref socket_recv(Obj self, Args a) {
+    return socket_recv_impl(self, a, From);
+}
+
 // PyArg_ParseTupleAndKeywords (Python/getargs.c, vgetargskeywords_impl).
 // Unlike Clinic, convert each slot as it is found, before checking leftovers.
 // The only '$' in socketmodule.c follows an unconverted O (sendmsg_afalg).
-template<class Convert>
 void parse_keywords(Args a, const std::string& name, std::initializer_list<const char*> names,
-                    std::size_t required, std::size_t positional, Convert convert) {
+                    std::size_t required, std::size_t positional, std::function_ref<void(std::size_t, Obj)> convert) {
     if (a.npos + a.nkw > names.size())
         raise_new("TypeError", name + "() takes at most " + std::to_string(names.size()) +
                                (a.npos ? " arguments (" : " keyword arguments (") +
@@ -539,9 +604,8 @@ void parse_keywords(Args a, const std::string& name, std::initializer_list<const
     raise_new("TypeError", "invalid keyword argument for " + name + "()");
 }
 
-template<bool From>
-Ref socket_recv_into(Obj self, Args a) {
-    const char* name = From ? "recvfrom_into" : "recv_into";
+Ref socket_recv_into_impl(Obj self, Args a, bool from) {
+    const char* name = from ? "recvfrom_into" : "recv_into";
     std::optional<Buffer> buf;
     std::int64_t size = 0;
     int flags = 0;
@@ -557,15 +621,18 @@ Ref socket_recv_into(Obj self, Args a) {
     if (size == 0) size = buf->length;
     if (size > buf->length) {
         buf.reset();
-        raise_new("ValueError", From ? "nbytes is greater than the length of the buffer" : "buffer too small for requested bytes");
+        raise_new("ValueError", from ? "nbytes is greater than the length of the buffer" : "buffer too small for requested bytes");
     }
-    if (From) {
-        address_length(sock(self)->family);
-        deferred(name);
-    }
-    auto n = receive(sock(self), buf->data, size, flags);
+    Ref sender;
+    auto n = receive(sock(self), buf->data, size, flags, name, from ? &sender : nullptr);
     buf.reset();
-    return int_from_i64(n);
+    Ref count = int_from_i64(n);
+    if (from) return tuple_new({count.get(), sender.get()});
+    return count;
+}
+template<bool From>
+Ref socket_recv_into(Obj self, Args a) {
+    return socket_recv_into_impl(self, a, From);
 }
 
 template<bool All>
@@ -633,21 +700,6 @@ std::uint64_t bitfield_arg(Obj v) {
     if (words.size() > 1 || low > (negative ? UINT64_C(1) << (Bits - 1) : mask))
         warn_ex("DeprecationWarning", "integer value out of range");
     return (negative ? -low : low) & mask;
-}
-
-// PyArg_ParseTuple formats with single-character converters.
-void parse_tuple(Args a, const std::string& name, std::size_t required, std::string_view format) {
-    tuple_args(a, name, required, format.size());
-    for (std::size_t i = 0; i < a.npos; ++i) {
-        switch (format[i]) {
-            case 'O': break;
-            case 'i': format_i(a.pos(i)); break;
-            case 'n': ssize_arg(a.pos(i)); break;
-            case 's': string_arg(a.pos(i), name + "() argument " + std::to_string(i + 1)); break;
-            case 'I': bitfield_arg<32>(a.pos(i)); break;
-            default: throw NotImplemented("_socket argument format for " + name);
-        }
-    }
 }
 
 // Lib/encodings/idna.py Codec.encode, ASCII path. Empty labels (except
@@ -737,34 +789,56 @@ const std::string& address_host(Obj host, std::string& encoded) {
 }
 
 Ref socket_setsockopt(Obj self, Args a) {
-    parse_tuple(a, "setsockopt", 3, "iiOI");
+    tuple_args(a, "setsockopt", 3, 4);
+    int level = format_i(a.pos(0));
+    int key = format_i(a.pos(1));
     Obj value = a.pos(2);
+    socklen_t len = a.npos == 4 ? bitfield_arg<32>(a.pos(3)) : 0;
     if (a.npos == 3 && value == None())
         raise_new("TypeError", "setsockopt() requires 4 arguments when the third argument is None");
     if (a.npos == 4 && value != None())
-        raise_new("TypeError", "setsockopt() only takes 4 arguments when the third argument is None (got " + type_of(value)->name + ")");
-    if (sock(self)->family == AF_VSOCK) {
-        // AF_VSOCK uses K instead of i (64-bit unsigned bitfield).
+        raise_new("TypeError", "setsockopt() only takes 4 arguments when the third argument is None (got " + fully_qualified_name(type_of(value)) + ")");
+    auto* s = sock(self);
+    if (s->family == AF_VSOCK) {
         bitfield_arg<64>(value);
-    } else if (is_int(value) || !type_lookup(type_of(value), BELLA_NAME("__index__")).is_unset()) {
-        format_i(value);
+        deferred("setsockopt");
+    }
+    int flag;
+    const void* data = nullptr;
+    std::optional<Buffer> buf;
+    if (is_int(value) || !type_lookup(type_of(value), BELLA_NAME("__index__")).is_unset()) {
+        flag = format_i(value);
+        data = &flag;
+        len = sizeof(flag);
     } else if (value != None()) {
         if (!is_bytes_like(value) && !is_memoryview(value) && type_lookup(type_of(value), BELLA_NAME("__buffer__")).is_unset())
-            raise_new("TypeError", "socket option should be int, bytes-like object or None (got " + type_of(value)->name + ")");
-        Buffer buf(value);
+            raise_new("TypeError", "socket option should be int, bytes-like object or None (got " + fully_qualified_name(type_of(value)) + ")");
+        buf.emplace(value);
+        data = buf->data;
+        len = static_cast<socklen_t>(buf->length);
     }
-    deferred("setsockopt");
+    require_family(s->family, "setsockopt");
+    int result = ::setsockopt(s->fd, level, key, data, len);
+    buf.reset();
+    if (result < 0) os_error(errno);
+    return none_ref();
 }
 
 Ref socket_getsockopt(Obj self, Args a) {
     tuple_args(a, "getsockopt", 2, 3);
-    format_i(a.pos(0));
-    format_i(a.pos(1));
+    int level = format_i(a.pos(0));
+    int key = format_i(a.pos(1));
     int size = a.npos == 3 ? format_i(a.pos(2)) : 0;
-    if (size && sock(self)->family == AF_VSOCK)
+    auto* s = sock(self);
+    if (size && s->family == AF_VSOCK)
         raise_new("OSError", "getsockopt string buffer not allowed");
     if (size < 0 || size > 1024) raise_new("OSError", "getsockopt buflen out of range");
-    deferred("getsockopt");
+    require_family(s->family, "getsockopt");
+    if (!size) return int_from_i64(option(s->fd, key, level));
+    char data[1024];
+    socklen_t len = size;
+    if (::getsockopt(s->fd, level, key, data, &len) < 0) os_error(errno);
+    return bytes_new({data, len});
 }
 
 Args tuple_fields(Obj v) {
@@ -772,16 +846,31 @@ Args tuple_fields(Obj v) {
     return Args{items.data(), items.size()};
 }
 
-// Only bind consumes the resulting address. Deferred operations must
+struct SocketAddress {
+    union {
+        InternetAddress ip{};
+        sockaddr_un un;
+    };
+    socklen_t length;
+    const sockaddr* data() const { return reinterpret_cast<const sockaddr*>(this); }
+};
+
+// Bind, connect and sendto consume the resulting address. Deferred operations must
 // finish this same conversion before they can stop.
-void address_arg(Socket* s, Obj value, const std::string& caller, InternetAddress* output = nullptr) {
+void address_arg(Socket* s, Obj value, const std::string& caller, SocketAddress* output = nullptr) {
     int family = s->family, proto = s->proto;
     if (family == AF_UNIX) {
         Ref path = as_str(value) ? fs_encode(value) : Ref::share(value);
         Buffer buf(path.get());
         bool abstract = !buf.length || !buf.data[0];
-        if (buf.length + !abstract > static_cast<std::int64_t>(sizeof(sockaddr_un::sun_path)))
-            raise_new("OSError", "AF_UNIX path too long");
+        auto size = static_cast<std::size_t>(buf.length) + !abstract;
+        if (size > sizeof(sockaddr_un::sun_path)) raise_new("OSError", "AF_UNIX path too long");
+        if (output) {
+            output->un = {};
+            output->un.sun_family = s->family;
+            if (buf.length) std::memcpy(output->un.sun_path, buf.data, buf.length);
+            output->length = offsetof(sockaddr_un, sun_path) + size;
+        }
         return;
     }
     auto fields = [&](const char* af, std::size_t lo, std::size_t hi, const char* message) {
@@ -826,7 +915,8 @@ void address_arg(Socket* s, Obj value, const std::string& caller, InternetAddres
                 raise_new("OverflowError", caller + "(): port must be 0-65535.");
             }
             InternetAddress local{};
-            auto& address = output ? *output : local;
+            auto& address = output ? output->ip : local;
+            if (output) output->length = address_length(family);
             set_ip_address(name.c_str(), v6 ? AF_INET6 : AF_INET, address);
             if (port < 0 || port > 65535) raise_new("OverflowError", caller + "(): port must be 0-65535.");
             if (flow > 0xfffff) raise_new("OverflowError", caller + "(): flowinfo must be 0-1048575.");
@@ -896,15 +986,85 @@ void address_arg(Socket* s, Obj value, const std::string& caller, InternetAddres
     }
 }
 
+SocketAddress destination(Socket* s, Obj value, const char* name) {
+    int family = s->family;
+    SocketAddress address{};
+    address_arg(s, value, name, &address);
+    require_family(family, name);
+    return address;
+}
+
 Ref socket_bind(Obj self, Args a) {
     onearg(a, "socket.bind");
     auto* s = sock(self);
-    int family = s->family;
-    InternetAddress address{};
-    address_arg(s, a.pos(0), "bind", &address);
-    if (family != AF_INET && family != AF_INET6) deferred("bind");
-    if (::bind(s->fd, reinterpret_cast<sockaddr*>(&address), address_length(family)) < 0) os_error(errno);
+    auto address = destination(s, a.pos(0), "bind");
+    if (::bind(s->fd, address.data(), address.length) < 0) os_error(errno);
     return none_ref();
+}
+
+// sock_connect_impl: after writability, SO_ERROR distinguishes success from failure.
+int connect_status(int fd) {
+    int error;
+    socklen_t len = sizeof(error);
+    if (::getsockopt(fd, SOL_SOCKET, SO_ERROR, &error, &len) < 0) return -1;
+    if (!error || error == EISCONN) return 0;
+    errno = error;
+    return -1;
+}
+
+template<bool Ex>
+Ref socket_connect(Obj self, Args a) {
+    onearg(a, Ex ? "socket.connect_ex" : "socket.connect");
+    const char* name = Ex ? "connect_ex" : "connect";
+    auto* s = sock(self);
+    auto address = destination(s, a.pos(0), name);
+    int error = 0;
+    if (::connect(s->fd, address.data(), address.length) < 0) {
+        error = errno;
+        // An interrupted blocking connect continues asynchronously. Do not
+        // repeat connect. The handler may raise or change the socket's mode.
+        if (error == EINTR) check_signals();
+        bool wait = error == EINTR ? s->timeout != 0 : s->timeout > 0 && error == EINPROGRESS;
+        if (wait) sock_call(s, true, s->timeout, connect_status, true, Ex ? &error : nullptr);
+        else if (!Ex) os_error(error);
+    }
+    return Ex ? int_from_i64(error) : none_ref();
+}
+
+Ref socket_listen(Obj self, Args a) {
+    tuple_args(a, "listen", 0, 1);
+    int backlog = a.npos ? format_i(a.pos(0)) : std::min(SOMAXCONN, 128);
+    auto* s = sock(self);
+    require_family(s->family, "listen");
+    if (::listen(s->fd, std::max(backlog, 0)) < 0) os_error(errno);
+    return none_ref();
+}
+
+Ref socket_accept(Obj self, Args a) {
+    noargs(a, "socket._accept");
+    auto* s = sock(self);
+    socklen_t len = address_length(s->family);
+    require_family(s->family, "_accept");
+    sockaddr_storage storage{};
+    auto* address = reinterpret_cast<sockaddr*>(&storage);
+    static int accept4_works = -1;
+    int accepted = sock_call(s, false, s->timeout, [&](int fd) {
+        if (accept4_works) {
+            int result = ::accept4(fd, address, &len, SOCK_CLOEXEC);
+            if (result < 0 && accept4_works == -1) accept4_works = errno != ENOSYS;
+            if (accept4_works) return result;
+        }
+        return ::accept(fd, address, &len);
+    });
+    try {
+        if (!accept4_works && fcntl(accepted, F_SETFD, FD_CLOEXEC) < 0) os_error(errno);
+        Ref number = int_from_i64(accepted);
+        Ref remote = make_address(address, len);
+        return tuple_new({number.get(), remote.get()});
+    } catch (...) {
+        ::close(accepted);
+        throw;
+    }
 }
 
 Ref socket_sendto(Obj self, Args a) {
@@ -912,9 +1072,13 @@ Ref socket_sendto(Obj self, Args a) {
     if (a.npos != 2 && a.npos != 3)
         raise_new("TypeError", "sendto() takes 2 or 3 arguments (" + std::to_string(a.npos) + " given)");
     Buffer buf(a.pos(0));
-    if (a.npos == 3) format_i(a.pos(1));
-    address_arg(sock(self), a.pos(a.npos - 1), "sendto");
-    deferred("sendto");
+    int flags = a.npos == 3 ? format_i(a.pos(1)) : 0;
+    auto* s = sock(self);
+    auto address = destination(s, a.pos(a.npos - 1), "sendto");
+    auto n = sock_call(s, true, s->timeout, [&](int fd) {
+        return ::sendto(fd, buf.data, buf.length, flags, address.data(), address.length);
+    });
+    return int_from_i64(n);
 }
 
 // SOCKLEN_T_LIMIT and get_CMSG_LEN/get_CMSG_SPACE on Linux. For SPACE
@@ -1289,11 +1453,9 @@ Ref interface_name(Obj, Args a) {
     return fs_string(name);
 }
 
-#define STOP(name, ...) {#name, [](Obj, Args a) -> Ref { __VA_ARGS__; deferred(#name); }}
-#define ADDRESS(name) {#name, [](Obj self, Args a) -> Ref { onearg(a, "socket." #name); \
-    address_arg(sock(self), a.pos(0), #name); deferred(#name); }}
-#define TUPLE(name, lo, format) STOP(name, parse_tuple(a, #name, lo, format))
-#define ONE(name, conversion) STOP(name, onearg(a, "_socket." #name); conversion)
+#define SOCKET_BYTE_ORDER(name, bits) {#name, [](Obj, Args a) -> Ref { \
+    onearg(a, "_socket." #name); \
+    return int_from_i64(name(unsigned_arg(a.pos(0), UINT##bits##_MAX, "uint" #bits "_t"))); }}
 
 ClassObject* socket_class() {
     destroyer(Kind::Socket) = [](Object* o) { detail::free_object(static_cast<Socket*>(o)); };
@@ -1307,14 +1469,10 @@ ClassObject* socket_class() {
     c->attrs.set(BELLA_NAME("__new__"), Obj::of(make));
     for (auto [name, fn] : std::initializer_list<Entry>{
              {"__repr__", socket_repr}, {"__init__", socket_init}, {"__del__", finalize},
-             {"_accept", [](Obj self, Args a) -> Ref {
-                 noargs(a, "socket._accept");
-                 address_length(sock(self)->family);
-                 deferred("_accept");
-             }},
-             {"bind", socket_bind}, {"close", socket_close}, ADDRESS(connect), ADDRESS(connect_ex),
+             {"_accept", socket_accept}, {"bind", socket_bind}, {"close", socket_close},
+             {"connect", socket_connect<false>}, {"connect_ex", socket_connect<true>},
              {"detach", detach}, {"fileno", fileno}, {"getpeername", socket_name<true>}, {"getsockname", socket_name<false>},
-             {"getsockopt", socket_getsockopt}, TUPLE(listen, 0, "i"),
+             {"getsockopt", socket_getsockopt}, {"listen", socket_listen},
              {"recv", socket_recv<false>}, {"recv_into", socket_recv_into<false>},
              {"recvfrom", socket_recv<true>}, {"recvfrom_into", socket_recv_into<true>},
              {"send", socket_send<false>}, {"sendall", socket_send<true>}, {"sendto", socket_sendto},
@@ -1355,10 +1513,7 @@ void fill_socket(Module* m) {
              {"gethostbyaddr", host_record<true>}, {"gethostname", get_hostname}, {"sethostname", set_hostname},
              {"getservbyname", service_by_name}, {"getservbyport", service_by_port}, {"getprotobyname", protocol_by_name},
              {"close", module_close}, {"dup", duplicate}, {"socketpair", pair},
-             ONE(ntohs, unsigned_arg(a.pos(0), UINT16_MAX, "uint16_t")),
-             ONE(ntohl, unsigned_arg(a.pos(0), UINT32_MAX, "uint32_t")),
-             ONE(htons, unsigned_arg(a.pos(0), UINT16_MAX, "uint16_t")),
-             ONE(htonl, unsigned_arg(a.pos(0), UINT32_MAX, "uint32_t")),
+             SOCKET_BYTE_ORDER(ntohs, 16), SOCKET_BYTE_ORDER(ntohl, 32), SOCKET_BYTE_ORDER(htons, 16), SOCKET_BYTE_ORDER(htonl, 32),
              {"inet_aton", inet_aton_call}, {"inet_ntoa", inet_ntoa_call},
              {"inet_pton", inet_pton_call}, {"inet_ntop", inet_ntop_call},
              {"getaddrinfo", get_address_info}, {"getnameinfo", get_name_info},

@@ -15,23 +15,15 @@ for size in (48, 49, 50, 99, 199, 499):
 for size in (99, 199, 499):
     values.append(type('D' * size, (), {})())
 for n in values:
-    if operation == 'setsockopt' and i == 2 and type(n) is not int:
-        continue  # only the index overload parses this value as i
     try:
-        if operation in ('setsockopt', 'getsockopt'):
-            args = [0, 0, 0]
-            args[i] = n
-            getattr(b, operation)(*args)
-        elif operation == 'control':
+        if operation == 'control':
             fields = [0, 0, b'']
             fields[i] = n
             b.sendmsg([], [tuple(fields)])
         elif operation == 'sendmsg_afalg':
             alg.sendmsg_afalg(op=0, flags=n)
         else:
-            args = {'listen': [n], 'recvfrom': [1, n], 'recvfrom_into': [bytearray(1), 1, n],
-                    'recvmsg': [1, 0, n], 'recvmsg_into': [[], 0, n],
-                    'sendto': [b'', n, ()], 'sendmsg': [[], [], n]}[operation]
+            args = {'recvmsg': [1, 0, n], 'recvmsg_into': [[], 0, n], 'sendmsg': [[], [], n]}[operation]
             getattr(b, operation)(*args)
     except Exception as e:
         print(type(e).__name__, str(e))

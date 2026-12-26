@@ -50,7 +50,7 @@ def test_socket_type(name: str, tmp_path: Path) -> None:
 
 def test_socket_stops_at_call(tmp_path: Path) -> None:
     exe = binary(tmp_path, "stops")
-    for name in ("bind", "listen", "connect", "_accept", "recvmsg", "sendmsg",
+    for name in ("bind", "listen", "connect", "connect_ex", "_accept", "recvmsg", "sendmsg",
                  "recvfrom_into", "sendmsg_afalg", "setsockopt", "recvmsg_into", "recvfrom", "sendto",
                  "getsockopt", "CMSG_LEN", "CMSG_SPACE"):
         done = subprocess.run([exe, name], cwd=tmp_path, capture_output=True, timeout=30)

@@ -11,7 +11,7 @@ ip = '127.0.0.1'
 numeric = m.NI_NUMERICHOST | m.NI_NUMERICSERV
 # The parser only needs the declared family. No IPv6 kernel support required.
 a, b = m.socketpair()
-s = m.socket(m.AF_INET6 if operation in ('bind6', 'address6') else m.AF_INET, m.SOCK_STREAM, 0, a.detach())
+s = m.socket(m.AF_INET6 if operation in ('bind6', 'address6', 'connect6', 'connect_ex6') else m.AF_INET, m.SOCK_STREAM, 0, a.detach())
 b.close()
 s.close()
 
@@ -27,6 +27,7 @@ functions = {
     'getservbyname': ['http', 'tcp'], 'getservbyport': [80, 'tcp'], 'getprotobyname': ['tcp'],
     'if_nameindex': [], 'if_nametoindex': ['lo'], 'if_indextoname': [1],
     'name4': [ip, 80], 'name6': ['::1', 80, 0, 0],
+    'htons': [0], 'ntohs': [0], 'htonl': [0], 'ntohl': [0],
     'CMSG_LEN': [0], 'CMSG_SPACE': [0],
 }
 methods = {
@@ -34,13 +35,23 @@ methods = {
     'getblocking': [], 'setblocking': [True], 'gettimeout': [], 'settimeout': [0],
     'bind': [(ip, 0)], 'address6': [('::1', 0)], 'getsockname': [], 'getpeername': [],
     'bind4': [ip, 0], 'bind6': ['::1', 0, 0, 0],
+    'connect': [(ip, 0)], 'connect_ex': [(ip, 0)], 'listen': [0], '_accept': [],
+    'connect4': [ip, 0], 'connect_ex4': [ip, 0],
+    'connect6': ['::1', 0, 0, 0], 'connect_ex6': ['::1', 0, 0, 0],
+    'setsockopt': [0, 0, 0], 'null': [0, 0, None, 4], 'getsockopt': [0, 0, 0],
     'recv': [1, 0], 'recv_into': [bytearray(1), 1, 0],
+    'recvfrom': [1, 0], 'recvfrom_into': [bytearray(1), 1, 0], 'sendto': [b'', 0, (ip, 0)],
     'send': [b'x', 0], 'sendall': [b'x', 0], 'shutdown': [0],
 }
+address = operation in ('bind4', 'bind6', 'connect4', 'connect6', 'connect_ex4', 'connect_ex6')
 name = operation
 if operation in ('name4', 'name6'):
     name = 'getnameinfo'
-elif operation in ('bind4', 'bind6', 'address6'):
+elif address:
+    name = operation[:-1]
+elif operation == 'null':
+    name = 'setsockopt'
+elif operation == 'address6':
     name = 'bind'
 elif operation == 'socket.close':
     name = 'close'
@@ -53,17 +64,33 @@ else:
 values = [None, type('A' * 80, (), {})(), 1.5]
 if args and (type(args[i]) is int or (i == 3 and name in ('socket', '__init__'))):
     values.extend([2**31, -2**31 - 1, 2**63, -2**63 - 1])
-if name == 'bind' and len(args) == 1 or args and type(args[i]) is bytes:
+if name in ('bind', 'connect', 'connect_ex') and len(args) == 1 or args and type(args[i]) is bytes:
     values.append(type('B' * 510, (), {})())
 # getargs, Clinic and raw buffer/address diagnostics cut type names differently.
 for n in (48, 49, 50, 99, 199, 499):
     values.append(type('C' * n + 'é', (), {})())
 for size in (99, 199, 499):
     values.append(type('D' * size, (), {})())
+if name == 'setsockopt' and i == 2:
+    # Both diagnostics use %T, including the module and nested class name.
+    values.append(type('Bad', (), {'__module__': 'opts', '__qualname__': 'Outer.Bad'})())
+if name in ('htons', 'ntohs', 'htonl', 'ntohl'):
+    values.extend([-1, 2**16, 2**32])
+if i == 0 and operation in ('connect', 'connect_ex', 'listen', '_accept', 'setsockopt', 'getsockopt',
+                             'htons', 'ntohs', 'htonl', 'ntohl'):
+    # A keyword through the type's descriptor has another wording under CPython (D-08): not compared.
+    calls = [(fn, (), {'x': 1}), (fn, (0,) * 5, {})]
+    for call, positional, keywords in calls:
+        try:
+            call(*positional, **keywords)
+        except TypeError as e:
+            print(str(e))
+        else:
+            raise AssertionError(name)
 for j, value in enumerate(values):
     row = args[:]
     row[i:i+1] = [value]
-    if operation in ('bind4', 'bind6'):
+    if address:
         row = [tuple(row)]
     elif operation in ('name4', 'name6'):
         row = [tuple(row), numeric]

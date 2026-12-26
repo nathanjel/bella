@@ -1,0 +1,72 @@
+# mypy: ignore-errors
+import errno
+import os
+import socket as m
+import warnings
+
+def call(fn, *args):
+    try:
+        r = fn(*args)
+        print('returned', errno.errorcode.get(r, r))
+    except OSError as exc:
+        print(type(exc).__name__, errno.errorcode[exc.errno])
+
+for family, host in ((m.AF_INET, '127.0.0.1'), (m.AF_INET6, '::1')):
+    try:
+        listener = m.socket(family, m.SOCK_STREAM, m.IPPROTO_TCP)
+        listener.bind((host, 0))
+    except OSError as exc:
+        if family != m.AF_INET6:
+            raise
+        print('no IPv6', errno.errorcode[exc.errno])
+        continue
+    with listener:
+        target = listener.getsockname()
+        call(listener._accept)
+        for wait in (None, 2):
+            for name in ('connect', 'connect_ex'):
+                with m.socket(family) as c:
+                    c.settimeout(wait)
+                    call(getattr(c, name), target)
+        listener.listen()
+        for wait in (None, 2, 0):
+            listener.settimeout(wait)
+            for name in ('connect', 'connect_ex'):
+                with m.socket(family) as c:
+                    c.settimeout(wait)
+                    call(getattr(c, name), target)
+                    fd, remote = listener._accept()
+                    print(os.get_inheritable(fd), remote == c.getsockname())
+                    with m.socket(fileno=fd) as peer:
+                        print(peer.getpeername() == remote, peer.getsockname() == target)
+                        if wait is None:
+                            call(getattr(c, name), target)
+                        c.sendall(b'x')
+                        print(peer.recv(1))
+        call(listener._accept)
+        for wait, default in ((0, None), (1, None), (None, 3), (0, 3), (2, 0)):
+            listener.settimeout(wait)
+            with m.socket(family) as c:
+                c.connect(target)
+                m.setdefaulttimeout(default)
+                try:
+                    peer, addr = listener.accept()
+                    with peer:
+                        print(addr == c.getsockname(), peer.family == family, peer.type == m.SOCK_STREAM,
+                              peer.proto == listener.proto, peer.gettimeout(), peer.getblocking(),
+                              os.get_blocking(peer.fileno()), peer.get_inheritable())
+                finally:
+                    m.setdefaulttimeout(None)
+        with m.socket(family) as c, warnings.catch_warnings(record=True) as seen:
+            warnings.simplefilter('always', ResourceWarning)
+            c.connect(target)
+            peer, addr = listener.accept()
+            del peer
+            print([w.category.__name__ for w in seen])
+    with m.socket(family, m.SOCK_DGRAM) as d, m.socket(family, m.SOCK_DGRAM) as e:
+        e.bind((host, 0))
+        call(d.listen)
+        call(d._accept)
+        call(d.connect, e.getsockname())
+        call(d.connect_ex, e.getsockname())
+        print(d.getpeername() == e.getsockname())

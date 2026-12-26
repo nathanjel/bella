@@ -1,0 +1,62 @@
+# mypy: ignore-errors
+"""An explicit destination on a connected datagram socket. Converters see pinned views."""
+import errno
+import io
+import socket as m
+
+class Flag:
+    def __init__(self, view):
+        self.view = view
+    def __index__(self):
+        try:
+            self.view.release()
+        except BufferError:
+            print('held')
+        return 0
+
+class Port:
+    def __index__(self):
+        print('bad port')
+        raise LookupError
+
+def route(family, local):
+    with m.socket(family, m.SOCK_DGRAM) as sender, m.socket(family, m.SOCK_DGRAM) as a, m.socket(family, m.SOCK_DGRAM) as b:
+        for sock in (sender, a, b):
+            sock.bind(local)
+            sock.setblocking(False)
+        sender.connect(a.getsockname())
+        target = b.getsockname()
+        if family == m.AF_UNIX:
+            target = memoryview(target)
+        else:
+            host, port = target[:2]
+            invalid = [None, (), (host,), (host, -1), (host, 65536), (host, 2**80),
+                       (host, Port()), (None, Port()), (host + '\0', Port()), (host, port, 2**20),
+                       (host, port, 0, -1), (host, port, Port()), (host, port, 0, Port())]
+            for addr in invalid:
+                for flags in ((), (0,)):
+                    try:
+                        sender.sendto(b'data', *flags, addr)
+                    except Exception as exc:
+                        print(type(exc).__name__, errno.errorcode.get(getattr(exc, 'errno', None)))
+                    else:
+                        print(b.recv(32))
+            target = (host.encode(), port)
+        with io.BytesIO(b'!packet!') as src, io.BytesIO(b'--------') as dst:
+            with src.getbuffer()[1:-1] as data, dst.getbuffer()[1:-1] as buf:
+                try:
+                    print(sender.sendto(data, Flag(data), target))
+                except OSError as exc:
+                    print(type(exc).__name__, errno.errorcode.get(exc.errno))
+                else:
+                    n, address = b.recvfrom_into(buf, 0, Flag(buf))
+                    print(n, address == sender.getsockname(), dst.getvalue())
+            print(sender.getpeername() == a.getsockname())
+            print(sender.send(b'original'), a.recv(32))
+
+route(m.AF_UNIX, '')
+route(m.AF_INET, ('127.0.0.1', 0))
+try:
+    route(m.AF_INET6, ('::1', 0))
+except OSError as exc:
+    print(type(exc).__name__, errno.errorcode.get(exc.errno))

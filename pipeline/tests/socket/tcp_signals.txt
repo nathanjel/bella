@@ -1,0 +1,71 @@
+# mypy: ignore-errors
+import errno
+import signal
+import socket
+
+class Alarm(Exception):
+    pass
+
+def arm(delay):
+    signal.setitimer(signal.ITIMER_REAL, delay)
+
+def handle(sig, frame):
+    global ticks
+    ticks += 1
+    if action == 'raise':
+        raise Alarm
+    if action == 'resume':
+        if ticks == 1:
+            arm(.02)
+        else:
+            c.connect(server.getsockname())
+    if action == 'drain':
+        queued, addr = server.accept()
+        queued.close()
+
+def attempt(fn, *args):
+    global ticks
+    ticks = 0
+    if action != 'timeout':
+        arm(.02)
+    try:
+        try:
+            result = fn(*args)
+        except (OSError, Alarm) as exc:
+            print(type(exc).__name__, getattr(exc, 'errno', None), ticks)
+        else:
+            if isinstance(result, tuple):
+                peer, remote = result
+                with peer:
+                    print(remote == c.getsockname(), ticks)
+            else:
+                print(errno.errorcode.get(result, result), ticks)
+    finally:
+        arm(0)
+
+signal.signal(signal.SIGALRM, handle)
+print(socket.timeout is TimeoutError)
+with socket.create_server(('127.0.0.1', 0)) as server:
+    server.settimeout(.01)
+    action = 'timeout'
+    attempt(server.accept)
+    for wait in (None, 3):
+        server.settimeout(wait)
+        for action in ('raise', 'resume'):
+            with socket.socket() as c:
+                attempt(server.accept)
+
+# listen(0) admits one queued client on Linux. A subsequent SYN cannot
+# complete until the handler makes room and the kernel retransmits.
+with socket.create_server(('127.0.0.1', 0), backlog=0) as server, socket.socket() as first:
+    target = server.getsockname()
+    first.connect(target)
+    for name in ('connect', 'connect_ex'):
+        for action, wait in (('timeout', .01), ('raise', None), ('raise', 3)):
+            with socket.socket() as c:
+                c.settimeout(wait)
+                attempt(getattr(c, name), target)
+    action = 'drain'
+    with socket.socket() as c:
+        attempt(c.connect, target)
+        print(c.getpeername() == target)

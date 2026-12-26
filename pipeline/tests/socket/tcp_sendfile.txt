@@ -1,0 +1,13 @@
+# mypy: ignore-errors
+import socket
+
+with socket.create_server(('127.0.0.1', 0)) as listener:
+    with socket.create_connection(listener.getsockname(), timeout=2) as c:
+        peer, remote = listener.accept()
+        with peer, open('data', 'w+b') as f:
+            f.write(b'0123456789')
+            f.flush()
+            print(c.sendfile(f, offset=3, count=4), f.tell())
+            print(c.sendfile(f, offset=8), f.tell())
+            c.shutdown(socket.SHUT_WR)
+            print(peer.recv(10, socket.MSG_WAITALL))
