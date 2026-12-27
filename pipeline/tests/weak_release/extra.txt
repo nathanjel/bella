@@ -1,0 +1,34 @@
+import asyncio, weakref, functools, sys
+class Loop:
+    def get_debug(self):
+        return False
+    def __del__(self):
+        print("loop")
+class Child(asyncio.Future):
+    __slots__ = ("value",)
+class Mark:
+    def __del__(self):
+        print("value", watcher() is None)
+def notify(r):
+    print("weak", r() is None)
+kind = sys.argv[1]
+if kind == "slot":
+    f = Child(loop=Loop())
+    watcher = weakref.ref(f, notify)
+    f.value = Mark()
+elif kind == "attr":
+    f = Child(loop=Loop())
+    watcher = weakref.ref(f, notify)
+    f.attr = Mark()
+elif kind == "basic":
+    f = Child(loop=Loop())
+    watcher = weakref.ref(f)
+    f.attr = Mark()
+else:
+    class P(functools.partial):
+        __slots__ = ("value",)
+    f = P(int)
+    watcher = weakref.ref(f, notify)
+    f.value = Mark()
+del f
+print("end", watcher() is None)

@@ -1,0 +1,199 @@
+# mypy: ignore-errors
+import _io
+import _thread
+import asyncio
+import collections
+import functools
+import gc
+import struct
+import sys
+import types
+import weakref
+
+
+class Plain:
+    pass
+
+
+class Equal:
+    def __hash__(self):
+        return 17
+
+
+equal = Equal()
+
+
+def method(self):
+    return self
+
+
+def inspect(label):
+    live = basic()
+    try:
+        proxy.__class__  # noqa: B018  # force forwarding even when the object has no user attributes
+        through = True
+    except ReferenceError:
+        through = False
+    count = None
+    if live is not None:
+        refs = weakref.getweakrefs(live)
+        count = (weakref.getweakrefcount(live), len(refs), refs[0] is basic)
+    members = None
+    if cached is not None:
+        members = (equal in group, live in group, len(list(group)), hash(basic) == cached)
+    events.append((label, live is not None, other() is not None, through, count,
+                   values.get(0) is not None, members, final.alive, final.peek() is not None,
+                   bound() is not None, basic == other, basic == basic))
+
+
+class Mark:
+    def __init__(self, name):
+        self.name = name
+
+    def __del__(self):
+        inspect(self.name)
+
+    def __call__(self):
+        pass
+
+    def call_soon(self, callback, *, context):
+        pass
+
+    def get_debug(self):
+        return False
+
+
+class Exporter(bytearray):
+    def __del__(self):
+        inspect("exporter")
+
+
+class Buffer(_io.BytesIO):
+    def __init__(self, label):
+        self.label = label
+
+    def __del__(self):
+        inspect(self.label)
+
+
+async def work():
+    pass
+
+
+def make(base, cls):
+    if base is asyncio.Task:
+        coro = work()
+        coro.close()
+        task = cls(coro, loop=Mark("loop"))
+        task._log_destroy_pending = False
+        return task
+    if base is types.ModuleType:
+        return cls("module")
+    if base is type:
+        return cls("C", (), {})
+    if base is ExceptionGroup:
+        return cls("group", [ValueError(Mark("arg"))])
+    if base is asyncio.Future:
+        f = cls(loop=Mark("loop"))
+        f.set_result(Mark("result"))
+        return f
+    if base is functools.partial:
+        return cls(Mark("func"), Mark("arg"), kw=Mark("kw"))
+    if base is collections.OrderedDict:
+        return cls(item=Mark("item"))
+    if base in (set, frozenset, collections.deque):
+        return cls([Mark("item")])
+    if base is struct.Struct:
+        return cls("i")
+    if base is _io.FileIO:
+        return cls(0, closefd=False)
+    if base is _io.BufferedRWPair:
+        return cls(Buffer("reader"), Buffer("writer"))
+    if base in (_io.BufferedReader, _io.BufferedWriter, _io.BufferedRandom):
+        return cls(Buffer("raw"))
+    if base is _io.TextIOWrapper:
+        return cls(Buffer("buffer"), encoding="utf-8")
+    if base is memoryview:
+        return cls(Exporter())
+    if base is types.GenericAlias:
+        return cls(list, Mark("arg"))
+    return cls()
+
+
+def row(base, shape, cycle):
+    global basic, other, proxy, group, values, cached, bound, final
+    events.clear()
+    if shape == "exact":
+        cls = base
+    else:
+        slots = ("slot", "back", "__dict__") if base in (set, frozenset, collections.deque,
+                                                          _thread.RLock, struct.Struct, types.GenericAlias) else ("slot", "back")
+
+        class Child(base):
+            __slots__ = slots
+
+            def __del__(self):
+                inspect("del")
+                if shape == "revive":
+                    saved.append(self)
+
+            def __hash__(self):
+                return 17
+
+            def __eq__(self, x):
+                return self is x or x is equal
+
+        cls = Child
+    obj = make(base, cls)
+    if shape != "exact":
+        obj.slot = Mark("slot")
+    if shape != "exact" or base not in (
+            set, frozenset, collections.deque, _thread.RLock, struct.Struct, memoryview, types.GenericAlias):
+        obj.attr = Mark("attr")
+    basic = weakref.ref(obj)
+    other = weakref.ref(obj, lambda r: events.append(("other", r() is None)))
+    proxy = weakref.proxy(obj)
+    values = weakref.WeakValueDictionary()
+    values[0] = obj
+    group = weakref.WeakSet()
+    try:
+        cached = hash(basic)
+        group.add(obj)
+    except (TypeError, ValueError):
+        cached = None
+    bound = weakref.WeakMethod(types.MethodType(method, obj))
+    final = weakref.finalize(obj, events.append, ("finalize",))
+    watcher = weakref.ref(obj, lambda r: inspect("callback"))
+    if cycle:
+        if shape == "exact":
+            # Even a dictless built-in can be among the objects reachable only from a cycle.
+            ring = [obj]
+            ring.append(ring)
+            del ring
+        else:
+            obj.back = obj
+    del obj
+    if cycle:
+        gc.collect()
+    if saved:
+        inspect("saved")
+        if cycle:
+            del saved[0].back
+        saved.clear()
+    print(base.__name__, shape, cycle, watcher() is None, basic() is None,
+          sorted(events) if cycle else events, flush=True)
+
+
+events = []
+saved = []
+gc.disable()
+bases = [Plain, asyncio.Future, functools.partial, collections.OrderedDict, set, frozenset,
+         collections.deque, _thread.RLock, _thread._local, struct.Struct, _io._IOBase,
+         _io._RawIOBase, _io._BufferedIOBase, _io._TextIOBase, _io.FileIO, _io.BytesIO,
+         _io.StringIO, _io.BufferedReader, _io.BufferedWriter, _io.BufferedRandom,
+         _io.BufferedRWPair, _io.TextIOWrapper, types.GenericAlias, memoryview, asyncio.Task, ExceptionGroup, types.ModuleType, type]
+for base in bases:
+    for shape in (("exact",) if base in (memoryview, types.ModuleType, type) else ("exact", "child", "revive")):
+        for cycle in ((True,) if base is type else (False, True)):
+            if len(sys.argv) == 1 or sys.argv[1:] == [base.__name__, shape, str(cycle)]:
+                row(base, shape, cycle)

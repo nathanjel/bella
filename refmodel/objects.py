@@ -1408,14 +1408,16 @@ class RefObject:
                 decref(v)
         if base is not None:                             # the built-in type's own dealloc, in its order
             assert base.release is not None
-            if "__dict__" not in base.release or (dying and self.cls is not base and base.release_managed_dict):
+            dict_first = "__dict__" not in base.release or (dying and self.cls is not base and base.release_managed_dict)
+            if dict_first:
                 self._release_dict()
             for name in base.release:
                 if name == "__weakref__":
                     if dying:                            # the collector's clear has seen to them already
                         self.clear_weakrefs()
                 elif name == "__dict__":
-                    self._release_dict()
+                    if not dict_first:
+                        self._release_dict()
                 else:
                     v, self.state[name] = self.state[name], UNSET
                     decref(v)
@@ -1462,8 +1464,8 @@ class RefObject:
 
 
 class RefWeak:
-    """A weak reference: a count of its own and a target it does not count. `target` is None once the
-    target has died; `basic` is the one reference of an object with no callback, which is shared."""
+    """A weak reference: a count of its own and a target it does not count. `target` stays until
+    the reference is unlinked, even if a call can no longer reach it. `basic` is the shared reference."""
 
     def __init__(self, target: RefObject | RefClass | RefModule | RefFunction, callback: Any) -> None:
         self.target: RefObject | RefClass | RefModule | RefFunction | None = target
@@ -1475,8 +1477,10 @@ class RefWeak:
         self.heap.gc.link(self)             # a weak reference is a tracked object (its callback is a reference)
 
     def __call__(self) -> RefObject | RefClass | RefModule | RefFunction | None:
-        if self.target is not None and getattr(self.target, "put_off", False):
-            return None                 # PyWeakref_GetRef on an object whose dealloc is put off: gone
+        # _PyWeakref_GET_REF: _Py_TryIncref fails at zero, even before the base clears its list.
+        # The finalizer's temporary count and any resurrection precede the change to alive.
+        if self.target is not None and (not self.target.alive or getattr(self.target, "put_off", False)):
+            return None
         return self.target
 
     def dealloc(self) -> None:
@@ -1961,7 +1965,8 @@ class RefManagedBuffer(RefObject):
 def buffer_classes(heap: Heap) -> tuple[RefClass, RefClass, RefClass]:
     """The classes of a world's buffers: the managed buffer, the memoryview and BytesIO's buffer object, each with its one field."""
     mbuf = RefClass("managedbuffer", slots=("obj",), hidden=("obj",), release=("obj",), heap=heap, static=True)
-    view = RefClass("memoryview", slots=("mbuf",), hidden=("mbuf",), release=("mbuf",), heap=heap, static=True)
+    view = RefClass("memoryview", slots=("mbuf", "__weakref__"), hidden=("mbuf",),
+                    release=("mbuf", "__weakref__"), heap=heap, static=True)
     bytesiobuf = RefClass("_BytesIOBuffer", slots=("source",), hidden=("source",), release=("source",), heap=heap, static=True)
     return mbuf, view, bytesiobuf
 

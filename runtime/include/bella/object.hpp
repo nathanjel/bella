@@ -3637,10 +3637,10 @@ inline std::vector<WeakRecord*>* weak_list(const Object* target) {
     auto it = heap().weak_lists.find(target);
     return it == heap().weak_lists.end() ? nullptr : &it->second;
 }
-// What a weak reference reaches: nothing once its target has died, and nothing while the target's dealloc is put off
-// (its count is 0: _Py_TryIncref fails, and PyWeakref_GetRef answers that the object is gone)
+// RefWeak.__call__: _Py_TryIncref fails at zero, even while the base's weak list still awaits its turn.
+// The finalizer's temporary count and any resurrection precede DEAD. Leave the link for the later callback.
 inline Object* weak_target(const WeakRecord* r) {
-    return r == nullptr || r->target == nullptr || (r->target->flags & PUT_OFF) ? nullptr : r->target;
+    return r == nullptr || r->target == nullptr || (r->target->flags & (DEAD | PUT_OFF)) ? nullptr : r->target;
 }
 inline WeakRecord* weak_record(const Object* holder) {
     if (!(holder->flags & WEAK_REFERENCE)) return nullptr;
@@ -3786,13 +3786,21 @@ inline bool release_attributes(T* obj, bool base_weak = false) {
     }
     if (base != nullptr) {                       // the built-in type's own dealloc, in its order (RefObject._clear_contents)
         static const Str* const weak = intern("__weakref__");
-        if (cls->release_dict_first) detail::release_instance_dict(obj);
-        for (const Str* n : *base->release) {
-            if (n == weak) {
-                if (obj->flags & HAS_WEAKREFS) clear_weakrefs(obj);
-            } else if (n == dict) detail::release_instance_dict(obj);
-            else decref(std::exchange(obj->state(n), Obj{}));
-        }
+        // Choose once, outside the loop. A managed dict already dropped by subtype_dealloc
+        // can occur anywhere in the base's list (Task has more fields after it).
+        auto release_base = [&] [[gnu::always_inline]] (bool dict_first) {
+            for (const Str* n : *base->release) {
+                if (n == weak) {
+                    if (obj->flags & HAS_WEAKREFS) clear_weakrefs(obj);
+                } else if (n == dict) {
+                    if (!dict_first) detail::release_instance_dict(obj);
+                } else decref(std::exchange(obj->state(n), Obj{}));
+            }
+        };
+        if (cls->release_dict_first) {
+            detail::release_instance_dict(obj);
+            release_base(true);
+        } else release_base(false);
         return true;
     }
     // the built-in base's clear function: its fields, the dict at its place (RefObject.dealloc)

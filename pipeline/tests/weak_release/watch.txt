@@ -1,0 +1,19 @@
+import asyncio, weakref, sys
+class Loop:
+    def get_debug(self):
+        return False
+
+class Child(asyncio.Future):
+    pass
+
+class Mark:
+    def __del__(self):
+        print("attribute", flush=True)
+        print("gone", watcher() is None)
+
+cls = asyncio.Future if sys.argv[1] == "exact" else Child
+f = cls(loop=Loop())
+watcher = weakref.ref(f, lambda r: print("weak", r() is None))
+f.attr = Mark()
+del f
+print("end", watcher() is None)
