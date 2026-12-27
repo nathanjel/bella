@@ -1,0 +1,16 @@
+import sys, warnings
+class Finder:
+    def find_spec(self, name, *args):
+        if name == "unicodedata":
+            warnings.filters = [("error", None, UserWarning, None, 0)]
+            try:
+                warnings.warn_explicit("error", UserWarning, "x", 1)
+            except UserWarning:
+                print("caught")
+            warnings.filters = []
+            warnings.defaultaction = "ignore"
+            warnings.warn_explicit("hidden", UserWarning, "x", 2)
+sys.meta_path.insert(0, Finder())
+eval(r"'\N{SPACE}'")
+del sys.modules["warnings"]
+warnings.warn_explicit("after", UserWarning, "x", 3)

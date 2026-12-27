@@ -1,0 +1,5 @@
+import _warnings, sys
+print("warnings" in sys.modules, [x[0] for x in _warnings.filters])
+_warnings.warn_explicit("lost", SyntaxWarning, "x", 1)
+print("warnings" in sys.modules)
+_warnings.warn_explicit("lost", UserWarning, "x", 1)

@@ -1,0 +1,8 @@
+import warnings,sys
+warnings.simplefilter('ignore')
+import h_dual
+warnings.simplefilter('error')
+try:
+    eval("1 is 1")
+except SyntaxError:
+    print("caught")

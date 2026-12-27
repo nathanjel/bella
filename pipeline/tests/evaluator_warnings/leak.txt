@@ -1,0 +1,12 @@
+import sys, warnings
+def trace(frame,event,arg):
+    if event=="line" and frame.f_code.co_name=="quiet_compile" and frame.f_lineno==AFTER_SET:
+        raise ValueError
+    return trace
+sys.settrace(trace)
+try:
+    import h
+except ValueError:
+    print("caught")
+sys.settrace(None)
+warnings.warn_explicit("after",UserWarning,"x",1)

@@ -1,0 +1,12 @@
+import sys, warnings
+seen=[]
+def hook(path):
+    if path=="testdir" and not seen:
+        seen.append(1)
+        print("lookup")
+        warnings.warn_explicit("hook", UserWarning,"x",1)
+    raise ImportError
+sys.path_hooks.insert(0,hook)
+sys.path.insert(0,"testdir")
+if True: eval(r"'\N{SPACE}'")
+warnings.warn_explicit("after", UserWarning,"x",2)

@@ -1,0 +1,8 @@
+import sys
+armed = True
+def relax(event, args):
+    global armed
+    if armed and event == "compile" and args[0] == TEXT.encode():
+        armed = False
+        sys.set_int_max_str_digits(0)
+sys.addaudithook(relax)

@@ -1,0 +1,5 @@
+import warnings
+with warnings.catch_warnings(record=True) as seen:
+    warnings.simplefilter('always')
+    import h_sub
+    print([(w.filename.rsplit('/',1)[-1],w.lineno) for w in seen])

@@ -25,6 +25,7 @@ import sys
 STARTUP = list(sys.modules)     # what CPython imported before this script's first line
 
 import os  # noqa: E402
+import encodings  # noqa: E402
 import traceback  # noqa: E402
 from typing import Any  # noqa: E402
 import types  # noqa: E402
@@ -40,35 +41,9 @@ def _refuse(message: str, prefix: str = "bella-eval1: unsupported") -> int:
     return REFUSED
 
 
-def _compiler_warnings(startup: list[str]) -> dict[str, types.ModuleType]:
-    """Give the compiler its own warnings module and filter version.
-
-    Every catch_warnings and simplefilter used to compile host code would
-    otherwise advance the C accelerator's counter. It is interpreter-wide:
-    reimporting warnings cannot undo a single increment. Keep the compiler's
-    counter in its Python module, including when lowering a later import.
-    """
-    from functools import partial
-
-    saved: dict[str, types.ModuleType] = {name: sys.modules.pop(name) for name in ("warnings", "_py_warnings") if name in startup}
-    options = sys.warnoptions
-    try:
-        # Startup has already applied these to the native filters.
-        sys.warnoptions = []
-        import warnings
-        implementation = sys.modules["_py_warnings"]
-    finally:
-        sys.warnoptions = options
-    host: Any = warnings
-    host._filters_mutated_lock_held = implementation._filters_mutated_lock_held
-    host.catch_warnings = partial(host.catch_warnings, module=host)
-    return saved
-
-
 def main(argv: list[str], level: int = 1, startup: list[str] | None = None) -> int:
     """`level` 2 runs the program through L2 and eval2 (pipeline/l2/run.py) instead of eval1."""
     startup = STARTUP if startup is None else startup
-    saved_warnings = _compiler_warnings(startup)
     sys.path.insert(0, str(ROOT))
     import importlib.machinery
 
@@ -78,6 +53,9 @@ def main(argv: list[str], level: int = 1, startup: list[str] | None = None) -> i
     from pipeline.l1.grammar import DialectError, Refused, Unsupported
     from pipeline.l1.modules import ModuleSystem
     from pipeline.l1.wf import WellFormednessError, check
+    from pipeline.l1.staged import Staged
+    from pipeline.omissions import phase1_omissions
+    from pipeline.staging import run as staging
     sys.path.remove(str(ROOT))
 
     modules, lock = "program", None
@@ -93,6 +71,10 @@ def main(argv: list[str], level: int = 1, startup: list[str] | None = None) -> i
     if not argv:
         print("usage: run.py [--modules program|closure] [--lock LOCK] program.py [args...]", file=sys.stderr)
         return 2
+    # Use the installed package directory, as in the harness's isolated
+    # interpreter. sitecustomize may already have prepended a search path.
+    # Loading the harness here would resolve concurrent.futures' lazy imports (C-7-127).
+    omissions = phase1_omissions(ROOT / "manifest.toml", os.listdir(Path(encodings.__file__).parent))
     path = Path(argv[0])
     unsupported = "bella-eval1: unsupported" if level == 1 else "bella-eval2: unsupported"
     typed: dict[Path, Any] = {}
@@ -102,6 +84,11 @@ def main(argv: list[str], level: int = 1, startup: list[str] | None = None) -> i
             # in a process of their own (the program runs in this one)
             from pipeline.oracle_apart import program_types_apart
             typed = program_types_apart(path)
+        # Drop only the launcher's imports before the main parse. A parser
+        # warning can itself import warnings, which then belongs to the program.
+        for name in ("warnings", "_py_warnings"):
+            if name not in startup:
+                sys.modules.pop(name, None)
         program = lower(path.read_text(encoding="utf-8"), str(path.resolve()), typed=typed.get(path.resolve()))
         check(program, frozenset({"__file__"}))
     except (Unsupported, DialectError, SyntaxError, WellFormednessError) as exc:
@@ -128,13 +115,10 @@ def main(argv: list[str], level: int = 1, startup: list[str] | None = None) -> i
         # first such call: the dry run the build makes, in the build's configuration, so the legs run the texts the compiled
         # program runs (C-8-24), and a program that makes no such call makes no dry run. A dry run the program's body ended
         # gives no texts (each call stops as not staged, as the compiled program's does); one the tool failed stops the run.
-        # Imported now: the import system is the program's once it starts.
-        from pipeline.l1.staged import Staged
-        from pipeline.staging import run as staging
 
         def stage_program() -> Any:
             try:
-                artefact = staging.program_artefact(path, None, staging.phase1_blocked(), bool(sys.flags.safe_path), sys.flags.optimize)
+                artefact = staging.program_artefact(path, None, omissions, bool(sys.flags.safe_path), sys.flags.optimize)
             except staging.DryRunFailed as exc:
                 if exc.tool:
                     raise Refused(f"the program's dry run failed: {exc}") from None
@@ -145,9 +129,7 @@ def main(argv: list[str], level: int = 1, startup: list[str] | None = None) -> i
         # the staged texts (docs/staging.md): the dry runs' artefacts for the standard library and
         # for this program, made (or taken from build/staging) as the replay model takes them,
         # in the phase-1 configuration, whose omissions (D-20) this run blocks too
-        from pipeline.l1.staged import Staged
-        from pipeline.staging import run as staging
-        blocked = staging.phase1_blocked()
+        blocked = omissions
         optimize = sys.flags.optimize
         artefacts = [staging.stdlib_artefact(blocked, optimize),
                      staging.program_artefact(path, lock, blocked, bool(sys.flags.safe_path), optimize)]
@@ -181,9 +163,6 @@ def main(argv: list[str], level: int = 1, startup: list[str] | None = None) -> i
     sys.modules["__main__"] = main_module
     for name in blocked:
         sys.modules[name] = None  # type: ignore[assignment]  # D-20: absent in phase 1, as the replay blocks it
-    sys.modules.pop("warnings", None)
-    sys.modules.pop("_py_warnings", None)
-    sys.modules.update(saved_warnings)
     coroutines.install_depth_hooks()
     system.activate(startup)   # start-up's imports already see D-20's omissions (G6 2.7.4)
     if needs_sites:

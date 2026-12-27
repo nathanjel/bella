@@ -1,0 +1,10 @@
+import sys
+sys.path.insert(0, ROOT)
+from pipeline.typevocab import parse
+for i in range(2):
+    sys.set_int_max_str_digits(640)
+    try:
+        arg = parse(TEXT)[1][0]
+        print(len(arg))
+    except ValueError:
+        print("rejected")

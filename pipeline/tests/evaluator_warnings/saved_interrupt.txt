@@ -1,0 +1,16 @@
+import contextvars, sys, warnings
+saved = [contextvars.copy_context()]
+def trace(frame, event, arg):
+    if event == "line" and frame.f_code.co_name == "quiet_compile":
+        if frame.f_lineno == YIELD:
+            saved[0] = contextvars.copy_context()
+        if frame.f_lineno == DISARM:
+            raise ValueError
+    return trace
+sys.settrace(trace)
+try:
+    import h
+except ValueError:
+    print("caught")
+sys.settrace(None)
+saved[0].run(warnings.warn_explicit, "later", SyntaxWarning, "x", 9)

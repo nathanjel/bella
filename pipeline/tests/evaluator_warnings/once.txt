@@ -1,0 +1,11 @@
+import sys, warnings as w, _warnings as c
+w.onceregistry = {}
+w.simplefilter('once', UserWarning)
+def hook(event, args):
+    if event == 'compile' and args[0] == b'86':
+        c.warn_explicit('inner', UserWarning, 'a', 1)
+sys.addaudithook(hook)
+eval("86")
+del sys.modules["warnings"]
+c.warn_explicit('after', UserWarning, 'a', 2)
+print(w.onceregistry, c._onceregistry)

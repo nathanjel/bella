@@ -18,7 +18,6 @@ import operator
 import string.templatelib as templatelib
 import sys
 import types
-import warnings
 import weakref
 from builtins import AssertionError, BaseException
 from collections.abc import Callable
@@ -27,6 +26,7 @@ from importlib._bootstrap import _calc___package__, _resolve_name  # type: ignor
 from pathlib import Path
 from typing import Any, cast
 
+from pipeline.quiet import quiet_compile
 from pipeline.l1 import code_objects, coroutines, grammar as L
 from pipeline.l1.frontend import _BINOPS, _CMPOPS, _UNOPS, lower
 from pipeline.l1.staged import flags_of
@@ -261,7 +261,8 @@ def zero_arg_super(s: Any, cell: Any, first: Any) -> Any:
 # the builtins it was made with), so lazy objects, the sys.modules fallback and every error are
 # CPython's.
 _FROM_CODE: dict[str, types.CodeType] = {}
-_STAR_CODE = compile("from _ import *", "<bella import *>", "exec", dont_inherit=True)
+with quiet_compile():
+    _STAR_CODE = compile("from _ import *", "<bella import *>", "exec", dont_inherit=True)
 
 
 def _handing_over(value: Any) -> dict[str, Any]:
@@ -280,8 +281,9 @@ def import_from(module: Any, name: str) -> Any:
     """IMPORT_FROM (_PyEval_ImportFrom, _PyEval_LazyImportFrom on a lazy object)."""
     code = _FROM_CODE.get(name)
     if code is None:
-        code = _FROM_CODE[name] = compile(f"from _ import {name} as __bella_value__", "<bella import>", "exec",
-                                          dont_inherit=True)
+        with quiet_compile():
+            code = _FROM_CODE[name] = compile(f"from _ import {name} as __bella_value__", "<bella import>", "exec",
+                                              dont_inherit=True)
     ns: dict[str, Any] = {"__builtins__": _handing_over(module), "__name__": "<bella import>"}
     exec(code, ns)  # noqa: S102  # CPython's own IMPORT_FROM on the given object
     return ns["__bella_value__"]
@@ -293,9 +295,7 @@ def import_star(module: Any, namespace: Any) -> None:
     exec(_STAR_CODE, {"__builtins__": _handing_over(module), "__name__": "<bella import *>"}, namespace)  # noqa: S102
 
 
-with warnings.catch_warnings():
-    warnings.simplefilter("ignore", SyntaxWarning)  # "'str' object is not callable": placeholders
-    # compiled now: nothing on eval1's path may import or warn while a program runs
+with quiet_compile():  # the literal callee is a placeholder for the program's function
     _AT_MODULE_LEVEL = compile("'bella:f'('bella:0', 'bella:1', 'bella:2', 'bella:3', 'bella:4')",
                                "<bella import>", "eval", dont_inherit=True)
 
@@ -380,7 +380,8 @@ _LOWERED: dict[Path, L.Module] = {}
 def _lowered(path: Path) -> L.Module:
     """A runtime module written in Python (runtime/prelude), lowered once per process."""
     if path not in _LOWERED:
-        module = lower(path.read_text(encoding="utf-8"), path.name)
+        with quiet_compile():
+            module = lower(path.read_text(encoding="utf-8"), path.name)
         check(module)
         _LOWERED[path] = module
     return _LOWERED[path]
@@ -427,7 +428,8 @@ def suspension_code(kind: str, name: str, qualname: str, line: int, params: tupl
     source = "\n".join(lines)
     template: str | ast.Module = source
     if body is not None:
-        tree = ast.parse(source)
+        with quiet_compile():
+            tree = ast.parse(source)
         factory = tree.body[0]
         assert isinstance(factory, ast.FunctionDef)
         entry = factory.body[0]
@@ -437,7 +439,9 @@ def suspension_code(kind: str, name: str, qualname: str, line: int, params: tupl
         entry.body.extend(body)
         template = ast.fix_missing_locations(tree)
     space: dict[str, Any] = {}
-    exec(compile(template, filename, "exec", dont_inherit=True), space)  # noqa: S102  # fixed template and L1 callbacks
+    with quiet_compile():
+        module_code = compile(template, filename, "exec", dont_inherit=True)
+    exec(module_code, space)  # noqa: S102  # fixed template and L1 callbacks
     code: types.CodeType = space["factory"](None).__code__
     flags |= code.co_flags & ~inspect.CO_NESTED
     if doc is not None:
@@ -1597,12 +1601,15 @@ class Interpreter:
     def run_genexpr(self, node: L.FunctionDef, scope: Scope) -> Any:
         if id(node) not in self.genexpr_codes:
             plan = _Suspensions(coroutine=False)
-            tree = ast.parse("def entry(frame):\n if False: yield")
+            with quiet_compile():
+                tree = ast.parse("def entry(frame):\n if False: yield")
             entry = tree.body[0]
             assert isinstance(entry, ast.FunctionDef)
             entry.body.extend(plan.block(node.body))
             space: dict[str, Any] = {}
-            exec(compile(ast.fix_missing_locations(tree), "<generator>", "exec", dont_inherit=True), space)  # noqa: S102
+            with quiet_compile():
+                module_code = compile(ast.fix_missing_locations(tree), "<generator>", "exec", dont_inherit=True)
+            exec(module_code, space)  # noqa: S102
             code = space["entry"].__code__.replace(co_name=node.name, co_qualname=node.qualname or node.name)
             self.genexpr_codes[id(node)] = code, plan.nodes
         code, nodes = self.genexpr_codes[id(node)]
@@ -2151,7 +2158,9 @@ def _display(pairs: list[tuple[Any, Any]]) -> dict[Any, Any]:
     if build is None:
         names = range(len(pairs))
         text = f"lambda {', '.join(f'k{i}, v{i}' for i in names)}: {{{', '.join(f'k{i}: v{i}' for i in names)}}}"
-        build = _DISPLAYS[len(pairs)] = eval(compile(text, "<bella display>", "eval", dont_inherit=True))  # noqa: S307  # names only
+        with quiet_compile():
+            code = compile(text, "<bella display>", "eval", dont_inherit=True)
+        build = _DISPLAYS[len(pairs)] = eval(code)  # noqa: S307  # names only
     return build(*(x for pair in pairs for x in pair))
 
 
@@ -2345,7 +2354,8 @@ def _pep695(kind: str, args: list[Any], module_name: str) -> Any:
         thunks = rest
     for i, thunk in enumerate(thunks):
         ns[f"__bella_{i}__"] = thunk
-    code = compile(text, f"<{module_name}>", "exec", dont_inherit=True)
+    with quiet_compile():
+        code = compile(text, f"<{module_name}>", "exec", dont_inherit=True)
     if kind == "typealias":
         # the alias's __qualname__ is its value function's (co_qualname): the thunk's, which the
         # frontend named after the alias where it stands (a class, a function)

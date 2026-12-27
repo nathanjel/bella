@@ -1,0 +1,11 @@
+import sys, warnings
+class T:
+    def __del__(self): warnings.warn_explicit("final",UserWarning,"x",1)
+class Finder:
+    def find_spec(self,name,*args):
+        if name=="unicodedata":
+            print("lookup")
+            T()
+sys.meta_path.insert(0,Finder())
+eval(r"'\N{SPACE}'")
+warnings.warn_explicit("after", UserWarning,"x",2)

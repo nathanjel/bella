@@ -1,0 +1,6 @@
+import warnings
+warnings.filterwarnings("error", category=EncodingWarning, module=r"(__main__|pipeline\.l1\.run)$")
+try:
+    print(eval("0"))
+except EncodingWarning:
+    print("caught")

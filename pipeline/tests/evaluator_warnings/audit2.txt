@@ -1,0 +1,12 @@
+import sys, warnings as w, _warnings as c
+w.onceregistry = {}
+w.simplefilter("once", UserWarning)
+def hook(event,args):
+    if event=="compile" and isinstance(args[0],bytes) and args[0].startswith(b"def _l2_factory"):
+        print("same",sys.modules.get("warnings") is w)
+        c.warn_explicit("inner", UserWarning, "a", 1)
+sys.addaudithook(hook)
+import h_mixed
+del sys.modules["warnings"]
+c.warn_explicit("after",UserWarning,"a",2)
+print(w.onceregistry,c._onceregistry)

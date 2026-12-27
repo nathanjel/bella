@@ -1,0 +1,3 @@
+import warnings, builtins
+builtins.Warning=UserWarning
+eval("1 is 1")

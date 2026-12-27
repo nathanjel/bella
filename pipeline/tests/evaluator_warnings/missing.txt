@@ -1,0 +1,5 @@
+import warnings as w
+import _warnings
+del _warnings.filters
+try: print(eval("1 is 1"))
+except Exception as e: print(type(e).__name__)

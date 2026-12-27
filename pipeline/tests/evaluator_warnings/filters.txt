@@ -1,0 +1,11 @@
+import sys, warnings as w, _warnings as c
+w.simplefilter(ACTION)
+EVENT
+del sys.modules["warnings"]
+for category in (FIRST, SECOND):
+    try:
+        c.warn_explicit("probe", category, "x", 1)
+    except Warning as exc:
+        print(type(exc).__name__)
+    sys.modules.pop("warnings", None)
+print(c.filters, c._defaultaction, c._onceregistry)

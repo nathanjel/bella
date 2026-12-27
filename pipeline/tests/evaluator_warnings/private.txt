@@ -1,0 +1,16 @@
+import sys, warnings as w, _warnings as c
+w.filters = []
+w.onceregistry = {}
+w.defaultaction = ACTION
+def probe(message, category):
+    try:
+        c.warn_explicit(message, category, "x", 1)
+    except Warning as exc:
+        print(type(exc).__name__)
+probe("prime", UserWarning)
+eval("None is (1+1)")
+del sys.modules["warnings"]
+probe("prime", UserWarning)
+sys.modules.pop("warnings", None)
+probe("later", SyntaxWarning)
+print(w.filters is c.filters, w.onceregistry, c._onceregistry, c._defaultaction)

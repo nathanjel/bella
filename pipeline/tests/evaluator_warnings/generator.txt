@@ -1,0 +1,16 @@
+import sys, warnings, _warnings, contextvars
+def g():
+    warnings.warn_explicit("before", UserWarning,"x",1)
+    yield
+    warnings.warn_explicit("resumed", UserWarning,"x",2)
+    yield
+it=g()
+class Finder:
+    def find_spec(self,name,*args):
+        if name=="unicodedata":
+            next(it)
+sys.meta_path.insert(0,Finder())
+eval(r"'\N{SPACE}'")
+print(_warnings._warnings_context.get(None) is None)
+contextvars.Context().run(next,it)
+warnings.warn_explicit("after",UserWarning,"x",3)

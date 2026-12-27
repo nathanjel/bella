@@ -1,0 +1,12 @@
+import sys, warnings as w
+box=w.catch_warnings()
+box.__enter__()
+w.simplefilter("error",UserWarning)
+class F:
+    def find_spec(self,name,*args):
+        if name=="unicodedata":
+            box.__exit__(None,None,None)
+sys.meta_path.insert(0,F())
+eval(r"'\N{SPACE}'")
+try: w.warn_explicit("u",UserWarning,"x",3)
+except UserWarning: print("caught")

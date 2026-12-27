@@ -13,13 +13,13 @@ import dis
 import itertools
 import sys
 import tomllib
-import warnings
 from pathlib import Path
 from types import CodeType
 from collections.abc import Iterator, Sequence
 from typing import Any
 
 
+from pipeline.quiet import quiet_compile
 from pipeline.l1 import grammar as L
 from pipeline.l1.constants import constant_key
 from pipeline.l1.captures import capture_plan
@@ -362,8 +362,7 @@ def _folded(e: ast.expr) -> tuple[bool, object]:
 
 
 def _constant_load(e: ast.expr) -> tuple[bool, object]:
-    with warnings.catch_warnings():              # the program's own warnings are the build's to give (C-8-19), not this probe's
-        warnings.simplefilter("ignore")
+    with quiet_compile():
         code = compile(ast.Expression(body=e), "<fold>", "eval")
     ops = [i for i in dis.get_instructions(code) if i.opname not in ("RESUME", "NOT_TAKEN", "NOP")]
     # 3.15 loads a folded None, '', True, False or -1 as one of its common constants (LOAD_COMMON_CONSTANT); the others in
@@ -1153,7 +1152,9 @@ def annotation_text(annotation: ast.expr) -> str:
     fn = ast.FunctionDef("f", ast.arguments([], [] if starred else [arg], arg if starred else None, [], [], None, []), [ast.Pass()], [], None, None, [])
     module = ast.Module([ast.ImportFrom("__future__", [ast.alias("annotations")], 0), fn], [])
     namespace: dict[str, Any] = {}
-    exec(compile(ast.fix_missing_locations(module), "<annotation>", "exec", dont_inherit=True), namespace)  # noqa: S102
+    with quiet_compile():
+        code = compile(ast.fix_missing_locations(module), "<annotation>", "exec", dont_inherit=True)
+    exec(code, namespace)  # noqa: S102
     text: str = namespace["f"].__annotations__["a"]
     return text
 
@@ -2148,7 +2149,8 @@ finally:
     else:
         {exit_} = None
 """
-        stmts = ast.parse(src).body
+        with quiet_compile():
+            stmts = ast.parse(src).body
         for n in ast.walk(ast.Module(stmts, [])):
             if isinstance(n, ast.Name) and n.id in ("type", "BaseException", "exception_traceback"):
                 n.id = _INTRINSIC + n.id
@@ -3227,8 +3229,7 @@ def check_compile(tree: ast.Module | ast.Expression | ast.Interactive, filename:
     rewrites it; the code is read once more (mark_looking_breaks) and dropped; the parser's
     warnings were already given by ast.parse, and the compiler's are not repeated here."""
     flags = _future_flags(inherit_future)
-    with warnings.catch_warnings(module=warnings):          # the host's module, whatever sys.modules holds
-        warnings.simplefilter("ignore")
+    with quiet_compile():
         code: CodeType = compile(tree, filename, mode, flags=flags, dont_inherit=True)
     return code
 
@@ -3411,7 +3412,9 @@ def replace_functions(tree: ast.Module, filename: str) -> None:
                             and isinstance(s.value, ast.Constant) and isinstance(s.value.value, str)):
                         tp_names[n.name] = s.value.value
                 collect(n.body, prefix + n.name + ".")
-    collect(ast.parse(source.read_text(encoding="utf-8"), str(source)).body, "")
+    with quiet_compile():
+        replacements = ast.parse(source.read_text(encoding="utf-8"), str(source))
+    collect(replacements.body, "")
     done: set[str] = set()
 
     def walk(body: list[ast.stmt], prefix: str) -> None:

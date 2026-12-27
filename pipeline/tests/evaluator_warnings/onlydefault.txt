@@ -1,0 +1,5 @@
+import sys, warnings
+warnings.defaultaction='ignore'
+warnings.warn_explicit('prime',UserWarning,'x',1)
+del sys.modules['warnings']
+eval('1 is 1')

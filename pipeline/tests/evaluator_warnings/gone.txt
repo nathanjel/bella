@@ -1,0 +1,4 @@
+import warnings, sys
+del sys.modules["warnings"]
+import warnings
+eval("1 is 1")

@@ -1,0 +1,3 @@
+import builtins, warnings
+builtins.Warning=UserWarning
+import h_sub

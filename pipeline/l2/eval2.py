@@ -33,15 +33,15 @@ import string.templatelib as templatelib
 import inspect
 import sys
 import types
-import warnings
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from opcode import opmap
 from typing import Any
 
+from pipeline.quiet import quiet_compile
 from pipeline.l1 import code_objects, coroutines, eval1 as E1
 from pipeline.l1.grammar import Refused, Unsupported
-from pipeline.l1.staged import compilers_own_warnings, flags_of
+from pipeline.l1.staged import flags_of
 from pipeline.l2 import grammar as G
 from pipeline.l2.resolve import moved_on_use, synthetic_unwind
 from pipeline.l2.wf import _operands, _statement_lists
@@ -1283,10 +1283,7 @@ def compile_module(m: G.Module, refused: dict[str, str] | None = None, audit: bo
     source = "\n".join(tr.out.lines) + "\n"
     # the translation's own text: what its compiler would warn of is the translation's (a folded constant written as a
     # literal beside `is`), never the program's, whose warnings its own text gives (C-8-19)
-    # the host's own module, and in the place where the host's C looks for the filters: sys.modules has the program's
-    # (another object since the launcher keeps the compiler's apart; its own under `--modules closure`), or none
-    with compilers_own_warnings(), warnings.catch_warnings(module=warnings):
-        warnings.simplefilter("ignore", SyntaxWarning)
+    with quiet_compile():
         try:
             tree = ast.parse(source)
             _fix_lines(tree, tr.out.linemap)

@@ -1,0 +1,14 @@
+import sys, warnings
+import threading, contextvars
+saved=[]
+class Finder:
+    def find_spec(self,name,*args):
+        if name=="unicodedata":
+            print("lookup")
+            t=threading.Thread(context=contextvars.copy_context(),target=lambda: warnings.warn_explicit("thread",UserWarning,"x",1))
+            t.start()
+            saved.append(t)
+sys.meta_path.insert(0,Finder())
+eval(r"'\N{SPACE}'")
+for worker in saved: worker.join()
+warnings.warn_explicit("after", UserWarning,"x",2)

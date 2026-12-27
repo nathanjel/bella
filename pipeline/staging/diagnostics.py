@@ -18,6 +18,8 @@ _warning_hooks = vars(warnings).copy()
 def restore_recorder() -> None:
     sys.modules["warnings"] = warnings
     vars(warnings).update(_warning_hooks)
+    # Reimporting warnings redirects _py_warnings._wm, used by simplefilter and showwarning.
+    warnings._set_module(warnings)  # type: ignore[attr-defined]
 
 
 # The class, args and, for a parser error that reads a source file, the two byte offsets it uses on that line.

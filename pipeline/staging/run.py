@@ -69,7 +69,7 @@ def optimisation_level(python_options: list[str]) -> int:
     """The level the program will run at, from its options and PYTHONOPTIMIZE: asked of the
     interpreter rather than recomputed (review 2026-11-02 gemini-4-argon-high-05, 3.6)."""
     proc = subprocess.run([sys.executable, *(o for o in python_options if o.startswith("-O") or o == "-O"),
-                           "-c", "import sys; print(sys.flags.optimize)"], capture_output=True, text=True, check=True)
+                           "-c", "import sys; print(sys.flags.optimize)"], capture_output=True, encoding="utf-8", check=True)
     return int(proc.stdout)
 
 
@@ -98,7 +98,7 @@ def dry_run(out: Path, blocked: list[str], args: list[str], seed: str | None = N
     proc = subprocess.run([sys.executable, "-P", *(["-" + "O" * optimize] if optimize else []), str(HERE / "dryrun.py"),
                            "--out", str(out.with_suffix(".json")),
                            "--binary", str(out.with_suffix(".bin")), *args],
-                          env=env, capture_output=True, text=True, check=False,
+                          env=env, capture_output=True, encoding="utf-8", check=False,
                           stdin=subprocess.DEVNULL)   # a module body that reads descriptor 0 gets the end of input, not the build's terminal
     if proc.returncode != 0:
         sys.stderr.write(proc.stdout + proc.stderr)

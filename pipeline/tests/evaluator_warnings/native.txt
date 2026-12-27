@@ -1,0 +1,9 @@
+import sys, _warnings as c
+print("warnings" in sys.modules, c._defaultaction, c._onceregistry)
+c.filters.insert(0, ("once", None, UserWarning, None, 0))
+c.warn_explicit("cold", UserWarning, "x", 1)
+print(c._onceregistry)
+sys.modules.pop("warnings", None)
+c.warn_explicit("cold", UserWarning, "x", 2)
+c.warn_explicit("default", RuntimeWarning, "x", 3)
+print(c._onceregistry)

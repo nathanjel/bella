@@ -1,0 +1,7 @@
+import warnings
+with warnings.catch_warnings(record=True) as seen:
+    warnings.simplefilter("always")
+    import h_dual
+    for w in seen:
+        print(w.category.__name__, str(w.message)[:40], str(w.filename).rsplit("/", 1)[-1], w.lineno)
+    print("records", len(seen), h_dual.value)

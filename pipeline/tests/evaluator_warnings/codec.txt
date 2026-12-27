@@ -1,0 +1,17 @@
+import codecs, warnings as w, _warnings as c, sys
+w.defaultaction = 'ignore'
+w.simplefilter("once", UserWarning)
+w.onceregistry = {}
+def search(name):
+    if name == 'myencoding':
+        print('same',sys.modules['warnings'] is w)
+        c.warn_explicit('inner', UserWarning, 'a', 1)
+        c.warn_explicit('default', RuntimeWarning, 'a', 2)
+        return codecs.lookup('utf-8')
+codecs.register(search)
+exec(b'# coding: myencoding\npass')
+del sys.modules["warnings"]
+c.warn_explicit('later', RuntimeWarning, 'a', 3)
+sys.modules.pop("warnings",None)
+c.warn_explicit('after', UserWarning, 'a', 4)
+print(w.onceregistry,c._onceregistry)

@@ -14,10 +14,14 @@ program's runs. wf2 does not hold one program class below another (mypy did), as
 from __future__ import annotations
 
 import ast
+from sys import int_info
 from collections import defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass
+from functools import lru_cache
 from typing import cast
+
+from pipeline.quiet import quiet_compile
 
 OBJECT = "object"
 ATTRIBUTE = "bella_type"                         # the ast node's attribute that carries its type through the frontend's passes
@@ -30,11 +34,24 @@ def type_of(node: object) -> str:
     return str(getattr(node, ATTRIBUTE, OBJECT))
 
 
+# Checking a value in a loop can otherwise repeat the same host parse and
+# warnings context millions of times (C-3-95).
 def parse(t: str) -> tuple[str, tuple[str, ...]]:
     """A type's head and its arguments' texts (`dict[str, list[int]]` -> ("dict", ("str", "list[int]"))); raises ValueError for
     a text that is no type of the vocabulary's grammar."""
+    # An audit hook can change the digit limit during parsing. Cache only
+    # texts too short to reach even the minimum limit, including conversion
+    # of hexadecimal integers to decimal by ast.unparse (16 < 10**2).
+    if len(t) > int_info.str_digits_check_threshold // 2:
+        return _parse.__wrapped__(t)
+    return _parse(t)
+
+
+@lru_cache
+def _parse(t: str) -> tuple[str, tuple[str, ...]]:
     try:
-        node = ast.parse(t, mode="eval").body
+        with quiet_compile():
+            node = ast.parse(t, mode="eval").body
     except SyntaxError:
         raise ValueError(f"not a type: {t!r}") from None
     if isinstance(node, ast.Name):

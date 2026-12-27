@@ -1,0 +1,4 @@
+import warnings
+warnings.filterwarnings("error", module="<fold>")
+import h_sub
+print("ok")

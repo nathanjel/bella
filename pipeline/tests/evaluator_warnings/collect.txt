@@ -1,0 +1,15 @@
+import sys, warnings
+import gc
+gc.disable()
+def cb(phase,info):
+    if phase=="start": warnings.warn_explicit("gc",UserWarning,"x",1)
+class Finder:
+    def find_spec(self,name,*args):
+        if name=="unicodedata":
+            print("lookup")
+            gc.callbacks.append(cb)
+            gc.collect()
+            gc.callbacks.remove(cb)
+sys.meta_path.insert(0,Finder())
+eval(r"'\N{SPACE}'")
+warnings.warn_explicit("after", UserWarning,"x",2)

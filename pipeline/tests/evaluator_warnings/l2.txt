@@ -1,0 +1,4 @@
+import _warnings, sys, warnings
+import helper_is
+del sys.modules["warnings"]
+_warnings.warn_explicit("lost", SyntaxWarning, "x", 1)

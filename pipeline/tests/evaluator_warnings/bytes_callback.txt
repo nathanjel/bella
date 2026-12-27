@@ -1,0 +1,10 @@
+import sys, warnings
+class Finder:
+    def find_spec(self, name, *args):
+        if name == "unicodedata":
+            warnings.warn_explicit("callback", BytesWarning, "x", 1)
+sys.meta_path.insert(0, Finder())
+with warnings.catch_warnings(record=True) as seen:
+    warnings.simplefilter("always")
+    eval(r"'\N{SPACE}'")
+    print([w.category.__name__ for w in seen])

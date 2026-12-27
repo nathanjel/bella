@@ -1,0 +1,3 @@
+import _warnings
+x = None is 1.0
+_warnings.warn_explicit('later',UserWarning,'x',1)

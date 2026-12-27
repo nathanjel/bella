@@ -1,0 +1,10 @@
+import sys, warnings as w
+class L(list):
+    def __iter__(self): raise ValueError
+w.filters=L(w.filters)
+class F:
+    def find_spec(self,name,*args):
+        if name=="unicodedata":
+            w.warn_explicit("u",UserWarning,"x",1)
+sys.meta_path.insert(0,F())
+eval(r"'\N{SPACE}'")

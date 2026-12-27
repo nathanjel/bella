@@ -1,0 +1,5 @@
+import _warnings as c, sys
+print("warnings" in sys.modules, c.filters, c._onceregistry, c._defaultaction)
+for i, (_, _, category, module, _) in enumerate(reversed(c.filters)):
+    c.warn_explicit(category.__name__, category, "x", i, module=module or "other")
+print("warnings" in sys.modules, c.filters, c._onceregistry, c._defaultaction)

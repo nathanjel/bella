@@ -1,0 +1,11 @@
+import sys, warnings
+async def f(): pass
+def call(): f()
+with warnings.catch_warnings(record=True) as seen:
+    warnings.simplefilter("default")
+    call()
+    print(len(seen),globals()["__warningregistry__"]["version"])
+    import h
+    eval("None is (1+1)")
+    call()
+    print(len(seen),globals()["__warningregistry__"]["version"])

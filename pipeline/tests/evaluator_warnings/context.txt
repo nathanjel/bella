@@ -1,0 +1,15 @@
+import sys, types, _warnings as c
+print(c._warnings_context.get(None), "warnings" in sys.modules)
+context = types.SimpleNamespace(_filters=[("error", None, UserWarning, None, 0)])
+token = c._warnings_context.set(context)
+try:
+    import h_mixed
+    print(eval("None is (1+1)"))
+    print(c._warnings_context.get(None) is context)
+    try:
+        c.warn_explicit("probe", UserWarning, "x", 1)
+    except UserWarning:
+        print("raised")
+finally:
+    c._warnings_context.reset(token)
+print(c._warnings_context.get(None))

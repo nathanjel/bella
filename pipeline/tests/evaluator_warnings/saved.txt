@@ -1,0 +1,9 @@
+import contextvars,sys,warnings
+saved=[]
+class Finder:
+    def find_spec(self,name,*args):
+        if name=="unicodedata":
+            saved.append(contextvars.copy_context())
+sys.meta_path.insert(0,Finder())
+eval(r"'\N{SPACE}'")
+saved[0].run(warnings.warn_explicit,"after", SyntaxWarning,"x",1)

@@ -1,0 +1,7 @@
+import warnings as w
+with w.catch_warnings(record=True) as seen:
+    w.warn("u")
+    w.warn("u")
+    for x in seen:
+        print(x.filename.rsplit("/", 1)[-1], x.lineno)
+    print(globals().get("__warningregistry__"))

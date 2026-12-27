@@ -1,0 +1,11 @@
+import sys, warnings
+class Finder:
+    def find_spec(self,name,*args):
+        if name=="unicodedata":
+            warnings.simplefilter("error", UserWarning)
+            try: warnings.warn_explicit("hook", UserWarning,"x",1)
+            except UserWarning: print("caught")
+sys.meta_path.insert(0,Finder())
+eval(r"'\N{SPACE}'")
+try: warnings.warn_explicit("after", UserWarning,"x",2)
+except UserWarning: print("after")

@@ -1,0 +1,5 @@
+import _warnings, warnings, sys
+warnings.warn_explicit("prime", ImportWarning, "x", 1)
+eval("None is (1+1)")
+del sys.modules["warnings"]
+_warnings.warn_explicit("lost", SyntaxWarning, "x", 2)

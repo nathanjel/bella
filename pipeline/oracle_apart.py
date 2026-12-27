@@ -16,7 +16,7 @@ from pipeline.typevocab import Typed
 def program_types_apart(program: Path) -> dict[Path, list[Typed]]:
     """pipeline/oracle.py's `program_types` for the program, from a child process; refuses as it refuses."""
     root = Path(__file__).resolve().parents[1]
-    proc = subprocess.run([sys.executable, "-m", "pipeline.oracle", str(program.resolve())], capture_output=True, text=True,
+    proc = subprocess.run([sys.executable, "-m", "pipeline.oracle", str(program.resolve())], capture_output=True, encoding="utf-8",
                           check=False, cwd=root)
     if proc.returncode != 0:
         raise RuntimeError(f"the type oracle failed:\n{proc.stderr}")

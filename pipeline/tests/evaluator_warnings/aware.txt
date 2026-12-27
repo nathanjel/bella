@@ -1,0 +1,16 @@
+import sys, warnings, contextvars
+var = contextvars.ContextVar("callback")
+class Finder:
+    def find_spec(self, name, *args):
+        if name == "unicodedata":
+            var.set("set")
+            warnings.warn_explicit("first", UserWarning, "x", 1)
+            with warnings.catch_warnings(record=True) as local:
+                warnings.warn_explicit("local", UserWarning, "x", 2)
+                print([str(w.message) for w in local])
+            warnings.warn_explicit("last", UserWarning, "x", 3)
+sys.meta_path.insert(0, Finder())
+with warnings.catch_warnings(record=True) as seen:
+    warnings.simplefilter("always", UserWarning)
+    eval(r"'\N{SPACE}'")
+    print(var.get(), [str(w.message) for w in seen])

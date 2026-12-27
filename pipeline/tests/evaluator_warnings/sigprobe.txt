@@ -1,0 +1,11 @@
+import sys, warnings
+import signal
+signal.signal(signal.SIGUSR1, lambda *args: warnings.warn_explicit("signal",UserWarning,"x",1))
+class Finder:
+    def find_spec(self,name,*args):
+        if name=="unicodedata":
+            print("lookup")
+            signal.raise_signal(signal.SIGUSR1)
+sys.meta_path.insert(0,Finder())
+eval(r"'\N{SPACE}'")
+warnings.warn_explicit("after", UserWarning,"x",2)

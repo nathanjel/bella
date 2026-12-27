@@ -1,0 +1,9 @@
+import _warnings, warnings, sys
+warnings.simplefilter('error',UserWarning)
+eval("0")
+sys.modules["warnings"] = None
+try:
+    _warnings.warn_explicit("lost",UserWarning,"x",1)
+except UserWarning:
+    print("raised")
+eval("1 is 1")

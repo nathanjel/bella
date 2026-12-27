@@ -1,0 +1,11 @@
+import os, warnings
+warnings.simplefilter('error')
+try:
+    eval("0")
+    if "BELLA_SIMULATE_BLOCK" in os.environ:
+        eval("1 is 1")
+    eval("2")
+except SyntaxError:
+    print('caught')
+else:
+    print('done')

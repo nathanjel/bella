@@ -1,0 +1,10 @@
+import os, warnings
+warnings.simplefilter("error", BytesWarning)
+try:
+    eval("0")
+    if "BELLA_SIMULATE_BLOCK" in os.environ:
+        exec('match 0:\n    case KEYS: pass')
+except BytesWarning:
+    print("caught")
+else:
+    print("ok")

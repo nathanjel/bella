@@ -1,0 +1,6 @@
+import warnings
+warnings.simplefilter('error')
+try:
+    import h_dual
+except Exception as e:
+    print(type(e).__name__)

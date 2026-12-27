@@ -1,0 +1,9 @@
+import sys, warnings
+def prof(frame,event,arg):
+    if event=="c_call" and arg is compile:
+        print("compile")
+        warnings.warn_explicit("callback",UserWarning,"x",1)
+sys.setprofile(prof)
+import h
+sys.setprofile(None)
+warnings.warn_explicit("after",UserWarning,"x",2)

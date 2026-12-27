@@ -125,17 +125,16 @@ def read_header(path: Path) -> Header:
 def _phase1_blocked(python: str) -> list[str]:
     """D-20: the modules phase 1 does not have. The manifest's omissions, and every codec module
     outside the phase-1 set (the codec search reaches only those the manifest compiles)."""
-    manifest = tomllib.loads((PROJECT / "manifest.toml").read_text(encoding="utf-8"))
-    blocked = {t for targets in manifest.get("omissions", {}).values() for t in targets}
-    compiled = set(manifest["phase1"]["compiled"])
+    sys.path.insert(0, str(PROJECT))
+    try:
+        from pipeline.omissions import phase1_omissions
+    finally:
+        sys.path.pop(0)
+    # The harness may target a different interpreter.
     listing = subprocess.run(
         [python, "-I", "-c", "import encodings, json, os; print(json.dumps(os.listdir(encodings.__path__[0])))"],
-        capture_output=True, text=True, check=True).stdout
-    for entry in sorted(json.loads(listing)):
-        name = entry.removesuffix(".py")
-        if entry.endswith(".py") and name != "__init__" and f"encodings.{name}" not in compiled:
-            blocked.add(f"encodings.{name}")
-    return sorted(blocked)
+        capture_output=True, encoding="utf-8", check=True).stdout
+    return phase1_omissions(PROJECT / "manifest.toml", json.loads(listing))
 
 
 def _no_warnings_module(python: str) -> list[str]:

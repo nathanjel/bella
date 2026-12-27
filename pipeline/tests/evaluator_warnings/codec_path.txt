@@ -1,0 +1,9 @@
+import subprocess
+run = subprocess.run
+def observe(cmd, **kwargs):
+    env = kwargs.get("env")
+    if env and "BELLA_SIMULATE_BLOCK" in env:
+        assert env["BELLA_SIMULATE_BLOCK"].split(",") == EXPECTED
+    return run(cmd, **kwargs)
+subprocess.run = observe
+print(eval("0"))

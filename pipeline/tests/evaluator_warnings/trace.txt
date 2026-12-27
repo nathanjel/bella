@@ -1,0 +1,10 @@
+import sys, warnings
+def trace(frame,event,arg):
+    if event=="line" and frame.f_code.co_name=="quiet_compile" and frame.f_lineno==19:
+        print("trace")
+        warnings.warn_explicit("callback",UserWarning,"x",1)
+    return trace
+sys.settrace(trace)
+import h
+sys.settrace(None)
+warnings.warn_explicit("after",UserWarning,"x",2)

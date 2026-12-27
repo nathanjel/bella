@@ -1,0 +1,6 @@
+import os, sys, _warnings
+eval("0")
+if "BELLA_SIMULATE_BLOCK" in os.environ:
+    eval("1 is 1")
+sys.modules.pop("warnings",None)
+_warnings.warn_explicit("lost", UserWarning, "x", 1)

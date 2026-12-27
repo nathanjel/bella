@@ -1,0 +1,2 @@
+import encodings, os
+encodings.__path__.insert(0, os.path.dirname(__file__))

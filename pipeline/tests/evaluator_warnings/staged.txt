@@ -1,0 +1,8 @@
+import warnings
+with warnings.catch_warnings(record=True) as seen:
+    warnings.simplefilter("always")
+    print("eval", eval("1 is 1", globals()), len(seen))
+    print("eval", eval("1 is 1", globals()), len(seen))
+    for w in seen:
+        print(w.category.__name__, str(w.message)[:40], str(w.filename).rsplit("/", 1)[-1], w.lineno)
+    print("records", len(seen))

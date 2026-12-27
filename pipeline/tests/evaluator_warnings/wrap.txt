@@ -1,0 +1,8 @@
+import builtins, warnings
+orig = compile
+def wrap(*a, **k):
+    print("compile")
+    warnings.warn_explicit("callback",UserWarning,"x",1)
+    return orig(*a, **k)
+builtins.compile=wrap
+import h

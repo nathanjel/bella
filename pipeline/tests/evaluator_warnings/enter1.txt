@@ -1,0 +1,18 @@
+import sys, warnings as w
+log=[]
+box=w.catch_warnings(record=True)
+w.simplefilter("ignore")
+
+class F:
+    def find_spec(self,name,*args):
+        if name=="unicodedata":
+            log.append(box.__enter__())
+            w.simplefilter("always")
+            w.warn_explicit("u",UserWarning,"x",1)
+            w.warn_explicit("u",UserWarning,"x",2)
+sys.meta_path.insert(0,F())
+eval(r"'\N{SPACE}'")
+w.warn_explicit("u",UserWarning,"x",3)
+box.__exit__(None,None,None)
+w.warn_explicit("u",UserWarning,"x",4)
+print([m.lineno for m in log[0]] if log[0] is not None else "end")

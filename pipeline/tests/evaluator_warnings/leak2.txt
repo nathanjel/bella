@@ -1,0 +1,11 @@
+import sys, warnings
+def profile(frame,event,arg):
+    if event=="c_return" and getattr(arg,"__name__",None)=="set" and frame.f_code.co_name=="quiet_compile":
+        raise ValueError
+sys.setprofile(profile)
+try:
+    import h
+except ValueError:
+    print("caught")
+sys.setprofile(None)
+warnings.warn_explicit("after",UserWarning,"x",1)

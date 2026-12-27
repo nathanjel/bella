@@ -1,0 +1,18 @@
+import sys, warnings
+class Finder:
+    def find_spec(self, name, *args):
+        if name == "unicodedata":
+            warnings.resetwarnings()
+            warnings.simplefilter(ACTION, UserWarning, append=True)
+            warnings.simplefilter(ACTION, UserWarning, append=True)
+            probe(1)
+def probe(line):
+    try:
+        warnings.warn_explicit("probe", UserWarning, "x", line)
+    except UserWarning:
+        print("caught", line)
+sys.meta_path.insert(0, Finder())
+with warnings.catch_warnings(record=True) as seen:
+    eval(r"'\N{SPACE}'")
+    probe(2)
+    print([w.lineno for w in seen])

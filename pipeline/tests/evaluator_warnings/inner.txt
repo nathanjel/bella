@@ -1,0 +1,10 @@
+import sys, warnings
+
+class Finder:
+    def find_spec(self,name,*args):
+        if name=="unicodedata":
+            print("lookup")
+            import h_parser
+sys.meta_path.insert(0,Finder())
+eval(r"'\N{SPACE}'")
+warnings.warn_explicit("after", UserWarning,"x",2)

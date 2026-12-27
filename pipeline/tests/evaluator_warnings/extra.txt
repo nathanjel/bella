@@ -1,0 +1,11 @@
+import subprocess
+run=subprocess.run
+def observe(cmd,**kwargs):
+    if "-c" in cmd and "phase1_blocked" in cmd[-1]:
+        raise subprocess.CalledProcessError(1,cmd)
+    return run(cmd,**kwargs)
+subprocess.run=observe
+try:
+    print(eval("0"))
+except Exception as e:
+    print(type(e).__name__)

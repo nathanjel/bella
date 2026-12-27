@@ -1,0 +1,12 @@
+import sys, warnings
+m=sys.monitoring
+def call(code,offset,fn,arg):
+    if fn is compile:
+        print("compile")
+        warnings.warn_explicit("callback",UserWarning,"x",1)
+m.use_tool_id(4,"probe")
+m.register_callback(4,m.events.CALL,call)
+m.set_events(4,m.events.CALL)
+import h
+m.set_events(4,0)
+warnings.warn_explicit("after",UserWarning,"x",2)

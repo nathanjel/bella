@@ -1,0 +1,2 @@
+import _warnings
+_warnings.warn_explicit("lost", SyntaxWarning, "x", 1)

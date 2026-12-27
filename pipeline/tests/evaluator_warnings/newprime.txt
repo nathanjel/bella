@@ -1,0 +1,9 @@
+import sys
+async def f(): pass
+def call(): f()
+call()
+print(globals()["__warningregistry__"]["version"],"warnings" in sys.modules)
+eval("0")
+import h
+call()
+print(globals()["__warningregistry__"]["version"],"warnings" in sys.modules)

@@ -1,0 +1,11 @@
+import sys,warnings
+m=sys.monitoring
+def cb(code,line):
+    if code.co_name=="quiet_compile" and line==AFTER_SET: raise ValueError
+m.use_tool_id(4,"probe")
+m.register_callback(4,m.events.LINE,cb)
+m.set_events(4,m.events.LINE)
+try: import h
+except ValueError: print("caught")
+m.set_events(4,0)
+warnings.warn_explicit("syntax",SyntaxWarning,"x",3)
