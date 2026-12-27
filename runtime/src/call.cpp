@@ -1640,6 +1640,57 @@ Ref sys_get_lazy_imports_filter(Obj, Args a) {
     noargs(a, "sys.get_lazy_imports_filter");
     return none_ref();
 }
+// Python/sysmodule.c and ceval.c. Two roots on the interpreter's sole
+// thread. The struct sequence type itself belongs to no module.
+struct AsyncGenHooks {
+    Ref type, firstiter, finalizer;
+};
+AsyncGenHooks& asyncgen_hooks() {
+    static AsyncGenHooks hooks;
+    return hooks;
+}
+Ref sys_get_asyncgen_hooks(Obj, Args a) {
+    noargs(a, "sys.get_asyncgen_hooks");
+    auto& hooks = asyncgen_hooks();
+    auto field = [](Obj v) { return v.is_unset() ? None() : v; };
+    Ref items = list_new({field(hooks.firstiter.get()), field(hooks.finalizer.get())});
+    Ref past = list_new({});
+    Obj args[] = {hooks.type.get(), items.get(), past.get()};
+    return i_bella_structseq_make({}, {args, 3});
+}
+Ref sys_set_asyncgen_hooks(Obj, Args a) {
+    // PyArg_ParseTupleAndKeywords("|OO"): the format supplies no function name.
+    if (a.npos + a.nkw > 2)
+        raise_new("TypeError", std::string("function takes at most 2 ") + (a.npos ? "" : "keyword ") +
+                               "arguments (" + std::to_string(a.npos + a.nkw) + " given)");
+    Obj first = a.npos ? a.pos(0) : Obj{};
+    Obj final = a.npos > 1 ? a.pos(1) : Obj{};
+    for (std::size_t i = 0; i < a.nkw; ++i) {
+        const auto& key = a.kwnames[i]->text;
+        if (key == "firstiter") {
+            if (a.npos) raise_new("TypeError", "argument for function given by name ('firstiter') and position (1)");
+            first = a.kw(i);
+        } else if (key == "finalizer") {
+            final = a.kw(i);
+        } else {
+            auto hint = keyword_suggestion(key, {"firstiter", "finalizer"});
+            raise_new("TypeError", "this function got an unexpected keyword argument '" + key + "'" +
+                                   (hint.empty() ? "" : ". Did you mean '" + hint + "'?"));
+        }
+    }
+    auto validate = [](Obj v, const char* name) {
+        if (!v.is_unset() && v != None() && !is_callable(v))
+            raise_new("TypeError", std::string("callable ") + name + " expected, got " + name_cut(type_of(v)->name, 50));
+    };
+    validate(final, "finalizer");
+    validate(first, "firstiter");
+    // Either release can reenter set_asyncgen_hooks. Publish each new
+    // value before releasing its predecessor, finalizer first.
+    auto& hooks = asyncgen_hooks();
+    if (!final.is_unset()) hooks.finalizer = final == None() ? Ref{} : Ref::share(final);
+    if (!first.is_unset()) hooks.firstiter = first == None() ? Ref{} : Ref::share(first);
+    return none_ref();
+}
 Ref sys_getrecursionlimit(Obj, Args a) {
     noargs(a, "sys.getrecursionlimit");
     return int_from_i64(recursion_limit());
@@ -1966,6 +2017,18 @@ Ref sys_getframemodulename(Obj, Args a) {         // sys__getframemodulename_imp
     return name.is_unset() ? none_ref() : Ref::share(name);
 }
 }  // namespace
+void init_asyncgen_hooks(AsyncGenerator* g) {
+    // async_gen_init_hooks: a recursive call or a retry after an exception
+    // must find the generator initialized with the original finalizer.
+    g->hooks_inited = true;
+    auto& hooks = asyncgen_hooks();
+    g->finalizer = hooks.finalizer;
+    Ref first = hooks.firstiter;
+    if (!first.get().is_unset()) {
+        Ref result = invoke(first.get(), {Obj::of(g)});
+        first = Ref{};                           // before the result, even if the hook replaced itself
+    }
+}
 bool is_callable(Obj v) {                        // PyCallable_Check: tp_call, which slot_tp_call fills for a class that defines __call__
     Kind k = v.is_object() ? v.object()->kind : Kind::Bool;
     bool yes = k == Kind::PyFunction || k == Kind::Builtin || k == Kind::Method || k == Kind::Class || k == Kind::Function;
@@ -2309,6 +2372,8 @@ Module* make_sys(int argc, char** argv) {
     put_builtin(d, "_getframemodulename", sys_getframemodulename);
     put_builtin(d, "_getframe", sys_getframe);
     put(d, "maxsize", int_from_i64(INT64_MAX).get());
+    put_builtin(d, "get_asyncgen_hooks", sys_get_asyncgen_hooks);
+    put_builtin(d, "set_asyncgen_hooks", sys_set_asyncgen_hooks);
     put_builtin(d, "get_coroutine_origin_tracking_depth", sys_get_coroutine_origin_tracking_depth);
     put_builtin(d, "set_coroutine_origin_tracking_depth", sys_set_coroutine_origin_tracking_depth);
     put_builtin(d, "getrecursionlimit", sys_getrecursionlimit);
@@ -2494,7 +2559,6 @@ constexpr std::string_view REPL = "the interactive interpreter: a compiled progr
 constexpr std::string_view AUDIT = "audit hooks: interpreter instrumentation, E-03";
 constexpr std::string_view TRAMPOLINE = "the perf trampoline: interpreter instrumentation, E-03";
 constexpr std::string_view REMOTE_DEBUG = "remote debugging: interpreter instrumentation, E-03";
-constexpr std::string_view ASYNC_HOOKS = "the hooks of asynchronous generators and coroutines: the async milestone, [P2+]";
 // a function made from a code object (types.FunctionType(code, globals), E-07): creating one is refused (refuse_construction)
 constexpr std::string_view FUNCTION_FROM_CODE = "a function made from a code object: running its bytecode needs an interpreter, E-07";
 constexpr AbsentByEntry ABSENT_BY_ENTRY[] = {
@@ -2523,12 +2587,12 @@ constexpr AbsentByEntry ABSENT_BY_ENTRY[] = {
     {"sys:_dump_tracelets", REFCOUNT}, {"sys:_is_immortal", REFCOUNT}, {"sys:_is_interned", REFCOUNT},
     {"sys:_setprofileallthreads", TRACING}, {"sys:_settraceallthreads", TRACING},
     {"sys:activate_stack_trampoline", TRAMPOLINE}, {"sys:addaudithook", AUDIT}, {"sys:call_tracing", TRACING},
-    {"sys:deactivate_stack_trampoline", TRAMPOLINE}, {"sys:get_asyncgen_hooks", ASYNC_HOOKS},
+    {"sys:deactivate_stack_trampoline", TRAMPOLINE},
     {"sys:getallocatedblocks", REFCOUNT},
     {"sys:getprofile", TRACING}, {"sys:getrefcount", REFCOUNT}, {"sys:gettrace", TRACING},
     {"sys:getunicodeinternedsize", REFCOUNT}, {"sys:is_remote_debug_enabled", REMOTE_DEBUG},
     {"sys:is_stack_trampoline_active", TRAMPOLINE}, {"sys:lazy_modules", START_LAZY}, {"sys:monitoring", TRACING},
-    {"sys:path_hooks", IMPORT_CUSTOMISATION}, {"sys:remote_exec", REMOTE_DEBUG}, {"sys:set_asyncgen_hooks", ASYNC_HOOKS},
+    {"sys:path_hooks", IMPORT_CUSTOMISATION}, {"sys:remote_exec", REMOTE_DEBUG},
     {"sys:set_lazy_imports", IMPORT_CUSTOMISATION},
     {"sys:set_lazy_imports_filter", IMPORT_CUSTOMISATION}, {"sys:setprofile", TRACING}, {"sys:settrace", TRACING},
     {"traceback:tb_frame", FRAMES},       {"traceback:tb_lasti", BYTECODE},
@@ -4625,6 +4689,9 @@ void finalize_at_exit(const std::unordered_set<Module*>& runtime_own, int& statu
     // three lists of at-fork handlers (which logging, threading and random fill when imported: what they reach is finalised by
     // the collection after, RL-1070), then the interpreter's last collection, then gc's lists (_PyGC_Fini: the garbage first; the
     // gc prelude binds the same two lists, RL-928) and the warnings' state (_PyWarnings_Fini)
+    // PyThreadState_Clear releases the hooks in this order before the context.
+    asyncgen_hooks().firstiter = Ref{};
+    asyncgen_hooks().finalizer = Ref{};
     release_state("_contextvars", {"_current"});
     release_state("_codecs", {"_search_path", "_search_cache", "_error_registry", "_library"});
     release_state("posix", {"_before_forkers", "_after_forkers_parent", "_after_forkers_child"});
@@ -5136,6 +5203,7 @@ int run_program(int argc, char** argv, ModuleBody main_body, const char* main_fi
                 for (auto& e : static_cast<Dict*>(surface.get().object())->entries) {
                     if (e.key.is_unset()) continue;
                     if (name_arg(e.key)->text == "_bella_unraisable_args") unraisable_args_type() = Ref::share(e.value);   // no module's
+                    else if (name_arg(e.key)->text == "_bella_asyncgen_hooks") asyncgen_hooks().type = Ref::share(e.value);
                     else dict_set(sys_dict, e.key, e.value);
                     if (name_arg(e.key)->text == "flags") sys_flags_class() = type_of(e.value);
                 }

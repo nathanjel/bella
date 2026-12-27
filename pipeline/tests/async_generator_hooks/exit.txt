@@ -1,0 +1,61 @@
+import os
+import sys
+import atexit
+
+def original(g, write=os.write, show=print, get=sys.get_asyncgen_hooks, late=sys.is_finalizing):
+    hooks = get()
+    write(1, b"original reset\n" if hooks.finalizer is None else b"original changed\n")
+    show("visible", late(), get().finalizer is None, flush=True)
+
+def replacement(g, write=os.write):
+    write(1, b"replacement\n")
+
+async def stream(box, write=os.write):
+    try:
+        yield 1
+    finally:
+        write(1, b"finally\n")
+
+def start(cyclic):
+    box = []
+    g = stream(box)
+    if cyclic:
+        box.append(g)
+    try:
+        g.__anext__().send(None)
+    except StopIteration:
+        pass
+    return g
+
+def ending():
+    global live
+    print("atexit", sys.is_finalizing(), flush=True)
+    if stage == "atexit":
+        del live
+    if stage == "reset":
+        sys.set_asyncgen_hooks(None, None)
+
+stage = os.environ.get("HOOK_STAGE")
+if stage is None:
+    for label in STAGES:
+        print(label, flush=True)
+        env = dict(os.environ)
+        env["HOOK_STAGE"] = label
+        pid = os.posix_spawn(sys.executable, sys.orig_argv, env,
+                             file_actions=[(os.POSIX_SPAWN_OPEN, 0, "/dev/null", os.O_RDONLY, 0)])
+        print("status", os.waitpid(pid, 0)[1], flush=True)
+else:
+    atexit.register(ending)
+    if stage != "none":
+        sys.set_asyncgen_hooks(None, original)
+    live = start(stage == "cycle")
+    if stage == "cycle":
+        del live
+    if stage == "root":
+        def hold(g, owner=live):
+            pass
+        sys.set_asyncgen_hooks(hold, None)
+        del hold, live
+    else:
+        sys.set_asyncgen_hooks(None, replacement)
+    print("main", flush=True)

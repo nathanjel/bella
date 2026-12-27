@@ -1,0 +1,87 @@
+import gc
+import sys
+import weakref
+
+gc.disable()
+saved = []
+def first(g):
+    print("first", g.ag_state)
+
+def final(g):
+    print("final", g.ag_state, ref() is None, plain() is g, sys.exception() is not None)
+    if action == "raise":
+        raise KeyError("error")
+    if action in ("close", "again"):
+        saved.append(g)
+
+def replacement(g):
+    print("replacement")
+
+def report(u):
+    print(type(u).__name__, u.exc_type.__name__, type(u.exc_value).__name__,
+          type(u.exc_traceback).__name__, u.object is None, str(u.exc_value),
+          u.err_msg.startswith("Exception ignored while finalizing generator "))
+
+class Pause:
+    def __await__(self):
+        yield "pause"
+
+async def stream(owner):
+    try:
+        yield 1
+        yield 2
+    finally:
+        print("finally")
+        if action == "pause":
+            await Pause()
+            print("resumed")
+
+def drive(driver):
+    try:
+        print("out", driver.send(None))
+    except BaseException as e:
+        print("end", type(e).__name__, getattr(e, "value", None))
+
+def callback(w):
+    print("weak", w() is None)
+
+sys.unraisablehook = report
+for cyclic, action in ROWS:
+    print("case", cyclic, action)
+    sys.set_asyncgen_hooks(first, None if action in ("pause", "none") else final)
+    box = []
+    g = stream(box)
+    if cyclic:
+        box.append(g)
+    plain = weakref.ref(g)
+    ref = weakref.ref(g, callback)
+    if action != "unused":
+        drive(g.__anext__())
+    sys.set_asyncgen_hooks(None, replacement)
+    if action == "closed":
+        drive(g.aclose())
+    elif action == "finished":
+        drive(g.asend(None))
+        drive(g.__anext__())
+    elif action == "manual":
+        g.__del__()
+    print("before")
+    try:
+        raise LookupError
+    except LookupError as active:
+        del g, box
+        print("collect")
+        gc.collect()
+        print("handled", sys.exception() is active)
+    print("after", len(saved), ref() is None)
+    if saved:
+        g = saved.pop()
+        print("saved", ref() is g, plain() is g, g.ag_state)
+        newref = weakref.ref(g)
+        if action == "close":
+            drive(g.__anext__())
+            drive(g.aclose())
+        del g
+        gc.collect()
+        print("redropped", len(saved), newref() is None)
+sys.set_asyncgen_hooks(None, None)

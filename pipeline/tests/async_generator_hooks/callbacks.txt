@@ -1,0 +1,134 @@
+import sys
+
+
+class Hook:
+    def __call__(self, g):
+        print("call", g.ag_state)
+
+
+class ClassHook(Hook):
+    @property
+    def __class__(self):
+        print("read class")
+        raise AssertionError
+
+
+class EqualHook(Hook):
+    def __eq__(self, other):
+        print("equal")
+        raise AssertionError
+
+
+class TruthHook(Hook):
+    def __bool__(self):
+        print("truth")
+        raise AssertionError
+
+
+class Call:
+    def __get__(self, obj, owner):
+        print("bind")
+        return partner
+
+
+class DescriptorHook:
+    __call__ = Call()
+
+
+def partner(g):
+    print("partner", g.ag_state)
+
+
+def drive(g, release):
+    d = g.__anext__()
+    try:
+        d.send(None)
+    except StopIteration as e:
+        print("yield", e.value)
+    release(d)
+
+
+def setters(set_hooks, get_hooks, create, release):
+    for hook in (ClassHook(), EqualHook(), TruthHook(), DescriptorHook()):
+        for a, b in ((hook, partner), (partner, hook), (hook, hook), (hook, 1), (1, hook)):
+            for mode in range(3):
+                print(type(hook).__name__, a is hook, b is hook, mode)
+                set_hooks(len, abs)
+                try:
+                    if mode == 0:
+                        set_hooks(a, b)
+                    elif mode == 1:
+                        set_hooks(a, finalizer=b)
+                    else:
+                        set_hooks(finalizer=b, firstiter=a)
+                except BaseException as e:
+                    print("error", type(e).__name__)
+                first, last = get_hooks()
+                print("installed", first is a, last is b, first is len, last is abs)
+                if first is a and last is b:
+                    g = create()
+                    drive(g, release)
+                    set_hooks(None, None)
+                    release(g)
+                    del g
+    set_hooks(None, None)
+
+
+class Result(ClassHook, EqualHook, TruthHook):
+    def __del__(self):
+        print("del result")
+
+
+def make_first(callback):
+    # The traceback on failure should hold the callback, not the hook.
+    class First:
+        __call__ = staticmethod(callback)
+
+        def __del__(self):
+            print("del first")
+
+    return First()
+
+
+def lifetimes(set_hooks, create, release, first_hook, result):
+    def cached(g):
+        print("cached")
+        return result()
+
+    def callback(g):
+        print("first")
+        if action == "clear":
+            set_hooks(None, None)
+        elif action == "replace":
+            set_hooks(partner, partner)
+        if fail:
+            raise LookupError
+        return result()
+
+    for action in ("keep", "clear", "replace"):
+        for fail in (False, True):
+            print(action, fail)
+            set_hooks(first_hook(callback), cached)
+            g = create()
+            try:
+                drive(g, release)
+            except LookupError:
+                print("raised")
+                drive(g, release)
+            print("dropping")
+            release(g)
+            del g
+            set_hooks(None, None)
+
+
+async def stream():
+    yield 1
+
+
+def drop(obj):
+    pass
+
+
+if __name__ == "__main__":
+    setters(sys.set_asyncgen_hooks, sys.get_asyncgen_hooks, stream, drop)
+    lifetimes(sys.set_asyncgen_hooks, stream, drop, make_first, Result)

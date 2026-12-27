@@ -1,0 +1,55 @@
+import sys
+
+get = sys.get_asyncgen_hooks
+set_hooks = sys.set_asyncgen_hooks
+x = get()
+t = type(x)
+print(t.__doc__, t.firstiter.__doc__, t.finalizer.__doc__, t.__flags__)
+for fn in (get, set_hooks):
+    print(fn.__name__, fn.__module__, fn.__doc__, fn.__text_signature__)
+print(t, t.__name__, t.__module__, x, x.__reduce__(), x.__reduce_ex__(4))
+print(t.n_fields, t.n_sequence_fields, t.n_unnamed_fields, t.__match_args__)
+print(x.__replace__(finalizer=1), t([print, len]), hasattr(sys, "asyncgen_hooks"))
+print(get is sys.get_asyncgen_hooks, get() is x, isinstance(x, tuple), len(x))
+for op in (lambda: get(0), lambda: get(firstiter=None), lambda: set_hooks(1, 2, 3),
+           lambda: set_hooks(1, firstiter=2), lambda: set_hooks(1, 2, finalizer=None),
+           lambda: set_hooks(firstiter=3, finalizer=4, foo=5), lambda: set_hooks(foo=1),
+           lambda: set_hooks(finalize=2), lambda: set_hooks(1, foo=2),
+           lambda: setattr(x, "firstiter", 1), lambda: delattr(x, "finalizer")):
+    try:
+        op()
+    except Exception as e:
+        print(type(e).__name__, str(e))
+
+class Hook:
+    def __init__(self, label):
+        self.label = label
+    def __call__(self, g):
+        pass
+    def __del__(self):
+        print("drop", self.label, get().firstiter is None, get().finalizer is None)
+
+set_hooks(Hook("a"), Hook("b"))
+set_hooks(None, None)
+for a, b, mode in ROWS:
+    set_hooks(len, print)
+    try:
+        if mode == 0:
+            set_hooks()
+        elif mode == 1:
+            set_hooks(a)
+        elif mode == 2:
+            set_hooks(finalizer=b)
+        elif mode == 3:
+            set_hooks(firstiter=a)
+        elif mode == 4:
+            set_hooks(a, finalizer=b)
+        elif mode == 5:
+            set_hooks(finalizer=b, firstiter=a)
+        else:
+            set_hooks(a, b)
+    except BaseException as e:
+        print(type(e).__name__, str(e))
+    one, two = get()
+    print(get(), one is a, two is b, get() == (one, two), get()[1] is two)
+set_hooks(None, None)

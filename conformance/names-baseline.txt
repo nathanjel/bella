@@ -85,7 +85,6 @@ sys:activate_stack_trampoline
 sys:addaudithook
 sys:call_tracing
 sys:deactivate_stack_trampoline
-sys:get_asyncgen_hooks
 sys:getallocatedblocks
 sys:getprofile
 sys:getrefcount
@@ -97,7 +96,6 @@ sys:lazy_modules
 sys:monitoring
 sys:path_hooks
 sys:remote_exec
-sys:set_asyncgen_hooks
 sys:set_lazy_imports
 sys:set_lazy_imports_filter
 sys:setprofile

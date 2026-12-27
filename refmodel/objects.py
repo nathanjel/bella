@@ -107,7 +107,7 @@ import warnings
 import weakref
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, cast
 
 NO_VERSION = 0
 
@@ -404,7 +404,9 @@ HEAP = Heap()
 def _counted(v: Any) -> bool:
     """A value that is a counted object of the model's: an object, a dict, a weak reference, a module or a function, or a
     class a program made (a static type, an int or a tag is not one)."""
-    return isinstance(v, (RefObject, RefDict, RefWeak, RefModule, RefFunction)) or (isinstance(v, RefClass) and not v.static)
+    # Counting a reference must never ask a proxy for its __class__.
+    cls = type(v)
+    return issubclass(cls, (RefObject, RefDict, RefWeak, RefModule, RefFunction)) or (issubclass(cls, RefClass) and not v.static)
 
 
 def incref(v: Any) -> None:
@@ -2971,13 +2973,16 @@ def coroutine_classes(heap: Heap, slots: tuple[str, ...],
     return frame, driver
 
 
+type _AsyncGenHook = Callable[[RefAsyncGenerator], object]
+
+
 class AsyncGenHooks:
     """One thread's hooks and the native types of the cleanup experiment."""
 
     def __init__(self, heap: Heap, report: Callable[[BaseException, str, RefAsyncGenerator], None]) -> None:
         self.report = report
-        self.firstiter: Callable[[RefAsyncGenerator], None] | None = None
-        self.finalizer: Callable[[RefAsyncGenerator], None] | None = None
+        self.firstiter: _AsyncGenHook | None = None
+        self.finalizer: _AsyncGenHook | None = None
         fields = ("finalizer", "frame")
         self.generator = RefClass("async_generator", slots=(*fields, "__weakref__"),
                                   hidden=fields, release=fields, heap=heap, static=True)
@@ -2985,14 +2990,22 @@ class AsyncGenHooks:
         self.driver = RefClass("async_generator_driver", slots=edges, hidden=edges,
                                release=edges, heap=heap, static=True)
 
-    def set_hooks(self, firstiter: Callable[[RefAsyncGenerator], None] | None,
-                  finalizer: Callable[[RefAsyncGenerator], None] | None) -> None:
-        incref(firstiter)
-        incref(finalizer)
-        old_first, old_final = self.firstiter, self.finalizer
-        self.firstiter, self.finalizer = firstiter, finalizer
-        decref(old_first)
-        decref(old_final)
+    def set_hooks(self, firstiter: _AsyncGenHook | None | _Unset = UNSET,
+                  finalizer: _AsyncGenHook | None | _Unset = UNSET) -> None:
+        # Validate both before replacing either root. Each old hook's destructor
+        # can read or write the thread state between the two Py_XSETREFs.
+        for value in (finalizer, firstiter):
+            if value is not UNSET and value is not None and not callable(value):
+                raise TypeError
+        if finalizer is not UNSET:
+            incref(finalizer)
+            old_final, self.finalizer = self.finalizer, cast(_AsyncGenHook | None, finalizer)
+            decref(old_final)
+            del old_final
+        if firstiter is not UNSET:
+            incref(firstiter)
+            old_first, self.firstiter = self.firstiter, cast(_AsyncGenHook | None, firstiter)
+            decref(old_first)
 
 
 class RefAsyncGenerator(RefObject):
@@ -3028,10 +3041,23 @@ class RefAsyncGenerator(RefObject):
         first = self.hooks.firstiter
         if first is not None:
             incref(first)
+            # async_gen_init_hooks releases firstiter even on failure, and before its result on success, with the error
+            # pending and in no handler: the release is outside this function's own handler, so that a destructor it runs
+            # sees the caller's handled exception (review A174). The host reference goes with the count.
+            failed: BaseException | None = None
+            result: object = None
             try:
-                first(self)
-            finally:
-                decref(first)
+                result = first(self)
+            except BaseException as exc:
+                failed = exc
+            decref(first)
+            del first
+            if failed is not None:
+                try:
+                    raise failed
+                finally:
+                    del failed   # the frame the traceback holds must not hold the error
+            decref(result)
 
     def asend(self, value: object, /) -> _AsyncGenDriver:
         self._init_hooks()
@@ -3065,10 +3091,21 @@ class RefAsyncGenerator(RefObject):
             return
         finalizer = self.state["finalizer"]
         if finalizer is not None and not self.closing:
+            # gen_finalize reports a failing finaliser with the error pending, in no handler: the reporter sees the
+            # caller's handled exception (review A174)
+            error: BaseException | None = None
+            answer: object = None
             try:
-                finalizer(self)
+                answer = finalizer(self)
             except BaseException as exc:
-                self.hooks.report(exc, "Exception ignored while finalizing generator ", self)
+                error = exc
+            if error is not None:
+                try:
+                    self.hooks.report(error, "Exception ignored while finalizing generator ", self)
+                finally:
+                    del error
+            else:
+                decref(answer)
             return
         # gen_close runs synchronously, without setting ag_running or driving an await.
         if self.ag_state == "AGEN_RUNNING":

@@ -377,6 +377,17 @@ Ref throw_m(Obj self, Args a) {                   // gen_throw
 // (argument checks and a Python return value) on every suspended drop.
 [[gnu::always_inline]] inline void finalize_body(Generator* g) {
     if (g->state == GenState::Finished) return;
+    if (g->kind == Kind::AsyncGenerator && !g->async_closed) {
+        Obj hook = static_cast<AsyncGenerator*>(g)->finalizer.get();
+        if (!hook.is_unset()) {
+            try {
+                invoke(hook, {Obj::of(g)});
+            } catch (const PyError& e) {
+                report_unraisable("Exception ignored while finalizing generator ", Obj::of(g), e);
+            }
+            return;
+        }
+    }
     if (g->kind == Kind::Coroutine && g->state == GenState::Created) {
         unawaited(g);
         return;
@@ -478,24 +489,32 @@ Ref ag_state(Obj self) {
     }
 }
 Ref ag_frame(Obj) { throw NotImplemented("async_generator.ag_frame (E-02)"); }
+inline void first_method(Obj self) {
+    auto* g = static_cast<AsyncGenerator*>(self.object());
+    if (!g->hooks_inited) [[unlikely]] init_asyncgen_hooks(g);
+}
 Ref ag_athrow(Obj self, Args a) {
     if (a.nkw) raise_new("TypeError", "athrow() takes no keyword arguments");
     // async_gen_athrow warns before async_gen_athrow_new unpacks the tuple.
     if (a.npos > 1) warn_ex("DeprecationWarning", "the (type, exc, tb) signature of athrow() is deprecated, use the single-arg signature instead.");
+    first_method(self);                         // async_gen_athrow_new checks arity after the hooks
     if (!a.npos) raise_new("TypeError", "athrow expected at least 1 argument, got 0");
     if (a.npos > 3) raise_new("TypeError", "athrow expected at most 3 arguments, got " + std::to_string(a.npos));
     return own(new AsyncThrow(self, a.pos(0), a.npos > 1 ? a.pos(1) : Obj{}, a.npos > 2 ? a.pos(2) : Obj{}));
 }
 Ref ag_aclose(Obj self, Args a) {
     noargs(a, "async_generator.aclose");
+    first_method(self);
     return own(new AsyncThrow(self));
 }
 Ref anext_slot(Obj self, Args a) {
     wrapper_args(a, "__anext__", 0);
+    first_method(self);
     return own(new AsyncSend(self, None()));
 }
 Ref asend_m(Obj self, Args a) {
     onearg(a, "async_generator.asend");
+    first_method(self);
     return own(new AsyncSend(self, a.pos(0)));
 }
 Ref async_await(Obj self, Args a) {
@@ -742,7 +761,7 @@ Ref make_coroutine(PyFunction* fn, const Code& c, Ref (*r)(Generator*), std::siz
     return own(g);
 }
 Ref make_async_generator(PyFunction* fn, const Code& c, Ref (*r)(Generator*), std::size_t nslots, std::size_t nints, std::size_t nerrors) {
-    auto* g = new Generator(fn, c, r, nslots, nints, nerrors);
+    auto* g = new AsyncGenerator(fn, c, r, nslots, nints, nerrors);
     g->kind = Kind::AsyncGenerator;
     g->cls = types().async_generator;
     return own(g);
@@ -1056,10 +1075,12 @@ void gen_die(Object* o) {                         // gen_dealloc: finalised once
         }
         o->flags |= DEAD;
     }
+    if (o->kind == Kind::AsyncGenerator) static_cast<AsyncGenerator*>(g)->finalizer = Ref{};
     if (g->state != GenState::Finished) clear_frame(g);
     g->name = Ref{};
     g->qualname = Ref{};
     if (g->has_origin) [[unlikely]] detail::free_object(static_cast<TrackedCoroutine*>(g));
+    else if (o->kind == Kind::AsyncGenerator) detail::free_object(static_cast<AsyncGenerator*>(g));
     else detail::free_object(g);
 }
 template<class Driver>

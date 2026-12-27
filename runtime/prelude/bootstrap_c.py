@@ -907,6 +907,7 @@ def _bella_sys_surface(thread_version, hash_randomization, int_max_str_digits):
         "implementation": SimpleNamespace(name="bella", cache_tag=None, version=version, hexversion=51315440, _multiarch="x86_64-linux-gnu", supports_isolated_interpreters=False),
         # the ABI the compiled program has (Question 76: A): 64-bit pointers, the GIL, no debug build, little-endian
         "abi_info": SimpleNamespace(pointer_bits=64, free_threaded=False, debug=False, byteorder="little"),
+        "_bella_asyncgen_hooks": _bella_structseq("asyncgen_hooks", "builtins", ["firstiter", "finalizer"], 2, says_module=False),
         "_bella_unraisable_args": unraisable_args,   # the runtime's own: it takes it out of what goes into sys
     }
 

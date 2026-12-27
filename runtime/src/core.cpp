@@ -669,6 +669,7 @@ bool register_traversals() {
             for (const auto& e : g->errors) if (e) visit_ref(e->exc, out);
         }
         for (Obj e : g->handled) visit(e, out);
+        if (o->kind == Kind::AsyncGenerator) visit_ref(static_cast<AsyncGenerator*>(o)->finalizer, out);
     };
     return true;
 }

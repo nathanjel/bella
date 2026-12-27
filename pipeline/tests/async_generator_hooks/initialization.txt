@@ -1,0 +1,45 @@
+import sys
+import warnings
+
+async def stream():
+    yield 1
+
+def first(g):
+    print("first", g.ag_state)
+    if action == "fail":
+        raise ValueError("first")
+    if action == "reenter":
+        tick(g.__anext__())
+    if action == "replace":
+        sys.set_asyncgen_hooks(None, replacement)
+
+def final(g):
+    print("final", g.ag_state)
+
+def replacement(g):
+    print("replacement")
+
+def tick(d):
+    try:
+        d.send(None)
+    except BaseException as e:
+        print("end", type(e).__name__, getattr(e, "value", None))
+
+for method, args, action in ROWS:
+    print(method, len(args), action)
+    sys.set_asyncgen_hooks(first, final)
+    g = stream()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error" if action == "warn" else "ignore")
+        try:
+            d = getattr(g, method)(*args)
+        except Exception as e:
+            print("raised", type(e).__name__, str(e))
+        else:
+            print("called")
+            tick(d)
+            del d
+    sys.set_asyncgen_hooks(None, replacement)
+    tick(g.__anext__())
+    del g
+sys.set_asyncgen_hooks(None, None)

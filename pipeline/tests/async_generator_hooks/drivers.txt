@@ -1,0 +1,63 @@
+import sys
+import warnings
+import gc
+
+class Pause:
+    def __await__(self):
+        yield "pause"
+
+async def stream():
+    try:
+        try:
+            yield 1
+            await Pause()
+        except ValueError:
+            await Pause()
+    finally:
+        print("finally")
+        await Pause()
+
+def first(g):
+    print("first")
+
+def final(g):
+    print("final", g.ag_running, g.ag_state)
+
+def report(u):
+    print("error", u.exc_type.__name__, u.object is None, str(u.exc_value))
+
+def tick(d):
+    try:
+        print("out", d.send(None))
+    except BaseException as e:
+        print("end", type(e).__name__)
+
+gc.disable()
+sys.unraisablehook = report
+for method, partial, hooks in ROWS:
+    print("case", method, partial, hooks)
+    sys.set_asyncgen_hooks(first, final if hooks else None)
+    with warnings.catch_warnings(record=True) as seen:
+        warnings.simplefilter("always")
+        g = stream()
+        tick(g.__anext__())
+        if method == "asend":
+            d = g.asend(None)
+        elif method == "athrow":
+            d = g.athrow(ValueError)
+        else:
+            d = g.aclose()
+        sys.set_asyncgen_hooks(None, None)
+        if partial:
+            tick(d)
+        del g
+        print("held")
+        del d
+        print("warnings", len(seen))
+        for w in seen:
+            print(w.category.__name__, str(w.message), type(w.source).__name__)
+        if seen:
+            del w
+        seen.clear()
+    gc.collect()
+    print("end")

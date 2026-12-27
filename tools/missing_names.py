@@ -71,7 +71,7 @@ for sample in ([], (), {{}}, set(), frozenset(), "", b"", bytearray(), 1, 1.0, 1
                iter(range(2 ** 70, 2 ** 70 + 1)), iter(b""), iter(bytearray()), iter(Old()), iter(list, 0), reversed([]), reversed({{}}), reversed({{}}.values()),
                reversed({{}}.items()), reversed(Old.__mro__), enumerate([]), zip(), map(len, []), filter(None, []), function(), function, len, [].append,
                list.append, list.__add__, [].__add__, dict.fromkeys, type.__dict__["__dict__"], sys.stdout, sys.version_info, sys.flags, sys.float_info,
-               sys.int_info, sys.hash_info, sys.implementation, function.__code__, type.__dict__, property(), staticmethod(len), classmethod(len),
+               sys.int_info, sys.hash_info, sys.get_asyncgen_hooks(), sys.implementation, function.__code__, type.__dict__, property(), staticmethod(len), classmethod(len),
                super(type, type), BaseException(), (lambda: sample).__closure__):  # noqa: F821
     reach(sample)
 # the types only a function makes: no name of a module leads to them (zlib's compression object had a __del__ of its own

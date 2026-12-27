@@ -1,0 +1,62 @@
+import gc
+import sys
+import weakref
+
+gc.disable()
+
+async def stream(arg):
+    yield 1
+
+class Mark:
+    def __del__(self):
+        print("frame")
+
+class Hook:
+    def __init__(self, label):
+        self.label = label
+    def __call__(self, g):
+        if self.label == "cycle":
+            events.append((self.label, g.ag_state, a() is None, b() is None))
+            saved.append(g)
+            return
+        print(self.label, g.ag_state)
+        if self.label == "first":
+            sys.set_asyncgen_hooks(None, None)
+    def __del__(self):
+        if self.label == "cycle":
+            events.append(("destroy", self.label))
+        else:
+            print("destroy", self.label)
+
+def drive(driver):
+    try:
+        driver.send(None)
+    except StopIteration:
+        pass
+
+for close in (False, True):
+    sys.set_asyncgen_hooks(Hook("first"), Hook("last"))
+    g = stream(Mark())
+    drive(g.asend(None))
+    print("started")
+    if close:
+        drive(g.aclose())
+    print("drop")
+    del g
+
+events = []
+saved = []
+hook = Hook("cycle")
+sys.set_asyncgen_hooks(None, hook)
+g = stream(None)
+drive(g.__anext__())
+hook.owner = g
+a = weakref.ref(hook)
+b = weakref.ref(g)
+sys.set_asyncgen_hooks(None, None)
+del hook, g
+gc.collect()
+print("saved", len(saved), sorted(events))
+drive(saved.pop().aclose())
+gc.collect()
+print("done")

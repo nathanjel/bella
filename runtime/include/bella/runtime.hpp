@@ -2459,6 +2459,7 @@ enum class GenState : std::uint8_t { Created, Suspended, Executing, Finished };
 constexpr int GEN_RETURNED = -1;                 // g->pc when the body has returned
 struct Generator : Object {
     bool has_origin : 1 = false;                     // in Object's tail padding; only a tracked coroutine has the extra Ref
+    bool hooks_inited : 1 = false;              // cached even when neither async generator hook was installed
     bool async_running : 1 = false;              // owns a drive, including across delegated suspensions
     bool async_closed : 1 = false;               // aclose started, even if cleanup has suspended or yielded
     bool async_yield : 1 = false;                // ASYNC_GEN_WRAP tag on the next value returned to the driver
@@ -2491,6 +2492,11 @@ Ref sys_get_coroutine_origin_tracking_depth(Obj, Args);
 Ref sys_set_coroutine_origin_tracking_depth(Obj, Args);
 Ref unawaited_hook();                            // warnings._warn_unawaited_coroutine, Unset if absent
 Ref make_coroutine(PyFunction* fn, const Code& c, Ref (*r)(Generator*), std::size_t nslots, std::size_t nints, std::size_t nerrors);
+struct AsyncGenerator : Generator {
+    using Generator::Generator;
+    Ref finalizer;                               // ag_origin_or_finalizer, held even after the frame is cleared
+};
+void init_asyncgen_hooks(AsyncGenerator* g);
 Ref make_async_generator(PyFunction* fn, const Code& c, Ref (*r)(Generator*), std::size_t nslots, std::size_t nints, std::size_t nerrors);
 struct AsyncDriver : Object {
     Ref owner;

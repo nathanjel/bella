@@ -4,6 +4,7 @@ from __future__ import annotations
 import gc
 import os
 import re
+import runpy
 import subprocess
 import sys
 import warnings
@@ -312,7 +313,206 @@ def held_arguments(model: bool) -> None:
     assert not heap.gc.tracked
 
 
+def hook_owners(model: bool) -> None:
+    """Replace both thread roots, then keep the generator through its cached hook."""
+    heap = Heap()
+    hooks = AsyncGenHooks(heap, lambda exc, prefix, gen: report(exc, prefix))
+    set_hooks = hooks.set_hooks if model else sys.set_asyncgen_hooks
+    saved: list[Any] = []
+
+    def dropped(label: str) -> None:
+        first, final = (hooks.firstiter, hooks.finalizer) if model else sys.get_asyncgen_hooks()
+        print("drop", label, first is None, final is None)
+
+    def call(label: str, g: Any) -> None:
+        print("hook", label)
+        if label == "cached":
+            incref(g)
+            saved.append(g)
+
+    class Hook:
+        def __init__(self, label: str) -> None:
+            self.label = label
+
+        def __call__(self, g: Any) -> None:
+            call(self.label, g)
+
+        def __del__(self) -> None:
+            dropped(self.label)
+
+    class CountedHook(RefObject):
+        def __call__(self, g: Any) -> None:
+            assert self.alive
+            call(self.tag, g)
+
+    cls = RefClass("Hook", attrs={"__del__": lambda obj: dropped(obj.tag)}, heap=heap, static=True)
+
+    def make(label: str) -> Any:
+        return CountedHook(cls, label) if model else Hook(label)
+
+    # Plain Python callbacks have only the host references to their roots.
+    set_hooks(Hook("host-first"), Hook("host-last"))
+    set_hooks(None, None)
+    set_hooks(make("first"), make("last"))
+    set_hooks(None, None)
+    set_hooks(make("start"), make("cached"))
+    if model:
+        g: Any = RefAsyncGenerator(hooks, None, lambda label, obj: print(label), qualname="stream")
+        incref(g)
+    else:
+        g = stream([], lambda label, obj: print(label), False)
+    drive(g.__anext__())
+    set_hooks(finalizer=None)
+    set_hooks(firstiter=None)
+    decref(g)
+    del g
+    print("kept", len(saved))
+    drive(saved[0].aclose())
+    print("closed")
+    decref(saved.pop())
+    assert not heap.gc.tracked
+
+
+def callbacks(model: bool, program: str) -> None:
+    """Run the same setter and lifetime rows as the two evaluators and C++."""
+    root = Path(__file__).resolve().parents[2]
+    rows = runpy.run_path(str(root / "pipeline/tests/async_generator_hooks/callbacks.txt"))
+    heap = Heap()
+    hooks = AsyncGenHooks(heap, lambda exc, prefix, gen: report(exc, prefix))
+
+    def create() -> RefAsyncGenerator:
+        g = RefAsyncGenerator(hooks, None, lambda label, obj: None, qualname="stream")
+        incref(g)
+        return g
+
+    def release(obj: RefObject) -> None:
+        obj.traverse()  # Visiting the cached hook must also leave it alone.
+        decref(obj)
+
+    def first(callback: Callable[[RefAsyncGenerator], object]) -> RefObject:
+        class First(RefObject):
+            __call__ = staticmethod(callback)
+
+        return First(cls, "first")
+
+    def result() -> RefObject:
+        value = RefObject(cls, "result")
+        incref(value)  # The call returns an owned reference.
+        return value
+
+    cls = RefClass("Mark", attrs={"__del__": lambda obj: print("del", obj.tag)}, heap=heap, static=True)
+    setter = hooks.set_hooks if model else sys.set_asyncgen_hooks
+    make = create if model else rows["stream"]
+    drop = release if model else rows["drop"]
+    if program == "setters":
+        get = (lambda: (hooks.firstiter, hooks.finalizer)) if model else sys.get_asyncgen_hooks
+        rows["setters"](setter, get, make, drop)
+    else:
+        # Exercise both native Python destructors and the model's explicit counts.
+        rows["lifetimes"](setter, make, drop, first if model and program != "host" else rows["make_first"],
+                          result if model and program == "counted" else rows["Result"])
+    assert not heap.gc.tracked
+
+
+def handled(model: bool, counted: bool) -> None:
+    """What sys.exception() shows to firstiter's destructor, to the destructor of a finaliser's result and to the report
+    of a failing finaliser, outside a handler and inside one: the C releases firstiter and reports the finaliser's
+    error with the error pending and in no handler of its own (review A174)."""
+    heap = Heap()
+    state = {"fail": False}
+
+    def seen() -> str:
+        return type(sys.exception()).__name__
+
+    def reported(error: BaseException | None) -> None:
+        print("report", type(error).__name__, seen())
+
+    hooks = AsyncGenHooks(heap, lambda exc, prefix, gen: reported(exc))
+
+    async def stream() -> Any:
+        yield 1
+
+    def create() -> RefAsyncGenerator:
+        g = RefAsyncGenerator(hooks, None, lambda label, obj: None, qualname="stream")
+        incref(g)
+        return g
+
+    def callback(g: Any) -> None:
+        setter(None, None)
+        if state["fail"]:
+            raise LookupError
+
+    class First:
+        __call__ = staticmethod(callback)
+
+        def __del__(self) -> None:
+            print("first destroyed", seen())
+
+    cls = RefClass("First", attrs={"__del__": lambda obj: print("first destroyed", seen())}, heap=heap, static=True)
+
+    class Counted(RefObject):
+        __call__ = staticmethod(callback)
+
+    class Result:
+        def __del__(self) -> None:
+            print("result destroyed", seen())
+
+    def last(g: Any) -> Any:
+        print("last", seen())
+        if state["fail"]:
+            raise LookupError
+        return Result()
+
+    setter = hooks.set_hooks if model else sys.set_asyncgen_hooks
+    make: Callable[[], Any] = create if model else stream
+    release: Callable[[Any], None] = decref if model else (lambda obj: None)
+    if not model:
+        sys.unraisablehook = lambda event: reported(event.exc_value)
+
+    def first_use() -> None:
+        setter(Counted(cls) if model and counted else First(), None)
+        g = make()
+        try:
+            d = g.__anext__()
+        except LookupError:
+            print("caught", seen())
+            d = g.__anext__()
+        try:
+            d.send(None)
+        except StopIteration:
+            pass
+        release(d)
+        release(g)
+
+    def finalised() -> None:
+        setter(None, last)
+        g = make()
+        d = g.__anext__()
+        try:
+            d.send(None)
+        except StopIteration:
+            pass
+        release(d)
+        del d
+        setter(None, None)
+        release(g)
+        del g
+        print("after", seen())
+
+    for attempt in (first_use, finalised):
+        for state["fail"] in (False, True):
+            print(attempt.__name__, "outside", state["fail"])
+            attempt()
+            try:
+                raise ValueError
+            except ValueError:
+                print(attempt.__name__, "inside", state["fail"])
+                attempt()
+    assert not heap.gc.tracked
+
+
 def probes(model: bool) -> None:
+    hook_owners(model)
     held_arguments(model)
     for cycle in (False, True):
         for action in ("untouched", "suspended", "pause"):
@@ -366,6 +566,24 @@ def test_cleanup_sweep() -> None:
     assert trace("sweep", "cpython") == trace("sweep", "model")
 
 
+def test_hook_setters() -> None:
+    assert trace("setters", "cpython") == trace("setters", "model")
+
+
+def test_hook_results() -> None:
+    expected = trace("lifetimes", "cpython")
+    assert expected == trace("host", "model")
+    assert expected == trace("lifetimes", "model")
+    assert expected == trace("counted", "model")
+
+
+def test_handled_exception() -> None:
+    expected = trace("handled", "cpython")
+    assert len(expected) == 26 and "report LookupError ValueError" in expected, expected
+    assert expected == trace("handled", "model")
+    assert expected == trace("handled-counted", "model")
+
+
 if __name__ == "__main__":
     gc.disable()
     sys.unraisablehook = unraisable
@@ -374,5 +592,12 @@ if __name__ == "__main__":
     if len(sys.argv) == 1:
         test_cleanup()
         test_cleanup_sweep()
+        test_hook_setters()
+        test_hook_results()
+        test_handled_exception()
+    elif sys.argv[1] in ("setters", "lifetimes", "host", "counted"):
+        callbacks(sys.argv[2] == "model", sys.argv[1])
+    elif sys.argv[1] in ("handled", "handled-counted"):
+        handled(sys.argv[2] == "model", sys.argv[1] == "handled-counted")
     else:
         (probes if sys.argv[1] == "probes" else sweep)(sys.argv[2] == "model")

@@ -1,0 +1,12 @@
+{
+ "case": "C-9-29_async_generator_hooks.py",
+ "clause": "C-9-29",
+ "spec": "section 9",
+ "status": "P1",
+ "source": "Python/sysmodule.c and Objects/genobject.c (async_gen_init_hooks, gen_finalize)",
+ "recorded_with": "3.15.2",
+ "authoritative": true,
+ "stdout": "asyncgen_hooks True True True True True True\ncalling next\nfirst async_generator\nmade\ndone 1\nfinish\nclosing next\ntoken pause\nreply go\nclosed next\ndone None\ndropped\ncalling send\nfirst async_generator\nmade\ndone 1\nfinish\nclosing send\ntoken pause\nreply go\nclosed send\ndone None\ndropped\ncalling throw\nfirst async_generator\nmade\nthrown\ndropped\ncalling close\nfirst async_generator\nmade\ndone None\ndropped\nfail\ncaught\ndone 1\nfinish\nclosing retry\ntoken pause\nreply go\nclosed retry\ndone None\nsaved 0\ndone 1\nkeep\nsaved 1\ndone 2\nclosing saved\ntoken pause\nreply go\nclosed saved\ndone None\ndone 1\nunraisable UnraisableHookArgs ArithmeticError ArithmeticError traceback True\nreset True\n",
+ "stderr": "",
+ "exit_code": 0
+}

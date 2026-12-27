@@ -63,8 +63,7 @@ EXCLUDED = {
     "sys:getrefcount": "E-05",
     "sys:path_hooks": "E-04", "sys:set_lazy_imports": "E-04", "sys:set_lazy_imports_filter": "E-04",
     "sys:lazy_modules": "D-30",
-    # Question 76 (spec v0.69): the interactive interpreter's, instrumentation that is not tracing, CPython's internals, and the
-    # hooks of the async milestone
+    # Question 76 (spec v0.69): the interactive interpreter's, instrumentation that is not tracing, CPython's internals
     "sys:__interactivehook__": "E-01", "sys:_baserepl": "E-01",
     **{f"sys:{name}": "E-03" for name in ("addaudithook", "activate_stack_trampoline", "deactivate_stack_trampoline",
                                           "is_stack_trampoline_active", "is_remote_debug_enabled", "remote_exec")},
@@ -72,11 +71,14 @@ EXCLUDED = {
                                           "_clear_type_cache", "_clear_internal_caches", "_debugmallocstats", "_dump_tracelets")},
     # Question 113 (spec v1.08): two numbers of CPython's own storage
     "bytearray:__alloc__": "E-05", **{f"{scope}:__vectorcalloffset__": "E-05" for scope in GETTERS},
-    **{f"sys:{name}": "[P2+]" for name in ("get_asyncgen_hooks", "set_asyncgen_hooks")},
 }
-# A name of the baseline that a compiled program can read, with what the read prints. None today: `frame:__doc__`,
-# `code:replace`, `builtins:aiter` and `builtins:anext` were such rows and left the list as the runtime got them.
-READS: dict[str, str] = {}
+# Readable names, including those that have left the baseline. For code.replace only the call
+# can decide whether this is an allowed copy (test_types_coroutine).
+READS = {
+    "frame:__doc__": "read NoneType\n",
+    **{name: "read builtin_function_or_method\n" for name in ("code:replace", "builtins:aiter", "builtins:anext",
+                                                                "sys:get_asyncgen_hooks", "sys:set_asyncgen_hooks")},
+}
 NOT_YET = "(CPython has it; the runtime does not yet)"
 
 
@@ -96,6 +98,7 @@ def test_each_name_stops_with_its_exclusions_words() -> None:
         names = rows()
         assert len(names) >= len(EXCLUDED) > 0, len(names)   # the baseline was read: every exclusion's name is a row (below)
         assert set(EXCLUDED) <= set(names), sorted(set(EXCLUDED) - set(names))   # an exclusion's name the runtime now has
+        names.extend(sorted(READS.keys() - set(names)))
         env = {**os.environ, "PYTHONHASHSEED": "0"}
 
         def both(row: str) -> tuple[subprocess.CompletedProcess[str], subprocess.CompletedProcess[str]]:
