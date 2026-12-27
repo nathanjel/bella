@@ -1,0 +1,156 @@
+import _json
+import codecs
+import json.decoder
+import sys
+import warnings
+
+
+class Answer:
+    def __bool__(self):
+        print("truth", end=" ")
+        return True
+
+
+class Meta(type):
+    def __subclasscheck__(cls, other):
+        print("check", other is cls, end=" ")
+        if mode == "error":
+            raise LookupError
+        if mode == "object":
+            return Answer()
+        return mode == "true"
+
+
+def generate(value):
+    yield
+    return value
+
+
+async def wait():
+    pass
+
+
+def escape(e):
+    raise e
+
+
+def sweep(meta):
+    class E(Exception, metaclass=meta):
+        def __new__(cls, *args):
+            if redirect and (not args or isinstance(args[0], str)):
+                return foreign
+            return Exception.__new__(cls, *args)
+
+    class Sub(E):
+        pass
+
+    class W(Warning, metaclass=meta):
+        def __new__(cls, *args):
+            if redirect and args and isinstance(args[0], str):
+                return foreign
+            return Warning.__new__(cls, *args)
+
+    class SubW(W):
+        pass
+
+    class Exit(SystemExit, metaclass=meta):
+        pass
+
+    class Stop(StopIteration, metaclass=meta):
+        pass
+
+    class SubStop(Stop):
+        pass
+
+    json.decoder.JSONDecodeError = E
+    paths = ("instance", "escape", "class", "from", "class_from", "reraise",
+             "warn", "category", "strict", "json", "exit", "exit_tuple", "return", "stop", "group", "member")
+    paths += tuple(driver + "_" + form for driver in ("gen", "coro")
+                   for form in ("class", "instance", "triple"))
+    for different in (False, True):
+        for path in paths:
+            # A prelude's raise sees only the constructed instance. Redirects
+            # from an explicit warning category or JSONDecodeError need the
+            # original class as well (reported separately).
+            if different and path in ("category", "json"):
+                continue
+            print(mode, different, path, end=" ")
+            redirect = False
+            foreign = KeyError()
+            e = Sub() if different else E()
+            if path == "warn":
+                e = SubW() if different else W()
+            if path == "exit":
+                e = Exit(7) if different else SystemExit(7)
+            if path in ("stop", "return"):
+                e = SubStop() if different else Stop()
+            redirect = different and path in ("class", "class_from", "gen_class", "coro_class")
+            cause = OSError()
+            try:
+                if path == "instance":
+                    raise e
+                if path == "escape":
+                    escape(e)
+                if path == "class":
+                    raise E
+                if path == "from":
+                    raise (Sub if different else E)("arg") from cause
+                if path == "class_from":
+                    raise E from cause
+                if path == "reraise":
+                    try:
+                        raise e
+                    except BaseException:
+                        raise
+                if path == "warn":
+                    warnings.warn(e)
+                if path == "category":
+                    warnings.warn("bad", W)
+                if path == "strict":
+                    codecs.strict_errors(e)
+                if path == "json":
+                    _json.scanstring('"', 1)
+                if path == "exit":
+                    sys.exit(e)
+                if path == "exit_tuple":
+                    pair = (e, 1)
+                    try:
+                        sys.exit(pair)
+                    except SystemExit as status:
+                        print(status.args is pair, status.code is pair, end=" ")
+                        raise
+                if path == "return":
+                    g = generate(e)
+                    next(g)
+                    next(g)
+                if path == "stop":
+                    g = generate(None)
+                    next(g)
+                    g.throw(e)
+                if path in ("group", "member"):
+                    try:
+                        raise ExceptionGroup("eg", [e])
+                    except ExceptionGroup as eg:
+                        if path == "group":
+                            raise
+                        raise eg.exceptions[0]
+                if path.startswith(("gen_", "coro_")):
+                    driver = generate(None) if path.startswith("gen_") else wait()
+                    if path.endswith("_class"):
+                        driver.throw(E)
+                    elif path.endswith("_instance"):
+                        driver.throw(e)
+                    else:
+                        driver.throw(E, e, None)
+            except BaseException as ex:
+                print(type(ex).__name__, ex is e, ex is foreign, ex.args == (e,),
+                      type(ex.args[0]).__name__ if ex.args else "-", ex.__cause__ is cause,
+                      ex.__cause__ is e, isinstance(ex, ExceptionGroup) and ex.exceptions[0] is e)
+            else:
+                print("returned")
+
+
+warnings.simplefilter("error")
+warnings.simplefilter("ignore", DeprecationWarning)
+for mode in ("absent", "true", "false", "object", "error"):
+    sweep(type if mode == "absent" else Meta)

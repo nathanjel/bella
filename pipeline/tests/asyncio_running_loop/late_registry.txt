@@ -1,0 +1,73 @@
+import sys, os, weakref
+
+which, name = sys.argv[1:]
+
+
+def emit(msg, write=os.write):
+    write(1, (msg + "\n").encode())
+
+
+class Cache:
+    def __getattr__(self, n):
+        if n.startswith("__"):
+            raise AttributeError
+        return None
+
+
+class Registry:
+    def add(self, x):
+        self.x = x
+
+    def discard(self, x):
+        pass
+
+    def __iter__(self):
+        return iter(())
+
+
+class Fake:
+    WeakSet = Registry
+
+
+if which == "late":
+    for n in (
+        "asyncio",
+        "asyncio.events",
+        "asyncio.base_futures",
+        "asyncio.exceptions",
+        "asyncio.base_tasks",
+        "asyncio.coroutines",
+        "traceback",
+    ):
+        sys.modules[n] = Cache()
+    sys.modules["weakref"] = Fake()
+import _asyncio as a
+
+loop = object()
+task = object()
+args = ()
+if name in ("all_tasks", "current_task", "_set_running_loop"):
+    args = (loop,)
+if name.startswith(("_register", "_unregister")):
+    args = (task,)
+if name.startswith(("_enter", "_leave", "_swap", "future_")):
+    args = (loop, task)
+
+
+class Token:
+    def __del__(self, fn=getattr(a, name), args=args, out=emit, kind=type, base=BaseException):
+        out("enter")
+        try:
+            r = fn(*args)
+        except base as e:
+            out(kind(e).__name__)
+        else:
+            out("returned " + kind(r).__name__)
+        out("leave")
+
+
+if which == "late":
+    a._register_task(Token())
+else:
+    a._set_running_loop(Token())
+emit("end")

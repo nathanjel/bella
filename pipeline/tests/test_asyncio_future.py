@@ -33,7 +33,7 @@ CALLS = ("policy", "debug", "stack", "repr", "soon", "late", "tail", "copy", "eq
          "handler", "exception", "reenter", "throw_check", "cancel_empty", "cancel_make", "cancel_exception", "cancel_wrap")
 
 
-@pytest.mark.parametrize("name", ["binding", "calls", "delivery"])
+@pytest.mark.parametrize("name", ["binding", "calls", "delivery", "note", "throw", "restart"])
 def test_native_future(tmp_path: Path, name: str) -> None:
     program = tmp_path / "prog.py"
     source = (HERE / f"{name}.txt").read_text(encoding="utf-8").replace("SITES", repr(CALLS))

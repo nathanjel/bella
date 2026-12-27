@@ -45,11 +45,15 @@ ClassObject* builtin_type(const char* name, std::vector<ClassObject*> bases) {
     return c;
 }
 
+// The same pointer as types().type, without a lazy initialization check on each raise.
+static ClassObject* type_metaclass;
+
 Types& types() {
     static Types t = [] {
         Types x{};
         x.object = builtin_type("object", {});
         x.type = builtin_type("type", {x.object});
+        type_metaclass = x.type;
         x.int_ = builtin_type("int", {x.object});
         x.bool_ = builtin_type("bool", {x.int_});
         x.float_ = builtin_type("float", {x.object});
@@ -1703,22 +1707,36 @@ Ref instantiate(Obj cls) {
 }
 }  // namespace
 
+[[noreturn]] void raise_exception_object(Obj cls, Obj value);  // generator.cpp: _PyErr_SetObject
+
 static Ref normalize_raise(Obj value, Obj cause, bool has_cause) {
     // do_raise: the exception made or taken first, then the cause: an exception class is called,
     // an instance taken, None clears it; anything else is a TypeError. Either way the cause sets
     // __suppress_context__ (PyException_SetCause).
-    Ref exc;
-    if (is_exception_class(value)) exc = instantiate(value);
-    else if (is_exception_instance(value)) exc = Ref::share(value);
-    else raise_new("TypeError", "exceptions must derive from BaseException");
-    if (has_cause) {
+    auto set_cause = [](Obj exc, Obj cause) {
         Ref fixed;
         if (is_exception_class(cause)) fixed = instantiate(cause);
         else if (is_exception_instance(cause)) fixed = Ref::share(cause);
         else if (cause != None()) raise_new("TypeError", "exception causes must derive from BaseException");
-        set_exception_field(exc.get(), "__suppress_context__", boolean(true));
-        set_exception_field(exc.get(), "__cause__", fixed.get());
+        set_exception_field(exc, "__suppress_context__", boolean(true));
+        set_exception_field(exc, "__cause__", fixed.get());
+    };
+    if (is_exception_class(value)) {
+        Ref exc = instantiate(value);
+        if (has_cause) set_cause(exc.get(), cause);
+        // __new__ can answer with another exception. do_raise retains
+        // the requested type even when the value has a different one.
+        if (exc.get().object()->cls != value.object() || value.object()->cls != type_metaclass) [[unlikely]]
+            raise_exception_object(value, exc.get());
+        return exc;
     }
+    if (!is_exception_instance(value)) raise_new("TypeError", "exceptions must derive from BaseException");
+    Ref exc = Ref::share(value);
+    if (has_cause) set_cause(value, cause);
+    // PyObject_IsSubclass is trivial for the same class with exact type.
+    // The local handler also catches a real throw on the slow path.
+    if (value.object()->cls->cls != type_metaclass) [[unlikely]]
+        raise_exception_object({}, value);
     return exc;
 }
 void raise_type(Obj value, Obj cause, bool has_cause) {

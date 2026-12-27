@@ -26,7 +26,8 @@ namespace bella {
 
 void clear_asyncio_thread();                     // asyncio.cpp
 void clear_asyncio_tasks();
-void clear_asyncio_caches();
+void finalize_asyncio_caches();
+[[noreturn]] void raise_exception_object(Obj cls, Obj value);  // generator.cpp: _PyErr_SetObject
 
 namespace {
 int& recursion_depth() { return detail::recursion_depth_v; }   // runtime.hpp's, which FrameGuard counts inline
@@ -2334,18 +2335,14 @@ Ref sys_exit(Obj, Args a) {
     clinic(a, "exit", "sys.exit", 0, 1);
     Obj status = a.npos == 1 ? a.pos(0) : None();
     Obj cls = Obj::of(exception_class("SystemExit"));
-    Ref exc;
-    if (status == None()) {
-        exc = invoke(cls, std::initializer_list<Obj>{});
-    } else if (is_kind(status, Kind::Tuple)) {
+    if (is_kind(status, Kind::Tuple)) {
         auto& items = static_cast<Tuple*>(status.object())->items;
-        exc = invoke(cls, Args{items.data(), items.size()});
+        Ref exc = invoke(cls, Args{items.data(), items.size()});
         set_exception_field(exc.get(), "args", status);   // _PyErr_CreateException calls with the tuple itself: it is args, and code when it has more than one
         if (items.size() > 1) set_exception_field(exc.get(), "code", status);
-    } else {
-        exc = invoke(cls, {status});
+        raise(exc.get());
     }
-    raise(exc.get());
+    raise_exception_object(cls, status);
 }
 
 Module* make_sys(int argc, char** argv) {
@@ -4665,6 +4662,8 @@ void finalize_at_exit(const std::unordered_set<Module*>& runtime_own, int& statu
         }
     }
     collect_at_exit();
+    // finalize_modules can find a module cycle while builtins are intact.
+    finalize_asyncio_caches();
     dump_gc_shutdown_stats();                    // _PyGC_DumpShutdownStats, "before it's too late" for the warnings (RL-923)
     // finalize_modules_clear_weaklist: the modules still alive, last imported first, but builtins and sys, each held while its
     // names are set to None (_PyModule_Clear: a namespace a collection took is no more). A built-in module's prelude runs in a
@@ -4724,13 +4723,13 @@ void finalize_at_exit(const std::unordered_set<Module*>& runtime_own, int& statu
     release_state("_struct", {"_cache"});
     clear_asyncio_tasks();
     collect_at_exit();
-    clear_asyncio_caches();
     release_gc_lists();
     release_state("gc", {"garbage", "callbacks"});
     release_state("_warnings", {"filters", "_onceregistry", "_defaultaction", "_state"});
     // interpreter_clear's last steps: PyDict_Clear(interp->sysdict) (Python/pystate.c:924), after the last collection, so what
     // a late finaliser stored in sys goes now, by its count (RL-987)
     dict_clear(sys->dict);
+    finalize_asyncio_caches();
 }
 
 // _Py_HandleSystemExitAndKeyboardInterrupt: the exit status a SystemExit asks for: its `code`

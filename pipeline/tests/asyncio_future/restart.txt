@@ -1,0 +1,59 @@
+import _asyncio as api
+import warnings
+
+warnings.simplefilter("ignore", DeprecationWarning)
+
+
+class Loop:
+    def get_debug(self):
+        return False
+
+
+class Watch(api.Future):
+    def __del__(self):
+        print("detach", count)
+
+
+class Meta(type):
+    def __subclasscheck__(cls, other):
+        global count, active
+        if not active:
+            return True
+        count += 1
+        if count == limit:
+            return False
+        active = False
+        try:
+            raise Inner()
+        finally:
+            active = True
+
+
+class Inner(Exception, metaclass=Meta):
+    pass
+
+
+def gen():
+    yield
+
+
+async def coro():
+    pass
+
+
+for limit in (1, 2, 31, 32, 33):
+    for name in ("future", "gen", "coro"):
+        count = 0
+        active = True
+        it = iter(Watch(loop=Loop())) if name == "future" else gen() if name == "gen" else coro()
+        try:
+            it.throw(Inner, Inner(), None)
+        except BaseException as ex:
+            print(
+                limit,
+                name,
+                count,
+                type(ex).__name__,
+                len(ex.args),
+                ex.__traceback__.tb_next is None,
+            )

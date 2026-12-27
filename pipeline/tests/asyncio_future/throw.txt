@@ -1,0 +1,128 @@
+import asyncio, warnings, sys
+
+warnings.simplefilter("ignore", DeprecationWarning)
+
+
+class Loop:
+    def get_debug(self):
+        return False
+
+
+class Watch(asyncio.Future):
+    def __del__(self):
+        print("detach", err.__traceback__ is old)
+        err.__traceback__ = None
+
+
+class Redirect(Exception):
+    def __new__(cls, *args):
+        print("make", len(args))
+        if args and isinstance(args[0], KeyError) and mode == "second":
+            raise ArithmeticError
+        return KeyError()
+
+
+class Fail(Exception):
+    def __new__(cls, *args):
+        print("fail", len(args))
+        raise LookupError
+
+
+class M(type):
+    def __subclasscheck__(cls, t):
+        print("check", t.__name__)
+        if mode == "reject":
+            return False
+        raise OSError
+
+
+class E(Exception, metaclass=M):
+    pass
+
+
+class Probe(type):
+    def __subclasscheck__(cls, t):
+        if active:
+            print("restart")
+            raise AttributeError
+        return True
+
+
+class Inner(Exception, metaclass=Probe):
+    pass
+
+
+class Restart(Exception):
+    def __new__(cls, *a):
+        global active
+        active = False
+        try:
+            raise Inner()
+        finally:
+            active = True
+
+
+def trace():
+    try:
+        raise RuntimeError
+    except RuntimeError as t:
+        return t.__traceback__
+
+
+old = trace()
+tb = trace()
+for mode in (
+    "instance",
+    "class",
+    "redirect",
+    "second",
+    "fail",
+    "reject",
+    "checkfail",
+    "restart",
+    "wrong",
+    "badval",
+    "badtb",
+    "warning",
+):
+    for n in (1, 2, 3):
+        err = ValueError()
+        err.__traceback__ = old
+        val = None
+        target = err
+        if mode == "class":
+            target = ValueError
+            val = err
+        if mode in ("redirect", "second"):
+            target = Redirect
+            val = (1, 2)
+        if mode == "fail":
+            target = Fail
+            val = 3
+        if mode == "restart":
+            target = Restart
+        if mode in ("reject", "checkfail"):
+            target = E
+            val = err
+        if mode == "wrong":
+            target = 42
+        if mode == "badval":
+            val = 1
+        args = (target, val, tb if mode != "badtb" else 1)[:n]
+        print(mode, n)
+        it = iter(Watch(loop=Loop()))
+        if mode == "warning":
+            warnings.simplefilter("error", DeprecationWarning)
+        try:
+            it.throw(*args)
+        except BaseException as e:
+            tail = e.__traceback__.tb_next
+            print(
+                type(e).__name__,
+                e is err,
+                tail is old,
+                tail is tb,
+                tail is None,
+                next(it, None) is None,
+            )
+        it.close()

@@ -200,6 +200,34 @@ Ref create_exception(Obj typ, Obj val) {
     }
     return made;
 }
+// PyErr_NormalizeException, shared by gen_set_exception and FutureIter_throw.
+// A failed check or construction replaces the input triple and restarts.
+// A missing traceback leaves the previous one in force (errors.c:470).
+Ref normalize_throw(Obj& typ, Obj val, Ref& saved_tb) {
+    Ref failure;
+    for (int depth = 1; ; ++depth) {
+        try {
+            if (!val.is_unset() && is_exception_instance(val) && object_issubclass(Obj::of(type_of(val)), typ)) {
+                typ = Obj::of(type_of(val));
+                return Ref::share(val);
+            }
+            return create_exception(typ, val);
+        } catch (const PyError& e) {
+            if (depth == 32) {                   // Py_NORMALIZE_RECURSION_LIMIT
+                try {
+                    raise_new("RecursionError", "maximum recursion depth exceeded while normalizing an exception");
+                } catch (const PyError& limit) {
+                    failure = limit.exc;
+                }
+            } else {
+                failure = e.exc;
+            }
+            val = failure.get();
+            typ = Obj::of(type_of(val));
+            if (Obj tb = traceback_of(val); !tb.is_unset()) saved_tb = Ref::share(tb);
+        }
+    }
+}
 // gen_set_exception: what throw(typ, val, tb) raises in the generator. What cannot be thrown fails here, in the caller, and
 // the generator stays where it was: a third argument that is no traceback, an instance with a value beside it, what is no
 // exception. A class is made of the value as PyErr_NormalizeException makes it (the value itself when it is an instance of
@@ -207,21 +235,18 @@ Ref create_exception(Obj typ, Obj val) {
 Ref exception_of(Obj typ, Obj val = Obj{}, Obj tb = Obj{}) {
     if (!tb.is_unset() && tb == None()) tb = Obj{};
     if (!tb.is_unset() && !is_kind(tb, Kind::Traceback)) raise_new("TypeError", "throw() third argument must be a traceback object");
-    Ref exc;
+    Ref exc, saved_tb;
     if (is_exception_class(typ)) {
-        try {
-            // PyObject_IsSubclass, so a metaclass's __subclasscheck__ is asked, and what it raises is what is thrown (RL-479)
-            if (!val.is_unset() && is_exception_instance(val) && object_issubclass(Obj::of(type_of(val)), typ))
-                exc = Ref::share(val);
-            else
-                exc = create_exception(typ, val);
-            // PyErr_Restore: a value that is not of the class itself is given to the class once more. That is the first
-            // making's result when the class's __new__ answers with another class's instance (RL-480); a value that came
-            // as an instance of a subclass has made its own class the type, and is left
-            if (Obj::of(type_of(exc.get())) != typ && (val.is_unset() || exc.get() != val)) exc = create_exception(typ, exc.get());
-        } catch (const PyError& e) {
-            if (!tb.is_unset() && traceback_of(e.exc.get()).is_unset()) set_exception_field(e.exc.get(), "__traceback__", tb);
-            return e.exc;
+        exc = normalize_throw(typ, val, saved_tb);
+        if (!saved_tb.get().is_unset()) tb = saved_tb.get();
+        // PyErr_Restore can construct again (RL-480). A failure here
+        // goes straight into the generator, without a normalization restart.
+        if (Obj::of(type_of(exc.get())) != typ) {
+            try {
+                exc = create_exception(typ, exc.get());
+            } catch (const PyError& e) {
+                return e.exc;
+            }
         }
     } else if (is_exception_instance(typ)) {
         if (!val.is_unset() && val != None()) raise_new("TypeError", "instance exception may not have a separate value");
@@ -764,13 +789,20 @@ Ref task_send(Obj coro, bool& returned) {
     try {
         fixed = create_exception(cls, value);
     } catch (const PyError& e) {
-        std::string args = "<unknown>";
         try {
-            args = name_arg(repr_of(value).get())->text;
-        } catch (const PyError&) {}
-        try {
-            add_note(e.exc.get(), "Normalization failed: type=" + static_cast<ClassObject*>(cls.object())->name +
-                                  " args=" + args);
+            std::string note;
+            {
+                Ref args;
+                try {
+                    args = repr_of(value);
+                } catch (const PyError&) {
+                    args = str_new("<unknown>");
+                }
+                // %S calls PyObject_Str even on a str subclass returned by repr.
+                note = "Normalization failed: type=" + static_cast<ClassObject*>(cls.object())->name +
+                       " args=" + name_arg(str_of(args.get()).get())->text;
+            }
+            add_note(e.exc.get(), note);
         } catch (const PyError&) {}              // errors.c keeps the original failure
         rethrow(e);
     }
@@ -788,18 +820,7 @@ Ref future_throw_exception(Args a, Obj& future) {
     if (tb != None() && !is_kind(tb, Kind::Traceback)) raise_new("TypeError", "throw() third argument must be a traceback");
     Ref exc, saved_tb;
     if (is_exception_class(typ)) {
-        try {
-            if (is_exception_instance(val) && object_issubclass(Obj::of(type_of(val)), typ)) {
-                typ = Obj::of(type_of(val));
-                exc = Ref::share(val);
-            } else {
-                exc = create_exception(typ, val);
-            }
-        } catch (const PyError& e) {
-            exc = e.exc;
-            typ = Obj::of(type_of(exc.get()));
-            saved_tb = Ref::share(traceback_of(exc.get()));
-        }
+        exc = normalize_throw(typ, val, saved_tb);
     } else if (is_exception_instance(typ)) {
         if (val != None()) raise_new("TypeError", "instance exception may not have a separate value");
         exc = Ref::share(typ);

@@ -1,0 +1,41 @@
+import _asyncio as api
+import os
+import sys
+
+
+def emit(text, write=os.write):
+    write(1, (text + "\n").encode())
+
+
+name = sys.argv[1]
+loop = object()
+task = object()
+args = ()
+if name in ("all_tasks", "current_task", "_set_running_loop"):
+    args = (loop,)
+if name.startswith(("_register", "_unregister")):
+    args = (task,)
+if name.startswith(("_enter", "_leave", "_swap", "future_")):
+    args = (loop, task)
+
+
+class Late:
+    def __del__(self, fn=getattr(api, name), args=args, out=emit, kind=type, base=BaseException):
+        out("enter")
+        try:
+            result = fn(*args)
+        except base as err:
+            out(kind(err).__name__)
+        else:
+            out("returned " + kind(result).__name__)
+        out("leave")
+
+
+class Early:
+    def __del__(self, mod=sys, late=Late, out=emit):
+        out("early")
+        mod.late = late()
+
+
+api._set_running_loop(Early())
+emit("end")

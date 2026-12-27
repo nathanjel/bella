@@ -1,0 +1,76 @@
+import _asyncio as api
+import os
+import sys
+
+
+def emit(text, write=os.write):
+    write(1, (text + "\n").encode())
+
+
+class Loop:
+    def get_debug(self):
+        return False
+
+    def call_soon(self, callback, *, context):
+        self.callback = callback
+
+
+async def work(loop, current=api.current_task, out=emit):
+    if current(loop) is loop.task:
+        out("current")
+    return 17
+
+
+async def observe(task):
+    return await task
+
+
+class Late:
+    def __del__(self, out=emit, task=api.Task, tasks=api.all_tasks, current=api.current_task,
+                put=api._set_running_loop, make=work, watch=observe, new_loop=Loop,
+                base=BaseException, kind=type, stop=StopIteration):
+        out("late")
+        loop = new_loop()
+        put(loop)
+        try:
+            for cancel in (False, True):
+                loop.task = t = task(make(loop), loop=loop)
+                if t in tasks(loop) and current(loop) is None:
+                    out("registered")
+                try:
+                    t.result()
+                except base as err:
+                    out(kind(err).__name__)
+                if cancel and t.cancel():
+                    out("cancel")
+                loop.callback()
+                if t not in tasks(loop) and current(loop) is None:
+                    out("done")
+                try:
+                    if t.result() == 17:
+                        out("result")
+                except base as err:
+                    out(kind(err).__name__)
+                try:
+                    watch(t).send(None)
+                except stop as result:
+                    if result.value == 17:
+                        out("awaited")
+                except base as err:
+                    out(kind(err).__name__)
+                del loop.task, loop.callback
+        except base as err:
+            out(kind(err).__name__)
+        finally:
+            put(None)
+        out("leave")
+
+
+class Early:
+    def __del__(self, mod=sys, late=Late, out=emit):
+        out("early")
+        mod.late = late()
+
+
+api._set_running_loop(Early())
+emit("end")

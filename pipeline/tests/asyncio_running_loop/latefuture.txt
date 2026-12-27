@@ -1,0 +1,60 @@
+import os, sys, weakref
+
+
+def emit(msg, write=os.write):
+    write(1, (msg + "\n").encode())
+
+
+class Cache:
+    InvalidStateError = LookupError
+    CancelledError = KeyError
+
+    def __getattr__(self, n):
+        if n.startswith("__"):
+            raise AttributeError
+        return None
+
+
+class Registry:
+    def add(self, x):
+        self.x = x
+
+
+class Fake:
+    WeakSet = Registry
+
+
+for n in (
+    "asyncio",
+    "asyncio.events",
+    "asyncio.base_futures",
+    "asyncio.exceptions",
+    "asyncio.base_tasks",
+    "asyncio.coroutines",
+    "traceback",
+):
+    sys.modules[n] = Cache()
+sys.modules["weakref"] = Fake()
+import _asyncio as a
+
+
+class Loop:
+    def get_debug(self):
+        return False
+
+
+class Token:
+    def __del__(self, out=emit, kind=type, base=BaseException):
+        out("enter")
+        try:
+            self.f.result()
+        except base as e:
+            out(kind(e).__name__)
+        out("leave")
+
+
+x = Token()
+x.f = a.Future(loop=Loop())
+a._register_task(x)
+del x
+emit("end")

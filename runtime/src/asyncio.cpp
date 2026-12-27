@@ -167,7 +167,7 @@ struct Future {
         throw ModelError("Future without _asyncio state");
     }
     [[noreturn]] void invalid(const char* msg = "invalid state") const {
-        raise(invoke(module().invalid_state_error.get(), {str_new(msg).get()}).get());
+        raise_exception_object(module().invalid_state_error.get(), str_new(msg).get());
     }
     void pending() const {
         ensure();
@@ -1118,7 +1118,7 @@ Ref task_step_impl(Task t, Obj exc) {
         auto task = task_repr_text(t.self);
         auto error = task_repr_text(exc.is_unset() ? None() : exc);
         Ref msg = str_new("__step(): already done: " + task + " " + error);
-        raise(invoke(s.invalid_state_error.get(), {msg.get()}).get());
+        raise_exception_object(s.invalid_state_error.get(), msg.get());
     }
     Ref cancel;
     if (!t.must_cancel().is_unset()) {
@@ -1278,31 +1278,30 @@ void clear_asyncio_tasks() {
     }
 }
 
-// module_clear. A task in the last collection can still use the weak
-// registry and the cached policy getter.
-void clear_asyncio_caches() {
-    auto& modules = states();
-    while (!modules.empty()) {
-        auto node = modules.extract(modules.begin());
-        auto& s = node.mapped();
-        s.package = Ref{};
-        s.extract_stack = Ref{};
-        s.future_repr = Ref{};
-        s.get_event_loop_policy = Ref{};
-        s.iscoroutine = Ref{};
-        s.task_get_stack = Ref{};
-        s.task_print_stack = Ref{};
-        s.task_repr = Ref{};
-        s.invalid_state_error = Ref{};
-        s.cancelled_error = Ref{};
-        s.non_asyncio_tasks = Ref{};
-        // Registrations made in the last round have no further collection.
-        Obj eager = s.non_asyncio_eager_tasks.get();
-        if (!eager.is_unset() && static_cast<SetObject*>(eager.object())->used)
-            s.non_asyncio_eager_tasks.release();
-        s.coroutine_types = Ref{};
-        s.context_kwname = Ref{};
+// A late finalizer can still use every cache, including the weak registry
+// from a finalizer of one of its members. Keep the module intact (D-19).
+// Run the collector's finalizer pass for what only these cache references
+// hold (D-07), in module_clear order. The trial discounts exactly those
+// references and restores the counts before any program code runs.
+void finalize_asyncio_caches() {
+    std::vector<Object*> roots;
+    for (auto& [module, s] : states()) {
+        for (auto* cache : {&s.package, &s.extract_stack, &s.future_repr, &s.get_event_loop_policy,
+                            &s.iscoroutine, &s.task_get_stack, &s.task_print_stack, &s.task_repr,
+                            &s.invalid_state_error, &s.cancelled_error, &s.non_asyncio_tasks,
+                            &s.coroutine_types, &s.context_kwname})
+            detail::visit(cache->get(), roots);
     }
+    if (roots.empty()) return;
+    detail::GcList unreachable;
+    for (auto* root : roots) --root->refs;
+    detail::trial_deletion<true>(roots, unreachable);
+    for (auto* root : roots) ++root->refs;
+    auto& gc = detail::collector();
+    gc.collecting = true;
+    detail::finalize_garbage(unreachable);
+    detail::list_release(unreachable);
+    gc.collecting = false;
 }
 
 void fill_asyncio(Module* m) {

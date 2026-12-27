@@ -1,0 +1,36 @@
+import os, sys, asyncio
+
+
+def emit(msg, write=os.write):
+    write(1, (msg + "\n").encode())
+
+
+class Loop:
+    def get_debug(self):
+        return False
+
+
+class Late:
+    def __init__(self):
+        self.f = asyncio.Future(loop=Loop())
+
+    def __del__(self, out=emit, kind=type, base=BaseException):
+        out("late")
+        try:
+            self.f.result()
+        except base as e:
+            out(kind(e).__name__)
+        out("leave")
+
+
+class Early:
+    def __init__(self):
+        self.late = Late()
+
+    def __del__(self, out=emit, mod=sys):
+        out("early")
+        mod.late = self.late
+
+
+asyncio.events._set_running_loop(Early())
+emit("end")

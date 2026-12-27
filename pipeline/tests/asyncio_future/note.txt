@@ -1,0 +1,216 @@
+import sys, weakref
+
+
+class Token:
+    def __init__(self, n):
+        self.n = n
+
+    def __del__(self):
+        print("drop", self.n)
+
+
+class Result(Token):
+    def __bool__(self):
+        print("truth")
+        if mode == "badtruth":
+            raise IndexError
+        return mode in ("accept", "other_yes")
+
+
+class Method(Token):
+    def __call__(self, t):
+        print("check", t.__name__)
+        if mode == "raises":
+            raise KeyError
+        return Result("answer")
+
+
+class Meta(type):
+    @property
+    def __subclasscheck__(cls):
+        return Method("method")
+
+
+class Text(str):
+    def __str__(self):
+        print("str")
+        if mode == "badstr":
+            raise ZeroDivisionError
+        return "override"
+
+    def __del__(self):
+        print("drop text")
+
+
+class Failure(Exception, metaclass=Meta):
+    def __repr__(self):
+        print("repr")
+        if mode == "badrepr":
+            raise LookupError
+        if mode in ("text", "badstr"):
+            return Text("failure")
+        return "failure"
+
+    def __init__(self, *args):
+        if args and mode in ("fail", "badrepr", "text", "badstr", "badnote"):
+            if mode == "badnote":
+                problem.__notes__ = 1
+            raise problem
+
+
+class Cancel(BaseException, metaclass=Meta):
+    def __new__(cls, *args):
+        print("cancel", len(args))
+        if not args:
+            if mode == "plain":
+                return (1, 2)
+            return ValueError()
+        return BaseException.__new__(cls, *args)
+
+
+class Invalid(Exception):
+    def __new__(cls, *args):
+        print("invalid")
+        if mode == "invalid_fail":
+            raise OSError
+        if mode == "invalid_bad":
+            return Token("nonexception")
+        return ValueError()
+
+
+class Cache:
+    InvalidStateError = Invalid
+    CancelledError = Cancel
+
+    def __getattr__(self, key):
+        if key.startswith("__"):
+            raise AttributeError
+        return None
+
+
+for name in (
+    "asyncio",
+    "asyncio.events",
+    "asyncio.base_futures",
+    "asyncio.exceptions",
+    "asyncio.base_tasks",
+    "asyncio.coroutines",
+    "traceback",
+):
+    sys.modules[name] = Cache()
+import _asyncio
+
+
+class Loop:
+    def get_debug(self):
+        return False
+
+
+try:
+    raise OSError
+except OSError as src:
+    tb = src.__traceback__
+for mode in (
+    "accept",
+    "reject",
+    "raises",
+    "badtruth",
+    "fail",
+    "badrepr",
+    "text",
+    "badstr",
+    "badnote",
+    "other_yes",
+    "other_no",
+    "plain",
+    "invalid_fail",
+    "invalid_ok",
+):
+    print(mode)
+    orig = Failure()
+    orig.__traceback__ = tb
+    orig.__context__ = prior = KeyError()
+    problem = ArithmeticError()
+    f = _asyncio.Future(loop=Loop())
+    if mode.startswith("other") or mode == "plain":
+        f.cancel()
+    elif not mode.startswith("invalid"):
+        f.set_exception(orig)
+        orig.__traceback__ = None
+    try:
+        raise RuntimeError
+    except RuntimeError as outer:
+        try:
+            f.result()
+        except BaseException as e:
+            notes = getattr(e, "__notes__", [])
+            print(
+                type(e).__name__,
+                e is orig,
+                e is problem,
+                e.__traceback__.tb_next is tb,
+                e.__context__ is outer,
+                orig.__traceback__ is tb,
+                orig.__context__ is prior,
+                orig.__context__ is outer,
+            )
+            print(
+                "note",
+                bool(notes),
+                notes == ["Normalization failed: type=Failure args=failure"],
+                notes == ["Normalization failed: type=Failure args=<unknown>"],
+                notes == ["Normalization failed: type=Failure args=override"],
+            )
+
+
+class Reenter(Exception):
+    def __init__(self):
+        f.set_result(None)
+
+
+class Task(_asyncio.Task):
+    def __repr__(self):
+        return "task"
+
+
+class Queue(Loop):
+    def call_soon(self, callback, *, context):
+        self.callback = callback
+
+
+async def work():
+    return 17
+
+
+for mode in ("invalid_fail", "invalid_bad", "invalid_ok"):
+    for path in ("result", "exception", "empty_result", "empty_exception", "set_result",
+                 "set_exception", "reenter", "step"):
+        print(mode, path)
+        loop = Queue()
+        if path.startswith("empty"):
+            f = _asyncio.Future.__new__(_asyncio.Future)
+        elif path == "step":
+            _asyncio._set_running_loop(loop)
+            f = Task(work(), loop=loop)
+            loop.callback()
+        else:
+            f = _asyncio.Future(loop=loop)
+        if path.startswith("set_"):
+            f.set_result(None)
+        try:
+            if path == "step":
+                loop.callback()
+            elif path == "reenter":
+                f.set_exception(Reenter)
+            elif path == "set_result":
+                f.set_result(1)
+            elif path == "set_exception":
+                f.set_exception(TypeError)
+            elif path.endswith("result"):
+                f.result()
+            else:
+                f.exception()
+        except BaseException as e:
+            print(type(e).__name__, getattr(e, "__notes__", []))
+        finally:
+            _asyncio._set_running_loop(None)
