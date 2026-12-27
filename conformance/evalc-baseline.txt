@@ -215,6 +215,15 @@ C-7-121_socket.py
 C-7-122_socket_bytes.py
 C-7-127_concurrent_futures.py
 C-7-128_subprocess.py
+C-7-131_asyncio_import.py
+C-7-132_asyncio_running_loop.py
+C-7-133_asyncio_future.py
+C-7-134_asyncio_task.py
+C-7-135_asyncio_task_cancel.py
+C-7-137_asyncio_runner.py
+C-7-138_asyncio_gather_timeouts_taskgroup.py
+C-7-139_asyncio_queues_locks.py
+C-7-140_asyncio_executor_boundary.py
 C-7-10_files_and_os.py
 C-7-11_process_signals_gc.py
 C-7-12_zlib.py
@@ -374,6 +383,7 @@ C-9-26_a_local_checked_handed_and_left.py
 C-9-27_a_local_that_is_always_assigned.py
 C-9-28_coroutine_never_awaited.py
 C-9-29_async_generator_hooks.py
+C-9-30_asyncio_future_iter.py
 X-4-01_eval_rejected.py
 X-4-02_set_lazy_imports_rejected.py
 X-4-03_second_builtin_module_rejected.py
