@@ -1,0 +1,31 @@
+import sys
+import warnings
+
+async def source():
+    yield 1
+
+def hook(report):
+    print(report.exc_type.__name__, str(report.exc_value),
+          report.err_msg.startswith("Exception ignored while finalizing async generator "), report.object is None)
+
+sys.unraisablehook = hook
+g = source()
+with warnings.catch_warnings(record=True) as caught:
+    warnings.simplefilter("always")
+    g.aclose()
+    d = g.athrow(ValueError)
+    g.__qualname__ = "stream's name"
+    d.__del__()
+    del d
+    d = g.aclose()
+    try:
+        d.send(9)
+    except RuntimeError:
+        print("still initial")
+    del d
+    for w in caught:
+        print(w.category.__name__, str(w.message), w.source is g, w.lineno)
+warnings.simplefilter("error")
+g.aclose()
+g.athrow(ValueError)
+print("after")

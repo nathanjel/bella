@@ -1,0 +1,143 @@
+import types
+import warnings
+
+warnings.simplefilter("ignore", RuntimeWarning)
+
+def finish(end):
+    if end == "empty":
+        raise StopAsyncIteration
+    if end == "error":
+        raise ValueError
+    if end == "stop":
+        raise StopIteration(8)
+    return 17
+
+async def stream(end):
+    if end != "empty":
+        yield finish(end)
+
+async def coroutine(end):
+    return finish(end)
+
+@types.coroutine
+def marked(end):
+    if False:
+        yield
+    return finish(end)
+
+class Iterator:
+    def __init__(self, end):
+        self.end = end
+    def __next__(self):
+        print("next")
+        raise StopIteration(finish(self.end))
+
+class Token(Iterator):
+    def __await__(self):
+        print("convert")
+        return self
+    def send(self, value):
+        print("sent", value)
+        return next(self)
+    def throw(self, exc):
+        print("thrown", exc.__name__)
+        return next(self)
+    def close(self):
+        print("close")
+        return finish(self.end)
+
+class Awaitable:
+    def __init__(self, kind, end):
+        self.kind = kind
+        self.end = end
+    def __await__(self):
+        print("await")
+        if self.kind == "step":
+            return Token(self.end)
+        if self.kind == "bad_await":
+            return 5
+        return Iterator(self.end)
+
+class OnlyNext:
+    def __init__(self, kind, end):
+        self.kind = kind
+        self.end = end
+    def __anext__(self):
+        print("anext")
+        if self.kind == "awaitable":
+            return Awaitable("step", self.end)
+        if self.kind == "marked":
+            return marked(self.end)
+        if self.kind == "coroutine":
+            return coroutine(self.end)
+        if self.kind == "int":
+            return finish(self.end)
+        if self.kind in ("bad_await", "iterator"):
+            return Awaitable(self.kind, self.end)
+        return Token(self.end)
+
+class OnlyIter:
+    def __aiter__(self):
+        print("aiter")
+        return self
+
+class Both(OnlyIter, OnlyNext):
+    pass
+
+class Bad(Both):
+    def __aiter__(self):
+        return 3
+
+class Plain:
+    pass
+
+def source(kind, end):
+    if kind == "agen":
+        return stream(end)
+    if kind == "aiter":
+        return OnlyIter()
+    if kind == "anext":
+        return OnlyNext(kind, end)
+    if kind == "instance":
+        obj = Plain()
+        obj.__aiter__ = OnlyIter().__aiter__
+        obj.__anext__ = OnlyNext(kind, end).__anext__
+        return obj
+    if kind == "bad_iter":
+        return Bad(kind, end)
+    return Both(kind, end)
+
+async def consume(result):
+    return await result
+
+def exercise(kind, call, use, end):
+    print(kind, call, use, end)
+    obj = source(kind, end)
+    try:
+        if call == "aiter":
+            result = aiter(obj)
+        elif call == "raw":
+            result = anext(obj)
+        else:
+            result = anext(obj, ("default", 9))
+        print("got", type(result).__name__, result is obj)
+        if use == "await":
+            print("awaited", consume(result).send(None))
+        elif use == "next":
+            print("next", next(result))
+        elif use == "send":
+            print("send", result.send(None))
+        elif use == "value":
+            print("value", result.send(4))
+        elif use == "throw":
+            print("throw", result.throw(KeyError))
+        elif use == "close":
+            print("close", result.close())
+        else:
+            del result
+            print("dropped")
+    except BaseException as e:
+        print(type(e).__name__, e.args, type(e.__cause__).__name__, type(e.__context__).__name__)
+
+for row in ROWS:
+    exercise(*row)

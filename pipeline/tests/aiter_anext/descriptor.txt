@@ -1,0 +1,63 @@
+# Where `__aiter__`, `__anext__` or `__await__` is a descriptor whose `__get__` raises a subclass of AttributeError,
+# the slot's own AttributeError takes its place, in `async for` and in `await`; where it is `__await__` of what
+# `__anext__` gave, `async for` raises TypeError with that AttributeError as cause and context. An error the method
+# itself raises passes unchanged.
+class Token:
+    def __await__(self):
+        return (yield "pause")
+
+class Missing(AttributeError): pass
+
+class D:
+    def __get__(self, obj, owner):
+        raise Missing
+
+class A:
+    __aiter__ = D()
+
+class N:
+    def __aiter__(self): return self
+    __anext__ = D()
+
+class W:
+    __await__ = D()
+
+class Body:
+    def __aiter__(self): raise Missing
+
+class V:
+    def __aiter__(self): return self
+    def __anext__(self): return W()
+
+class P:
+    @property
+    def __aiter__(self): raise Missing
+
+class Q:
+    def __aiter__(self): return self
+    @property
+    def __anext__(self): raise Missing
+
+async def seq():
+    yield await Token()
+    yield 11
+
+async def loop(x):
+    async for n in x:
+        print("item", n)
+
+async def consume(x):
+    return await x
+
+def drive(label, co):
+    try:
+        print(label, "yield", co.send(None))
+        print(label, "again", co.send(9))
+    except BaseException as e:
+        print(label, type(e).__name__, type(e.__cause__).__name__, type(e.__context__).__name__, isinstance(e, Missing))
+
+for label, x in (("agen", seq()), ("aiter", A()), ("anext", N()), ("body", Body()), ("await of anext", V()),
+                 ("property aiter", P()), ("property anext", Q())):
+    drive(label, loop(x))
+drive("await", consume(W()))
+drive("await ok", consume(Token()))

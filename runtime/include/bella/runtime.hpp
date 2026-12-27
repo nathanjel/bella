@@ -563,7 +563,7 @@ struct Types {
         *io_base_, *raw_io_base_, *buffered_io_base_, *text_io_base_,   // _io's base classes (D15)
         *string_io_, *file_io_, *buffered_reader_, *buffered_writer_, *buffered_random_, *buffered_rwpair_, *text_io_wrapper_, *nl_decoder_;
     // _datetime's, made when it is first imported (runtime/src/datetime.cpp)
-    ClassObject *coroutine, *async_generator, *coroutine_wrapper, *async_next;
+    ClassObject *coroutine, *async_generator, *coroutine_wrapper, *async_next, *async_throw, *anext_awaitable;
     ClassObject *date_ = nullptr, *datetime_ = nullptr, *time_ = nullptr, *timedelta_ = nullptr, *tzinfo_ = nullptr, *timezone_ = nullptr,
                 *isocalendar_date_ = nullptr;
 };
@@ -2460,6 +2460,7 @@ constexpr int GEN_RETURNED = -1;                 // g->pc when the body has retu
 struct Generator : Object {
     bool has_origin : 1 = false;                     // in Object's tail padding; only a tracked coroutine has the extra Ref
     bool async_running : 1 = false;              // owns a drive, including across delegated suspensions
+    bool async_closed : 1 = false;               // aclose started, even if cleanup has suspended or yielded
     bool async_yield : 1 = false;                // ASYNC_GEN_WRAP tag on the next value returned to the driver
     const Code* code;
     Module* module;
@@ -2495,12 +2496,23 @@ struct AsyncDriver : Object {
     Ref owner;
     AsyncDriver(Kind k, ClassObject* type, Obj v) : Object(k), owner(Ref::share(v)) { cls = type; }
 };
-struct AsyncSend : AsyncDriver {
+struct AsyncGenDriver : AsyncDriver {
+    using AsyncDriver::AsyncDriver;
     enum State : std::uint8_t { Init, Iter, Closed } state = Init;
+};
+struct AsyncSend : AsyncGenDriver {
     Ref value;                                   // asend's argument lives until deallocation, even after substitution
-    AsyncSend(Obj gen, Obj arg) : AsyncDriver(Kind::AsyncNext, types().async_next, gen), value(Ref::share(arg)) {}
+    AsyncSend(Obj gen, Obj arg) : AsyncGenDriver(Kind::AsyncNext, types().async_next, gen), value(Ref::share(arg)) {}
+};
+struct AsyncThrow : AsyncGenDriver {
+    Ref value, traceback, typ;                   // released in reverse after owner, as in async_gen_athrow_dealloc
+    explicit AsyncThrow(Obj gen, Obj t = Obj{}, Obj v = Obj{}, Obj tb = Obj{})
+        : AsyncGenDriver(Kind::AsyncThrow, types().async_throw, gen),
+          value(Ref::share(v)), traceback(Ref::share(tb)), typ(Ref::share(t)) {}
+    bool closing() const { return typ.get().is_unset(); }
 };
 void asend_die(Object* o);
+void athrow_die(Object* o);
 inline Ref gen_async_yield(Generator* g, Ref payload) {
     g->async_yield = true;
     return payload;
@@ -2511,6 +2523,18 @@ void gen_raise_pending(Generator* g);            // the top of each resume, insi
 void gen_delegate_to(Generator* g, Obj iterable);   // GET_YIELD_FROM_ITER
 Ref async_special(Obj obj, Obj method);
 Ref async_iter(Ref source);
+Ref async_slot(Obj source, const Str* name);     // slot_am_generic, Unset when the slot is absent
+Ref await_iterator(Obj operand, const char* method);
+struct ANextAwaitable : Object {
+    Ref fallback, wrapped;                       // dealloc releases wrapped first
+    ANextAwaitable(Ref result, Obj value)
+        : Object(Kind::ANextAwaitable), fallback(Ref::share(value)), wrapped(std::move(result)) {
+        cls = types().anext_awaitable;
+    }
+};
+Ref builtin_aiter(Obj, Args);
+Ref builtin_anext(Obj, Args);
+void init_anext_awaitable();
 void gen_anext(Generator* g, Obj iterator, int line);         // GET_ANEXT
 void gen_await(Generator* g, Obj operand, const char* method = nullptr);          // GET_AWAITABLE
 Ref gen_delegate_step(Generator* g);             // SEND

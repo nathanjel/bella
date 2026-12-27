@@ -153,7 +153,9 @@ Ref compute_origin() {
 }
 
 // gen_send_ex: `arg` unset for gen_iternext. Unset back: an exhausted generator, asked by __next__
-Ref send_ex(Generator* g, Obj arg, bool& returned) {
+// Keep the constant, unset argument in gen_next visible here. With the
+// additional athrow continuation GCC outlined that path on every next().
+[[gnu::always_inline]] inline Ref send_ex(Generator* g, Obj arg, bool& returned) {
     if (g->state == GenState::Created && !arg.is_unset() && arg != None())
         raise_new("TypeError", g->kind == Kind::AsyncGenerator ?
                   "can't send non-None value to a just-started async generator" :
@@ -279,7 +281,7 @@ struct LinkedFrame {
     LinkedFrame(const LinkedFrame&) = delete;
     LinkedFrame& operator=(const LinkedFrame&) = delete;
 };
-Ref gen_throw_impl(Generator* g, Obj typ, Obj val = Obj{}, Obj tb = Obj{}) {   // _gen_throw
+Ref gen_throw_impl(Generator* g, Obj typ, Obj val = Obj{}, Obj tb = Obj{}, bool close_on_exit = true) {   // _gen_throw
     if (g->state == GenState::Executing) already_executing(g);
     if (g->state == GenState::Finished) {
         if (g->kind == Kind::Coroutine) reuse_error();
@@ -291,7 +293,7 @@ Ref gen_throw_impl(Generator* g, Obj typ, Obj val = Obj{}, Obj tb = Obj{}) {   /
     }
     Ref yf = g->delegate;
     g->state = GenState::Executing;
-    if (matches_exit(typ)) {
+    if (close_on_exit && matches_exit(typ)) {
         bool failed = false;
         try {
             close_iter(yf.get());
@@ -321,7 +323,7 @@ Ref gen_throw_impl(Generator* g, Obj typ, Obj val = Obj{}, Obj tb = Obj{}) {   /
     try {
         LinkedFrame linked(g);
         if (native) {
-            ret = gen_throw_impl(gen_self(yf.get()), typ, val, tb);
+            ret = gen_throw_impl(gen_self(yf.get()), typ, val, tb, close_on_exit);
         } else if (has_throw) {                      // PyObject_CallFunctionObjArgs(meth, typ, val, tb, NULL): as many as were given
             if (val.is_unset()) ret = invoke(meth.get(), {typ});
             else if (tb.is_unset()) ret = invoke(meth.get(), {typ, val});
@@ -476,8 +478,18 @@ Ref ag_state(Obj self) {
     }
 }
 Ref ag_frame(Obj) { throw NotImplemented("async_generator.ag_frame (E-02)"); }
-Ref ag_athrow(Obj, Args) { throw NotImplemented("async_generator.athrow"); }
-Ref ag_aclose(Obj, Args) { throw NotImplemented("async_generator.aclose"); }
+Ref ag_athrow(Obj self, Args a) {
+    if (a.nkw) raise_new("TypeError", "athrow() takes no keyword arguments");
+    // async_gen_athrow warns before async_gen_athrow_new unpacks the tuple.
+    if (a.npos > 1) warn_ex("DeprecationWarning", "the (type, exc, tb) signature of athrow() is deprecated, use the single-arg signature instead.");
+    if (!a.npos) raise_new("TypeError", "athrow expected at least 1 argument, got 0");
+    if (a.npos > 3) raise_new("TypeError", "athrow expected at most 3 arguments, got " + std::to_string(a.npos));
+    return own(new AsyncThrow(self, a.pos(0), a.npos > 1 ? a.pos(1) : Obj{}, a.npos > 2 ? a.pos(2) : Obj{}));
+}
+Ref ag_aclose(Obj self, Args a) {
+    noargs(a, "async_generator.aclose");
+    return own(new AsyncThrow(self));
+}
 Ref anext_slot(Obj self, Args a) {
     wrapper_args(a, "__anext__", 0);
     return own(new AsyncSend(self, None()));
@@ -489,6 +501,11 @@ Ref asend_m(Obj self, Args a) {
 Ref async_await(Obj self, Args a) {
     wrapper_args(a, "__await__", 0);
     return Ref::share(self);
+}
+
+bool async_end(const PyError& e) {
+    return isinstance(e.exc.get(), exception_class("StopAsyncIteration")) ||
+           isinstance(e.exc.get(), exception_class("GeneratorExit"));
 }
 
 // async_gen_asend_send and async_gen_asend_throw. An outstanding drive
@@ -509,18 +526,24 @@ Ref async_drive(Obj self, Obj arg, const Args* thrown = nullptr) {
     }
     if (!thrown) g->async_running = true;
     g->async_yield = false;
+    Ref stop;
     try {
         bool returned = false;
         Ref result = thrown ? throw_m(driver->owner.get(), *thrown) : send_ex(g, arg, returned);
         if (returned) raise(invoke(Obj::of(exception_class("StopAsyncIteration")), {}).get());
         if (!g->async_yield) return result;
         // _PyGen_SetStopIterationValue: even None is a single argument.
-        throw PyError(invoke(Obj::of(exception_class("StopIteration")), {result.get()}));
+        stop = invoke(Obj::of(exception_class("StopIteration")), {result.get()});
     } catch (const PyError& e) {
+        if (async_end(e)) g->async_closed = true;
         g->async_running = false;
         driver->state = AsyncSend::Closed;
         rethrow(e);
     }
+    // A wrapped value takes the normal completion path, without unwinding twice.
+    g->async_running = false;
+    driver->state = AsyncSend::Closed;
+    throw PyError(std::move(stop));
 }
 Ref async_next_send(Obj self, Args a) {
     onearg(a, "async_generator_asend.send");
@@ -534,17 +557,102 @@ Ref async_next_throw(Obj self, Args a) {
     if (a.nkw) raise_new("TypeError", "async_generator_asend.throw() takes no keyword arguments");
     return async_drive(self, Obj{}, &a);
 }
-Ref async_next_close(Obj self, Args a) {
-    noargs(a, "async_generator_asend.close");
-    if (static_cast<AsyncSend*>(self.object())->state == AsyncSend::Closed) return none_ref();
+
+// async_gen_athrow_send and async_gen_athrow_throw. Only send checks the
+// frame and ag_closed. A throw into the driver replaces the initial
+// injection, and uses the ordinary generator.throw delegation rules.
+Ref athrow_drive(Obj self, Obj arg, const Args* thrown = nullptr) {
+    auto* driver = static_cast<AsyncThrow*>(self.object());
+    Generator* g = gen_self(driver->owner.get());
+    if (driver->state == AsyncThrow::Closed)
+        raise_new("RuntimeError", "cannot reuse already awaited aclose()/athrow()");
+    if (!thrown && g->state == GenState::Finished) {
+        driver->state = AsyncThrow::Closed;
+        set_stop_iteration(None());
+    }
+    bool initial = driver->state == AsyncThrow::Init;
+    bool closing = driver->closing();
+    if (initial) {
+        if (g->async_running) {
+            driver->state = AsyncThrow::Closed;
+            raise_new("RuntimeError", closing ? "aclose(): asynchronous generator is already running" :
+                                                "athrow(): asynchronous generator is already running");
+        }
+        if (!thrown) {
+            if (g->async_closed) {
+                driver->state = AsyncThrow::Closed;
+                raise(invoke(Obj::of(exception_class("StopAsyncIteration")), {}).get());
+            }
+            if (arg != None()) raise_new("RuntimeError", "can't send non-None value to a just-started coroutine");
+            if (closing) g->async_closed = true;
+        }
+        driver->state = AsyncThrow::Iter;
+        g->async_running = true;
+    }
+
+    // Only the already-iterating send of athrow returns unwrap_value
+    // directly, keeping the driver in ITER across *both* stops.
+    bool finish = initial || closing || thrown;
+    g->async_yield = false;
+    Ref result;
+    try {
+        if (thrown) {
+            result = throw_m(driver->owner.get(), *thrown);
+        } else if (initial) {
+            Obj typ = closing ? Obj::of(exception_class("GeneratorExit")) : driver->typ.get();
+            result = gen_throw_impl(g, typ, driver->value.get(), driver->traceback.get(), false);
+        } else {
+            bool returned = false;
+            result = send_ex(g, arg, returned);
+            if (returned) raise(invoke(Obj::of(exception_class("StopAsyncIteration")), {}).get());
+        }
+        if (!g->async_yield) return result;
+        if (!closing) {
+            result = invoke(Obj::of(exception_class("StopIteration")), {result.get()});
+        } else if (!thrown) {
+            result = Ref{};                     // send drops a rejected yield before releasing the drive
+        }
+    } catch (const PyError& e) {
+        g->async_running = false;
+        if (finish) driver->state = AsyncThrow::Closed;
+        if (!async_end(e)) rethrow(e);
+        if (!closing) {
+            g->async_closed = true;
+            rethrow(e);
+        }
+        // aclose converts either termination to a plain StopIteration.
+        set_stop_iteration(None());
+    }
+    g->async_running = false;
+    if (finish) driver->state = AsyncThrow::Closed;
+    if (!closing) throw PyError(std::move(result));
+    result = Ref{};                             // throw drops a rejected yield after releasing the drive
+    raise_new("RuntimeError", "async generator ignored GeneratorExit");
+}
+Ref athrow_send(Obj self, Args a) {
+    onearg(a, "async_generator_athrow.send");
+    return athrow_drive(self, a.pos(0));
+}
+Ref athrow_next(Obj self, Args a) {
+    wrapper_args(a, "__next__", 0);
+    return athrow_drive(self, None());
+}
+Ref athrow_throw(Obj self, Args a) {
+    if (a.nkw) raise_new("TypeError", "async_generator_athrow.throw() takes no keyword arguments");
+    return athrow_drive(self, Obj{}, &a);
+}
+
+Ref driver_close(Obj self, Args a) {
+    bool asend = is_kind(self, Kind::AsyncNext);
+    noargs(a, asend ? "async_generator_asend.close" : "async_generator_athrow.close");
+    if (static_cast<AsyncGenDriver*>(self.object())->state == AsyncGenDriver::Closed) return none_ref();
     Obj exit = Obj::of(exception_class("GeneratorExit"));
     Args thrown{&exit, 1};
     try {
-        async_drive(self, Obj{}, &thrown);
+        if (asend) async_drive(self, Obj{}, &thrown);
+        else athrow_drive(self, Obj{}, &thrown);
     } catch (const PyError& e) {
-        if (isinstance(e.exc.get(), exception_class("StopIteration")) ||
-            isinstance(e.exc.get(), exception_class("StopAsyncIteration")) ||
-            isinstance(e.exc.get(), exception_class("GeneratorExit"))) return none_ref();
+        if (isinstance(e.exc.get(), exception_class("StopIteration")) || async_end(e)) return none_ref();
         rethrow(e);
     }
     // A yielded await token leaves this very driver in ITER.
@@ -553,28 +661,30 @@ Ref async_next_close(Obj self, Args a) {
 
 // _PyErr_WarnUnawaitedAgenMethod uses the generator as source and formats
 // its current qualname with %R. It never consults _warn_unawaited_coroutine.
-void warn_asend(AsyncSend* driver) {
-    if (driver->state != AsyncSend::Init) return;
+void warn_driver(AsyncGenDriver* driver) {
+    if (driver->state != AsyncGenDriver::Init) return;
     Obj source = driver->owner.get();
     try {
         Ref name = repr_of(gen_self(source)->qualname.get());
-        Ref message = str_new("coroutine method 'asend' of " + name_arg(name.get())->text + " was never awaited");
+        const char* method = driver->kind == Kind::AsyncNext ? "asend" :
+                             static_cast<AsyncThrow*>(driver)->closing() ? "aclose" : "athrow";
+        Ref message = str_new(std::string("coroutine method '") + method + "' of " + name_arg(name.get())->text + " was never awaited");
         invoke(warning_function(false), {message.get(), Obj::of(exception_class("RuntimeWarning")), Obj::small(1), source});
     } catch (const PyError& e) {
         report_unraisable("Exception ignored while finalizing async generator ", source, e);
     }
 }
-Ref asend_del(Obj self, Args a) {
+Ref driver_del(Obj self, Args a) {
     wrapper_args(a, "__del__", 0);
-    warn_asend(static_cast<AsyncSend*>(self.object()));
+    warn_driver(static_cast<AsyncGenDriver*>(self.object()));
     return none_ref();
 }
-void asend_finalize(Object* o) {
+void driver_finalize(Object* o) {
     o->flags |= FINALIZED;
     Obj saved = detail::raising();
     const void* owner = detail::raising_owner();
     try {
-        warn_asend(static_cast<AsyncSend*>(o));
+        warn_driver(static_cast<AsyncGenDriver*>(o));
     } catch (const NotImplemented& e) {
         stop_where_nothing_leaves(e);
     }
@@ -752,11 +862,33 @@ Ref async_special(Obj obj, Obj method) {
     return descr_get(found, obj, Obj::of(cls));
 }
 
+// slot_am_generic. Only AttributeError from binding a descriptor counts
+// as a missing method. An error from the call itself passes through.
+Ref async_slot(Obj source, const Str* name) {
+    auto* cls = type_of(source);
+    Obj f = type_lookup(cls, name);
+    if (f.is_unset()) return Ref{};
+    if ((is_kind(f, Kind::PyFunction) && !presents_as_builtin(f)) ||
+        (is_kind(f, Kind::Builtin) && static_cast<Builtin*>(f.object())->self.is_unset() &&
+         static_cast<Builtin*>(f.object())->binding == Binding::Method)) {
+        Ref held = Ref::share(f);
+        return invoke(f, {source});
+    }
+    Ref bound;
+    try {
+        bound = bind_found(f, source, Obj::of(cls));
+    } catch (const PyError& e) {
+        if (!isinstance(e.exc.get(), exception_class("AttributeError"))) rethrow(e);
+    }
+    if (bound.get().is_unset())
+        raise_new("AttributeError", "object " + name_cut(type_of(source)->name, 50) + " does not have " + name->text + " method");
+    return invoke(bound.get(), {});
+}
+
 // GET_AITER checks the slot without binding a descriptor or awaiting the result.
 Ref async_iter(Ref source) {
-    bool found = false;
-    Ref it = call_special(source.get(), "__aiter__", {}, &found);
-    if (!found)
+    Ref it = async_slot(source.get(), BELLA_NAME("__aiter__"));
+    if (it.get().is_unset())
         raise_new("TypeError", "'async for' requires an object with __aiter__ method, got " + name_cut(type_of(source.get())->name, 100));
     source = Ref{};   // its finaliser may install or remove __anext__
     if (type_lookup(type_of(it.get()), BELLA_NAME("__anext__")).is_unset())
@@ -771,11 +903,11 @@ namespace {
 bool is_coroutine_or_marked(Obj v) {
     return is_kind(v, Kind::Coroutine) || (is_kind(v, Kind::Generator) && (gen_self(v)->code->flags & 0x100));
 }
+}  // namespace
 Ref await_iterator(Obj operand, const char* method) {
     if (is_coroutine_or_marked(operand)) return Ref::share(operand);
-    bool has = false;
-    Ref it = call_special(operand, "__await__", {}, &has);
-    if (!has) {
+    Ref it = async_slot(operand, BELLA_NAME("__await__"));
+    if (it.get().is_unset()) {
         if (method)
             raise_new("TypeError", std::string("'async with' received an object from ") + method +
                                    " that does not implement __await__: " + name_cut(type_of(operand)->name, 100));
@@ -787,7 +919,6 @@ Ref await_iterator(Obj operand, const char* method) {
                                (coro ? "coroutine" : fully_qualified_name(type_of(it.get()))));
     return it;
 }
-}  // namespace
 
 void gen_await(Generator* g, Obj operand, const char* method) {
     Ref it = await_iterator(operand, method);
@@ -801,9 +932,8 @@ void gen_await(Generator* g, Obj operand, const char* method) {
 }
 
 void gen_anext(Generator* g, Obj iterator, int) {
-    bool found = false;
-    Ref next = call_special(iterator, "__anext__", {}, &found);
-    if (!found)
+    Ref next = async_slot(iterator, BELLA_NAME("__anext__"));
+    if (next.get().is_unset())
         raise_new("TypeError", "'async for' requires an iterator with __anext__ method, got " + name_cut(type_of(iterator)->name, 100));
     try {
         g->delegate = await_iterator(next.get(), nullptr);
@@ -932,23 +1062,26 @@ void gen_die(Object* o) {                         // gen_dealloc: finalised once
     if (g->has_origin) [[unlikely]] detail::free_object(static_cast<TrackedCoroutine*>(g));
     else detail::free_object(g);
 }
-void asend_die(Object* o) {
-    auto* driver = static_cast<AsyncSend*>(o);
-    if (driver->state == AsyncSend::Init && !(o->flags & FINALIZED)) {
+template<class Driver>
+static void driver_die(Object* o) {
+    auto* driver = static_cast<Driver*>(o);
+    if (driver->state == Driver::Init && !(o->flags & FINALIZED)) {
         o->flags &= ~DEAD;
         o->refs = 1;
-        asend_finalize(o);
+        driver_finalize(o);
         if (--o->refs != 0) {
             detail::released_above_nought(o);
             return;
         }
         o->flags |= DEAD;
     }
-    driver->owner = Ref{};                       // async_gen_asend_dealloc: generator before send value
+    driver->owner = Ref{};                       // both drivers release their generator before the arguments
     detail::free_object(driver);
 }
+void asend_die(Object* o) { driver_die<AsyncSend>(o); }
+void athrow_die(Object* o) { driver_die<AsyncThrow>(o); }
 void init_generator() {
-    detail::finalizer(Kind::AsyncNext) = asend_finalize;
+    detail::finalizer(Kind::AsyncNext) = detail::finalizer(Kind::AsyncThrow) = driver_finalize;
     ClassObject* c = types().generator;
     method(c, "__iter__", iter_slot);
     method(c, "__next__", next_slot);
@@ -982,14 +1115,16 @@ void init_generator() {
              {"ag_running", ag_running}, {"ag_suspended", get_suspended}, {"ag_await", get_yieldfrom},
              {"ag_state", ag_state}, {"ag_frame", ag_frame}})
         ag->attrs.set(N(name), Obj::of(new GetSet(name, ag, get, nullptr)));
-    ClassObject* driver = types().async_next;
-    method(driver, "__iter__", iter_slot);
-    method(driver, "__await__", async_await);
-    method(driver, "__next__", async_next_next);
-    method(driver, "send", async_next_send);
-    method(driver, "throw", async_next_throw);
-    method(driver, "close", async_next_close);
-    method(driver, "__del__", asend_del);
+    for (auto* driver : {types().async_next, types().async_throw}) {
+        bool asend = driver == types().async_next;
+        method(driver, "__iter__", iter_slot);
+        method(driver, "__await__", async_await);
+        method(driver, "__next__", asend ? async_next_next : athrow_next);
+        method(driver, "send", asend ? async_next_send : athrow_send);
+        method(driver, "throw", asend ? async_next_throw : athrow_throw);
+        method(driver, "close", driver_close);
+        method(driver, "__del__", driver_del);
+    }
     for (auto* cls : {c, coro, types().async_generator}) {
       for (auto [name, get, set] : std::initializer_list<std::tuple<const char*, Ref (*)(Obj), void (*)(Obj, Obj)>>{
              {"__name__", get_name, set_name}, {"__qualname__", get_qualname, set_qualname}}) {

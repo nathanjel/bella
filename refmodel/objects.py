@@ -2981,7 +2981,7 @@ class AsyncGenHooks:
         fields = ("finalizer", "frame")
         self.generator = RefClass("async_generator", slots=(*fields, "__weakref__"),
                                   hidden=fields, release=fields, heap=heap, static=True)
-        edges = ("generator", "argument")
+        edges = ("generator", "argument", "traceback", "value")
         self.driver = RefClass("async_generator_driver", slots=edges, hidden=edges,
                                release=edges, heap=heap, static=True)
 
@@ -3051,9 +3051,7 @@ class RefAsyncGenerator(RefObject):
         self._init_hooks()
         if not 1 <= len(args) <= 3:
             raise TypeError
-        if any(arg is not None for arg in args[1:]):
-            raise ModelError("athrow with value or traceback outside the cleanup model")
-        return _AsyncGenDriver(self, "athrow", args[0])
+        return _AsyncGenDriver(self, "athrow", *args)
 
     def has_finalizer(self) -> bool:
         return True
@@ -3116,14 +3114,17 @@ class RefAsyncGenerator(RefObject):
 class _AsyncGenDriver(RefObject):
     """The cleanup slice of asend/anext and athrow/aclose, stepped by send(None)."""
 
-    def __init__(self, gen: RefAsyncGenerator, method: str, argument: object) -> None:
+    def __init__(self, gen: RefAsyncGenerator, method: str, argument: object,
+                 value: object = None, traceback: object = None) -> None:
         super().__init__(gen.hooks.driver)
         self.method = method
         self.phase = "init"
         incref(self)
         incref(gen)
         incref(argument)
-        self.state.update(generator=gen, argument=argument)
+        incref(traceback)
+        incref(value)
+        self.state.update(generator=gen, argument=argument, traceback=traceback, value=value)
 
     def has_finalizer(self) -> bool:
         return True
@@ -3155,6 +3156,8 @@ class _AsyncGenDriver(RefObject):
                 if self.method == "asend":
                     raise StopAsyncIteration
                 raise StopIteration
+            if self.state["value"] is not None or self.state["traceback"] is not None:
+                raise ModelError("driving athrow with value or traceback outside the cleanup model")
             gen.ag_running = True
             if self.method == "aclose":
                 gen.closing = True

@@ -1226,13 +1226,12 @@ def test_a_name_the_program_deleted_is_absent() -> None:
     same(DELETED)
     same(GLOBALS_DELETED)
     same(BUILTIN_DELETED)
-    for body, name in (("import sys\ndel sys.maxsize\nsys.getunicodeinternedsize", "sys.getunicodeinternedsize"), ("import math\ndel math.pi\naiter", "the name 'aiter'"),
-                       ("import builtins, math\ndel math.pi\nbuiltins.anext", "builtins.anext")):
-        with tempfile.TemporaryDirectory() as tmp:
-            prog = Path(tmp, "prog.py")
-            prog.write_text(f"print('start')\n{body}\n", encoding="utf-8")
-            got = subprocess.run([str(build(prog, "prog.py"))], capture_output=True, text=True, check=False, cwd=tmp)
-        assert (got.returncode, got.stdout) == (70, "start\n") and "not implemented" in got.stderr and name in got.stderr, (body, got)
+    same("import builtins, math\ndel math.pi\nprint(aiter is builtins.aiter, builtins.anext is anext)")
+    with tempfile.TemporaryDirectory() as tmp:
+        prog = Path(tmp, "prog.py")
+        prog.write_text("print('start')\nimport sys\ndel sys.maxsize\nsys.getunicodeinternedsize\n", encoding="utf-8")
+        got = subprocess.run([str(build(prog, "prog.py"))], capture_output=True, text=True, check=False, cwd=tmp)
+    assert (got.returncode, got.stdout) == (70, "start\n") and "not implemented" in got.stderr and "sys.getunicodeinternedsize" in got.stderr, got
 
 
 def test_what_is_absent_stops_by_name() -> None:

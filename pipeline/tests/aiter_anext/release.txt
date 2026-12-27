@@ -1,0 +1,50 @@
+class Record:
+    def __init__(self, name):
+        self.name = name
+    def __del__(self):
+        print("release", self.name)
+
+class Step(Record):
+    def __next__(self):
+        raise StopAsyncIteration
+    def send(self, value):
+        return value
+
+class Wrapped(Record):
+    def __await__(self):
+        return Step("temporary")
+
+class Source(Record):
+    def __anext__(self):
+        return Wrapped("wrapped")
+
+def run(use):
+    print(use)
+    d = anext(Source("source"), Record("default"))
+    if use == "next":
+        try:
+            next(d)
+        except StopIteration as e:
+            print(e.value.name)
+    if use == "send":
+        print(d.send(5))
+    print("drop")
+    del d
+    print("end")
+
+for use in ("unused", "next", "send"):
+    run(use)
+
+import warnings
+
+async def stream():
+    yield 1
+
+g = stream()
+with warnings.catch_warnings(record=True) as caught:
+    warnings.simplefilter("always")
+    d = anext(g, Record("fallback"))
+    print("held", len(caught))
+    del d
+    for warning in caught:
+        print(warning.category.__name__, str(warning.message), warning.source is g)

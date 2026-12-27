@@ -1,0 +1,43 @@
+import functools
+import operator
+
+async def source():
+    try:
+        yield 1
+    except KeyError:
+        yield 2
+
+async def get(x):
+    return x
+
+async def exercise():
+    for method in ("asend", "athrow", "aclose"):
+        for route in ("partial", "map", "methodcaller", "descriptor", "suspended"):
+            g = source()
+            print(method, route, await g.__anext__())
+            args = {"asend": (None,), "athrow": (KeyError,), "aclose": ()}[method]
+            if route == "partial":
+                d = functools.partial(getattr(g, method), *args)()
+            elif route == "map":
+                d = next(map(getattr(g, method), args)) if args else next(map(type(g).aclose, [g]))
+            elif route == "methodcaller":
+                d = operator.methodcaller(method, *args)(g)
+            elif route == "descriptor":
+                d = getattr(type(g), method)(g, *args)
+            elif method == "athrow":
+                d = g.athrow(await get(KeyError()))
+            elif method == "aclose":
+                d = (await get(g)).aclose()
+            else:
+                d = (await get(g)).asend(None)
+            print(type(d).__name__, d.__await__() is d, iter(d) is d)
+            try:
+                print("item", await d)
+            except StopAsyncIteration:
+                print("end")
+            await g.aclose()
+
+try:
+    exercise().send(None)
+except StopIteration:
+    print("done")

@@ -67,7 +67,6 @@ FOUND: list[tuple[str, str]] = [
 
 # CPython has these names; the runtime refuses them rather than answer NameError or AttributeError.
 REFUSED = {
-    "a builtin": "aiter([])",
     "an attribute of sys": "import sys\nsys.getallocatedblocks",
     # a name of a C type in the class's MRO (object lacks none since the runtime's own sizes, C-3-94)
     "an inherited name": "class C(bytearray):\n    pass\nC().__alloc__",
@@ -222,6 +221,10 @@ def test_builtins_of_the_prelude_present_as_cpythons() -> None:
 
 def test_explicit_type_getattribute() -> None:
     same('print(type.__getattribute__(type, "__name__"), type.__getattribute__ is vars(type)["__getattribute__"])')
+
+
+def test_aiter_on_a_list() -> None:
+    same("try: aiter([])\nexcept TypeError as e: print(type(e).__name__, e)")
 
 
 def test_names_cpython_has_are_refused() -> None:

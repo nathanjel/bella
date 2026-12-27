@@ -1,0 +1,12 @@
+{
+ "case": "C-3-133_async_generator_close.py",
+ "clause": "C-3-133",
+ "spec": "section 3",
+ "status": "P1",
+ "source": "CPython Objects/genobject.c (async_gen_athrow_send, async_gen_athrow_throw)",
+ "recorded_with": "3.15.2",
+ "authoritative": true,
+ "stdout": "mode 0\nfirst 1\ncaught (9,)\ncaught item 2\ncleanup 0\nclosed\nStopIteration NoneType NoneType\nFalse False NoneType\nStopIteration NoneType NoneType\nFalse False NoneType\nmode 1\nfirst 1\ncaught (9,)\ntoken park\nTrue True generator\nRuntimeError NoneType NoneType\ncaught item 2\ncleanup 1\nclosed\nStopIteration NoneType NoneType\nFalse False NoneType\nStopIteration NoneType NoneType\nFalse False NoneType\nmode 2\nfirst 1\ncleanup 2\ntoken park\nTrue True generator\nRuntimeError NoneType NoneType\nclosed\nStopIteration NoneType NoneType\nFalse False NoneType\nStopIteration NoneType NoneType\nFalse False NoneType\nmode 3\nfirst 1\ncleanup 3\nRuntimeError NoneType NoneType\nFalse True NoneType\nStopAsyncIteration NoneType NoneType\nFalse True NoneType\nstart 1\nasync_generator_athrow\ncaught ()\nout park\nTrue True generator\nitem 2\nFalse True NoneType\nitem 3\nFalse True NoneType\ncleanup 1\nStopAsyncIteration NoneType NoneType\nFalse False NoneType\nitem None\nFalse False NoneType\nRuntimeError NoneType NoneType\nFalse False NoneType\n",
+ "stderr": "",
+ "exit_code": 0
+}

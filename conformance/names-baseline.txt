@@ -37,8 +37,6 @@ _thread._ExceptHookArgs:n_fields
 _thread._ExceptHookArgs:n_sequence_fields
 _thread._ExceptHookArgs:n_unnamed_fields
 _thread._ExceptHookArgs:thread
-builtins:aiter
-builtins:anext
 bytearray:__alloc__
 code:__new__
 code:__replace__

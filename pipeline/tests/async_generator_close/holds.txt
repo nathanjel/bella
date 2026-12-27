@@ -1,0 +1,39 @@
+import gc
+import warnings
+
+class Mark:
+    def __init__(self, value):
+        self.value = value
+    def __del__(self):
+        print("drop", self.value)
+
+async def source(arg):
+    yield 1
+
+def cycle():
+    held = []
+    held.append(source(None).athrow(held))
+
+gc.disable()
+with warnings.catch_warnings(record=True) as caught:
+    warnings.simplefilter("always")
+    cycle()
+    gc.collect()
+    print("cycle", len(caught), caught[0].category.__name__, type(caught[0].source).__name__)
+    caught.clear()
+    gc.collect()
+    for close in (True, False):
+        g = source(Mark("generator"))
+        d = g.aclose() if close else g.athrow(Mark("typ"), Mark("value"), Mark("tb"))
+        cls = type(d)
+        print(cls.__name__, cls.__basicsize__, cls.__itemsize__)
+        for name in ("__await__", "__del__", "__iter__", "__next__", "send", "throw", "close"):
+            print(name, type(getattr(cls, name)).__name__, type(getattr(d, name)).__name__)
+        del g
+        try:
+            next(d)
+        except BaseException as exc:
+            print(type(exc).__name__)
+        print("held")
+        del d
+        print("gone")

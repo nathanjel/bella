@@ -157,9 +157,6 @@ def callee(fn: Any) -> Any:
     This leaves cr_origin itself correct after close or resurrection and
     for indirect reads such as operator.attrgetter.
     """
-    if (type(fn) is types.BuiltinMethodType and type(fn.__self__) is types.AsyncGeneratorType
-            and fn.__name__ in ("athrow", "aclose")) or fn is types.AsyncGeneratorType.athrow or fn is types.AsyncGeneratorType.aclose:
-        raise L.Refused(f"async_generator.{fn.__name__}")
     if not _depth:
         return fn
     if type(fn) is types.FunctionType and not fn.__code__.co_flags & inspect.CO_COROUTINE:

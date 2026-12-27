@@ -1,0 +1,12 @@
+{
+ "case": "C-7-116_aiter_anext.py",
+ "clause": "C-7-116",
+ "spec": "sections 3 and 7 (asynchronous iteration)",
+ "status": "P1",
+ "source": "Python/bltinmodule.c, Objects/abstract.c and Objects/iterobject.c",
+ "recorded_with": "3.15.2",
+ "authoritative": true,
+ "stdout": "stream True\npause ready\nitem 41\nend -2\nclass True\nraw coroutine\nempty StopAsyncIteration NoneType NoneType\ndefault done\nreturn StopIteration NoneType NoneType\nunchecked 3\nwrapper anext_awaitable True True\nstep TypeError NoneType NoneType\nbad result TypeError NoneType NoneType\narguments TypeError NoneType NoneType\narguments TypeError NoneType NoneType\narguments TypeError NoneType NoneType\nkeyword TypeError NoneType NoneType\narguments TypeError NoneType NoneType\narguments TypeError NoneType NoneType\narguments TypeError NoneType NoneType\nkeyword TypeError NoneType NoneType\n",
+ "stderr": "",
+ "exit_code": 0
+}

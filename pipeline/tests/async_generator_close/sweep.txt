@@ -1,0 +1,125 @@
+import warnings
+
+class Token:
+    def __await__(self):
+        yield "park"
+
+class Manager:
+    async def __aenter__(self):
+        return 4
+    async def __aexit__(self, tp, exc, tb):
+        print("exit", type(exc).__name__)
+        await Token()
+
+async def items():
+    yield 5
+
+async def stream(shape, state):
+    if state == "running":
+        drive(current, method, action, other)
+    if state == "await":
+        await Token()
+    if shape == "plain":
+        yield 1
+    elif shape == "finally":
+        try:
+            yield 2
+        finally:
+            print("cleanup")
+            await Token()
+    elif shape == "except":
+        try:
+            yield 3
+        except ValueError as exc:
+            print("caught", exc.args)
+            await Token()
+            yield 6
+            yield 7
+    elif shape == "with":
+        async with Manager() as value:
+            yield value
+    else:
+        async for value in items():
+            yield value
+
+async def wait(d):
+    return await d
+
+def step(g, d, op):
+    try:
+        if op == "value":
+            v = d.send(8)
+        elif op == "close":
+            v = d.close()
+        elif op == "throw":
+            v = d.throw(KeyError)
+        else:
+            v = d.send(None)
+        print(op, "out", v)
+        return True
+    except BaseException as e:
+        print(op, type(e).__name__, e.args, type(e.__cause__).__name__, type(e.__context__).__name__)
+        return False
+    finally:
+        print(g.ag_state, g.ag_running, g.ag_suspended, type(g.ag_await).__name__)
+
+def finish(g, d):
+    while step(g, d, "send"):
+        pass
+
+def drive(g, method, action, other):
+    print("drive", g.ag_state, g.ag_running)
+    if method == "close":
+        d = g.aclose()
+    elif method == "instance":
+        d = g.athrow(ValueError(9))
+    elif method == "class":
+        d = g.athrow(ValueError)
+    elif method == "exit":
+        d = g.athrow(GeneratorExit)
+    elif method == "async":
+        d = g.athrow(StopAsyncIteration)
+    else:
+        d = g.athrow(StopIteration)
+    if other == "asend":
+        second = g.asend(None)
+    elif other == "athrow":
+        second = g.athrow(ValueError)
+    elif other == "aclose":
+        second = g.aclose()
+    again = False
+    if action == "drop":
+        del d
+    elif action == "await":
+        c = wait(d)
+        again = step(g, c, "send")
+    else:
+        again = step(g, d, action)
+    if other != "none":
+        finish(g, second)
+    if action != "drop":
+        if again and action == "await":
+            finish(g, c)
+        finish(g, d)
+        step(g, d, "close")
+        step(g, d, "send")
+
+warnings.simplefilter("ignore", RuntimeWarning)
+for shape, state, method, action, other in ROWS:
+    print("row", shape, state, method, action, other)
+    current = stream(shape, state)
+    if state == "await":
+        outstanding = current.__anext__()
+        step(current, outstanding, "send")
+    elif state != "created":
+        finish(current, current.__anext__())
+        if state == "finished":
+            finish(current, current.__anext__())
+        if state == "closed":
+            finish(current, current.aclose())
+    if state != "running":
+        drive(current, method, action, other)
+    if state == "await":
+        finish(current, outstanding)
+    if current.ag_suspended:
+        finish(current, current.aclose())

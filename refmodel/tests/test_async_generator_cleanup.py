@@ -279,7 +279,41 @@ def group(model: bool) -> None:
     assert not heap.gc.tracked
 
 
+def held_arguments(model: bool) -> None:
+    """An unused athrow owns the three operands even if none is valid."""
+    heap = Heap()
+    hooks = AsyncGenHooks(heap, lambda exc, prefix, gen: report(exc, prefix))
+
+    class Mark:
+        def __init__(self, label: str) -> None:
+            self.label = label
+
+        def __del__(self) -> None:
+            print("drop", self.label)
+
+    def mark(label: str) -> Any:
+        if model:
+            cls = RefClass("Mark", attrs={"__del__": lambda obj: print("drop", label)}, heap=heap, static=True)
+            return RefObject(cls)
+        return Mark(label)
+
+    if model:
+        g: Any = RefAsyncGenerator(hooks, mark("frame"), lambda label, obj: None, qualname="stream")
+        incref(g)
+    else:
+        g = stream(mark("frame"), print, False)
+    d = g.athrow(mark("type"), mark("value"), mark("tb"))
+    decref(g)
+    del g
+    print("held")
+    decref(d)
+    del d
+    print("gone")
+    assert not heap.gc.tracked
+
+
 def probes(model: bool) -> None:
+    held_arguments(model)
     for cycle in (False, True):
         for action in ("untouched", "suspended", "pause"):
             case(model, cycle, "none", action)

@@ -2131,6 +2131,8 @@ Module* make_builtins() {
     put_builtin(d, "isinstance", b_isinstance);
     put_builtin(d, "iter", b_iter);
     put_builtin(d, "next", b_next);
+    put_builtin(d, "aiter", builtin_aiter);
+    put_builtin(d, "anext", builtin_anext);
     put_builtin(d, "hash", b_hash);
     put_builtin(d, "abs", b_abs);
     put_builtin(d, "callable", b_callable);
@@ -2493,9 +2495,6 @@ constexpr std::string_view AUDIT = "audit hooks: interpreter instrumentation, E-
 constexpr std::string_view TRAMPOLINE = "the perf trampoline: interpreter instrumentation, E-03";
 constexpr std::string_view REMOTE_DEBUG = "remote debugging: interpreter instrumentation, E-03";
 constexpr std::string_view ASYNC_HOOKS = "the hooks of asynchronous generators and coroutines: the async milestone, [P2+]";
-// aiter and anext, async iteration's builtins: async is [P2+] (spec section 3's Statements, async row; DECISIONS 2026-11-22),
-// where they said "not yet" (the manifest's sweep, 1c's gate)
-constexpr std::string_view ASYNC_ITERATION = "async iteration: the async milestone, [P2+]";
 // a function made from a code object (types.FunctionType(code, globals), E-07): creating one is refused (refuse_construction)
 constexpr std::string_view FUNCTION_FROM_CODE = "a function made from a code object: running its bytecode needs an interpreter, E-07";
 constexpr AbsentByEntry ABSENT_BY_ENTRY[] = {
@@ -2506,7 +2505,7 @@ constexpr AbsentByEntry ABSENT_BY_ENTRY[] = {
     {"_frozen_importlib:_blocking_on", MODULE_LOCKS},       {"_frozen_importlib:_get_module_lock", MODULE_LOCKS},
     {"_frozen_importlib:_has_deadlocked", MODULE_LOCKS},    {"_frozen_importlib:_module_locks", MODULE_LOCKS},
     {"_frozen_importlib:_thread", MODULE_LOCKS},            {"_frozen_importlib:_weakref", MODULE_LOCKS},
-    {"builtins:aiter", ASYNC_ITERATION}, {"builtins:anext", ASYNC_ITERATION}, {"bytearray:__alloc__", STORAGE},
+    {"bytearray:__alloc__", STORAGE},
     {"code:__new__", BYTECODE},           {"code:__replace__", BYTECODE},      {"code:_co_code_adaptive", BYTECODE},
     {"code:_varname_from_oparg", BYTECODE}, {"code:co_branches", BYTECODE},    {"code:co_code", BYTECODE},
     {"code:co_consts", BYTECODE},         {"code:co_exceptiontable", BYTECODE}, {"code:co_lines", BYTECODE},
@@ -5120,6 +5119,7 @@ int run_program(int argc, char** argv, ModuleBody main_body, const char* main_fi
             init_float();
             init_complex();
             init_generator();
+            init_anext_awaitable();
             // sys's named tuples, which are made in Python: before the second import module's body, whose imports are the
             // first to run CPython's text (_verbose_message reads sys.flags)
             if (bootstrap != nullptr) {

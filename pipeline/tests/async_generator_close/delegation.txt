@@ -1,0 +1,57 @@
+class Pause:
+    def __await__(self):
+        yield "pause"
+
+class Delegate:
+    def __await__(self):
+        return self
+    def __iter__(self):
+        return self
+    def __next__(self):
+        print("delegate next")
+        return "nested"
+    def throw(self, typ):
+        print("delegate throw", typ.__name__)
+        return "cleanup"
+    def close(self):
+        print("delegate close")
+    def send(self, value):
+        raise GeneratorExit
+
+async def nested():
+    await Delegate()
+
+async def stream():
+    try:
+        yield 1
+    except KeyError:
+        await Pause()
+        yield 2
+    await nested()
+
+def step(d, op):
+    try:
+        if op == "throw":
+            v = d.throw(GeneratorExit)
+        elif op == "close":
+            v = d.close()
+        else:
+            v = d.send(op)
+        print("token", v)
+    except BaseException as exc:
+        print(type(exc).__name__, exc.args)
+    print(g.ag_running, g.ag_state, type(g.ag_await).__name__)
+
+for action in ("aclose", "athrow", "close", "throw"):
+    print(action)
+    g = stream()
+    step(g.__anext__(), None)
+    old = g.athrow(KeyError)
+    step(old, None)
+    step(old, None)
+    # ITER send after a wrapped yield does not set ag_running again.
+    step(old, None)
+    d = g.aclose() if action == "aclose" else g.athrow(GeneratorExit)
+    step(d, action if action in ("close", "throw") else None)
+    step(d, 1)
+    step(old, None)

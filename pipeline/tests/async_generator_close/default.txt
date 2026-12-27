@@ -1,0 +1,5 @@
+async def source():
+    yield 1
+
+source().aclose()
+source().athrow(ValueError)

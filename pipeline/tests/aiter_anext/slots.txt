@@ -1,0 +1,63 @@
+class Next:
+    __anext__ = None
+
+class Descriptor:
+    def __get__(self, obj, owner):
+        print("bound", owner.__name__)
+        raise AttributeError("slot")
+
+class DescriptorNext:
+    __anext__ = Descriptor()
+
+class Source:
+    def __init__(self, result):
+        self.result = result
+    def __aiter__(self):
+        return self.result
+    def __anext__(self):
+        return self.result
+
+class Shadow:
+    __aiter__ = __anext__ = Descriptor()
+
+class Empty:
+    __aiter__ = __anext__ = None
+
+class Bad:
+    def __aiter__(self):
+        raise StopIteration("iter")
+    def __anext__(self):
+        raise StopAsyncIteration("next")
+
+for source in (Shadow(), Empty(), Bad(), Source(42), Source(Next()), Source(DescriptorNext())):
+    source.__aiter__ = lambda: None
+    source.__anext__ = lambda: None
+    for fn in (aiter, anext):
+        try:
+            result = fn(source)
+            print(fn.__name__, type(result).__name__, result is source.result)
+            if fn is aiter:
+                print(anext(result))
+        except Exception as e:
+            print(fn.__name__, type(e).__name__, e)
+    try:
+        print(type(anext(source, 10)).__name__)
+    except Exception as e:
+        print("wrapped", type(e).__name__, e)
+
+class Conversion:
+    __await__ = Descriptor()
+
+class Body:
+    def __aiter__(self):
+        raise AttributeError("body")
+    def __anext__(self):
+        return self
+    def __await__(self):
+        raise AttributeError("conversion body")
+
+for fn, obj in ((aiter, Body()), (next, anext(Body(), 0)), (next, anext(Source(Conversion()), 0))):
+    try:
+        fn(obj)
+    except Exception as e:
+        print(type(e).__name__, e)

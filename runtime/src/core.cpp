@@ -59,8 +59,13 @@ Types& types() {
         x.async_generator = builtin_type("async_generator", {x.object});
         x.coroutine_wrapper = builtin_type("coroutine_wrapper", {x.object});
         x.async_next = builtin_type("async_generator_asend", {x.object});
-        x.coroutine_wrapper->final_type = x.async_next->final_type = true;
-        x.coroutine_wrapper->disallow_instantiation = x.async_next->disallow_instantiation = true;
+        x.async_throw = builtin_type("async_generator_athrow", {x.object});
+        x.anext_awaitable = builtin_type("anext_awaitable", {x.object});
+        x.anext_awaitable->disallow_instantiation = true;
+        for (auto* driver : {x.coroutine_wrapper, x.async_next, x.async_throw}) {
+            driver->final_type = true;
+            driver->disallow_instantiation = true;
+        }
         x.str = builtin_type("str", {x.object});
         x.none = builtin_type("NoneType", {x.object});
         x.notimplemented = builtin_type("NotImplementedType", {x.object});
@@ -432,6 +437,8 @@ bool register_deaths() {
     destroyer(Kind::Float) = [](Object* o) { destroy<Float>(o); };
     destroyer(Kind::Complex) = [](Object* o) { destroy<Complex>(o); };
     destroyer(Kind::AsyncNext) = asend_die;
+    destroyer(Kind::AsyncThrow) = athrow_die;
+    destroyer(Kind::ANextAwaitable) = [](Object* o) { destroy<ANextAwaitable>(o); };
     destroyer(Kind::CoroutineWrapper) = [](Object* o) { destroy<AsyncDriver>(o); };
     destroyer(Kind::Coroutine) = destroyer(Kind::AsyncGenerator) = destroyer(Kind::Generator) = [](Object* o) { gen_die(o); };
     destroyer(Kind::Iterator) = [](Object* o) {  // dictiter_dealloc: the dict, then the pair it kept
@@ -631,6 +638,18 @@ bool register_traversals() {
         visit(s->step, out);
     };
     detail::traverser(Kind::Proxy) = [](Object* o, std::vector<Object*>& out) { visit_ref(static_cast<Proxy*>(o)->mapping, out); };
+    detail::traverser(Kind::AsyncThrow) = [](Object* o, std::vector<Object*>& out) {
+        auto* driver = static_cast<AsyncThrow*>(o);
+        visit_ref(driver->owner, out);
+        visit_ref(driver->typ, out);
+        visit_ref(driver->traceback, out);
+        visit_ref(driver->value, out);
+    };
+    detail::traverser(Kind::ANextAwaitable) = [](Object* o, std::vector<Object*>& out) {
+        auto* proxy = static_cast<ANextAwaitable*>(o);
+        visit_ref(proxy->wrapped, out);
+        visit_ref(proxy->fallback, out);
+    };
     detail::traverser(Kind::CoroutineWrapper) = detail::traverser(Kind::AsyncNext) = [](Object* o, std::vector<Object*>& out) {
         visit_ref(static_cast<AsyncDriver*>(o)->owner, out);
         if (o->kind == Kind::AsyncNext) visit_ref(static_cast<AsyncSend*>(o)->value, out);

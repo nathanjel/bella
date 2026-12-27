@@ -117,6 +117,8 @@ std::size_t own_size(Obj v) {
         case Kind::Frame: return sizeof(FrameObject) + heap(static_cast<const FrameObject*>(o)->values);
         case Kind::CoroutineWrapper: return sizeof(AsyncDriver);
         case Kind::AsyncNext: return sizeof(AsyncSend);
+        case Kind::AsyncThrow: return sizeof(AsyncThrow);
+        case Kind::ANextAwaitable: return sizeof(ANextAwaitable);
         case Kind::Coroutine: case Kind::AsyncGenerator: case Kind::Generator: {
             const auto* g = static_cast<const Generator*>(o);
             return sizeof(Generator) + heap(g->slots) + heap(g->ints) + heap(g->errors) + heap(g->handled);

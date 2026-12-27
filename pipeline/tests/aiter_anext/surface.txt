@@ -1,0 +1,42 @@
+import builtins
+
+class Source:
+    def __anext__(self):
+        print("called")
+        return 7
+
+def reported(value):
+    print("evaluated", value)
+    return value
+
+def attempt(fn, *args, **kw):
+    try:
+        fn(*args, **kw)
+    except Exception as e:
+        print(type(e).__name__, e)
+
+for fn in (aiter, anext):
+    print(fn is getattr(builtins, fn.__name__), fn.__name__, fn.__qualname__, fn.__module__,
+          fn.__self__ is builtins, fn.__text_signature__, fn.__doc__)
+    attempt(fn)
+    attempt(fn, 1)
+    attempt(fn, 1, 2)
+    attempt(fn, reported(1), reported(2), reported(3))
+    attempt(fn, Source(), 2, 3)
+    attempt(fn, Source(), default=reported(2))
+    attempt(fn, 1, 2, 3, x=reported(4))
+    attempt(fn, async_iterable=1)
+    attempt(fn, async_iterator=1)
+
+d = anext(Source(), 1)
+cls = type(d)
+print(cls.__name__, cls.__qualname__, cls.__module__, cls.__basicsize__, cls.__itemsize__)
+print(d is iter(d), d is d.__await__())
+attempt(cls)
+attempt(cls, 1, 2)
+for name in ("__iter__", "__await__", "__next__", "send", "throw", "close"):
+    f = getattr(d, name)
+    print(name, type(f).__name__, type(getattr(cls, name)).__name__)
+    attempt(f, 1, 2)
+    attempt(f, x=3)
+    attempt(f)

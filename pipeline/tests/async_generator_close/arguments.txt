@@ -1,0 +1,54 @@
+import warnings
+
+async def source():
+    try:
+        yield 1
+    except ValueError as exc:
+        print("value", exc.args)
+        yield 2
+
+def call(fn, *args, **kw):
+    try:
+        result = fn(*args, **kw)
+        print(type(result).__name__)
+        return result
+    except BaseException as e:
+        print(type(e).__name__, e.args)
+
+try:
+    raise LookupError
+except LookupError as caught:
+    tb = caught.__traceback__
+
+with warnings.catch_warnings(record=True) as seen:
+    warnings.simplefilter("always")
+    for args in ((), (3,), (ValueError, 6), (ValueError, (4, 5), tb), (ValueError, None, None),
+                 (ValueError, 9, 8), (ValueError(2), 3), (ValueError, 1, None, 4)):
+        for mode in ("factory", "driver", "close"):
+            print(mode, len(args))
+            g = source()
+            call(next, g.__anext__())
+            if mode == "factory":
+                d = call(g.athrow, *args)
+                if d is not None:
+                    call(next, d)
+            else:
+                d = g.aclose() if mode == "close" else g.athrow(KeyError)
+                call(d.throw, *args)
+                call(d.throw, *args)
+            print(g.ag_state, g.ag_running)
+            for w in seen:
+                print(w.category.__name__, str(w.message))
+            seen.clear()
+    warnings.simplefilter("error")
+    call(g.athrow, KeyError, None)
+    call(g.aclose().throw, ValueError, 9)
+
+g = source()
+d = g.aclose()
+for fn in (g.athrow, g.aclose, d.send, d.throw, d.close):
+    call(fn, x=1)
+for fn in (g.aclose, d.send, d.close):
+    call(fn, 1, 2)
+call(d.send)
+call(d.close)

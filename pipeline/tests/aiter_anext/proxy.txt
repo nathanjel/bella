@@ -1,0 +1,118 @@
+import types
+
+class Done(StopAsyncIteration):
+    pass
+
+class Step:
+    def __next__(self):
+        print("next")
+        raise Done
+    def send(self, *args):
+        print("send", args)
+        raise Done
+    def throw(self, *args):
+        print("throw", args)
+        raise Done
+    def close(self):
+        print("close")
+        raise Done
+
+class Missing(Step):
+    send = close = throw = None
+
+class Lookup(Step):
+    def fail(self):
+        raise Done("lookup")
+    send = throw = close = property(fail)
+
+@types.coroutine
+def marked():
+    yield 1
+
+class Source:
+    def __init__(self, kind):
+        self.kind = kind
+    def __anext__(self):
+        return self
+    def __await__(self):
+        print("convert", self.kind)
+        if self.kind == "raise":
+            raise Done("conversion")
+        if self.kind == "marked":
+            return marked()
+        if self.kind == "lookup":
+            return Lookup()
+        if self.kind == "none":
+            return Missing()
+        if self.kind == "iter":
+            return iter([1])
+        return Step()
+
+def check(fn, *args):
+    try:
+        try:
+            raise OSError
+        except OSError:
+            print("returned", fn(*args))
+    except BaseException as e:
+        print(type(e).__name__, e.args, type(e.__cause__).__name__, type(e.__context__).__name__)
+
+for kind in ("ok", "raise", "marked", "none", "lookup", "iter"):
+    for default in (None, (2, 3), ValueError("default")):
+        d = anext(Source(kind), default)
+        check(next, d)
+        check(d.send, None)
+        check(d.send, (1, 2))
+        check(d.throw)
+        check(d.throw, KeyError)
+        check(d.throw, KeyError, 3, None)
+        check(d.close)
+
+class Pause:
+    def __await__(self):
+        try:
+            return (yield 3)
+        except KeyError:
+            raise StopAsyncIteration
+        finally:
+            print("cleanup")
+
+class Items:
+    async def __anext__(self):
+        return await Pause()
+
+async def consume(d):
+    return await d
+
+for wrap in (False, True):
+    for action in ("send", "throw", "close"):
+        d = anext(Items(), 99)
+        it = consume(d) if wrap else d
+        check(it.send, None)
+        if action == "send":
+            check(it.send, 8)
+        elif action == "throw":
+            check(it.throw, KeyError)
+        else:
+            check(it.close)
+        check(next, d)
+
+class Empty:
+    def __anext__(self):
+        return self
+    def __await__(self):
+        return iter([])
+
+check(next, anext(Empty(), 9))
+
+class ReturnsCoroutine:
+    def __init__(self, value):
+        self.value = value
+    def __anext__(self):
+        return self
+    def __await__(self):
+        return self.value
+
+c = Items().__anext__()
+check(next, anext(ReturnsCoroutine(c), 9))
+c.close()

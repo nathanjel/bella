@@ -1,0 +1,50 @@
+class Pause:
+    def __await__(self):
+        print("reply", (yield "park"))
+
+async def stream(kind):
+    try:
+        yield 1
+    except BaseException as e:
+        print("caught", type(e).__name__)
+        if kind != "now":
+            await Pause()
+        if kind == "return":
+            return
+        yield None
+        yield (2, 3)
+        await Pause()
+        yield 4
+
+def step(d, action):
+    try:
+        if action == "next":
+            print(next(d))
+        elif action == "close":
+            print(d.close())
+        elif action == "throw":
+            print(d.throw(KeyError))
+        else:
+            print(d.send(action))
+    except BaseException as e:
+        print(type(e).__name__, e.args)
+    print(g.ag_running, g.ag_state)
+
+for kind in ("now", "later", "return"):
+    for close in (True, False):
+        for action in (None, "throw", "close", "drop"):
+            print(kind, close, action)
+            g = stream(kind)
+            step(g.__anext__(), "next")
+            d = g.aclose() if close else g.athrow(ValueError)
+            step(d, "next")
+            if action == "drop":
+                del d
+                print("dropped", g.ag_running)
+            else:
+                step(d, action)
+                for reply in ("next", 5, "next", "next", "next", "throw", "close"):
+                    step(d, reply)
+            for driver in (g.aclose(), g.athrow(KeyError), g.asend(None), g.__anext__()):
+                step(driver, "next")
+                step(driver, "close")

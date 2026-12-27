@@ -134,7 +134,7 @@ And a registered difference that came back (the author's decision of 2026-11-26,
   runtime's own code that stands for CPython's C (the author's decision of 2026-11-29, Question 74: A; RL-1106):
   `builtinswrites`, 152 rows, each builtin replaced by an object that raises when called, against 79 entry points (the
   containers' reprs, io, json, re, csv, struct, the collections, the struct sequences, SimpleNamespace, a copy's reduce,
-  a first import of a built-in module); three names the runtime lacks stop by name, and a replaced `__import__` is E-06's.
+  a first import of a built-in module); a replaced `__build_class__` stops by name, and a replaced `__import__` is E-06's.
 
 And an exclusion (the author's decision of 2026-11-27, Question 52: A; RL-954, RL-955, RL-1099):
 

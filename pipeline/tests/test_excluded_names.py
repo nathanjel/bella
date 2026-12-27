@@ -56,7 +56,6 @@ FRAME = ("clear", "f_back", "f_builtins", "f_code", "f_generator", "f_globals", 
 TRACING = ("settrace", "setprofile", "monitoring", "_settraceallthreads", "_setprofileallthreads", "gettrace", "getprofile",
            "call_tracing")
 EXCLUDED = {
-    "builtins:aiter": "[P2+]", "builtins:anext": "[P2+]",   # async iteration (spec section 3, Statements, async)
     **{f"code:{name}": "E-02" for name in BYTECODE},   # a code object's bytecode side, types.CodeType(...)
     **{f"frame:{name}": "E-02" for name in FRAME},     # frame objects and their attributes
     "sys:_current_frames": "E-02", "traceback:tb_frame": "E-02", "traceback:tb_lasti": "E-02",
@@ -75,9 +74,9 @@ EXCLUDED = {
     "bytearray:__alloc__": "E-05", **{f"{scope}:__vectorcalloffset__": "E-05" for scope in GETTERS},
     **{f"sys:{name}": "[P2+]" for name in ("get_asyncgen_hooks", "set_asyncgen_hooks")},
 }
-# Readable names still listed in the baseline. For code.replace only the call
-# can decide whether this is an allowed copy (test_types_coroutine).
-READS = {"frame:__doc__": "read NoneType\n", "code:replace": "read builtin_function_or_method\n"}
+# A name of the baseline that a compiled program can read, with what the read prints. None today: `frame:__doc__`,
+# `code:replace`, `builtins:aiter` and `builtins:anext` were such rows and left the list as the runtime got them.
+READS: dict[str, str] = {}
 NOT_YET = "(CPython has it; the runtime does not yet)"
 
 

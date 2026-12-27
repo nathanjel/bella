@@ -1,0 +1,402 @@
+import warnings
+import sys
+
+
+class Park:
+    def __init__(self, label):
+        self.label = label
+
+    def __await__(self):
+        yield self.label
+
+
+def error(label, e):
+    print(label, type(e).__name__, type(e.__cause__).__name__, type(e.__context__).__name__)
+
+
+def state(label, g):
+    print(label, g.ag_running, g.ag_state, type(g.ag_await).__name__)
+
+
+def step(label, d, op="send"):
+    try:
+        if op == "close":
+            out = d.close()
+        elif op == "throw":
+            out = d.throw(KeyError)
+        elif op == "exit":
+            out = d.throw(GeneratorExit)
+        elif op == "stop":
+            out = d.throw(StopAsyncIteration)
+        else:
+            out = d.send(None)
+        print(label, "out", out)
+        return op != "close"
+    except StopIteration as e:
+        print(label, "StopIteration", e.args)
+    except BaseException as e:
+        error(label, e)
+    return False
+
+
+def drain(label, d):
+    while step(label, d):
+        pass
+
+
+def take(g, wrapped):
+    if wrapped:
+        return anext(g, "END")
+    return anext(g)
+
+
+async def stream():
+    try:
+        yield 1
+        await Park("next")
+        yield 2
+    except ValueError:
+        await Park("catch")
+        yield 3
+        yield 4
+    finally:
+        await Park("cleanup")
+
+
+def change(g, closing):
+    if closing:
+        return g.aclose()
+    return g.athrow(ValueError)
+
+
+def overlap(wrapped, closing, first, op):
+    g = stream()
+    drain("prime", anext(aiter(g)))
+    if first == "next" or first == "held-change":
+        if first == "held-change":
+            b = change(g, closing)
+        a = take(g, wrapped)
+        step("next", a)
+        if first == "next":
+            b = change(g, closing)
+        who = "change"
+    else:
+        if first == "held-next":
+            b = take(g, wrapped)
+        a = change(g, closing)
+        step("change", a)
+        if first == "change":
+            b = take(g, wrapped)
+        who = "next"
+    state("busy", g)
+    print("rival", type(b).__name__)
+    step(who, b, op)
+    state("after rival", g)
+    drain("owner", a)
+    state("released", g)
+    drain("retry rival", b)
+    drain("fresh", take(g, wrapped))
+    drain("end", g.aclose())
+    state("end", g)
+
+
+def idle(wrapped, closing, next_first):
+    g = stream()
+    drain("prime", anext(g))
+    if next_first:
+        a = take(g, wrapped)
+        b = change(g, closing)
+    else:
+        a = change(g, closing)
+        b = take(g, wrapped)
+    state("held", g)
+    drain("second", b)
+    drain("first", a)
+    drain("rest", anext(g, "END"))
+    drain("end", g.aclose())
+
+
+def captured(wrapped, closing, reverse):
+    g = stream()
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        a = take(g, wrapped)
+        b = change(g, closing)
+        if reverse:
+            del b
+            print("one", len(caught))
+            del a
+        else:
+            del a
+            print("one", len(caught))
+            del b
+        print("both", len(caught))
+        for w in caught:
+            print(w.category.__name__, w.source is g, "asend" in str(w.message), "aclose" in str(w.message))
+    drain("end", g.aclose())
+
+
+async def inner(mode):
+    try:
+        await Park("inner wait")
+        yield 11
+    except BaseException as e:
+        print("inner caught", type(e).__name__)
+        if mode == "pass":
+            raise
+        if mode == "item":
+            yield 12
+    finally:
+        print("inner finally")
+        if mode == "wait":
+            await Park("inner cleanup")
+        print("inner done")
+
+
+async def outer(i, loop, old):
+    try:
+        if old:
+            try:
+                yield 1
+            except ValueError:
+                await Park("delay")
+                yield 2
+        if loop == "via":
+            v = await wait(anext(i, "INNER"))
+            print("outer got", v)
+            yield v
+        elif loop:
+            async for x in aiter(i):
+                print("loop got", x)
+                yield x
+            print("loop end")
+        else:
+            v = await anext(i, "INNER")
+            print("outer got", v)
+            yield v
+    except BaseException as e:
+        error("outer caught", e)
+        raise
+    finally:
+        print("outer finally")
+        await Park("outer cleanup")
+        print("outer done")
+
+
+def nested(mode, loop, old, op):
+    i = inner(mode)
+    g = outer(i, loop, old)
+    a = anext(g, "OUTER")
+    if old:
+        drain("prime", a)
+        a = g.athrow(ValueError)
+        drain("delayed", a)
+    step("park", a)
+    state("outer", g)
+    state("inner", i)
+    if op == "aclose":
+        b = g.aclose()
+    elif op == "exit":
+        b = g.athrow(GeneratorExit)
+    else:
+        b = g.athrow(StopAsyncIteration)
+    if step("inject", b):
+        state("inject outer", g)
+        state("inject inner", i)
+        drain("inject", b)
+    state("after", g)
+    drain("resume", a)
+    drain("more", anext(g, "OUTER"))
+    drain("finish", g.aclose())
+    drain("inner finish", i.aclose())
+    state("end", g)
+    state("inner end", i)
+
+
+async def catches(delay):
+    try:
+        yield "start"
+    except BaseException as e:
+        print("caught", type(e).__name__)
+        if delay:
+            await Park("delay")
+        yield "caught item"
+        yield "following item"
+
+
+def catch(delay, op):
+    g = catches(delay)
+    drain("first", anext(g, "END"))
+    if op == "exit":
+        d = g.athrow(GeneratorExit)
+    elif op == "stop":
+        d = g.athrow(StopAsyncIteration)
+    elif op == "close":
+        d = g.aclose()
+    else:
+        d = g.athrow(KeyError)
+    drain("inject", d)
+    state("caught", g)
+    drain("follow", anext(g, "END"))
+    drain("done", anext(g, "END"))
+    drain("retry", d)
+
+
+class Supply:
+    def __init__(self, driver):
+        self.driver = driver
+
+    def __anext__(self):
+        return self.driver
+
+
+async def wait(d):
+    return await d
+
+
+def proxy_driver(closing, op):
+    g = stream()
+    drain("first", anext(g))
+    d = change(g, closing)
+    p = anext(Supply(d), "PROXY")
+    step("proxy", p)
+    state("parked", g)
+    step("proxy", p, op)
+    state("after", g)
+    drain("proxy again", p)
+    drain("raw", d)
+    drain("rest", anext(g, "END"))
+    drain("end", g.aclose())
+
+
+def invalid(which):
+    g = stream()
+    if which == "send":
+        d = g.asend(None)
+    elif which == "next":
+        d = anext(g)
+    elif which == "proxy":
+        d = anext(g, 9)
+    else:
+        d = change(g, which == "close")
+    print(type(d).__name__, d.__await__() is d, iter(d) is d, type(d).__basicsize__, type(d).__itemsize__, sys.getsizeof(d) > 0)
+    for op in ("iter", "raw", "wrapped"):
+        try:
+            if op == "iter":
+                v = aiter(d)
+            elif op == "raw":
+                v = anext(d)
+            else:
+                v = anext(d, 99)
+            print(op, type(v).__name__)
+        except BaseException as e:
+            error(op, e)
+    drain("direct await", wait(d))
+    drain("end", wait(g.aclose()))
+
+
+class Missing(AttributeError):
+    pass
+
+
+class BadIter:
+    @property
+    def __aiter__(self):
+        raise Missing
+
+
+class BadNext:
+    def __aiter__(self):
+        return self
+
+    @property
+    def __anext__(self):
+        raise Missing
+
+
+class BadAwait:
+    def __aiter__(self):
+        return self
+
+    def __anext__(self):
+        return self
+
+    @property
+    def __await__(self):
+        raise Missing
+
+
+class InBody:
+    def __aiter__(self):
+        raise Missing
+
+
+async def loop_control():
+    async for x in BadIter():
+        pass
+
+
+async def through_close(obj, method):
+    try:
+        yield 1
+    finally:
+        if method == "loop":
+            async for x in obj:
+                pass
+        elif method == "iter":
+            aiter(obj)
+        elif method == "raw":
+            anext(obj)
+        elif method == "default":
+            await anext(obj, 42)
+        else:
+            await obj
+
+
+def slots(obj, method):
+    g = through_close(obj, method)
+    drain("prime", anext(g))
+    drain("cleanup", g.aclose())
+    state("after", g)
+
+
+def row(fn, *args):
+    print("#", fn.__name__, *args)
+    try:
+        fn(*args)
+    except BaseException as e:
+        error("escaped", e)
+
+
+for wrapped in (False, True):
+    for closing in (False, True):
+        for first in ("next", "change", "held-next", "held-change"):
+            for action in ("send", "throw", "close", "exit", "stop"):
+                row(overlap, wrapped, closing, first, action)
+        for reverse in (False, True):
+            row(idle, wrapped, closing, reverse)
+            row(captured, wrapped, closing, reverse)
+for mode in ("pass", "return", "item", "wait"):
+    for loop in (False, True, "via"):
+        for old in (False, True):
+            for op in ("aclose", "exit", "stop"):
+                row(nested, mode, loop, old, op)
+for flag in (False, True):
+    for op in ("close", "exit", "stop", "throw"):
+        row(catch, flag, op)
+    for op in ("send", "close", "exit", "stop", "throw"):
+        row(proxy_driver, flag, op)
+for which in ("send", "next", "proxy", "close", "throw"):
+    row(invalid, which)
+print("# control")
+try:
+    loop_control().send(None)
+except BaseException as e:
+    print(type(e).__name__)
+for cls in (BadIter, BadNext, BadAwait, InBody, int):
+    for method in ("loop", "iter", "raw", "default", "await"):
+        print("# slots", cls.__name__, method)
+        try:
+            slots(cls(), method)
+        except BaseException as e:
+            error("escaped", e)
