@@ -1,0 +1,108 @@
+# A189-2/3. Observe registration between the state write and scheduling,
+# during scheduling, and across a second (unsuccessful) completion.
+events = []
+
+
+class Visible(Task):
+    def done(self):
+        events.append("done")
+        return False
+
+    def get_loop(self):
+        events.append("loop")
+        return loop
+
+
+def snapshot(label):
+    events.append((label, t._state, t in _asyncio.all_tasks(), _asyncio.current_task() is t))
+
+
+class Message:
+    def __del__(self):
+        snapshot("release")
+        if again:
+            _asyncio._register_task(t)
+
+
+class Watch(Loop):
+    def call_soon(self, callback, *args, context):
+        if args:
+            snapshot("schedule")
+            if again:
+                _asyncio._register_task(t)
+            if fail:
+                raise ArithmeticError
+        else:
+            super().call_soon(callback, context=context)
+
+
+loop = Watch()
+_asyncio._set_running_loop(loop)
+base = asyncio.Future
+
+
+def finish(route):
+    if route == "result":
+        base.set_result(t, 8)
+    elif route == "error":
+        base.set_exception(t, LookupError)
+    else:
+        events.append(("cancel", base.cancel(t)))
+
+
+class End(Work):
+    def send(self, value):
+        if first:
+            finish(first)
+            if again:
+                _asyncio._register_task(t)
+            snapshot("between")
+        if last == "error":
+            raise ValueError
+        if last == "cancel":
+            t.cancel(Message())
+            raise asyncio.CancelledError
+        if last == "requested":
+            t.cancel("last")
+        raise StopIteration(3)
+
+
+def exercise():
+    global t
+    events.clear()
+    if first == "raw":
+        t = Task.__new__(cls)
+        _asyncio._register_task(t)
+        base.__init__(t, loop=loop)
+    else:
+        t = cls(End(), loop=loop)
+    t.add_done_callback(print)
+    try:
+        if first == "raw":
+            finish(last)
+        else:
+            events.append(("step", loop.step()))
+    except BaseException as e:
+        events.append(("raised", type(e).__name__))
+    snapshot("after")
+    for route in ("result", "error", "cancel"):
+        try:
+            finish(route)
+        except BaseException as e:
+            events.append(type(e).__name__)
+        snapshot(route)
+    row((cls.__name__, first, last, again, fail), events, t.cancelling(), t._must_cancel,
+        t.result() if t._exception is None and not t.cancelled() else type(t._exception).__name__)
+    _asyncio._unregister_task(t)
+    t._log_traceback = False
+
+
+for cls in (Task, Visible):
+    for first in ("", "result", "error", "cancel", "raw"):
+        for last in ("result", "error", "cancel", "requested"):
+            if first == "raw" and last == "requested":
+                continue
+            for again in (False, True):
+                for fail in (False, True):
+                    exercise()
+_asyncio._set_running_loop(None)

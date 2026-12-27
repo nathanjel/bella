@@ -1,0 +1,323 @@
+# A189-1. Install the cached helpers before importing the accelerator.
+# Each row arms one disposal. Nested calls still show up in the trace.
+import contextvars
+import sys
+import traceback
+import weakref
+
+
+def state():
+    try:
+        status = t._state
+    except RuntimeError:
+        status = "raw"
+    return (status, t.cancelling(), t._must_cancel, t._fut_waiter is not None,
+            a.current_task(loop) is t, t in a.all_tasks(loop))
+
+
+def drop(site, part):
+    global armed
+    if not armed or (site, part) != target:
+        return
+    armed = False
+    events.append(("drop", state()))
+    if action == "cancel":
+        t.cancel("again")
+    elif action == "uncancel":
+        t.uncancel()
+    elif action == "register":
+        a._register_task(t)
+    elif action == "unregister":
+        a._unregister_task(t)
+    elif action == "complete":
+        try:
+            a.Future.set_result(t, 42)
+        except (ValueError, RuntimeError):
+            events.append("invalid")
+    events.append(("back", state()))
+
+
+class Token:
+    def __init__(self, site, part="answer"):
+        self.site = site
+        self.part = part
+
+    def __bool__(self):
+        events.append(("bool", self.site, t._must_cancel))
+        if self.site == "get_debug":
+            return mode == "trace"
+        return self.site != "cancel" or mode != "refused"
+
+    def __repr__(self):
+        return "token"
+
+    def __del__(self):
+        drop(self.site, self.part)
+
+
+class Text(str):
+    def __del__(self):
+        drop(self, "answer")
+
+
+class Cancelled(BaseException):
+    def __del__(self):
+        drop("throw", "arg")
+
+
+class Exceptions:
+    CancelledError = Cancelled
+    InvalidStateError = ValueError
+
+
+class Method:
+    def __init__(self, site, owner=None):
+        self.site = site
+        self.owner = owner
+
+    def __call__(self, *args, **kw):
+        global started
+        site = self.site
+        events.append(site)
+        if site == "_get_event_loop_policy":
+            return Policy()
+        if site == "get_event_loop":
+            return loop
+        if site in ("name", "_task_repr"):
+            return Text(site)
+        if site == "call_exception_handler":
+            args[0]["marker"] = Token(site, "arg")
+        if site in ("call_soon", "next_step", "wake_up"):
+            if site == "wake_up" and target[1] == "arg":
+                refs.append(weakref.ref(args[0], lost_callback))
+            else:
+                queue.append((args[0], args[1:]))
+        if site in ("send", "throw"):
+            if started:
+                if site == "throw":
+                    raise args[0]
+                raise StopIteration(9)
+            started = True
+            if mode == "wake":
+                f = a.Future(loop=loop)
+                f._asyncio_future_blocking = True
+                f.set_result(9)
+                return f
+            if mode == "bare":
+                return None
+            if mode in ("cancel", "refused"):
+                t.cancel(Token("cancel", "arg"))
+            return Waiter(site)
+        if (site == "get_loop" and mode != "wrong") or (site == "owner" and mode != "registry"):
+            return loop
+        if site == "add_done_callback":
+            if mode == "callback":
+                refs.append(weakref.ref(args[0], lost_callback))
+            else:
+                queue.append((args[0], (self.owner,)))
+        if site == "cancel":
+            if args[0] == "again":
+                return False
+            t._cancel_message = None
+        return Token(site)
+
+    def __del__(self):
+        drop(self.site, "method")
+
+
+def lost_callback(ref):
+    drop("wake_up" if mode == "wake" else "add_done_callback", "arg")
+
+
+def method(site):
+    return property(lambda self: Method(site, self))
+
+
+class Policy:
+    get_event_loop = method("get_event_loop")
+
+    def __del__(self):
+        drop("_get_event_loop_policy", "answer")
+
+
+class Helpers:
+    def __getattr__(self, name):
+        if name.startswith("__"):
+            raise AttributeError
+        return Method(name)
+
+
+armed = False
+for name in ("asyncio", "asyncio.base_tasks", "asyncio.base_futures", "asyncio.events", "asyncio.coroutines"):
+    sys.modules[name] = Helpers()
+sys.modules["asyncio.exceptions"] = Exceptions()
+traceback.extract_stack = Method("extract_stack")
+import _asyncio as a
+
+
+class Loop:
+    get_debug = method("get_debug")
+    call_exception_handler = method("call_exception_handler")
+
+    @property
+    def call_soon(self):
+        if started and mode in ("bare", "wake"):
+            return Method("next_step" if mode == "bare" else "wake_up")
+        return Method("call_soon")
+
+
+class Waiter:
+    def __init__(self, site):
+        self.site = site
+
+    def __del__(self):
+        drop(self.site, "answer")
+
+    def __repr__(self):
+        return "waiter"
+
+    @property
+    def _asyncio_future_blocking(self):
+        return Method("read")()
+
+    @_asyncio_future_blocking.setter
+    def _asyncio_future_blocking(self, value):
+        return Method("write")(value)
+
+    get_loop = method("get_loop")
+    add_done_callback = method("add_done_callback")
+    cancel = method("cancel")
+    result = method("result")
+
+
+class Name:
+    __str__ = method("name")
+
+    def __del__(self):
+        drop("name", "arg")
+
+
+class Foreign:
+    done = method("foreign_done")
+    get_loop = method("foreign_loop")
+
+
+class Job(a.Task):
+    done = method("done")
+    get_loop = method("owner")
+
+
+class Work:
+    send = method("send")
+    throw = method("throw")
+
+    def __del__(self):
+        drop("iscoroutine", "arg")
+
+
+loop = Loop()
+a._set_running_loop(loop)
+queue = []
+events = []
+refs = []
+marker = contextvars.ContextVar("marker")
+
+
+def release_step():
+    # A step wrapper isn't weak-referenceable. Let it hold the last
+    # reference to a second task. Its context, coroutine and debug trace
+    # then all release their markers while the first task is still live.
+    ctx = contextvars.Context()
+    ctx.run(marker.set, Token("call_soon", "arg"))
+    other = Job(Work(), loop=loop, context=ctx)
+    other._log_destroy_pending = False
+    del other, ctx
+    queue.pop()
+
+
+def exercise():
+    global armed, started, t
+    events.clear()
+    started = False
+    t = Job.__new__(Job)
+    # A new type forces another call through the positive type cache.
+    class Fresh(Work):
+        pass
+    armed = mode != "trace"
+    if mode == "policy":
+        a._set_running_loop(None)
+        Job.__init__(t, Fresh())
+        a._set_running_loop(loop)
+    else:
+        Job.__init__(t, Fresh(), loop=loop, name=Name())
+    if mode == "trace":
+        armed = True
+        release_step()
+    t.set_name("job")
+    if mode == "handler":
+        a.Task.__del__(t)
+    if mode == "helpers":
+        repr(t)
+        t.get_stack(limit=Token("_task_get_stack", "arg"))
+        t.print_stack(file=Token("_task_print_stack", "arg"))
+    if mode == "foreign":
+        other = Foreign()
+        a._register_task(other)
+        events.append(other in a.all_tasks())
+        a._unregister_task(other)
+    if mode == "registry":
+        events.append(t in a.all_tasks())
+    if mode == "throw":
+        t.cancel()
+    while queue and t._state != "FINISHED":
+        fn, args = queue.pop(0)
+        try:
+            fn(*args)
+        except ValueError:
+            events.append("invalid step")
+        if mode == "direct" and t._fut_waiter is not None:
+            t.cancel(Token("cancel", "arg"))
+        if t._fut_waiter is not None:
+            events.append(("waiting", t._must_cancel, t.cancelling()))
+        del fn, args
+    if not a.Task.done(t):
+        t._log_destroy_pending = False
+    assert not armed, (mode, target, action, events)
+    print((mode, target, action), "|", events, state(), t._result)
+    a._unregister_task(t)
+    refs.clear()
+    queue.clear()
+
+
+for mode, sites in (
+    ("cancel", ("cancel",)), ("refused", ("cancel",)), ("direct", ("cancel",)),
+    ("normal", ("send", "read", "write", "add_done_callback", "result")),
+    ("throw", ("throw",)), ("wrong", ("get_loop",)),
+    ("init", ("get_debug", "iscoroutine", "name", "call_soon")),
+    ("handler", ("call_exception_handler",)), ("registry", ("done", "owner")),
+    ("helpers", ("_task_repr", "_task_get_stack", "_task_print_stack")),
+    ("foreign", ("foreign_done", "foreign_loop")),
+    ("policy", ("_get_event_loop_policy", "get_event_loop")),
+    ("trace", ("extract_stack", "iscoroutine", "call_soon")),
+    ("callback", ("add_done_callback",)), ("bare", ("next_step",)), ("wake", ("wake_up",)),
+):
+    for site in sites:
+        # Cached helpers live for the module's lifetime. In the callback row
+        # only the native wrapper argument is discarded at suspension.
+        parts = ["answer"]
+        if site not in ("iscoroutine", "_task_repr", "_task_get_stack", "_task_print_stack",
+                        "_get_event_loop_policy", "extract_stack"):
+            parts.append("method")
+        if site in ("cancel", "throw", "name", "call_exception_handler", "_task_get_stack", "_task_print_stack"):
+            parts.append("arg")
+        if site == "wake_up":
+            parts.append("arg")
+        if site == "get_event_loop":
+            parts = ["method"]
+        if mode == "callback" or (mode == "trace" and site != "extract_stack"):
+            parts = ["arg"]
+        for part in parts:
+            target = (site, part)
+            for action in ("observe", "cancel", "uncancel", "register", "unregister", "complete"):
+                exercise()
+a._set_running_loop(None)

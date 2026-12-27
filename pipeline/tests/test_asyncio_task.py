@@ -14,7 +14,7 @@ HERE = Path(__file__).with_name("asyncio_task")
 pytestmark = pytest.mark.skipif(not shutil.which("g++"), reason="needs g++")
 
 
-@pytest.mark.parametrize("name", ["methods", "step", "native", "lifetime", "errors"])
+@pytest.mark.parametrize("name", ["methods", "step", "native", "lifetime", "errors", "retirement"])
 def test_task(tmp_path: Path, name: str) -> None:
     program = tmp_path / "prog.py"
     source = "".join((HERE / f"{stem}.txt").read_text(encoding="utf-8") for stem in ("common", name))
@@ -57,3 +57,12 @@ def test_task_stops(tmp_path: Path) -> None:
         stop = {"eager": "_asyncio.Task eager_start=True",
                 "register": "_asyncio._register_eager_task for a native Task"}.get(mode, "coroutine.cr_frame (E-02)")
         assert run(binary, mode) == (70, "start\n", f"bella: not implemented: {stop}\n"), mode
+
+
+def test_task_reentry(tmp_path: Path) -> None:
+    program = tmp_path / "prog.py"
+    source = (HERE / "reentry.txt").read_text(encoding="utf-8")
+    program.write_text("# mypy: ignore-errors\n" + source, encoding="utf-8")
+    want = run(sys.executable, "-P", "-s", str(program))
+    assert want[0] == 0 and want[1] and not want[2], want
+    assert run(str(build(program, "prog.py", notes=False))) == want

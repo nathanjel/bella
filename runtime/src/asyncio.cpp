@@ -143,6 +143,8 @@ Ref get_event_loop(State& s) {
 enum Field { Loop, Callback, Context, Callbacks, Result, Exception, ExceptionTb, SourceTb,
              Message, CancelledExc, AwaitedBy, Status, Log, Blocking, WaiterSet, IsTask };
 
+void unregister_task(Object* obj);
+
 struct Future {
     Obj self;
     explicit Future(Obj obj) : self(obj) {}
@@ -198,6 +200,9 @@ struct Future {
                                {fn, self, ctx}, {BELLA_NAME("context")});
     }
     void schedule() const {
+        // All successful completions, including explicit Future methods on
+        // a Task, arrive here after replacing any cancellation message.
+        unregister_task(self.object());
         // Transfer each batch before calling into Python. While callback0
         // is scheduled the rest are still visible, even removable.
         if (has(Callback)) {
@@ -616,16 +621,8 @@ std::string task_repr_text(Obj v) { return name_arg(repr_of(v).get())->text; }
 // Use the heap's death notification after the last chance of resurrection,
 // before weak callbacks. A Python subtype can replace __del__ altogether.
 struct TaskList {
-    struct Entry {
-        Object* task;
-        bool done_at_registration;
-        // Explicit Future.set_result, Future.set_exception and Future.cancel
-        // can finish a Task without going through task_step. Retire that node
-        // before any observation, including a new explicit registration.
-        bool completed() const { return !done_at_registration && Task(Obj::of(task)).has(Status); }
-    };
-    std::list<Entry> order;
-    std::unordered_map<Object*, std::list<Entry>::iterator> index;
+    std::list<Object*> order;
+    std::unordered_map<Object*, std::list<Object*>::iterator> index;
 
     void remove(Object* task) {
         auto it = index.find(task);
@@ -634,25 +631,20 @@ struct TaskList {
         index.erase(it);
     }
     void add(Object* task) {
-        if (auto old = index.find(task); old != index.end()) {
-            if (!old->second->completed()) return;
-            remove(task);
-        }
-        auto it = order.insert(order.end(), Entry{task, Task(Obj::of(task)).has(Status)});
+        auto [it, added] = index.try_emplace(task);
+        if (!added) return;
         try {
-            index.emplace(task, it);
+            it->second = order.insert(order.end(), task);
         } catch (...) {
-            order.erase(it);
+            index.erase(it);
             throw;
         }
     }
     void append_to(Obj tasks) {
-        for (auto it = order.begin(); it != order.end();) {
-            auto& entry = *it++;
-            if (entry.task->flags & PUT_OFF) continue;
-            if (entry.completed()) remove(entry.task);
-            else list_append(tasks, Obj::of(entry.task));
-        }
+        // Snapshot first. Only all_tasks can filter, since even a finished
+        // task can be registered again and a subtype can override done.
+        for (Object* task : order)
+            if (!(task->flags & PUT_OFF)) list_append(tasks, Obj::of(task));
     }
 };
 
@@ -661,9 +653,16 @@ TaskList& native_tasks() {
     return tasks.value;
 }
 
+void unregister_task(Object* obj) {
+    // Skip the registry lookup for objects without room for Task's fields,
+    // including plain Futures. IsTask itself can be clear on a registered
+    // Task initialized through Future.__init__.
+    if (obj->kind == Kind::Instance && static_cast<Instance*>(obj)->cells > IsTask + 1)
+        native_tasks().remove(obj);
+}
+
 void register_native(Task t) {
-    if (!heap().on_death)
-        heap().on_death = [](Object* o) { native_tasks().remove(o); };
+    if (!heap().on_death) heap().on_death = unregister_task;
     native_tasks().add(t.self.object());
 }
 
@@ -935,10 +934,7 @@ Ref loop_arg(const char* name, Args a) {
 
 enum class Change { Enter, Leave, Swap };
 
-Ref change_task(Change op, const char* name, Args a) {
-    Ref args = clinic_unpack(name, {"loop", "task"}, 0, 2, 2, a);
-    auto& items = static_cast<List*>(args.get().object())->items;
-    Obj loop = items[0], task = items[1];
+Ref change_task(Change op, Obj loop, Obj task) {
     auto& ts = running();
     auto show = [](Obj v) { return name_arg(repr_of(v).get())->text; };
     if (ts.loop.get() != loop)
@@ -962,6 +958,14 @@ Ref change_task(Change op, const char* name, Args a) {
     }
     ts.task = enter ? Ref::share(task) : Ref{};
     return none_ref();
+}
+
+// Only calls from Python need argument parsing. task_step already has
+// the loop and task, as in the direct enter_task / leave_task calls in C.
+Ref change_task(Change op, const char* name, Args a) {
+    Ref args = clinic_unpack(name, {"loop", "task"}, 0, 2, 2, a);
+    auto& items = static_cast<List*>(args.get().object())->items;
+    return change_task(op, items[0], items[1]);
 }
 
 Ref registration(State& s, const char* name, Args a, bool eager, bool add) {
@@ -1041,7 +1045,9 @@ void task_suspend(Task t, Ref result, bool exact) {
         Ref msg = t.read(Message);
         Ref cancelled = invoke(getattr(waiter, BELLA_NAME("cancel")).get(), {msg.get()});
         msg = Ref{};
-        if (truth(cancelled.get())) t.must_cancel() = Obj{};
+        bool accepted = truth(cancelled.get());
+        cancelled = Ref{};  // __del__ can cancel again before we clear the flag.
+        if (accepted) t.must_cancel() = Obj{};
     }
 }
 
@@ -1134,10 +1140,8 @@ Ref task_step_impl(Task t, Obj exc) {
         Obj error = e.exc.get();
         if (exception_matches(error, s.cancelled_error.get())) {
             t.put(CancelledExc, error);
-            native_tasks().remove(t.self.object());
             return future_cancel(t.self, {});
         }
-        native_tasks().remove(t.self.object());
         complete(t.self, Args{&error, 1}, true);
         if (isinstance(error, exception_class("KeyboardInterrupt")) || isinstance(error, exception_class("SystemExit")))
             rethrow(e);
@@ -1149,7 +1153,6 @@ Ref task_step_impl(Task t, Obj exc) {
         return none_ref();
     }
 
-    native_tasks().remove(t.self.object());
     if (!t.must_cancel().is_unset()) {
         t.must_cancel() = Obj{};
         Obj msg = t[Message];
@@ -1162,14 +1165,13 @@ Ref task_step_impl(Task t, Obj exc) {
 }
 
 Ref task_step(Task t, Obj exc) {
-    Obj pair[] = {t[Loop], t.self};
-    change_task(Change::Enter, "_enter_task", Args{pair, 2});
+    change_task(Change::Enter, t[Loop], t.self);
     Ref result;
     try {
         result = task_step_impl(t, exc);
     } catch (const PyError& e) {
         try {
-            change_task(Change::Leave, "_leave_task", Args{pair, 2});
+            change_task(Change::Leave, t[Loop], t.self);
         } catch (const PyError& leave) {
             if (leave.exc.get() != e.exc.get())
                 set_exception_field(leave.exc.get(), "__context__", e.exc.get());
@@ -1177,7 +1179,7 @@ Ref task_step(Task t, Obj exc) {
         }
         rethrow(e);
     }
-    change_task(Change::Leave, "_leave_task", Args{pair, 2});
+    change_task(Change::Leave, t[Loop], t.self);
     return result;
 }
 
