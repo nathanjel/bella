@@ -76,6 +76,12 @@ def test_shutdown(tmp_path: Path) -> None:
     compare(tmp_path, "shutdown", "control", "python", "pending", "child", "done", "failed", "drop")
 
 
+def test_weak_references_before_the_cache_finalizers(tmp_path: Path) -> None:
+    # Review A192: the pass over what only the module's caches hold clears a weak reference that has a callback
+    # before the finalisers run, as a collection does; one without a callback is still live in the finaliser.
+    compare(tmp_path, "exit_weak", "weak", "save")
+
+
 @pytest.mark.parametrize(("name", "modes"), [
     ("helpers", ("helpers",)),
     ("exit_tasks", ("exitgc", "exit", "exitcycle")),

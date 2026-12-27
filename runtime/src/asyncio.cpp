@@ -1280,8 +1280,8 @@ void clear_asyncio_tasks() {
 
 // A late finalizer can still use every cache, including the weak registry
 // from a finalizer of one of its members. Keep the module intact (D-19).
-// Run the collector's finalizer pass for what only these cache references
-// hold (D-07), in module_clear order. The trial discounts exactly those
+// Run the collector's weak-reference and finalizer passes for what only these
+// cache references hold (D-04, D-07), in module_clear order. The trial discounts exactly those
 // references and restores the counts before any program code runs.
 void finalize_asyncio_caches() {
     std::vector<Object*> roots;
@@ -1310,8 +1310,15 @@ void finalize_asyncio_caches() {
     }
     auto& gc = detail::collector();
     gc.collecting = true;
+    // A collection's order (PEP 442, which D-04 keeps): a weak reference with a
+    // callback whose referent the trial found is cleared before the finalisers,
+    // and its callback is called unless the reference is itself among what was
+    // found. One without a callback is still live in a finaliser.
+    detail::GcList survivors;
+    detail::handle_weakref_callbacks(unreachable, survivors);
     detail::finalize_garbage(unreachable);
     detail::list_release(unreachable);
+    detail::list_release(survivors);
     gc.collecting = false;
 }
 

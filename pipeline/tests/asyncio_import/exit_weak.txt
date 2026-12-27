@@ -1,0 +1,53 @@
+import gc
+import os
+import weakref
+import sys
+
+mode = sys.argv[1]
+
+
+def write(s, w=os.write):
+    w(1, (s + "\n").encode())
+
+
+class Registry(weakref.WeakSet):
+    def __init__(self):
+        super().__init__()
+        self.stored = []
+
+    def add(self, item, send=write, has=hasattr):
+        if not has(item, "plain"):
+            return super().add(item)
+        self.stored.append(item)
+        send("add " + item.name)
+
+
+weakref.WeakSet = Registry
+import _asyncio  # noqa: E402  # import after replacing WeakSet
+
+
+def callback(ref, send=write):
+    send("callback")
+
+
+class Item:
+    def __init__(self, name, ref=weakref.ref, cb=callback):
+        self.name = name
+        self.plain = ref(self)
+        self.watched = ref(self, cb)
+
+    def __del__(self, send=write, reg=_asyncio._register_task, action=mode, saved=[], collect=gc.collect):  # noqa: B006  # keep saved self through exit
+        send("del " + self.name)
+        send("plain live" if self.plain() is self else "plain dead")
+        send("watched live" if self.watched() is self else "watched dead")
+        send("nested zero" if collect() == 0 else "nested collected")
+        if action == "save":
+            saved.append(self)
+            send("saved" if saved[-1].plain() is self else "lost")
+        if action == "register" and self.name == "first":
+            reg(self.__class__("second"))
+            send("registered")
+
+
+_asyncio._register_task(Item("first"))
+write("end")
