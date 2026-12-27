@@ -1,0 +1,74 @@
+import _asyncio
+import asyncio
+import collections.abc
+import contextvars
+import gc
+import io
+import sys
+import weakref
+
+Task = asyncio.Task if sys.argv[1] == "native" else asyncio.tasks._PyTask
+
+
+class Loop:
+    def __init__(self):
+        self.queue = []
+        self.reports = []
+
+    def get_debug(self):
+        return False
+
+    def call_exception_handler(self, context):
+        self.reports.append((sorted(context), context["message"]))
+
+    def call_soon(self, callback, *args, context):
+        self.queue.append((callback, args, context))
+
+    def step(self):
+        cb, args, ctx = self.queue.pop(0)
+        return ctx.run(cb, *args)
+
+
+loop = Loop()
+_asyncio._set_running_loop(loop)
+
+
+class Work(collections.abc.Coroutine):
+    def __init__(self, value=42):
+        self.value = value
+
+    def __await__(self):
+        return self
+
+    def send(self, value):
+        if isinstance(self.value, BaseException):
+            raise self.value
+        raise StopIteration(self.value)
+
+    def throw(self, exc):
+        raise exc
+
+
+class Child(Task):
+    pass
+
+
+def show(x):
+    if isinstance(x, BaseException):
+        return (type(x).__name__, x.args)
+    if isinstance(x, (int, str, tuple, type(None))):
+        return x
+    if isinstance(x, list):
+        return ("list", len(x))
+    return type(x).__name__
+
+
+def attempt(fn, *args, **kw):
+    try:
+        return ("ok", show(fn(*args, **kw)))
+    except BaseException as e:
+        return ("error", show(e))
+
+
+def row(label, *out):
+    print(label, "|", *out)

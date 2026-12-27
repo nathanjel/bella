@@ -1,0 +1,139 @@
+# Method-call lifetimes, wakeup order and current task restoration.
+events = []
+
+
+class Result:
+    def __init__(self, name):
+        self.name = name
+
+    def __bool__(self):
+        events.append("bool " + self.name)
+        return True
+
+    def __del__(self):
+        events.append("-result " + self.name)
+
+
+class Call:
+    def __init__(self, name, fn=None):
+        self.name = name
+        self.fn = fn
+
+    def __call__(self, *args, **kw):
+        events.append(self.name)
+        if self.fn is not None:
+            self.fn(*args, **kw)
+        return Result(self.name)
+
+    def __del__(self):
+        events.append("-method " + self.name)
+
+
+class Hooks(Loop):
+    @property
+    def call_soon(self):
+        return Call("soon", super().call_soon)
+
+
+class Fake:
+    _asyncio_future_blocking = True
+
+    def get_loop(self):
+        return hooks
+
+    def save(self, cb, *, context):
+        self.cb = cb
+        self.ctx = context
+
+    @property
+    def add_done_callback(self):
+        return Call("add", self.save)
+
+    @property
+    def cancel(self):
+        return Call("cancel")
+
+    @property
+    def result(self):
+        return Call("result")
+
+
+class Pause(Work):
+    def send(self, value):
+        events.append("send")
+        return self.value
+
+    def throw(self, exc):
+        events.append("throw")
+        raise StopIteration(type(exc).__name__)
+
+
+hooks = Hooks()
+_asyncio._set_running_loop(hooks)
+t = Task(Pause(Fake()), loop=hooks)
+hooks.step()
+print("after send", events)
+events.clear()
+print(t.cancel("please"), events)
+events.clear()
+f = t._fut_waiter
+print(f.cb.__name__, f.cb.__qualname__, f.cb.__self__ is t, f.cb.__module__)
+print(attempt(f.cb), attempt(f.cb, 1, 2), attempt(f.cb, wait=f))
+print(f.ctx.run(f.cb, f), events)
+print(t._fut_waiter is f, t.cancelling(), t._must_cancel)
+t._log_destroy_pending = False
+_asyncio._set_running_loop(loop)
+
+
+class Changed(Work):
+    def send(self, value):
+        print("running", asyncio.current_task() is t)
+        _asyncio._swap_current_task(loop, None)
+        return "bad"
+
+
+class Simple(Task):
+    def __repr__(self):
+        return "simple"
+
+
+t = Simple(Changed(), loop=loop)
+print(attempt(loop.step), asyncio.current_task() is None)
+t._log_destroy_pending = False
+loop.queue.clear()
+
+
+class Saved(Loop):
+    def call_exception_handler(self, context):
+        print("pending", context["task"] in asyncio.all_tasks(self))
+        self.kept = context["task"]
+
+
+saved = Saved()
+t = Task(Work(), loop=saved)
+r = weakref.ref(t)
+del t
+saved.queue.clear()
+print("saved", r() is saved.kept, len(asyncio.all_tasks(saved)))
+del saved.kept
+print("gone", r() is None, len(asyncio.all_tasks(saved)))
+
+
+class Visible(Simple):
+    def done(self):
+        print("checking")
+        return False
+
+
+for fn, args in ((asyncio.Future.cancel, ()), (asyncio.Future.set_exception, (LookupError,)),
+                 (asyncio.Future.set_result, (42,))):
+    t = Visible(Work(), loop=loop)
+    print("visible", t in asyncio.all_tasks())
+    fn(t, *args)
+    print("invisible", t in asyncio.all_tasks())
+    _asyncio._register_task(t)
+    print("explicit", t in asyncio.all_tasks())
+    _asyncio._unregister_task(t)
+    t._log_traceback = False
+    loop.queue.clear()
+_asyncio._set_running_loop(None)

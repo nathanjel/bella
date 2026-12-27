@@ -1,5 +1,5 @@
 """The former stand-ins for subprocess and asyncio now load the library source.
-Reading a name works. Running an isolated async test reaches the native task constructor.
+Reading a name works. Running an isolated async test reaches coroutine frame introspection.
 
 Run under pytest or directly: python3 -m pipeline.tests.test_shims
 """
@@ -49,7 +49,9 @@ print(ROWS[sys.argv[1]]())
 '''
 # a row that stops compiled, and the words it stops with (CPython goes on)
 STOPS = {
-    "async test": "_asyncio.Task.__new__",
+    # Debug Handle construction asks for sys._getframe. During unwinding
+    # the loop reports the pending task, whose repr asks for cr_frame.
+    "async test": "coroutine.cr_frame (E-02)",
 }
 
 

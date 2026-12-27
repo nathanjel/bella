@@ -1,0 +1,82 @@
+methods = ("__init__", "__repr__", "__iter__", "__await__", "__del__", "result", "exception", "set_result",
+           "set_exception", "add_done_callback", "remove_done_callback", "cancel", "cancelled", "done",
+           "get_loop", "_make_cancelled_error", "__class_getitem__", "get_name", "set_name", "get_coro",
+           "get_context", "cancelling", "uncancel", "get_stack", "print_stack")
+fields = ("_must_cancel", "_log_destroy_pending", "_coro", "_fut_waiter", "_cancel_message", "_state")
+
+
+class Truth:
+    def __bool__(self):
+        raise LookupError("truth")
+
+
+class Waiting(Work):
+    def send(self, value):
+        f = asyncio.Future(loop=loop)
+        f._asyncio_future_blocking = True
+        return f
+
+
+def make(cls, state):
+    obj = cls.__new__(cls)
+    if state == "raw":
+        return obj
+    work = Work(KeyError("stored") if state == "error" else 42)
+    if state == "waiting":
+        work = Waiting()
+    Task.__init__(obj, work, name="job", loop=loop)
+    if state in ("cancelling", "cancelled"):
+        obj.cancel("reason")
+    if state in ("waiting", "result", "error", "cancelled"):
+        loop.step()
+    return obj
+
+
+def clear(t):
+    t._log_destroy_pending = False
+    t._log_traceback = False
+    loop.queue.clear()
+    loop.reports.clear()
+
+
+def call(t, name, args, kw):
+    return getattr(t, name)(*args, **kw)
+
+
+# The two unrestricted stack calls on failed tasks read tb_frame. Run
+# each in its own process so the named frame stop cannot hide later rows.
+if len(sys.argv) > 2:
+    cls = Task if sys.argv[2] == "Task" else Child
+    t = make(cls, "error")
+    kw = {"file": io.StringIO()} if sys.argv[3] == "print_stack" else {}
+    row((cls.__name__, "error", sys.argv[3], 0), show(call(t, sys.argv[3], (), kw)))
+    clear(t)
+    sys.exit(0)
+
+
+for cls in (Task, Child):
+    for state in ("raw", "pending", "waiting", "cancelling", "result", "error", "cancelled"):
+        for name in methods:
+            shapes = [((), {}), ((1,), {}), ((1, 2), {}), ((), {"bad": 1}), ((), {"msg": 1}),
+                      ((1,), {"context": None}), ((), {"value": 2}), ((Work(),), {"name": 1}),
+                      ((), {"limit": 0}), ((), {"coro": Work(), "context": 1})]
+            if name == "print_stack":
+                shapes = [(args, {**kw, "file": io.StringIO()}) for args, kw in shapes]
+            for i, (args, kw) in enumerate(shapes):
+                if i == 0 and state == "error" and name in ("get_stack", "print_stack"):
+                    continue
+                t = make(cls, state)
+                result = attempt(call, t, name, args, kw)
+                row((cls.__name__, state, name, i), result, t.done(), t.cancelled(), len(loop.queue), loop.reports)
+                clear(t)
+        for name in fields:
+            for i, value in enumerate((True, False, None, 2, [], "message", Truth())):
+                t = make(cls, state)
+                row((cls.__name__, state, name, i), attempt(getattr, t, name), attempt(setattr, t, name, value),
+                    attempt(getattr, t, name), attempt(delattr, t, name))
+                clear(t)
+        for name in methods:
+            t = make(cls, state)
+            row((cls.__name__, state, "direct", name), attempt(getattr(cls, name), t, 1, 2))
+            clear(t)
+_asyncio._set_running_loop(None)

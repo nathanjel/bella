@@ -16,11 +16,7 @@ if len(sys.argv) > 1:
             loop = asyncio.new_event_loop()
             try:
                 if name == "Task":
-                    # Suspend first so a stop before Task takes ownership
-                    # does not leave a never-awaited coroutine.
-                    coro = asyncio.sleep(0)
-                    coro.send(None)
-                    loop.run_until_complete(fn(coro, loop=loop))
+                    loop.run_until_complete(fn(asyncio.sleep(0), loop=loop))
                 else:
                     fn(loop=loop)
             finally:

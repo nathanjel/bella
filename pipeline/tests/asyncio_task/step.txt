@@ -1,0 +1,84 @@
+class Suspend(Work):
+    def send(self, value):
+        if hasattr(self, "started"):
+            raise StopIteration(23)
+        self.started = True
+        return self.value
+
+    def throw(self, exc):
+        raise StopIteration(type(exc).__name__)
+
+
+class Both(Work):
+    def __next__(self):
+        raise StopIteration("next")
+
+
+class Foreign:
+    def __init__(self, mode):
+        self.mode = mode
+        self._loop = loop
+        self._asyncio_future_blocking = True
+
+    def add_done_callback(self, cb, *, context):
+        print("callback", cb.__self__ is t, context is t.get_context(), self._asyncio_future_blocking)
+        self.cb = cb
+        self.context = context
+
+    def cancel(self, msg):
+        print("cancel", msg)
+        if self.mode == "cancel-error":
+            raise ValueError
+        return self.mode == "cancel"
+
+    def result(self):
+        if self.mode == "error":
+            raise ArithmeticError
+        return 2
+
+    def wake(self):
+        self.context.run(self.cb, self)
+
+
+class Stop(StopIteration):
+    @property
+    def value(self):
+        return "property"
+
+
+for i, work in enumerate((Work(9), Work((1, 2)), Work(Stop(3)), Work(KeyboardInterrupt()), Work(SystemExit(1)),
+                          Work(ValueError("v")), Work(asyncio.CancelledError("c")), Both(), Suspend(42), Suspend(None))):
+    t = Task(work, loop=loop, name="work")
+    calls = []
+    while loop.queue:
+        calls.append(attempt(loop.step))
+    row(("step", i), calls, attempt(t.result), attempt(t.exception), t.cancelled(), asyncio.current_task() is None)
+for mode in ("ok", "error", "cancel", "refuse", "cancel-error"):
+    foreign = Foreign(mode)
+    t = Task(Suspend(foreign), loop=loop)
+    loop.step()
+    row(("suspend", mode), t._fut_waiter is foreign, t.done())
+    if mode not in ("ok", "error"):
+        row(("cancel", mode), attempt(t.cancel, "why"), t._must_cancel, t.cancelling())
+    foreign.wake()
+    row(("wake", mode), attempt(t.result), t._must_cancel, t._fut_waiter is None)
+for mode in ("result", "fail", "cancel", "twice"):
+    f = asyncio.Future(loop=loop)
+
+    async def wait():
+        return await f
+
+    t = Task(wait(), loop=loop)
+    loop.step()
+    row(("wait", mode), t._fut_waiter is f, f._asyncio_awaited_by is not None, f._callbacks[0][0].__self__ is t)
+    if mode == "fail":
+        f.set_exception(KeyError("bad"))
+    elif mode == "result":
+        f.set_result(9)
+    else:
+        t.cancel("one")
+        if mode == "twice":
+            t.cancel("two")
+    loop.step()
+    row(("finish", mode), attempt(t.result), attempt(t.exception), f._asyncio_awaited_by is None)
+_asyncio._set_running_loop(None)

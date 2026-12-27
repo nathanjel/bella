@@ -1,0 +1,102 @@
+for cls in (Task, Child):
+    t = cls(Work(), loop=loop, context=contextvars.copy_context())
+    cb = loop.queue[0][0]
+    print(type(cb).__name__, cb.__self__ is t, cb.__getattribute__("__self__") is t,
+          "TaskStepMethWrapper" in repr(cb), weakref.getweakrefcount(t))
+    print(attempt(cb, 1), attempt(cb, bad=True), attempt(cb.__call__, 1))
+    print(type(cb)().__self__, object.__new__(type(cb)).__self__, repr(cb).startswith("<_asyncio.TaskStepMethWrapper object at "))
+    for args in ((), (1,), ("missing",), ("__self__", 2)):
+        print(attempt(cb.__getattribute__, *args))
+    print("before", t in asyncio.all_tasks())
+    for op in (_asyncio._unregister_task, _asyncio._register_task, _asyncio._register_task,
+               _asyncio._unregister_eager_task, _asyncio._register_task):
+        op(t)
+        print(op.__name__, t in asyncio.all_tasks())
+    print(loop.step(), t.result(), t in asyncio.all_tasks(), attempt(cb))
+    print(t.get_stack(), t.get_context() is not None, t.get_coro() is t._coro)
+    print("alias", cls[int] == cls.__class_getitem__(int))
+    print("raw", type(asyncio.Future.__new__(cls)).__name__)
+
+
+class Unhashable(Task):
+    __hash__ = None
+
+    def done(self):
+        print("done called")
+        return False
+
+
+t = Unhashable(Work(), loop=loop)
+print(attempt(asyncio.all_tasks))
+loop.step()
+print("after", len(asyncio.all_tasks()))
+
+
+class Dead(Task):
+    def __del__(self):
+        print("del", self in asyncio.all_tasks())
+
+
+for cls in (Task, Dead):
+    t = cls(Work(), loop=loop)
+    w = weakref.ref(t, lambda r: print("weak", len(asyncio.all_tasks())))
+    del t
+    loop.queue.clear()
+    gc.collect()
+    print("gone", w() is None, loop.reports)
+    loop.reports.clear()
+
+
+class During(Work):
+    def send(self, value):
+        t.cancel("during")
+        self.value._asyncio_future_blocking = True
+        return self.value
+
+    def throw(self, exc):
+        raise StopIteration(exc.args)
+
+
+for cls in (asyncio.Future, asyncio.tasks._PyTask.__base__):
+    f = cls(loop=loop)
+    t = Task(During(f), loop=loop)
+    loop.step()
+    print("during", t._must_cancel, f.cancelled(), t.cancelling())
+    loop.step()
+    print(t.result())
+_asyncio._set_running_loop(None)
+
+_asyncio._set_running_loop(loop)
+class Bad:
+    def __bool__(self):
+        print("bool")
+        raise LookupError("bool")
+
+    def __str__(self):
+        print("str")
+        raise LookupError("str")
+
+
+for kw in ({"eager_start": Bad()}, {"context": Bad()}, {"name": Bad()}, {"eager_start": False},
+           {"name": 9}, {"name": None}, {"context": contextvars.copy_context()}):
+    t = Task.__new__(Task)
+    t.set_name("before")
+    print("init", attempt(t.__init__, Work(), loop=loop, **kw), t.get_name(),
+          t._coro is None, t._log_destroy_pending, t in asyncio.all_tasks())
+    t._log_destroy_pending = False
+    loop.queue.clear()
+    del t
+
+
+class Late(Task):
+    pass
+
+
+for error in (KeyboardInterrupt, SystemExit, LookupError):
+    t = Late(Work(error()), loop=loop)
+    print("report", attempt(loop.step), t.done(), t._log_traceback)
+    t.__del__()
+    print(loop.reports, t._log_traceback)
+    loop.reports.clear()
+    del t
+_asyncio._set_running_loop(None)

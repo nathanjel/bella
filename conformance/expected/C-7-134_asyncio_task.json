@@ -1,0 +1,12 @@
+{
+ "case": "C-7-134_asyncio_task.py",
+ "clause": "C-7-134",
+ "spec": "section 7 (Concurrency)",
+ "status": "P1",
+ "source": "Modules/_asynciomodule.c, Lib/asyncio/tasks.py",
+ "recorded_with": "3.15.2",
+ "authoritative": true,
+ "stdout": "True Task-1 True False\nTrue Task-2 True False\nTrue Task-3 True False\nTrue Task-4 True False\nTrue Task-5 True False\nTrue Task-6 True False\nTrue Task-7 True False\nTrue Task-8 True False\nTrue Task-9 True False\nTrue Task-10 True False\nscheduled None 10 copy9\nstart worker0 11 copy0\nstart worker1 11 copy1\nstart worker2 11 copy2\nstart worker3 11 copy3\nstart worker4 11 copy4\nstart worker5 11 copy5\nstart worker6 11 copy6\nstart worker7 11 copy7\nstart worker8 11 copy8\nstart worker9 11 copy9\njoin joiner 11 copy9\nwait worker0 11 0\nwait worker1 11 1\nwait worker2 11 2\nwait worker3 11 3\nwait worker4 11 4\nwait worker5 11 5\nwait worker6 11 6\nwait worker7 11 7\nwait worker8 11 8\nwait worker9 11 9\nwaiting True True\nend worker0 11 0\nend worker1 10 1\nend worker2 9 2\nend worker3 8 3\nend worker4 7 4\nend worker5 6 5\nend worker6 5 6\nend worker7 4 7\nend worker8 3 8\nend worker9 2 9\njoined joiner 1 copy9\nedges True\nTrue 93\noutside None 0 outer\nchain True LookupError ArithmeticError True\nerrors errors 1 outer\nself RuntimeError True\nloop RuntimeError False\nyield int RuntimeError\nyield Future RuntimeError\nyield generator RuntimeError\nresumed errors 1 outer\ngather [3, 5]\n",
+ "stderr": "",
+ "exit_code": 0
+}

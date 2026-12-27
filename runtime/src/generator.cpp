@@ -735,6 +735,14 @@ void method(ClassObject* c, const char* name, NativeFn fn) {
 }
 }  // namespace
 
+// PyIter_Send(coro, Py_None, &result) for _asyncio.Task. Keep a normal
+// return distinct from an error, including an escaping StopIteration.
+Ref task_send(Obj coro, bool& returned) {
+    auto* g = gen_self(coro);
+    if (g->kind == Kind::Coroutine) return coro_send_ex(g, None(), returned);
+    return send_ex(g, None(), returned);
+}
+
 // FutureIter_throw uses the generator argument normalization but has its own
 // validation messages. Validation errors leave the iterator attached.
 Ref future_throw_exception(Args a) {

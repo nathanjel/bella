@@ -4,7 +4,8 @@ import sys
 
 mode = sys.argv[1]
 loop = asyncio.new_event_loop()
-loop.set_task_factory(lambda loop, coro, **kw: asyncio.tasks._PyTask(coro, loop=loop, **kw))
+if mode != "native":
+    loop.set_task_factory(lambda loop, coro, **kw: asyncio.tasks._PyTask(coro, loop=loop, **kw))
 var = contextvars.ContextVar("var", default="default")
 
 
@@ -33,6 +34,7 @@ def callback():
 
 if mode == "native":
     print(loop.create_future().done())
+    print(loop.run_until_complete(run()))
 elif mode == "future":
     loop.create_future = lambda: asyncio.futures._PyFuture(loop=loop)
     print(loop.run_until_complete(run()))

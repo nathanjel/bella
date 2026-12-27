@@ -1,11 +1,14 @@
 // Modules/_asynciomodule.c. Publish the accelerator before importing the
-// package that uses it. Task operations still stop at their named boundary.
+// package that uses it.
 #include "bella/runtime.hpp"
+#include <list>
 #include <unordered_map>
 
 namespace bella {
 
 bool interpreter_finalizing();
+bool is_context(Obj value);                     // imports.cpp: the original _contextvars.Context
+Ref task_send(Obj coro, bool& returned);         // generator.cpp: native PyIter_Send
 Ref copy_current_context();                     // imports.cpp: the original _contextvars.copy_context
 Ref future_throw_exception(Args a);             // generator.cpp: normalize throw arguments
 void note_deferred_export(const Module*, const char*);  // call.cpp
@@ -19,13 +22,6 @@ Ref future(Obj type, Args a) {
     Ref obj = own(new_instance(static_cast<ClassObject*>(type.object())));
     future_init(obj.get(), a);
     return obj;
-}
-
-Ref task(Obj, Args a) {
-    Ref args = clinic_unpack("Task", {"coro", "loop", "name", "context", "eager_start"}, 0, 1, 1, a);
-    Obj eager = static_cast<List*>(args.get().object())->items[4];
-    if (eager != absent()) truth(eager);
-    throw NotImplemented("_asyncio.Task.__new__");
 }
 
 // PyType_FromMetaclass makes new types even on a retry after a failed
@@ -72,65 +68,9 @@ void finish(ClassObject* c) {
     mark_cmethods(c);
 }
 
-// Keep the C slot, method and getset order in vars(type).
-#define METHOD(T, N) method(c, #N, [](Obj, Args) -> Ref { throw NotImplemented("_asyncio." #T "." #N); })
-#define FIELD(T, N, SET) c->attrs.set(BELLA_NAME(#N), Obj::of(new GetSet(#N, c, \
-    [](Obj) -> Ref { throw NotImplemented("_asyncio." #T "." #N); }, SET)))
-#define READONLY(T, N) FIELD(T, N, nullptr)
-#define WRITABLE(T, N) FIELD(T, N, [](Obj, Obj) { throw NotImplemented("_asyncio." #T "." #N); })
-
-ClassObject* step_wrapper_type() {
-    auto* c = spec("TaskStepMethWrapper", types().object);
-    METHOD(TaskStepMethWrapper, __call__);
-    METHOD(TaskStepMethWrapper, __getattribute__);
-    READONLY(TaskStepMethWrapper, __self__);
-    finish(c);
-    return c;
-}
-
-ClassObject* task_type(ClassObject* base) {
-    auto* c = spec("Task", base, task);
-    METHOD(Task, __repr__);
-    METHOD(Task, __iter__);
-    METHOD(Task, __init__);
-    METHOD(Task, __del__);
-    METHOD(Task, __await__);
-    METHOD(Task, result);
-    METHOD(Task, exception);
-    METHOD(Task, add_done_callback);
-    METHOD(Task, remove_done_callback);
-    METHOD(Task, cancelled);
-    METHOD(Task, done);
-    METHOD(Task, set_result);
-    METHOD(Task, set_exception);
-    METHOD(Task, cancel);
-    METHOD(Task, cancelling);
-    METHOD(Task, uncancel);
-    METHOD(Task, get_stack);
-    METHOD(Task, print_stack);
-    METHOD(Task, _make_cancelled_error);
-    METHOD(Task, get_name);
-    METHOD(Task, set_name);
-    METHOD(Task, get_coro);
-    METHOD(Task, get_context);
-    method(c, "__class_getitem__", [](Obj self, Args a) -> Ref {
-        onearg(a, static_cast<ClassObject*>(self.object())->qualname + ".__class_getitem__");
-        throw NotImplemented("_asyncio.Task.__class_getitem__");
-    });
-    WRITABLE(Task, _log_destroy_pending);
-    READONLY(Task, _must_cancel);
-    READONLY(Task, _coro);
-    READONLY(Task, _fut_waiter);
-    finish(c);
-    return c;
-}
-#undef METHOD
-#undef FIELD
-#undef READONLY
-#undef WRITABLE
-
 struct State {
     ClassObject *step_wrapper = nullptr, *future_iter = nullptr, *future = nullptr, *task = nullptr;
+    std::uint64_t task_counter = 0;
     Ref package, coroutine_types, context_kwname;
     Ref get_event_loop_policy, future_repr, invalid_state_error, cancelled_error;
     Ref task_repr, task_get_stack, task_print_stack, iscoroutine, extract_stack;
@@ -164,12 +104,7 @@ State& state(Module* m) {
 Ref generic_new(Obj self, Args a) {
     auto* c = static_cast<ClassObject*>(self.object());
     auto* cls = new_wrapper_class(a, c);
-    for (auto& [m, s] : states()) {
-        if (s.future != c) continue;
-        if (s.task && is_subclass(cls, s.task)) break;
-        return own(new_instance(cls));
-    }
-    throw NotImplemented("_asyncio.Task.__new__");
+    return own(new_instance(cls));
 }
 
 // _PyThreadStateImpl, independent of the module (even on import retry).
@@ -642,6 +577,340 @@ ClassObject* future_type() {
     return c;
 }
 
+// TaskObj. The first sixteen cells belong to Future. TaskObj_clear
+// releases those, including the managed dict, before the task's fields.
+struct Task : Future {
+    using Future::Future;
+    Obj& context() const { return cell(0); }
+    Obj& coro() const { return cell(1); }
+    Obj& name() const { return cell(2); }
+    Obj& waiter() const { return cell(3); }
+    Obj& must_cancel() const { return cell(4); }
+    Obj& log_pending() const { return cell(5); }
+    Obj& requests() const { return cell(6); }
+    int count() const { return requests().is_unset() ? 0 : static_cast<int>(requests().small_value()); }
+    Obj& cell(int i) const { return static_cast<Instance*>(self.object())->cell(IsTask + 1 + i); }
+};
+
+Ref nullable(Obj v) { return Ref::share(v.is_unset() ? None() : v); }
+Obj default_none(Obj v) { return v == absent() ? None() : v; }
+std::string task_repr_text(Obj v) { return name_arg(repr_of(v).get())->text; }
+
+// A thread's pending list owns no references, Python weakrefs included.
+// Use the heap's death notification after the last chance of resurrection,
+// before weak callbacks. A Python subtype can replace __del__ altogether.
+struct TaskList {
+    struct Entry {
+        Object* task;
+        bool done_at_registration;
+        // Explicit Future.set_result, Future.set_exception and Future.cancel
+        // can finish a Task without going through task_step. Retire that node
+        // before any observation, including a new explicit registration.
+        bool completed() const { return !done_at_registration && Task(Obj::of(task)).has(Status); }
+    };
+    std::list<Entry> order;
+    std::unordered_map<Object*, std::list<Entry>::iterator> index;
+
+    void remove(Object* task) {
+        auto it = index.find(task);
+        if (it == index.end()) return;
+        order.erase(it->second);
+        index.erase(it);
+    }
+    void add(Object* task) {
+        if (auto old = index.find(task); old != index.end()) {
+            if (!old->second->completed()) return;
+            remove(task);
+        }
+        auto it = order.insert(order.end(), Entry{task, Task(Obj::of(task)).has(Status)});
+        try {
+            index.emplace(task, it);
+        } catch (...) {
+            order.erase(it);
+            throw;
+        }
+    }
+    void append_to(Obj tasks) {
+        for (auto it = order.begin(); it != order.end();) {
+            auto& entry = *it++;
+            if (entry.task->flags & PUT_OFF) continue;
+            if (entry.completed()) remove(entry.task);
+            else list_append(tasks, Obj::of(entry.task));
+        }
+    }
+};
+
+TaskList& native_tasks() {
+    static ProcessState<TaskList> tasks;
+    return tasks.value;
+}
+
+void register_native(Task t) {
+    if (!heap().on_death)
+        heap().on_death = [](Object* o) { native_tasks().remove(o); };
+    native_tasks().add(t.self.object());
+}
+
+Ref task_step(Task t, Obj exc);
+Ref task_wakeup(Obj self, Args a);
+
+Ref step_self(Obj self) {
+    return nullable(static_cast<Instance*>(self.object())->cell(0));
+}
+
+ClassObject* step_wrapper_type() {
+    auto* c = spec("TaskStepMethWrapper", types().object, nullptr, {"sw_task", "sw_arg"});
+    method(c, "__call__", [](Obj self, Args a) {
+        if (a.nkw) raise_new("TypeError", "function takes no keyword arguments");
+        if (a.npos) raise_new("TypeError", "function takes no positional arguments");
+        auto* wrapper = static_cast<Instance*>(self.object());
+        if (wrapper->cell(0).is_unset()) throw NotImplemented("uninitialized _asyncio.TaskStepMethWrapper.__call__");
+        return task_step(Task(wrapper->cell(0)), wrapper->cell(1));
+    });
+    method(c, "__getattribute__", object_getattribute);
+    auto* d = new GetSet("__self__", c, step_self, nullptr);
+    d->flags |= IMMORTAL;
+    c->attrs.set(BELLA_NAME("__self__"), Obj::of(d));
+    finish(c);
+    return c;
+}
+
+void task_call_step_soon(Task t, Obj exc = {}) {
+    Ref cb = own(new_instance(t.module().step_wrapper));
+    auto* wrapper = static_cast<Instance*>(cb.get().object());
+    wrapper->cell(0) = Ref::share(t.self).release();
+    wrapper->cell(1) = Ref::share(exc).release();
+    Ref handle = invoke_kw(getattr(t[Loop], BELLA_NAME("call_soon")).get(),
+                           {cb.get(), t.context()}, {BELLA_NAME("context")});
+}
+
+void task_set_error_soon(Task t, const std::string& msg) {
+    Ref error = invoke(Obj::of(exception_class("RuntimeError")), {str_new(msg).get()});
+    task_call_step_soon(t, error.get());
+}
+
+bool is_coroutine(State& s, Obj value) {
+    if (is_kind(value, Kind::Coroutine)) return true;
+    if (s.coroutine_types.get().is_unset() || s.iscoroutine.get().is_unset())
+        throw NotImplemented("_asyncio.Task coroutine check during module initialization");
+    auto* cache = static_cast<SetObject*>(s.coroutine_types.get().object());
+    if (set_contains(cache, Obj::of(type_of(value)))) return true;
+    if (!truth(invoke(s.iscoroutine.get(), {value}).get())) return false;
+    if (cache->used < 100) set_add(s.coroutine_types.get(), Obj::of(type_of(value)));
+    return true;
+}
+
+void task_name(Task t, Obj name) {
+    Ref text = is_exact_str(name) ? Ref::share(name) : str_of(name);
+    decref(std::exchange(t.name(), text.release()));
+}
+
+Ref task_init(Obj self, Args a) {
+    Ref args = clinic_unpack("Task", {"coro", "loop", "name", "context", "eager_start"}, 0, 1, 1, a);
+    auto& items = static_cast<List*>(args.get().object())->items;
+    Obj coro = items[0], loop = default_none(items[1]), name = default_none(items[2]), context = default_none(items[3]);
+    if (items[4] != absent() && truth(items[4])) throw NotImplemented("_asyncio.Task eager_start=True");
+    const Str* keyword = BELLA_NAME("loop");
+    future_init(self, Args{&loop, 0, &keyword, 1});
+    Task t(self);
+    t.flag(IsTask, true);
+    auto& s = t.module();
+    if (!is_coroutine(s, coro)) {
+        t.log_pending() = Obj{};
+        raise_new("TypeError", "a coroutine was expected, got " + task_repr_text(coro));
+    }
+    if (context == None()) t.context() = copy_current_context().release();
+    else if (!is_context(context)) {
+        t.log_pending() = Obj{};
+        Ref type = i_type_fullname({}, Args{&context, 1});
+        raise_new("TypeError", "a contextvars.Context was expected, got " + name_arg(type.get())->text);
+    } else t.context() = Ref::share(context).release();
+    t.must_cancel() = Obj{};
+    t.log_pending() = boolean(true);
+    t.requests() = Obj::small(0);
+    t.coro() = Ref::share(coro).release();
+    if (name == None()) {
+        decref(std::exchange(t.name(), int_from_words(false, {++s.task_counter}).release()));
+    } else {
+        try {
+            task_name(t, name);
+        } catch (const PyError& e) {
+            // __init__ stores even a failed PyObject_Str (NULL). In
+            // contrast, set_name leaves the previous name alone.
+            decref(std::exchange(t.name(), Obj{}));
+            rethrow(e);
+        }
+    }
+    task_call_step_soon(t);
+    register_native(t);
+    return none_ref();
+}
+
+Ref task(Obj type, Args a) {
+    Ref obj = own(new_instance(static_cast<ClassObject*>(type.object())));
+    task_init(obj.get(), a);
+    return obj;
+}
+
+Ref task_finalize(Obj self, Args a) {
+    wrapper_args("__del__", a);
+    Task t(self);
+    if (!t.has(Status) && !t.log_pending().is_unset() && t.has(Loop)) {
+        Ref msg = str_new("Task was destroyed but it is pending!");
+        Ref context = dict_new();
+        auto* d = static_cast<Dict*>(context.get().object());
+        dict_set(d, Obj::of(BELLA_NAME("message")), msg.get());
+        dict_set(d, Obj::of(BELLA_NAME("task")), self);
+        if (t.has(SourceTb)) dict_set(d, Obj::of(BELLA_NAME("source_traceback")), t[SourceTb]);
+        // TaskObj_finalize uses GetAttr / CallOneArg, keeping the handler
+        // through result disposal and through unraisable reporting.
+        Ref handler;
+        try {
+            handler = getattr(t[Loop], BELLA_NAME("call_exception_handler"));
+            invoke(handler.get(), {context.get()});
+        } catch (const PyError& e) {
+            if (!handler.get().is_unset())
+                report_unraisable("Exception ignored while calling asyncio function ", handler.get(), e);
+        }
+    }
+    return future_finalize(self, {});
+}
+
+Ref task_cancel(Obj self, Args a) {
+    Ref args = clinic_unpack("cancel", {"msg"}, 0, 0, 1, a);
+    Obj msg = default_none(static_cast<List*>(args.get().object())->items[0]);
+    Task t(self);
+    t.put(Log);
+    if (t.has(Status)) return Ref::steal(boolean(false));
+    t.requests() = Obj::small(static_cast<int>(static_cast<unsigned>(t.count()) + 1));
+    if (!t.waiter().is_unset()) {
+        Ref answer = invoke(getattr(t.waiter(), BELLA_NAME("cancel")).get(), {msg});
+        if (truth(answer.get())) return Ref::steal(boolean(true));
+    }
+    t.must_cancel() = boolean(true);
+    t.put(Message, msg);
+    return Ref::steal(boolean(true));
+}
+
+// Both METH_NOARGS and METH_O report the defining class on a direct
+// call, but the receiver's qualname when a subclass binds the descriptor.
+enum class TaskOp { Result, Cancelled, Done, SetResult, SetException, Cancelling, Uncancel,
+                    CancelError, GetName, SetName, GetCoro, GetContext };
+
+template<TaskOp op, bool bound = false>
+Ref task_method(Obj self, Args a) {
+    constexpr bool one = op == TaskOp::SetResult || op == TaskOp::SetException || op == TaskOp::SetName;
+    if (a.nkw || a.npos != one) {
+        static constexpr const char* names[] = {".result", ".cancelled", ".done", ".set_result", ".set_exception",
+            ".cancelling", ".uncancel", "._make_cancelled_error", ".get_name", ".set_name", ".get_coro", ".get_context"};
+        auto name = (bound ? type_of(self)->qualname : std::string("Task")) + names[static_cast<int>(op)];
+        if (one) onearg(a, name);
+        else noargs(a, name);
+    }
+    Task t(self);
+    if constexpr (op == TaskOp::Result) return t.result();
+    if constexpr (op == TaskOp::Cancelled) return Ref::steal(boolean(t.cancelled()));
+    if constexpr (op == TaskOp::Done) return Ref::steal(boolean(t.has(Status)));
+    if constexpr (op == TaskOp::SetResult) raise_new("RuntimeError", "Task does not support set_result operation");
+    if constexpr (op == TaskOp::SetException) raise_new("RuntimeError", "Task does not support set_exception operation");
+    if constexpr (op == TaskOp::Uncancel) {
+        if (t.count() > 0) {
+            t.requests() = Obj::small(t.count() - 1);
+            if (!t.count()) t.must_cancel() = Obj{};
+        }
+    }
+    if constexpr (op == TaskOp::Cancelling || op == TaskOp::Uncancel) return int_from_i64(t.count());
+    if constexpr (op == TaskOp::CancelError) return t.cancelled_error();
+    if constexpr (op == TaskOp::GetName) {
+        if (!t.name().is_unset() && type_of(t.name()) == types().int_) {
+            Ref name = str_of(t.name());
+            decref(std::exchange(t.name(), str_new("Task-" + name_arg(name.get())->text).release()));
+        }
+        return nullable(t.name());
+    }
+    if constexpr (op == TaskOp::SetName) {
+        task_name(t, a.pos(0));
+        return none_ref();
+    }
+    if constexpr (op == TaskOp::GetCoro) return nullable(t.coro());
+    if constexpr (op == TaskOp::GetContext) return nullable(t.context());
+}
+
+ClassObject* task_type(ClassObject* base) {
+    // TaskObj_traverse visits the context before the coroutine. TaskObj_clear
+    // does the reverse, after FutureObj_clear.
+    auto* c = spec("Task", base, task, {"task_context", "task_coro", "task_name", "task_fut_waiter",
+                                      "task_must_cancel", "task_log_destroy_pending", "task_num_cancels_requested"});
+    auto order = *base->release;
+    auto first = order.size();
+    order.insert(order.end(), c->hidden_fields.begin() + base->hidden_fields.size(), c->hidden_fields.end());
+    std::swap(order[first], order[first + 1]);
+    set_release(c, std::move(order));
+    method(c, "__repr__", [](Obj self, Args a) {
+        wrapper_args("__repr__", a);
+        return invoke(Task(self).module().task_repr.get(), {self});
+    });
+    method(c, "__iter__", [](Obj self, Args a) {
+        wrapper_args("__iter__", a);
+        return new_iterator(self);
+    });
+    method(c, "__init__", task_init);
+    method(c, "__del__", task_finalize);
+    method(c, "__await__", [](Obj self, Args a) {
+        wrapper_args("__await__", a);
+        return new_iterator(self);
+    });
+    method(c, "result", task_method<TaskOp::Result>);
+    method(c, "exception", [](Obj self, Args a) {
+        if (a.npos || a.nkw) raise_new("TypeError", "exception() takes no arguments");
+        return Task(self).result(true);
+    });
+    method(c, "add_done_callback", add_callback);
+    method(c, "remove_done_callback", remove_callback);
+    method(c, "cancelled", task_method<TaskOp::Cancelled>);
+    method(c, "done", task_method<TaskOp::Done>);
+    method(c, "set_result", task_method<TaskOp::SetResult>);
+    method(c, "set_exception", task_method<TaskOp::SetException>);
+    method(c, "cancel", task_cancel);
+    method(c, "cancelling", task_method<TaskOp::Cancelling>);
+    method(c, "uncancel", task_method<TaskOp::Uncancel>);
+    method(c, "get_stack", [](Obj self, Args a) {
+        Ref args = clinic_unpack("get_stack", {"limit"}, 0, 0, 0, a);
+        Obj limit = default_none(static_cast<List*>(args.get().object())->items[0]);
+        return invoke(Task(self).module().task_get_stack.get(), {self, limit});
+    });
+    method(c, "print_stack", [](Obj self, Args a) {
+        Ref args = clinic_unpack("print_stack", {"limit", "file"}, 0, 0, 0, a);
+        auto& items = static_cast<List*>(args.get().object())->items;
+        return invoke(Task(self).module().task_print_stack.get(), {self, default_none(items[0]), default_none(items[1])});
+    });
+    method(c, "_make_cancelled_error", task_method<TaskOp::CancelError>);
+    method(c, "get_name", task_method<TaskOp::GetName>);
+    method(c, "set_name", task_method<TaskOp::SetName>);
+    method(c, "get_coro", task_method<TaskOp::GetCoro>);
+    method(c, "get_context", task_method<TaskOp::GetContext>);
+    method(c, "__class_getitem__", [](Obj self, Args a) {
+        onearg(a, static_cast<ClassObject*>(self.object())->qualname + ".__class_getitem__");
+        return generic_alias(self, a.pos(0));
+    });
+    auto field = [c](const char* name, Ref (*get)(Obj), void (*set)(Obj, Obj) = nullptr) {
+        auto* d = new GetSet(name, c, get, set);
+        d->deletable = set != nullptr;
+        d->flags |= IMMORTAL;
+        c->attrs.set(intern(name), Obj::of(d));
+    };
+    field("_log_destroy_pending", [](Obj self) { return Ref::steal(boolean(!Task(self).log_pending().is_unset())); },
+          [](Obj self, Obj v) {
+              check_store(self, "_log_destroy_pending", v);
+              Task(self).log_pending() = truth(v) ? boolean(true) : Obj{};
+          });
+    field("_must_cancel", [](Obj self) { return Ref::steal(boolean(!Task(self).must_cancel().is_unset())); });
+    field("_coro", [](Obj self) { return nullable(Task(self).coro()); });
+    field("_fut_waiter", [](Obj self) { return nullable(Task(self).waiter()); });
+    finish(c);
+    return c;
+}
+
 Ref loop_arg(const char* name, Args a) {
     Ref args = clinic_unpack(name, {"loop"}, 0, 0, 1, a);
     Obj loop = static_cast<List*>(args.get().object())->items[0];
@@ -683,8 +952,10 @@ Ref registration(State& s, const char* name, Args a, bool eager, bool add) {
     Ref args = clinic_unpack(name, {"task"}, 0, 1, 1, a);
     Obj task = static_cast<List*>(args.get().object())->items[0];
     if (is_subclass(type_of(task), s.task)) {
-        // Both sorts of native task use the thread's intrusive list.
-        throw NotImplemented("_asyncio.Task.__new__");
+        if (add && eager) throw NotImplemented("_asyncio._register_eager_task for a native Task");
+        if (add) register_native(Task(task));
+        else native_tasks().remove(task.object());
+        return none_ref();
     }
     if (eager) {
         Obj tasks = s.non_asyncio_eager_tasks.get();
@@ -699,7 +970,7 @@ Ref registration(State& s, const char* name, Args a, bool eager, bool add) {
 }
 
 Ref future_loop(State& s, Obj task) {
-    if (type_of(task) == s.future) return Future(task).read(Loop);
+    if (type_of(task) == s.future || type_of(task) == s.task) return Future(task).read(Loop);
     Ref method = optional_getattr(task, BELLA_NAME("get_loop"));
     if (!method.get().is_unset()) return invoke(method.get(), {});
     return getattr(task, BELLA_NAME("_loop"));
@@ -707,13 +978,17 @@ Ref future_loop(State& s, Obj task) {
 
 Ref all_tasks(State& s, Obj loop) {
     // Snapshot eager first, including duplicates across the two collections.
-    // The native task lists are empty until Task can be constructed.
     Ref tasks = list_new({});
     list_extend(tasks.get(), s.non_asyncio_eager_tasks.get());
     list_extend(tasks.get(), s.non_asyncio_tasks.get());
+    native_tasks().append_to(tasks.get());
     Ref result = build_set({});
     for (Obj task : static_cast<List*>(tasks.get().object())->items) {
-        if (type_of(task) == s.task) throw NotImplemented("_asyncio.Task.__new__");
+        if (type_of(task) == s.task) {
+            Task t(task);
+            if (!t.has(Status) && t[Loop] == loop) set_add(result.get(), task);
+            continue;
+        }
         // CallMethodNoArgs releases the method before Py_IsTrue. The result
         // goes at the end of the if, before even looking up get_loop.
         if (Ref done = invoke(getattr(task, BELLA_NAME("done")).get(), {}); is_true_obj(done.get())) continue;
@@ -721,6 +996,200 @@ Ref all_tasks(State& s, Obj loop) {
         if (owner.get() == loop) set_add(result.get(), task);
     }
     return result;
+}
+
+bool exact_future(State& s, Obj value) {
+    auto* cls = type_of(value);
+    return cls == s.future || cls == s.task;
+}
+
+void task_suspend(Task t, Ref result, bool exact) {
+    Obj waiter = result.get();
+    auto& s = t.module();
+    if (isinstance(waiter, s.future)) change_waiter(Future(waiter), t.self, true);
+    if (exact) Future(waiter).put(Blocking);
+    else setattr(waiter, BELLA_NAME("_asyncio_future_blocking"), boolean(false));
+
+    Ref wakeup = own(new Builtin("task_wakeup", task_wakeup, t.self));
+    Obj args[] = {wakeup.get(), t.context()};
+    const Str* keyword = BELLA_NAME("context");
+    Args a{args, 1, &keyword, 1};
+    Ref answer;
+    if (exact) answer = add_callback(waiter, a);
+    else answer = invoke(getattr(waiter, BELLA_NAME("add_done_callback")).get(), a);
+    wakeup = Ref{};
+    answer = Ref{};
+    t.waiter() = result.release();
+    if (!t.must_cancel().is_unset()) {
+        // cancel's lookup can replace the message.
+        Ref msg = t.read(Message);
+        Ref cancelled = invoke(getattr(waiter, BELLA_NAME("cancel")).get(), {msg.get()});
+        msg = Ref{};
+        if (truth(cancelled.get())) t.must_cancel() = Obj{};
+    }
+}
+
+void task_handle_result(Task t, Ref result) {
+    Obj value = result.get();
+    if (value == t.self)
+        return task_set_error_soon(t, "Task cannot await on itself: " + task_repr_text(t.self));
+    if (value == None()) return task_call_step_soon(t);
+
+    auto& s = t.module();
+    bool exact = exact_future(s, value);
+    bool blocking, same_loop;
+    if (exact) {
+        Future f(value);
+        same_loop = f[Loop] == t[Loop];
+        blocking = f.has(Blocking);
+    } else {
+        Ref attr = optional_getattr(value, BELLA_NAME("_asyncio_future_blocking"));
+        if (attr.get().is_unset() || attr.get() == None()) {
+            if (real_isinstance(value, Obj::of(types().generator))) {
+                auto task = task_repr_text(t.self);
+                return task_set_error_soon(t, "yield was used instead of yield from for generator in task " +
+                                           task + " with " + task_repr_text(value));
+            }
+            return task_set_error_soon(t, "Task got bad yield: " + task_repr_text(value));
+        }
+        blocking = truth(attr.get());
+        attr = Ref{};
+        same_loop = future_loop(s, value).get() == t[Loop];
+    }
+    if (!same_loop) {
+        auto task = task_repr_text(t.self);
+        return task_set_error_soon(t, "Task " + task + " got Future " + task_repr_text(value) +
+                                   " attached to a different loop");
+    }
+    if (!blocking) {
+        auto task = task_repr_text(t.self);
+        return task_set_error_soon(t, "yield was used instead of yield from in task " +
+                                   task + " with " + task_repr_text(value));
+    }
+    task_suspend(t, std::move(result), exact);
+}
+
+// The native send slot already distinguishes PYGEN_RETURN and PYGEN_ERROR.
+// Only a method call or tp_iternext turns StopIteration into a return here.
+Ref task_resume(Obj coro, Obj exc, bool& returned) {
+    if (exc.is_unset() && (is_kind(coro, Kind::Coroutine) || is_kind(coro, Kind::Generator)))
+        return task_send(coro, returned);
+    try {
+        if (!exc.is_unset()) return invoke(getattr(coro, BELLA_NAME("throw")).get(), {exc});
+        if (!type_lookup(type_of(coro), BELLA_NAME("__next__")).is_unset()) {
+            Ref next = iternext(coro);
+            if (!is_end(next)) return next;
+            returned = true;
+            return none_ref();
+        }
+        return invoke(getattr(coro, BELLA_NAME("send")).get(), {None()});
+    } catch (const PyError& e) {
+        if (!isinstance(e.exc.get(), exception_class("StopIteration"))) rethrow(e);
+        returned = true;
+        return nullable(exception_field(e.exc.get(), "value"));
+    }
+}
+
+Ref task_step_impl(Task t, Obj exc) {
+    auto& s = t.module();
+    if (t.has(Status)) {
+        auto task = task_repr_text(t.self);
+        auto error = task_repr_text(exc.is_unset() ? None() : exc);
+        Ref msg = str_new("__step(): already done: " + task + " " + error);
+        raise(invoke(s.invalid_state_error.get(), {msg.get()}).get());
+    }
+    Ref cancel;
+    if (!t.must_cancel().is_unset()) {
+        if (exc.is_unset() || !exception_matches(exc, s.cancelled_error.get())) {
+            cancel = t.cancelled_error();
+            exc = cancel.get();
+        }
+        t.must_cancel() = Obj{};
+    }
+    decref(std::exchange(t.waiter(), Obj{}));
+    if (t.coro().is_unset()) raise_new("RuntimeError", "uninitialized Task object");
+
+    bool returned = false;
+    Ref result;
+    try {
+        result = task_resume(t.coro(), exc, returned);
+    } catch (const PyError& e) {
+        cancel = Ref{};
+        Obj error = e.exc.get();
+        if (exception_matches(error, s.cancelled_error.get())) {
+            t.put(CancelledExc, error);
+            native_tasks().remove(t.self.object());
+            return future_cancel(t.self, {});
+        }
+        native_tasks().remove(t.self.object());
+        complete(t.self, Args{&error, 1}, true);
+        if (isinstance(error, exception_class("KeyboardInterrupt")) || isinstance(error, exception_class("SystemExit")))
+            rethrow(e);
+        return none_ref();
+    }
+    cancel = Ref{};
+    if (!returned) {
+        task_handle_result(t, std::move(result));
+        return none_ref();
+    }
+
+    native_tasks().remove(t.self.object());
+    if (!t.must_cancel().is_unset()) {
+        t.must_cancel() = Obj{};
+        Obj msg = t[Message];
+        future_cancel(t.self, Args{&msg, 1});
+    } else {
+        Obj value = result.get();
+        complete(t.self, Args{&value, 1}, false);
+    }
+    return none_ref();
+}
+
+Ref task_step(Task t, Obj exc) {
+    Obj pair[] = {t[Loop], t.self};
+    change_task(Change::Enter, "_enter_task", Args{pair, 2});
+    Ref result;
+    try {
+        result = task_step_impl(t, exc);
+    } catch (const PyError& e) {
+        try {
+            change_task(Change::Leave, "_leave_task", Args{pair, 2});
+        } catch (const PyError& leave) {
+            if (leave.exc.get() != e.exc.get())
+                set_exception_field(leave.exc.get(), "__context__", e.exc.get());
+            rethrow(leave);
+        }
+        rethrow(e);
+    }
+    change_task(Change::Leave, "_leave_task", Args{pair, 2});
+    return result;
+}
+
+Ref task_wakeup(Obj self, Args a) {
+    if (a.npos != 1 || a.nkw) onearg(a, type_of(self)->qualname + ".task_wakeup");
+    Task t(self);
+    auto& s = t.module();
+    Obj waiter = a.pos(0);
+    if (isinstance(waiter, s.future)) change_waiter(Future(waiter), self, false);
+    Ref error;
+    try {
+        if (exact_future(s, waiter)) {
+            // future_get_result passes a stored exception directly to
+            // task_step, without raising it in the callback first.
+            Future f(waiter);
+            if (f.has(Exception)) {
+                f.put(Log);
+                set_exception_field(f[Exception], "__traceback__", f[ExceptionTb]);
+                error = f.read(Exception);
+                f.put(ExceptionTb);
+            } else f.result();
+        } else {
+            Ref value = invoke(getattr(waiter, BELLA_NAME("result")).get(), {});
+        }
+    } catch (const PyError& e) {
+        error = e.exc;
+    }
+    return task_step(t, error.get());
 }
 
 // _PyTask calls these on suspension and wakeup. CPython records an edge
@@ -734,6 +1203,23 @@ Ref awaited_by(State& s, const char* name, Args a) {
 }
 
 }  // namespace
+
+void bind_task_method(Builtin* bound) {
+#define BIND(OP) if (bound->fn == task_method<TaskOp::OP>) { bound->fn = task_method<TaskOp::OP, true>; return; }
+    BIND(Result)
+    BIND(Cancelled)
+    BIND(Done)
+    BIND(SetResult)
+    BIND(SetException)
+    BIND(Cancelling)
+    BIND(Uncancel)
+    BIND(CancelError)
+    BIND(GetName)
+    BIND(SetName)
+    BIND(GetCoro)
+    BIND(GetContext)
+#undef BIND
+}
 
 void bind_future_method(Builtin* bound) {
     if (bound->fn == query_future<Query::Result>) bound->fn = query_future<Query::Result, true>;

@@ -1662,9 +1662,12 @@ void fill_decimal(Module* m) {                   // _decimal, the C module: libm
 }
 // Keep the runtime entry point independent of assignments to the public module attribute.
 static Ref context_copy;
+static ClassObject* context_class = nullptr;
+bool is_context(Obj value) { return type_of(value) == context_class; }
 void fill_contextvars(Module* m) {
     fill_in_python(m, "_contextvars", "_contextvars", prelude_contextvars::module_body, {{"_bella_refuse", i_bella_refuse}, {"_tp_name", i_tp_name}});
     context_copy = Ref::share(dict_get(m->dict, Obj::of(BELLA_NAME("copy_context"))));
+    context_class = static_cast<ClassObject*>(dict_get(m->dict, Obj::of(BELLA_NAME("Context"))).object());
 }
 Ref copy_current_context() {
     native_module_create("_contextvars");

@@ -226,14 +226,17 @@ void check_classmethod_type(const Builtin* b, Obj type) {
         raise_new("TypeError", "descriptor '" + b->name + "' requires a subtype of '" + b->owner->name + "' but received '" + name_cut(static_cast<ClassObject*>(type.object())->name, 100) + "'");
 }
 // A method bound to its receiver: what binding makes of a descriptor, in the kind CPython makes
+void bind_task_method(Builtin* bound);           // asyncio.cpp
 void bind_future_method(Builtin* bound);         // asyncio.cpp
 static Ref bind_builtin(Builtin* b, Obj receiver) {
     Ref bound = own(new Builtin(b->name, b->fn, receiver));
     auto* made = static_cast<Builtin*>(bound.get().object());
     made->owner = b->owner;                      // how it presents itself
     made->written = b->written;
-    if (b->owner && b->owner != type_of(receiver) && b->owner->name == "_asyncio.Future")
+    if (b->owner && b->owner != type_of(receiver) && b->owner->release) {
         bind_future_method(made);
+        bind_task_method(made);
+    }
     if (b->cls == types().wrapper_descriptor) made->cls = types().method_wrapper;
     if (b->bound_cmethod) made->cls = types().builtin_method;
     return bound;

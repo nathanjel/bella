@@ -1,0 +1,103 @@
+# Errors while a step is examining the yielded object escape the wrapper.
+# Protocol errors resume the coroutine with an exception on the next turn.
+class Simple(Task):
+    def __repr__(self):
+        return "simple"
+
+
+class Fault:
+    def __init__(self, mode):
+        self.mode = mode
+
+    @property
+    def _asyncio_future_blocking(self):
+        if self.mode == "get":
+            raise ValueError("get")
+        if self.mode == "false":
+            return False
+        return self
+
+    def __bool__(self):
+        if self.mode == "truth":
+            raise ValueError("truth")
+        return True
+
+    @_asyncio_future_blocking.setter
+    def _asyncio_future_blocking(self, value):
+        if self.mode == "set":
+            raise ValueError("set")
+
+    def get_loop(self):
+        if self.mode == "lookup":
+            raise ValueError("loop")
+        return None if self.mode == "loop" else loop
+
+    def add_done_callback(self, cb, *, context):
+        if self.mode == "add":
+            raise ValueError("add")
+        self.ctx = context
+        self.cb = cb
+
+    def result(self):
+        raise KeyError("wake")
+
+    def cancel(self, msg):
+        if self.mode == "cancel":
+            raise ValueError("cancel")
+        return self.mode == "yes"
+
+
+class Yield(Work):
+    def send(self, value):
+        if getattr(self, "cancel", False):
+            asyncio.current_task().cancel("now")
+        return self.value
+
+    def throw(self, exc):
+        raise StopIteration(type(exc).__name__)
+
+
+for mode in ("get", "truth", "lookup", "set", "add", "loop", "false", "cancel", "yes", "no"):
+    f = Fault(mode)
+    w = Yield(f)
+    w.cancel = mode in ("cancel", "yes", "no")
+    t = Simple(w, loop=loop)
+    print(mode, attempt(loop.step), t.done(), t._must_cancel, t._fut_waiter is f, asyncio.current_task() is None)
+    if loop.queue:
+        print("resume", attempt(loop.step), t.result())
+    if hasattr(f, "cb"):
+        print("wake", attempt(f.ctx.run, f.cb, f), t.result())
+    t._log_destroy_pending = False
+
+other = Loop()
+for foreign in (False, True):
+    for blocking in (False, True):
+        owner = other if foreign else loop
+        item = Simple(Work(), loop=owner)
+        first = owner.queue.pop()
+        item._asyncio_future_blocking = blocking
+        t = Simple(Yield(item), loop=loop)
+        loop.step()
+        print("task", foreign, blocking, t._fut_waiter is item, item._asyncio_awaited_by == {t})
+        if t._fut_waiter is item:
+            first[2].run(first[0])
+            # This custom coroutine sends the task again. Replace its
+            # second send with an immediate return.
+            t.get_coro().send = Work(41).send
+        loop.step()
+        print(t.result(), item._asyncio_awaited_by is None)
+        item._log_destroy_pending = False
+
+t = Simple(Work(), loop=loop)
+cb = loop.queue.pop()[0]
+_asyncio._set_running_loop(None)
+try:
+    cb()
+except RuntimeError as err:
+    print("wrong loop", type(err).__name__, not t.done())
+_asyncio._set_running_loop(loop)
+_asyncio._enter_task(loop, 1)
+print(attempt(cb))
+_asyncio._leave_task(loop, 1)
+print(cb(), t.result())
+_asyncio._set_running_loop(None)

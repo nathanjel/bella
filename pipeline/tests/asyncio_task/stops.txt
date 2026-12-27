@@ -1,0 +1,25 @@
+import _asyncio
+import asyncio
+import sys
+
+loop = asyncio.new_event_loop()
+mode = sys.argv[1]
+coro = asyncio.sleep(0)
+coro.send(None)
+print("start")
+if mode == "eager":
+    t = asyncio.Task(coro, loop=loop, eager_start=True)
+else:
+    t = loop.create_task(coro)
+    t._log_destroy_pending = False
+    if mode == "register":
+        _asyncio._register_eager_task(t)
+    elif mode == "repr":
+        repr(t)
+    elif mode == "get_stack":
+        t.get_stack()
+    else:
+        t.print_stack(file=sys.stdout)
+loop.run_until_complete(t)
+loop.close()
+print("end")

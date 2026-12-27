@@ -1,0 +1,12 @@
+{
+ "case": "C-7-135_asyncio_task_cancel.py",
+ "clause": "C-7-135",
+ "spec": "section 7 (Concurrency)",
+ "status": "P1",
+ "source": "Modules/_asynciomodule.c, Lib/asyncio/tasks.py",
+ "recorded_with": "3.15.2",
+ "authoritative": true,
+ "stdout": "early True True 2\nraise CancelledError ('twice',) NoneType\ndone True True 2 False False\nearly True True 2\nundo 1 True\nraise CancelledError ('twice',) NoneType\ndone True True 1 False False\nearly True True 2\nundo 1 True\nundo 0 False\nreturn 3\ndone True False 0 False False\ncontinue True\ncancel True True\nrequests 1 False\ncaught continue ('continue',)\nreturn 9\ndone True False 1 False False\nreplace True\ncancel True True\nrequests 1 False\ncaught replace ('replace',)\nraise KeyError () CancelledError\ndone True False 1 False False\npropagate True\ncancel True True\nrequests 1 False\ncaught propagate ('propagate',)\nraise CancelledError ('propagate',) NoneType\ndone True True 1 False False\ntwice True\ncancel True True\nagain True\nrequests 2 True\ncaught twice ('twice',)\nraise CancelledError ('twice',) NoneType\ndone True True 2 False False\nchild True\ncancel True True\nrequests 1 False\ncaught inner ('child',)\ncaught child ('child',)\nraise CancelledError ('child',) NoneType\ndone True True 1 False False\nfail True\nrefuse fail\nfailed ValueError\nrequests 1 False\nreturn 4\ndone True False 1 False False\nno True\nrefuse no\ncancel True False\nrequests 1 True\ncaught no ('no',)\nraise CancelledError ('no',) NoneType\ndone True True 1 False False\nlast True True\nraise CancelledError ('last',) NoneType\ndone True True 1 False False\nhandler True ['message', 'task'] Task was destroyed but it is pending!\nlost True False True 0\nlost False False True 0\nhandler True ['message', 'task'] Task was destroyed but it is pending!\nlost True True True 0\n",
+ "stderr": "",
+ "exit_code": 0
+}

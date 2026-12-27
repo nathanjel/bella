@@ -49,22 +49,15 @@ def test_import(tmp_path: Path, name: str) -> None:
     compare(tmp_path, name)
 
 
-def test_native_operations_stop(tmp_path: Path) -> None:
+def test_native_operations(tmp_path: Path) -> None:
     import _asyncio
 
-    program, binary, output = compare(tmp_path, "operations")
+    program, binary, _ = compare(tmp_path, "operations")
     names = [name for name in vars(_asyncio) if not name.startswith("__")]
     for name in [*names, *(f"{cls}.{method}" for cls in ("Future", "Task") for method in ("__new__", "__class_getitem__"))]:
         want = run(sys.executable, "-P", "-s", program, name)
         assert want[0] == 0 and want[1].endswith("returned\n") and not want[2], (name, want)
-        if name.split(".")[0] != "Task":
-            assert run(binary, name) == want, name
-            continue
-        if name == "Task":
-            assert want[1].splitlines() == [output.splitlines()[0], "returned"]
-        operation = name + ".__new__" if name == "Task" else name
-        assert run(binary, name) == (70, output.splitlines()[0] + "\n",
-                                     f"bella: not implemented: _asyncio.{operation}\n"), name
+        assert run(binary, name) == want, name
 
 
 def test_execution_boundary(tmp_path: Path) -> None:
