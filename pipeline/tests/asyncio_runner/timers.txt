@@ -1,0 +1,59 @@
+import asyncio
+
+
+async def cleanup(size, count):
+    # Keep a live root to distinguish bulk removal from popping a cancelled prefix.
+    loop = asyncio.get_running_loop()
+    base = loop.time() + 3600
+    handles = [loop.call_at(base + i, print, "unexpected") for i in reversed(range(size))]
+    for h in handles[:count]:
+        h.cancel()
+        h.cancel()
+    print("before", size, count, loop._timer_cancelled_count)
+    await asyncio.sleep(0)
+    heap = loop._scheduled
+    print("after", len(heap), loop._timer_cancelled_count, sum(h._scheduled for h in handles),
+          sum(h.cancelled() for h in heap), heap[0] is handles[-1],
+          all(heap[(i - 1) // 2] < heap[i] for i in range(1, len(heap))))
+    for h in handles:
+        h.cancel()
+    await asyncio.sleep(0)
+    print("cleared", len(loop._scheduled), loop._timer_cancelled_count)
+
+
+async def exercise(delay, point):
+    log = []
+
+    async def work():
+        log.append("start")
+        try:
+            log.append(await asyncio.sleep(delay, "awake"))
+            return "done"
+        finally:
+            log.append("finally")
+
+    task = asyncio.create_task(work())
+    if point == "new":
+        log.append(task.cancel())
+    elif point == "suspended":
+        # The first step is already enqueued, any wakeup goes behind this callback.
+        asyncio.get_running_loop().call_soon(lambda: log.append(task.cancel()))
+    try:
+        log.append(await task)
+    except asyncio.CancelledError as err:
+        log.append(type(err).__name__)
+    if point == "finished":
+        log.append(task.cancel())
+    print(delay, point, log, task.done(), task.cancelled(), task.cancelling())
+
+
+async def main():
+    for size in (100, 101, 128):
+        for count in (size // 2, size // 2 + 1, size - 1):
+            await cleanup(size, count)
+    for delay in (-1, 0, 0.000001):
+        for point in ("new", "suspended", "finished"):
+            await exercise(delay, point)
+
+
+asyncio.run(main())

@@ -1,0 +1,47 @@
+import asyncio
+import contextvars
+
+key = contextvars.ContextVar("key", default="default")
+
+
+async def snapshot(callback_context):
+    loop = asyncio.get_running_loop()
+    log = [key.get()]
+    done = asyncio.Event()
+
+    def callback(label):
+        log.append((label, key.get(), asyncio.current_task() is None))
+        key.set(label)
+
+    def timer():
+        callback("timer")
+        done.set()
+
+    key.set("at-soon")
+    loop.call_soon(callback, "soon", context=callback_context)
+    key.set("at-timer")
+    loop.call_later(0, timer, context=callback_context)
+    key.set("before-wait")
+    await done.wait()
+    log.append(key.get())
+    key.set("saved")
+    return log
+
+
+async def read():
+    return key.get()
+
+
+for main in ("saved", "empty", "copy"):
+    for callback in ("implicit", "empty", "copy", "shared"):
+        key.set("init")
+        with asyncio.Runner() as runner:
+            key.set("outer")
+            contexts = {"saved": None, "empty": contextvars.Context(), "copy": contextvars.copy_context()}
+            ctx = contexts[main]
+            key.set("later")
+            cb = {"implicit": None, "empty": contextvars.Context(),
+                  "copy": contextvars.copy_context(), "shared": ctx}[callback]
+            print(main, callback, runner.run(snapshot(cb), context=ctx))
+            print("after", runner.run(read()), runner.run(read(), context=ctx), key.get(),
+                  None if cb is None else cb.run(key.get))

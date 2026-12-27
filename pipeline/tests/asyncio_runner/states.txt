@@ -1,0 +1,60 @@
+import asyncio
+import os
+import sys
+
+
+class Answer:
+    def __await__(self):
+        return asyncio.sleep(0, 42).__await__()
+
+
+async def fail():
+    raise LookupError
+
+
+def row(state, operation):
+    loops = []
+
+    def factory():
+        loops.append(asyncio.new_event_loop())
+        return loops[-1]
+
+    runner = asyncio.Runner(loop_factory=factory)
+    if state != "created":
+        runner.get_loop()
+    if state == "used":
+        runner.run(Answer())
+    if state == "closed":
+        runner.close()
+    try:
+        if operation == "enter":
+            with runner as active:
+                result = active is runner
+        elif operation == "get":
+            result = runner.get_loop() is loops[0]
+        elif operation == "close":
+            result = runner.close()
+        elif operation == "invalid":
+            result = runner.run(123)
+        elif operation == "fail":
+            coro = fail()
+            try:
+                result = runner.run(coro)
+            finally:
+                coro.close()
+        else:
+            result = runner.run(Answer())
+    except Exception as err:
+        result = type(err).__name__
+    print(state, operation, result, [loop.is_closed() for loop in loops])
+    runner.close()
+    runner.close()
+    print("closed", [loop.is_closed() for loop in loops])
+
+
+fds = sorted(os.listdir("/proc/self/fd"))
+before = sys.get_asyncgen_hooks()
+for state in ("created", "initialized", "used", "closed"):
+    for operation in ("enter", "get", "close", "invalid", "fail", "awaitable"):
+        row(state, operation)
+print("restored", before == sys.get_asyncgen_hooks(), fds == sorted(os.listdir("/proc/self/fd")))

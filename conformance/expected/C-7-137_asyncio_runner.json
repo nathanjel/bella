@@ -1,0 +1,12 @@
+{
+ "case": "C-7-137_asyncio_runner.py",
+ "clause": "C-7-137",
+ "spec": "section 7 (Concurrency)",
+ "status": "P1",
+ "source": "Lib/asyncio/runners.py, tasks.py, base_events.py, events.py",
+ "recorded_with": "3.15.2",
+ "authoritative": true,
+ "stdout": "outside RuntimeError True\nloop True False False True\nhooks True True\nloop False True False True\noutside RuntimeError True\nloop True False False True\nhooks True True\nfactory False True\nloop False True False True\noutside RuntimeError True\nrunner False 1 False\nloop False False False True\nidle True\nloop True False False True\nhooks True True\nsame True\noutside RuntimeError True\nenter first initial\ncallback first True\nreturn first-saved\nenter explicit outer\ncallback explicit True\nreturn explicit-saved\nenter again first-saved\ncallback again True\nreturn again-saved\ncontexts outer explicit-saved\nnested RuntimeError\nnested RuntimeError\nready 0 ['first', 'second', 'awake', 'next', 'last']\nready -1 ['first', 'second', 'awake', 'next', 'last']\npositive result True False\nnan ValueError\ncancel True\ncancelling\ndrained\nchild CancelledError True True\noutstanding False 1\noutside RuntimeError True\ncancelling\ndrained\nshutdown True True 0\nloop False True False True\noutside RuntimeError True\nrunner True 2 True\nloop False False False True\nidle True\nloop True False False True\nhooks True True\nsame True\noutside RuntimeError True\nenter first initial\ncallback first True\nreturn first-saved\nenter explicit outer\ncallback explicit True\nreturn explicit-saved\nenter again first-saved\ncallback again True\nreturn again-saved\ncontexts outer explicit-saved\nnested RuntimeError\nnested RuntimeError\nready 0 ['first', 'second', 'awake', 'next', 'last']\nready -1 ['first', 'second', 'awake', 'next', 'last']\npositive result True False\nnan ValueError\ncancel True\ncancelling\ndrained\nchild CancelledError True True\noutstanding False 1\noutside RuntimeError True\ncancelling\ndrained\nshutdown True True 0\nloop False True False True\noutside RuntimeError True\nerrors [] fds restored True\n",
+ "stderr": "",
+ "exit_code": 0
+}

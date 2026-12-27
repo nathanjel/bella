@@ -1,0 +1,52 @@
+import asyncio
+import signal
+import sys
+
+mode = sys.argv[1]
+original = signal.getsignal(signal.SIGINT)
+
+
+def custom(signum, frame):
+    print("custom", signum == signal.SIGINT)
+
+
+async def main():
+    loop = asyncio.get_running_loop()
+    task = asyncio.current_task()
+    current = signal.getsignal(signal.SIGINT)
+    print("installed", current is custom, current is original)
+    if mode == "replace":
+        signal.signal(signal.SIGINT, custom)
+
+    gate = asyncio.Event()
+    loop.call_soon(signal.raise_signal, signal.SIGINT)
+    if mode in ("preinstalled", "replace"):
+        loop.call_soon(gate.set)
+    try:
+        await gate.wait()
+        print("resumed", task.cancelling())
+    except asyncio.CancelledError:
+        print("cancelled", task.cancelling())
+        if mode == "suppress":
+            await asyncio.sleep(0)
+            return "survived"
+        if mode == "second":
+            loop.call_soon(signal.raise_signal, signal.SIGINT)
+            try:
+                await gate.wait()
+            finally:
+                print("cleanup", task.cancelling())
+        raise
+    return "normal"
+
+
+if mode == "preinstalled":
+    signal.signal(signal.SIGINT, custom)
+try:
+    print("result", asyncio.run(main()))
+except KeyboardInterrupt:
+    print("interrupt")
+finally:
+    restored = signal.getsignal(signal.SIGINT)
+    print("after", restored is original, restored is custom)
+    signal.signal(signal.SIGINT, original)

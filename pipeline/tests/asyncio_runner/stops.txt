@@ -1,0 +1,62 @@
+import asyncio
+import sys
+from asyncio import format_helpers, selector_events
+
+mode = sys.argv[1]
+
+
+async def step(loop):
+    loop.stop()
+    if mode == "current":
+        asyncio.capture_call_graph()
+
+
+def probe():
+    if mode == "ambient":
+        # Isolate the self-pipe Handle from the Unix subclass's failing
+        # __del__ when construction stops before _signal_handlers exists.
+        with asyncio.Runner(loop_factory=selector_events.BaseSelectorEventLoop, debug=False):
+            pass
+        return
+    if mode == "origin":
+        format_helpers.extract_stack()
+        return
+
+    loop = asyncio.new_event_loop()
+    if mode == "plain":
+        loop.call_exception_handler({"message": "diagnostic", "future": loop.create_future()})
+    elif mode == "debug":
+        loop.set_debug(True)
+        loop.call_soon(loop.stop)
+        loop.run_forever()
+    elif mode == "live":
+        loop.call_soon(loop.set_debug, True)
+        loop.call_soon(loop.stop)
+        loop.run_forever()
+    elif mode == "eager":
+        coro = asyncio.sleep(0)
+        coro.send(None)
+        loop.set_task_factory(asyncio.eager_task_factory)
+        loop.run_until_complete(loop.create_task(coro))
+    else:
+        task = loop.create_task(step(loop))
+        task._log_destroy_pending = False
+        if mode == "slow":
+            # The step is already queued. Force the warning unconditionally.
+            loop.slow_callback_duration = 0
+            loop.set_debug(True)
+        elif mode == "graph":
+            asyncio.capture_call_graph(task)
+        elif mode in ("task", "future"):
+            loop.call_exception_handler({"message": "diagnostic", mode: task})
+        loop.run_forever()
+        task.result()
+    loop.close()
+
+
+print("start")
+try:
+    probe()
+except BaseException:
+    print("caught")
+print("end")
