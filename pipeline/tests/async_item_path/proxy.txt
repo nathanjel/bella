@@ -1,0 +1,68 @@
+import types
+
+class Once:
+    def __init__(self, value):
+        self.value = value
+    def __anext__(self):
+        return self.value
+
+class Temporary:
+    def __next__(self):
+        del self
+        print("next")
+        if action == "raise":
+            raise stopped
+        if action == "fallback":
+            raise StopAsyncIteration
+        return "pause"
+    def send(self, *args):
+        del self
+        print("send", args)
+        raise StopIteration(args)
+    def close(self):
+        print("close")
+    def __del__(self):
+        stopped.value = "changed"
+        print("released")
+
+class Custom:
+    def __await__(self):
+        print("convert")
+        return Temporary()
+
+@types.coroutine
+def marked():
+    print("first")
+    value = yield "pause"
+    return value
+
+async def get(d):
+    return await d
+
+def run(d, arg):
+    try:
+        c = get(d)
+        print(c.send(None))
+        print(c.send(arg))
+    except BaseException as e:
+        print(type(e).__name__, e.args, e.value if isinstance(e, StopIteration) else "-")
+    finally:
+        c.close()
+
+for action in ("raise", "fallback", "send", "marked"):
+    for arg in (None, (None,), (), (9,), (1, 2), ((None,),)):
+        print(action, arg)
+        stopped = StopIteration("original")
+        d = anext(Once(marked() if action == "marked" else Custom()), (1, 2))
+        run(anext(Once(d), 7), arg)
+
+async def items():
+    yield 1
+
+for method in ("close", "throw"):
+    g = items()
+    run(g.__anext__(), None)
+    run(g.__anext__(), None)
+    d = g.aclose() if method == "close" else g.athrow(ValueError())
+    run(d, None)
+    run(d, None)

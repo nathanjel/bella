@@ -1,0 +1,54 @@
+import traceback
+
+async def source():
+    try:
+        yield None
+    except (ValueError, GeneratorExit):
+        if mode == "caught":
+            yield (4, 5)
+    raise RuntimeError(1)
+
+class Proxy:
+    def __anext__(self):
+        return self
+    def __await__(self):
+        if mode == "conversion":
+            raise StopAsyncIteration
+        return g.asend(None)
+
+async def read():
+    await anext(g)
+    if mode == "close":
+        await g.aclose()
+    elif mode == "caught" or mode == "throw":
+        d = g.athrow(ValueError())
+        await d
+        await d
+    elif mode == "default" or mode == "conversion":
+        await anext(Proxy(), 5)
+    elif mode == "list":
+        print([i async for i in g])
+    elif mode == "expr":
+        await anext((i async for i in g))
+    else:
+        async for i in g:
+            print(i)
+
+async def work():
+    try:
+        raise OSError
+    except OSError:
+        await read()
+
+for mode in ("close", "throw", "caught", "default", "conversion", "loop", "list", "expr"):
+    g = source()
+    try:
+        work().send(None)
+    except BaseException as e:
+        print(mode, type(e).__name__, type(e.__context__).__name__, type(e.__cause__).__name__)
+        print([(t.name, t.lineno) for t in traceback.extract_tb(e.__traceback__)])
+    if g.ag_suspended:
+        try:
+            g.aclose().send(None)
+        except BaseException as e:
+            print("cleanup", type(e).__name__)

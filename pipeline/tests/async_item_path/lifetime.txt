@@ -1,0 +1,50 @@
+import weakref
+
+refs = []
+
+def observe(op, name):
+    print(op, name, g.ag_running, type(g.ag_await).__name__, type(c.cr_await).__name__)
+
+class Value:
+    def __init__(self, name):
+        self.name = name
+        refs.append(weakref.ref(self, lambda ref: observe("weak", name)))
+    def __del__(self):
+        observe("del", self.name)
+
+class Token:
+    def __await__(self):
+        yield "pause"
+
+async def source():
+    try:
+        arg = yield Value("first")
+        observe("in", arg.name)
+        await Token()
+        del arg
+        yield Value("second")
+    except LookupError:
+        yield Value("caught")
+    finally:
+        observe("finally", "source")
+
+async def work():
+    first = await anext(g, Value("unused"))
+    del first
+    second = await g.asend(Value("arg"))
+    third = await g.athrow(LookupError())
+    del third, second
+    await g.aclose()
+    fourth = await anext(g, Value("default"))
+    del fourth
+    observe("end", "work")
+
+g = source()
+c = work()
+print(c.send(None))
+observe("out", "pause")
+try:
+    c.send(Value("sent"))
+except StopIteration as e:
+    print("done", e.args)
+print([ref() is None for ref in refs])

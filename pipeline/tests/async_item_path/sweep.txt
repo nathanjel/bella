@@ -1,0 +1,176 @@
+import types
+import warnings
+
+warnings.simplefilter("ignore", RuntimeWarning)
+
+def state():
+    print(g.ag_running, g.ag_state, type(g.ag_await).__name__,
+          type(c.cr_await).__name__ if c is not None else "-",
+          type(y.gi_yieldfrom).__name__ if y is not None else "-")
+
+class Pause:
+    def __await__(self):
+        state()
+        try:
+            return (yield "token")
+        except LookupError:
+            print("caught")
+            return "handled"
+
+def value():
+    if end == "stop":
+        return marker
+    if end == "pair":
+        return (3, 5)
+    if end == "error":
+        raise KeyError(9)
+    return None
+
+async def source():
+    if driver in ("throw", "close"):
+        try:
+            yield "ready"
+        except (ValueError, GeneratorExit):
+            state()
+    if end == "empty":
+        return
+    item = await Pause() if end == "park" else value()
+    if driver != "close" or end == "pair":
+        yield item
+    if driver == "throw":
+        yield "again"
+
+async def immediate():
+    if end == "empty":
+        raise StopAsyncIteration
+    if end == "park":
+        return await Pause()
+    return value()
+
+class Wrapped:
+    def __init__(self):
+        self.it = immediate().__await__()
+    def __await__(self):
+        return self.it
+
+class Custom:
+    def __await__(self):
+        print("convert")
+        return self
+    def __iter__(self):
+        return self
+    def __next__(self):
+        if end == "empty":
+            raise StopAsyncIteration
+        if end == "park":
+            return "token"
+        raise StopIteration(value())
+    def send(self, arg):
+        raise StopIteration(arg)
+    def throw(self, err):
+        raise err
+    def close(self):
+        print("custom close")
+
+class Once:
+    def __init__(self, d):
+        self.d = d
+    def __aiter__(self):
+        return self
+    def __anext__(self):
+        if self.d is None:
+            raise StopAsyncIteration
+        d = self.d
+        self.d = None
+        return d
+
+@types.coroutine
+def delegate(d):
+    return (yield from d)
+
+async def consume(d):
+    if caller == "loop":
+        async for x in Once(d):
+            return x
+        return "done"
+    if caller == "list":
+        return [x async for x in Once(d)]
+    if caller == "expr":
+        return await anext((x async for x in Once(d)), "done")
+    if caller == "delegate":
+        return await y
+    return await d
+
+def step(it, action):
+    try:
+        if action == "next":
+            result = next(it)
+        elif action in ("inject", "throw"):
+            result = it.throw(LookupError(7))
+        elif action in ("cancel", "close"):
+            result = it.close()
+        elif action == "tuple":
+            result = it.send((42,))
+        elif action == "many":
+            result = it.send((8, 9))
+        elif action == "resume":
+            result = it.send(41)
+        else:
+            result = it.send(None)
+        print(action, "out", result)
+        return result == "token"
+    except BaseException as e:
+        print(action, type(e).__name__, e.args, type(e.__context__).__name__,
+              isinstance(e, StopIteration) and e.value is marker)
+        return False
+    finally:
+        state()
+
+def make():
+    if driver == "throw":
+        return g.athrow(ValueError(1))
+    if driver == "close":
+        return g.aclose()
+    if driver == "next":
+        return g.__anext__()
+    if driver == "send":
+        return g.asend(None)
+    if driver == "default":
+        return anext(g, (4, 6))
+    if driver == "nested":
+        return anext(Once(anext(g, marker)), 7)
+    if driver == "coro":
+        return anext(Once(immediate()), marker)
+    if driver == "wrapper":
+        return Wrapped()
+    return Custom()
+
+for driver, end, caller, action in ROWS:
+    print("row", driver, end, caller, action)
+    c = y = None
+    marker = StopIteration(23)
+    g = source()
+    if driver in ("close", "throw"):
+        step(g.__anext__(), "send")
+    d = make()
+    it = d.it if driver == "wrapper" else d
+    if caller == "delegate":
+        y = delegate(it)
+    if caller in ("next", "send", "throw", "close"):
+        current = it
+        first = caller
+    else:
+        c = consume(d)
+        current = c
+        first = "send"
+    try:
+        raise OSError
+    except OSError:
+        if step(current, first):
+            if g.ag_running:
+                step(g.asend(None), "send")
+            step(current, action)
+        step(it, "send")
+        step(it, "close")
+    if g.ag_suspended:
+        step(g.aclose(), "send")

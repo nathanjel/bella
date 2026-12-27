@@ -1,0 +1,27 @@
+import signal
+
+def handler(signum, frame):
+    print("signal", g.ag_running, type(g.ag_await).__name__, type(c.cr_await).__name__)
+    if fail:
+        raise LookupError
+
+async def source():
+    for i in range(3):
+        yield i
+
+async def work():
+    async for x in g:
+        print("got", x)
+        try:
+            signal.raise_signal(signal.SIGUSR1)
+        except LookupError:
+            print("caught", x)
+
+signal.signal(signal.SIGUSR1, handler)
+for fail in (False, True):
+    g = source()
+    c = work()
+    try:
+        c.send(None)
+    except StopIteration:
+        print("done")
