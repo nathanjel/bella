@@ -1660,7 +1660,16 @@ void fill_decimal(Module* m) {                   // _decimal, the C module: libm
                                                                                 {BELLA_NAME("flags"), BELLA_NAME("_flags_dict")}};
     static_cast<ClassObject*>(dict_get(m->dict, Obj::of(BELLA_NAME("Context"))).object())->state_attributes = &context_getattr;
 }
-void fill_contextvars(Module* m) { fill_in_python(m, "_contextvars", "_contextvars", prelude_contextvars::module_body, {{"_bella_refuse", i_bella_refuse}, {"_tp_name", i_tp_name}}); }
+// Keep the runtime entry point independent of assignments to the public module attribute.
+static Ref context_copy;
+void fill_contextvars(Module* m) {
+    fill_in_python(m, "_contextvars", "_contextvars", prelude_contextvars::module_body, {{"_bella_refuse", i_bella_refuse}, {"_tp_name", i_tp_name}});
+    context_copy = Ref::share(dict_get(m->dict, Obj::of(BELLA_NAME("copy_context"))));
+}
+Ref copy_current_context() {
+    native_module_create("_contextvars");
+    return invoke(context_copy.get(), {});
+}
 void fill_typing(Module* m) {
     fill_in_python(m, "_typing", "typing", prelude_typing::module_body,
                    {{"_bella_refuse", i_bella_refuse}, {"_tp_name", i_tp_name}, {"_bella_caller_module", i_bella_caller_module},

@@ -1,0 +1,51 @@
+import concurrent.futures
+
+loop = asyncio.new_event_loop()
+loop.set_task_factory(lambda loop, coro, **kw: asyncio.tasks._PyTask(coro, loop=loop, **kw))
+
+
+async def work():
+    task = asyncio.tasks._py_current_task()
+    _asyncio._enter_task(loop, task)
+    try:
+        f = loop.create_future()
+        loop.call_soon(f.set_result, 8)
+        print("positive", await asyncio.wait_for(f, 60))
+    finally:
+        _asyncio._leave_task(loop, task)
+    f = loop.create_future()
+    g = asyncio.gather(f, f)
+    g.cancel("stop")
+    try:
+        await g
+    except asyncio.CancelledError as e:
+        print("gather", e.args, f.cancelled(), g.cancelled())
+    f = loop.create_future()
+    s = asyncio.shield(f)
+    s.cancel()
+    await asyncio.sleep(0)
+    print("shield", s.cancelled(), f.done())
+    f.set_exception(ValueError(3))
+    print("exception", type(f.exception()).__name__)
+    f = loop.create_future()
+    c = concurrent.futures.Future()
+    asyncio.futures._chain_future(f, c)
+    f.set_result(25)
+    await asyncio.sleep(0)
+    print("chain", c.done(), c.result() if c.done() else None)
+
+
+loop.run_until_complete(work())
+f = loop.create_future()
+for _ in range(3):
+    f.add_done_callback(print)
+    print(repr(f))
+
+
+def done(future):
+    pass
+
+
+f.add_done_callback(done)
+print("callback", "done()" in repr(f))
+loop.close()

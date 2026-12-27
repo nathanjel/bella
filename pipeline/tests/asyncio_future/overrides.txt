@@ -1,0 +1,49 @@
+class Child(Future):
+    pass
+
+
+def wrapper(name):
+    def override(self, *args, **kw):
+        events.append(name)
+        return getattr(Future, name)(self, *args, **kw)
+    return override
+
+
+for name in ("__init__", "__repr__", "__iter__", "__await__", "__del__", "result", "exception", "set_result",
+             "set_exception", "add_done_callback", "remove_done_callback", "cancel", "cancelled", "done",
+             "get_loop", "_make_cancelled_error"):
+    setattr(Child, name, wrapper(name))
+    for state in states[1:]:
+        f = Child(loop=loop)
+        f.add_done_callback(print)
+        f.remove_done_callback(print)
+        if state == "result":
+            f.set_result(7)
+        if state == "error":
+            f.set_exception(KeyError)
+        if state == "cancelled":
+            f.cancel()
+        a = attempt(repr, f)
+        b = attempt(next, iter(f))
+        c = attempt(next, f.__await__())
+        d = attempt(f.result)
+        e = attempt(f.exception)
+        f.get_loop()
+        f.done()
+        f.cancelled()
+        f._make_cancelled_error()
+        f.__del__()
+        row((name, state), a, b, c, d, e)
+        del f
+        events.clear()
+    delattr(Child, name)
+
+# LOAD_ATTR in method form calls the descriptor. A first-class bound
+# method reports the receiving subclass in METH_NOARGS diagnostics.
+f = Child(loop=loop)
+for name in ("result", "done", "cancelled", "_make_cancelled_error"):
+    for args, kw in [((1,), {}), ((), {"x": 1})]:
+        row((name, len(args)), attempt(getattr(f, name), *args, **kw),
+            attempt(getattr(Future, name), f, *args, **kw))
+row("direct", attempt(lambda: f.result(1)), attempt(lambda: f.done(1)), attempt(lambda: f.cancelled(1)),
+    attempt(lambda: f._make_cancelled_error(1)))

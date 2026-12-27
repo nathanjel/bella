@@ -1,0 +1,67 @@
+class CB:
+    def __init__(self, mode, n):
+        self.mode = mode
+        self.n = n
+
+    def __eq__(self, other):
+        events.append(("eq", self.n))
+        mode = self.mode
+        self.mode = "no"
+        if mode == "fail":
+            raise LookupError(self.n)
+        if mode == "add":
+            f.add_done_callback(CB("no", 9))
+        if mode == "cancel":
+            f.cancel()
+        if mode == "remove":
+            f.remove_done_callback(other)
+        return mode == "equal"
+
+
+class Schedule(Loop):
+    fail = -1
+    count = 0
+
+    def call_soon(self, cb, f, *, context):
+        self.count += 1
+        events.append((cb.n, None if context is None else context.get(key), pending(f)))
+        if self.count == self.fail:
+            raise OSError("soon")
+
+
+def pending(f):
+    return [cb.n for cb, ctx in f._callbacks or ()]
+
+
+key = contextvars.ContextVar("key")
+for n in range(1, 5):
+    for pos in range(n):
+        for mode in ("no", "equal", "fail", "add", "remove", "cancel", "same"):
+            for action in ("remove", "cancel", "result", "error", "late"):
+                loop = Schedule()
+                f = make("pending")
+                items = []
+                for i in range(n):
+                    key.set(i)
+                    item = CB(mode if pos == i else "equal", i)
+                    items.append(item)
+                    if i == 1:
+                        f.add_done_callback(item, context=None)
+                    else:
+                        f.add_done_callback(item)
+                snapshot = f._callbacks
+                snap = (snapshot is f._callbacks, snapshot[0] is f._callbacks[0])
+                loop.fail = pos + 1
+                if action == "remove":
+                    out = attempt(f.remove_done_callback, items[pos] if mode == "same" else CB("no", -1))
+                elif action == "cancel":
+                    out = attempt(f.cancel)
+                elif action == "result":
+                    out = attempt(f.set_result, 1)
+                elif action == "error":
+                    out = attempt(f.set_exception, ValueError)
+                else:
+                    loop.fail = -1
+                    f.set_result(1)
+                    out = attempt(f.add_done_callback, CB("no", 7))
+                row((n, pos, mode, action), snap, out, pending(f), f._log_traceback)

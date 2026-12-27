@@ -65,10 +65,17 @@ row = sys.argv[1]
 '''
 
 
+def child_env() -> dict[str, str]:
+    env = {**os.environ, "PYTHONHASHSEED": "0"}
+    env.pop("PYTHONDONTWRITEBYTECODE", None)
+    env.pop("PYTHONPYCACHEPREFIX", None)
+    return env
+
+
 def start_modules() -> set[str]:
     """The modules CPython's start has imported before a program's first statement, site's among them."""
     listed = subprocess.run([sys.executable, "-c", "import sys; print(*sys.modules)"], capture_output=True, text=True, check=True,
-                            stdin=subprocess.DEVNULL)
+                            stdin=subprocess.DEVNULL, env=child_env())
     return set(listed.stdout.split())
 
 
@@ -133,7 +140,7 @@ def sweep(only: list[str] | None = None) -> dict[str, str]:
         prog = folder / "prog.py"
         prog.write_text(program(names), encoding="utf-8")
         binary = str(build(prog, "prog.py", notes=False))
-        env = {**os.environ, "PYTHONHASHSEED": "0"}
+        env = child_env()
 
         def both(name: str) -> tuple[subprocess.CompletedProcess[str], subprocess.CompletedProcess[str]]:
             # D-20. Compare ssl and its guarded importers with the same omission.

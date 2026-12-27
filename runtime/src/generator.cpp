@@ -735,6 +735,20 @@ void method(ClassObject* c, const char* name, NativeFn fn) {
 }
 }  // namespace
 
+// FutureIter_throw uses the generator argument normalization but has its own
+// validation messages. Validation errors leave the iterator attached.
+Ref future_throw_exception(Args a) {
+    if (a.nkw) raise_new("TypeError", "FutureIter.throw() takes no keyword arguments");
+    if (!a.npos) raise_new("TypeError", "throw expected at least 1 argument, got 0");
+    if (a.npos > 3) raise_new("TypeError", "throw expected at most 3 arguments, got " + std::to_string(a.npos));
+    if (a.npos > 1) warn_ex("DeprecationWarning", "the (type, exc, tb) signature of throw() is deprecated, use the single-arg signature instead.");
+    Obj typ = a.pos(0), val = a.npos > 1 ? a.pos(1) : None(), tb = a.npos > 2 ? a.pos(2) : None();
+    if (tb != None() && !is_kind(tb, Kind::Traceback)) raise_new("TypeError", "throw() third argument must be a traceback");
+    if (!is_exception_class(typ) && !is_exception_instance(typ))
+        raise_new("TypeError", "exceptions must be classes deriving BaseException or instances of such a class");
+    return exception_of(typ, val, tb);
+}
+
 Generator::Generator(PyFunction* fn, const Code& c, Ref (*r)(Generator*), std::size_t nslots, std::size_t nints, std::size_t nerrors)
     : Object(Kind::Generator), code(&c), module(fn->module), resume(r), slots(nslots), ints(nints, 0), errors(nerrors), line(c.first_line),
       function(Ref::share(Obj::of(fn))), name(fn->name), qualname(fn->qualname) {
@@ -993,19 +1007,24 @@ void gen_anext(Generator* g, Obj iterator, int) {
     }
     g->sent = none_ref();
 }
+bool is_future_iter(Obj it);                     // asyncio.cpp
+Ref future_iter_send(Obj it, bool& returned);
 namespace {
 bool is_driver(Obj it) {
     return is_kind(it, Kind::AsyncNext) || is_kind(it, Kind::AsyncThrow) ||
-           is_kind(it, Kind::CoroutineWrapper) || is_kind(it, Kind::ANextAwaitable);
+           is_kind(it, Kind::CoroutineWrapper) || is_kind(it, Kind::ANextAwaitable) ||
+           (is_kind(it, Kind::Instance) && is_future_iter(it));
 }
 
-// SEND on the four final driver types. Unset means __next__, distinct
+// SEND on the final driver types. Unset means __next__, distinct
 // from send(None) when an anext proxy has unpacked a one-element tuple.
 Ref driver_step(Obj it, Obj arg, bool& returned) {
     Obj sent = arg.is_unset() ? None() : arg;
     if (is_kind(it, Kind::AsyncNext)) return async_drive(it, sent, nullptr, &returned);
     if (is_kind(it, Kind::AsyncThrow)) return athrow_drive(it, sent, nullptr, &returned);
     if (is_kind(it, Kind::CoroutineWrapper)) return coro_send_ex(gen_self(wrapped(it)), sent, returned);
+
+    if (is_kind(it, Kind::Instance)) return future_iter_send(it, returned);
 
     // anext.cpp's get_iterator and step: conversion happens afresh and
     // outside the catch. Only StopAsyncIteration from the step selects

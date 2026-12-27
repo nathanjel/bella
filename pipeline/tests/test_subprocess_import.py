@@ -19,8 +19,15 @@ STOPS = {
 }
 
 
-def run(*command: str, timeout: int = 60) -> tuple[int, str, str]:
+def child_env() -> dict[str, str]:
     env = {**os.environ, "PYTHONHASHSEED": "0"}
+    env.pop("PYTHONDONTWRITEBYTECODE", None)
+    env.pop("PYTHONPYCACHEPREFIX", None)
+    return env
+
+
+def run(*command: str, timeout: int = 60) -> tuple[int, str, str]:
+    env = child_env()
     env.pop("_PYTHON_SUBPROCESS_USE_POSIX_SPAWN", None)
     result = subprocess.run(command, env=env, text=True, capture_output=True, stdin=subprocess.DEVNULL, timeout=timeout)
     return result.returncode, result.stdout, result.stderr
@@ -146,7 +153,7 @@ def test_pipe_finaliser_before_stop(tmp_path: Path) -> None:
     binary = compile_program(path)
     for branch, reason in STOPS.items():
         assert run(sys.executable, "-P", "-s", str(path), branch) == (0, "after\n", "")
-        env = {**os.environ, "PYTHONHASHSEED": "0"}
+        env = child_env()
         env.pop("_PYTHON_SUBPROCESS_USE_POSIX_SPAWN", None)
         done = subprocess.run([binary, branch], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env, timeout=60)
         assert (done.returncode, done.stdout) == (70, f"ResourceWarning\nbella: not implemented: {reason}\n")

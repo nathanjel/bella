@@ -1,0 +1,43 @@
+class Broken(Exception):
+    def __init__(self):
+        raise ValueError("broken")
+
+
+for state in ("pending", "result", "error", "cancelled", "yielded", "closed", "finished"):
+    for method in ("send", "throw", "close", "__next__", "__iter__"):
+        for i, args in enumerate(((), (None,), (1,), (ValueError,), (ValueError(2),), (ValueError, 3),
+                                  (ValueError, (2, 4), None), (ValueError, 2, 1), (ValueError(1), 2),
+                                  (Broken,), (ValueError, None, None, None), (StopIteration,))):
+            f = make("pending" if state in ("yielded", "closed", "finished") else state)
+            it = iter(f)
+            if state in ("yielded", "finished"):
+                next(it)
+            if state == "closed":
+                it.close()
+            if state == "finished":
+                f.set_result((1, 2))
+            with warnings.catch_warnings(record=True) as messages:
+                warnings.simplefilter("always")
+                out = attempt(getattr(it, method), *args)
+                again = attempt(next, it)
+            row((state, method, i), out, again, f._asyncio_future_blocking,
+                [(m.category.__name__, str(m.message)) for m in messages])
+
+with warnings.catch_warnings():
+    warnings.simplefilter("ignore")
+    for mode in ("instance", "class", "explicit"):
+        f = make("pending")
+        it = iter(f)
+        try:
+            raise ValueError(5)
+        except ValueError as exc:
+            tb = exc.__traceback__
+            try:
+                if mode == "instance":
+                    it.throw(exc)
+                elif mode == "class":
+                    it.throw(ValueError, exc, None)
+                else:
+                    it.throw(TypeError, None, tb)
+            except BaseException as e:
+                row(mode, e is exc, type(e).__name__, e.__traceback__.tb_next is tb, attempt(next, it))

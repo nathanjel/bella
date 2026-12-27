@@ -1,0 +1,12 @@
+{
+ "case": "C-9-30_asyncio_future_iter.py",
+ "clause": "C-9-30",
+ "spec": "section 9",
+ "status": "P1",
+ "source": "Modules/_asynciomodule.c (FutureIter, FutureObj_finalize), Lib/asyncio/tasks.py",
+ "recorded_with": "3.15.2",
+ "authoritative": true,
+ "stdout": "FutureIter True True True\nRuntimeError\nreturned 17\nreturned 17\nclosed True\nadd 1 True False\nadd 2 True True\nadd 2 True True\ndiscard 1 False True\ndiscard 0 False False\ndiscard 0 False False\nawait 23 23 5\ngather [23, 7, 23]\nshield 11\nready 11\nno registered task RuntimeError\ncancelled True\ntimeout True\ndel True\nhandler True ['exception', 'future', 'message'] ValueError\nkept 1\ncollected True\n",
+ "stderr": "",
+ "exit_code": 0
+}

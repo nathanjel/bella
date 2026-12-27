@@ -2821,6 +2821,8 @@ static std::unordered_map<const Module*, std::unordered_set<std::string>>& fille
     static std::unordered_map<const Module*, std::unordered_set<std::string>> table;
     return table;
 }
+// Exports installed during native execution are implemented even while absent before exec_builtin.
+void note_deferred_export(const Module* m, const char* name) { filled_names()[m].insert(name); }
 void note_filled(const Module* m) {
     auto& names = filled_names()[m];
     for (auto& e : m->dict->entries)

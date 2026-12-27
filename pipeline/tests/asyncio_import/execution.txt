@@ -1,0 +1,25 @@
+import _imp
+import sys
+
+original = _imp.exec_builtin
+mode = sys.argv[1]
+
+
+def watch(m):
+    if m.__name__ == "_asyncio":
+        print(m is sys.modules["_asyncio"], m.__spec__._initializing,
+              hasattr(m, "Future"), hasattr(m, "Task"), hasattr(m, "get_event_loop"))
+        if mode == "replace":
+            m.Future = None
+        if mode == "skip":
+            return 0
+    return original(m)
+
+
+_imp.exec_builtin = watch
+import _asyncio
+
+print(hasattr(_asyncio, "Future"), hasattr(_asyncio, "Task"), _asyncio.__spec__._initializing)
+if mode != "skip":
+    import asyncio
+    print(asyncio.Future is _asyncio.Future, asyncio.Future is None)

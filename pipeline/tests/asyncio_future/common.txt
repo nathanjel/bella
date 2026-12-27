@@ -1,0 +1,69 @@
+import _asyncio
+import asyncio
+import contextvars
+import sys
+import warnings
+
+Future = asyncio.Future if sys.argv[1] == "native" else asyncio.futures._PyFuture
+events = []
+states = ("raw", "pending", "result", "error", "cancelled")
+
+
+class Loop:
+    def get_debug(self):
+        return False
+
+    def call_exception_handler(self, context):
+        pass
+
+    def call_soon(self, cb, f, *, context):
+        events.append(("soon", context is None, type(context).__name__))
+
+
+loop = Loop()
+
+
+def make(state, cls=Future):
+    f = cls.__new__(cls)
+    if state != "raw":
+        Future.__init__(f, loop=loop)
+    if state == "result":
+        f.set_result(42)
+    if state == "error":
+        f.set_exception(KeyError("stored"))
+    if state == "cancelled":
+        f.cancel("reason")
+    return f
+
+
+def show(x):
+    if isinstance(x, Future):
+        return "self"
+    if isinstance(x, BaseException):
+        return (type(x).__name__, str(x))
+    if isinstance(x, Loop):
+        return "loop"
+    if isinstance(x, (int, str, tuple, type(None))):
+        return x
+    if isinstance(x, list):
+        return ("list", len(x))
+    return type(x).__name__
+
+
+def attempt(fn, *args, **kw):
+    try:
+        return ("ok", show(fn(*args, **kw)))
+    except BaseException as e:
+        return ("error", show(e))
+
+
+def row(label, *out):
+    print(label, "|", *out, events)
+    events.clear()
+
+
+class Truth:
+    def __bool__(self):
+        raise LookupError("truth")
+
+

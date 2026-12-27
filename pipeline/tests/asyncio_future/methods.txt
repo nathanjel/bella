@@ -1,0 +1,58 @@
+methods = ("__init__", "__repr__", "__iter__", "__await__", "__del__", "result", "exception", "set_result",
+           "set_exception", "add_done_callback", "remove_done_callback", "cancel", "cancelled", "done",
+           "get_loop", "_make_cancelled_error", "__class_getitem__")
+fields = ("_state", "_asyncio_future_blocking", "_loop", "_callbacks", "_result", "_exception",
+          "_log_traceback", "_source_traceback", "_cancel_message", "_asyncio_awaited_by")
+
+
+def invoke(f, name, args, kw):
+    return getattr(f, name)(*args, **kw)
+
+
+for state in states:
+    for name in methods:
+        shapes = [((), {}), ((1,), {}), ((1, 2), {}), ((), {"bad": 1}), ((), {"loop": loop}),
+                  ((), {"msg": 3}), ((1,), {"context": None}), ((), {"fn": 1}), ((), {"result": 2}),
+                  ((), {"exception": ValueError}), ((ValueError,), {}), ((StopIteration("stop"),), {})]
+        for j, (args, kw) in enumerate(shapes):
+            f = make(state)
+            row((state, name, j), attempt(invoke, f, name, args, kw), f.done(), f.cancelled())
+            f._log_traceback = False
+    for name in fields:
+        for i, value in enumerate((True, False, None, 2, [], "message", Truth())):
+            f = make(state)
+            before = attempt(getattr, f, name)
+            change = attempt(setattr, f, name, value)
+            after = attempt(getattr, f, name)
+            row((state, name, i), before, change, after, attempt(delattr, f, name))
+            f._log_traceback = False
+
+
+class Again(Exception):
+    def __init__(self):
+        f.set_result(56)
+
+
+class Other(Exception):
+    def __new__(cls):
+        return 3
+
+
+for i, exc in enumerate((Again, Other, StopIteration, StopAsyncIteration, ValueError, ValueError("yes"), object)):
+    f = make("pending")
+    done = attempt(f.set_exception, exc)
+    row(("exception", i), done, attempt(f.exception), attempt(f.result))
+
+
+try:
+    raise ValueError(17)
+except ValueError as exc:
+    tb = exc.__traceback__
+    f = make("pending")
+    f.set_exception(exc)
+    exc.__traceback__ = None
+    for j in range(2):
+        try:
+            f.result()
+        except ValueError as e:
+            row(("saved", j), exc is e, e.__traceback__.tb_next is tb, e.__traceback__.tb_next is None)

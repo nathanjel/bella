@@ -57,11 +57,23 @@ def test_native_operations_stop(tmp_path: Path) -> None:
     for name in [*names, *(f"{cls}.{method}" for cls in ("Future", "Task") for method in ("__new__", "__class_getitem__"))]:
         want = run(sys.executable, "-P", "-s", program, name)
         assert want[0] == 0 and want[1].endswith("returned\n") and not want[2], (name, want)
-        if name.split(".")[0] not in ("Future", "Task"):
+        if name.split(".")[0] != "Task":
             assert run(binary, name) == want, name
             continue
-        if name in ("Future", "Task"):
+        if name == "Task":
             assert want[1].splitlines() == [output.splitlines()[0], "returned"]
-        operation = name + ".__new__" if name in ("Future", "Task") else name
+        operation = name + ".__new__" if name == "Task" else name
         assert run(binary, name) == (70, output.splitlines()[0] + "\n",
                                      f"bella: not implemented: _asyncio.{operation}\n"), name
+
+
+def test_execution_boundary(tmp_path: Path) -> None:
+    compare(tmp_path, "execution", "entry", "replace", "skip")
+
+
+def test_private_construction(tmp_path: Path) -> None:
+    program, binary, _ = compare(tmp_path, "private")
+    want = run(sys.executable, "-P", "-s", program, "private")
+    assert want == (0, "TaskStepMethWrapper True True\nNone\nNone\nFutureIter True True\nTrue None\nTrue None\n", "")
+    status, out, err = run(binary, "private")
+    assert status == 70 and not out and "subclasses of the built-in type 'object'" in err

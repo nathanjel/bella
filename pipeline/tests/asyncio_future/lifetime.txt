@@ -1,0 +1,125 @@
+import copy
+import gc
+import weakref
+import _contextvars
+
+
+class Slotted(Future):
+    __slots__ = ("field",)
+
+
+for cls in (Future, Slotted):
+    f = cls(loop=loop)
+    f.extra = 3
+    print(cls.__name__, f.extra, hasattr(f, "__dict__"), hasattr(f, "__weakref__"), weakref.ref(f)() is f)
+    for obj in (f, iter(f)):
+        print(attempt(copy.copy, obj), attempt(copy.deepcopy, obj), attempt(obj.__reduce_ex__, 4))
+    t = type(iter(f))
+    for obj in (t(), object.__new__(t)):
+        print(t.__new__ is object.__new__, iter(obj) is obj, attempt(next, obj), attempt(obj.send, 1))
+    f.set_result(f)
+    print(repr(f))
+
+
+class Debug(Loop):
+    def get_debug(self):
+        return True
+
+    def call_exception_handler(self, context):
+        print(list(context), context["message"], bool(context["source_traceback"]), sys.exception() is outer)
+        saved.append(context["future"])
+
+
+saved = []
+try:
+    raise RuntimeError("outer")
+except RuntimeError as outer:
+    f = Future(loop=Debug())
+    f.set_exception(ValueError)
+    del f
+    print(sys.exception() is outer, saved[0]._log_traceback)
+saved.clear()
+
+
+class Fails(Loop):
+    def call_exception_handler(self, context):
+        raise KeyError(3)
+
+
+old = sys.unraisablehook
+sys.unraisablehook = lambda u: print(type(u.exc_value).__name__, u.err_msg.startswith("Exception ignored while calling asyncio function"))
+Future(loop=Fails()).set_exception(TypeError)
+sys.unraisablehook = old
+
+f = make("pending")
+it = iter(f)
+ref = weakref.ref(f)
+del f
+print(ref() is not None)
+it.close()
+gc.collect()
+print(ref() is None)
+
+a = make("pending")
+b = make("pending")
+c = make("pending")
+for fn in (_asyncio.future_add_to_awaited_by, _asyncio.future_discard_from_awaited_by):
+    for w in (b, b, c, object()):
+        fn(a, w)
+        edges = a._asyncio_awaited_by
+        print(type(edges).__name__, len(edges), b in edges, c in edges)
+key = contextvars.ContextVar("k")
+key.set(3)
+_contextvars.copy_context = lambda: None
+a.add_done_callback(print)
+print(a._callbacks[0][1].get(key))
+real = asyncio.new_event_loop()
+real.set_exception_handler(lambda l, context: print(show(context["exception"])))
+src = real.create_future()
+dst = real.create_future()
+asyncio.futures._chain_future(src, dst)
+src.set_result(9)
+real.call_soon(real.stop)
+real.run_forever()
+print(dst.done())
+real.close()
+
+class Unhashable(Future):
+    __hash__ = None
+
+
+a = Future(loop=loop)
+bad = Unhashable(loop=loop)
+_asyncio.future_add_to_awaited_by(a, bad)
+print(attempt(getattr, a, "_asyncio_awaited_by"))
+print(attempt(_asyncio.future_add_to_awaited_by, a, b))
+_asyncio.future_discard_from_awaited_by(a, bad)
+print(a._asyncio_awaited_by is None)
+
+
+class Counter(Future):
+    def __init__(self):
+        pass
+
+
+u = Counter()
+print(attempt(u.__await__), attempt(u.get_loop))
+for name in ("_log_traceback", "_asyncio_future_blocking", "_cancel_message", "_loop"):
+    print(attempt(delattr, u, name))
+print(attempt(Future.__init__, u, loop=loop), attempt(Future.__init__, u, loop=loop))
+for n in (None, (), (1, 2), ValueError(1)):
+    fut = Future(loop=loop)
+    fut.set_result(n)
+    it = fut.__await__()
+    try:
+        next(it)
+    except StopIteration as stop:
+        print(len(stop.args), n is stop.value)
+    it.close()
+
+
+with warnings.catch_warnings():
+    warnings.simplefilter("error")
+    i = iter(a)
+    print(attempt(i.throw, ValueError, 1), attempt(next, i))
+    print(attempt(i.throw, bad=True), attempt(i.close))

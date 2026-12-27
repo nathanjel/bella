@@ -1,0 +1,14 @@
+import _asyncio
+import sys
+
+if len(sys.argv) > 1:
+    for cls in object.__subclasses__():
+        if cls.__module__ == "_asyncio" and cls.__name__ in ("FutureIter", "TaskStepMethWrapper"):
+            print(cls.__name__, cls.__new__ is object.__new__, cls.__init__ is object.__init__)
+            for obj in (cls(), object.__new__(cls)):
+                if cls.__name__ == "FutureIter":
+                    print(iter(obj) is obj, next(obj, None))
+                else:
+                    print(obj.__self__)
+else:
+    print("ready")
