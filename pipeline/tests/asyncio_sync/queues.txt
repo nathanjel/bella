@@ -1,0 +1,57 @@
+import asyncio
+from itertools import permutations, product
+
+
+async def row(cls, op, order, victim, stage):
+    q = cls(1)
+    if op != "get":
+        q.put_nowait(9)
+    trace = []
+
+    async def work(i):
+        if op == "get":
+            value = await q.get()
+            q.task_done()
+        elif op == "put":
+            await q.put(i)
+            value = i
+        else:
+            await q.join()
+            value = None
+        trace.append((i, value))
+
+    waits = {i: asyncio.create_task(work(i)) for i in order}
+    await asyncio.sleep(0)
+    if stage == "blocked":
+        waits[victim].cancel()
+    if op == "get":
+        q.put_nowait(7)
+    else:
+        q.get_nowait()
+        q.task_done()
+    if stage == "woken":
+        waits[victim].cancel()
+    await asyncio.sleep(0)
+    snapshot = trace.copy(), q.qsize(), len(q._getters), len(q._putters)
+    drained = []
+    if op == "put":
+        for _ in range(2):
+            drained.append(await q.get())
+            q.task_done()
+    if op == "get":
+        await q.put(8)
+    await asyncio.gather(*waits.values(), return_exceptions=True)
+    await q.join()
+    print(cls.__name__, op, order, victim, stage, snapshot, trace, drained,
+          waits[victim].cancelled(), q.qsize(), q._unfinished_tasks,
+          len(q._getters), len(q._putters), len(q._finished._waiters))
+
+
+async def main():
+    for args in product((asyncio.Queue, asyncio.PriorityQueue, asyncio.LifoQueue),
+                        ("put", "get", "join"), permutations(range(3)), range(3), ("blocked", "woken")):
+        await row(*args)
+    assert len(asyncio.all_tasks()) == 1
+
+
+asyncio.run(main())

@@ -1,0 +1,12 @@
+{
+ "case": "C-7-138_asyncio_gather_timeouts_taskgroup.py",
+ "clause": "C-7-138",
+ "spec": "section 7 (Concurrency)",
+ "status": "P1",
+ "source": "Lib/asyncio/tasks.py, timeouts.py, taskgroups.py",
+ "recorded_with": "3.15.2",
+ "authoritative": true,
+ "stdout": "ready True [] True [1, 2, 1] False\nreverse False True True\npartial False True False\nvalues [3, 4, 3] False\nafter True False False False\nerror False True True\nraised KeyError True False False\nafter False False False False\nsurvived 5\nchild False True True\nraised CancelledError False False False\nafter False True False False\nsurvived 5\nouter False True True\ncancel True True True\nraised CancelledError False False False\nafter True True False False\ncollect False True True\nvalues ['CancelledError', 'KeyError', 'CancelledError'] True\nafter True False False False\nshield True True\nprotected True False False\nwait True True False False\ncompleted True 2\ncompleted False 1\nshortcut True\nstep\nnone 17\nstep\ndone 0 17\ncold 0 True 1 CancelledError True\nstep\ndone -1 17\ncold -1 True 1 CancelledError True\ndraining False False 1\nsuppressed 23\nrecovered 23 False 1\ndraining True False 1\ninterrupted True 1 False True True\nrecovered 23 False 1\ndisabled False False 0 False\ninside immediate True False 1\nexit TimeoutError False True True True\nimmediate True False 0 False\ninside reschedule True False 1\nexit TimeoutError False True True True\nreschedule True False 0 False\ninside nested True True 2\nexit TimeoutError False True True True\nnested True True 0 False\ninside outside True False 2\nexit CancelledError True False False True\noutside True False 1 False\nexternal True 1\nentry False True\nstep\nsuccess 17 False 0\ngroup before 1\nleft before 0 False\ngroup during 0\nclean\nleft during 0 False\ngroup body 0\nclean\nerrors ExceptionGroup ['ArithmeticError'] 0 True ArithmeticError True\nleft body 0 False\ngroup children 0\nclean\nerrors ExceptionGroup ['ValueError', 'KeyError'] 0 True CancelledError True\nleft children 0 False\ngroup nested 0\nclean\nerrors ExceptionGroup ['ExceptionGroup'] 0 True CancelledError True\nnested ['ValueError', 'KeyError']\nleft nested 0 False\ngroup outside 0\nclean\nerrors ExceptionGroup ['ValueError', 'KeyError'] 1 True CancelledError True\nredelivered 1 0\nleft outside 0 False\nkeys ['KeyError']\nvalues ['ValueError']\nsplit 0\nremaining 0\n",
+ "stderr": "",
+ "exit_code": 0
+}

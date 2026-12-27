@@ -1,0 +1,97 @@
+import asyncio
+from itertools import permutations, product
+
+
+async def row(cls, op, order, victim, stage):
+    obj = cls(4) if cls is asyncio.Barrier else cls()
+    trace = []
+
+    async def work(i):
+        if op == "acquire":
+            await obj.acquire()
+            try:
+                trace.append((i, obj.locked()))
+                await asyncio.sleep(0)
+            finally:
+                obj.release()
+        elif op == "enter":
+            async with obj:
+                trace.append((i, obj.locked()))
+                await asyncio.sleep(0)
+        elif op == "set":
+            trace.append((i, await obj.wait(), obj.is_set()))
+        elif op.startswith("notify"):
+            async with obj:
+                try:
+                    trace.append((i, await obj.wait(), obj.locked()))
+                except asyncio.CancelledError:
+                    trace.append((i, "cancel", obj.locked()))
+                    raise
+        else:
+            trace.append((i, await obj.wait()))
+
+    if op in ("acquire", "enter"):
+        await obj.acquire()
+    waits = {i: asyncio.create_task(work(i)) for i in order}
+    await asyncio.sleep(0)
+    if stage == "blocked":
+        waits[victim].cancel()
+        await asyncio.sleep(0)
+    if op in ("acquire", "enter"):
+        obj.release()
+    elif op == "set":
+        obj.set()
+        obj.clear()
+    elif op.startswith("notify"):
+        await obj.acquire()
+        if op == "notify":
+            obj.notify(1)
+        else:
+            obj.notify_all()
+    elif op == "abort":
+        await obj.abort()
+    elif op == "reset":
+        await obj.reset()
+    elif stage == "blocked":
+        waits[3] = asyncio.create_task(work(3))
+        await asyncio.sleep(0)
+        trace.append(("last", await obj.wait()))
+    else:
+        trace.append(("last", await obj.wait()))
+    if stage == "woken":
+        waits[victim].cancel()
+    if op.startswith("notify"):
+        obj.release()
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        snapshot = trace.copy()
+        async with obj:
+            obj.notify_all()
+    else:
+        snapshot = trace.copy()
+    results = await asyncio.gather(*waits.values(), return_exceptions=True)
+    if cls is asyncio.Barrier:
+        state = obj.n_waiting, obj.broken
+    elif cls is asyncio.Event:
+        state = obj.is_set(), len(obj._waiters)
+    else:
+        state = obj.locked(), len(obj._waiters), getattr(obj, "_value", None)
+    print(cls.__name__, op, order, victim, stage, snapshot, trace, state, [type(r).__name__ for r in results])
+
+
+async def main():
+    operations = [
+        (asyncio.Lock, ("acquire", "enter")),
+        (asyncio.Semaphore, ("acquire", "enter")),
+        (asyncio.BoundedSemaphore, ("acquire", "enter")),
+        (asyncio.Event, ("set",)),
+        (asyncio.Condition, ("notify", "notify_all")),
+        (asyncio.Barrier, ("wait", "reset", "abort")),
+    ]
+    for cls, ops in operations:
+        for args in product(ops, permutations(range(3)), range(3), ("blocked", "woken")):
+            await row(cls, *args)
+    assert len(asyncio.all_tasks()) == 1
+
+
+asyncio.run(main())

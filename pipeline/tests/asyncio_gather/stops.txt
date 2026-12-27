@@ -1,0 +1,25 @@
+import asyncio
+import sys
+
+
+async def main(mode):
+    loop = asyncio.get_running_loop()
+    coro = asyncio.sleep(0)
+    coro.send(None)
+    async with asyncio.TaskGroup() as group:
+        if mode == "factory":
+            loop.set_task_factory(asyncio.eager_task_factory)
+        print("start")
+        try:
+            if mode == "factory":
+                group.create_task(coro)
+            else:
+                group.create_task(coro, eager_start=True)
+        except BaseException:
+            print("caught")
+        finally:
+            loop.set_task_factory(None)
+    print("end")
+
+
+asyncio.run(main(sys.argv[1]))

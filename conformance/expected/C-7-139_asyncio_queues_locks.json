@@ -1,0 +1,12 @@
+{
+ "case": "C-7-139_asyncio_queues_locks.py",
+ "clause": "C-7-139",
+ "spec": "section 7 (Concurrency)",
+ "status": "P1",
+ "source": "Lib/asyncio/queues.py, locks.py, mixins.py",
+ "recorded_with": "3.15.2",
+ "authoritative": true,
+ "stdout": "Queue 4 [3, 1, 4, 2]\nin flight True False\njoined True ValueError\nLifoQueue 4 [2, 4, 1, 3]\nin flight True False\njoined True ValueError\nPriorityQueue 4 [1, 2, 3, 4]\nin flight True False\njoined True ValueError\nfull True [False, False, False] 10\ncancelled True\nput 1 False 12\nput 1 True 13\ncancelled True\nget 21 False\nget 22 True\nblocked False False False False False\nshutdown ['QueueShutDown', 'QueueShutDown'] 2 False\ndrain 1\ndrain 2\nget QueueShutDown\nput QueueShutDown\nremoved True True\nfinished True\ntaken 0\nblocked False True False False False\nshutdown ['QueueShutDown', 'QueueShutDown'] 2 False\ndrain 1\ndrain 2\nget QueueShutDown\nput QueueShutDown\nremoved True False\nfinished True\nblocked True False False False False\nshutdown ['QueueShutDown', 'QueueShutDown'] 0 True\nget QueueShutDown\nput QueueShutDown\nremoved True True\nfinished True\ntaken 0\nblocked True True False False False\nshutdown ['QueueShutDown', 'QueueShutDown'] 0 False\nget QueueShutDown\nput QueueShutDown\nremoved True False\nfinished True\nset True False True\ncancelled True\nclear False True False\nagain True\nLock False False []\nhandoff [0, 1, 2, 3] False ['NoneType', 'NoneType', 'NoneType', 'NoneType']\nSemaphore False True []\nhandoff [0, 1, 2, 3] False ['NoneType', 'NoneType', 'NoneType', 'NoneType']\nLock True False []\nhandoff [1, 2, 3] False ['CancelledError', 'NoneType', 'NoneType', 'NoneType']\nSemaphore True True []\nhandoff [1, 2, 3] False ['CancelledError', 'NoneType', 'NoneType', 'NoneType']\nbounded ValueError False\nselected False False 2\nreacquired 1 True ('again',)\nnotified 2 True True\ncancelled True\nreleased False\nreacquiring False False 2\nreacquired 1 True ('again',)\nnotified 2 True True\ncancelled True\nreleased False\nwaiting 3 2\ncancelled True\nremaining 1 False\nreplace [0, 1, 2]\nreset False 0 ['BrokenBarrierError', 'BrokenBarrierError']\nreuse False [0, 1, 2]\nabort True 0 ['BrokenBarrierError', 'BrokenBarrierError']\nbroken BrokenBarrierError\nreuse False [0, 1, 2]\nremaining 0\ncontended RuntimeError True\nreleased False\n",
+ "stderr": "",
+ "exit_code": 0
+}

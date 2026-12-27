@@ -1,0 +1,57 @@
+import asyncio
+
+
+async def wait(obj, op):
+    if op == "put":
+        await obj.put(2)
+    elif op == "get":
+        await obj.get()
+    elif op == "join":
+        await obj.join()
+    elif op == "acquire":
+        await obj.acquire()
+    elif op == "condition":
+        async with obj:
+            await obj.wait()
+    else:
+        await obj.wait()
+
+
+async def prime(rows):
+    for obj, op in rows:
+        if op in ("put", "join"):
+            obj.put_nowait(1)
+        if op == "acquire":
+            await obj.acquire()
+        task = asyncio.create_task(wait(obj, op))
+        await asyncio.sleep(0)
+        assert not task.done()
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+
+
+async def check(rows):
+    for obj, op in rows:
+        try:
+            await wait(obj, op)
+        except RuntimeError as err:
+            print(type(obj).__name__, op, type(err).__name__)
+        if op == "acquire":
+            obj.release()
+            async with obj:
+                print("fast", obj.locked())
+        if op in ("put", "join"):
+            print("fast", await obj.get())
+            obj.task_done()
+            await obj.join()
+
+
+rows = [(cls(1), op) for cls in (asyncio.Queue, asyncio.PriorityQueue, asyncio.LifoQueue)
+        for op in ("put", "get", "join")]
+rows.extend((cls(), "acquire") for cls in (asyncio.Lock, asyncio.Semaphore, asyncio.BoundedSemaphore))
+rows.extend([(asyncio.Event(), "wait"), (asyncio.Condition(), "condition"), (asyncio.Barrier(2), "wait")])
+asyncio.run(prime(rows))
+asyncio.run(check(rows))

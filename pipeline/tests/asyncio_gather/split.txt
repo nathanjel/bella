@@ -1,0 +1,53 @@
+import asyncio
+import sys
+
+
+class Fatal(BaseException):
+    pass
+
+
+async def fail(error):
+    await asyncio.sleep(0)
+    raise error
+
+
+async def grouped(errors):
+    async with asyncio.TaskGroup() as group:
+        for error in errors:
+            group.create_task(fail(error))
+
+
+def describe(exc):
+    if isinstance(exc, BaseExceptionGroup):
+        return type(exc).__name__, [describe(e) for e in exc.exceptions]
+    return type(exc).__name__
+
+
+async def split(errors, action):
+    try:
+        try:
+            await grouped(errors)
+        except* ValueError as caught:
+            print("match", describe(caught), caught is sys.exception())
+            if action == "raise":
+                raise
+            if action == "replace":
+                raise LookupError from caught
+        except* KeyError as keys:
+            print("keys", describe(keys))
+    except BaseExceptionGroup as rest:
+        print("rest", describe(rest), [type(e.__cause__).__name__ for e in rest.exceptions])
+    except LookupError as exc:
+        print("replaced", describe(exc.__cause__), exc.__context__ is exc.__cause__)
+    print("after", asyncio.current_task().cancelling(), sys.exception() is None)
+
+
+async def main():
+    for action in ("handle", "raise", "replace"):
+        for errors in ([ValueError()], [KeyError(), ValueError()], [Fatal(), KeyError()],
+                       [ExceptionGroup("nested", [TypeError(), ValueError()]), KeyError(), Fatal()]):
+            print(action, [describe(e) for e in errors])
+            await split(errors, action)
+
+
+asyncio.run(main())

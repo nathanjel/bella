@@ -1,0 +1,89 @@
+import asyncio
+from itertools import product
+
+
+def outcome(value):
+    if isinstance(value, BaseExceptionGroup):
+        return type(value).__name__, [outcome(e) for e in value.exceptions]
+    if isinstance(value, BaseException):
+        return type(value).__name__, value.args
+    if isinstance(value, list):
+        return [outcome(v) for v in value]
+    return value
+
+
+async def child(key, action, gate):
+    await gate.wait()
+    if action == "raise":
+        raise KeyError(key)
+    if action == "cancel":
+        raise asyncio.CancelledError(key)
+    return key
+
+
+async def row(kind, left, right, when):
+    gates = [asyncio.Event(), asyncio.Event()]
+    children = []
+    wrappers = []
+
+    async def parent():
+        if kind == "group":
+            async with asyncio.TaskGroup() as group:
+                for i, action in enumerate((left, right)):
+                    children.append(group.create_task(child(i, action, gates[i])))
+            return
+        for i, action in enumerate((left, right)):
+            children.append(asyncio.create_task(child(i, action, gates[i])))
+        if kind == "wait":
+            done, pending = await asyncio.wait(children, return_when=asyncio.FIRST_EXCEPTION)
+            return [t in done for t in children], len(pending)
+        if kind == "as_completed":
+            return [children.index(t) async for t in asyncio.as_completed(children)]
+        if kind == "shield":
+            wrappers.extend(asyncio.shield(t) for t in children)
+        g = asyncio.gather(*(wrappers or children), return_exceptions=kind == "collect")
+        if kind == "wait_for":
+            return await asyncio.wait_for(g, None)
+        return await g
+
+    task = asyncio.create_task(parent())
+    # Establish both waiters. The first gate is opened before the second
+    # so completion order is independent of task hashes.
+    await asyncio.sleep(0)
+    await asyncio.sleep(0)
+    requested = None
+    if when == "blocked":
+        requested = task.cancel(when)
+    gates[0].set()
+    if when == "selected":
+        requested = task.cancel(when)
+    await asyncio.sleep(0)
+    if when == "completed":
+        requested = task.cancel(when)
+    await asyncio.sleep(0)
+    if when == "callback":
+        requested = task.cancel(when)
+    gates[1].set()
+    try:
+        result = outcome(await task)
+    except BaseException as exc:
+        result = outcome(exc)
+    if when == "finished":
+        requested = task.cancel(when)
+    drained = await asyncio.gather(*children, return_exceptions=True)
+    if wrappers:
+        await asyncio.gather(*wrappers, return_exceptions=True)
+    print(kind, left, right, when, requested, result, task.cancelled(), task.cancelling(),
+          outcome(drained), [(t.cancelled(), t.cancelling(), bool(t._asyncio_awaited_by)) for t in children])
+
+
+async def main():
+    outcomes = ("return", "raise", "cancel")
+    kinds = ("gather", "collect", "shield", "wait_for", "wait", "as_completed", "group")
+    points = ("none", "blocked", "selected", "completed", "callback", "finished")
+    for args in product(kinds, outcomes, outcomes, points):
+        await row(*args)
+    assert len(asyncio.all_tasks()) == 1
+
+
+asyncio.run(main())

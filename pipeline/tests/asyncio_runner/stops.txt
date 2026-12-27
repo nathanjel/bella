@@ -23,6 +23,7 @@ def probe():
         return
 
     loop = asyncio.new_event_loop()
+    loop.slow_callback_duration = float("inf")
     if mode == "plain":
         loop.call_exception_handler({"message": "diagnostic", "future": loop.create_future()})
     elif mode == "debug":

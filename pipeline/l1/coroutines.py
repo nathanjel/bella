@@ -83,10 +83,12 @@ def sites() -> Iterator[tuple[Site, dict[str, Any]]]:
         code = f.f_code
         inlined = None if id(code) in walking else _registered(code)
         if inlined is not None:
-            if inlined:
-                line = line or f.f_lineno
-            else:
-                yield (code.co_filename, line or f.f_lineno, code.co_name), f.f_globals
+            # A translated frame reports a missing location as None.
+            # cr_origin and the frontend both use PyCode_Addr2Line's -1.
+            lineno = f.f_lineno
+            line = line or (-1 if lineno is None else lineno)
+            if not inlined:
+                yield (code.co_filename, line, code.co_name), f.f_globals
                 line = 0
         elif id(code) in walking:
             attrs = f.f_locals
@@ -150,6 +152,18 @@ def positional(chain: list[Any]) -> Any: return chain.pop()(*chain.pop())
 def keywords(chain: list[Any]) -> Any: return chain.pop()(*chain.pop(), **chain.pop())
 
 
+def _at_location(template: types.CodeType, site: Site) -> types.CodeType:
+    filename, line, name = site
+    if line == -1:
+        # Desugared except* cleanup has no location (RL-1222). CPython's
+        # PyCode_Addr2Line returns -1 there, but co_firstlineno cannot be
+        # negative. One PY_CODE_LOCATION_INFO_NONE entry per code unit
+        # (3.15.2, write_location_entry_start in pycore_code.h).
+        table = b"\xf8" * (len(template.co_code) // 2)
+        return template.replace(co_filename=filename, co_name=name, co_linetable=table)
+    return template.replace(co_filename=filename, co_name=name, co_firstlineno=line)
+
+
 def callee(fn: Any) -> Any:
     """Supply the native origin walk with the evaluator's call chain.
     At depth zero nothing is built. At positive depth use a frame per
@@ -168,9 +182,9 @@ def callee(fn: Any) -> Any:
         chain = [kw, args, fn] if kw else [args, fn]
         del args, kw
         count = 0
-        for (filename, line, name), namespace in sites():
+        for site, namespace in sites():
             template = _outer.__code__ if count else inner.__code__
-            code = template.replace(co_filename=filename, co_name=name, co_firstlineno=line)
+            code = _at_location(template, site)
             chain.append(types.FunctionType(code, namespace))
             count += 1
             if count == _depth:
@@ -207,10 +221,9 @@ def at_site(operation: Any) -> Any:
     template = operation.__code__
     code = _placed.get((template, site))
     if code is None:
-        filename, line, name = site
         if len(_placed) > 65536:
             _placed.clear()
-        code = _placed[template, site] = template.replace(co_filename=filename, co_name=name, co_firstlineno=line)
+        code = _placed[template, site] = _at_location(template, site)
     return types.FunctionType(code, namespace)
 
 

@@ -1,0 +1,92 @@
+import asyncio
+
+
+async def expired(action):
+    task = asyncio.current_task()
+    seen = []
+    error = ValueError()
+    timer = asyncio.timeout(None)
+    try:
+        async with timer:
+            timer.reschedule(-1)
+            if action == "disable":
+                timer.reschedule(None)
+            try:
+                await asyncio.sleep(0)
+            except asyncio.CancelledError as cancel:
+                seen.append(cancel)
+                if action == "group":
+                    error.__context__ = cancel
+                    raise ExceptionGroup("children", [error]) from None
+                if action == "replace":
+                    raise error from cancel
+                if action == "propagate":
+                    raise
+    except Exception as exc:
+        for item in ([exc, error] if action == "group" else [exc]):
+            context = item.__context__
+            print(action, type(item).__name__, item is error, item.__cause__ is seen[0],
+                  type(context).__name__, context is seen[0],
+                  context is not None and context.__cause__ is seen[0],
+                  context is not None and context.__context__ is seen[0])
+    print("left", action, timer.expired(), task.cancelling(), task.cancelled())
+    try:
+        timer.reschedule(None)
+    except RuntimeError as err:
+        print(type(err).__name__)
+
+
+async def body(error):
+    trace = []
+
+    async def sibling():
+        try:
+            await asyncio.Event().wait()
+        finally:
+            trace.append("clean")
+            await asyncio.sleep(0)
+            if isinstance(error, ArithmeticError):
+                raise TypeError
+
+    try:
+        async with asyncio.TaskGroup() as group:
+            other = group.create_task(sibling())
+            await asyncio.sleep(0)
+            raise error
+    except BaseException as exc:
+        print(type(error).__name__, exc is error, type(exc).__name__, exc.__context__ is error,
+              trace, other.cancelled(), other.cancelling(), asyncio.current_task().cancelling())
+        if isinstance(exc, BaseExceptionGroup):
+            print([(type(e).__name__, e is error) for e in exc.exceptions])
+
+
+async def race(first, in_body):
+    task = asyncio.current_task()
+    loop = asyncio.get_running_loop()
+    try:
+        async with asyncio.TaskGroup() as group:
+            child = group.create_task(asyncio.Event().wait())
+            await asyncio.sleep(0)
+            callbacks = (group.cancel, task.cancel)
+            for callback in callbacks if first else reversed(callbacks):
+                loop.call_soon(callback)
+            if in_body:
+                await asyncio.Event().wait()
+    except asyncio.CancelledError as exc:
+        print("outside", type(exc).__name__, task.cancelling(), child.cancelled())
+        raise
+
+
+async def main():
+    for action in ("disable", "suppress", "propagate", "replace", "group"):
+        await expired(action)
+    for exc in (SystemExit(), KeyboardInterrupt(), GeneratorExit(), ArithmeticError(), asyncio.CancelledError()):
+        await body(exc)
+    for first in (True, False):
+        for in_body in (True, False):
+            task = asyncio.create_task(race(first, in_body))
+            result = await asyncio.gather(task, return_exceptions=True)
+            print("race", first, in_body, type(result[0]).__name__, task.cancelled(), task.cancelling())
+
+
+asyncio.run(main())

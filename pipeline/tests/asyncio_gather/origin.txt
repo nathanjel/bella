@@ -1,0 +1,27 @@
+import sys
+
+
+async def coro():
+    pass
+
+
+class Group(ExceptionGroup):
+    def derive(self, errors):
+        c = coro()
+        print([(line, name) for _, line, name in c.cr_origin])
+        c.close()
+        return Group(self.message, errors)
+
+
+def split():
+    try:
+        raise Group("group", [ValueError(), KeyError()])
+    except* KeyError:
+        pass
+
+
+sys.set_coroutine_origin_tracking_depth(2)
+try:
+    split()
+except ExceptionGroup:
+    print("rest")
