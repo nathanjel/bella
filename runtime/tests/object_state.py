@@ -211,10 +211,11 @@ def main() -> None:
     print("8. a built-in type's dealloc: where it clears its weak references and its dict (RL-565)")
     for kind, fields, release, own_dict in (("deque", ("items",), ("__weakref__", "items"), False),
                                             ("partial", ("func", "args"), ("__weakref__", "func", "args", "__dict__"), True),
+                                            ("Future", ("loop", "result"), ("__weakref__", "loop", "result", "__dict__"), True),
                                             ("BytesIO", (), ("__dict__", "__weakref__"), True),
                                             ("enumerate", ("it",), ("it",), False)):
         base_slots = fields + (("__dict__",) if own_dict else ()) + (("__weakref__",) if "__weakref__" in release else ())
-        B = RefClass(kind, slots=base_slots, hidden=fields, release=release, heap=heap)
+        B = RefClass(kind, slots=base_slots, hidden=fields, release=release, release_managed_dict=kind == "Future", heap=heap)
         for shape in range(3):                       # the type itself, a class with a dict, a class with slots
             if shape == 0:
                 K = B
@@ -228,7 +229,7 @@ def main() -> None:
             for f in fields:
                 rt.state_set(o, f, tagged(n))
                 n += 1
-            if shape == 1 or (shape == 0 and own_dict):
+            if shape == 1 or own_dict:
                 rt.setattr(o, "x", tagged(30))
             if shape == 2:
                 rt.setattr(o, "a", tagged(31))

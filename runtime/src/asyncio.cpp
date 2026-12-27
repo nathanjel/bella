@@ -35,6 +35,7 @@ ClassObject* spec(const char* name, ClassObject* base, NativeFn ctor = nullptr, 
     c->final_type = cpython_has("final", c->name);
     c->has_weakref = cpython_has("weakref", c->name);
     c->has_dict = ctor != nullptr;
+    c->release_managed_dict = c->has_dict;       // Future_spec and Task_spec: Py_TPFLAGS_MANAGED_DICT
     if (!fields.empty()) {
         auto release = c->hidden_fields;
         if (c->has_weakref) release.insert(release.begin(), BELLA_NAME("__weakref__"));

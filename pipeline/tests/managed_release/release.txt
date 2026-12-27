@@ -1,0 +1,33 @@
+import asyncio,gc,weakref,sys
+F=asyncio.Future
+events=[]
+class Mark:
+    def __init__(self,n):self.n=n
+    def __del__(self):events.append(self.n)
+    def get_debug(self):return False
+    def call_exception_handler(self,c):events.append(('report',list(c)))
+class Child(F):
+    __slots__=('slot',)
+    def __del__(self):
+        events.append(('del',self.done()))
+        super().__del__()
+def one(cls,mode):
+    f=cls(loop=Mark('loop'))
+    w=weakref.ref(f,lambda r:events.append('weak'))
+    f.attr=Mark('attr')
+    if cls is Child:f.slot=Mark('slot')
+    f._cancel_message=Mark('message')
+    if mode=='pending':
+        for name in ('a','b','c'):f.add_done_callback(Mark(name),context=Mark(name+'ctx'))
+    if mode=='error':f.set_exception(KeyError(Mark('error')))
+    if mode=='result':f.set_result(Mark('result'))
+    if mode=='cancel':f.cancel(Mark('cancel'))
+    del f
+    print(cls.__name__,mode,w() is None,events)
+    events.clear()
+for cls in (F,Child):
+    for mode in ('pending','error','result','cancel'):one(cls,mode)
+    for create in (object.__new__,F.__new__):
+        try:obj=create(cls)
+        except Exception as e:print(cls.__name__,type(e).__name__)
+        else:print(type(obj).__name__,obj.done())

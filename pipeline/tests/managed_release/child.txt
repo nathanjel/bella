@@ -1,0 +1,13 @@
+import weakref,asyncio
+class L:
+    def get_debug(self):return False
+class Child(asyncio.Future):pass
+class Marker:
+    def __del__(self):state.append('attribute')
+for cls in (asyncio.Future,Child):
+    state=[]
+    f=cls(loop=L())
+    f.tag=Marker()
+    w=weakref.ref(f,lambda r:state.append('weak'))
+    del f
+    print(cls.__name__,state,w() is None)

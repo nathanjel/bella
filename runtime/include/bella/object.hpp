@@ -1553,11 +1553,24 @@ struct ClassObject : Object {
     // A built-in type's dealloc (RefClass.release; RL-565): the order in which it lets go of what its struct holds, by the
     // names of its fields, its own and its built-in bases', with __weakref__ where it clears its weak references and
     // __dict__ where it lets go of its dict, if it has them. An object of a class that derives from the type lets go of
-    // that class's slots and of a dict that class added first, and then this runs. `dealloc_base` is the nearest class
+    // that class's slots and any added or inherited managed dict first, and then this runs. `dealloc_base` is the nearest class
     // of the MRO that has one: the class itself, a base, or null (a class over object, or over a type of the header's own).
     std::optional<std::vector<const Str*>> release;
     bool release_has_weak = false, release_has_dict = false;
+    bool release_managed_dict = false;           // RefClass.release_managed_dict: Py_TPFLAGS_MANAGED_DICT on the built-in type
+    bool release_dict_first = false;             // subtype_dealloc's decision for this class, cached with dealloc_base
     ClassObject* dealloc_base = nullptr;
+    void find_dealloc_base() {
+        dealloc_base = nullptr;
+        release_dict_first = false;
+        for (ClassObject* m : mro)
+            if (m->release) {
+                dealloc_base = m;
+                // subtype_clear leaves an inherited managed dict to the base, so it still uses release_has_dict alone.
+                release_dict_first = !m->release_has_dict || (this != m && m->release_managed_dict);
+                break;
+            }
+    }
     // RefClass.dealloc_finalizes: a built-in type whose dealloc calls no finaliser though it has one (bytesio_dealloc,
     // stringio_dealloc, bufferedrwpair_dealloc). The class's own word: its subclasses die by subtype_dealloc, which calls it,
     // and the collection's pass and an explicit __del__ call it for both (RL-1150, RL-1151)
@@ -1847,6 +1860,7 @@ struct ClassSpec {
     std::vector<std::string> members = {};                           // of the hidden, those the type shows (RefClass members)
     std::vector<std::string> readonly = {};                          // of its slots, the read-only members (RefClass readonly)
     std::optional<std::vector<std::string>> release = std::nullopt;  // a built-in type's dealloc order (RefClass release)
+    bool release_managed_dict = false;
     bool slots_ordered = false;                                      // the slots are in the order type_new's sort left them (RefClass slots_ordered)
     std::uint32_t repeated_slots = 0;                                // how many times its __slots__ names a slot again (RL-591)
     bool static_type = false;                                        // a built-in type: immortal (RefClass static)
@@ -1868,18 +1882,14 @@ inline void set_release(ClassObject* c, std::vector<const Str*> order) {
     if (!c->native_fields.empty()) throw ModelError("a dealloc of its own over a built-in base with fields is not written: '" + c->name + "'");
     c->release_has_weak = std::find(order.begin(), order.end(), weak) != order.end();
     c->release_has_dict = std::find(order.begin(), order.end(), dict) != order.end();
+    if (c->release_managed_dict && !c->release_has_dict) throw ModelError("a managed dict must be named in the type's dealloc");
     c->release = std::move(order);
     std::vector<ClassObject*> todo{c};
     while (!todo.empty()) {
         ClassObject* k = todo.back();
         todo.pop_back();
-        k->dealloc_base = nullptr;
+        k->find_dealloc_base();
         k->plain_death = {};                     // asked of the dealloc it had
-        for (ClassObject* m : k->mro)
-            if (m->release) {
-                k->dealloc_base = m;
-                break;
-            }
         for (ClassObject* sub : k->subclasses) todo.push_back(sub);
     }
 }
@@ -2098,16 +2108,14 @@ inline ClassObject* make_class(const ClassSpec& spec) {
             c->native_fields.push_back(n);
         }
     lay_out_fields(c, c->mro);
+    c->release_managed_dict = spec.release_managed_dict;
     if (spec.release) {
         std::vector<const Str*> order;
         for (const auto& n : *spec.release) order.push_back(intern(n));
         set_release(c, std::move(order));
     } else {
-        for (ClassObject* m : c->mro)
-            if (m->release) {
-                c->dealloc_base = m;
-                break;
-            }
+        if (spec.release_managed_dict) throw ModelError("a managed dict must be named in the type's dealloc");
+        c->find_dealloc_base();
     }
     c->keys = std::make_shared<SharedKeys>();
     for (const auto& n : spec.static_attributes) c->keys->note(intern(n));   // the tuple's order (RL-1227)
@@ -3767,7 +3775,8 @@ inline bool release_attributes(T* obj, bool base_weak = false) {
     if (heap().on_death) heap().on_death(obj);
     if (heap().checking) detail::check_not_named(obj);
     // the weak references go before everything unless the list is the built-in base's own, which its dealloc clears
-    ClassObject* base = obj->cls->dealloc_base;
+    ClassObject* cls = obj->cls;
+    ClassObject* base = cls->dealloc_base;
     if (!base_weak && (base == nullptr || !base->release_has_weak) && (obj->flags & HAS_WEAKREFS)) clear_weakrefs(obj);
     for (ClassObject* c : obj->cls->mro) {
         if (c == base) break;
@@ -3777,7 +3786,7 @@ inline bool release_attributes(T* obj, bool base_weak = false) {
     }
     if (base != nullptr) {                       // the built-in type's own dealloc, in its order (RefObject._clear_contents)
         static const Str* const weak = intern("__weakref__");
-        if (!base->release_has_dict) detail::release_instance_dict(obj);     // a dict a deriving class added: gone before it runs
+        if (cls->release_dict_first) detail::release_instance_dict(obj);
         for (const Str* n : *base->release) {
             if (n == weak) {
                 if (obj->flags & HAS_WEAKREFS) clear_weakrefs(obj);

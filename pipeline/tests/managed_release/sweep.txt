@@ -1,0 +1,99 @@
+# mypy: ignore-errors
+import _ast
+import _io
+import _thread
+import asyncio
+import collections
+import functools
+import types
+import weakref
+
+events = []
+
+
+class Mark:
+    def __init__(self, name):
+        self.name = name
+
+    def __del__(self):
+        events.append(self.name)
+
+    def __call__(self):
+        pass
+
+    def get_debug(self):
+        return False
+
+
+class Buffer(_io.BytesIO):
+    def __init__(self, label):
+        self.label = label
+
+    def __del__(self):
+        events.append(self.label)
+
+
+def make(base, cls):
+    if base is asyncio.Future:
+        f = cls(loop=Mark("loop"))
+        f.set_result(Mark("result"))
+        return f
+    if base is functools.partial:
+        return cls(Mark("func"), Mark("arg"), kw=Mark("kw"))
+    if base is staticmethod or base is classmethod:
+        return cls(Mark("func"))
+    if base is collections.OrderedDict:
+        return cls(item=Mark("item"))
+    if base is _io.FileIO:
+        return cls(0, closefd=False)
+    if base is _io.BufferedRWPair:
+        return cls(Buffer("reader"), Buffer("writer"))
+    if base in (_io.BufferedReader, _io.BufferedWriter, _io.BufferedRandom):
+        return cls(Buffer("raw"))
+    if base is _io.TextIOWrapper:
+        return cls(Buffer("buffer"), encoding="utf-8")
+    if issubclass(base, _ast.AST):
+        return cls.__new__(cls)
+    return cls()
+
+
+def row(base, shape):
+    if shape == "plain":
+        class Child(base):
+            def __del__(self):
+                events.append("del")
+        cls = Child
+    elif shape == "slots":
+        names = ("slot", "__weakref__") if base in (staticmethod, classmethod, types.SimpleNamespace, _ast.AST) else ("slot",)
+        class Slotted(base):
+            __slots__ = names
+
+            def __del__(self):
+                events.append("del")
+        cls = Slotted
+    else:
+        cls = base
+    obj = make(base, cls)
+    obj.attr = Mark("attr")
+    if shape == "slots":
+        obj.slot = Mark("slot")
+    try:
+        w = weakref.ref(obj, lambda _: events.append("weak"))
+    except TypeError:
+        w = None
+    del obj
+    print(base.__name__, shape, "no weakref" if w is None else w() is None, events)
+    events.clear()
+
+
+bases = [asyncio.Future, functools.partial, staticmethod, classmethod, types.SimpleNamespace,
+         collections.OrderedDict, _thread._local, _io._IOBase, _io._RawIOBase, _io._BufferedIOBase,
+         _io._TextIOBase, _io.FileIO, _io.BytesIO, _io.StringIO, _io.BufferedReader, _io.BufferedWriter,
+         _io.BufferedRandom, _io.BufferedRWPair, _io.TextIOWrapper]
+for name in sorted(vars(_ast)):
+    candidate = getattr(_ast, name)
+    if isinstance(candidate, type) and issubclass(candidate, _ast.AST):
+        bases.append(candidate)
+for base in bases:
+    for shape in ("exact", "plain", "slots"):
+        row(base, shape)

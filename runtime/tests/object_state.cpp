@@ -257,15 +257,17 @@ int main() {
     }
     std::cout << "8. a built-in type's dealloc: where it clears its weak references and its dict (RL-565)\n";
     {
-        struct Kind8 { const char* name; Names fields; Names release; bool own_dict; };
+        struct Kind8 { const char* name; Names fields; Names release; bool own_dict; bool managed = false; };
         for (const Kind8& kind : {Kind8{"deque", {"items"}, {"__weakref__", "items"}, false},
                                   Kind8{"partial", {"func", "args"}, {"__weakref__", "func", "args", "__dict__"}, true},
+                                  Kind8{"Future", {"loop", "result"}, {"__weakref__", "loop", "result", "__dict__"}, true, true},
                                   Kind8{"BytesIO", {}, {"__dict__", "__weakref__"}, true},
                                   Kind8{"enumerate", {"it"}, {"it"}, false}}) {
             Names base_slots = kind.fields;
             if (kind.own_dict) base_slots.push_back("__dict__");
             if (std::find(kind.release.begin(), kind.release.end(), "__weakref__") != kind.release.end()) base_slots.push_back("__weakref__");
-            auto* B = make_class({.name = kind.name, .slots = base_slots, .hidden = kind.fields, .release = kind.release});
+            auto* B = make_class({.name = kind.name, .slots = base_slots, .hidden = kind.fields, .release = kind.release,
+                                  .release_managed_dict = kind.managed});
             for (int shape = 0; shape < 3; ++shape) {            // the type itself, a class with a dict, a class with slots
                 ClassObject* K = shape == 0 ? B : shape == 1 ? make_class({.name = "K", .bases = {B}})
                                                               : make_class({.name = "K", .bases = {B}, .slots = Names{"b", "a", "__weakref__"}});
@@ -274,7 +276,7 @@ int main() {
                 incref(o);
                 std::int64_t n = 20;
                 for (const auto& f : kind.fields) state_set(o, N(f.c_str()), tagged(n++).get());
-                if (shape == 1 || (shape == 0 && kind.own_dict)) setattr(o, N("x"), tagged(30).get());
+                if (shape == 1 || kind.own_dict) setattr(o, N("x"), tagged(30).get());
                 if (shape == 2) {
                     setattr(o, N("a"), tagged(31).get());
                     setattr(o, N("b"), tagged(32).get());

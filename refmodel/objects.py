@@ -703,6 +703,7 @@ class RefClass:
         members: tuple[str, ...] = (),
         readonly: tuple[str, ...] = (),
         release: tuple[str, ...] | None = None,
+        release_managed_dict: bool = False,
         dealloc_finalizes: bool = True,
         slots_ordered: bool = False,
         static: bool = False,
@@ -857,6 +858,11 @@ class RefClass:
         self.release: tuple[str, ...] | None = tuple(release) if release is not None else None
         if self.release is not None and sorted(n for n in self.release if n not in ("__dict__", "__weakref__")) != sorted(self.hidden_fields):
             raise ValueError("a built-in type's dealloc names each of its fields once")
+        # Py_TPFLAGS_MANAGED_DICT on a type with its own dealloc (Future). subtype_dealloc clears
+        # even an inherited managed dict. subtype_clear leaves an inherited dict to the base.
+        if release_managed_dict and (self.release is None or "__dict__" not in self.release):
+            raise ValueError("a managed dict must be named in the type's dealloc")
+        self.release_managed_dict = release_managed_dict
         # A dealloc of its own over a built-in base that has fields (an exception type whose struct adds to its base's)
         # would end with the base's dealloc. No type of the runtime's is one, so it is refused, not half done: the type's
         # dealloc alone would leave the base's fields held. A class the C makes by calling type (io.UnsupportedOperation,
@@ -1402,7 +1408,7 @@ class RefObject:
                 decref(v)
         if base is not None:                             # the built-in type's own dealloc, in its order
             assert base.release is not None
-            if "__dict__" not in base.release:           # a dict a deriving class added: gone before the type's dealloc runs
+            if "__dict__" not in base.release or (dying and self.cls is not base and base.release_managed_dict):
                 self._release_dict()
             for name in base.release:
                 if name == "__weakref__":
