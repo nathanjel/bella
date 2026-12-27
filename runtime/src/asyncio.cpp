@@ -137,14 +137,27 @@ struct State {
     Ref non_asyncio_tasks, non_asyncio_eager_tasks;
 };
 
+// Only interpreter shutdown may drop these references. In particular a
+// finalizer can refill a slot that PyThreadState_Clear has already cleared.
+template<class T> union ProcessState {
+    T value;
+    constexpr ProcessState() : value{} {}
+    ~ProcessState() {}
+};
+
 // An importer can retain a failed module, including its partially filled
 // cache, through a successful retry. Native modules live for the program.
 auto& states() {
-    static std::unordered_map<Module*, State> modules;
-    return modules;
+    static ProcessState<std::unordered_map<Module*, State>> modules;
+    return modules.value;
 }
 
-State& state(Module* m) { return states()[m]; }
+State& state(Module* m) {
+    auto& modules = states();
+    auto it = modules.find(m);
+    if (it == modules.end()) throw NotImplemented("_asyncio module state after module_clear");
+    return it->second;
+}
 
 // Future and Task have PyType_GenericNew. An explicit call checks
 // the subtype only. The type call also binds __init__'s arguments.
@@ -167,8 +180,8 @@ struct Running {
 };
 
 Running& running() {
-    static Running current;
-    return current;
+    static constinit ProcessState<Running> current;
+    return current.value;
 }
 
 Ref or_none(const Ref& value) {
@@ -678,8 +691,9 @@ Ref registration(State& s, const char* name, Args a, bool eager, bool add) {
         if (add) set_add(tasks, task);
         else set_discard_key(static_cast<SetObject*>(tasks.object()), task);
     } else {
-        Ref method = getattr(s.non_asyncio_tasks.get(), add ? BELLA_NAME("add") : BELLA_NAME("discard"));
-        invoke(method.get(), {task});
+        // PyObject_CallMethodOneArg releases the callable before its caller drops the result.
+        auto* attr = add ? BELLA_NAME("add") : BELLA_NAME("discard");
+        Ref ignored = invoke(getattr(s.non_asyncio_tasks.get(), attr).get(), {task});
     }
     return none_ref();
 }
@@ -700,8 +714,9 @@ Ref all_tasks(State& s, Obj loop) {
     Ref result = build_set({});
     for (Obj task : static_cast<List*>(tasks.get().object())->items) {
         if (type_of(task) == s.task) throw NotImplemented("_asyncio.Task.__new__");
-        // add_one_task tests Py_IsTrue, without a truth conversion.
-        if (is_true_obj(invoke(getattr(task, BELLA_NAME("done")).get(), {}).get())) continue;
+        // CallMethodNoArgs releases the method before Py_IsTrue. The result
+        // goes at the end of the if, before even looking up get_loop.
+        if (Ref done = invoke(getattr(task, BELLA_NAME("done")).get(), {}); is_true_obj(done.get())) continue;
         Ref owner = future_loop(s, task);
         if (owner.get() == loop) set_add(result.get(), task);
     }
@@ -744,12 +759,44 @@ void clear_asyncio_thread() {
     running().task = Ref{};
 }
 
-// module_clear: of the two registries only the eager set owns its tasks.
-// Release them with the runtime's other native caches (D-07, D-19).
+// The eager set alone owns tasks. CPython can finalize them in the
+// collection in finalize_modules and their replacements in interpreter_clear.
+// Here native state survives both (D-19). Release both groups of roots
+// before the last collection, leaving the registry usable by finalizers.
 void clear_asyncio_tasks() {
     for (auto& [module, s] : states()) {
         Obj eager = s.non_asyncio_eager_tasks.get();
-        if (!eager.is_unset()) set_clear(static_cast<SetObject*>(eager.object()));
+        if (eager.is_unset()) continue;
+        auto* tasks = static_cast<SetObject*>(eager.object());
+        set_clear(tasks);
+        if (tasks->used) set_clear(tasks);
+    }
+}
+
+// module_clear. A task in the last collection can still use the weak
+// registry and the cached policy getter.
+void clear_asyncio_caches() {
+    auto& modules = states();
+    while (!modules.empty()) {
+        auto node = modules.extract(modules.begin());
+        auto& s = node.mapped();
+        s.package = Ref{};
+        s.extract_stack = Ref{};
+        s.future_repr = Ref{};
+        s.get_event_loop_policy = Ref{};
+        s.iscoroutine = Ref{};
+        s.task_get_stack = Ref{};
+        s.task_print_stack = Ref{};
+        s.task_repr = Ref{};
+        s.invalid_state_error = Ref{};
+        s.cancelled_error = Ref{};
+        s.non_asyncio_tasks = Ref{};
+        // Registrations made in the last round have no further collection.
+        Obj eager = s.non_asyncio_eager_tasks.get();
+        if (!eager.is_unset() && static_cast<SetObject*>(eager.object())->used)
+            s.non_asyncio_eager_tasks.release();
+        s.coroutine_types = Ref{};
+        s.context_kwname = Ref{};
     }
 }
 
@@ -805,6 +852,7 @@ void fill_asyncio(Module* m) {
     op("future_discard_from_awaited_by", [](Obj self, Args a) {
         return awaited_by(state(static_cast<Module*>(self.object())), "future_discard_from_awaited_by", a);
     });
+    (void)states()[m];    // the one place that makes the module's state: exec_asyncio fills it, a lookup elsewhere never makes one
 }
 
 // module_init. In package-first order asyncio.events is still executing and

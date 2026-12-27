@@ -1,0 +1,208 @@
+import os
+import sys
+import weakref  # Load before substituting the module below.
+
+
+def log(text, write=os.write):
+    write(1, (text + "\n").encode())
+
+
+class Token:
+    def __init__(self, label):
+        self.label = label
+
+    def __del__(self, emit=log):
+        emit("drop " + self.label)
+
+
+class Number(int):
+    def __del__(self):
+        log("drop number")
+
+
+class Text(str):
+    def __del__(self):
+        log("drop text")
+
+
+class Answer(Token):
+    def __bool__(self):
+        log("bool " + self.label)
+        return False
+
+
+class Method(Token):
+    def __init__(self, label, factory):
+        super().__init__(label)
+        self.factory = factory
+
+    def __call__(self, *args):
+        log("call " + self.label)
+        return self.factory(*args)
+
+
+def method(label, factory):
+    def get(self):
+        log("get " + label)
+        return Method(label, factory)
+    return property(get)
+
+
+class Key(Token):
+    __repr__ = method("repr", lambda: Text("key"))
+    __hash__ = method("hash", lambda: Number(5))
+    __eq__ = method("eq", lambda other: Answer("equal"))
+    done = method("done", lambda: Answer("done result"))
+
+
+class Owner(Key):
+    get_loop = method("get_loop", lambda: Token("owner"))
+
+
+class Fallback(Key):
+    @property
+    def get_loop(self):
+        log("missing get_loop")
+        raise AttributeError
+
+    @property
+    def _loop(self):
+        log("get _loop")
+        return Token("fallback")
+
+
+class ChangeLoop:
+    def __call__(self):
+        return ChangeLoop()
+
+    def __del__(self):
+        log("drop " + self.action)
+        changing._loop = loop if self.action == "result" else None
+
+    action = "result"
+
+
+class Done(ChangeLoop):
+    action = "method"
+
+
+class Changing:
+    @property
+    def done(self):
+        return Done()
+
+
+class Cursor(Token):
+    def __iter__(self):
+        return self
+
+    def advance():
+        log("stop")
+        raise StopIteration
+
+    __next__ = method("next", advance)
+
+
+class Registry:
+    add = method("add", lambda task: Token("added"))
+    discard = method("discard", lambda task: Token("discarded"))
+    __iter__ = method("iter", lambda: Cursor("iterator"))
+    __len__ = method("len", lambda: Number(0))
+
+    def __del__(self, emit=log):
+        emit("drop registry")
+
+
+class Policy(Token):
+    get_event_loop = method("get_event_loop", lambda: Token("event loop"))
+
+
+class Events:
+    _get_event_loop_policy = method("policy getter", lambda: Policy("policy"))
+
+
+class Weak:
+    WeakSet = method("WeakSet", Registry)
+
+
+class Cache:
+    def __getattr__(self, name):
+        if name.startswith("__"):
+            raise AttributeError(name)
+        log("cache " + name)
+        return Token(name)
+
+
+# Supply the policy getter and the weak set at module_init, before either
+# is cached. Other rows run with the actual asyncio and weakref modules.
+row = sys.argv[1]
+if row in ("policy", "add", "discard", "iterate"):
+    for name in ("asyncio", "asyncio.base_futures", "asyncio.exceptions", "asyncio.base_tasks",
+                 "asyncio.coroutines", "traceback"):
+        sys.modules[name] = Cache()
+    sys.modules["asyncio.events"] = Events()
+    sys.modules["weakref"] = Weak()
+import _asyncio as api
+
+loop = object()
+log(row)
+if row == "policy":
+    api.get_event_loop()
+elif row == "add":
+    api._register_task(Token("argument"))
+elif row == "discard":
+    api._unregister_task(Token("argument"))
+elif row == "iterate":
+    api.all_tasks(Token("loop"))
+elif row == "effect":
+    changing = Changing()
+    api._register_task(changing)
+    log("present " + str(changing in api.all_tasks(loop)))
+    api._unregister_task(changing)
+elif row.startswith(("weak-", "eager-")):
+    if row.startswith("weak-"):
+        add, remove = api._register_task, api._unregister_task
+    else:
+        add, remove = api._register_eager_task, api._unregister_eager_task
+    cls = {"owner": Owner, "fallback": Fallback, "match": Key}[row.split("-")[1]]
+    key = cls("key")
+    if cls is Key:
+        key._loop = loop
+    add(key)
+    log("collision")
+    other = Key("other")
+    other._loop = loop
+    add(other)
+    log("all_tasks snapshot")
+    api.all_tasks(loop)
+    log(remove.__name__)
+    remove(Key("missing"))
+    remove(other)
+    remove(key)
+    del other, key
+elif row in ("_get_running_loop", "get_running_loop", "get_event_loop"):
+    api._set_running_loop(Token("old"))
+    api._set_running_loop(Token("running"))
+    result = getattr(api, row)()
+    api._set_running_loop(None)
+    log("returned")
+    del result
+elif row == "current_task":
+    api._set_running_loop(loop)
+    api.current_task(Token("other loop"))
+    api._enter_task(loop, Token("entered"))
+    api._leave_task(loop, api.current_task())
+    api._set_running_loop(None)
+elif row.startswith("future_"):
+    getattr(api, row)(Token("future"), Token("waiter"))
+else:
+    name, owner = row.split("-")
+    api._set_running_loop(loop)
+    api._enter_task(loop, Key("current"))
+    try:
+        getattr(api, name)(Key("wrong") if owner == "wrong" else loop, Key("requested"))
+    except RuntimeError:
+        log("error")
+    api._swap_current_task(loop, None)
+    api._set_running_loop(None)
+log("end")

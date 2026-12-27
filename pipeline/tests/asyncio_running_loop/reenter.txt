@@ -1,0 +1,72 @@
+import _asyncio as api
+import atexit
+import os
+import sys
+
+kind, mode, count = sys.argv[1].split()
+
+
+def out(text, write=os.write):
+    write(1, (text + "\n").encode())
+
+
+class Token:
+    def __init__(self, name, index, loop):
+        self.name = name
+        self.index = index
+        self.loop = loop
+
+    def __hash__(self):
+        return self.index
+
+    def __del__(self, emit=out, action=mode, target=kind, put=api._set_running_loop,
+                swap=api._swap_current_task, eager=api._register_eager_task, weak=api._register_task):
+        emit(self.name)
+        if self.name[0] == "A" or (action == "chain" and self.name[0] == "B"):
+            if action == "same":
+                new = self
+            else:
+                level = "B" if self.name[0] == "A" else "C"
+                new = self.__class__(level + self.name[1:], self.index, self.loop)
+                if action == "cycle":
+                    new.me = new
+            if target == "loop":
+                put(new)
+            elif target == "task":
+                put(self.loop)
+                swap(self.loop, new)
+            elif target == "eager":
+                eager(new)
+            else:
+                weak(new)
+                emit("registered " + new.name)
+
+
+# The weak registry needs a separate owner until shutdown.
+held = []
+
+
+def install(index):
+    loop = object()
+    token = Token("A" + str(index), index, loop)
+    if kind == "loop-to-weak":
+        token.me = token
+        api._set_running_loop(token)
+    elif kind == "loop":
+        api._set_running_loop(token)
+    elif kind == "task":
+        api._set_running_loop(loop)
+        api._swap_current_task(loop, token)
+    elif kind in ("eager", "eager-to-weak"):
+        api._register_eager_task(token)
+    else:
+        api._register_task(token)
+        held.append(token)
+
+
+install(0)
+atexit.register(out, "last")
+if count == "2":
+    atexit.register(install, 1)
+atexit.register(out, "first")
+out("end")

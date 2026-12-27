@@ -26,6 +26,7 @@ namespace bella {
 
 void clear_asyncio_thread();                     // asyncio.cpp
 void clear_asyncio_tasks();
+void clear_asyncio_caches();
 
 namespace {
 int& recursion_depth() { return detail::recursion_depth_v; }   // runtime.hpp's, which FrameGuard counts inline
@@ -4723,6 +4724,7 @@ void finalize_at_exit(const std::unordered_set<Module*>& runtime_own, int& statu
     release_state("_struct", {"_cache"});
     clear_asyncio_tasks();
     collect_at_exit();
+    clear_asyncio_caches();
     release_gc_lists();
     release_state("gc", {"garbage", "callbacks"});
     release_state("_warnings", {"filters", "_onceregistry", "_defaultaction", "_state"});
