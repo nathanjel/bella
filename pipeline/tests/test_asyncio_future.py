@@ -27,3 +27,17 @@ def test_future(tmp_path: Path, name: str) -> None:
         assert [s.split("|")[0] for s in fallback[1].splitlines()] == [s.split("|")[0] for s in want[1].splitlines()]
     binary = str(build(program, "prog.py", notes=False))
     assert run(binary, "native") == want
+
+
+CALLS = ("policy", "debug", "stack", "repr", "soon", "late", "tail", "copy", "eq", "tail_eq",
+         "handler", "exception", "reenter", "throw_check", "cancel_empty", "cancel_make", "cancel_exception", "cancel_wrap")
+
+
+@pytest.mark.parametrize("name", ["binding", "calls", "delivery"])
+def test_native_future(tmp_path: Path, name: str) -> None:
+    program = tmp_path / "prog.py"
+    source = (HERE / f"{name}.txt").read_text(encoding="utf-8").replace("SITES", repr(CALLS))
+    program.write_text("# mypy: ignore-errors\n" + source, encoding="utf-8")
+    want = run(sys.executable, "-P", "-s", str(program))
+    assert want[0] == 0 and want[1] and not want[2], want
+    assert run(str(build(program, "prog.py", notes=False))) == want

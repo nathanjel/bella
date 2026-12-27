@@ -32,17 +32,6 @@ def test_async_item_path(name: str, tmp_path: Path, monkeypatch: pytest.MonkeyPa
     if program == "sweep":
         assert sum(line.startswith("row ") for line in want[1].splitlines()) == (9 if arity else 801)
     got = run([str(build(src, str(src), notes=False))])
-    if arity and got != want:
-        # Already different before SEND changed. Keep comparing the entire trace,
-        # including the six wrong method names on a proxy's invalid send.
-        assert got[0] == 0 and not got[2]
-        differences = [(a, b) for a, b in zip(want[1].splitlines(keepends=True),
-                                               got[1].splitlines(keepends=True), strict=True) if a != b]
-        assert differences == [(
-            "many TypeError ('coroutine_wrapper.send() takes exactly one argument (2 given)',) OSError False\n",
-            "many TypeError ('coroutine.send() takes exactly one argument (2 given)',) OSError False\n",
-        )] * 6
-        pytest.xfail("coroutine_wrapper.send checks arity under coroutine.send's name")
     assert got == want
 
 
@@ -52,7 +41,4 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as folder, pytest.MonkeyPatch.context() as patch:
         for path in sorted(HERE.glob("*.txt")):
             test_async_item_path(path.stem, Path(folder), patch)
-        try:
-            test_async_item_path("wrapper_arity", Path(folder), patch)
-        except pytest.xfail.Exception as error:
-            print(error)
+        test_async_item_path("wrapper_arity", Path(folder), patch)

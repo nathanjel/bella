@@ -1,0 +1,195 @@
+import builtins
+import contextvars
+import sys
+import warnings
+
+events = []
+
+
+class Token:
+    def __init__(self, name):
+        self.name = name
+
+    def __del__(self):
+        events.append("-" + self.name)
+
+    def __bool__(self):
+        events.append("truth")
+        if self.name == "check-result":
+            return site != "cancel_wrap"
+        return self.name == "eq-result" or site == "stack"
+
+
+class Shown(str):
+    def __del__(self):
+        events.append("-shown")
+
+
+class Method(Token):
+    def __call__(self, *args, **kw):
+        events.append(self.name)
+        if self.name == "policy":
+            return Policy("policy-result")
+        if self.name == "get":
+            return Loop("loop")
+        if self.name == "repr":
+            events.append(args[0]._state)
+            return Shown("shown")
+        if self.name == "soon":
+            cb, f = args
+            ctx = kw["context"]
+            events.append((cb.name, f._state, ctx[var].name if site == "copy" else ctx.name))
+        if self.name == "handler":
+            events.append((list(args[0]), args[0]["future"]._log_traceback))
+        return Token(self.name + "-result")
+
+
+class Policy(Token):
+    @property
+    def get_event_loop(self):
+        return Method("get")
+
+
+class Loop(Token):
+    @property
+    def get_debug(self):
+        return Method("debug")
+
+    @property
+    def call_soon(self):
+        return Method("soon")
+
+    @property
+    def call_exception_handler(self):
+        return Method("handler")
+
+
+class Callback(Token):
+    @property
+    def __eq__(self):
+        return Method("eq")
+
+
+class Failure(Exception):
+    def __init__(self):
+        events.append("create")
+        if site == "reenter":
+            active.set_result(1)
+
+    def __del__(self):
+        events.append("-failure")
+
+
+class Invalid(Exception):
+    def __init__(self, msg):
+        events.append(msg)
+
+
+class CancelMeta(type):
+    @property
+    def __subclasscheck__(cls):
+        return Method("check")
+
+
+class Cancel(BaseException, metaclass=CancelMeta):
+    def __init__(self, *args):
+        events.append(("cancel", len(args)))
+
+    def __del__(self):
+        events.append("-cancel")
+
+
+# Interpose only during module_init. The module owns these callables across calls.
+class Helpers:
+    @property
+    def _get_event_loop_policy(self):
+        return Method("policy")
+
+    @property
+    def _future_repr(self):
+        return Method("repr")
+
+    @property
+    def extract_stack(self):
+        return Method("stack")
+
+    CancelledError = Cancel
+    InvalidStateError = Invalid
+
+
+original = builtins.__import__
+saved = {}
+
+
+def hook(name, globals=None, locals=None, fromlist=None, level=0):
+    m = original(name, globals, locals, fromlist, level)
+    if isinstance(fromlist, list) and "_asyncio" in sys.modules:
+        if name in ("asyncio.events", "asyncio.base_futures", "asyncio.exceptions", "traceback"):
+            saved[name] = sys.modules[name]
+            sys.modules[name] = Helpers()
+    return m
+
+
+builtins.__import__ = hook
+import _asyncio
+builtins.__import__ = original
+sys.modules.update(saved)
+warnings.simplefilter("ignore", DeprecationWarning)
+var = contextvars.ContextVar("v")
+
+
+def run():
+    global active
+    f = _asyncio.Future() if site == "policy" else _asyncio.Future(loop=Loop("loop"))
+    if site == "repr":
+        repr(f)
+    elif site == "copy":
+        reset = var.set(Token("captured"))
+        f.add_done_callback(Callback("cb"))
+        var.reset(reset)
+        f.set_result(1)
+    elif site in ("soon", "late", "tail", "eq", "tail_eq"):
+        if site == "late":
+            f.cancel()
+        for i in range(3 if site.startswith("tail") else 1):
+            f.add_done_callback(Callback("cb" + str(i)), context=Token("ctx" + str(i)))
+        if site.endswith("eq"):
+            events.append(f.remove_done_callback(Token("target")))
+        elif site != "late":
+            f.set_result(Token("value"))
+    elif site in ("handler", "exception"):
+        f.set_exception(Failure)
+        if site == "exception":
+            f.exception()
+    elif site == "reenter":
+        active = f
+        try:
+            f.set_exception(Failure)
+        except Invalid:
+            events.append("caught")
+        active = None
+    elif site == "throw_check":
+        try:
+            iter(f).throw(Cancel, Cancel())
+        except Cancel:
+            events.append("caught")
+    elif site.startswith("cancel"):
+        if site == "cancel_empty":
+            f.cancel()
+        else:
+            f.cancel(Token("message"))
+        try:
+            if site == "cancel_make":
+                f._make_cancelled_error()
+            elif site == "cancel_exception":
+                f.exception()
+            else:
+                f.result()
+        except Cancel as e:
+            events.append(type(e.args[0]).__name__ if e.args else "empty")
+
+
+for site in SITES:
+    run()
+    print(site, events)
+    events.clear()

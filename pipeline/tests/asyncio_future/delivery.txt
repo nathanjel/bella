@@ -1,0 +1,144 @@
+import asyncio
+import types
+import warnings
+
+
+class Loop:
+    def get_debug(self):
+        return False
+
+
+loop = Loop()
+Future = asyncio.Future
+
+
+class Awaitable:
+    def __await__(self):
+        return it
+
+
+async def consume():
+    result = await Awaitable()
+    print("after await", result)
+
+
+@types.coroutine
+def bridge():
+    result = yield from it
+    print("after yield", result)
+
+
+async def indirect():
+    return await bridge()
+
+
+def drive(g):
+    try:
+        g.send(None)
+    except BaseException as e:
+        print(type(e).__name__, type(e.__cause__).__name__, e.__context__ is e.__cause__)
+
+
+iterator = type(iter(Future(loop=loop)))
+for state in ("empty", "object", "closed", "thrown", "finished"):
+    print(state)
+    f = Future(loop=loop)
+    it = iter(f)
+    if state == "empty":
+        it = iterator()
+    elif state == "object":
+        it = object.__new__(iterator)
+    elif state == "closed":
+        it.close()
+    elif state == "thrown":
+        try:
+            it.throw(KeyError)
+        except KeyError:
+            pass
+    else:
+        f.set_result(42)
+        next(it, None)
+    for driver in (it, consume(), bridge(), indirect()):
+        drive(driver)
+
+
+class Watch(Future):
+    def __del__(self):
+        print("watch", error.__traceback__ is tb)
+        error.__traceback__ = None
+
+
+try:
+    raise KeyError
+except KeyError as old:
+    tb = old.__traceback__
+
+
+warnings.simplefilter("ignore", DeprecationWarning)
+for target in ("instance", "class"):
+    for trace in ("explicit", "existing", "both"):
+        error = ValueError()
+        if trace != "explicit":
+            error.__traceback__ = tb
+        provided = None if trace == "existing" else tb
+        try:
+            if target == "instance":
+                iter(Watch(loop=loop)).throw(error, None, provided)
+            else:
+                iter(Watch(loop=loop)).throw(ValueError, error, provided)
+        except ValueError as exc:
+            print(target, trace, exc is error, exc.__traceback__.tb_next is tb)
+
+
+class Meta(type):
+    def __subclasscheck__(cls, other):
+        print("check", other is cls)
+        if mode == "raise":
+            raise LookupError
+        if mode == "stop":
+            raise StopIteration
+        return mode == "yes"
+
+
+class Failure(Exception, metaclass=Meta):
+    def __init__(self, *args):
+        if args and mode in ("fail", "bad_repr"):
+            raise OSError
+
+    def __repr__(self):
+        if mode == "bad_repr":
+            raise LookupError
+        return "failure"
+
+
+async def use(f):
+    return await f
+
+
+for mode in ("yes", "no", "raise", "stop", "fail", "bad_repr"):
+    for path in ("result", "next", "await"):
+        f = Future(loop=loop)
+        error = Failure()
+        f.set_exception(error)
+        try:
+            if path == "result":
+                f.result()
+            elif path == "next":
+                next(iter(f))
+            else:
+                use(f).send(None)
+        except BaseException as exc:
+            print(mode, path, type(exc).__name__, exc is error, exc.args == (error,),
+                  f.exception() is error, getattr(exc, "__notes__", None))
+
+
+class Redirect(Exception):
+    def __new__(cls, *args):
+        print("construct", len(args))
+        return ArithmeticError()
+
+
+try:
+    iter(Watch(loop=loop)).throw(Redirect, None, tb)
+except ArithmeticError as exc:
+    print("redirect", exc.__traceback__.tb_next is tb)

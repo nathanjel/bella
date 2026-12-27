@@ -10,7 +10,8 @@ bool interpreter_finalizing();
 bool is_context(Obj value);                     // imports.cpp: the original _contextvars.Context
 Ref task_send(Obj coro, bool& returned);         // generator.cpp: native PyIter_Send
 Ref copy_current_context();                     // imports.cpp: the original _contextvars.copy_context
-Ref future_throw_exception(Args a);             // generator.cpp: normalize throw arguments
+Ref future_throw_exception(Args a, Obj& future); // generator.cpp: normalize, detach and restore
+[[noreturn]] void raise_exception_object(Obj cls, Obj value);  // generator.cpp: PyErr_SetObject
 void note_deferred_export(const Module*, const char*);  // call.cpp
 bool set_discard_key(SetObject* s, Obj key);     // set.cpp: PySet_Discard
 
@@ -53,10 +54,11 @@ ClassObject* spec(const char* name, ClassObject* base, NativeFn ctor = nullptr, 
     return c;
 }
 
-void method(ClassObject* c, const char* name, NativeFn fn) {
+void method(ClassObject* c, const char* name, NativeFn fn, Builtin::Bound bound = Builtin::Bound::Ordinary) {
     auto kind = cpython_attribute_kind(c, name);
     auto* f = new Builtin(name, fn, Obj{}, kind == "classmethod_descriptor" ? Binding::ClassMethod : Binding::Method);
     f->owner = c;
+    f->bound = bound;
     if (kind == "wrapper_descriptor") f->cls = types().wrapper_descriptor;
     f->flags |= IMMORTAL;
     c->attrs.set(intern(name), Obj::of(f));
@@ -169,27 +171,31 @@ struct Future {
         ensure();
         if (has(Status)) invalid();
     }
-    Ref cancelled_error() const {
+    Ref cancelled_error(Obj cls = {}) const {
         if (has(CancelledExc)) return take(CancelledExc);
-        Obj cls = module().cancelled_error.get();
+        if (cls.is_unset()) cls = module().cancelled_error.get();
         return !has(Message) || (*this)[Message] == None() ? invoke(cls, {}) : invoke(cls, {(*this)[Message]});
     }
     Ref result(bool exception = false) const {
         if (!has(Loop)) invalid("Future object is not initialized.");
-        if (cancelled()) raise(cancelled_error().get());
+        if (cancelled()) {
+            Obj cls = module().cancelled_error.get();
+            raise_exception_object(cls, cancelled_error(cls).get());
+        }
         if (!has(Status)) invalid(exception ? "Exception is not set." : "Result is not set.");
         put(Log);
         if (exception) return read(Exception);
         if (has(Exception)) {
             set_exception_field((*this)[Exception], "__traceback__", (*this)[ExceptionTb]);
             put(ExceptionTb);
-            raise((*this)[Exception]);
+            raise_exception_object({}, (*this)[Exception]);
         }
         return read(Result);
     }
     void soon(Obj fn, Obj ctx) const {
-        Ref method = getattr((*this)[Loop], BELLA_NAME("call_soon"));
-        invoke_kw(method.get(), {fn, self, ctx}, {BELLA_NAME("context")});
+        // PyObject_VectorcallMethod releases the method before the handle.
+        Ref handle = invoke_kw(getattr((*this)[Loop], BELLA_NAME("call_soon")).get(),
+                               {fn, self, ctx}, {BELLA_NAME("context")});
     }
     void schedule() const {
         // Transfer each batch before calling into Python. While callback0
@@ -232,7 +238,11 @@ Ref future_init(Obj self, Args a) {
     f.put(IsTask);
     if (loop == None()) f[Loop] = get_event_loop(f.module()).release();
     else f.put(Loop, loop);
-    bool debug = truth(invoke(getattr(f[Loop], BELLA_NAME("get_debug")).get(), {}).get());
+    bool debug;
+    {
+        Ref answer = invoke(getattr(f[Loop], BELLA_NAME("get_debug")).get(), {});
+        debug = truth(answer.get());
+    }
     if (debug && !interpreter_finalizing()) f[SourceTb] = invoke(f.module().extract_stack.get(), {}).release();
     return none_ref();
 }
@@ -278,9 +288,15 @@ Ref complete(Obj self, Args a, bool error) {
         Ref exc;
         if (is_kind(v, Kind::Class) && is_subclass(static_cast<ClassObject*>(v.object()), exception_class("BaseException"))) {
             exc = invoke(v, {});
-            f.pending();
+            if (f.has(Status)) {
+                exc = Ref{};
+                f.invalid();
+            }
         } else exc = Ref::share(v);
-        if (!is_exception_instance(exc.get())) raise_new("TypeError", "invalid exception object");
+        if (!is_exception_instance(exc.get())) {
+            exc = Ref{};
+            raise_new("TypeError", "invalid exception object");
+        }
         if (isinstance(exc.get(), exception_class("StopIteration"))) {
             Ref msg = str_new("StopIteration interacts badly with generators and cannot be raised into a Future");
             Ref wrapped = invoke(Obj::of(exception_class("RuntimeError")), {msg.get()});
@@ -456,8 +472,7 @@ ClassObject* future_iter_type() {
         return iter_next(self);
     });
     method(c, "throw", [](Obj self, Args a) -> Ref {
-        Ref exc = future_throw_exception(a);
-        release_future(self);
+        Ref exc = future_throw_exception(a, iter_future(self));
         throw PyError(std::move(exc));
     });
     method(c, "close", [](Obj self, Args a) {
@@ -513,7 +528,7 @@ ClassObject* future_type() {
         wrapper_args("__await__", a);
         return new_iterator(self);
     });
-    method(c, "result", query_future<Query::Result>);
+    method(c, "result", query_future<Query::Result>, Builtin::Bound::FutureQuery);
     method(c, "exception", [](Obj self, Args a) {
         if (a.npos || a.nkw) raise_new("TypeError", "exception() takes no arguments");
         return Future(self).result(true);
@@ -523,15 +538,15 @@ ClassObject* future_type() {
     method(c, "add_done_callback", add_callback);
     method(c, "remove_done_callback", remove_callback);
     method(c, "cancel", future_cancel);
-    method(c, "cancelled", query_future<Query::Cancelled>);
-    method(c, "done", query_future<Query::Done>);
+    method(c, "cancelled", query_future<Query::Cancelled>, Builtin::Bound::FutureQuery);
+    method(c, "done", query_future<Query::Done>, Builtin::Bound::FutureQuery);
     method(c, "get_loop", [](Obj self, Args a) {
         if (a.npos || a.nkw) raise_new("TypeError", "get_loop() takes no arguments");
         Future f(self);
         f.ensure();
         return f.read(Loop);
     });
-    method(c, "_make_cancelled_error", query_future<Query::CancelError>);
+    method(c, "_make_cancelled_error", query_future<Query::CancelError>, Builtin::Bound::FutureQuery);
     method(c, "__class_getitem__", [](Obj self, Args a) {
         onearg(a, static_cast<ClassObject*>(self.object())->qualname + ".__class_getitem__");
         return generic_alias(self, a.pos(0));
@@ -861,20 +876,20 @@ ClassObject* task_type(ClassObject* base) {
         wrapper_args("__await__", a);
         return new_iterator(self);
     });
-    method(c, "result", task_method<TaskOp::Result>);
+    method(c, "result", task_method<TaskOp::Result>, Builtin::Bound::FutureQuery);
     method(c, "exception", [](Obj self, Args a) {
         if (a.npos || a.nkw) raise_new("TypeError", "exception() takes no arguments");
         return Task(self).result(true);
     });
     method(c, "add_done_callback", add_callback);
     method(c, "remove_done_callback", remove_callback);
-    method(c, "cancelled", task_method<TaskOp::Cancelled>);
-    method(c, "done", task_method<TaskOp::Done>);
-    method(c, "set_result", task_method<TaskOp::SetResult>);
-    method(c, "set_exception", task_method<TaskOp::SetException>);
+    method(c, "cancelled", task_method<TaskOp::Cancelled>, Builtin::Bound::FutureQuery);
+    method(c, "done", task_method<TaskOp::Done>, Builtin::Bound::FutureQuery);
+    method(c, "set_result", task_method<TaskOp::SetResult>, Builtin::Bound::FutureQuery);
+    method(c, "set_exception", task_method<TaskOp::SetException>, Builtin::Bound::FutureQuery);
     method(c, "cancel", task_cancel);
-    method(c, "cancelling", task_method<TaskOp::Cancelling>);
-    method(c, "uncancel", task_method<TaskOp::Uncancel>);
+    method(c, "cancelling", task_method<TaskOp::Cancelling>, Builtin::Bound::FutureQuery);
+    method(c, "uncancel", task_method<TaskOp::Uncancel>, Builtin::Bound::FutureQuery);
     method(c, "get_stack", [](Obj self, Args a) {
         Ref args = clinic_unpack("get_stack", {"limit"}, 0, 0, 0, a);
         Obj limit = default_none(static_cast<List*>(args.get().object())->items[0]);
@@ -885,11 +900,11 @@ ClassObject* task_type(ClassObject* base) {
         auto& items = static_cast<List*>(args.get().object())->items;
         return invoke(Task(self).module().task_print_stack.get(), {self, default_none(items[0]), default_none(items[1])});
     });
-    method(c, "_make_cancelled_error", task_method<TaskOp::CancelError>);
-    method(c, "get_name", task_method<TaskOp::GetName>);
-    method(c, "set_name", task_method<TaskOp::SetName>);
-    method(c, "get_coro", task_method<TaskOp::GetCoro>);
-    method(c, "get_context", task_method<TaskOp::GetContext>);
+    method(c, "_make_cancelled_error", task_method<TaskOp::CancelError>, Builtin::Bound::FutureQuery);
+    method(c, "get_name", task_method<TaskOp::GetName>, Builtin::Bound::FutureQuery);
+    method(c, "set_name", task_method<TaskOp::SetName>, Builtin::Bound::FutureQuery);
+    method(c, "get_coro", task_method<TaskOp::GetCoro>, Builtin::Bound::FutureQuery);
+    method(c, "get_context", task_method<TaskOp::GetContext>, Builtin::Bound::FutureQuery);
     method(c, "__class_getitem__", [](Obj self, Args a) {
         onearg(a, static_cast<ClassObject*>(self.object())->qualname + ".__class_getitem__");
         return generic_alias(self, a.pos(0));
@@ -1227,6 +1242,7 @@ void bind_future_method(Builtin* bound) {
     else if (bound->fn == query_future<Query::Cancelled>) bound->fn = query_future<Query::Cancelled, true>;
     else if (bound->fn == query_future<Query::Done>) bound->fn = query_future<Query::Done, true>;
     else if (bound->fn == query_future<Query::CancelError>) bound->fn = query_future<Query::CancelError, true>;
+    else bind_task_method(bound);                // a Task's methods carry the same flag
 }
 
 // Only an exact FutureIter has this am_send slot. A failed import can

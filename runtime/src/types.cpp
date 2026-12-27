@@ -226,19 +226,17 @@ void check_classmethod_type(const Builtin* b, Obj type) {
         raise_new("TypeError", "descriptor '" + b->name + "' requires a subtype of '" + b->owner->name + "' but received '" + name_cut(static_cast<ClassObject*>(type.object())->name, 100) + "'");
 }
 // A method bound to its receiver: what binding makes of a descriptor, in the kind CPython makes
-void bind_task_method(Builtin* bound);           // asyncio.cpp
 void bind_future_method(Builtin* bound);         // asyncio.cpp
 static Ref bind_builtin(Builtin* b, Obj receiver) {
     Ref bound = own(new Builtin(b->name, b->fn, receiver));
     auto* made = static_cast<Builtin*>(bound.get().object());
     made->owner = b->owner;                      // how it presents itself
     made->written = b->written;
-    if (b->owner && b->owner != type_of(receiver) && b->owner->release) {
-        bind_future_method(made);
-        bind_task_method(made);
-    }
     if (b->cls == types().wrapper_descriptor) made->cls = types().method_wrapper;
-    if (b->bound_cmethod) made->cls = types().builtin_method;
+    if (b->bound != Builtin::Bound::Ordinary) {
+        if (b->bound == Builtin::Bound::CMethod) made->cls = types().builtin_method;
+        else bind_future_method(made);
+    }
     return bound;
 }
 
@@ -3976,7 +3974,7 @@ Ref i_present_c_class(Obj, Args a) {             // (cls, module): named for the
     c->disallow_instantiation = true;
     c->mapping_getitem = truth(a.pos(2));
     for (Obj n : static_cast<Tuple*>(a.pos(3).object())->items)
-        if (const Obj* m = c->attrs.find(intern(name_arg(n)->text)); m != nullptr && is_kind(*m, Kind::Builtin)) static_cast<Builtin*>(m->object())->bound_cmethod = true;
+        if (const Obj* m = c->attrs.find(intern(name_arg(n)->text)); m != nullptr && is_kind(*m, Kind::Builtin)) static_cast<Builtin*>(m->object())->bound = Builtin::Bound::CMethod;
     return none_ref();
 }
 Ref i_bella_new_instance(Obj, Args a) {
@@ -4147,7 +4145,7 @@ void mark_cmethods(ClassObject* c) {
     auto first = std::lower_bound(methods.begin(), methods.end(), std::string_view(prefix));
     if (first == methods.end() || !first->starts_with(prefix)) return;
     for (auto& [name, v] : c->attrs.items())
-        if (is_kind(v, Kind::Builtin) && cpython_has("cmethod", prefix + name->text)) static_cast<Builtin*>(v.object())->bound_cmethod = true;
+        if (is_kind(v, Kind::Builtin) && cpython_has("cmethod", prefix + name->text)) static_cast<Builtin*>(v.object())->bound = Builtin::Bound::CMethod;
 }
 void present_methods(ClassObject* c) {
     if (!c->attrs.contains(BELLA_NAME("__new__")) && cpython_attribute_kind(c, "__new__") == "builtin_function_or_method") new_method(c, generic_new);   // its type has a tp_new of its own

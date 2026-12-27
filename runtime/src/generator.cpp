@@ -472,7 +472,10 @@ Ref wrapper_next(Obj self, Args a) {
     wrapper_args(a, "__next__", 0);
     return coro_send(gen_self(wrapped(self)), None());
 }
-Ref wrapper_send(Obj self, Args a) { return coro_send_m(wrapped(self), a); }
+Ref wrapper_send(Obj self, Args a) {
+    if (a.nkw || a.npos != 1) [[unlikely]] onearg(a, "coroutine_wrapper.send");
+    return coro_send(gen_self(wrapped(self)), a.pos(0));
+}
 Ref wrapper_throw(Obj self, Args a) { return throw_m(wrapped(self), a); }
 Ref wrapper_close(Obj self, Args a) { return close_m(wrapped(self), a); }
 
@@ -743,18 +746,73 @@ Ref task_send(Obj coro, bool& returned) {
     return send_ex(g, None(), returned);
 }
 
-// FutureIter_throw uses the generator argument normalization but has its own
-// validation messages. Validation errors leave the iterator attached.
-Ref future_throw_exception(Args a) {
+// _PyErr_SetObject. Even the value's own class can reject it via its
+// metaclass. An error in that check escapes without a normalization note.
+[[noreturn]] void raise_exception_object(Obj cls, Obj value) {
+    Obj actual = Obj::of(type_of(value));
+    if (cls.is_unset()) {
+        cls = actual;                            // PyExceptionInstance_Class of a checked instance
+    } else {
+        static auto* const base = exception_class("BaseException");
+        if (!is_kind(cls, Kind::Class) || !is_subclass(static_cast<ClassObject*>(cls.object()), base))
+            raise_new("SystemError", "_PyErr_SetObject: exception " + name_arg(repr_of(cls).get())->text +
+                                     " is not a BaseException subclass");
+    }
+    if (actual == cls && type_of(cls) == types().type) raise(value);
+    if (is_exception_instance(value) && object_issubclass(actual, cls)) raise(value);
+    Ref fixed;
+    try {
+        fixed = create_exception(cls, value);
+    } catch (const PyError& e) {
+        std::string args = "<unknown>";
+        try {
+            args = name_arg(repr_of(value).get())->text;
+        } catch (const PyError&) {}
+        try {
+            add_note(e.exc.get(), "Normalization failed: type=" + static_cast<ClassObject*>(cls.object())->name +
+                                  " args=" + args);
+        } catch (const PyError&) {}              // errors.c keeps the original failure
+        rethrow(e);
+    }
+    raise(fixed.get());
+}
+
+// FutureIter_throw: validation and normalization precede Py_CLEAR(future),
+// but PyErr_Restore (including a second construction) follows it.
+Ref future_throw_exception(Args a, Obj& future) {
     if (a.nkw) raise_new("TypeError", "FutureIter.throw() takes no keyword arguments");
     if (!a.npos) raise_new("TypeError", "throw expected at least 1 argument, got 0");
     if (a.npos > 3) raise_new("TypeError", "throw expected at most 3 arguments, got " + std::to_string(a.npos));
     if (a.npos > 1) warn_ex("DeprecationWarning", "the (type, exc, tb) signature of throw() is deprecated, use the single-arg signature instead.");
     Obj typ = a.pos(0), val = a.npos > 1 ? a.pos(1) : None(), tb = a.npos > 2 ? a.pos(2) : None();
     if (tb != None() && !is_kind(tb, Kind::Traceback)) raise_new("TypeError", "throw() third argument must be a traceback");
-    if (!is_exception_class(typ) && !is_exception_instance(typ))
+    Ref exc, saved_tb;
+    if (is_exception_class(typ)) {
+        try {
+            if (is_exception_instance(val) && object_issubclass(Obj::of(type_of(val)), typ)) {
+                typ = Obj::of(type_of(val));
+                exc = Ref::share(val);
+            } else {
+                exc = create_exception(typ, val);
+            }
+        } catch (const PyError& e) {
+            exc = e.exc;
+            typ = Obj::of(type_of(exc.get()));
+            saved_tb = Ref::share(traceback_of(exc.get()));
+        }
+    } else if (is_exception_instance(typ)) {
+        if (val != None()) raise_new("TypeError", "instance exception may not have a separate value");
+        exc = Ref::share(typ);
+        typ = Obj::of(type_of(exc.get()));
+        if (tb == None()) saved_tb = Ref::share(traceback_of(exc.get()));
+    } else {
         raise_new("TypeError", "exceptions must be classes deriving BaseException or instances of such a class");
-    return exception_of(typ, val, tb);
+    }
+    decref(std::exchange(future, Obj{}));
+    if (Obj::of(type_of(exc.get())) != typ) exc = create_exception(typ, exc.get());
+    if (!saved_tb.get().is_unset()) tb = saved_tb.get();
+    if (tb != None()) set_exception_field(exc.get(), "__traceback__", tb);
+    return exc;
 }
 
 Generator::Generator(PyFunction* fn, const Code& c, Ref (*r)(Generator*), std::size_t nslots, std::size_t nints, std::size_t nerrors)
@@ -1105,7 +1163,11 @@ Ref gen_delegate_step(Generator* g) {
             return invoke(getattr(receiver, BELLA_NAME("send")).get(), {sent.get()});
         }
     } catch (const PyError& e) {                  // _PyGen_FetchStopIterationValue
-        if (!isinstance(e.exc.get(), exception_class("StopIteration"))) {
+        // FutureIter.am_send signals completion only via returned. Even
+        // StopIteration from this slot is PYGEN_ERROR (PyIter_Send).
+        Obj yf = g->delegate.get();
+        if (!isinstance(e.exc.get(), exception_class("StopIteration")) ||
+            (is_kind(yf, Kind::Instance) && is_future_iter(yf))) {
             pop_delegate(g);
             rethrow(e);
         }

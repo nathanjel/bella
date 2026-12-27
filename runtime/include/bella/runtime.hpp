@@ -108,7 +108,8 @@ struct Builtin : Object {
     Module* home = nullptr;                      // a module's function: its __self__ (m_self)
     Ref module_name;                             // its __module__ (m_module), a member a program can set
     Ref written;                                 // a C type's method the prelude writes in Python: what runs (fn is not called)
-    bool bound_cmethod = false;                  // METH_METHOD in C: bound, a builtin_method (PyCMethod_Type)
+    enum class Bound : unsigned char { Ordinary, CMethod, FutureQuery };
+    Bound bound = Bound::Ordinary;               // presentation or entry point changes when bound
     Builtin(std::string n, NativeFn f, Obj s = Obj{}, Binding b = Binding::Function);
 };
 struct GetSet : Object {                         // a getset descriptor: a data descriptor in C++

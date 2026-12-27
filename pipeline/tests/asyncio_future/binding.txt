@@ -1,0 +1,25 @@
+import asyncio
+
+
+class Loop:
+    def get_debug(self):
+        return False
+
+
+class Outer:
+    class Child(asyncio.Future):
+        pass
+
+
+def check(method, *args):
+    try:
+        method(*args, 1)
+    except TypeError as e:
+        print(e.args)
+
+
+for cls in (asyncio.Future, Outer.Child):
+    f = cls(loop=Loop())
+    for name in ("result", "done", "cancelled", "_make_cancelled_error"):
+        check(getattr(f, name))
+        check(getattr(cls, name), f)

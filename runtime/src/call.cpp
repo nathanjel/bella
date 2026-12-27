@@ -865,8 +865,8 @@ bool object_issubclass(Obj derived, Obj cls) {
         return false;
     }
     if (Obj checker = type_lookup(type_of(cls), BELLA_NAME("__subclasscheck__")); !checker.is_unset()) {
-        Ref bound = bind_found(checker, cls, Obj::of(type_of(cls)));
-        Ref r = invoke(bound.get(), {derived});
+        // object_issubclass drops the special method before testing its result.
+        Ref r = invoke(bind_found(checker, cls, Obj::of(type_of(cls))).get(), {derived});
         return truth(r.get());
     }
     return real_issubclass(derived, cls);
