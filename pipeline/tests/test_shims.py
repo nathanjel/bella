@@ -1,5 +1,5 @@
 """The former stand-ins for subprocess and asyncio now load the library source.
-Reading a name works. Running an isolated async test reaches the native loop boundary.
+Reading a name works. Running an isolated async test reaches the native task constructor.
 
 Run under pytest or directly: python3 -m pipeline.tests.test_shims
 """
@@ -49,7 +49,7 @@ print(ROWS[sys.argv[1]]())
 '''
 # a row that stops compiled, and the words it stops with (CPython goes on)
 STOPS = {
-    "async test": "_asyncio._get_running_loop",
+    "async test": "_asyncio.Task.__new__",
 }
 
 

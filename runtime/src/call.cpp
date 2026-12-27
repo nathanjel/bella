@@ -24,6 +24,9 @@
 
 namespace bella {
 
+void clear_asyncio_thread();                     // asyncio.cpp
+void clear_asyncio_tasks();
+
 namespace {
 int& recursion_depth() { return detail::recursion_depth_v; }   // runtime.hpp's, which FrameGuard counts inline
 
@@ -4702,7 +4705,8 @@ void finalize_at_exit(const std::unordered_set<Module*>& runtime_own, int& statu
     // three lists of at-fork handlers (which logging, threading and random fill when imported: what they reach is finalised by
     // the collection after, RL-1070), then the interpreter's last collection, then gc's lists (_PyGC_Fini: the garbage first; the
     // gc prelude binds the same two lists, RL-928) and the warnings' state (_PyWarnings_Fini)
-    // PyThreadState_Clear releases the hooks in this order before the context.
+    // PyThreadState_Clear releases the running loop and task, then the hooks, then the context.
+    clear_asyncio_thread();
     asyncgen_hooks().firstiter = Ref{};
     asyncgen_hooks().finalizer = Ref{};
     release_state("_contextvars", {"_current"});
@@ -4715,6 +4719,7 @@ void finalize_at_exit(const std::unordered_set<Module*>& runtime_own, int& statu
     // (a subclass of _csv.Dialect is kept as itself) and the formats struct's cache keeps (a str subclass's object as itself)
     release_state("_csv", {"_dialects"});
     release_state("_struct", {"_cache"});
+    clear_asyncio_tasks();
     collect_at_exit();
     release_gc_lists();
     release_state("gc", {"garbage", "callbacks"});

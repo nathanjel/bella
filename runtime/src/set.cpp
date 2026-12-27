@@ -219,9 +219,12 @@ bool set_contains(SetObject* s, Obj key) {
 // set_remove_impl and set_discard_impl: set_discard_key first (the key's own hash, its error worded as a set element's,
 // which asks the error for its message), and where that ends in a TypeError, of the hash or of a comparison, and the key
 // is a set, the key once more under the frozen hash
+bool set_discard_key(SetObject* s, Obj key) {     // PySet_Discard stops here, without the retry
+    return discard_at(s, key, set_key_hash(key));
+}
 bool set_discard(SetObject* s, Obj key) {
     try {
-        return discard_at(s, key, set_key_hash(key));
+        return set_discard_key(s, key);
     } catch (const PyError& e) {
         if (!set_instance(key) || !isinstance(e.exc.get(), exception_class("TypeError"))) rethrow(e);
     }

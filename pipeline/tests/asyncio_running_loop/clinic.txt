@@ -1,0 +1,13 @@
+import _asyncio as api
+
+for name, fn in vars(api).items():
+    if name.startswith("__") or name in ("Future", "Task"):
+        continue
+    for args in ((), (None,), (None, None), (None, None, None)):
+        for kw in ({}, {"bad": 1}, {"loop": None}, {"task": None}, {"loop": None, "task": None}):
+            try:
+                fn(*args, **kw)
+            except (TypeError, RuntimeError) as error:
+                print(name, len(args), list(kw), type(error).__name__, error.args)
+            else:
+                print(name, len(args), list(kw), "ok")

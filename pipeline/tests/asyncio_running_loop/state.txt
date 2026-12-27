@@ -1,0 +1,64 @@
+import _asyncio as api
+import asyncio
+
+
+class Label:
+    def __init__(self, value):
+        self.value = value
+
+    def __repr__(self):
+        print("repr", self.value)
+        return self.value
+
+    def __eq__(self, other):
+        raise AssertionError("identity only")
+
+
+loop, other = Label("loop"), Label("other")
+one, two = Label("one"), Label("two")
+for fn in (api._enter_task, api._leave_task, api._swap_current_task):
+    for running in (None, other, loop):
+        for entered in (False, None, one, two):
+            for task in (None, one, two):
+                api._set_running_loop(loop)
+                if entered is not False:
+                    api._enter_task(task=entered, loop=loop)
+                api._set_running_loop(running)
+                print(fn.__name__, running is loop, entered is one, task is one)
+                try:
+                    result = fn(loop, task=task)
+                except RuntimeError as exc:
+                    print(exc.args)
+                else:
+                    print("result", result is one, result is two)
+                print(api.current_task(loop=loop) is one, api.current_task(other) is two)
+                api._set_running_loop(loop)
+                old = api._swap_current_task(loop, None)
+                print(old is one, old is two)
+api._set_running_loop(None)
+policy = asyncio.events._get_event_loop_policy()
+policy.get_event_loop = lambda: other
+asyncio.events._get_event_loop_policy = lambda: None
+print(api.get_event_loop() is other)
+for running in (0, False, [], other):
+    api._set_running_loop(running)
+    print(api.get_running_loop() is running, api._get_running_loop() is running, api.get_event_loop() is running)
+api._set_running_loop(None)
+
+# State owns both values. Replacing the loop alone leaves the task intact.
+import weakref
+owner = Label("owner")
+active = Label("active")
+owner_ref = weakref.ref(owner)
+active_ref = weakref.ref(active)
+api._set_running_loop(owner)
+api._enter_task(owner, active)
+del owner, active
+print("held", owner_ref() is api.get_running_loop(), active_ref() is api.current_task())
+api._set_running_loop(other)
+print("new loop", owner_ref() is None, active_ref() is api.current_task())
+previous = api._swap_current_task(other, None)
+print("returned", previous is active_ref())
+del previous
+print("released", active_ref() is None)
+api._set_running_loop(None)

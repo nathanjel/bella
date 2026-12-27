@@ -1,9 +1,12 @@
 // Modules/_asynciomodule.c. Publish the accelerator before importing the
-// package that uses it. No task, future or running loop operation yet.
+// package that uses it. Native Future and Task construction still stops.
 #include "bella/runtime.hpp"
 #include <unordered_map>
 
 namespace bella {
+
+bool set_discard_key(SetObject* s, Obj key);     // set.cpp: PySet_Discard
+
 namespace {
 
 // Both types have PyType_GenericNew. An explicit call of __new__ checks the
@@ -180,37 +183,197 @@ struct State {
 
 // An importer can retain a failed module, including its partially filled
 // cache, through a successful retry. Native modules live for the program.
-State& state(Module* m) {
+auto& states() {
     static std::unordered_map<Module*, State> modules;
-    return modules[m];
+    return modules;
+}
+
+State& state(Module* m) { return states()[m]; }
+
+// _PyThreadStateImpl, independent of the module (even on import retry).
+// The threaded core can give each thread its own instance here. Unset is
+// C NULL: _enter_task(loop, None) still enters a task.
+struct Running {
+    Ref loop, task;
+};
+
+Running& running() {
+    static Running current;
+    return current;
+}
+
+Ref or_none(const Ref& value) {
+    return value.get().is_unset() ? none_ref() : value;
+}
+
+Ref get_running_loop() {
+    if (running().loop.get().is_unset()) raise_new("RuntimeError", "no running event loop");
+    return running().loop;
+}
+
+Ref get_event_loop(State& s) {
+    if (!running().loop.get().is_unset()) return running().loop;
+    Ref policy = invoke(s.get_event_loop_policy.get(), {});
+    return invoke(getattr(policy.get(), BELLA_NAME("get_event_loop")).get(), {});
+}
+
+Ref loop_arg(const char* name, Args a) {
+    Ref args = clinic_unpack(name, {"loop"}, 0, 0, 1, a);
+    Obj loop = static_cast<List*>(args.get().object())->items[0];
+    return loop == absent() || loop == None() ? get_running_loop() : Ref::share(loop);
+}
+
+enum class Change { Enter, Leave, Swap };
+
+Ref change_task(Change op, const char* name, Args a) {
+    Ref args = clinic_unpack(name, {"loop", "task"}, 0, 2, 2, a);
+    auto& items = static_cast<List*>(args.get().object())->items;
+    Obj loop = items[0], task = items[1];
+    auto& ts = running();
+    auto show = [](Obj v) { return name_arg(repr_of(v).get())->text; };
+    if (ts.loop.get() != loop)
+        raise_new("RuntimeError", "loop " + show(loop) + " is not the running loop");
+    if (op == Change::Swap) {
+        Ref previous = std::move(ts.task);
+        if (task != None()) ts.task = Ref::share(task);
+        return or_none(previous);
+    }
+    bool enter = op == Change::Enter;
+    if (enter ? !ts.task.get().is_unset() : ts.task.get() != task) {
+        // %R can call back into the module. Hold the original task and
+        // evaluate the two representations in format order.
+        Ref current = or_none(ts.task);
+        auto requested = show(task);
+        if (enter)
+            raise_new("RuntimeError", "Cannot enter into task " + requested +
+                      " while another task " + show(current.get()) + " is being executed.");
+        raise_new("RuntimeError", "Invalid attempt to leave task " + requested +
+                  " while task " + show(current.get()) + " is entered.");
+    }
+    ts.task = enter ? Ref::share(task) : Ref{};
+    return none_ref();
+}
+
+Ref registration(State& s, const char* name, Args a, bool eager, bool add) {
+    Ref args = clinic_unpack(name, {"task"}, 0, 1, 1, a);
+    Obj task = static_cast<List*>(args.get().object())->items[0];
+    if (is_subclass(type_of(task), s.task)) {
+        // Both sorts of native task use the thread's intrusive list.
+        throw NotImplemented("_asyncio.Task.__new__");
+    }
+    if (eager) {
+        Obj tasks = s.non_asyncio_eager_tasks.get();
+        if (add) set_add(tasks, task);
+        else set_discard_key(static_cast<SetObject*>(tasks.object()), task);
+    } else {
+        Ref method = getattr(s.non_asyncio_tasks.get(), add ? BELLA_NAME("add") : BELLA_NAME("discard"));
+        invoke(method.get(), {task});
+    }
+    return none_ref();
+}
+
+Ref future_loop(State& s, Obj task) {
+    if (type_of(task) == s.future) throw NotImplemented("_asyncio.Future.__new__");
+    Ref method = optional_getattr(task, BELLA_NAME("get_loop"));
+    if (!method.get().is_unset()) return invoke(method.get(), {});
+    return getattr(task, BELLA_NAME("_loop"));
+}
+
+Ref all_tasks(State& s, Obj loop) {
+    // Snapshot eager first, including duplicates across the two collections.
+    // The native task lists are empty until Task can be constructed.
+    Ref tasks = list_new({});
+    list_extend(tasks.get(), s.non_asyncio_eager_tasks.get());
+    list_extend(tasks.get(), s.non_asyncio_tasks.get());
+    Ref result = build_set({});
+    for (Obj task : static_cast<List*>(tasks.get().object())->items) {
+        if (type_of(task) == s.task) throw NotImplemented("_asyncio.Task.__new__");
+        // add_one_task tests Py_IsTrue, without a truth conversion.
+        if (is_true_obj(invoke(getattr(task, BELLA_NAME("done")).get(), {}).get())) continue;
+        Ref owner = future_loop(s, task);
+        if (owner.get() == loop) set_add(result.get(), task);
+    }
+    return result;
+}
+
+// _PyTask calls these on suspension and wakeup. CPython records an edge
+// only if both endpoints are instances of the native Future hierarchy.
+Ref awaited_by(State& s, const char* name, Args a) {
+    std::string qualified = std::string("_asyncio.") + name;
+    clinic(a, name, qualified, 2, 2);
+    if (is_subclass(type_of(a.pos(0)), s.future) && is_subclass(type_of(a.pos(1)), s.future))
+        throw NotImplemented(qualified);
+    return none_ref();
 }
 
 }  // namespace
 
+// PyThreadState_Clear releases both before the async generator hooks.
+// A C++ static destructor would run after the last cycle collection.
+void clear_asyncio_thread() {
+    running().loop = Ref{};
+    running().task = Ref{};
+}
+
+// module_clear: of the two registries only the eager set owns its tasks.
+// Release them with the runtime's other native caches (D-07, D-19).
+void clear_asyncio_tasks() {
+    for (auto& [module, s] : states()) {
+        Obj eager = s.non_asyncio_eager_tasks.get();
+        if (!eager.is_unset()) set_clear(static_cast<SetObject*>(eager.object()));
+    }
+}
+
 void fill_asyncio(Module* m) {
     auto put = [m](const char* name, Obj v) { dict_set(m->dict, Obj::of(intern(name)), v); };
     put("__doc__", cpython_doc("_asyncio"));
-#define OP(N, CHECK) put(#N, own(new Builtin(#N, [](Obj, Args a) -> Ref { CHECK; throw NotImplemented("_asyncio." #N); })).get())
-#define TASK_OP(N) OP(N, clinic_unpack(#N, {"task"}, 0, 1, 1, a))
-#define LOOP_TASK_OP(N) OP(N, clinic_unpack(#N, {"loop", "task"}, 0, 2, 2, a))
-    OP(current_task, clinic_unpack("current_task", {"loop"}, 0, 0, 1, a));
-    OP(get_event_loop, noargs(a, "_asyncio.get_event_loop"));
-    OP(get_running_loop, noargs(a, "_asyncio.get_running_loop"));
-    OP(_get_running_loop, noargs(a, "_asyncio._get_running_loop"));
-    OP(_set_running_loop, onearg(a, "_asyncio._set_running_loop"));
-    TASK_OP(_register_task);
-    TASK_OP(_register_eager_task);
-    TASK_OP(_unregister_task);
-    TASK_OP(_unregister_eager_task);
-    LOOP_TASK_OP(_enter_task);
-    LOOP_TASK_OP(_leave_task);
-    LOOP_TASK_OP(_swap_current_task);
-    OP(all_tasks, clinic_unpack("all_tasks", {"loop"}, 0, 0, 1, a));
-    OP(future_add_to_awaited_by, clinic(a, "future_add_to_awaited_by", "_asyncio.future_add_to_awaited_by", 2, 2));
-    OP(future_discard_from_awaited_by, clinic(a, "future_discard_from_awaited_by", "_asyncio.future_discard_from_awaited_by", 2, 2));
-#undef LOOP_TASK_OP
-#undef TASK_OP
-#undef OP
+    // Pass this particular module as m_self, including for functions
+    // retained across a failed module_init and a subsequent retry.
+    auto op = [&](const char* name, NativeFn fn) {
+        auto* b = new Builtin(name, fn, Obj::of(m));
+        b->home = m;
+        b->module_name = Ref::share(m->name.get());
+        put(name, own(b).get());
+    };
+    op("current_task", [](Obj, Args a) {
+        Ref loop = loop_arg("current_task", a);
+        return running().loop.get() == loop.get() ? or_none(running().task) : none_ref();
+    });
+    op("get_event_loop", [](Obj self, Args a) {
+        noargs(a, "_asyncio.get_event_loop");
+        return get_event_loop(state(static_cast<Module*>(self.object())));
+    });
+    op("get_running_loop", [](Obj, Args a) {
+        noargs(a, "_asyncio.get_running_loop");
+        return get_running_loop();
+    });
+    op("_get_running_loop", [](Obj, Args a) {
+        noargs(a, "_asyncio._get_running_loop");
+        return or_none(running().loop);
+    });
+    op("_set_running_loop", [](Obj, Args a) {
+        onearg(a, "_asyncio._set_running_loop");
+        running().loop = a.pos(0) == None() ? Ref{} : Ref::share(a.pos(0));
+        return none_ref();
+    });
+#define REGISTER(N, EAGER, ADD) op(#N, [](Obj self, Args a) { return registration(state(static_cast<Module*>(self.object())), #N, a, EAGER, ADD); })
+    REGISTER(_register_task, false, true);
+    REGISTER(_register_eager_task, true, true);
+    REGISTER(_unregister_task, false, false);
+    REGISTER(_unregister_eager_task, true, false);
+#undef REGISTER
+    op("_enter_task", [](Obj, Args a) { return change_task(Change::Enter, "_enter_task", a); });
+    op("_leave_task", [](Obj, Args a) { return change_task(Change::Leave, "_leave_task", a); });
+    op("_swap_current_task", [](Obj, Args a) { return change_task(Change::Swap, "_swap_current_task", a); });
+    op("all_tasks", [](Obj self, Args a) {
+        return all_tasks(state(static_cast<Module*>(self.object())), loop_arg("all_tasks", a).get());
+    });
+    op("future_add_to_awaited_by", [](Obj self, Args a) {
+        return awaited_by(state(static_cast<Module*>(self.object())), "future_add_to_awaited_by", a);
+    });
+    op("future_discard_from_awaited_by", [](Obj self, Args a) {
+        return awaited_by(state(static_cast<Module*>(self.object())), "future_discard_from_awaited_by", a);
+    });
     auto& s = state(m);
     s.step_wrapper = step_wrapper_type();
     s.future_iter = future_iter_type();

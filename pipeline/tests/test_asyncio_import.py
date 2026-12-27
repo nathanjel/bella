@@ -57,6 +57,9 @@ def test_native_operations_stop(tmp_path: Path) -> None:
     for name in [*names, *(f"{cls}.{method}" for cls in ("Future", "Task") for method in ("__new__", "__class_getitem__"))]:
         want = run(sys.executable, "-P", "-s", program, name)
         assert want[0] == 0 and want[1].endswith("returned\n") and not want[2], (name, want)
+        if name.split(".")[0] not in ("Future", "Task"):
+            assert run(binary, name) == want, name
+            continue
         if name in ("Future", "Task"):
             assert want[1].splitlines() == [output.splitlines()[0], "returned"]
         operation = name + ".__new__" if name in ("Future", "Task") else name

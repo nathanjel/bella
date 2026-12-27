@@ -1,0 +1,24 @@
+import _asyncio as api
+import os
+import sys
+
+
+class Held:
+    def __init__(self, value):
+        self.value = value
+
+    def __call__(self, value):
+        pass
+
+    def __del__(self, write=os.write):
+        write(1, self.value)
+
+
+api._set_running_loop(Held(b"loop\n"))
+api._enter_task(api.get_running_loop(), Held(b"task\n"))
+api._register_eager_task(Held(b"eager\n"))
+sys.set_asyncgen_hooks(Held(b"firstiter\n"), Held(b"finalizer\n"))
+cycle = Held(b"cycle\n")
+cycle.self = cycle
+api._register_eager_task(cycle)
+del cycle

@@ -1,0 +1,12 @@
+{
+ "case": "C-7-132_asyncio_running_loop.py",
+ "clause": "C-7-132",
+ "spec": "section 7 (Concurrency)",
+ "status": "P1",
+ "source": "Lib/asyncio, Modules/_asynciomodule.c, Linux",
+ "recorded_with": "3.15.2",
+ "authoritative": true,
+ "stdout": "outside False True 0\nget_running_loop RuntimeError\nget_event_loop RuntimeError\ncurrent_task RuntimeError\nall_tasks RuntimeError\npolicy True\nhooks True True\ncallback True True 0 True True\n_enter_task None\n_enter_task RuntimeError\n_leave_task None\n_leave_task RuntimeError\nsoon\nat\nlater\nstopped True False True\nread b'x' True False\nrunning True True\ntasks True 0 True\nregistered True True\nsuspended\nresult 17\nraised ValueError\ncancelled True True\nfirst 23\nfinalized True\nrestored True\nclosed True False\noutside False True 0\nget_running_loop RuntimeError\nget_event_loop RuntimeError\ncurrent_task RuntimeError\nall_tasks RuntimeError\n",
+ "stderr": "",
+ "exit_code": 0
+}

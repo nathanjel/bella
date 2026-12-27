@@ -1,0 +1,61 @@
+import asyncio
+import contextvars
+import sys
+
+mode = sys.argv[1]
+loop = asyncio.new_event_loop()
+loop.set_task_factory(lambda loop, coro, **kw: asyncio.tasks._PyTask(coro, loop=loop, **kw))
+var = contextvars.ContextVar("var", default="default")
+
+
+async def run():
+    var.set("task")
+    loop.call_soon(lambda: print("soon", var.get()))
+    if mode == "future":
+        print(await asyncio.sleep(0.001, "woke"))
+    else:
+        await asyncio.sleep(0)
+    print("after", var.get())
+    return 23
+
+
+def callback():
+    print("callback", var.get())
+    try:
+        loop.run_forever()
+    except RuntimeError as exc:
+        print(exc.args)
+    if mode == "raise":
+        raise SystemExit(45)
+    if mode == "callback":
+        loop.stop()
+
+
+if mode == "native":
+    print(loop.create_future().done())
+elif mode == "future":
+    loop.create_future = lambda: asyncio.futures._PyFuture(loop=loop)
+    print(loop.run_until_complete(run()))
+elif mode == "early":
+    task = loop.create_task(run())
+    loop.call_soon(loop.stop)
+    try:
+        loop.run_until_complete(task)
+    except RuntimeError as exc:
+        print(exc.args)
+    print(loop.run_until_complete(task))
+else:
+    loop.call_soon(callback)
+    var.set("outside")
+    if mode == "before":
+        loop.stop()
+    if mode == "later":
+        loop.call_later(0, loop.stop)
+    if mode == "at":
+        loop.call_at(loop.time(), loop.stop)
+    try:
+        loop.run_forever()
+    except SystemExit as exc:
+        print(exc.code)
+print("end", var.get(), loop.is_running(), sys.get_asyncgen_hooks().firstiter is None)
+loop.close()

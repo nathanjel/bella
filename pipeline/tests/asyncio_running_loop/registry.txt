@@ -1,0 +1,88 @@
+import _asyncio as api
+import weakref
+
+loop, other = object(), object()
+
+
+class Item:
+    def __init__(self, name, result, owner):
+        self.name = name
+        self.result = result
+        self.owner = owner
+
+    def __hash__(self):
+        print("hash", self.name)
+        return 2
+
+    def done(self):
+        print("done", self.name)
+        if self.result == "raise":
+            raise ValueError
+        return self.result
+
+    @property
+    def _loop(self):
+        print("_loop", self.name)
+        return self.owner
+
+
+class Method(Item):
+    def get_loop(self):
+        print("get_loop", self.name)
+        return self.owner
+
+
+class Broken(Item):
+    @property
+    def get_loop(self):
+        print("broken")
+        raise LookupError
+
+
+for register, unregister in ((api._register_task, api._unregister_task),
+                             (api._register_eager_task, api._unregister_eager_task)):
+    for cls in (Item, Method, Broken):
+        for done in (True, False, 1, "raise"):
+            for owner in (loop, other):
+                task = cls("task", done, owner)
+                print(cls.__name__, done, owner is loop, register(task=task), register(task))
+                try:
+                    print("count", len(api.all_tasks(loop=loop)))
+                except (ValueError, LookupError) as exc:
+                    print(type(exc).__name__)
+                print(unregister(task), unregister(task=task), len(api.all_tasks(loop)))
+    task = Item("weak", False, loop)
+    ref = weakref.ref(task)
+    register(task)
+    del task
+    print("dead", ref() is None, len(api.all_tasks(loop)))
+    if ref() is not None:
+        unregister(ref())
+
+
+class Moving(Item):
+    def done(self):
+        api._unregister_task(scheduled)
+        return super().done()
+
+
+scheduled = Item("scheduled", False, loop)
+eager = Moving("eager", False, loop)
+api._register_task(scheduled)
+api._register_eager_task(eager)
+api._set_running_loop(loop)
+print("snapshot", len(api.all_tasks()), len(api.all_tasks(None)))
+api._register_task(eager)
+print("both", len(api.all_tasks()))
+api._unregister_task(eager)
+api._unregister_eager_task(eager)
+api._set_running_loop(None)
+
+# PySet_Discard hashes the key directly, unlike set.discard's retry on
+# an unhashable set.
+for op in (api._register_eager_task, api._unregister_eager_task):
+    for value in (set(), [], {}):
+        try:
+            op(value)
+        except TypeError as exc:
+            print(op.__name__, exc.args)
