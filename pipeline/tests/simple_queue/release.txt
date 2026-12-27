@@ -1,0 +1,64 @@
+import gc
+import weakref
+from _queue import SimpleQueue
+
+
+class Child(SimpleQueue):
+    pass
+
+
+class Slotted(SimpleQueue):
+    __slots__ = ("items", "capacity")
+
+
+class Item:
+    def __init__(self, value, owner):
+        self.value = value
+        self.owner = owner
+
+    def __del__(self):
+        events.append(self.value)
+
+
+def released(ref):
+    events.append("weak")
+
+
+def row(cls, length, rotate, cycle):
+    events.clear()
+    q = cls()
+    ref = weakref.ref(q, released)
+    # When rotating, advance the head to the final physical slot.
+    capacity = 8
+    while capacity < length:
+        capacity *= 2
+    turns = capacity - 1 if rotate and length else 0
+    for i in range(length + turns):
+        if i >= length:
+            q.get_nowait()
+        owner = q if cycle and i == length + turns - 1 else None
+        q.put(Item(i, owner))
+        del owner
+    if cycle and not length:
+        # Even an empty queue can lose its final reference during collection.
+        holder = [q]
+        holder.append(holder)
+        del holder
+    print(cls.__name__, length, rotate, cycle, q.qsize(), q.__sizeof__())
+    del q
+    print("del", ref() is None, events)
+    if cycle:
+        gc.collect()
+        print("gc", ref() is None, events)
+
+
+gc.disable()
+events = []
+lengths = [0, 1]
+for capacity in (8, 16, 32, 64, 128, 256):
+    lengths.extend((capacity - 1, capacity, capacity + 1))
+for cls in (SimpleQueue, Child, Slotted):
+    for length in lengths:
+        for rotate in (False, True):
+            for cycle in (False, True):
+                row(cls, length, rotate, cycle)

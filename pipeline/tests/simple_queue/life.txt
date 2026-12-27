@@ -1,0 +1,85 @@
+import _queue
+import gc
+import sys
+import weakref
+
+Q = _queue.SimpleQueue
+events = []
+
+
+class X:
+    def __init__(self, n, queue=None):
+        self.n = n
+        self.queue = queue
+
+    def __del__(self):
+        events.append(self.n)
+        if self.queue is not None:
+            action(self.queue)
+
+
+def action(q):
+    events.append(q.qsize())
+    if mode.endswith("put"):
+        q.put(91)
+        events.append(q.qsize())
+    else:
+        try:
+            value = q.get_nowait()
+            events.append(value if isinstance(value, int) else type(value).__name__)
+        except Exception as exc:
+            events.append(type(exc).__name__)
+
+
+mode = sys.argv[1]
+
+
+def run():
+    q = Q()
+
+    def callback(w):
+        events.append("weak")
+
+    w = weakref.ref(q, callback)
+    if mode == "fifo":
+        for i in range(16):
+            q.put(X(i))
+        for i in range(11):
+            q.get()
+        for i in range(16, 30):
+            q.put(X(i))
+        print("before", events, q.qsize())
+    elif mode == "owned":
+        x = X("item")
+        r = weakref.ref(x)
+        q.put(x)
+        del x
+        print(events, r() is not None)
+        y = q.get()
+        print(events, r() is y, q.empty())
+        del y
+        print(events, r() is None)
+    elif mode.startswith("drop"):
+
+        class Watch:
+            def __del__(self):
+                events.append(w() is None)
+                print("during", events, flush=True)
+                if w() is not None:
+                    action(w())
+
+        q.put(Watch())
+        q.put(32)
+    else:
+        q.put(X("inside", q))
+        q.put(32)
+        if mode.startswith("get"):
+            q.get()
+            print(events, q.qsize())
+    del q
+    print("del", events, w() is None, flush=True)
+    gc.collect()
+    print("gc", events, w() is None, flush=True)
+
+
+run()

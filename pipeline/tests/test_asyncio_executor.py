@@ -101,7 +101,3 @@ def test_pre_pool_errors(tmp_path: Path) -> None:
 def test_uninstrumented_stops(tmp_path: Path) -> None:
     _, binary = programs(tmp_path, "stops")
     assert run(binary, "submit") == (70, "before\n", START)
-    assert run(binary, "wait") == (
-        70, "before\n",
-        "bella: not implemented: _queue.SimpleQueue.get on an empty queue (the threads milestone, [P2+])\n",
-    )

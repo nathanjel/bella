@@ -1,0 +1,46 @@
+import signal
+from _queue import SimpleQueue
+
+
+class Child(SimpleQueue):
+    pass
+
+
+class Interrupted(Exception):
+    pass
+
+
+def wake(sig, frame):
+    seen.append(sig)
+    if mode == "twice" and len(seen) == 1:
+        signal.setitimer(signal.ITIMER_REAL, 0.03, 2)
+        return
+    if len(seen) > (2 if mode == "twice" else 1):
+        raise TimeoutError
+    if mode == "raise":
+        raise Interrupted
+    if mode == "interrupt":
+        signal.raise_signal(signal.SIGINT)
+    else:
+        q.put(17)
+
+
+signal.signal(signal.SIGALRM, wake)
+for cls in (SimpleQueue, Child):
+    for mode in ("put", "raise", "twice", "interrupt"):
+        for call in range(3):
+            q = cls()
+            seen = []
+            signal.setitimer(signal.ITIMER_REAL, 0.03, 2)
+            try:
+                if call == 0:
+                    result = q.get()
+                elif call == 1:
+                    result = q.get(True, None)
+                else:
+                    result = q.get(timeout=None)
+            except (Interrupted, KeyboardInterrupt) as exc:
+                result = type(exc).__name__
+            finally:
+                signal.setitimer(signal.ITIMER_REAL, 0)
+            print(cls.__name__, mode, call, result, len(seen), q.qsize())

@@ -1,0 +1,35 @@
+import gc
+from _queue import SimpleQueue
+
+q = SimpleQueue()
+first = 0
+for i in range(10000):
+    q.put(i)
+    if i % 3:
+        assert q.get() == first
+        first += 1
+    assert q.qsize() == i + 1 - first
+while first < 10000:
+    assert q.get_nowait() == first
+    first += 1
+    assert q.qsize() == 10000 - first
+print(first, q.empty())
+for i in range(129):
+    print(q.qsize(), q.__sizeof__())
+    q.put_nowait(i)
+while not q.empty():
+    print(q.qsize(), q.__sizeof__(), q.get())
+
+# A saved cycle exposes the queue with its contents intact. Check that
+# the collector can report each saved object's type.
+gc.collect()
+gc.set_debug(gc.DEBUG_SAVEALL)
+q = SimpleQueue()
+q.put(q)
+del q
+gc.collect()
+gc.set_debug(0)
+for saved in gc.garbage:
+    if type(saved).__name__ == "SimpleQueue":
+        print(saved.get_nowait() is saved)
+gc.garbage.clear()
