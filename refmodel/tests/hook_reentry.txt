@@ -1,0 +1,142 @@
+"""Re-entry, resuming a suspended handler, and losses in host destructors."""
+import gc,sys,signal,warnings,itertools
+gc.disable()
+warnings.simplefilter('ignore',DeprecationWarning)
+model=sys.argv[1]=='model'
+if model:
+    from refmodel.objects import Heap,AsyncGenHooks,RefAsyncGenerator,incref,decref
+    heap=Heap()
+    hooks=AsyncGenHooks(heap,None)
+    setter=hooks.set_hooks
+else: setter=sys.set_asyncgen_hooks
+def name(x): return type(x).__name__
+def log(s): events.append(s+'-'+name(sys.exception()))
+class Caller(Exception): pass
+class InHook(Exception): pass
+class Nested(Exception): pass
+class Signal(BaseException): pass
+class Destructor(Exception): pass
+class Value: pass
+class Ordinary(StopIteration): pass
+class Pretend(type):
+    def __getattribute__(cls,key):
+        if key in ('__mro__','__bases__','__class__'): raise AssertionError
+        return type.__getattribute__(cls,key)
+class Special(StopIteration,metaclass=Pretend):
+    @property
+    def __context__(self): raise AssertionError
+    @property
+    def __class__(self): raise AssertionError
+    @property
+    def value(self): raise AssertionError
+def signaler(*a):
+    log('signal')
+    raise Signal
+signal.signal(signal.SIGUSR1,signaler)
+def report(u):
+    log('report-'+name(u.exc_value)+'-'+name(u.exc_value.__context__))
+sys.unraisablehook=report
+async def stream():
+    yield 1
+def resume():
+    log('enter')
+    try: raise Nested
+    except Nested:
+        log('pause')
+        yield
+        log('resumed')
+    log('leave')
+    yield
+def again():
+    log('again')
+    d=g.__anext__()
+    if model: assert d.refs==1 and g.refs==2
+    try: d.send(None)
+    except StopIteration as e:
+        assert e.value==1
+        log('yield')
+    if model:
+        decref(d)
+        assert not d.alive and g.refs==1
+    del d
+    log('returned')
+def release(tag):
+    log(tag)
+    if not active: return
+    if tag!=where: return
+    if action=='raise': raise Destructor
+    if action=='signal': signal.raise_signal(signal.SIGUSR1)
+    if action=='again': again()
+def first(obj):
+    assert obj is g
+    del obj
+    setter(None,None)
+    log('first')
+    if where=='running': again()
+    r=resume()
+    next(r)
+    log('back')
+    try: raise InHook
+    except InHook:
+        next(r)
+        r.close()
+        log('throw')
+        if kind=='runtime-from-stop':
+            try: raise StopIteration(value)
+            except StopIteration as s: raise error from s
+        raise error from cause
+class First:
+    __call__=staticmethod(first)
+    def __del__(self): release('hook')
+class Arg:
+    def __del__(self): release('arg')
+def run():
+    global g
+    if model:
+        g=RefAsyncGenerator(hooks,None,lambda *a:None,qualname='stream')
+        incref(g)
+    else: g=stream()
+    setter(First(),None)
+    try:
+        if method=='close': g.aclose()
+        elif method=='send': g.asend(Arg())
+        elif method=='next': g.__anext__()
+        elif method=='throw': g.athrow(ValueError(Arg()))
+        else: g.athrow(ValueError,ValueError(Arg()),None)
+    except BaseException as e:
+        log('caught')
+        c=BaseException.__context__.__get__(e)
+        events.extend([name(e),str(e is error),name(c),name(e.__cause__),str(e.__suppress_context__)])
+        if kind in ('StopIteration','Ordinary','Special') and e is error:
+            events.append(str(StopIteration.value.__get__(e) is value))
+        if kind=='runtime-from-stop': events.append(str(e.__cause__.value is value))
+    else: raise AssertionError
+    log('after')
+    if model:
+        decref(g)
+        assert not heap.gc.tracked
+    del g
+    log('end')
+for depth,method,kind in itertools.product(range(2),['close','send','next','throw','three'],
+        [GeneratorExit,StopAsyncIteration,KeyboardInterrupt,SystemExit,ExceptionGroup,
+         BaseExceptionGroup,StopIteration,Ordinary,Special,RuntimeError,'runtime-from-stop']):
+    t=kind
+    if t!='runtime-from-stop': kind=t.__name__
+    for where,action in [('running','again')]+list(itertools.product(
+            ['hook','arg'] if method in ('send','throw','three') else ['hook'],['again','raise','signal'])):
+        events=[]
+        active=True
+        cause=OSError()
+        value=Value()
+        if t=='runtime-from-stop': error=RuntimeError()
+        elif t is ExceptionGroup: error=t('group',[LookupError(),StopIteration(value)])
+        elif t is BaseExceptionGroup: error=t('group',[KeyboardInterrupt(),SystemExit()])
+        else: error=t(value)
+        if depth:
+            try: raise Caller
+            except Caller: run()
+        else: run()
+        del error
+        active=False
+        gc.collect()
+        print(depth,method,kind,where,action,*events)

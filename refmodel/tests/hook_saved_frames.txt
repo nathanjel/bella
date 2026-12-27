@@ -1,0 +1,106 @@
+from pathlib import Path
+import gc,sys,warnings,weakref,itertools,signal
+gc.disable()
+model=sys.argv[1]=='model'
+if model:
+    from refmodel.objects import Heap,AsyncGenHooks,RefAsyncGenerator,RefObject,RefClass,incref,decref,ModelError
+    from refmodel.collector import collect
+    heap=Heap()
+    hooks=AsyncGenHooks(heap,lambda e,*a:log('reported-'+name(e)))
+    setter=hooks.set_hooks
+else: setter=sys.set_asyncgen_hooks
+def name(x): return type(x).__name__
+def log(k): events.append(k+'-'+name(sys.exception()))
+class Caller(Exception): pass
+class Oops(Exception): pass
+class Break(Exception): pass
+class Mark:
+    def __init__(self,k='arg'): self.k=k
+    def __del__(self): log(self.k)
+async def stream(token):
+    yield 1
+def make():
+    if not model: return stream(Mark('frame'))
+    g=RefAsyncGenerator(hooks,Mark('frame'),lambda *a:None,qualname='stream')
+    incref(g)
+    return g
+def release(x):
+    if model: decref(x)
+def invoke():
+    local=Mark('local')
+    g=make()
+    try: d=g.asend(Mark())
+    except BaseException as e: log('caught-'+name(e.__context__))
+    else:
+        log('made')
+        release(d)
+        del d
+    release(g)
+    del g
+    log('done')
+def outer():
+    try: raise Caller
+    except Caller: invoke()
+    log('return')
+def report(u): log('unraisable-'+name(u.exc_value))
+sys.unraisablehook=report
+warnings.simplefilter('always')
+warnings.showwarning=lambda msg,cat,*a,**kw:log(cat.__name__)
+def sweep(tag):
+    log(tag)
+    gc.collect()
+    if model: collect(heap)
+def drop(k):
+    log(k)
+    if k=='first' and action=='gc-drop': sweep('collect')
+def first(g):
+    setter(None,None)
+    log('first-call')
+    if action=='getframe': save.append(sys._getframe(1))
+    if action=='back': save.append(sys._getframe().f_back)
+    if action=='traceback':
+        try: raise Oops
+        except Oops as e: save.append(e.__traceback__)
+    if action=='collect': sweep('collect')
+    if action=='reenter':
+        d=g.__anext__()
+        try: d.send(None)
+        except StopIteration as e: log('again-'+str(e.value))
+        release(d)
+        del d
+    if action=='replace':
+        setter(other,other)
+    if action=='field':
+        if model: hooks.firstiter=other
+        else: setter(other,None)
+    if action=='hooks':
+        if model: g.hooks=other_hooks
+        else: setter(other,None)
+    del g
+    if fail: raise Oops
+    if model and counted:
+        a=RefObject(rc)
+        incref(a)
+        return a
+    return Mark('result')
+def other(g): log('other')
+class H:
+    __call__=staticmethod(first)
+    def __del__(self): drop('first')
+if model:
+    class C(RefObject): __call__=staticmethod(first)
+    fc=RefClass('First',heap=heap,static=True,attrs={'__del__':lambda x:drop('first')})
+    rc=RefClass('Result',heap=heap,static=True,attrs={'__del__':lambda x:drop('result')})
+    other_hooks=AsyncGenHooks(heap,None)
+    other_hooks.set_hooks(other,None)
+for action,counted,fail in itertools.product(('getframe','back','traceback','collect','gc-drop','reenter','field','replace','hooks'),range(2),range(2)):
+    events,save=[],[]
+    setter(C(fc) if model and counted else H(),None)
+    outer()
+    setter(None,None)
+    log('unset')
+    save.clear()
+    log('clear')
+    gc.collect()
+    if model: assert not heap.gc.tracked
+    print(action,counted,fail,*events)

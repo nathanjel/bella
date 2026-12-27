@@ -1,0 +1,113 @@
+# A generated sweep of the chain of a failing firstiter's error: 18 shapes of context, cause and suppression (reused
+# exceptions, groups, cycles) x three depths of the caller's handlers x the five calls, and every context graph over
+# four exceptions.
+# Run as `prog ref` under CPython and `prog model` on the reference model; the two outputs are compared whole
+# (refmodel/tests/test_async_generator_cleanup.py; review A179).
+"""One row with named identities and all edges at catch and after handler unwind."""
+import sys, warnings, itertools
+warnings.simplefilter('ignore', DeprecationWarning)
+model=sys.argv[1]=='model'
+if model:
+    from refmodel.objects import Heap, AsyncGenHooks, RefAsyncGenerator, incref, decref
+    heap=Heap()
+    hooks=AsyncGenHooks(heap,None)
+    setter=hooks.set_hooks
+else:
+    setter=sys.set_asyncgen_hooks
+async def stream():
+    yield 1
+class Exit(BaseException): pass
+
+def attempt(depth,method,case,edges=None):
+    outer,caller,one,two,tail,inside,cause,fail,leaf=(
+        OSError(),ValueError(),IndexError(),KeyError(),TypeError(),
+        ArithmeticError(),NameError(),LookupError(),Exit())
+    names=['outer','caller','one','two','tail','inner','cause','fail','exit']
+    objs=[outer,caller,one,two,tail,inside,cause,fail,leaf]
+    group=ExceptionGroup('group',[fail,ExceptionGroup('sub',[tail])])
+    names.extend(['group','sub'])
+    objs.extend([group,group.exceptions[1]])
+    def key(x):
+        if x is None: return '-'
+        return next((n for n,v in zip(names,objs) if v is x),'?'+type(x).__name__)
+    def graph():
+        # A table of every node also records disconnected nodes and cycles exactly.
+        return ' '.join(f'{n}/{type(x).__name__}={key(x.__context__)},{key(x.__cause__)},{int(x.__suppress_context__)},{int(x.__traceback__ is not None)}'
+            +('['+','.join(map(key,x.exceptions))+']' if isinstance(x,BaseExceptionGroup) else '')
+            for n,x in zip(names,objs))
+    seen=[]
+    def first(g):
+        seen.append(key(sys.exception()))
+        if edges is not None:
+            value=objs[edges[-1]]
+            try: raise value
+            except BaseException:
+                for x,i in zip(objs[:4],edges[:-1]):
+                    x.__context__=None if i==4 else objs[i]
+                raise
+        if case=='plain': raise fail
+        if case=='direct-same': raise caller
+        if case=='direct-one': raise one
+        if case=='direct-two': raise two
+        if case=='caller-cycle':
+            caller.__context__=one
+            two.__context__=one
+        try: raise inside
+        except ArithmeticError:
+            if case=='own' or case=='caller-cycle': raise fail
+            if case=='cause': raise fail from cause
+            if case=='none': raise fail from None
+            if case=='group': raise group from cause
+            if case=='base': raise leaf
+            if case in ('same','one','two','tail','cycle-cut'):
+                inside.__context__=None
+                if case=='cycle-cut': tail.__context__=one
+                raise dict(same=caller,one=one,two=two,tail=tail,**{'cycle-cut':tail})[case]
+            try: raise fail
+            except LookupError:
+                fail.__context__={'self':fail,'manual':caller,'knot':one}[case]
+                if case=='knot': two.__context__=fail
+                raise
+    def invoke():
+        caller.__context__=one
+        one.__context__=two
+        two.__context__=tail
+        tail.__context__=outer if depth==2 else None
+        one.__cause__=cause
+        if model:
+            g=RefAsyncGenerator(hooks,None,None,qualname='stream')
+            incref(g)
+        else: g=stream()
+        setter(first,None)
+        try:
+            if method=='next': g.__anext__()
+            if method=='send': g.asend(1)
+            if method=='throw': g.athrow(ValueError())
+            if method=='three': g.athrow(ValueError,ValueError(),None)
+            if method=='close': g.aclose()
+        except BaseException as e:
+            seen.extend([key(e),key(sys.exception()),graph()])
+        else: raise AssertionError
+        seen.extend([key(sys.exception()),graph()])
+        setter(None,None)
+        if model:
+            decref(g)
+            assert not heap.gc.tracked
+    def call():
+        if depth:
+            try: raise caller
+            except ValueError: invoke()
+        else: invoke()
+        seen.append(key(sys.exception()))
+    if depth==2:
+        try: raise outer
+        except OSError: call()
+    else: call()
+    print(depth,method,case,'|',*seen,'|',key(sys.exception()))
+cases='plain own cause none group base direct-same direct-one direct-two same one two tail manual self caller-cycle cycle-cut knot'.split()
+for params in itertools.product(range(3),'next send throw three close'.split(),cases):
+    attempt(*params)
+# All directed context graphs on four labelled objects (None included), with
+# each possible failed object, in a real caller handler.
+for edges in itertools.product(range(5),range(5),range(5),range(5),range(4)):
+    attempt(1,'send',''.join(map(str,edges)),edges)

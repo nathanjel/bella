@@ -1,0 +1,78 @@
+"""Three distinct disposable arguments. Only construct and discard the driver."""
+import sys,gc,warnings,itertools
+gc.disable()
+model=sys.argv[1]=='model'
+if model:
+    from refmodel.objects import AsyncGenHooks,RefAsyncGenerator,RefObject,RefClass,Heap,incref,decref
+    heap=Heap()
+    hooks=AsyncGenHooks(heap,None)
+    setter=hooks.set_hooks
+else: setter=sys.set_asyncgen_hooks
+def log(k): events.append(k+'-'+type(sys.exception()).__name__)
+warnings.simplefilter('ignore',DeprecationWarning)
+warnings.simplefilter('always',RuntimeWarning)
+warnings.showwarning=lambda msg,cat,*a,**k:log(cat.__name__)
+class Caller(Exception): pass
+class Oops(Exception): pass
+def first(g):
+    del g
+    log('first')
+    if kind: raise kind
+def last(g): log('last')
+class Mark:
+    def __init__(self,k): self.k=k
+    def __del__(self): log(self.k)
+def marker(k):
+    if model and held:
+        a=RefObject(RefClass(k,attrs={'__del__':lambda x:log(k)},static=True,heap=heap))
+        incref(a)
+        return a
+    return Mark(k)
+async def stream():
+    yield 1
+def run():
+    setter(first,last)
+    if model:
+        g=RefAsyncGenerator(hooks,None,None,qualname='stream')
+        incref(g)
+    else: g=stream()
+    if held:
+        x,y,z=marker('type'),marker('value'),marker('tb')
+    try:
+        if held: d=g.athrow(x,y,z)
+        else: d=g.athrow(marker('type'),marker('value'),marker('tb'))
+    except BaseException as e:
+        assert type(e) is kind
+        saved.append(e)
+        log('caught')
+    else:
+        assert kind is None
+        log('driver')
+        if model: assert d.refs==1
+    if held:
+        if model:
+            assert x.refs==y.refs==z.refs==g.refs==1+(kind is None)
+            decref(x)
+            decref(y)
+            decref(z)
+        del x,y,z
+        log('args-released')
+    if model: decref(g)
+    del g
+    log('owner-released')
+    if kind is None:
+        if model: decref(d)
+        del d
+        log('discarded')
+    setter(None,None)
+    if model: assert not heap.gc.tracked
+for held,kind,depth in itertools.product((False,True),(Oops,StopIteration,None),range(2)):
+    events,saved=[],[]
+    if depth:
+        try: raise Caller
+        except Caller: run()
+    else: run()
+    log('returned')
+    saved.clear()
+    log('cleared')
+    print(held,kind.__name__ if kind else 'ok',depth,*events)

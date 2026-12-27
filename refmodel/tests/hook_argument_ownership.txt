@@ -1,0 +1,73 @@
+# The argument of asend and athrow is the caller's: counts after a failing first use, after a retry, and when the
+# unstarted driver is discarded.
+# Run as `prog ref` under CPython and `prog model` on the reference model; the two outputs are compared whole
+# (refmodel/tests/test_async_generator_cleanup.py; review A179).
+"""Caller-owned argument, also exercised with live driver after one failed firstiter."""
+import sys,warnings,gc
+gc.disable()
+warnings.simplefilter('ignore',DeprecationWarning)
+warnings.simplefilter('always',RuntimeWarning)
+warnings.showwarning=lambda message,category,*a,**kw:events.append(category.__name__)
+model=sys.argv[1]=='model'
+if model:
+    from refmodel.objects import Heap,AsyncGenHooks,RefAsyncGenerator,RefClass,RefObject,incref,decref
+    heap=Heap()
+    hooks=AsyncGenHooks(heap,None)
+    setter=hooks.set_hooks
+else: setter=sys.set_asyncgen_hooks
+def drop():
+    events.append('drop-'+type(sys.exception()).__name__)
+class Token:
+    def __del__(self): drop()
+class Failure(Exception): pass
+def first(g):
+    del g
+    events.append('first')
+    raise Failure
+async def stream():
+    yield 1
+def run():
+    setter(first,None)
+    if model:
+        g=RefAsyncGenerator(hooks,None,None,qualname='stream')
+        incref(g)
+        arg=RefObject(RefClass('Token',attrs={'__del__':lambda self:drop()},static=True,heap=heap))
+        incref(arg)
+    else:
+        g=stream()
+        arg=Token()
+    try:
+        if method=='send': g.asend(arg)
+        elif method=='throw': g.athrow(arg)
+        else: g.athrow(ValueError,arg,None)
+    except Failure as e:
+        events.append('caught')
+        saved.append(e)
+    else: raise AssertionError
+    if model: assert arg.alive and arg.refs==g.refs==1
+    if retry:
+        if method=='send': d=g.asend(arg)
+        elif method=='throw': d=g.athrow(arg)
+        else: d=g.athrow(ValueError,arg,None)
+        if model: assert d.refs==1 and arg.refs==g.refs==2
+        events.append('driver')
+    if model: decref(arg)
+    del arg
+    events.append('released')
+    if retry:
+        if model: decref(d)
+        del d
+        events.append('discarded')
+    setter(None,None)
+    if model:
+        assert g.refs==1
+        decref(g)
+        assert not heap.gc.tracked
+    del g
+for method in ('send','throw','three'):
+    for retry in (False,True):
+        events,saved=[],[]
+        run()
+        events.append('returned')
+        saved.clear()
+        print(method,retry,*events)

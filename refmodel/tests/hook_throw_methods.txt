@@ -1,0 +1,82 @@
+"""Save every failure, including bad arity and warning errors. Use a retry to inspect initialization."""
+import sys,gc,warnings,itertools,weakref
+gc.disable()
+model=sys.argv[1]=='model'
+if model:
+    from refmodel.objects import Heap,AsyncGenHooks,RefAsyncGenerator,incref,decref
+    heap=Heap()
+    hooks=AsyncGenHooks(heap,None)
+    setter=hooks.set_hooks
+else: setter=sys.set_asyncgen_hooks
+def log(k): events.append(k+'-'+type(sys.exception()).__name__)
+def show(msg,cat,file,line,*a,**kw):
+    if cat is DeprecationWarning: log(f'warn-{file==__file__}-{line}-{line-origin}')
+    else: log(cat.__name__)
+warnings.simplefilter('always',RuntimeWarning)
+warnings.showwarning=show
+class Caller(Exception): pass
+class Fail(Exception): pass
+class M:
+    def __init__(self,k): self.k=k
+    def __del__(self): log(self.k)
+def first(g):
+    del g
+    log('first')
+    setter(None,None)
+    if fail: raise Fail
+    return M('result')
+class Hook:
+    __call__=staticmethod(first)
+    def __del__(self): log('hook')
+def last(g): log('last')
+async def stream(token):
+    yield 1
+def run():
+    global origin
+    local=M('local')
+    setter(Hook(),last)
+    if model:
+        g=RefAsyncGenerator(hooks,M('frame'),None,qualname='stream')
+        incref(g)
+    else: g=stream(M('frame'))
+    try:
+        origin=sys._getframe().f_lineno
+        if n=='zero': d=g.athrow()
+        elif n=='one': d=g.athrow(M('a'))
+        elif n=='two': d=g.athrow(M('a'),M('b'))
+        elif n=='three': d=g.athrow(M('a'),M('b'),M('c'))
+        elif n=='four': d=g.athrow(M('a'),M('b'),M('c'),M('d'))
+        elif n=='send': d=g.asend(M('a'))
+        elif n=='next': d=g.__anext__()
+        else: d=g.aclose()
+    except BaseException as e:
+        saved.append(e)
+        log('caught')
+        if model: assert g.refs==1
+        try: d=g.aclose()
+        except Fail:
+            log('retry')
+            d=g.aclose()
+        log('retry-made')
+    else: log('made')
+    if model:
+        assert d.refs==1 and g.refs==2
+        decref(g)
+    del g
+    log('owner')
+    if model: decref(d)
+    del d
+    log('discard')
+    setter(None,None)
+    if model: assert not heap.gc.tracked
+for n,filter_,fail,inside in itertools.product(('zero','one','two','three','four','send','next','close'),('ignore','always','error'),range(2),range(2)):
+    warnings.simplefilter(filter_,DeprecationWarning)
+    events,saved=[],[]
+    if inside:
+        try: raise Caller
+        except Caller: run()
+    else: run()
+    log('return')
+    saved.clear()
+    log('clear')
+    print(n,filter_,fail,inside,*events)

@@ -1,0 +1,78 @@
+"""A release saves only the pending traceback before the caller can catch the error."""
+import gc,sys,weakref,warnings
+gc.disable()
+warnings.simplefilter('ignore',DeprecationWarning)
+model=sys.argv[1]=='model'
+if model:
+    from refmodel.objects import Heap,AsyncGenHooks,RefAsyncGenerator,incref,decref
+    heap=Heap()
+    hooks=AsyncGenHooks(heap,None)
+    setter=hooks.set_hooks
+else: setter=sys.set_asyncgen_hooks
+def name(x): return type(x).__name__
+def log(s): events.append(s+'-'+name(sys.exception()))
+class Caller(Exception): pass
+class Oops(Exception): pass
+class Stop(StopIteration): pass
+class Mark:
+    def __init__(self,key): self.key=key
+    def __del__(self): log(self.key)
+def first(g):
+    del g
+    setter(None,None)
+    token=Mark('hook-local')
+    e=kind()
+    refs.append(weakref.ref(e))
+    try: raise e
+    except BaseException:
+        if scrub: e.__traceback__=None
+        raise
+    finally: del e
+def drop(tag):
+    log(tag)
+    if tag==where:
+        x=refs[0]()
+        if x is None:
+            events.append('gone')
+            return
+        t=x.__traceback__
+        events.append(name(t))
+        saved.append(t)
+class First:
+    __call__=staticmethod(first)
+    def __del__(self): drop('first')
+class Arg:
+    def __del__(self): drop('arg')
+async def stream():
+    yield 1
+def run():
+    token=Mark('caller-local')
+    setter(First(),None)
+    if model:
+        g=RefAsyncGenerator(hooks,None,None,qualname='stream')
+        incref(g)
+    else: g=stream()
+    try:
+        if method=='close': g.aclose()
+        elif method=='send': g.asend(Arg())
+        elif method=='next': g.__anext__()
+        elif method=='throw': g.athrow(Arg())
+        else: g.athrow(ValueError,Arg(),None)
+    except BaseException: log('caught')
+    if model:
+        decref(g)
+        assert not heap.gc.tracked
+    del g
+for method in ('close','next','send','throw','three'):
+    for where in ('first','arg') if method in ('send','throw','three') else ('first',):
+        for kind in (Oops,Stop):
+            for scrub in (False,):
+                events,refs,saved=[],[],[]
+                try: raise Caller
+                except Caller: run()
+                log('return')
+                events.append(name(refs[0]()))
+                saved.clear()
+                log('clear')
+                gc.collect()
+                print(method,where,kind.__name__,scrub,*events)

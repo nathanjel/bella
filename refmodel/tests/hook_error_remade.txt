@@ -1,0 +1,59 @@
+"""StopIteration normalization can also reconstruct an instance."""
+import sys,warnings,gc
+gc.disable()
+warnings.simplefilter('ignore',DeprecationWarning)
+model=sys.argv[1]=='model'
+if model:
+    from refmodel.objects import Heap,AsyncGenHooks,RefAsyncGenerator,incref,decref
+    heap=Heap()
+    hooks=AsyncGenHooks(heap,None)
+    setter=hooks.set_hooks
+else: setter=sys.set_asyncgen_hooks
+def name(x): return type(x).__name__
+class Token: pass
+class Replacement(Exception): pass
+class Meta(type):
+    def __subclasscheck__(cls,sub):
+        visits.append(name(sys.exception()))
+        if len(visits)==at:
+            if mode=='raise': raise Replacement
+            if mode=='mutate': error.__cause__=OSError()
+            if mode in ('false','constructor'): return False
+        return True
+class Failure(StopIteration,metaclass=Meta):
+    def __init__(self,x):
+        made.append(name(x))
+        if mode=='constructor' and x is error: raise Replacement
+        super().__init__(x)
+def first(g):
+    try: raise KeyError
+    except KeyError: raise error from cause
+async def stream():
+    yield 1
+setter(first,None)
+for method in ('close','send','next','throw','three'):
+    for mode in ('false','constructor','mutate','raise'):
+        for at in (2,3):
+            visits,made=[],[]
+            error=None
+            error=Failure(Token())
+            cause=MemoryError()
+            if model:
+                g=RefAsyncGenerator(hooks,None,None,qualname='stream')
+                incref(g)
+            else: g=stream()
+            try: raise ValueError
+            except ValueError:
+                try:
+                    if method=='close': g.aclose()
+                    elif method=='send': g.asend(None)
+                    elif method=='next': g.__anext__()
+                    elif method=='throw': g.athrow(ValueError())
+                    else: g.athrow(ValueError,ValueError(),None)
+                except BaseException as e:
+                    print(method,mode,at,name(e),e is error,name(getattr(e,'value',None)),
+                          name(e.__context__),name(e.__cause__),e.__suppress_context__,'init',*made,'checks',*visits)
+            if model:
+                decref(g)
+                assert not heap.gc.tracked
+setter(None,None)

@@ -1,0 +1,66 @@
+# A failing firstiter whose error, or whose caller's handled exception, has a class with an attribute named
+# `__context__` of its own (a property that raises, records or hides): the C reads and writes the exception's field and
+# never asks the class.
+# Run as `prog ref` under CPython and `prog model` on the reference model; the two outputs are compared whole
+# (refmodel/tests/test_async_generator_cleanup.py; review A179).
+"""Access the real field only through the base descriptor when recording the result."""
+import sys
+model=sys.argv[1]=='model'
+if model:
+    from refmodel.objects import Heap,AsyncGenHooks,RefAsyncGenerator,incref,decref
+    heap=Heap()
+    hooks=AsyncGenHooks(heap,None)
+    setter=hooks.set_hooks
+else: setter=sys.set_asyncgen_hooks
+async def stream():
+    yield 1
+class ReadError(Exception): pass
+class WriteError(Exception): pass
+class NoRead(Exception):
+    @property
+    def __context__(self):
+        raise ReadError
+class NoWrite(Exception):
+    def __setattr__(self,key,x):
+        if key=='__context__': raise WriteError
+        super().__setattr__(key,x)
+class Hidden(Exception):
+    @property
+    def __context__(self): return None
+class Logged(Exception):
+    def __setattr__(self,key,x):
+        if key=='__context__': calls.append(type(sys.exception()).__name__)
+        super().__setattr__(key,x)
+class Failure(Exception): pass
+def raw(e): return BaseException.__context__.__get__(e)
+def name(e): return type(e).__name__
+def run(error,active):
+    def first(g):
+        if isinstance(active,Hidden):
+            try: raise KeyError
+            except KeyError as inner:
+                inner.__context__=None
+                raise error
+        raise error
+    setter(first,None)
+    if model:
+        g=RefAsyncGenerator(hooks,None,None,qualname='stream')
+        incref(g)
+    else: g=stream()
+    if isinstance(active,Hidden):
+        BaseException.__context__.__set__(active,error)
+    try: g.asend(None)
+    except BaseException as e:
+        print(name(error),name(active),'caught',name(e),'error-link',name(raw(error)),
+              'caller-link',name(raw(active)) if active is not None else '-', 'writes',*calls)
+    setter(None,None)
+    if model:
+        decref(g)
+        assert not heap.gc.tracked
+for error,active in [(NoRead(),None),(NoWrite(),None),(Logged(),None),
+                     (Failure(),NoRead()),(Failure(),Hidden()),(Failure(),NoWrite())]:
+    calls=[]
+    if active is None: run(error,active)
+    else:
+        try: raise active
+        except Exception: run(error,active)

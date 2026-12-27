@@ -1,0 +1,90 @@
+"""Callbacks include two C callables. attrgetter failure and a method that resets its own root."""
+from pathlib import Path
+import gc,sys,warnings,weakref,itertools,signal
+gc.disable()
+model=sys.argv[1]=='model'
+if model:
+    from refmodel.objects import Heap,AsyncGenHooks,RefAsyncGenerator,RefObject,RefClass,incref,decref,ModelError
+    from refmodel.collector import collect
+    heap=Heap()
+    hooks=AsyncGenHooks(heap,lambda e,*a:log('reported-'+name(e)))
+    setter=hooks.set_hooks
+else: setter=sys.set_asyncgen_hooks
+def name(x): return type(x).__name__
+def log(k): events.append(k+'-'+name(sys.exception()))
+class Caller(Exception): pass
+class Oops(Exception): pass
+class Break(Exception): pass
+class Mark:
+    def __init__(self,k='arg'): self.k=k
+    def __del__(self): log(self.k)
+async def stream(token):
+    yield 1
+def make():
+    if not model: return stream(Mark('frame'))
+    g=RefAsyncGenerator(hooks,Mark('frame'),lambda *a:None,qualname='stream')
+    incref(g)
+    return g
+def release(x):
+    if model: decref(x)
+def invoke():
+    local=Mark('local')
+    g=make()
+    try: d=g.asend(Mark())
+    except BaseException as e: log('caught-'+name(e.__context__))
+    else:
+        log('made')
+        release(d)
+        del d
+    release(g)
+    del g
+    log('done')
+def outer():
+    try: raise Caller
+    except Caller: invoke()
+    log('return')
+def report(u): log('unraisable-'+name(u.exc_value))
+sys.unraisablehook=report
+warnings.simplefilter('always')
+warnings.showwarning=lambda msg,cat,*a,**kw:log(cat.__name__)
+import operator,functools
+def body(g):
+    del g
+    log('body')
+    setter(None,None)
+    if fail: raise Oops
+    return Mark('result')
+class Bound:
+    def call(self,g):
+        del self
+        return body(g)
+    def __del__(self): log('hook')
+class Instance:
+    def __call__(self,g): return body(g)
+    def __del__(self): log('hook')
+class Class:
+    def __new__(cls,g): return body(g)
+def partial(mark,g):
+    del mark
+    return body(g)
+async def coro(g): log('coro')
+def gen(g):
+    log('gen')
+    yield 1
+def factory():
+    if shape=='builtin': return len if fail else id
+    if shape=='bound': return Bound().call
+    if shape=='partial': return functools.partial(partial,Mark('hook'))
+    if shape=='class': return Class
+    if shape=='instance': return Instance()
+    if shape=='coroutine': return coro
+    if shape=='generator': return gen
+    if shape=='c-method': return {}.get
+    return operator.attrgetter('missing' if fail else '__class__')
+for shape,fail in itertools.product(('builtin','bound','partial','class','instance','coroutine','generator','c-method','attrgetter'),range(2)):
+    events=[]
+    setter(factory(),None)
+    outer()
+    setter(None,None)
+    gc.collect()
+    print(shape,fail,*events)

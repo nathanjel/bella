@@ -1,0 +1,73 @@
+"""A destructor clears traceback frames through the public traceback module."""
+import gc,sys,traceback,weakref,warnings
+gc.disable()
+warnings.simplefilter('ignore',DeprecationWarning)
+model=sys.argv[1]=='model'
+if model:
+    from refmodel.objects import Heap,AsyncGenHooks,RefAsyncGenerator,incref,decref
+    heap=Heap()
+    hooks=AsyncGenHooks(heap,None)
+    setter=hooks.set_hooks
+else: setter=sys.set_asyncgen_hooks
+def name(x): return type(x).__name__
+def log(s): events.append(s+'-'+name(sys.exception()))
+sys.unraisablehook=lambda u:log('unraisable-'+name(u.exc_value))
+class Caller(Exception): pass
+class Oops(Exception): pass
+class Stop(StopIteration): pass
+class Token:
+    def __del__(self): log('token')
+def first(g):
+    del g
+    setter(None,None)
+    token=Token()
+    raise error
+def drop(tag):
+    if tag!=where: return
+    log(tag)
+    if mode=='clear': traceback.clear_frames(error.__traceback__)
+    elif mode=='detach': error.__traceback__=None
+    elif mode=='close':
+        t=error.__traceback__
+        while t:
+            p=t.tb_frame.f_generator
+            if p is not None and p.gi_suspended: p.close()
+            t=t.tb_next
+    log('done')
+class First:
+    __call__=staticmethod(first)
+    def __del__(self): drop('first')
+class Arg:
+    def __del__(self): drop('arg')
+async def stream():
+    yield 1
+def run():
+    setter(First(),None)
+    if model:
+        g=RefAsyncGenerator(hooks,None,None,qualname='stream')
+        incref(g)
+    else: g=stream()
+    try:
+        if method=='close': g.aclose()
+        elif method=='send': g.asend(Arg())
+        elif method=='next': g.__anext__()
+        elif method=='throw': g.athrow(Arg())
+        else: g.athrow(ValueError,Arg(),None)
+    except BaseException as e:
+        log('caught')
+        events.extend([str(e is error),name(e.__context__)])
+    if model:
+        decref(g)
+        assert not heap.gc.tracked
+    del g
+for method in ('close','next','send','throw','three'):
+    for where in ('first','arg') if method in ('send','throw','three') else ('first',):
+        for kind in (Oops,Stop):
+            for mode in ('clear','detach','close'):
+                events=[]
+                error=kind()
+                try: raise Caller
+                except Caller: run()
+                del error
+                gc.collect()
+                print(method,where,kind.__name__,mode,*events)

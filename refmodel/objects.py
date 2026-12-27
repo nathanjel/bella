@@ -3008,6 +3008,26 @@ class AsyncGenHooks:
             decref(old_first)
 
 
+class _Lent:
+    """One reference to a counted object that a call holds: the caller takes the count, and this object gives it back
+    when the host lets the object go. Bound to no name, it is a temporary of the calling frame, and a frame's
+    temporaries go when the call is over: after it when it returns, and when it raises while the frame unwinds, with
+    the error pending and in no handler, which is how Py_DECREF releases in a C function that returns with an error.
+    Nothing catches the error, so nothing raises it again: it is not chained anew, not made again, its class is not
+    asked, and the frame of the call keeps its link to the caller (reviews A174, A177, A179 and A181). A traceback
+    holds a frame's names, never its temporaries. A destructor cannot raise: what leaves the release, a consistency
+    error of the model's included, is reported by the host as an error ignored in a destructor, on stderr unless a
+    program replaces the report (reviews A183 and A184)."""
+
+    __slots__ = ("held",)
+
+    def __init__(self, held: object) -> None:
+        self.held = held
+
+    def __del__(self) -> None:
+        decref(self.held)
+
+
 class RefAsyncGenerator(RefObject):
     """One yield of 1 in try/finally. The frame holds one local and the finally
     may pause once. The observer stands for code at entry and resumption of finally.
@@ -3031,37 +3051,36 @@ class RefAsyncGenerator(RefObject):
         self.state["frame"] = frame
         self.state["finalizer"] = None
 
-    def _init_hooks(self) -> None:
+    def _init_hooks(self) -> bool:
+        """async_gen_init_hooks, at the first use of the generator; True when this call was that use."""
         if self.initialized:
-            return
+            return False
         self.initialized = True
         finalizer = self.hooks.finalizer
         incref(finalizer)
         self.state["finalizer"] = finalizer
+        del finalizer    # the generator's reference alone: the C has no frame here that a traceback could hold (review A177)
         first = self.hooks.firstiter
         if first is not None:
+            # The C reads the hook once and holds it: what changes the hooks afterwards does not change this call
+            # (review A183). It releases firstiter even on failure, and before its result on success, with the error
+            # pending and in no handler: a destructor the release runs sees the caller's handled exception (review
+            # A174), and the error goes on as it was raised (reviews A177, A179 and A181). So the reference leaves
+            # this frame's names for its temporaries before the call: it goes first in both cases, and the host
+            # reference with the count.
             incref(first)
-            # async_gen_init_hooks releases firstiter even on failure, and before its result on success, with the error
-            # pending and in no handler: the release is outside this function's own handler, so that a destructor it runs
-            # sees the caller's handled exception (review A174). The host reference goes with the count.
-            failed: BaseException | None = None
-            result: object = None
-            try:
-                result = first(self)
-            except BaseException as exc:
-                failed = exc
-            decref(first)
+            held = [first]
             del first
-            if failed is not None:
-                try:
-                    raise failed
-                finally:
-                    del failed   # the frame the traceback holds must not hold the error
-            decref(result)
+            decref((_Lent(held[0]), held.pop()(self))[1])
+        return True
 
     def asend(self, value: object, /) -> _AsyncGenDriver:
-        self._init_hooks()
-        return _AsyncGenDriver(self, "asend", value)
+        # The C's factory is no Python frame and borrows its argument: when the hooks fail, the caller releases the
+        # argument with the error pending and in no handler, and a traceback of the failure holds no argument (review
+        # A177). So the argument leaves this frame's names for its temporaries before the hooks run.
+        held = [value]
+        del value
+        return _AsyncGenDriver(self, "asend", (held.pop(), self._init_hooks())[0])
 
     def __anext__(self, /) -> _AsyncGenDriver:
         return self.asend(None)
@@ -3071,13 +3090,21 @@ class RefAsyncGenerator(RefObject):
         return _AsyncGenDriver(self, "aclose", None)
 
     def athrow(self, *args: object) -> _AsyncGenDriver:
-        if len(args) > 1:
+        held = [args]
+        count = len(args)
+        del args             # as in asend, for each of the three ways this can fail before there is a driver
+        return _AsyncGenDriver(self, "athrow", *(held.pop(), self._begin_throw(count))[0])
+
+    def _begin_throw(self, count: int) -> bool:
+        """What athrow does before it makes its driver, in the C's order: the deprecation of the old signature, reported
+        at athrow's caller and an error under a filter; the hooks; the count of the arguments."""
+        if count > 1:
             warnings.warn("the (type, exc, tb) signature of athrow() is deprecated, use the single-arg signature instead.",
-                          DeprecationWarning, stacklevel=2)
+                          DeprecationWarning, stacklevel=3)
         self._init_hooks()
-        if not 1 <= len(args) <= 3:
+        if not 1 <= count <= 3:
             raise TypeError
-        return _AsyncGenDriver(self, "athrow", *args)
+        return True
 
     def has_finalizer(self) -> bool:
         return True
@@ -3099,6 +3126,7 @@ class RefAsyncGenerator(RefObject):
                 answer = finalizer(self)
             except BaseException as exc:
                 error = exc
+            del finalizer    # the generator's reference alone, as in _init_hooks
             if error is not None:
                 try:
                     self.hooks.report(error, "Exception ignored while finalizing generator ", self)

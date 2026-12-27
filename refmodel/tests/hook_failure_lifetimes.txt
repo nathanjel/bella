@@ -1,0 +1,66 @@
+# A hook that fails at the first use of an asynchronous generator: what the saved error, or its traceback alone, keeps alive.
+# The C's factories (async_gen_asend, async_gen_athrow, async_gen_anext) are no Python frames, so the argument and the
+# cached finaliser go when the call returns, whatever is saved. Run as `prog ref` under CPython and `prog model` on the
+# reference model; the two outputs are compared whole (refmodel/tests/test_async_generator_cleanup.py; review A177).
+import gc,sys
+from refmodel.objects import AsyncGenHooks, Heap, RefAsyncGenerator, incref, decref
+gc.disable()
+model=sys.argv[1]=='model'
+class Mark:
+    def __init__(self,name): self.name=name
+    def __del__(self): print('del', self.name, type(sys.exception()).__name__)
+class Failure(BaseException):
+    def __del__(self): print('del error',type(sys.exception()).__name__)
+class Final(Mark):
+    def __call__(self,g): print('final')
+def first(g):
+    setter(None,None)
+    del g
+    raise Failure
+class First(Mark):
+    __call__=staticmethod(first)
+async def stream(token):
+    yield 1
+heap=Heap()
+hooks=AsyncGenHooks(heap,None)
+setter=hooks.set_hooks if model else sys.set_asyncgen_hooks
+def make():
+    if not model: return stream(Mark('frame'))
+    g=RefAsyncGenerator(hooks,Mark('frame'),None,qualname='stream')
+    incref(g)
+    return g
+def invoke(method,keep):
+    local=Mark('local')
+    setter(First('first'), Final('cached'))
+    g=make()
+    
+    try:
+        if method=='asend': g.asend(Mark('arg'))
+        elif method=='athrow': g.athrow(ValueError(Mark('arg')))
+        else: g.__anext__()
+    except Failure as err:
+        print('caught')
+        if keep=='err': saved.append(err)
+        if keep=='tb': saved.append(err.__traceback__)
+    print('release')
+    if model: decref(g)
+    del g
+    print('return')
+    return
+for method in ('anext','asend','athrow'):
+    for keep in ('none','err','tb'):
+        print('case',method,keep)
+        saved=[]
+        invoke(method,keep)
+        result=saved.pop() if saved else None
+        print('saved')
+        if result is not None and model:
+            tb=result if keep=='tb' else result.__traceback__
+            while tb:
+                if tb.tb_frame.f_code.co_name=='_init_hooks':
+                    assert 'failed' not in tb.tb_frame.f_locals
+                tb=tb.tb_next
+        del result
+        print('collect')
+        gc.collect()
+        print('end')

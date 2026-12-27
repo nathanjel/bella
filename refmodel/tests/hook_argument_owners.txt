@@ -1,0 +1,104 @@
+"""Use independent external references for each input, even on warning and arity errors."""
+from pathlib import Path
+import gc,sys,warnings,weakref,itertools,signal
+gc.disable()
+model=sys.argv[1]=='model'
+if model:
+    from refmodel.objects import Heap,AsyncGenHooks,RefAsyncGenerator,RefObject,RefClass,incref,decref,ModelError
+    from refmodel.collector import collect
+    heap=Heap()
+    hooks=AsyncGenHooks(heap,lambda e,*a:log('reported-'+name(e)))
+    setter=hooks.set_hooks
+else: setter=sys.set_asyncgen_hooks
+def name(x): return type(x).__name__
+def log(k): events.append(k+'-'+name(sys.exception()))
+class Caller(Exception): pass
+class Oops(Exception): pass
+class Break(Exception): pass
+class Mark:
+    def __init__(self,k='arg'): self.k=k
+    def __del__(self): log(self.k)
+async def stream(token):
+    yield 1
+def make():
+    if not model: return stream(Mark('frame'))
+    g=RefAsyncGenerator(hooks,Mark('frame'),lambda *a:None,qualname='stream')
+    incref(g)
+    return g
+def release(x):
+    if model: decref(x)
+def invoke():
+    local=Mark('local')
+    g=make()
+    try: d=g.asend(Mark())
+    except BaseException as e: log('caught-'+name(e.__context__))
+    else:
+        log('made')
+        release(d)
+        del d
+    release(g)
+    del g
+    log('done')
+def outer():
+    try: raise Caller
+    except Caller: invoke()
+    log('return')
+def report(u): log('unraisable-'+name(u.exc_value))
+sys.unraisablehook=report
+warnings.simplefilter('always')
+warnings.showwarning=lambda msg,cat,*a,**kw:log(cat.__name__)
+def first(g):
+    del g
+    setter(None,None)
+    log('hook')
+    if fail: raise Oops
+    return owned('result')
+class H:
+    __call__=staticmethod(first)
+    def __del__(self): log('first')
+if model:
+    class C(RefObject): __call__=staticmethod(first)
+    fc=RefClass('First',heap=heap,static=True,attrs={'__del__':lambda x:log('first')})
+def owned(k):
+    if not model: return Mark(k)
+    x=RefObject(RefClass(k,heap=heap,static=True,attrs={'__del__':lambda _:log(k)}))
+    incref(x)
+    return x
+def go():
+    local=Mark('local')
+    g=make()
+    setter(C(fc) if model else H(),None)
+    inputs=[owned(k) for k in 'abcd'[:abs(n)]]
+    try:
+        if n<0: d=g.asend(inputs[0])
+        else: d=g.athrow(*inputs)
+    except BaseException as e:
+        log('caught')
+        saved.append(e)
+        if model: assert g.refs==1 and all(x.refs==1 for x in inputs)
+    else:
+        log('driver')
+        if model: assert g.refs==2 and d.refs==1 and all(x.refs==2 for x in inputs)
+    for i in range(len(inputs)):
+        release(inputs[i])
+        inputs[i]=None
+    release(g)
+    del g
+    log('owners')
+    if not saved:
+        release(d)
+        del d
+    setter(None,None)
+    log('end')
+    if model: assert not heap.gc.tracked
+for n,action,fail,inside in itertools.product((-1,0,1,3,4),('ignore','always','error'),range(2),range(2)):
+    events,saved=[],[]
+    warnings.simplefilter(action,DeprecationWarning)
+    if inside:
+        try: raise Caller
+        except Caller: go()
+    else: go()
+    log('returned')
+    saved.clear()
+    log('clear')
+    print(n,action,fail,inside,*events)

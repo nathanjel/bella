@@ -1,0 +1,153 @@
+# A generated sweep of what dies when, around a failing hook: host and counted hooks, the five factories, an argument
+# whose release drives another generator, the error saved by the hook, the caller, a destructor or as a traceback alone,
+# a failing finaliser on release and on an explicit __del__.
+# Run as `prog ref` under CPython and `prog model` on the reference model; the two outputs are compared whole
+# (refmodel/tests/test_async_generator_cleanup.py; review A179).
+"""Disable automatic GC. Each line is a complete ordered case with handled exception names."""
+import gc,itertools,sys,warnings,weakref
+gc.disable()
+warnings.simplefilter('ignore',DeprecationWarning)
+model=sys.argv[1]=='model'
+if model:
+    from refmodel.objects import Heap,AsyncGenHooks,RefAsyncGenerator,RefClass,RefObject,incref,decref
+    heap=Heap()
+    hooks=AsyncGenHooks(heap,lambda e,p,g: report(e))
+    setter=hooks.set_hooks
+else:
+    setter=sys.set_asyncgen_hooks
+    sys.unraisablehook=lambda u:report(u.exc_value)
+def log(name): events.append(name+'-'+type(sys.exception()).__name__)
+class Boom(BaseException):
+    def __del__(self):
+        log('drop-error')
+        if keep=='resurrect': saved.append(self)
+def fail():
+    global link
+    e=Boom()
+    link=weakref.ref(e)
+    if keep=='hook': saved.append(e)
+    try: raise e
+    finally: del e
+def report(e):
+    log('report-'+type(e).__name__)
+    if keep=='report': saved.append(e)
+    elif keep=='report-tb': saved.append(e.__traceback__)
+def first(g):
+    log('first')
+    if counted:
+        assert hooks.firstiter.refs==hooks.finalizer.refs==2
+        assert g.refs==g.state['frame'].refs==1
+    setter(None,None)
+    if counted: assert g.state['finalizer'].refs==1
+    del g
+    if mode=='fail': fail()
+    return marker('answer',owned=True)
+def last(g):
+    log('last')
+    if counted:
+        assert g.refs==g.state['frame'].refs==g.state['finalizer'].refs==1
+    del g
+    if mode!='fail': fail()
+def drop(name):
+    log('drop-'+name)
+    if keep=='del' and name=='first' and mode=='fail':
+        saved.append(link())
+    if name=='arg':
+        if keep=='arg': saved.append(link())
+        nested()
+class Mark:
+    def __init__(self,name): self.name=name
+    def __del__(self): drop(self.name)
+class First(Mark): __call__=staticmethod(first)
+class Last(Mark): __call__=staticmethod(last)
+if model:
+    class CountFirst(RefObject): __call__=staticmethod(first)
+    class CountLast(RefObject): __call__=staticmethod(last)
+    types={n:RefClass(n,attrs={'__del__':lambda self,n=n:drop(n)},heap=heap,static=True)
+           for n in ('first','last','answer','frame','inner')}
+def marker(name,owned=False):
+    if not counted: return {'first':First,'last':Last}.get(name,Mark)(name)
+    x={'first':CountFirst,'last':CountLast}.get(name,RefObject)(types[name])
+    if owned: incref(x)
+    return x
+async def stream(token):
+    yield 1
+def make(name):
+    if not model: return stream(marker(name))
+    g=RefAsyncGenerator(hooks,marker(name),None,qualname='stream')
+    incref(g)
+    return g
+def drive(g):
+    d=g.__anext__()
+    if model: assert d.refs==1 and g.refs==2
+    try: d.send(None)
+    except StopIteration as e: log('yield-'+str(e.value))
+    if model:
+        decref(d)
+        assert not d.alive and g.refs==1
+def nested():
+    setter(lambda g:log('nested-first'),lambda g:log('nested-last'))
+    h=make('inner')
+    drive(h)
+    setter(None,None)
+    if model: decref(h)
+    del h
+    log('reentered')
+def temp_tb():
+    token=Mark('tbarg')
+    try: raise KeyError
+    except KeyError as e: return e.__traceback__
+def invoke():
+    token=Mark('local')
+    setter(marker('first'),marker('last'))
+    g=make('frame')
+    if mode=='fail':
+        try:
+            if method=='send': g.asend(Mark('arg'))
+            elif method=='throw': g.athrow(ValueError(Mark('arg')))
+            elif method=='three': g.athrow(ValueError,ValueError(Mark('arg')),temp_tb())
+            elif method=='close': g.aclose()
+            else: g.__anext__()
+        except Boom as e:
+            log('caught')
+            if keep=='caller': saved.append(e)
+            elif keep=='tb': saved.append(e.__traceback__)
+        else: raise AssertionError
+    else:
+        drive(g)
+        if mode=='manual':
+            log('manual')
+            if model: g.manual_del()
+            else: g.__del__()
+            log('manual-return')
+    log('release')
+    if model:
+        assert g.refs==1 and g.initialized
+        if counted: assert g.state['finalizer'].refs==g.state['frame'].refs==1
+        decref(g)
+        assert g.refs==0 and not g.alive and not heap.gc.tracked
+    del g
+    log('return')
+def case():
+    invoke()
+    log('saved'+str(len(saved)))
+    saved.clear()
+    log('cleared')
+    gc.collect()
+    log('end')
+    if model: assert not heap.gc.tracked
+for style,depth,mode in itertools.product(('host','counted'),range(2),('fail','auto','manual')):
+    counted=model and style=='counted'
+    for method in ('send','throw','three','close','next') if mode=='fail' else ('next',):
+        kinds=['none','hook','resurrect']
+        if mode=='fail':
+            kinds+=['caller','tb','del']
+            if method in ('send','throw','three'): kinds+=['arg']
+        else: kinds+=['report','report-tb']
+        for keep in kinds:
+            events,saved=[],[]
+            if depth:
+                try: raise OSError
+                except OSError: case()
+            else: case()
+            print(style,depth,mode,method,keep,'|',*events)

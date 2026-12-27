@@ -1,0 +1,44 @@
+"""athrow's deprecation warning made an error: when do three temporary arguments go, with the error saved?"""
+import sys,gc,warnings
+gc.disable()
+model=sys.argv[1]=='model'
+if model:
+    from refmodel.objects import AsyncGenHooks,RefAsyncGenerator,Heap,incref,decref
+    heap=Heap()
+    hooks=AsyncGenHooks(heap,None)
+    setter=hooks.set_hooks
+else: setter=sys.set_asyncgen_hooks
+def log(k): events.append(k+'-'+type(sys.exception()).__name__)
+warnings.simplefilter('error',DeprecationWarning)
+class Caller(Exception): pass
+def first(g): log('first')
+def last(g): log('last')
+class Mark:
+    def __init__(self,k): self.k=k
+    def __del__(self): log(self.k)
+async def stream():
+    yield 1
+def run():
+    setter(first,last)
+    if model:
+        g=RefAsyncGenerator(hooks,None,None,qualname='stream')
+        incref(g)
+    else: g=stream()
+    try: g.athrow(Mark('type'),Mark('value'),Mark('tb'))
+    except BaseException as e:
+        saved.append(e)
+        log('caught-'+type(e).__name__)
+    if model: decref(g)
+    del g
+    log('owner-released')
+    setter(None,None)
+for depth in range(2):
+    events,saved=[],[]
+    if depth:
+        try: raise Caller
+        except Caller: run()
+    else: run()
+    log('returned')
+    saved.clear()
+    log('cleared')
+    print(depth,*events)

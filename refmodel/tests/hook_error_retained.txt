@@ -1,0 +1,55 @@
+# A failing firstiter whose error has a read-only `__context__` property, the caller saving the traceback alone: nothing
+# of the failure is kept alive by the model's own frames.
+# Run as `prog ref` under CPython and `prog model` on the reference model; the two outputs are compared whole
+# (refmodel/tests/test_async_generator_cleanup.py; review A179).
+"""One read-only context. No Python setter frame and no handling exception."""
+import sys,gc,weakref
+gc.disable()
+model=sys.argv[1]=='model'
+if model:
+    from refmodel.objects import Heap,AsyncGenHooks,RefAsyncGenerator,incref,decref
+    heap=Heap()
+    hooks=AsyncGenHooks(heap,None)
+    setter=hooks.set_hooks
+else: setter=sys.set_asyncgen_hooks
+class Frozen(Exception):
+    @property
+    def __context__(self):
+        return BaseException.__context__.__get__(self)
+def first(g):
+    del g
+    e=Frozen()
+    refs.append(weakref.ref(e))
+    try: raise e
+    finally: del e
+async def stream():
+    yield 1
+def run():
+    setter(first,None)
+    if model:
+        g=RefAsyncGenerator(hooks,None,None,qualname='stream')
+        incref(g)
+    else: g=stream()
+    try: g.aclose()
+    except BaseException as e:
+        print('caught',type(e).__name__)
+        saved.append(e.__traceback__)
+    setter(None,None)
+    if model:
+        decref(g)
+        assert not heap.gc.tracked
+    del g
+def inspect(t):
+    while t:
+        f=t.tb_frame
+        if f.f_code.co_name=='_pass_on':
+            print('helper locals',*sorted(f.f_locals))
+        t=t.tb_next
+refs,saved=[],[]
+run()
+inspect(saved[0])
+print('with traceback',type(refs[0]()).__name__)
+saved.clear()
+print('released',type(refs[0]()).__name__)
+gc.collect()
+print('collected',type(refs[0]()).__name__)

@@ -1,0 +1,46 @@
+# A failing firstiter whose error's class has a metaclass with `__subclasscheck__`: the exception is made once, where it
+# is raised, and letting it pass asks the class nothing.
+# Run as `prog ref` under CPython and `prog model` on the reference model; the two outputs are compared whole
+# (refmodel/tests/test_async_generator_cleanup.py; review A179).
+"""Count Python callbacks made by raising an already-instantiated exception."""
+import sys, warnings
+warnings.simplefilter("ignore",DeprecationWarning)
+model=sys.argv[1]=='model'
+if model:
+    from refmodel.objects import Heap,AsyncGenHooks,RefAsyncGenerator,incref,decref
+    heap=Heap()
+    hooks=AsyncGenHooks(heap,None)
+    setter=hooks.set_hooks
+else: setter=sys.set_asyncgen_hooks
+class Unexpected(Exception): pass
+class Meta(type):
+    def __subclasscheck__(cls,sub):
+        visits.append(sub.__name__)
+        if len(visits)>limit: raise Unexpected
+        return True
+class Failure(Exception,metaclass=Meta): pass
+def first(g):
+    raise error
+async def stream():
+    yield 1
+setter(first,None)
+for method in ('close','send','next','throw','three'):
+    for limit in (1,2,9):
+        visits=[]
+        error=Failure()
+        if model:
+            g=RefAsyncGenerator(hooks,None,None,qualname='stream')
+            incref(g)
+        else: g=stream()
+        try:
+            if method=='close': g.aclose()
+            elif method=='send': g.asend(None)
+            elif method=='next': g.__anext__()
+            elif method=='throw': g.athrow(ValueError())
+            else: g.athrow(ValueError,ValueError(),None)
+        except BaseException as e:
+            print(method,limit,type(e).__name__,e is error,'checks',*visits)
+        if model:
+            decref(g)
+            assert not heap.gc.tracked
+setter(None,None)

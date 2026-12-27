@@ -1,0 +1,74 @@
+"""Firstiter saves its own traceback. No frame attribute is needed for the lifetime test."""
+import sys,gc,warnings,weakref
+gc.disable()
+warnings.simplefilter('ignore',DeprecationWarning)
+model=sys.argv[1]=='model'
+if model:
+    from refmodel.objects import Heap,AsyncGenHooks,RefAsyncGenerator,incref,decref
+    heap=Heap()
+    hooks=AsyncGenHooks(heap,None)
+    setter=hooks.set_hooks
+else: setter=sys.set_asyncgen_hooks
+def log(k): events.append(k+'-'+type(sys.exception()).__name__)
+class Oops(Exception): pass
+class Caller(Exception): pass
+class Local:
+    def __init__(self,k): self.k=k
+    def __del__(self): log(self.k)
+def first(g):
+    del g
+    token=Local('hook')
+    try: raise kind
+    except BaseException as e:
+        saved.append(e.__traceback__)
+        if not success: raise
+async def stream():
+    yield 1
+def run():
+    token=Local('local')
+    refs.append(weakref.ref(token))
+    if model:
+        g=RefAsyncGenerator(hooks,None,None,qualname='stream')
+        incref(g)
+    else: g=stream()
+    setter(first,None)
+    try:
+        if method=='close': d=g.aclose()
+        elif method=='send': d=g.asend(None)
+        elif method=='next': d=g.__anext__()
+        elif method=='throw': d=g.athrow(ValueError())
+        else: d=g.athrow(ValueError,ValueError(),None)
+    except BaseException as e:
+        log('caught')
+        assert not success and type(e) is kind
+    else:
+        assert success
+        log('made')
+        if model: decref(d)
+        del d
+    setter(None,None)
+    if model:
+        decref(g)
+        assert not heap.gc.tracked
+    del g
+warnings.showwarning=lambda msg,cat,*a,**kw:log(cat.__name__)
+warnings.simplefilter('always',RuntimeWarning)
+def inspect_only():
+    f=saved[0].tb_frame
+    while f is not None:
+        events.append(f.f_code.co_name)
+        f=f.f_back
+for method in ('close','next','send','throw','three'):
+    for success in (False,True):
+        for kind in (Oops,StopIteration):
+            events,saved,refs=[],[],[]
+            try: raise Caller
+            except Caller: run()
+            log('return')
+            events.append(type(refs[0]()).__name__)
+            if len(sys.argv)>2: inspect_only()
+            saved.clear()
+            log('cleared')
+            assert refs[0]() is None
+            gc.collect()
+            print(method,success,kind.__name__,*events)

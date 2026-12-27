@@ -1,0 +1,54 @@
+# A finaliser that fails when its asynchronous generator is dropped: what the reporter's saved error, or its traceback
+# alone, keeps alive. gen_finalize holds the finaliser in no Python frame, so it goes with the generator, whatever the
+# reporter saves. Run as `prog ref` under CPython and `prog model` on the reference model; the two outputs are compared
+# whole (refmodel/tests/test_async_generator_cleanup.py; review A177).
+import gc,sys
+from refmodel.objects import AsyncGenHooks, Heap, RefAsyncGenerator, incref, decref
+gc.disable()
+model=sys.argv[1]=='model'
+def log(*what): print(*what,type(sys.exception()).__name__)
+class Boom(BaseException):
+    def __del__(self): log('drop error')
+class Mark:
+    def __init__(self,name): self.name=name
+    def __del__(self): log('drop',self.name)
+def final(g):
+    del g
+    raise Boom
+class Last(Mark):
+    __call__=staticmethod(final)
+def report(error):
+    log('report',type(error).__name__)
+    if keep=='tb': saved.append(error.__traceback__)
+    if keep=='error': saved.append(error)
+async def stream(token):
+    yield 1
+sys.unraisablehook=lambda event:report(event.exc_value)
+hooks=AsyncGenHooks(Heap(),lambda err,p,g:report(err))
+setter=hooks.set_hooks if model else sys.set_asyncgen_hooks
+def run():
+    token=Mark('local')
+    setter(None,Last('last'))
+    if model:
+        g=RefAsyncGenerator(hooks,Mark('frame'),None,qualname='stream')
+        incref(g)
+    else: g=stream(Mark('frame'))
+    d=g.__anext__()
+    try: d.send(None)
+    except StopIteration: pass
+    if model: decref(d)
+    del d
+    setter(None,None)
+    log('drop generator')
+    if model: decref(g)
+    del g
+    log('return')
+for keep in ('none','error','tb'):
+    print(keep)
+    saved=[]
+    run()
+    print('clear')
+    saved.clear()
+    print('collect')
+    gc.collect()
+    print('end')

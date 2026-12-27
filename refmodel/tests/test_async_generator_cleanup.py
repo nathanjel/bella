@@ -12,11 +12,12 @@ import weakref
 from collections.abc import Callable
 from itertools import product
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
+from refmodel import objects
 from refmodel.collector import collect
 from refmodel.objects import (
-    AsyncGenHooks, Heap, RefAsyncGenerator, RefClass, RefDict, RefObject, decref, incref, weak_ref,
+    AsyncGenHooks, Heap, ModelError, RefAsyncGenerator, RefClass, RefDict, RefObject, decref, incref, weak_ref,
 )
 
 
@@ -417,15 +418,23 @@ def callbacks(model: bool, program: str) -> None:
 def handled(model: bool, counted: bool) -> None:
     """What sys.exception() shows to firstiter's destructor, to the destructor of a finaliser's result and to the report
     of a failing finaliser, outside a handler and inside one: the C releases firstiter and reports the finaliser's
-    error with the error pending and in no handler of its own (review A174)."""
+    error with the error pending and in no handler of its own (review A174). And the chain of a hook's error: the C lets
+    it pass with the context it was raised with, also where that is not the exception the caller handles (review A177)."""
     heap = Heap()
-    state = {"fail": False}
+    state: dict[str, object] = {"fail": False}
+
+    def chain(error: BaseException | None) -> str:
+        names = []
+        for _ in range(3):
+            names.append(type(error).__name__)
+            error = error.__context__ if error is not None else None
+        return " ".join(names)
 
     def seen() -> str:
         return type(sys.exception()).__name__
 
     def reported(error: BaseException | None) -> None:
-        print("report", type(error).__name__, seen())
+        print("report", chain(error), "seen", seen())
 
     hooks = AsyncGenHooks(heap, lambda exc, prefix, gen: reported(exc))
 
@@ -439,8 +448,17 @@ def handled(model: bool, counted: bool) -> None:
 
     def callback(g: Any) -> None:
         setter(None, None)
+        if state["fail"] == "old":               # an error that the exception the caller handles has as its context,
+            try:                                 # raised where the chain of the handled one does not reach the caller's
+                raise KeyError
+            except KeyError as inner:
+                inner.__context__ = None
+                raise cast(BaseException, state["old"])  # noqa: B904 (the implicit chain is what is observed)
         if state["fail"]:
-            raise LookupError
+            try:
+                raise KeyError
+            except KeyError:
+                raise StopIteration if state["fail"] == "stop" else LookupError  # noqa: B904 (the implicit chain is what is observed)
 
     class First:
         __call__ = staticmethod(callback)
@@ -460,7 +478,10 @@ def handled(model: bool, counted: bool) -> None:
     def last(g: Any) -> Any:
         print("last", seen())
         if state["fail"]:
-            raise LookupError
+            try:
+                raise KeyError
+            except KeyError:
+                raise StopIteration if state["fail"] == "stop" else LookupError  # noqa: B904 (the implicit chain is what is observed)
         return Result()
 
     setter = hooks.set_hooks if model else sys.set_asyncgen_hooks
@@ -474,8 +495,9 @@ def handled(model: bool, counted: bool) -> None:
         g = make()
         try:
             d = g.__anext__()
-        except LookupError:
-            print("caught", seen())
+        except (LookupError, StopIteration) as error:
+            print("caught", seen(), "chain", chain(error))
+            del error
             d = g.__anext__()
         try:
             d.send(None)
@@ -500,7 +522,7 @@ def handled(model: bool, counted: bool) -> None:
         print("after", seen())
 
     for attempt in (first_use, finalised):
-        for state["fail"] in (False, True):
+        for state["fail"] in (False, True, "stop"):   # a StopIteration cannot go the way other errors go in the model
             print(attempt.__name__, "outside", state["fail"])
             attempt()
             try:
@@ -508,6 +530,19 @@ def handled(model: bool, counted: bool) -> None:
             except ValueError:
                 print(attempt.__name__, "inside", state["fail"])
                 attempt()
+    old = LookupError()
+    state["fail"], state["old"] = "old", old
+    try:
+        try:
+            raise old
+        except LookupError:
+            raise ValueError  # noqa: B904 (the implicit chain is what is observed)
+    except ValueError as outer:
+        print("first_use inside old")
+        first_use()
+        print("outer", type(outer.__context__).__name__, outer.__context__ is old)
+    del old
+    state["old"] = None
     assert not heap.gc.tracked
 
 
@@ -579,9 +614,117 @@ def test_hook_results() -> None:
 
 def test_handled_exception() -> None:
     expected = trace("handled", "cpython")
-    assert len(expected) == 26 and "report LookupError ValueError" in expected, expected
+    assert len(expected) == 44 and "report LookupError KeyError ValueError seen ValueError" in expected, expected
+    assert "caught LookupError chain LookupError KeyError ValueError" in expected and "outer LookupError True" in expected
+    assert "caught StopIteration chain StopIteration KeyError ValueError" in expected
     assert expected == trace("handled", "model")
     assert expected == trace("handled-counted", "model")
+
+
+def program(name: str, engine: str) -> list[str]:
+    root = Path(__file__).resolve().parents[2]
+    result = subprocess.run(
+        [sys.executable, "-P", "-s", str(Path(__file__).with_name(name)), engine],
+        cwd=root, env=dict(os.environ, PYTHONHASHSEED="0", PYTHONPATH=str(root)),
+        capture_output=True, text=True,
+    )
+    assert result.returncode == 0 and not result.stderr, result.stderr
+    return result.stdout.splitlines()
+
+
+HOOK_FAILURES = (
+    ("hook_failure_lifetimes.txt", 123), ("hook_report_lifetimes.txt", 33), ("hook_error_contexts.txt", 6),
+    ("hook_error_retained.txt", 4), ("hook_error_normalize.txt", 15), ("hook_error_graphs.txt", 2770),
+    ("hook_failure_lives.txt", 172), ("hook_argument_ownership.txt", 6), ("hook_saved_exception.txt", 20),
+    ("hook_saved_traceback.txt", 20), ("hook_stop_normalize.txt", 15), ("hook_error_remade.txt", 40),
+    ("hook_reentry.txt", 638), ("hook_throw_arguments.txt", 12), ("hook_destructor_clears.txt", 48),
+    ("hook_destructor_saves.txt", 16), ("hook_throw_warning.txt", 2), ("hook_throw_methods.txt", 96),
+    ("hook_argument_owners.txt", 60), ("hook_saved_frames.txt", 36), ("hook_callable_shapes.txt", 18),
+)
+
+
+def test_hook_failures() -> None:
+    """A failing hook, as programs four reviews wrote (A177, A179, A181, A183): what the saved error or its traceback alone
+    keeps alive (the model's own frames held the argument, the cached finaliser and a failing finaliser, where the C has
+    no frame), that the error goes on as it was raised (its chain, its class never asked, an attribute named
+    `__context__` on its class never read, a StopIteration like any other), and that an exception or a traceback the
+    hook itself saves keeps the caller's frame as long as it does under CPython, also when the hook succeeds."""
+    for name, lines in HOOK_FAILURES:
+        expected = program(name, "ref")
+        assert len(expected) == lines, (name, len(expected))
+        assert expected == program(name, "model"), name
+
+
+def switched(replace: bool) -> None:
+    heap = Heap()
+    hooks = AsyncGenHooks(heap, lambda exc, prefix, gen: report(exc, prefix))
+    calls: list[str] = []
+
+    def old(gen: RefAsyncGenerator) -> None:
+        calls.append("old")
+
+    def new(gen: RefAsyncGenerator) -> None:
+        calls.append("new")
+
+    def switching(v: Any) -> None:
+        taken(v)
+        if v is old:
+            hooks.set_hooks(new if replace else None, None)
+
+    hooks.set_hooks(old, None)
+    gen = RefAsyncGenerator(hooks, None, cast(Any, None), qualname="stream")
+    incref(gen)
+    taken = objects.incref
+    objects.incref = switching
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            decref(gen.aclose())
+    finally:
+        objects.incref = taken
+    assert calls == ["old"], (replace, calls)
+    assert hooks.firstiter is (new if replace else None)
+    decref(gen)
+    hooks.set_hooks(None, None)
+    assert not heap.gc.tracked
+
+
+def test_hook_is_read_once() -> None:
+    """The C reads firstiter once and holds it: hooks set between that read and the call do not change which hook runs
+    (review A183). They are set here at the first moment a program's code could run after the read, when the count
+    of the call has just been taken."""
+    switched(False)
+    switched(True)
+
+
+def test_release_error_is_reported() -> None:
+    """A consistency error of the model's met when the reference of firstiter's call is given back cannot be raised
+    there, in a destructor of the host: the host reports it, once, as an error ignored in a destructor, and the tests
+    that run a program take anything on stderr for a failure (reviews A183 and A184). The fault is made here by a hook
+    that gives the call's reference back itself."""
+    heap = Heap()
+    hooks = AsyncGenHooks(heap, lambda exc, prefix, gen: report(exc, prefix))
+
+    class Consumed(RefObject):
+        def __call__(self, gen: RefAsyncGenerator) -> None:
+            hooks.set_hooks(None, None)
+            decref(self)
+
+    hook = Consumed(RefClass("First", heap=heap, static=True))
+    incref(hook)
+    hooks.set_hooks(cast(Any, hook), None)
+    decref(hook)
+    gen = RefAsyncGenerator(hooks, None, cast(Any, None), qualname="stream")
+    incref(gen)
+    seen: list[object] = []
+    reporter, sys.unraisablehook = sys.unraisablehook, lambda event: seen.append(event.exc_type)
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            decref(gen.aclose())
+    finally:
+        sys.unraisablehook = reporter
+    assert seen == [ModelError], seen
 
 
 if __name__ == "__main__":
@@ -595,6 +738,9 @@ if __name__ == "__main__":
         test_hook_setters()
         test_hook_results()
         test_handled_exception()
+        test_hook_failures()
+        test_hook_is_read_once()
+        test_release_error_is_reported()
     elif sys.argv[1] in ("setters", "lifetimes", "host", "counted"):
         callbacks(sys.argv[2] == "model", sys.argv[1])
     elif sys.argv[1] in ("handled", "handled-counted"):
