@@ -1,0 +1,51 @@
+import sys
+import traceback
+import warnings
+
+def check(label, result):
+    if mode == label:
+        raise KeyError
+    return result
+
+class Token:
+    def __init__(self, label):
+        self.label = label
+    def __await__(self):
+        if mode == self.label + 'throw':
+            yield 'park'
+        return check(self.label + 'await', 1)
+
+class Source:
+    def __init__(self, label):
+        self.label = label
+        self.done = False
+    def __aiter__(self):
+        return check(self.label + 'get', self)
+    def __anext__(self):
+        if self.done:
+            raise StopAsyncIteration
+        self.done = True
+        if mode == self.label + 'invalid':
+            return 42
+        return check(self.label + 'next', Token(self.label))
+
+def report(e):
+    tb = e.__traceback__
+    lines = []
+    while tb is not None:
+        lines.append(tb.tb_lineno)
+        tb = tb.tb_next
+    print(type(e).__name__, [(t.name, t.lineno) for t in traceback.extract_tb(e.__traceback__)], lines)
+
+DEFINITIONS
+
+def drive(c):
+    try:
+        c.send(None)
+        c.throw(ValueError())
+    except StopIteration:
+        print("done")
+    except Exception as e:
+        report(e)
+
+RUNS

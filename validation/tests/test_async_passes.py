@@ -338,3 +338,116 @@ def test_async_generator_folded_exit(head: str) -> None:
                          replace(branch, body=tuple(s for s in branch.body if s != reset))):
         bad = replace(region, finalbody=(*region.finalbody[:-1], wrong_branch))
         assert control._hot_with_exit(prior, bad, hidden) is None
+
+
+def test_async_genexpr() -> None:
+    from pipeline.l4 import body as B
+    from validation import operations
+    from validation.tests.test_unit_plan import change, plan, reject
+
+    pair_ = plan("def make(xs): return (x async for x in xs)")
+    inp, unit = pair_
+    _, outer, gen = unit.functions
+    caller, _ = inp.controls[outer.key]
+    src, control_plan = inp.controls[gen.key]
+    machine = control_plan.machine
+    assert machine and gen.frame.names == (".0", "x")
+    # GET_AITER belongs in the caller, never on a resume path.
+    rows = caller.operations.rows
+    path, = (p for p, r in rows.items() if r.helper.name == "ASYNC_ITER")
+    assert all(r.helper.name != "ASYNC_ITER" for r in src.operations.rows.values())
+    with pytest.raises(operations.InvalidOperation):
+        operations.check(caller.context, replace(caller.operations, rows=rows | {path: replace(rows[path], args=())}))
+
+    # Both suspensions keep the same iterator across a transfer to the caller.
+    turn, item = machine.points.values()
+    assert turn.delegate and turn.delegate.install[0].kind == "install-anext"
+    assert not item.delegate and turn.live == item.live and turn.live
+    for site, point in machine.points.items():
+        bad = replace(machine, points=machine.points | {site: replace(point, live=())})
+        with pytest.raises(control.InvalidControl):
+            control.check(src, replace(control_plan, machine=bad))
+    storage = src.context.layout
+    damaged = replace(storage, generator=tuple(x for x in storage.generator if x not in turn.live))
+    with pytest.raises(layout.InvalidLayout):
+        layout.check(src.context.code, damaged, frozenset(), layout.CodePaths(inp.module.code))
+
+    # A synchronous yield, a lost end edge, or exposing the iterator is wrong.
+    steps = gen.body.steps
+    for kind in ("yield-async", "break"):
+        i = next(i for i, step in enumerate(steps) if isinstance(step, B.Action) and step.kind == kind)
+        body = B.Body((*steps[:i], *steps[i+1:]))
+        reject(pair_, change(unit, gen, replace(gen, body=body)))
+    reject(pair_, change(unit, gen, replace(gen, record=replace(gen.record, positional=2))))
+
+
+@pytest.mark.parametrize("expr", [
+    "[await f(x) async for x in xs]",
+    "{x async for x in xs if await f(x)}",
+    "{await f(x): await f(x) async for x in xs}",
+])
+def test_suspending_comprehension(expr: str) -> None:
+    from pipeline.l4 import body as B
+    from validation.tests.test_unit_plan import change, plan, reject
+
+    built = plan(f"async def work(xs, f, x): return {expr}")
+    inp, unit = built
+    _, fn = unit.functions  # no helper frame
+    src, dispatch = inp.controls[fn.key]
+    machine = dispatch.machine
+    assert machine and fn.frame.names == ("xs", "f", "x")
+    assert [p.delegate.install[0].kind for p in machine.points.values() if p.delegate] == [
+        "install-anext", *(["install-await"] * expr.count("await"))]
+    for site, point in machine.points.items():
+        assert point.live and point.label.parents
+        for wrong in (replace(point, live=()), replace(point, label=replace(point.label, parents=()))):
+            damaged = replace(machine, points=machine.points | {site: wrong})
+            with pytest.raises(control.InvalidControl):
+                control.check(src, replace(dispatch, machine=damaged))
+
+    storage = src.context.layout
+    result, = (n for n in storage.stack if n.startswith("_res"))
+    assert result in storage.generator
+    bad = replace(storage, generator=tuple(n for n in storage.generator if n != result))
+    with pytest.raises(layout.InvalidLayout):
+        layout.check(src.context.code, bad, frozenset(), layout.CodePaths(inp.module.code))
+
+    # Lose the shadow slot, the exhaustion edge, or installation of an await.
+    frame = replace(fn.frame, slots=fn.frame.slots[:3])
+    reject(built, change(unit, fn, replace(fn, frame=frame)))
+    steps = fn.body.steps
+    for kind in ("install-anext", "break", "install-await"):
+        i = next(i for i, step in enumerate(steps) if isinstance(step, B.Action) and step.kind == kind)
+        body = B.Body((*steps[:i], *steps[i+1:]))
+        reject(built, change(unit, fn, replace(fn, body=body)))
+
+
+def test_comprehension_cell() -> None:
+    from pipeline.l4.operations import H
+    from validation import operations
+    from validation.tests.test_unit_plan import plan
+
+    inp, unit = plan("async def work(xs): return [lambda: x async for x in xs]")
+    src, _ = inp.controls[unit.functions[1].key]
+    rows = src.operations.rows
+    path, = (p for p, r in rows.items() if r.helper.name == "MAKE_CELL")
+    with pytest.raises(operations.InvalidOperation):
+        operations.check(src.context, replace(src.operations, rows=rows | {path: replace(rows[path], helper=H.ASYNC_ITER)}))
+
+
+def test_comprehension_private_read() -> None:
+    from pipeline.l4.operations import Arg, H
+    from validation import operations
+    from validation.tests.test_unit_plan import plan
+
+    inp, unit = plan("async def work(xs): return [lambda: y async for x in xs if y for y in [1]]")
+    src, _ = inp.controls[unit.functions[1].key]
+    rows = src.operations.rows
+    path, = (p for p, r in rows.items() if r.helper is H.DEREF)
+    row = rows[path]
+    slot, name, free = row.args
+    assert (name, free) == (Arg("text", "y"), Arg("false"))
+    for args in ((slot, name, Arg("true")), (slot, Arg("text", "x"), free)):
+        damaged = replace(row, args=args)
+        with pytest.raises(operations.InvalidOperation):
+            operations.check(src.context, replace(src.operations, rows=rows | {path: damaged}))

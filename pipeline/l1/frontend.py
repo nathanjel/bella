@@ -2048,19 +2048,22 @@ def desugar_chained_compare(tree: ast.Module) -> ast.Module:
     return _as_module(ast.fix_missing_locations(_ChainedCompare().visit(tree)))
 
 
+def _suspends(part: ast.AST) -> bool:
+    if isinstance(part, ast.Await) or isinstance(part, ast.comprehension) and part.is_async:
+        return True
+    if isinstance(part, ast.GeneratorExp):
+        return _suspends(part.generators[0].iter)
+    if isinstance(part, ast.Lambda):
+        return _suspends(part.args)
+    return any(_suspends(child) for child in ast.iter_child_nodes(part))
+
+
 def async_comprehension(node: ast.ListComp | ast.SetComp | ast.DictComp | ast.GeneratorExp) -> bool:
-    outer = node.generators[0].iter
-
-    def suspends(part: ast.AST) -> bool:
-        if part is outer:
-            return False
-        if isinstance(part, ast.Await) or isinstance(part, ast.comprehension) and part.is_async:
-            return True
-        if isinstance(part, ast.GeneratorExp) and part is not node:
-            return suspends(part.generators[0].iter)
-        return any(suspends(child) for child in ast.iter_child_nodes(part))
-
-    return suspends(node)
+    first, *rest = node.generators
+    # symtable_handle_comprehension visits the first iterable in the parent.
+    return (bool(first.is_async) or _suspends(first.target) or any(map(_suspends, first.ifs))
+            or any(map(_suspends, rest)) or any(_suspends(child) for child in ast.iter_child_nodes(node)
+                                               if isinstance(child, ast.expr)))
 
 
 def _async_stop(what: str, line: int, operand: ast.expr) -> ast.expr:
@@ -2079,12 +2082,16 @@ class _With(ast.NodeTransformer):
 
     def visit_AsyncFor(self, node: ast.AsyncFor) -> ast.For:
         self.generic_visit(node)
+        return self.async_loop(node, acquired=False)
+
+    @staticmethod
+    def async_loop(node: ast.AsyncFor, *, acquired: bool) -> ast.For:
         # Only the turn lies inside END_ASYNC_FOR. Move the result into the
         # user's target outside that region, even if the target is an unpack.
         item = _tmp("aitem")
         target = _copy_loc(ast.Name(item, ast.Store()), node)
         bind = _copy_loc(ast.Assign([node.target], ast.Name(item, ast.Load())), node.target)
-        start = _copy_loc(ast.Call(_intrinsic("async_iter"), [node.iter], []), node.iter)
+        start = node.iter if acquired else _copy_loc(ast.Call(_intrinsic("async_iter"), [node.iter], []), node.iter)
         loop = _copy_loc(ast.For(target, start, [bind, *node.body], node.orelse), node)
         loop.bella_async = True  # type: ignore[attr-defined]
         return loop
@@ -2342,11 +2349,11 @@ class _Comprehensions(ast.NodeTransformer):
       the function at the expression, before evaluating the iterable (RL-1433). A while test
       can reach it many times, a short-circuited operand never. The function is named
       <genexpr>, with CPython's qualname. CPython 3.15 calls it with the iterable, which stays the code's
-      local `.0` for the generator's life, and the code calls GET_ITER itself before the
+      local `.0` for the generator's life, and the code calls GET_ITER or GET_AITER itself before the
       generator is made: the iterator is on the frame's stack, never a variable. So the helper
       takes the iterable and, as a second parameter of the compiler's own, the iterator, which
-      the loop takes out of its variable when it starts (resolve.moved_on_use); the intrinsic
-      `genexpr` calls iter() and the helper (RL-488);
+      the loop takes out of its variable when it starts (resolve.moved_on_use); the factory
+      acquires the iterator and calls the helper (RL-488);
     * a walrus target binds in the containing scope (PEP 572): the helper declares it nonlocal
       (global at module level) and the containing function binds it; in a class body it is a
       SyntaxError, as in CPython.
@@ -2433,10 +2440,9 @@ class _Comprehensions(ast.NodeTransformer):
             raise L.Unsupported("unpacking in a comprehension (PEP 798, new in 3.15) is [P2+]")
         # An await inside the helper also makes the comprehension asynchronous.
         # The outer iterator expression alone executes in the enclosing frame.
-        if async_comprehension(node):
-            first = node.generators[0]
-            what = "async generator expression (async comprehension)" if kind == "genexp" else "async comprehension"
-            first.iter = _async_stop(what, node.lineno, first.iter)
+        asynchronous = async_comprehension(node)
+        first = node.generators[0]
+        suspend_call = asynchronous or _suspends(first.iter)
         # The outermost loop's iterator comes in as a parameter. A generator expression has a parameter before it, the
         # iterable (its `.0`). Each loop takes the iterator out of its variable when it starts (resolve.moved_on_use): in
         # CPython the iterator is a value of the frame's stack, so it goes when the loop ends, before the variables (RL-488;
@@ -2473,6 +2479,14 @@ class _Comprehensions(ast.NodeTransformer):
                 inner = [_copy_loc(ast.If(test=cond, body=inner, orelse=[]), cond)]
             is_outer = i == len(node.generators) - 1
             iterable = _copy_loc(ast.Name(id=held, ctx=ast.Load()), gen.iter) if is_outer else gen.iter
+            if gen.is_async:
+                # The outer loop receives the iterator already on the stack. Inner
+                # loops perform GET_AITER on each entry, even for a singleton.
+                # GET_ANEXT, its await and END_ASYNC_FOR have the location of
+                # the whole comprehension. GET_AITER keeps the iterable's.
+                loop = _copy_loc(ast.AsyncFor(gen.target, iterable, inner, []), node)
+                inner = [_With.async_loop(loop, acquired=is_outer)]
+                continue
             # codegen_comprehension_generator assigns an inner singleton directly. In particular,
             # a setter that discards the item releases it before the filters or the body (RL-1370).
             if (isinstance(iterable, (ast.List, ast.Tuple)) and len(iterable.elts) == 1
@@ -2514,32 +2528,36 @@ class _Comprehensions(ast.NodeTransformer):
             if not hasattr(st, "lineno"):        # the loop and what is in it have their own positions (RL-880)
                 ast.copy_location(st, node)
             ast.fix_missing_locations(st)
-        fn = ast.FunctionDef(
+        definition = ast.AsyncFunctionDef if asynchronous else ast.FunctionDef
+        fn = definition(
             name="<genexpr>" if kind == "genexp" else fname,
             args=ast.arguments(posonlyargs=[], args=[ast.arg(arg=arg), *([ast.arg(arg=held)] if kind == "genexp" else [])],
                                kwonlyargs=[], kw_defaults=[], defaults=[]),
             body=_hoist(body, "function", frozenset(declared_global), module_frame=frame),   # comprehensions in the element, conditions or inner loops
             decorator_list=[], returns=None, type_params=[])
-        fn.bella_store = fname  # type: ignore[attr-defined]
+        fn.bella_store = fname  # type: ignore[union-attr]
         if kind == "genexp":
-            fn.bella_public = {arg: ".0"}  # type: ignore[attr-defined]  # the name CPython's code object and locals() have for it
-        fn.bella_inlined = kind != "genexp"  # type: ignore[attr-defined]
-        fn.bella_module_frame = frame  # type: ignore[attr-defined]
-        fn.bella_qualname = getattr(node, "bella_qualname", None)  # type: ignore[attr-defined]
+            fn.bella_public = {arg: ".0"}  # type: ignore[union-attr]  # the name CPython's code object and locals() have for it
+        fn.bella_inlined = kind != "genexp"  # type: ignore[union-attr]
+        fn.bella_module_frame = frame  # type: ignore[union-attr]
+        fn.bella_qualname = getattr(node, "bella_qualname", None)  # type: ignore[union-attr]
         if declared_nonlocal:
-            fn.bella_enclosing_binds = declared_nonlocal  # type: ignore[attr-defined]
+            fn.bella_enclosing_binds = declared_nonlocal  # type: ignore[union-attr]
             if self.through == "annotation":     # bound in the function around the annotation scope, free in the scope between
-                fn.bella_binds_through = True  # type: ignore[attr-defined]
+                fn.bella_binds_through = True  # type: ignore[union-attr]
         self.hoisted.append(ast.fix_missing_locations(_copy_loc(fn, node)))
-        if kind == "genexp":                     # genexpr(helper, iterable): helper(iterable, iter(iterable))
+        if kind == "genexp":
+            # Only the first clause chooses the acquisition protocol. An await
+            # or async for further in may still make the helper asynchronous.
+            factory = "async_genexpr" if first.is_async else "genexpr"
             return ast.fix_missing_locations(_copy_loc(ast.Call(
-                func=_intrinsic("genexpr"), args=[ast.Name(id=fname, ctx=ast.Load()), outer_iter], keywords=[]), node))
-        # GET_ITER at the outermost iterable's position, where its error is reported (RL-1160)
-        get_iter = _copy_loc(ast.Call(func=_intrinsic("iter"), args=[outer_iter], keywords=[]), node.generators[0].iter)
-        return ast.fix_missing_locations(_copy_loc(ast.Call(
-            func=ast.Name(id=fname, ctx=ast.Load()),
-            args=[get_iter],
-            keywords=[]), node))
+                func=_intrinsic(factory), args=[ast.Name(id=fname, ctx=ast.Load()), outer_iter], keywords=[]), node))
+        # Acquire before installing the comprehension's private bindings.
+        acquire = _intrinsic("async_iter" if first.is_async else "iter")
+        get_iter = _copy_loc(ast.Call(func=acquire, args=[outer_iter], keywords=[]), first.iter)
+        call = ast.Call(func=ast.Name(id=fname, ctx=ast.Load()), args=[get_iter], keywords=[])
+        call.bella_suspending = suspend_call  # type: ignore[attr-defined]
+        return ast.fix_missing_locations(_copy_loc(call, node))
 
 
 def _hoist(stmts: list[ast.stmt], scope: str = "module", globals_: frozenset[str] = frozenset(), through: str = "",
@@ -2583,11 +2601,11 @@ def _hoist(stmts: list[ast.stmt], scope: str = "module", globals_: frozenset[str
     obligations=(
         Obligation("semantics", "Preserve bindings and evaluation order through await, async generator yields and P-1 async refusals."),
         Obligation("wf", "output contains no ListComp, SetComp, DictComp or GeneratorExp node"),
-        Obligation("semantics", "the outermost iterable is evaluated (and iter() called) in the enclosing scope before the loop; the helper is defined in the comprehension's own scope so it sees that scope's names; loop variables do not leak (PEP 709 observable behaviour); elements added in order, a dict's key before its value; a generator expression is a generator named <genexpr> that holds its iterable as `.0` and whose iterator is the loop's alone (3.15); walrus targets bind in the containing scope (PEP 572)"),
+        Obligation("semantics", "the outermost iterable is evaluated (and GET_ITER or GET_AITER performed) in the enclosing scope before the loop; the helper is defined in the comprehension's own scope so it sees that scope's names; loop variables do not leak (PEP 709 observable behaviour); elements added in order, a dict's key before its value; a generator expression is a synchronous or asynchronous generator named <genexpr> that holds its iterable as `.0` and whose iterator is the loop's alone (3.15); walrus targets bind in the containing scope (PEP 572)"),
         Obligation("terminates", "one helper per comprehension"),
     ),
     discharge=Discharge.TESTED, status="tested",
-    evidence=("pipeline/tests/test_async_define.py", "pipeline/tests/test_l1_forms.py", "conformance/cases/C-3-14", "make eval1-corpus", "make targets-eval1", "make compiled-corpus"),
+    evidence=("pipeline/tests/test_async_comprehensions.py", "pipeline/tests/test_async_genexpr.py", "pipeline/tests/test_async_define.py", "pipeline/tests/test_l1_forms.py", "conformance/cases/C-3-14", "make eval1-corpus", "make targets-eval1", "make compiled-corpus"),
 ))
 def desugar_listcomp(tree: ast.Module) -> ast.Module:
     tree.body = _hoist(tree.body, "module", module_frame=True)
@@ -3121,7 +3139,7 @@ class _ToL1:
                          for a in e.args)
             plain = isinstance(e.func, ast.Attribute) and isinstance(e.func.value, ast.Name) and e.func.value.id in self.imported
             return L.Call(self.call_line(e), self.expr(e.func), args, tuple((k.arg, self.expr(k.value)) for k in e.keywords),
-                          plain=plain)
+                          plain=plain, suspending=bool(getattr(e, "bella_suspending", False)))
         if isinstance(e, ast.Lambda):
             return self.lambda_(e)
         if isinstance(e, ast.Await):

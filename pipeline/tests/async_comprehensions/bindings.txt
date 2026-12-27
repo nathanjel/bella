@@ -1,0 +1,32 @@
+class Token:
+    def __init__(self,x): self.x=x
+    def __await__(self):
+        yield 'pause'
+        return self.x
+
+async def stream():
+    yield 1
+    yield 2
+
+async def work():
+    x = 70
+    y = 55
+    print([locals()["x"] for x in await Token([1, 2])], x)
+    print([[(x,y,locals()["x"],locals()["y"]) for y in [4]] async for x in stream()])
+    print([[x for x in [x, x]] async for x in stream()])
+    print([[u := x + y async for y in stream()] for x in [2,3]], u)
+    print([(lambda: x)() async for x in stream()], x)
+    rows = []
+    for i in [3, 5]:
+        rows.append([lambda: x for x in [i] if await Token(True)])
+    print(x, [[f() for f in row] for row in rows])
+    print([x async for x in (y async for y in stream())])
+    try:
+        [1 // (x-1) async for x in stream()]
+    except Exception as exc:
+        print(locals()['x'], type(exc).__name__)
+
+c=work()
+try:
+    while True: print(c.send(None))
+except StopIteration: print("end")

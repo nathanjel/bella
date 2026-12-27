@@ -1,0 +1,24 @@
+async def source():
+    yield 1
+async def work():
+    y = 41
+    def read(): return y
+    try:
+        [lambda: y async for x in source() if not print("before", "y" in locals(), read()) if y for y in [4]]
+    except NameError as exc:
+        print(type(exc).__name__, exc.name, type(exc.__context__).__name__, locals().get("y"), read())
+    del y
+    try:
+        [lambda: y async for x in source() if y for y in [4]]
+    except NameError as exc:
+        print(type(exc).__name__, exc.name, type(exc.__context__).__name__, "y" in locals())
+    try: read()
+    except NameError as exc: print(type(exc).__name__, exc.name, type(exc.__context__).__name__)
+    for z in [1,2]:
+        print([(y, (lambda: y)(), locals().get("y")) async for y in source()])
+    try:
+        [lambda: y async for a in source() if [y async for x in source()] for y in [1]]
+    except NameError as exc:
+        print(type(exc).__name__, exc.name, type(exc.__context__).__name__)
+try: work().send(None)
+except StopIteration: pass

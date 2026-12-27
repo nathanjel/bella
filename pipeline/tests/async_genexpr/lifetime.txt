@@ -1,0 +1,42 @@
+class Item:
+    def __init__(self, label):
+        self.label = label
+        print("make", label)
+    def __del__(self):
+        print("drop", self.label)
+
+class Source(Item):
+    def __aiter__(self):
+        return Turns("iterator")
+
+class Turns(Item):
+    i = 0
+    async def __anext__(self):
+        self.i += 1
+        if self.i > 2:
+            raise StopAsyncIteration
+        return Item(self.i)
+
+def make():
+    return (Item("element") async for x in Source("source"))
+
+def step(driver):
+    try:
+        driver.send(None)
+    except (StopIteration, StopAsyncIteration) as exc:
+        print(type(exc).__name__)
+
+for op in ("never", "cold", "drop", "close", "exhaust"):
+    print(op)
+    g = make()
+    print("made")
+    if op not in ("never", "cold"):
+        step(g.__anext__())
+    if op in ("cold", "close"):
+        step(g.aclose())
+    if op == "exhaust":
+        step(g.__anext__())
+        step(g.__anext__())
+    print("delete")
+    del g
+    print("end")

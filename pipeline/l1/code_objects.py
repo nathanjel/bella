@@ -10,9 +10,10 @@ from __future__ import annotations
 import inspect
 import types
 from dataclasses import dataclass
+from opcode import opmap
 from typing import Any
 
-from pipeline.l1.grammar import Refused
+from pipeline.l1.grammar import Refused, Unsupported
 
 
 @dataclass(frozen=True, eq=False)
@@ -35,6 +36,8 @@ def read(obj: Any, name: str, /, *default: Any) -> Any:
     if type(obj) is types.CodeType and type(name) is str and len(default) <= 1:
         body = _body(obj)
         if body is not None:
+            if name == "co_argcount" and obj.co_name == "<genexpr>":
+                return 1  # the helper's second argument is a private stack value
             if name == "co_varnames":
                 return body.varnames
             if name == "co_nlocals":
@@ -90,3 +93,23 @@ def callee(fn: Any) -> Any:
     if fn is getattr:
         return read
     return fn
+
+
+def genexpr_stack(code: types.CodeType) -> types.CodeType:
+    """Keep the iterator on the host stack until first resume (RL-1423).
+
+    An unstarted throw skips even the outermost handler. The host unwinds the
+    stack but keeps the arguments in the traceback, including the iterable .0.
+    Move just the iterator's load before RETURN_GENERATOR, emptying its slot.
+    The store puts it back on normal entry. Instruction offsets outside this
+    prologue stay fixed, including cell setup and all the body's exception edges.
+    """
+    raw = code.co_code
+    start = bytes((opmap["RETURN_GENERATOR"], 0, opmap["POP_TOP"], 0, opmap["RESUME"], 0, opmap["CACHE"], 0))
+    load = bytes((opmap["LOAD_FAST"], 1))
+    store = bytes((opmap["STORE_FAST"], 1))
+    at = raw.find(start + load + store)
+    if at < 0 or at % 2:
+        raise Unsupported("unexpected generator expression prologue")
+    moved = bytes((opmap["LOAD_FAST_AND_CLEAR"], 1)) + start
+    return code.replace(co_code=raw[:at] + moved + raw[at + len(moved):], co_stacksize=max(code.co_stacksize, 2))

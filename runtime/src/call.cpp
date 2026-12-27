@@ -1035,6 +1035,14 @@ Ref function_locals(const Code& code, At at) {
     auto add = [&](const char* name) {
         int where = i < code.frame_slots.size() ? code.frame_slots[i] : -1;
         ++i;
+        // A suspending comprehension can shadow a slot. -2-index points into
+        // the tail of frame_slots at (result, private binding, fallback).
+        // Unwinding sets hidden stack slots to None, normal exit clears them.
+        while (where < -1) {
+            const int* shadow = code.frame_slots.data() + (-2 - where);
+            Obj result = at(shadow[0]);
+            where = result.is_unset() || result == None() ? shadow[2] : shadow[1];
+        }
         if (where < 0) return;
         Obj value = at(where / 2);
         if ((where & 1) != 0 && !value.is_unset()) value = static_cast<Cell*>(value.object())->value;

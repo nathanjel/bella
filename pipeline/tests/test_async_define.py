@@ -49,20 +49,25 @@ def test_async_define(name: str, tmp_path: Path) -> None:
             assert got == want, cmd
 
 
-@pytest.mark.parametrize(("construct", "statement"), [
-    ("async comprehension", "[await manager.__aenter__() for _ in range(1)]"),
-    ("async comprehension", "try: [x async for x in xs]\n        except BaseException: print(1)\n        finally: print(2)"),
-    ("async comprehension", "[x async for x in xs]"),
-    ("async comprehension", "{x async for x in xs}"),
-    ("async comprehension", "{x: x async for x in xs}"),
-    ("async comprehension", "(x async for x in xs)"),
+@pytest.mark.parametrize("statement", [
+    "[await manager.__aenter__() for _ in range(1)]",
+    "try: [x async for x in xs]\n        except BaseException: print(1)\n        finally: print(2)",
+    "[x async for x in xs]",
+    "{x async for x in xs}",
+    "{x: x async for x in xs}",
+    "{await manager.__aenter__() for _ in range(1)}",
+    "{x: await manager.__aenter__() for x in range(1)}",
 ])
-def test_refuse_at_statement(construct: str, statement: str, tmp_path: Path) -> None:
+def test_comprehension_at_statement(statement: str, tmp_path: Path) -> None:
     src = tmp_path / "prog.py"
     src.write_text(f"""from collections.abc import AsyncGenerator, AsyncIterable
-from contextlib import AbstractAsyncContextManager
 
-manager: AbstractAsyncContextManager[object]
+class Manager:
+    async def __aenter__(self) -> int:
+        print("enter")
+        return 2
+
+manager = Manager()
 async def f(go: bool, xs: AsyncIterable[int]) -> None:
     print("entered", go, flush=True)
     if go:
@@ -81,10 +86,10 @@ for go in (False, True):
     except (StopIteration, StopAsyncIteration):
         print("done", flush=True)
 """)
+    want = run([*PY, str(src)])
+    assert want[0] == 0
     for cmd in legs(src):
-        status, out, err = run(cmd)
-        assert (status, out) == (70, "created\nentered False\ndone\ncreated\nentered True\n"), (cmd, err)
-        assert "refused:" in err and construct in err and "line 8" in err, (cmd, err)
+        assert run(cmd) == want, cmd
 
 
 def test_async_build_notes(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -102,7 +107,7 @@ def test_async_build_notes(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -
     assert "async for" not in err and "async with" not in err
     assert "[P2+] yield" not in err
     for line, construct in ((6, "async comprehension"), (6, "await")):
-        assert f"prog.py:{line}: [P2+] {construct}" in err
+        assert f"prog.py:{line}: [P2+] {construct}" not in err
     assert "prog.py:3:" not in err
 
 

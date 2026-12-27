@@ -962,7 +962,9 @@ void gen_anext(Generator* g, Obj iterator, int) {
         set_exception_field(exc.get(), "__cause__", cause.exc.get());
         set_exception_field(exc.get(), "__suppress_context__", boolean(true));
         set_exception_field(exc.get(), "__context__", cause.exc.get());
-        reraise_as_is(exc.get());
+        // _PyErr_FormatFromCause has chained it already. This is a new
+        // exception at GET_ANEXT, so ordinary unwinding records this frame.
+        throw PyError(std::move(exc));
     }
     g->sent = none_ref();
 }

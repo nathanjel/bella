@@ -1,0 +1,46 @@
+async def values(n):
+    yield n
+    yield n + 1
+
+async def read(g):
+    print(g.__name__, g.__qualname__, g.ag_code.co_name, g.ag_code.co_varnames)
+    code = g.ag_code
+    print(code.co_argcount, code.co_nlocals, code.co_flags, code.co_firstlineno, code.co_freevars)
+    async for x in g:
+        print("got", x)
+
+def run(g):
+    try:
+        read(g).send(None)
+    except StopIteration:
+        pass
+
+def make(n):
+    last = -1
+    g = ((last := n + i) async for i in values(n))
+    n = 20
+    print("before", last)
+    run(g)
+    print("after", last)
+make(3)
+
+n = 10
+class C:
+    n = 4
+    g = (i + n async for i in values(n))
+run(C.g)
+
+def default(g=(i async for i in values(5))):
+    run(g)
+default()
+
+def decor(g):
+    run(g)
+    return lambda f: f
+
+@decor((i async for i in values(6)))
+def f(): pass
+
+run((lambda x: (x * i async for i in values(x)))(7))
+run(((saved := i) async for i in values(8)))
+print("global", saved)

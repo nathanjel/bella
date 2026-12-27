@@ -54,6 +54,11 @@ class _Code:
         # an inlined comprehension's helper (PEP 709), by the name the frontend stores it under: its definition makes nothing,
         # and its one call runs its code directly (D12's B), so the name is no variable of this code
         self.inlined: dict[str, L.FunctionDef] = {}
+        self.extra: list[str] = []
+        self.frame_names = set(scope.scopes)
+        self.shadows: list[tuple[str, str, str, bool]] = []
+        self.private_cells: set[str] = set()
+        self.bindings: dict[str, G.NameRef] = {}
         # the oracle's types (phase 2's C1): a temporary's, by its number, from the expression whose value it holds; written
         # on every occurrence of it when the code is built (_retyped)
         self.types: dict[int, str] = {}
@@ -101,6 +106,8 @@ class _Code:
         self.at(line)
 
     def ref(self, name: str, ctx: str = "load") -> G.NameRef:
+        if name in self.bindings:
+            return self.bindings[name]
         return self.scopes.ref(self.scope, name, ctx)
 
     def into(self, a: G.Atom, t: G.Temp) -> None:
@@ -154,15 +161,17 @@ class _Code:
             if G.falls_through(self.out):
                 self.emit(G.Return(G.Const(None)))
             name = node.name
+        slots = tuple(n for n in (*s.varnames, *self.extra) if n not in self.inlined)
         return G.Code(
             name=name, qualname=s.qualname, kind=kind, params=params,
-            varnames=tuple(n for n in s.varnames if n not in self.inlined), cellvars=s.cellvars, freevars=s.freevars,
+            varnames=slots, cellvars=s.cellvars, freevars=s.freevars,
             body=_retyped(tuple(self.out), self.types) if self.types else tuple(self.out), first_line=getattr(node, "first_line", 0) or getattr(node, "line", 0), docstring=doc,
             classcell=isinstance(node, L.ClassBody) and s.needs_class_cell,
             annotation=isinstance(node, L.FunctionDef) and node.annotation,
             classdict=isinstance(node, L.FunctionDef) and node.classdict,
-            meta=(("hidden", frozenset(n for n in s.varnames if n in s.synthetic and n not in self.inlined)),
+            meta=(("hidden", frozenset(n for n in slots if n in s.synthetic)),
                   ("needs_classdict", s.needs_classdict),
+                  *((("shadows", tuple(self.shadows)),) if self.shadows else ()),
                   ("inlined", isinstance(node, L.FunctionDef) and node.inlined),
                   ("frame_file", node.frame_file if isinstance(node, L.FunctionDef) else ""),
                   ("co_varnames", co_varnames(s)), ("co_cellvars", co_cellvars(s))))
@@ -187,11 +196,17 @@ class _Code:
             if isinstance(node, L.FunctionDef) and node.annotate is not None:
                 annotate = self.make_function(node.annotate)
         code = self.child(node)
-        closure = tuple(self.let(G.CellOf(self.cell_ref(n))) for n in code.freevars)
+        closure = tuple(self.closure_cell(n) for n in code.freevars)
         return self.let(G.MakeFunction(code, defaults, kwdefaults, closure, annotate))
+
+    def closure_cell(self, name: str) -> G.Temp:
+        ref = self.cell_ref(name)
+        return self.let(G.Load(ref) if ref.id in self.private_cells else G.CellOf(ref))
 
     def cell_ref(self, name: str) -> G.NameRef:
         """The cell this scope holds for `name`, to pass to a closure (LOAD_CLOSURE)."""
+        if name in self.bindings:
+            return self.bindings[name]
         if name in self.scope.cellvars:
             return G.NameRef("cell", name)
         if name in self.scope.freevars:
@@ -390,6 +405,9 @@ class _Code:
                 # the target's claimed type where the value is within it; a value outside it (a store a coded `# type: ignore`
                 # lets through) is one whose correspondence Bella cannot establish, so the reference is object's (C1, the
                 # author's words; RL-1206)
+                if ref.id in self.private_cells:
+                    self.emit(G.Do(G.SetAttr(self.let(G.Load(ref)), "cell_contents", v)))
+                    return
                 within = t.type != G.OBJECT and self.within(v, t.type)
                 self.emit(G.Store(dataclasses.replace(ref, type=t.type) if within else ref, v))
             case L.AttrTarget(obj=obj, name=name):
@@ -525,6 +543,11 @@ class _Code:
                 if name in self.expression_temps:
                     return self.expression_temps[name]
                 ref = self.ref(name)
+                if ref.id in self.private_cells:
+                    # A fresh cell per execution, held in a private fast slot.
+                    # This is LOAD_DEREF of a local, even under another inlined
+                    # clause. Only the closure handoff wants the cell itself.
+                    return self.let(G.Runtime("load_deref", (self.let(G.Load(ref)), G.Const(name))))
                 t = self.let(G.Load(ref if e.type == G.OBJECT else dataclasses.replace(ref, type=e.type)))
                 if moved_on_use(name, self.scope.synthetic):
                     self.emit(G.Delete(self.ref(name, "del")))      # the temporary owns it now
@@ -638,6 +661,55 @@ class _Code:
             return self.let(G.CellOf(G.NameRef("cell", "__classdict__")))
         return self.let(G.Builtin(name))
 
+    def comprehension(self, node: L.FunctionDef, iterator: G.Atom) -> G.Temp:
+        """Splice a suspending helper into the caller, before lifetimes and layout.
+
+        Only the binding environment changes. The acquired iterator and result
+        have hidden stack slots. The target slots are private locals, cleared
+        after both stack values on failure and after the iterator on success.
+        """
+        outer, bindings = self.scope, self.bindings
+        inner = self.scopes.of(node)
+        *steps, ret = node.body
+        assert isinstance(ret, L.Return) and isinstance(ret.value, L.Name)
+        refs = {n: self.ref(n) for n in inner.freevars}
+        cells = set(inner.cellvars) & set(co_cellvars(inner))
+        own = [n for n in inner.order if n in inner.varnames or n in inner.cellvars]
+        for name in own:
+            if name in inner.synthetic:
+                refs[name] = G.NameRef("local", name)
+            else:
+                alias = f"{node.name}_{name}"
+                while alias in self.frame_names:
+                    alias += "_"
+                self.shadows.append((alias, name, ret.value.id, name in cells))
+                if name in cells:
+                    self.private_cells.add(alias)
+                refs[name] = G.NameRef("local", alias)
+            self.extra.append(refs[name].id)
+            self.frame_names.add(refs[name].id)
+        self.scope, self.bindings = inner, refs
+        self.emit(G.Store(self.ref(node.params[0].name), iterator))
+        self.capture()
+        for name in own:
+            if name in cells:
+                self.emit(G.Store(refs[name], self.let(G.Runtime("make_cell", ()))))
+        self.block(tuple(steps))
+        body = self.captured()
+        cleanup: list[G.Stmt] = []
+        for name in reversed(own):
+            if name not in inner.synthetic:
+                cleanup.extend((G.Store(refs[name], G.Const(None)), G.Delete(refs[name])))
+        if cleanup:
+            self.emit(G.Try(body, (), (), tuple(cleanup)))
+        else:
+            self.out.extend(body)
+        result = self.ref(ret.value.id)
+        self.scope, self.bindings = outer, bindings
+        value = self.let(G.Load(result))
+        self.emit(G.Delete(result))
+        return value
+
     def call(self, e: L.Call) -> G.Atom:
         if isinstance(e.func, L.Name) and e.func.id == "__bind__":
             name = e.args[0]
@@ -669,8 +741,10 @@ class _Code:
             node = self.inlined[e.func.id]
             assert len(e.args) == 1 and not e.kwargs and not isinstance(e.args[0], L.Starred), "the helper's one argument"
             it = self.expr(e.args[0])
+            if e.suspending or self.bindings:
+                return self.comprehension(node, it)
             code = self.child(node)
-            closure = tuple(self.let(G.CellOf(self.cell_ref(n))) for n in code.freevars)
+            closure = tuple(self.closure_cell(n) for n in code.freevars)
             return self.let(G.CallInlined(code, closure, it))
         simple = not any(isinstance(a, L.Starred) for a in e.args) and all(k is not None for k, _ in e.kwargs)
         if isinstance(e.func, L.Intrinsic) and simple and not e.kwargs and e.func.name in _ADDS and len(e.args) == _ADDS[e.func.name]:
@@ -689,6 +763,12 @@ class _Code:
         if isinstance(e.func, L.Intrinsic) and simple and e.func.name not in ("classcell", "classdictcell"):
             args = tuple(self.expr(a) for a in e.args)
             kw = tuple((k, self.expr(v)) for k, v in e.kwargs if k is not None)
+            if e.func.name == "async_genexpr":
+                # Keep the original iterable for .0 while GET_AITER consumes
+                # its own reference. The helper is an ordinary factory call.
+                helper, source = args
+                iterator = self.let(G.Runtime("async_iter", (self.let(G.Copy(source)),)))
+                return self.let(G.Call(helper, (source, iterator), ()))
             return self.let(G.Runtime(e.func.name, args, kw))
         if isinstance(e.func, L.GetAttr) and not e.plain and simple and len(e.args) + len(e.kwargs) + (1 if e.kwargs else 0) < 30:
             # maybe_optimize_method_call: LOAD_ATTR's method form, the object kept for the call as its first argument when the
@@ -868,6 +948,8 @@ def _retyped[X](x: X, types: dict[int, str]) -> X:
     requires=frozenset({Fact.EXPLICIT_TRUTH}),
     produces=frozenset({Fact.NAMES_RESOLVED, Fact.ANF}),
     obligations=(
+        Obligation("semantics", "Inline suspending eager comprehensions with scoped targets, iterator and partial result in the parent."),
+        Obligation("semantics", "Acquire an async genexpr's outer iterator once before calling its factory, retaining .0."),
         Obligation("semantics", "Evaluate each await operand once and retain the completion result at the await line."),
         Obligation("wf", "output satisfies wf2 with lifetimes=False (pipeline.l2.wf)"),
         Obligation("semantics", "eval2(to_anf(m)) == eval1(m) == CPython on the conformance corpus "
@@ -880,7 +962,7 @@ def _retyped[X](x: X, types: dict[int, str]) -> X:
         Obligation("terminates", "structural recursion over L1"),
     ),
     discharge=Discharge.TESTED, status="tested",
-    evidence=("pipeline/tests/test_await_token.py", "pipeline/tests/test_l2.py", "pipeline/tests/test_l2_resolve.py", "pipeline/tests/test_comprehension_direct_call.py",
+    evidence=("pipeline/tests/test_async_comprehensions.py", "pipeline/tests/test_async_genexpr.py", "pipeline/tests/test_await_token.py", "pipeline/tests/test_l2.py", "pipeline/tests/test_l2_resolve.py", "pipeline/tests/test_comprehension_direct_call.py",
               "pipeline/tests/test_review_2026_12_23_a100.py", "pipeline/tests/test_chain_operands.py", "conformance/cases/C-2-08", "conformance/cases/C-2-09",
               "make eval2-corpus", "make targets-eval2", "make compiled-corpus"),
 ))

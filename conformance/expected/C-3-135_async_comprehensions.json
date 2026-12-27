@@ -1,0 +1,12 @@
+{
+ "case": "C-3-135_async_comprehensions.py",
+ "clause": "C-3-135",
+ "spec": "section 3",
+ "status": "P1",
+ "source": "CPython Python/symtable.c and Python/codegen.c",
+ "recorded_with": "3.15.2",
+ "authoritative": true,
+ "stdout": "park 0 False True async_generator_asend\npark 1 False True async_generator_asend\npark 2 False True async_generator_asend\nlist [1, 2, 2, 3, 3, 4] 42 4\npark 0 False True async_generator_asend\npark 1 False True generator\npark 1 False True async_generator_asend\npark 2 False True generator\npark 2 False True async_generator_asend\npark 3 False True generator\npark 0 False True async_generator_asend\npark 2 False True generator\npark 1 False True async_generator_asend\npark 3 False True generator\npark 2 False True async_generator_asend\npark 4 False True generator\nset [1, 2, 3, 4]\npark 0 False True generator\npark 10 False True generator\npark 1 False True generator\npark 11 False True generator\npark 0 False True generator\npark 12 False True generator\ndict {0: 12, 1: 11}\npark 0 False True async_generator_asend\npark 1 False True async_generator_asend\npark 2 False True async_generator_asend\npark 0 False True async_generator_asend\npark 1 False True async_generator_asend\npark 2 False True async_generator_asend\nnested [[4, 5, 6], [5, 6, 7]]\npark 0 False True async_generator_asend\npark 0 False True async_generator_asend\npark 1 False True async_generator_asend\npark 1 False True async_generator_asend\npark 2 False True async_generator_asend\npark 2 False True async_generator_asend\nrows [[1, 2]]\npark 0 False True async_generator_asend\ncaught ZeroDivisionError NoneType NoneType 42\ndone False False NoneType\n",
+ "stderr": "",
+ "exit_code": 0
+}

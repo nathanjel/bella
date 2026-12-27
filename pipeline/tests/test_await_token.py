@@ -121,12 +121,12 @@ def test_async_generator_expression(tmp_path: Path, monkeypatch: pytest.MonkeyPa
     monkeypatch.setenv("BELLA_ORACLE", "off")
     src = program(tmp_path, name)
     build._say_exclusions(src, src.name, [])
-    assert "prog.py:10: [P2+] async generator expression" in capsys.readouterr().err
+    assert "[P2+]" not in capsys.readouterr().err
+    want = run([*PY, str(src), "run"])
+    assert want[0] == 0
     for cmd in [*evaluators(src), [str(build.build(src, src.name, notes=False))]]:
         assert run(cmd) == (0, "end\n", "")
-        status, out, err = run([*cmd, "run"])
-        assert (status, out) == (70, "entered\n")
-        assert "async generator expression" in err and "line 10" in err, (cmd, err)
+        assert run([*cmd, "run"]) == want, cmd
 
 
 def test_generator_wrapper(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

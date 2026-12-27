@@ -25,7 +25,7 @@ class Unsupported(NotImplementedError):
 
 class Refused(BaseException):  # noqa: N818  # a refusal, not an error a program may handle
     """A runtime refusal: what the program reached is not lowered (decision P-1) or is beyond the
-    phase (async comprehensions). It stops the program, stderr `bella: refused: ...` and exit 70;
+    phase. It stops the program, stderr `bella: refused: ...` and exit 70;
     no except clause catches it and no finally block runs."""
 
 
@@ -134,6 +134,7 @@ class Call(Expr):
     # CPython's compiler reads the module's symbol table, so a function's local of that name counts): CPython makes it an
     # attribute read and a call, never LOAD_ATTR's method form (maybe_optimize_method_call; review A55, RL-1195)
     plain: bool = False
+    suspending: bool = False     # an inlined comprehension whose loops suspend in this frame
 
 
 @dataclass(frozen=True)

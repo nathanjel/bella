@@ -1,0 +1,78 @@
+class Token:
+    def __init__(self, value):
+        self.value = value
+    def __await__(self):
+        yield "pause"
+        return self.value
+
+async def stream():
+    yield await Token(1)
+    yield await Token(2)
+
+class Both:
+    def __iter__(self):
+        print("iter")
+        return iter([1, 2])
+    def __aiter__(self):
+        print("aiter")
+        return stream()
+
+class Fault:
+    i = 0
+    def __aiter__(self):
+        print("fault")
+        return self
+    async def __anext__(self):
+        self.i += 1
+        if self.i == 2:
+            raise KeyError
+        return await Token(1)
+
+def source(kind):
+    print("source", kind)
+    if kind == "stream": return stream()
+    if kind == "both": return Both()
+    if kind == "missing": return object()
+    if kind == "fault": return Fault()
+    return [1, 2]
+
+def error(exc):
+    print(type(exc).__name__, type(exc.__cause__).__name__, type(exc.__context__).__name__)
+
+def report(value):
+    if isinstance(value, set):
+        print("set", sorted(value))
+    elif isinstance(value, dict):
+        print("dict", list(value.items()))
+    else:
+        print("list", value)
+
+async def consume(g):
+    try:
+        report(await anext(g))
+        await g.aclose()
+    except Exception as exc:
+        error(exc)
+
+def drive(c, op):
+    try:
+        print(c.send(None), type(c.cr_await).__name__)
+        if op == "drop": return
+        if op == "close":
+            c.close()
+            return
+        if op == "throw":
+            c.throw(IndexError())
+        while True:
+            print(c.send(None), type(c.cr_await).__name__)
+    except StopIteration:
+        print("done")
+    except Exception as exc:
+        error(exc)
+
+x = 40
+FACTORIES
+
+for kind in ("stream", "both", "missing", "list", "fault"):
+    for op in ("finish", "close", "throw", "drop"):
+        RUNS

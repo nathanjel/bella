@@ -1,0 +1,46 @@
+class Broken:
+    def __aiter__(self):
+        print("acquire")
+        return 2
+
+class Stop:
+    def __aiter__(self):
+        print("once")
+        return self
+    def __anext__(self):
+        print("anext")
+        raise StopAsyncIteration
+
+async def pairs():
+    yield (1, 2)
+    yield (3,)
+
+async def fail(x):
+    raise x()
+
+async def check():
+    for src in (None, Broken(), Stop(), pairs()):
+        try:
+            g = (x + y async for x, y in src)
+            print("made")
+            async for v in g:
+                print(v)
+        except Exception as e:
+            print(type(e).__name__, type(e.__cause__).__name__, type(e.__context__).__name__)
+    for t in (ValueError, StopAsyncIteration, StopIteration):
+        try:
+            g = (await fail(t) for i in range(1))
+            await anext(g)
+        except Exception as e:
+            print(type(e).__name__, type(e.__cause__).__name__, type(e.__context__).__name__)
+    try:
+        g = (y for x in [0] async for y in [1])
+        print("lazy")
+        await anext(g)
+    except TypeError:
+        print("inner")
+
+try:
+    check().send(None)
+except StopIteration:
+    print("done")

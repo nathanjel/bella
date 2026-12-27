@@ -252,6 +252,13 @@ def _verify(ctx: Context, path: Path, s: G.Stmt, r: Row) -> None:
         extra = (tuple(Arg("intern", k) for k, _ in o.kw), tuple(read(v) for _, v in o.kw)) if o.kw else ()
         if o.name == "async_special" and len(items) == 2 and not extra:
             expect(H.ASYNC_SPECIAL, *items)
+        elif o.name == "make_cell" and not items and not extra:
+            expect(H.MAKE_CELL)
+        elif o.name == "load_deref" and len(items) == 2 and not extra:
+            cell, source_name = o.args
+            if not isinstance(cell, G.Temp) or not isinstance(source_name, G.Const) or type(source_name.value) is not str:
+                raise InvalidOperation(f"invalid private cell read at {path}")
+            expect(H.DEREF, read(cell, "slot"), Arg("text", source_name.value), Arg("false"))
         elif o.name == "async_iter" and len(items) == 1 and not extra:
             expect(H.ASYNC_ITER, read(o.args[0], "move"))
         elif o.name == "exception_traceback" and len(items) == 1 and not extra:

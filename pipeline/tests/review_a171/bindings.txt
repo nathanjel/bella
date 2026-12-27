@@ -1,0 +1,21 @@
+class Token:
+    def __init__(self, value):
+        self.value = value
+    def __await__(self):
+        yield "pause"
+        return self.value
+
+async def source():
+    yield 1
+
+def error(e):
+    print(type(e).__name__, e.name, type(e.__context__).__name__, type(e.__cause__).__name__)
+
+def drive(c):
+    try:
+        while True:
+            print(c.send(None))
+    except StopIteration:
+        pass
+
+CASES

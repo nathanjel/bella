@@ -1,0 +1,38 @@
+async def source(n):
+    print("start", n)
+    try:
+        yield n
+        yield n + 1
+    finally:
+        print("end", n)
+
+async def ready(v):
+    print("await", type(v).__name__)
+    return v
+
+async def main():
+    g = (x async for x in (y * 2 async for y in source(3)))
+    async for z in g:
+        print("value", z)
+    for h in ((await ready(n) for n in [x]) for x in [4, 5]):
+        print(h.__qualname__, await anext(h))
+    async for p in ((n for n in await ready([y])) for y in [6, 7]):
+        print(p.__qualname__, next(p))
+    async for q in ((n async for n in source(i)) async for i in source(8)):
+        print(q.__qualname__, await anext(q))
+    g = (x + y async for x in await ready(source(10)) if await ready(x)
+         async for y in await ready(source(x)) if y != x)
+    async for z in g:
+        print("value", z)
+    a = (x async for x in source(1))
+    try:
+        (x for x in a)
+    except TypeError:
+        print("sync outer")
+    s = (i for i in await ready([1, 2]))
+    print(type(s).__name__, list(s))
+
+try:
+    main().send(None)
+except StopIteration:
+    print("done")

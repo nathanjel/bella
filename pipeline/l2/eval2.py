@@ -35,7 +35,6 @@ import sys
 import types
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from opcode import opmap
 from typing import Any
 
 from pipeline.quiet import quiet_compile
@@ -117,6 +116,23 @@ class _Runtime:
     code_callee = staticmethod(code_objects.callee)
     async_turn = staticmethod(E1.async_turn)
     async_iter = staticmethod(E1.async_iter)
+    make_cell = types.CellType
+
+    @staticmethod
+    def load_deref(cell: types.CellType, name: str) -> Any:
+        try:
+            return cell.cell_contents
+        except ValueError:
+            pass
+        # Leave the descriptor's handler before chaining the actual error.
+        raise UnboundLocalError(f"cannot access local variable '{name}' where it is not associated with a value")
+
+    @staticmethod
+    def capture(fn: Any, cells: dict[str, Any]) -> Any:
+        """Replace lexical placeholders by the cells supplied to MAKE_FUNCTION."""
+        co = fn.__code__
+        closure = tuple(cells.get(name, cell) for name, cell in zip(co.co_freevars, fn.__closure__, strict=True))
+        return types.FunctionType(co, fn.__globals__, fn.__name__, None, closure)
     callee = staticmethod(coroutines.callee)
 
     @staticmethod
@@ -549,7 +565,7 @@ class _Translator:
                 return f"(True if {a(x)} else False)"
             case G.Compare(op_, x, y):
                 return f"{a(x)} {_CMP[op_]} {a(y)}"
-            case G.GetAttr(obj, name, _) if name in ("co_varnames", "co_freevars", "co_cellvars", "co_nlocals"):
+            case G.GetAttr(obj, name, _) if name in ("co_varnames", "co_freevars", "co_cellvars", "co_nlocals", "co_argcount"):
                 return f"{R}.code_read({a(obj)}, {name!r})"
             case G.SetAttr(obj, "__code__", value):
                 return f"{R}.code_store({a(obj)}, '__code__', {a(value)})"
@@ -595,6 +611,10 @@ class _Translator:
                     return f"({a(x)}, {a(x)} := None)[0]" if i in moved else a(x)
                 parts = [f"*{ex(0, args)}"] + ([] if kwargs is None else [f"**{ex(1, kwargs)}"])
                 return self.call(a(f), parts, code)
+            case G.Runtime("make_cell", (), ()):
+                return f"{R}.make_cell()"
+            case G.Runtime("load_deref", (cell, G.Const(str(name))), ()):
+                return f"{R}.load_deref({a(cell)}, {name!r})"
             case G.Runtime("async_iter", (x,), ()):
                 # GET_AITER drops its source before checking the result.
                 source = f"({a(x)}, ({a(x)} := None))[0]" if isinstance(x, G.Temp) else a(x)
@@ -663,7 +683,11 @@ class _Translator:
         ns = f"{RESERVED}ns" if code.kind in ("module", "classbody") else "None"
         hidden = self.atom(G.Const(_hidden(code)))
         special = " or ".join(f"{f} is {RESERVED}h{i}" for i in range(len(_HOST_STATE)))
-        state = f"{RESERVED}R.host_state({', '.join([f, ns, f'{RESERVED}locals_()', hidden, *parts])})"
+        meta = dict(code.meta)
+        shadow = ""
+        if "shadows" in meta:
+            shadow = f"{meta['shadows']!r}, {meta['co_varnames']!r}, {meta['co_cellvars']!r}, {code.freevars!r}"
+        state = f"{RESERVED}R.host_state({', '.join([f, ns, f'{RESERVED}locals_({shadow})', hidden, *parts])})"
         callee = f"{RESERVED}R.code_callee({callee or f})"
         if coroutines.enabled:
             callee = f"{RESERVED}R.callee({callee or f})"
@@ -693,7 +717,7 @@ class _Translator:
         param_names = {p.name for p in code.params}
         hidden = _hidden(code)
         if code.name == "<genexpr>":
-            # Reserve the load/store pair that _genexpr_stack moves across generator creation.
+            # Reserve the load/store pair that genexpr_stack moves across generator creation.
             iterator = code.params[1].name
             self.out.add(body_indent, f"{iterator} = {iterator}", first)
         for n in sorted(hidden):
@@ -704,6 +728,9 @@ class _Translator:
             # host, in L2's order (co_varnames follows first appearance, dead code included),
             # and a cell nothing assigns starts empty (a class's __class__, a walrus target)
             self.out.add(body_indent, f"if False: {' = '.join(dict.fromkeys(declared))} = None", first)
+        if code.cellvars and "shadows" in dict(code.meta):
+            # Inlining can remove the last host closure over a walrus target.
+            self.out.add(body_indent, f"if False: lambda: ({', '.join(code.cellvars)})", first)
         if code.kind in ("generator", "async generator"):
             self.out.add(body_indent, "if False: yield", first)        # a generator even without a yield
         if code.freevars:
@@ -888,7 +915,21 @@ class _Translator:
                 self.typed(t, code, indent, line)
             case G.Let(t, o):
                 if isinstance(o, G.MakeFunction):
-                    fname = self.function(o.code, indent, line)
+                    # A target captured by a child has a fresh cell per execution.
+                    # Declare its lexical name only around the child definition.
+                    captured = {n: a(t) for n, t in zip(o.code.freevars, o.closure, strict=True)
+                                if isinstance(t, G.Temp) and isinstance(sources.get(t.n), G.Load)}
+                    if captured:
+                        factory = f"{RESERVED}capture"
+                        add(indent, f"def {factory}({', '.join(captured)}):", line)
+                        fname = self.function(o.code, indent + 1, line)
+                        add(indent + 1, f"return {fname}", line)
+                        cells = ", ".join(f"{n!r}: {v}" for n, v in captured.items())
+                        args = ", ".join("None" for _ in captured)
+                        add(indent, f"{fname} = {RESERVED}R.capture({factory}({args}), {{{cells}}})", line)
+                        add(indent, f"del {factory}", line)
+                    else:
+                        fname = self.function(o.code, indent, line)
                     extra = ""
                     if o.code.kind in ("generator", "coroutine", "async generator"):
                         flags = inspect.CO_METHOD if code.kind == "classbody" else 0
@@ -973,10 +1014,17 @@ class _Translator:
                         add(indent + 1, f"{RESERVED}pending = {RESERVED}u", line)
                     else:
                         add(indent + 1, "raise", line)
-                    add(indent, "finally:", line)
-                    add(indent + 1, f"if {left}:", line)
                     clear = " = ".join(a(h) for h in holds) + " = None"
-                    add(indent + 2, clear, line)
+                    if "shadows" in dict(code.meta) and not _leaves(body, looped=True):
+                        # Comprehension loops cannot return. All successful
+                        # paths reach this edge, saving one host block per
+                        # clause under CPython's static nesting limit.
+                        add(indent, "else:", line)
+                        add(indent + 1, clear, line)
+                    else:
+                        add(indent, "finally:", line)
+                        add(indent + 1, f"if {left}:", line)
+                        add(indent + 2, clear, line)
                     if synthetic:
                         add(indent, f"if not {left}:", line)
                         add(indent + 1, f"{RESERVED}R.strip({RESERVED}pending)", line)
@@ -1222,26 +1270,6 @@ def _fix_lines(tree: ast.AST, linemap: list[int]) -> None:
                 setattr(node, "end_lineno", node.lineno)  # noqa: B010
 
 
-def _genexpr_stack(code: types.CodeType) -> types.CodeType:
-    """Keep the iterator on the host stack until first resume (RL-1423).
-
-    An unstarted throw skips even the outermost handler. The host unwinds the
-    stack but keeps the arguments in the traceback, including the iterable .0.
-    Move just the iterator's load before RETURN_GENERATOR, emptying its slot.
-    The store puts it back on normal entry. Instruction offsets outside this
-    prologue stay fixed, including cell setup and all the body's exception edges.
-    """
-    raw = code.co_code
-    start = bytes((opmap["RETURN_GENERATOR"], 0, opmap["POP_TOP"], 0, opmap["RESUME"], 0, opmap["CACHE"], 0))
-    load = bytes((opmap["LOAD_FAST"], 1))
-    store = bytes((opmap["STORE_FAST"], 1))
-    at = raw.find(start + load + store)
-    if at < 0 or at % 2:
-        raise Unsupported("eval2: unexpected generator expression prologue")
-    moved = bytes((opmap["LOAD_FAST_AND_CLEAR"], 1)) + start
-    return code.replace(co_code=raw[:at] + moved + raw[at + len(moved):], co_stacksize=max(code.co_stacksize, 2))
-
-
 def _check_slots(code: types.CodeType, codes: dict[str, G.Code], unchecked: frozenset[str] = frozenset()) -> types.CodeType:
     """Checks every nested code object against its L2 code, and gives it CPython's names."""
     consts = tuple(_check_slots(c, codes, unchecked) if isinstance(c, types.CodeType) else c for c in code.co_consts)
@@ -1256,7 +1284,7 @@ def _check_slots(code: types.CodeType, codes: dict[str, G.Code], unchecked: froz
     if code.co_name not in unchecked and host != want:
         raise SlotMismatch(f"{l2.qualname}: the host compiled {host}, L2 says {want}")
     if l2.name == "<genexpr>":
-        code = _genexpr_stack(code)
+        code = code_objects.genexpr_stack(code)
     # a parameter's public name (an annotate function's `format` for its `.format`) stands in co_varnames, as CPython's does,
     # unless a cell or free variable of the code has that name too: CPython keeps the two symbols apart, but a host code object
     # made through replace() would merge them into one cell, so the hidden name stays there (eval2 alone; the runtime has both)
@@ -1266,6 +1294,8 @@ def _check_slots(code: types.CodeType, codes: dict[str, G.Code], unchecked: froz
     meta = dict(l2.meta)
     names, cells = meta.get("co_varnames", l2.varnames), meta.get("co_cellvars", l2.cellvars)
     assert isinstance(names, tuple) and isinstance(cells, tuple)
+    if l2.name == "<genexpr>" and l2.kind == "async generator":
+        names = (".0", *names)
     layout = code_objects.Body(names, cells, l2.freevars)
     public_code = code.replace(co_consts=(*consts, layout), co_name=l2.name, co_qualname=l2.qualname, co_varnames=varnames)
     # An imported module may define the first coroutine after the caller was translated.
@@ -1525,6 +1555,17 @@ class Interpreter:
         return self.prelude[name]
 
 
-def _caller_locals() -> dict[str, Any]:
-    """The variables of the generated function that called host_state (PEP 667's snapshot)."""
-    return dict(sys._getframe(1).f_locals)
+def _caller_locals(shadows: tuple[tuple[str, str, str, bool], ...] = (), names: tuple[str, ...] = (),
+                   cells: tuple[str, ...] = (), free: tuple[str, ...] = ()) -> dict[str, Any]:
+    values = dict(sys._getframe(1).f_locals)
+    if not shadows:
+        return values
+    for alias, name, result, cell in shadows:
+        if values.get(result) is not None:
+            values.pop(name, None)
+            if alias in values:
+                try:
+                    values[name] = values[alias].cell_contents if cell else values[alias]
+                except ValueError:
+                    pass  # cell is still empty
+    return {n: values[n] for n in (*names, *cells, *free) if n in values}

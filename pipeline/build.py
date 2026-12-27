@@ -80,7 +80,7 @@ from pipeline.l4.unit import bound_on, counted_on, emit_module, entries_on, head
 from pipeline.closed_world import FROZEN, STDLIB, ProgramModule, find_program_modules, namespace_of, omitted_modules, program_main_stack, read_source, unbuilt_submodules  # noqa: E402
 from pipeline.exclusions import excluded_uses  # noqa: E402
 from pipeline.l1 import grammar as L  # noqa: E402
-from pipeline.l1.frontend import async_comprehension, lower  # noqa: E402
+from pipeline.l1.frontend import lower  # noqa: E402
 from pipeline.l1.grammar import Unsupported  # noqa: E402
 from pipeline.typevocab import Typed  # noqa: E402
 from pipeline.l1.staged import features, source_text  # noqa: E402
@@ -1120,16 +1120,6 @@ def _say_compiler_warnings(shown: str, path: Path, found: list[CompilerWarning])
             print(f"  {lines[line - 1].strip()}", file=sys.stderr)
 
 
-def _async_notes(node: ast.AST) -> typing.Iterator[tuple[int, str]]:
-    """P-1 build notes for unsupported asynchronous comprehensions."""
-    for part in ast.walk(node):
-        if isinstance(part, (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)) and async_comprehension(part):
-            yield part.lineno, "async generator expression" if isinstance(part, ast.GeneratorExp) else "async comprehension"
-            for child in ast.walk(part):
-                if isinstance(child, ast.Await):
-                    yield child.lineno, "await"
-
-
 def _say_exclusions(program: Path, main_file: str, modules: list[ProgramModule]) -> None:
     """The build's note of the excluded constructs it sees in the program's texts, the main program's and its other modules'
     (not the standard library's), each with its id at its file and line and the line under it, as the compiler's warnings
@@ -1146,9 +1136,6 @@ def _say_exclusions(program: Path, main_file: str, modules: list[ProgramModule])
         try:
             source = read_source(path)
             uses = excluded_uses(source, shown, library, lambda name: name not in held)
-            if "async" in source:
-                for line, what in _async_notes(ast.parse(source, shown)):
-                    print(f"{shown}:{line}: [P2+] {what} stops if reached (P-1)", file=sys.stderr)
         except SyntaxError:                      # the compiler refuses the text further on, and says why
             continue
         lines = source.split("\n")

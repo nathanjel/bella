@@ -1,0 +1,18 @@
+import traceback
+
+async def stream():
+    yield 1
+
+async def work():
+    try:
+        values = [
+            1 // (x - 1)
+            async for x in stream()
+        ]
+    except ArithmeticError as e:
+        print(type(e).__name__, [(t.name, t.lineno) for t in traceback.extract_tb(e.__traceback__)])
+
+try:
+    work().send(None)
+except StopIteration:
+    print("done")

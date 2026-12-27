@@ -1,0 +1,45 @@
+import traceback
+
+class Bad:
+    def __aiter__(self): return self
+    def __anext__(self): return 42
+
+class Missing:
+    def __aiter__(self): return self
+
+class Wrong:
+    def __aiter__(self): return object()
+
+class Manager:
+    async def enter(self): return None
+    def __aenter__(self): return 42 if action == 'enter' else self.enter()
+    def __aexit__(self, *exc): return 42
+
+async def work(source):
+    try:
+        raise LookupError
+    except LookupError:
+        if action == 'loop':
+            async for x in source: pass
+        elif action == 'next':
+            await anext(source)
+        elif action == 'iter':
+            aiter(source)
+        elif action == 'await':
+            await 42
+        else:
+            async with Manager():
+                pass
+
+for action in ('loop', 'next', 'iter', 'await', 'enter', 'exit'):
+    for obj in (Bad(), Missing(), Wrong(), object()):
+        try:
+            work(obj).send(None)
+        except Exception as e:
+            tb = e.__traceback__
+            lines = []
+            while tb is not None:
+                lines.append(tb.tb_lineno)
+                tb = tb.tb_next
+            print(action, type(obj).__name__, type(e).__name__, type(e.__context__).__name__,
+                  type(e.__cause__).__name__, [(t.name, t.lineno) for t in traceback.extract_tb(e.__traceback__)], lines)

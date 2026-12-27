@@ -1,0 +1,29 @@
+class Token:
+    def __init__(self, value):
+        self.value = value
+    def __await__(self):
+        yield "park"
+        return self.value
+
+async def stream():
+    yield 10
+    yield 20
+
+async def work():
+    x = 90
+    print([x for x in await Token([x, 3])])
+    print([x async for x in await Token(stream())])
+    print([z async for x in stream() for y in await Token([x]) async for z in stream() if await Token(y < z)])
+    print([[x async for x in stream()] async for x in stream()], x)
+    print([await anext((y async for y in stream())) for _ in (1, 2)])
+    print([await Token(x) for x in range(40)][-1])
+    print([x + y for x, y in await Token([(1, 2)]) if await Token(True)])
+    print([x async for x in (y async for y in stream())])
+    print([x async for x in ([y async for y in stream()] for z in [1])])
+
+c = work()
+try:
+    while True:
+        print("turn", c.send(None))
+except StopIteration:
+    print("end")

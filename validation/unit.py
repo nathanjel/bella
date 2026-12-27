@@ -222,6 +222,14 @@ def _frame(c: G.Code, src: C.Inputs, plan: C.Plan, macros: frozenset[str]) -> Fr
             slots.append(-1)
         else:
             slots.append(layout.frame.index(n) << 1 | int(n in c.cellvars or n in c.freevars))
+    shadows = meta.get("shadows")
+    if isinstance(shadows, tuple):
+        visible = [*variables, *(n for n in cells if n not in variables), *free]
+        for alias, name, result, cell in shadows:
+            need(alias in c.varnames and result in skip and name in visible, "comprehension binding")
+            for i in [i for i, n in enumerate(visible) if n == name]:
+                previous, slots[i] = slots[i], -len(slots) - 2
+                slots.extend((layout.frame.index(result), 2 * layout.frame.index(alias) + int(cell), previous))
     locals_ = tuple((n, _local(n, macros)) for n in layout.frame)
     for fragment in src.fragments:
         need(fragment.locals == dict(locals_), "typed names")

@@ -71,10 +71,20 @@ def frame(inputs: C.Inputs, plan: C.Plan, local: dict[str, str]) -> Frame:
     internal = {alias: name for name, alias in public.items()}
     deref = {*c.cellvars, *c.freevars}
     indices = {n: 2 * i + (n in deref) for i, n in enumerate(layout.frame)}
-    slots = tuple(indices.get(internal.get(n, n), -1) for n in visible)
+    slots = [indices.get(internal.get(n, n), -1) for n in visible]
+    shadows = meta.get("shadows")
+    if isinstance(shadows, tuple):
+        # A negative entry links to (active result, private slot, fallback).
+        # Append outer first so the innermost active binding wins.
+        for alias, name, result, cell in shadows:
+            for i, public_name in enumerate(visible):
+                if public_name == name:
+                    offset = len(slots)
+                    slots.extend((indices[result] // 2, indices[alias] | int(cell), slots[i]))
+                    slots[i] = -2 - offset
     space = {"module": "module", "classbody": "mapping"}.get(c.kind, "fast")
     m = plan.machine
-    return Frame(params, space, names, cells, free, slots, tuple(local.items()), m.fields if m else (),
+    return Frame(params, space, names, cells, free, tuple(slots), tuple(local.items()), m.fields if m else (),
                  m.integers if m else (), len(m.rows) if m else 0, inputs.incoming.words if inputs.incoming else None)
 
 

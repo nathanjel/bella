@@ -1,0 +1,68 @@
+class Token:
+    def __await__(self):
+        print("pause")
+        yield "park"
+        return 2
+
+class Source:
+    def __aiter__(self):
+        print("ready")
+        return self
+    async def __anext__(self):
+        try:
+            return await Token()
+        except LookupError:
+            print("source throw")
+            raise
+
+async def rows():
+    x = 70
+    try:
+        yield "start"
+        yield [x async for x in Source()]
+    except LookupError as exc:
+        print("caught", type(exc).__name__, type(exc.__cause__).__name__, type(exc.__context__).__name__, x)
+    finally:
+        print("restored", x)
+
+def turn(d):
+    try:
+        print("sent", d.send(None))
+    except (StopIteration, StopAsyncIteration) as e:
+        print(type(e).__name__, e.args)
+
+for mode in ("close", "throw", "into"):
+    g = rows()
+    turn(g.__anext__())
+    if mode == "close":
+        turn(g.aclose())
+    elif mode == "throw":
+        turn(g.athrow(KeyError()))
+    else:
+        d = g.__anext__()
+        turn(d)
+        print(g.ag_running, g.ag_suspended, type(g.ag_await).__name__)
+        try: d.throw(KeyError())
+        except StopAsyncIteration: print("end")
+    print(g.ag_running, g.ag_suspended, type(g.ag_await).__name__)
+
+async def cleanup():
+    x = "outside"
+    try:
+        yield "start"
+    finally:
+        try:
+            print([await Token() for x in [1, 2]])
+        finally:
+            print("cleanup", x)
+
+for mode in ("close", "throw"):
+    g = cleanup()
+    turn(g.__anext__())
+    d = g.aclose() if mode == "close" else g.athrow(KeyError())
+    turn(d)
+    print(g.ag_running, g.ag_suspended, type(g.ag_await).__name__)
+    turn(d)
+    try: turn(d)
+    except KeyError: print("reraised")
+    print(g.ag_running, g.ag_suspended, type(g.ag_await).__name__)

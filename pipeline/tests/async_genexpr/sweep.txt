@@ -1,0 +1,79 @@
+async def identity(x):
+    print("await", x if isinstance(x, int) else type(x).__name__)
+    return x
+
+async def stream(end):
+    print("stream")
+    yield 1
+    yield 2
+    if end == "raises":
+        raise KeyError
+
+class Both:
+    def __init__(self, end):
+        self.end = end
+    def __aiter__(self):
+        print("aiter")
+        return stream(self.end)
+    def __iter__(self):
+        print("iter")
+        return self.values()
+    def values(self):
+        yield 1
+        yield 2
+        if self.end == "raises":
+            raise KeyError
+
+class Bad(Both):
+    def __aiter__(self):
+        print("bad")
+        raise ValueError
+
+def source(kind, end):
+    print("source", kind)
+    if kind == "stream": return stream(end)
+    if kind == "both": return Both(end)
+    if kind == "missing": return object()
+    if kind == "bad": return Bad(end)
+    return [1, 2]
+
+def error(exc):
+    print(type(exc).__name__, type(exc.__cause__).__name__, type(exc.__context__).__name__)
+
+async def drive(g, op, end):
+    print("made", type(g).__name__, g.__qualname__)
+    if op == "cold":
+        await g.aclose()
+        return
+    if op == "drop": return
+    if op == "loop":
+        async for x in g:
+            print("loop", x)
+            if end == "break": break
+        else:
+            print("exhausted")
+        return
+    print("first", await g.__anext__())
+    if op == "throw":
+        await g.athrow(IndexError())
+    elif op == "close":
+        await g.aclose()
+    elif end != "break":
+        while True:
+            if op == "send":
+                print("send", await g.asend(9))
+            else:
+                print("next", await g.__anext__())
+
+def finish(c):
+    try:
+        c.send(None)
+    except StopIteration as exc:
+        return exc.value
+
+FACTORIES
+
+for kind in ("stream", "both", "missing", "list", "bad"):
+    for op in ("loop", "next", "send", "throw", "cold", "close", "drop"):
+        for end in ("exhausted", "raises", "break"):
+            RUNS

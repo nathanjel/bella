@@ -1,0 +1,16 @@
+async def stream():
+    yield 1
+    yield 2
+
+async def work():
+    x = 70
+    rows = []
+    for i in [3, 5]:
+        rows.append([lambda: x async for x in stream() if x < i])
+    print(x, [[f() for f in row] for row in rows])
+    gens = [(x + y async for y in stream()) async for x in stream()]
+    for g in gens:
+        print([z async for z in g])
+
+try: work().send(None)
+except StopIteration: print("end")

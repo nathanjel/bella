@@ -1,0 +1,48 @@
+class Item:
+    def __init__(self, label):
+        self.label = label
+        print("make", label)
+    def __del__(self):
+        print("drop", self.label)
+
+class Token:
+    def __await__(self):
+        yield "pause"
+        return 2
+
+class Source(Item):
+    def __aiter__(self):
+        print("acquire")
+        return Turns("iterator")
+
+class Turns(Item):
+    n = 0
+    async def __anext__(self):
+        self.n += 1
+        if self.n > 2:
+            raise StopAsyncIteration
+        return Item(self.n)
+
+async def work():
+    x = "outside"
+    try:
+        out = [Item("result") if x.label == 1 else await Token() async for x in Source("source")]
+        print("done", len(out))
+    except IndexError as exc:
+        print("caught", type(exc).__name__, type(exc.__cause__).__name__, type(exc.__context__).__name__, x)
+    finally:
+        print("finally", x)
+
+for op in ("resume", "throw", "close", "exit", "drop"):
+    print(op)
+    c = work()
+    print(c.send(None), c.cr_running, c.cr_suspended, type(c.cr_await).__name__)
+    try:
+        if op == "resume": c.send(None)
+        if op == "throw": c.throw(IndexError())
+        if op == "close": c.close()
+        if op == "exit": c.throw(GeneratorExit())
+    except (StopIteration, GeneratorExit) as exc:
+        print(type(exc).__name__)
+    del c
+    print("end")

@@ -112,6 +112,7 @@ class H(Enum):
     UPDATE = Contract("dict_update", "Obj Obj", "void")
     MERGE = Contract("dict_merge", "Obj Obj Obj", "void")
     ASYNC_SPECIAL = Contract("async_special", "Obj Obj")
+    MAKE_CELL = Contract("make_cell", "")
     ASYNC_ITER = Contract("async_iter", "Ref", ownership="consume source")
     TRACEBACK = Contract("exception_traceback_get", "Obj", raises="never", reenters=False, ownership="share")
     SLICE = Contract("build_slice", "Obj Obj Obj")
@@ -350,6 +351,10 @@ class _Plan:
                 return row(H.MERGE, (a(x), a(y), a(z)))
             case G.Runtime("async_special", (x, y), ()):
                 return row(H.ASYNC_SPECIAL, (a(x), a(y)))
+            case G.Runtime("make_cell", (), ()):
+                return row(H.MAKE_CELL)
+            case G.Runtime("load_deref", (G.Temp() as cell, G.Const(str(name))), ()):
+                return row(H.DEREF, (a(cell, "slot"), Arg("text", name), Arg("false")))
             case G.Runtime("async_iter", (x,), ()):
                 return row(H.ASYNC_ITER, (a(x, "move"),))
             case G.Runtime("exception_traceback", (x,), ()):
@@ -382,7 +387,7 @@ class _Plan:
         Obligation("fact_sound", "Require L2 moves and checked layout locations for all borrowed and transferred operands."),
         Obligation("terminates", "Finite traversal of statement lists and operands."),
     ), status="tested", discharge=Discharge.TESTED,
-    evidence=("validation/tests/test_operations_plan.py", "refmodel/tests/test_operations.py",
+    evidence=("validation/tests/test_async_passes.py", "validation/tests/test_operations_plan.py", "refmodel/tests/test_operations.py",
               "pipeline/tests/test_operations_compiled.py", "make slice"),
 ))
 def operations(ctx: Context) -> Table:

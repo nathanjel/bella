@@ -448,7 +448,9 @@ def suspension_code(kind: str, name: str, qualname: str, line: int, params: tupl
         flags |= inspect.CO_HAS_DOCSTRING
     # Keep private cell names disjoint from user locals. replace() merges
     # a cell with a fast slot of the same name (e.g. a parameter "frame").
-    return code.replace(co_name=name, co_qualname=qualname, co_varnames=names, co_firstlineno=line, co_flags=flags,
+    # Inlined clauses may also give the frame cell a fast slot.
+    private = tuple("." + n for n in code.co_varnames[len(names):])
+    return code.replace(co_name=name, co_qualname=qualname, co_varnames=names + private, co_firstlineno=line, co_flags=flags,
                         co_cellvars=tuple("." + n for n in code.co_cellvars), co_freevars=(".run",))
 
 
@@ -477,14 +479,7 @@ def make_function(interp: Interpreter, node: L.FunctionDef | L.Lambda, closure: 
         suspends = node.kind in ("generator", "async generator") or (
             isinstance(node, L.FunctionDef) and any(_has_yield(s) for s in node.body))
         if id(node) not in interp.suspension_codes:
-            parent = resolved.parent
-            flags = interp.caller_flags()
-            if parent.kind == "class":
-                flags |= inspect.CO_METHOD
-            while parent is not None:
-                if parent.function_like:
-                    flags |= inspect.CO_NESTED
-                parent = parent.parent
+            flags = interp.suspension_flags(resolved.parent)
             params = tuple((p.name, p.kind) for p in node.params)
             plan = _Suspensions(coroutine=node.kind != "generator")
             body: list[ast.stmt] | None
@@ -880,6 +875,18 @@ class _Frame:
         finally:
             self.interp.frames.pop()
 
+    def comprehension(self, index: int, iterator: Any) -> _Frame:
+        node = cast(L.FunctionDef, self.nodes[index])
+        bindings = _ResumeLocals()
+        bindings.order = co_varnames(_RESOLVED[id(_module_of(self.scope).l1)][1].of(node))
+        scope = Scope(bindings, self.scope, _local_names(node), node.globals, node.nonlocals,
+                      module=_module_of(self.scope), node=node, temps={node.params[0].name: iterator})
+        return _Frame(self.interp, scope, self.nodes)
+
+    def declare(self, index: int) -> bool:
+        self.stmt(index)
+        return True
+
     def iterator(self, index: int, value: Any) -> _Iterator:
         _take_iterator(cast(L.Expr, self.nodes[index]), self.scope)
         return _Iterator(value)
@@ -972,9 +979,12 @@ class _Suspensions:
     by index into this definition's L1 nodes. Bindings stay in Scope.
     """
 
-    def __init__(self, *, coroutine: bool) -> None:
+    def __init__(self, *, coroutine: bool, genexpr: bool = False) -> None:
         self.coroutine = coroutine
+        self.genexpr = genexpr
         self.nodes: list[L.Node] = []
+        self.inlined: dict[str, L.FunctionDef] = {}
+        self.inside = 0
 
     def index(self, node: L.Node) -> ast.Constant:
         self.nodes.append(node)
@@ -994,7 +1004,68 @@ class _Suspensions:
                 fn = ast.Call(self.expr(d), [fn], [])
         return fn
 
+    def comprehension(self, call: L.Call) -> ast.expr:
+        """Recover the clauses from the helper's structured L1. A singleton
+        first clause installs a private Scope after acquisition. Host PEP 709
+        restores frame on every exit and owns the partial container itself.
+        """
+        assert isinstance(call.func, L.Name)
+        node = self.inlined[call.func.id]
+        make = _frame_call("comprehension", self.index(node), self.expr(call.args[0]))
+        clauses = [ast.comprehension(ast.Name("frame", ast.Store()), ast.Tuple([make], ast.Load()), [], 0)]
+        work = list(node.body[:-1])
+        while work:
+            s = work.pop(0)
+            if isinstance(s, L.Pass):
+                continue
+            if isinstance(s, L.FunctionDef):
+                if s.inlined:
+                    self.inlined[s.store or s.name] = s
+                    if s.kind == "coroutine":
+                        continue
+                clauses[-1].ifs.append(_frame_call("declare", self.index(s)))
+            elif isinstance(s, L.For):
+                it = self.expr(s.iterable)
+                target = s.target
+                work = list(s.body)
+                if s.asynchronous:
+                    bind = work.pop(0)
+                    assert isinstance(bind, L.Assign)
+                    target = bind.target
+                    it = _frame_call("async_iterator", it, ast.Constant(s.line))
+                elif s.iterator:
+                    it = _frame_call("iterator", self.index(s.iterable), it)
+                clauses.append(ast.comprehension(self.target(target, ast.Store()), it, [], int(s.asynchronous)))
+            elif isinstance(s, L.If):
+                clauses[-1].ifs.append(self.expr(s.test))
+                work = list(s.body)
+            elif isinstance(s, L.Assign):
+                # Container initialization is implicit. A later assignment
+                # is the frontend's optimized singleton inner clause.
+                if len(clauses) > 1:
+                    items = ast.Tuple([self.expr(s.value)], ast.Load())
+                    clauses.append(ast.comprehension(self.target(s.target, ast.Store()), items, [], 0))
+            elif isinstance(s, L.ExprStmt) and isinstance(s.value, L.Call):
+                add = s.value
+                assert isinstance(add.func, L.Intrinsic)
+                item = self.expr(add.args[1])
+                if add.func.name == "map_add":
+                    return ast.DictComp(item, self.expr(add.args[2]), clauses)
+                if add.func.name == "list_append":
+                    return ast.ListComp(item, clauses)
+                assert add.func.name == "set_add"
+                return ast.SetComp(item, clauses)
+            else:
+                raise L.Unsupported(f"asynchronous comprehension step {type(s).__name__}")
+        raise L.Unsupported("asynchronous comprehension without an add")
+
     def expr(self, e: L.Expr) -> ast.expr:
+        made = self.expression(e)
+        if self.inside and e.line:
+            made.lineno = made.end_lineno = e.line
+        return made
+
+    def expression(self, e: L.Expr) -> ast.expr:
         x = self.expr
         if isinstance(e, L.Starred):
             return ast.Starred(x(e.value), ast.Load())
@@ -1009,7 +1080,16 @@ class _Suspensions:
         if isinstance(e, L.Call) and isinstance(e.func, L.Intrinsic) and e.func.name == "async_iter":
             # Hand over the source directly, without the walker's argument list.
             return _frame_call("async_iter", x(e.args[0]))
-        if not _has_yield(e):
+        if isinstance(e, L.Call) and (e.suspending or (
+                self.inside and isinstance(e.func, L.Name) and e.func.id in self.inlined)):
+            self.inside += 1
+            try:
+                return self.comprehension(e)
+            finally:
+                self.inside -= 1
+        # An element failure belongs to the operation in the enclosing frame.
+        direct = self.inside and isinstance(e, (L.BinOp, L.UnaryOp, L.Compare, L.GetAttr, L.GetItem, L.Call))
+        if not direct and not _has_yield(e):
             return _frame_call("expr", self.index(e))
         if isinstance(e, L.Yield):
             return ast.Yield(x(e.value) if e.value is not None else None)
@@ -1073,6 +1153,10 @@ class _Suspensions:
     def block(self, body: tuple[L.Stmt, ...]) -> list[ast.stmt]:
         out = []
         for s in body:
+            if isinstance(s, L.FunctionDef) and s.inlined:
+                self.inlined[s.store or s.name] = s
+                if s.kind == "coroutine":
+                    continue
             statement = self.stmt(s)
             if self.coroutine and s.line:
                 statement.lineno = statement.end_lineno = s.line
@@ -1108,6 +1192,8 @@ class _Suspensions:
             it = x(s.iterable)
             if s.asynchronous:
                 turns = _frame_call("async_iterator", it, ast.Constant(s.line))
+                if self.genexpr and s.iterable.line:
+                    turns.lineno = turns.end_lineno = s.iterable.line
                 return ast.AsyncFor(self.target(s.target, ast.Store()), turns, block(s.body), block(s.orelse))
             if s.iterator:
                 it = _frame_call("iterator", self.index(s.iterable), it)
@@ -1181,6 +1267,16 @@ class Interpreter:
         name = module.vars.get("__name__") if module is not None else None
         return f"{name}:{qualname}"
 
+    def suspension_flags(self, parent: Any) -> int:
+        flags = self.caller_flags()
+        if parent.kind == "class":
+            flags |= inspect.CO_METHOD
+        while parent is not None:
+            if parent.function_like:
+                flags |= inspect.CO_NESTED
+            parent = parent.parent
+        return flags
+
     def caller_flags(self) -> int:
         module = self.frames[-1][0] if self.frames else None
         return flags_of(self.future.get(id(module.vars), frozenset())) if module is not None else 0
@@ -1246,7 +1342,9 @@ class Interpreter:
 
     def load(self, name: str, scope: Scope, line: int) -> Any:
         if name in self._syn(scope):
-            if name.startswith(("_aitem", "_aenter", "_aval")):
+            if name.startswith("_compit") and getattr(scope.node, "kind", "") == "coroutine":
+                return scope.temps.pop(name)
+            if name.startswith(("_aitem", "_aenter", "_aval", "_loopit")):
                 return scope.temps.pop(name)
             if type(code := scope.temps.get(name)) is L.FunctionDef:  # isinstance can read a decorator's __class__
                 return self.function(code, scope)
@@ -1299,6 +1397,9 @@ class Interpreter:
         frame = scope
         while frame.node is not None and getattr(frame.node, "inlined", False) and frame.parent is not None:
             frame = frame.parent
+            if name in frame.locals_:
+                # An outer inlined target is also local to this frame.
+                break
         s: Scope | None = scope.parent
         while s is not None and not s.is_module():
             if s.is_class and s.text and scope.module_frame:
@@ -1600,20 +1701,44 @@ class Interpreter:
 
     def run_genexpr(self, node: L.FunctionDef, scope: Scope) -> Any:
         if id(node) not in self.genexpr_codes:
-            plan = _Suspensions(coroutine=False)
+            asynchronous = node.kind == "async generator"
+            plan = _Suspensions(coroutine=asynchronous, genexpr=True)
             with quiet_compile():
-                tree = ast.parse("def entry(frame):\n if False: yield")
+                if asynchronous:
+                    # The host stack owns the iterator until entry, including
+                    # close or throw before the first turn. Only .0 is a local.
+                    tree = ast.parse(f"""async def entry(frame, iterator):
+    iterator = iterator
+    frame.bind({node.params[1].name!r}, iterator)
+    del iterator
+    if False: yield
+""")
+                else:
+                    tree = ast.parse("def entry(frame):\n if False: yield")
             entry = tree.body[0]
-            assert isinstance(entry, ast.FunctionDef)
+            assert isinstance(entry, (ast.FunctionDef, ast.AsyncFunctionDef))
+            if asynchronous:
+                # As in suspension_code, the body's lines are already absolute.
+                entry.lineno = entry.end_lineno = node.first_line or node.line
             entry.body.extend(plan.block(node.body))
             space: dict[str, Any] = {}
             with quiet_compile():
                 module_code = compile(ast.fix_missing_locations(tree), "<generator>", "exec", dont_inherit=True)
             exec(module_code, space)  # noqa: S102
             code = space["entry"].__code__.replace(co_name=node.name, co_qualname=node.qualname or node.name)
+            if asynchronous:
+                resolved = _RESOLVED[id(_module_of(scope).l1)][1].of(node)
+                layout = code_objects.Body((".0", *co_varnames(resolved)), co_cellvars(resolved), resolved.freevars)
+                flags = code.co_flags | self.suspension_flags(resolved.parent)
+                code = code.replace(co_firstlineno=node.first_line or node.line, co_flags=flags)
+                code = layout.attach(code_objects.genexpr_stack(code))
             self.genexpr_codes[id(node)] = code, plan.nodes
         code, nodes = self.genexpr_codes[id(node)]
-        return types.FunctionType(code, _module_of(scope).vars)(_Frame(self, scope, nodes))
+        entry_fn = types.FunctionType(code, _module_of(scope).vars)
+        frame = _Frame(self, scope, nodes)
+        if node.kind == "async generator":
+            return entry_fn(frame, scope.temps.pop(node.params[1].name))
+        return entry_fn(frame)
 
     def _raise(self, exc: Any, cause: Any, has_cause: bool) -> None:
         if exc is None:
@@ -1673,14 +1798,18 @@ class Interpreter:
         del bound
         if self.staged is not None:
             self._check_entry(module, node.qualname)
-        if node.kind == "generator":
+        if node.kind in ("generator", "async generator"):
             if module is not None and module.l1 is not None:
                 source = module.l1
                 if id(source) not in _RESOLVED:
                     _RESOLVED[id(source)] = (source, resolve(source))
                 bindings = _ResumeLocals(scope.vars)
-                bindings.order = co_varnames(_RESOLVED[id(source)][1].of(node))
+                resolved = _RESOLVED[id(source)][1].of(node)
+                bindings.order = co_varnames(resolved)
                 scope.vars = bindings
+                if node.kind == "async generator" and not resolved.freevars:
+                    # An uncaptured enclosing frame can itself hold the result.
+                    scope.parent = module
             assert isinstance(node, L.FunctionDef) and node.name == "<genexpr>"
             gen = self.run_genexpr(node, scope)
             gen.__name__, gen.__qualname__ = fn.__name__, fn.__qualname__
@@ -2048,6 +2177,8 @@ class Interpreter:
                 return _map_add
             if e.name == "genexpr":
                 return _genexpr
+            if e.name == "async_genexpr":
+                return _async_genexpr
             if e.name == "displayhook":
                 return lambda value: sys.displayhook(value)
             if e.name == "set_add":
@@ -2395,6 +2526,13 @@ def _nearest_class(scope: Scope) -> Scope | None:
     return None
 
 
+def _async_genexpr(helper: Any, iterable: Any) -> Any:
+    try:
+        return helper(iterable, async_iter(iterable))
+    finally:
+        del helper, iterable
+
+
 def _genexpr(helper: Any, iterable: Any) -> Any:
     """A generator expression's object: the helper, a generator function, is given the iterable (its `.0`) and the iterator
     that GET_ITER makes of it before the generator exists (CPython 3.15's genexpr code; RL-488)."""
@@ -2427,6 +2565,8 @@ def _has_yield(node: L.Node) -> bool:
 
 
 def _scan_yield(node: Any) -> bool:
+    if isinstance(node, L.Call) and node.suspending:
+        return True
     if isinstance(node, L.For) and node.asynchronous:
         return True
     if isinstance(node, (L.Yield, L.YieldFrom, L.Await)):
@@ -2551,6 +2691,23 @@ def _host_state_impl(interp: Interpreter, fn: Any, e: L.Call, scope: Scope) -> A
             return sorted(scope.vars.keys())
         return scope.vars                                  # locals() and vars() in a class body: the namespace
     if not scope.is_module():
+        frame = scope
+        while getattr(frame.node, "inlined", False) and frame.parent is not None:
+            frame = frame.parent
+        if (getattr(frame.node, "kind", "") in ("coroutine", "async generator")
+                and (resolved := _RESOLVED[id(_module_of(frame).l1)][1].of(frame.node)).inlined_at):
+            # PEP 667 takes a snapshot of the enclosing frame in code order.
+            # An active inner binding masks its outer name even before STORE.
+            snapshot = {}
+            for name in (*co_varnames(resolved), *co_cellvars(resolved), *resolved.freevars):
+                local: Scope | None = scope
+                while local is not None and not local.is_module():
+                    if not local.is_class and name in local.locals_:
+                        if name in local.vars:
+                            snapshot[name] = local.vars[name]
+                        break
+                    local = local.parent
+            return sorted(snapshot) if fn is builtins.dir else snapshot
         raise L.Refused(f"{fn.__name__}() inside a function is not modelled by eval1 yet (line {e.line})")
     if fn is builtins.dir:
         return sorted(scope.vars)

@@ -1,0 +1,12 @@
+{
+ "case": "C-3-134_async_genexpr.py",
+ "clause": "C-3-134",
+ "spec": "section 3",
+ "status": "P1",
+ "source": "CPython Python/symtable.c, Python/codegen.c and Objects/genobject.c",
+ "recorded_with": "3.15.2",
+ "authoritative": true,
+ "stdout": "acquire\nasync_generator <genexpr> <genexpr> <genexpr>\nFalse False NoneType\nidentity True\nstart\npark\nasync_generator <genexpr> <genexpr> <genexpr>\nTrue True async_generator_asend\nnext 2\nasync_generator <genexpr> <genexpr> <genexpr>\nFalse True NoneType\nsend 3\npark\nmore 4\nmore 5\ndefault -1\nasync_generator <genexpr> consume.<locals>.<genexpr> <genexpr>\nFalse False NoneType\nacquire\nstart\npark\nwalrus 0 5 5\nthrow ValueError NoneType NoneType\nasync_generator <genexpr> consume.<locals>.<genexpr> <genexpr>\nFalse False NoneType\ncold -1\ndone\nasync_generator <genexpr> <genexpr> <genexpr>\nFalse False NoneType\n",
+ "stderr": "",
+ "exit_code": 0
+}

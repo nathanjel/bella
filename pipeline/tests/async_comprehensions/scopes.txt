@@ -1,0 +1,63 @@
+async def stream():
+    yield 1
+    yield 2
+
+class Token:
+    def __await__(self):
+        yield "token"
+        return 3
+
+x = "global"
+class C:
+    x = "class"
+    async def f(self):
+        print([x async for x in stream()], self.x, x)
+
+def factory():
+    x = "free"
+    async def f():
+        print(x, [x async for x in stream()], x)
+    return f
+
+async def snapshots():
+    x = 70
+    a = 1
+    print([(x, sorted(locals()), locals()["x"]) async for x in stream()])
+    print(sorted(locals()), x, a)
+
+async def rows():
+    x = 80
+    def cell():
+        return x
+    try:
+        yield [(x, cell(), await Token()) async for x in stream()]
+    except ValueError:
+        print("caught", x, cell())
+    finally:
+        print("finally", x, cell())
+
+def step(c):
+    try:
+        print(c.send(None))
+    except (StopIteration, StopAsyncIteration) as exc:
+        print(type(exc).__name__, exc.args)
+
+step(C().f())
+step(factory()())
+step(snapshots())
+for op in ("throw", "close", "finish"):
+    print(op)
+    g = rows()
+    d = g.__anext__()
+    step(d)
+    print(g.ag_running, g.ag_suspended, type(g.ag_await).__name__)
+    if op == "finish":
+        step(d)
+        step(d)
+    elif op == "throw":
+        try: d.throw(ValueError())
+        except StopAsyncIteration: print("end")
+    else:
+        d.close()
+    print(g.ag_running, g.ag_suspended, type(g.ag_await).__name__)
+    step(g.aclose())
