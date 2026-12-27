@@ -1,0 +1,52 @@
+import _imp
+import builtins
+import sys
+import weakref
+
+seen = []
+names = ("asyncio", "asyncio.events", "asyncio.base_futures", "asyncio.exceptions", "asyncio.base_tasks",
+         "asyncio.coroutines", "traceback", "weakref")
+saved = dict(sys.modules)
+original = builtins.__import__
+
+
+class Attribute:
+    def __call__(self):
+        print("called")
+        return set()
+
+
+class Probe:
+    def __init__(self, module):
+        self.module = module
+
+    def __getattr__(self, name):
+        if name.startswith("__"):
+            raise AttributeError(name)
+        print("read", self.module, name)
+        attr = Attribute()
+        seen.append(weakref.ref(attr))
+        return attr
+
+
+def traced(name, globals=None, locals=None, fromlist=None, level=0):
+    if name in names:
+        m = sys.modules["_asyncio"]
+        print("import", name, fromlist, level, m.__spec__._initializing, m.Task.__base__ is m.Future)
+    return original(name, globals, locals, fromlist, level)
+
+
+for key in names:
+    sys.modules[key] = Probe(key)
+builtins.__import__ = traced
+try:
+    import _asyncio
+    print("exec", _imp.exec_builtin(_asyncio))
+finally:
+    builtins.__import__ = original
+    for key in names:
+        if key in saved:
+            sys.modules[key] = saved[key]
+        else:
+            del sys.modules[key]
+print([ref() is not None for ref in seen])

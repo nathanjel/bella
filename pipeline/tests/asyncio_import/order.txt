@@ -1,0 +1,43 @@
+import sys
+
+before = set(sys.modules)
+if sys.argv[1] == "native":
+    import _asyncio
+    print("nested", "asyncio" in sys.modules)
+import asyncio
+import _asyncio
+import concurrent.futures as cf
+
+print(sorted(n for n in set(sys.modules) - before if n == "_asyncio" or n.split(".")[0] == "asyncio"))
+print(list(vars(_asyncio)))
+print(asyncio.__all__)
+for name in asyncio.__all__:
+    value = getattr(asyncio, name)
+    print(name, type(value).__name__, getattr(value, "__module__", None), getattr(value, "__qualname__", None))
+print(asyncio.Future is _asyncio.Future, asyncio.Task is _asyncio.Task, asyncio.get_event_loop is _asyncio.get_event_loop)
+for sub, names in (
+    ("events", "_get_running_loop _set_running_loop get_running_loop get_event_loop"),
+    ("futures", "Future future_add_to_awaited_by future_discard_from_awaited_by"),
+    ("tasks", "Task _register_task _register_eager_task _unregister_task _unregister_eager_task "
+              "_enter_task _leave_task _swap_current_task current_task all_tasks"),
+):
+    mod = getattr(asyncio, sub)
+    for name in names.split():
+        suffix = name.lstrip("_") if sub == "tasks" else name
+        c, py = ("_C", "_Py") if name in ("Future", "Task") else ("_c_", "_py_")
+        obj = getattr(_asyncio, name)
+        other = getattr(mod, py + suffix)
+        print(name, getattr(mod, name) is obj, getattr(mod, c + suffix) is obj, other is not obj, other.__module__)
+print(asyncio.tasks._PyTask.__base__ is asyncio.futures._PyFuture)
+print(asyncio.eager_task_factory.__closure__[0].cell_contents is _asyncio.Task)
+for pool in ("ThreadPoolExecutor", "ProcessPoolExecutor", "InterpreterPoolExecutor"):
+    print(pool, type(vars(cf)[pool]).__name__)
+
+for cls in (_asyncio.Future, _asyncio.Task):
+    print(cls.__name__, cls.__qualname__, cls.__module__, cls.__bases__, cls.__mro__)
+    print(cls.__flags__, cls.__dictoffset__, cls.__weakrefoffset__, cls.__basicsize__, cls.__itemsize__)
+    for key, desc in vars(cls).items():
+        print(key, type(desc).__name__, getattr(desc, "__objclass__", None) is cls)
+    class Child(cls):
+        pass
+    print(Child.__base__ is cls, Child.__mro__[1:] == cls.__mro__)

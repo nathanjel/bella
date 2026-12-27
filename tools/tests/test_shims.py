@@ -1,8 +1,6 @@
 """The phase-1 shims written from CPython's modules (runtime/shims/<name>.py) differ from the
 pinned standard library only where a line says "bella:" (or in the shim's header comment), and
 keep each of CPython's lines at its own line number, so that a traceback through a shim has CPython's.
-The shims tools/shim_names.py generates hold no text of CPython's (their names stop by the spec's row):
-its --check, in make verify, and pipeline/tests/test_shims.py hold them, and they are left out here.
 
 Run under pytest or directly: python3 tools/tests/test_shims.py
 """
@@ -16,15 +14,12 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
-from tools.shim_names import MODULES as GENERATED  # noqa: E402
-
 SHIMS = ROOT / "runtime" / "shims"
 STDLIB = Path(os.path.dirname(os.__file__))
 
 
 def edited() -> list[Path]:
-    """The shims made from CPython's text: every one but those tools/shim_names.py writes."""
-    return sorted(shim for shim in SHIMS.glob("*.py") if shim.stem not in GENERATED)
+    return sorted(SHIMS.glob("*.py"))
 
 
 def unmarked_changes(shim: Path) -> list[str]:

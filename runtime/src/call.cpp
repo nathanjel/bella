@@ -34,6 +34,8 @@ std::unordered_map<ClassObject*, NativeFn>& constructors() {
 
 }  // namespace
 
+void register_constructor(ClassObject* c, NativeFn ctor) { constructors()[c] = ctor; }
+
 bool is_attribute_error(const PyError& e) { return isinstance(e.exc.get(), exception_class("AttributeError")); }
 
 Ref object_id(Obj v) {                           // id(v); PyLong_FromVoidPtr's for json's markers
@@ -2920,7 +2922,10 @@ Module* builtins_module() {
     return m;
 }
 // PyModule_New: module_init_dict's names first, as every module's namespace starts
-void note_native_module(const char* name, Module* m) { native_modules()[name] = m; }
+void note_native_module(const char* name, Module* m) {
+    if (m) native_modules()[name] = m;
+    else native_modules().erase(name);           // a failed execution
+}
 Module* native_module_named(const std::string& name) {
     auto it = native_modules().find(name);
     return it == native_modules().end() ? nullptr : it->second;

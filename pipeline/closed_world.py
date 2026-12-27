@@ -43,10 +43,15 @@ STDLIB = Path(os.path.dirname(os.__file__)).resolve()
 FROZEN = frozenset(_imp._frozen_module_names())  # type: ignore[attr-defined]  # CPython's; no stub
 FIRST = frozenset(sys.builtin_module_names) | FROZEN   # found before sys.path
 # the library modules a C module of CPython's imports itself (PyImport_ImportModule), which no Python text shows the build: the
-# runtime's prelude for that C imports them as the C does, so a program that reaches the C module has them compiled even when no
+# runtime imports them as the C does, so a program that reaches the C module has them compiled even when no
 # module of its own or the library's imports them (an `import _decimal` without `decimal`). _decimal.c: numbers, collections and
 # collections.abc at its exec, _pydecimal for a format specification libmpdec does not take (dec_format)
-C_IMPORTS: dict[str, tuple[str, ...]] = {"_decimal": ("numbers", "collections", "collections.abc", "_pydecimal")}
+C_IMPORTS: dict[str, tuple[str, ...]] = {
+    "_decimal": ("numbers", "collections", "collections.abc", "_pydecimal"),
+    # Modules/_asynciomodule.c, module_init. Also needed for a direct import of the accelerator.
+    "_asyncio": ("asyncio", "asyncio.events", "asyncio.base_futures", "asyncio.exceptions", "asyncio.base_tasks",
+                 "asyncio.coroutines", "traceback", "weakref"),
+}
 
 
 def read_source(path: Path) -> str:

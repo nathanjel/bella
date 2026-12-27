@@ -717,6 +717,7 @@ Ref list_sort_m(Obj self, Args a);               // runtime/src/sort.cpp
 Ref b_sorted(Obj, Args a);
 void put_iterating_builtins(Dict* d);           // min, max, sum, any, all (iterating.cpp)
 // enumerate, zip, map, filter: their types' methods, calls and deaths, and their names in the builtins (iterating.cpp)
+void register_constructor(ClassObject* c, NativeFn ctor);    // a type created by a native module
 void put_iterator_types(Dict* d, std::unordered_map<ClassObject*, NativeFn>& constructors);
 void put_itertools_types(Dict* ns);             // at the module's first import, before its prelude runs
 void put_io_bases();                             // _io's base classes: their methods, getsets and deaths (io.cpp)
@@ -2643,6 +2644,7 @@ void register_modules(std::span<const ModuleEntry> modules, const char* program_
 const std::string& program_directory();          // sys.path[0]: the program's directory
 void init_imports(Module* sys);                  // sys.modules, with sys and builtins in it
 Dict* sys_modules();                             // the interpreter's sys.modules
+Ref native_import(const char* name);           // PyImport_ImportModule, including a partially initialised submodule
 Ref import_module_level(Obj name, Obj globals, Obj locals, Obj fromlist, std::int64_t level);
 Ref import_name(Obj name, Obj fromlist, Obj level, Obj mode, Module* m, Obj ns);   // IMPORT_NAME
 Ref import_from(Obj v, const Str* name);         // IMPORT_FROM

@@ -17,6 +17,7 @@ try:
     _unpack_keywords                             # noqa: B018  # _PyArg_UnpackKeywords
     _cpython_table                               # noqa: B018  # a row of the names table (tools/cpython_names.py): the pin's build constants
     _source_hash                                 # noqa: B018  # _Py_KeyedHash: siphash13 with the key and 0
+    _bella_exec_builtin                          # noqa: B018  # execute after publication
     _bella_create_builtin                        # noqa: B018  # the runtime's built-in module for a spec
     _bella_is_builtin                            # noqa: B018  # whether the runtime has a built-in module of that name
     _bella_set_lazy_attributes                   # noqa: B018  # _imp._set_lazy_attributes
@@ -45,6 +46,7 @@ except NameError:
     _unpack_keywords: Callable[..., Any] = _missing
     _cpython_table: Callable[..., Any] = _missing
     _source_hash: Callable[..., Any] = _missing
+    _bella_exec_builtin: Callable[..., int] = _missing
     _bella_create_builtin: Callable[..., Any] = _missing
     _bella_is_builtin: Callable[..., Any] = _missing
     _bella_set_lazy_attributes: Callable[..., Any] = _missing
@@ -197,8 +199,7 @@ def create_builtin(*args: object, **kwds: object) -> object:
 
 
 def exec_builtin(*args: object, **kwds: object) -> int:
-    _one("exec_builtin", args, kwds)
-    return 0
+    return _bella_exec_builtin(_one("exec_builtin", args, kwds))
 
 
 def create_dynamic(*args: object, **kwds: object) -> object:

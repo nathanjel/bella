@@ -1,8 +1,5 @@
-"""1c's gate: the shims of the modules whose import succeeds and whose rest is [P2+] (manifest.toml [phase1.shim]:
-asyncio; tools/shim_names.py writes them from the pin). Under CPython and compiled, one program a row: what the
-shim answers as CPython's module does agrees (the import, the docstring, a name neither has, a probe with a default), and a
-name CPython's module has stops the program by name with the row of the spec that makes it [P2+], before the program goes on;
-so does dir(), and what the closure's importers reach of them (unittest's IsolatedAsyncioTestCase run).
+"""The former stand-ins for subprocess and asyncio now load the library source.
+Reading a name works. Running an isolated async test reaches the native loop boundary.
 
 Run under pytest or directly: python3 -m pipeline.tests.test_shims
 """
@@ -41,8 +38,8 @@ class Async(unittest.IsolatedAsyncioTestCase):
 ROWS = {
     "agree": lambda: [(m.__name__, (m.__doc__ or "").split("\\n")[0], nothing(m), getattr(m, "nope", None), hasattr(m, "__wrapped__"))
                       for m in (subprocess, asyncio)] + [unittest.IsolatedAsyncioTestCase.__name__, hasattr(subprocess, "__path__")],
-    "asyncio": lambda: asyncio.run,
-    "asyncio.policy": lambda: asyncio.DefaultEventLoopPolicy,
+    "asyncio": lambda: asyncio.run.__qualname__,
+    "asyncio.policy": lambda: asyncio.DefaultEventLoopPolicy.__qualname__,
     "asyncio.path": lambda: asyncio.__path__,
     "dir": lambda: dir(asyncio),
     "async test": lambda: unittest.TextTestRunner(stream=open(os.devnull, "w")).run(unittest.defaultTestLoader.loadTestsFromTestCase(Async)).wasSuccessful(),
@@ -52,11 +49,7 @@ print(ROWS[sys.argv[1]]())
 '''
 # a row that stops compiled, and the words it stops with (CPython goes on)
 STOPS = {
-    "asyncio": "asyncio.run (the async milestone: [P2+], spec section 7's Concurrency row)",
-    "asyncio.policy": "asyncio.DefaultEventLoopPolicy (the async milestone: [P2+], spec section 7's Concurrency row)",
-    "asyncio.path": "asyncio.__path__ (the async milestone: [P2+], spec section 7's Concurrency row)",
-    "dir": "dir(asyncio) (the async milestone: [P2+], spec section 7's Concurrency row)",
-    "async test": "asyncio.Runner (the async milestone: [P2+], spec section 7's Concurrency row)",
+    "async test": "_asyncio._get_running_loop",
 }
 
 
@@ -69,7 +62,7 @@ def test_the_shims_import_and_stop_by_name() -> None:
         binary = str(build(main, "main.py", notes=False))
         env = {**os.environ, "PYTHONHASHSEED": "0"}
         wrong = []
-        for row in ["agree", *STOPS]:
+        for row in ["agree", "asyncio", "asyncio.policy", "asyncio.path", "dir", *STOPS]:
             ref, got = (subprocess.run([*command, row], capture_output=True, text=True, cwd=tmp, env=env, stdin=subprocess.DEVNULL, timeout=120)
                         for command in ([sys.executable, str(main)], [binary]))
             if ref.returncode != 0 or not ref.stdout.startswith("start\n"):

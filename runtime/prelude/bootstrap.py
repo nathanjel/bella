@@ -463,7 +463,7 @@ class BuiltinImporter:
     def exec_module(module):
         """Exec a built-in module"""
         _call_with_frames_removed(_imp.exec_builtin, module)
-        # bella: _imp.exec_builtin: create_module made the whole of it
+        # bella: native execution runs here with the module in sys.modules
 
     @classmethod
     @_requires_builtin

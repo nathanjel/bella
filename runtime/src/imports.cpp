@@ -22,6 +22,8 @@
 
 namespace bella {
 void fill_posixsubprocess(Module*);               // runtime/src/posixsubprocess.cpp
+void fill_asyncio(Module*);                       // runtime/src/asyncio.cpp
+void exec_asyncio(Module*);
 void fill_interpreters(Module*);                  // runtime/src/interpreters.cpp
 namespace prelude_itertools { Ref module_body(Module* m); }   // runtime/prelude/itertools.py
 namespace prelude_operator { Ref module_body(Module* m); }    // runtime/prelude/_operator.py
@@ -711,10 +713,8 @@ Ref i_bella_exec(Obj, Args a) {                  // the compiled body, in the mo
     // exec(code, module.__dict__): globals without __builtins__ get the calling frame's, the dict
     if (dict_get(m->dict, Obj::of(BELLA_NAME("__builtins__"))).is_unset())
         dict_set(m->dict, Obj::of(BELLA_NAME("__builtins__")), Obj::of(builtins_module()->dict));
-    // a shim's hooks, as the replay's sitecustomize gives them: annotationlib's and codeop's, and the one whose rest is [P2+]
-    // (tools/shim_names.py writes it: asyncio). `socket` and `subprocess` are the library's own modules now and get none: the
-    // hook was a name in their namespaces that CPython's modules do not have
-    static const std::unordered_set<std::string_view> shims = {"annotationlib", "codeop", "asyncio"};
+    // A shim's hooks, as the replay's sitecustomize gives them.
+    static const std::unordered_set<std::string_view> shims = {"annotationlib", "codeop"};
     if (shims.contains(name->text)) {
         Ref hooks = own(new Module("_bella"));
         auto* h = static_cast<Module*>(hooks.get().object());
@@ -789,13 +789,15 @@ void fill_types(Module* m) {
 }
 struct NativeModule {
     void (*fill)(Module*);
+    void (*exec)(Module*) = nullptr;             // after publication in sys.modules (Py_mod_exec)
+    bool executing_or_done = false;
     Module* made = nullptr;
     bool handed = false;                         // given out by _imp.create_builtin, after which another call is a second object
 };
 std::unordered_map<std::string, NativeModule>& native_registry() {
     static std::unordered_map<std::string, NativeModule> table{{"_types", {fill_types}}, {"_abc", {fill_abc}}, {"itertools", {fill_itertools}}, {"_operator", {fill_operator}}, {"_thread", {fill_thread}}, {"_collections", {fill_collections}}, {"_string", {fill_string}}, {"_stat", {fill_stat}}, {"_functools", {fill_functools}}, {"errno", {fill_errno}}, {"posix", {fill_posix}}, {"_sre", {fill_sre}}, {"_weakref", {fill_weakref}}, {"_codecs", {fill_codecs}}, {"_io", {fill_io}}, {"pwd", {fill_pwd}}, {"grp", {fill_grp}}, {"_locale", {fill_locale}}, {"zlib", {fill_zlib}}, {"_ast", {fill_ast}}, {"_typing", {fill_typing}}, {"_json", {fill_json}}, {"binascii", {fill_binascii}}, {"_struct", {fill_struct}}, {"time", {fill_time}}, {"_math_integer", {fill_math_integer}}, {"math", {fill_math}}, {"cmath", {fill_cmath}}, {"unicodedata", {fill_unicodedata}}, {"_md5", {fill_md5}}, {"_sha1", {fill_sha1}}, {"_sha2", {fill_sha2}},
         {"_sha3", {fill_sha3}}, {"_blake2", {fill_blake2}}, {"_hmac", {fill_hmac}}, {"_csv", {fill_csv}}, {"_contextvars", {fill_contextvars}}, {"_bisect", {fill_bisect}}, {"_random", {fill_random}}, {"_statistics", {fill_statistics}}, {"_heapq", {fill_heapq}}, {"_opcode", {fill_opcode}}, {"_warnings", {fill_warnings}}, {"_tokenize", {fill_tokenize}}, {"_suggestions", {fill_suggestions}}, {"_imp", {fill_imp}}, {"atexit", {fill_atexit}}, {"_signal", {fill_signal}}, {"gc", {fill_gc}}, {"_decimal", {fill_decimal}}, {"_datetime", {fill_datetime}},
-        {"_posixsubprocess", {fill_posixsubprocess}}, {"_interpreters", {fill_interpreters}}, {"select", {fill_select}}, {"_socket", {fill_socket}}};
+        {"_asyncio", {fill_asyncio, exec_asyncio}}, {"_posixsubprocess", {fill_posixsubprocess}}, {"_interpreters", {fill_interpreters}}, {"select", {fill_select}}, {"_socket", {fill_socket}}};
     return table;
 }
 }  // namespace
@@ -1620,10 +1622,34 @@ void fill_signal(Module* m) {                    // its two types are named for 
     fill_in_python(m, "_signal", "signal", prelude_signal::module_body,
                    {{"_tp_name", i_tp_name}, {"_structseq", i_structseq}, {"_warn", i_bella_import_warning}, {"_signals", i_signals}});
 }
+// _imp.exec_builtin. Only a module created here can have a pending execution.
+// _load_unlocked owns sys.modules and spec._initializing on both exits.
+Ref exec_builtin(Obj, Args a) {
+    Obj value = a.pos(0);
+    if (is_kind(value, Kind::Module)) {
+        auto* m = static_cast<Module*>(value.object());
+        for (auto& [name, n] : native_registry()) {
+            if (n.made != m || !n.exec || n.executing_or_done) continue;
+            n.executing_or_done = true;          // including a recursive exec_builtin
+            try {
+                n.exec(m);
+            } catch (const PyError& e) {
+                // A failed import did not deliver this module. A retry must
+                // create fresh exports even if another module kept the old ones.
+                note_native_module(name.c_str(), nullptr);
+                n.made = nullptr;
+                n.handed = n.executing_or_done = false;
+                rethrow(e);
+            }
+            break;
+        }
+    }
+    return Ref::steal(Obj::small(0));
+}
 void fill_imp(Module* m) {
     fill_in_python(m, "_imp", "_imp", prelude_imp::module_body,
                    {{"_bella_refuse", i_bella_refuse}, {"_tp_name", i_tp_name}, {"_cpython_table", i_cpython_table}, {"_source_hash", i_source_hash},
-                    {"_bella_create_builtin", i_bella_create_builtin}, {"_bella_set_lazy_attributes", i_bella_set_lazy_attributes},
+                    {"_bella_create_builtin", i_bella_create_builtin}, {"_bella_exec_builtin", exec_builtin}, {"_bella_set_lazy_attributes", i_bella_set_lazy_attributes},
                     {"_bella_is_builtin", i_bella_is_builtin}});
 }
 void fill_decimal(Module* m) {                   // _decimal, the C module: libmpdec 4.0.0 under the prelude (RL-1137, the author's C)
@@ -1904,6 +1930,27 @@ static Ref import_level(Obj name, Obj globals, Obj fromlist, std::int64_t level)
     Ref path = optional_attr(mod.get(), BELLA_NAME("__path__"));
     if (!path.get().is_unset()) return call_bootstrap("_handle_fromlist", {mod.get(), fromlist, import_func()});
     return mod;
+}
+
+// Python/import.c, PyImport_ImportModule -> PyImport_Import. Call the
+// current import function for its side effect, then take the qualified
+// module from the interpreter's cache. Its parent need not have it yet.
+Ref native_import(const char* name) {
+    Ref key = str_new(name);
+    Ref fromlist = list_new({});
+    auto* frame = detail::current_frame();
+    Ref globals = frame ? Ref::share(Obj::of(frame->module->dict)) : dict_new();
+    if (!frame)
+        dict_set(static_cast<Dict*>(globals.get().object()), Obj::of(BELLA_NAME("__builtins__")), Obj::of(builtins_module()));
+    // Bootstrap's builtins are live too, held outside its namespace.
+    Ref builtins = frame && runs_import_text(frame->module) ? Ref::share(Obj::of(import_builtins_of(frame->module)))
+                                                             : getitem(globals.get(), Obj::of(BELLA_NAME("__builtins__")));
+    Ref importer = is_dict(builtins.get()) ? getitem(builtins.get(), Obj::of(BELLA_NAME("__import__")))
+                                           : getattr(builtins.get(), BELLA_NAME("__import__"));
+    invoke(importer.get(), {key.get(), globals.get(), globals.get(), fromlist.get(), Obj::small(0)});
+    Ref module = get_module(key.get());
+    if (module.get().is_unset()) raise(invoke(Obj::of(exception_class("KeyError")), {key.get()}).get());
+    return module;
 }
 
 // builtins.__import__(name, globals=None, locals=None, fromlist=(), level=0)

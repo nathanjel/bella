@@ -66,6 +66,7 @@
   "select",
   "selectors",
   "socket",
+  "asyncio",
   "ssl",
   "hashlib",
   "hmac",
@@ -94,7 +95,7 @@
    "nt"
   ]
  },
- "module_count": 276,
+ "module_count": 306,
  "errors": [],
  "notes": [],
  "unsupported_functions": {
@@ -191,6 +192,15 @@
      "func": ""
     }
    ]
+  },
+  "_asyncio": {
+   "name": "_asyncio",
+   "kind": "builtin",
+   "status": "mapped",
+   "reached_by": "asyncio.events:optional:861",
+   "dynamic_unknown_lines": [],
+   "path": null,
+   "edges": []
   },
   "_bisect": {
    "name": "_bisect",
@@ -1435,11 +1445,2840 @@
   "asyncio": {
    "name": "asyncio",
    "kind": "source",
-   "status": "shim",
-   "reached_by": "unittest.async_case:eager:1",
+   "status": "compiled",
+   "reached_by": null,
    "dynamic_unknown_lines": [],
-   "path": "runtime/shims/asyncio.py",
+   "path": "asyncio/__init__.py",
+   "edges": [
+    {
+     "importer": "asyncio",
+     "target": "sys",
+     "cls": "eager",
+     "line": 5,
+     "func": ""
+    },
+    {
+     "importer": "asyncio",
+     "target": "asyncio",
+     "cls": "eager",
+     "line": 8,
+     "func": ""
+    },
+    {
+     "importer": "asyncio",
+     "target": "asyncio.base_events",
+     "cls": "eager",
+     "line": 8,
+     "func": ""
+    },
+    {
+     "importer": "asyncio",
+     "target": "asyncio",
+     "cls": "eager",
+     "line": 9,
+     "func": ""
+    },
+    {
+     "importer": "asyncio",
+     "target": "asyncio.coroutines",
+     "cls": "eager",
+     "line": 9,
+     "func": ""
+    },
+    {
+     "importer": "asyncio",
+     "target": "asyncio",
+     "cls": "eager",
+     "line": 10,
+     "func": ""
+    },
+    {
+     "importer": "asyncio",
+     "target": "asyncio.events",
+     "cls": "eager",
+     "line": 10,
+     "func": ""
+    },
+    {
+     "importer": "asyncio",
+     "target": "asyncio",
+     "cls": "eager",
+     "line": 11,
+     "func": ""
+    },
+    {
+     "importer": "asyncio",
+     "target": "asyncio.exceptions",
+     "cls": "eager",
+     "line": 11,
+     "func": ""
+    },
+    {
+     "importer": "asyncio",
+     "target": "asyncio",
+     "cls": "eager",
+     "line": 12,
+     "func": ""
+    },
+    {
+     "importer": "asyncio",
+     "target": "asyncio.futures",
+     "cls": "eager",
+     "line": 12,
+     "func": ""
+    },
+    {
+     "importer": "asyncio",
+     "target": "asyncio",
+     "cls": "eager",
+     "line": 13,
+     "func": ""
+    },
+    {
+     "importer": "asyncio",
+     "target": "asyncio.graph",
+     "cls": "eager",
+     "line": 13,
+     "func": ""
+    },
+    {
+     "importer": "asyncio",
+     "target": "asyncio",
+     "cls": "eager",
+     "line": 14,
+     "func": ""
+    },
+    {
+     "importer": "asyncio",
+     "target": "asyncio.locks",
+     "cls": "eager",
+     "line": 14,
+     "func": ""
+    },
+    {
+     "importer": "asyncio",
+     "target": "asyncio",
+     "cls": "eager",
+     "line": 15,
+     "func": ""
+    },
+    {
+     "importer": "asyncio",
+     "target": "asyncio.protocols",
+     "cls": "eager",
+     "line": 15,
+     "func": ""
+    },
+    {
+     "importer": "asyncio",
+     "target": "asyncio",
+     "cls": "eager",
+     "line": 16,
+     "func": ""
+    },
+    {
+     "importer": "asyncio",
+     "target": "asyncio.runners",
+     "cls": "eager",
+     "line": 16,
+     "func": ""
+    },
+    {
+     "importer": "asyncio",
+     "target": "asyncio",
+     "cls": "eager",
+     "line": 17,
+     "func": ""
+    },
+    {
+     "importer": "asyncio",
+     "target": "asyncio.queues",
+     "cls": "eager",
+     "line": 17,
+     "func": ""
+    },
+    {
+     "importer": "asyncio",
+     "target": "asyncio",
+     "cls": "eager",
+     "line": 18,
+     "func": ""
+    },
+    {
+     "importer": "asyncio",
+     "target": "asyncio.streams",
+     "cls": "eager",
+     "line": 18,
+     "func": ""
+    },
+    {
+     "importer": "asyncio",
+     "target": "asyncio",
+     "cls": "eager",
+     "line": 19,
+     "func": ""
+    },
+    {
+     "importer": "asyncio",
+     "target": "asyncio.subprocess",
+     "cls": "eager",
+     "line": 19,
+     "func": ""
+    },
+    {
+     "importer": "asyncio",
+     "target": "asyncio",
+     "cls": "eager",
+     "line": 20,
+     "func": ""
+    },
+    {
+     "importer": "asyncio",
+     "target": "asyncio.tasks",
+     "cls": "eager",
+     "line": 20,
+     "func": ""
+    },
+    {
+     "importer": "asyncio",
+     "target": "asyncio",
+     "cls": "eager",
+     "line": 21,
+     "func": ""
+    },
+    {
+     "importer": "asyncio",
+     "target": "asyncio.taskgroups",
+     "cls": "eager",
+     "line": 21,
+     "func": ""
+    },
+    {
+     "importer": "asyncio",
+     "target": "asyncio",
+     "cls": "eager",
+     "line": 22,
+     "func": ""
+    },
+    {
+     "importer": "asyncio",
+     "target": "asyncio.timeouts",
+     "cls": "eager",
+     "line": 22,
+     "func": ""
+    },
+    {
+     "importer": "asyncio",
+     "target": "asyncio",
+     "cls": "eager",
+     "line": 23,
+     "func": ""
+    },
+    {
+     "importer": "asyncio",
+     "target": "asyncio.threads",
+     "cls": "eager",
+     "line": 23,
+     "func": ""
+    },
+    {
+     "importer": "asyncio",
+     "target": "asyncio",
+     "cls": "eager",
+     "line": 24,
+     "func": ""
+    },
+    {
+     "importer": "asyncio",
+     "target": "asyncio.transports",
+     "cls": "eager",
+     "line": 24,
+     "func": ""
+    },
+    {
+     "importer": "asyncio",
+     "target": "asyncio",
+     "cls": "dead",
+     "line": 45,
+     "func": ""
+    },
+    {
+     "importer": "asyncio",
+     "target": "asyncio.windows_events",
+     "cls": "dead",
+     "line": 45,
+     "func": ""
+    },
+    {
+     "importer": "asyncio",
+     "target": "asyncio",
+     "cls": "eager",
+     "line": 48,
+     "func": ""
+    },
+    {
+     "importer": "asyncio",
+     "target": "asyncio.unix_events",
+     "cls": "eager",
+     "line": 48,
+     "func": ""
+    },
+    {
+     "importer": "asyncio",
+     "target": "warnings",
+     "cls": "lazy",
+     "line": 52,
+     "func": "__getattr__"
+    }
+   ]
+  },
+  "asyncio.base_events": {
+   "name": "asyncio.base_events",
+   "kind": "source",
+   "status": "compiled",
+   "reached_by": "asyncio:eager:8",
+   "dynamic_unknown_lines": [],
+   "path": "asyncio/base_events.py",
+   "edges": [
+    {
+     "importer": "asyncio.base_events",
+     "target": "collections",
+     "cls": "eager",
+     "line": 16,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.base_events",
+     "target": "contextvars",
+     "cls": "eager",
+     "line": 17,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.base_events",
+     "target": "collections",
+     "cls": "eager",
+     "line": 18,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.base_events",
+     "target": "collections.abc",
+     "cls": "eager",
+     "line": 18,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.base_events",
+     "target": "concurrent",
+     "cls": "eager",
+     "line": 19,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.base_events",
+     "target": "concurrent.futures",
+     "cls": "eager",
+     "line": 19,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.base_events",
+     "target": "errno",
+     "cls": "eager",
+     "line": 20,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.base_events",
+     "target": "heapq",
+     "cls": "eager",
+     "line": 21,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.base_events",
+     "target": "itertools",
+     "cls": "eager",
+     "line": 22,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.base_events",
+     "target": "math",
+     "cls": "eager",
+     "line": 23,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.base_events",
+     "target": "os",
+     "cls": "eager",
+     "line": 24,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.base_events",
+     "target": "socket",
+     "cls": "eager",
+     "line": 25,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.base_events",
+     "target": "stat",
+     "cls": "eager",
+     "line": 26,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.base_events",
+     "target": "subprocess",
+     "cls": "eager",
+     "line": 27,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.base_events",
+     "target": "sys",
+     "cls": "eager",
+     "line": 28,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.base_events",
+     "target": "threading",
+     "cls": "eager",
+     "line": 29,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.base_events",
+     "target": "time",
+     "cls": "eager",
+     "line": 30,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.base_events",
+     "target": "traceback",
+     "cls": "eager",
+     "line": 31,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.base_events",
+     "target": "warnings",
+     "cls": "eager",
+     "line": 32,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.base_events",
+     "target": "weakref",
+     "cls": "eager",
+     "line": 33,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.base_events",
+     "target": "ssl",
+     "cls": "optional",
+     "line": 36,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.base_events",
+     "target": "asyncio",
+     "cls": "eager",
+     "line": 40,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.base_events",
+     "target": "asyncio.constants",
+     "cls": "eager",
+     "line": 40,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.base_events",
+     "target": "asyncio",
+     "cls": "eager",
+     "line": 41,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.base_events",
+     "target": "asyncio.coroutines",
+     "cls": "eager",
+     "line": 41,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.base_events",
+     "target": "asyncio",
+     "cls": "eager",
+     "line": 42,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.base_events",
+     "target": "asyncio.events",
+     "cls": "eager",
+     "line": 42,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.base_events",
+     "target": "asyncio",
+     "cls": "eager",
+     "line": 43,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.base_events",
+     "target": "asyncio.exceptions",
+     "cls": "eager",
+     "line": 43,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.base_events",
+     "target": "asyncio",
+     "cls": "eager",
+     "line": 44,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.base_events",
+     "target": "asyncio.futures",
+     "cls": "eager",
+     "line": 44,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.base_events",
+     "target": "asyncio",
+     "cls": "eager",
+     "line": 45,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.base_events",
+     "target": "asyncio.protocols",
+     "cls": "eager",
+     "line": 45,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.base_events",
+     "target": "asyncio",
+     "cls": "eager",
+     "line": 46,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.base_events",
+     "target": "asyncio.sslproto",
+     "cls": "eager",
+     "line": 46,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.base_events",
+     "target": "asyncio",
+     "cls": "eager",
+     "line": 47,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.base_events",
+     "target": "asyncio.staggered",
+     "cls": "eager",
+     "line": 47,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.base_events",
+     "target": "asyncio",
+     "cls": "eager",
+     "line": 48,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.base_events",
+     "target": "asyncio.tasks",
+     "cls": "eager",
+     "line": 48,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.base_events",
+     "target": "asyncio",
+     "cls": "eager",
+     "line": 49,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.base_events",
+     "target": "asyncio.timeouts",
+     "cls": "eager",
+     "line": 49,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.base_events",
+     "target": "asyncio",
+     "cls": "eager",
+     "line": 50,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.base_events",
+     "target": "asyncio.transports",
+     "cls": "eager",
+     "line": 50,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.base_events",
+     "target": "asyncio",
+     "cls": "eager",
+     "line": 51,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.base_events",
+     "target": "asyncio.trsock",
+     "cls": "eager",
+     "line": 51,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.base_events",
+     "target": "asyncio",
+     "cls": "eager",
+     "line": 52,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.base_events",
+     "target": "asyncio.log",
+     "cls": "eager",
+     "line": 52,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.base_events",
+     "target": "asyncio",
+     "cls": "lazy",
+     "line": 1362,
+     "func": "BaseEventLoop.start_tls"
+    },
+    {
+     "importer": "asyncio.base_events",
+     "target": "asyncio.streams",
+     "cls": "lazy",
+     "line": 1362,
+     "func": "BaseEventLoop.start_tls"
+    }
+   ]
+  },
+  "asyncio.base_futures": {
+   "name": "asyncio.base_futures",
+   "kind": "source",
+   "status": "compiled",
+   "reached_by": "asyncio.futures:eager:14",
+   "dynamic_unknown_lines": [],
+   "path": "asyncio/base_futures.py",
+   "edges": [
+    {
+     "importer": "asyncio.base_futures",
+     "target": "reprlib",
+     "cls": "eager",
+     "line": 3,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.base_futures",
+     "target": "asyncio",
+     "cls": "eager",
+     "line": 5,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.base_futures",
+     "target": "asyncio.format_helpers",
+     "cls": "eager",
+     "line": 5,
+     "func": ""
+    }
+   ]
+  },
+  "asyncio.base_subprocess": {
+   "name": "asyncio.base_subprocess",
+   "kind": "source",
+   "status": "compiled",
+   "reached_by": "asyncio.unix_events:eager:17",
+   "dynamic_unknown_lines": [],
+   "path": "asyncio/base_subprocess.py",
+   "edges": [
+    {
+     "importer": "asyncio.base_subprocess",
+     "target": "collections",
+     "cls": "eager",
+     "line": 1,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.base_subprocess",
+     "target": "subprocess",
+     "cls": "eager",
+     "line": 2,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.base_subprocess",
+     "target": "warnings",
+     "cls": "eager",
+     "line": 3,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.base_subprocess",
+     "target": "os",
+     "cls": "eager",
+     "line": 4,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.base_subprocess",
+     "target": "signal",
+     "cls": "eager",
+     "line": 5,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.base_subprocess",
+     "target": "sys",
+     "cls": "eager",
+     "line": 6,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.base_subprocess",
+     "target": "asyncio",
+     "cls": "eager",
+     "line": 8,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.base_subprocess",
+     "target": "asyncio.protocols",
+     "cls": "eager",
+     "line": 8,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.base_subprocess",
+     "target": "asyncio",
+     "cls": "eager",
+     "line": 9,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.base_subprocess",
+     "target": "asyncio.transports",
+     "cls": "eager",
+     "line": 9,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.base_subprocess",
+     "target": "asyncio",
+     "cls": "eager",
+     "line": 10,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.base_subprocess",
+     "target": "asyncio.log",
+     "cls": "eager",
+     "line": 10,
+     "func": ""
+    }
+   ]
+  },
+  "asyncio.base_tasks": {
+   "name": "asyncio.base_tasks",
+   "kind": "source",
+   "status": "compiled",
+   "reached_by": "asyncio.tasks:eager:23",
+   "dynamic_unknown_lines": [],
+   "path": "asyncio/base_tasks.py",
+   "edges": [
+    {
+     "importer": "asyncio.base_tasks",
+     "target": "linecache",
+     "cls": "eager",
+     "line": 1,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.base_tasks",
+     "target": "reprlib",
+     "cls": "eager",
+     "line": 2,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.base_tasks",
+     "target": "traceback",
+     "cls": "eager",
+     "line": 3,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.base_tasks",
+     "target": "asyncio",
+     "cls": "eager",
+     "line": 5,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.base_tasks",
+     "target": "asyncio.base_futures",
+     "cls": "eager",
+     "line": 5,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.base_tasks",
+     "target": "asyncio",
+     "cls": "eager",
+     "line": 6,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.base_tasks",
+     "target": "asyncio.coroutines",
+     "cls": "eager",
+     "line": 6,
+     "func": ""
+    }
+   ]
+  },
+  "asyncio.constants": {
+   "name": "asyncio.constants",
+   "kind": "source",
+   "status": "compiled",
+   "reached_by": "asyncio.base_events:eager:40",
+   "dynamic_unknown_lines": [],
+   "path": "asyncio/constants.py",
+   "edges": [
+    {
+     "importer": "asyncio.constants",
+     "target": "enum",
+     "cls": "eager",
+     "line": 5,
+     "func": ""
+    }
+   ]
+  },
+  "asyncio.coroutines": {
+   "name": "asyncio.coroutines",
+   "kind": "source",
+   "status": "compiled",
+   "reached_by": "asyncio:eager:9",
+   "dynamic_unknown_lines": [],
+   "path": "asyncio/coroutines.py",
+   "edges": [
+    {
+     "importer": "asyncio.coroutines",
+     "target": "collections",
+     "cls": "eager",
+     "line": 3,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.coroutines",
+     "target": "collections.abc",
+     "cls": "eager",
+     "line": 3,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.coroutines",
+     "target": "inspect",
+     "cls": "eager",
+     "line": 4,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.coroutines",
+     "target": "os",
+     "cls": "eager",
+     "line": 5,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.coroutines",
+     "target": "sys",
+     "cls": "eager",
+     "line": 6,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.coroutines",
+     "target": "types",
+     "cls": "eager",
+     "line": 7,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.coroutines",
+     "target": "warnings",
+     "cls": "lazy",
+     "line": 22,
+     "func": "iscoroutinefunction"
+    }
+   ]
+  },
+  "asyncio.events": {
+   "name": "asyncio.events",
+   "kind": "source",
+   "status": "compiled",
+   "reached_by": "asyncio:eager:10",
+   "dynamic_unknown_lines": [],
+   "path": "asyncio/events.py",
+   "edges": [
+    {
+     "importer": "asyncio.events",
+     "target": "contextvars",
+     "cls": "eager",
+     "line": 22,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.events",
+     "target": "os",
+     "cls": "eager",
+     "line": 23,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.events",
+     "target": "signal",
+     "cls": "eager",
+     "line": 24,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.events",
+     "target": "socket",
+     "cls": "eager",
+     "line": 25,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.events",
+     "target": "subprocess",
+     "cls": "eager",
+     "line": 26,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.events",
+     "target": "sys",
+     "cls": "eager",
+     "line": 27,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.events",
+     "target": "threading",
+     "cls": "eager",
+     "line": 28,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.events",
+     "target": "warnings",
+     "cls": "eager",
+     "line": 29,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.events",
+     "target": "asyncio",
+     "cls": "eager",
+     "line": 31,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.events",
+     "target": "asyncio.format_helpers",
+     "cls": "eager",
+     "line": 31,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.events",
+     "target": "asyncio",
+     "cls": "dead",
+     "line": 795,
+     "func": "_init_event_loop_policy"
+    },
+    {
+     "importer": "asyncio.events",
+     "target": "asyncio.windows_events",
+     "cls": "dead",
+     "line": 795,
+     "func": "_init_event_loop_policy"
+    },
+    {
+     "importer": "asyncio.events",
+     "target": "asyncio",
+     "cls": "lazy",
+     "line": 797,
+     "func": "_init_event_loop_policy"
+    },
+    {
+     "importer": "asyncio.events",
+     "target": "asyncio.unix_events",
+     "cls": "lazy",
+     "line": 797,
+     "func": "_init_event_loop_policy"
+    },
+    {
+     "importer": "asyncio.events",
+     "target": "_asyncio",
+     "cls": "optional",
+     "line": 861,
+     "func": ""
+    }
+   ]
+  },
+  "asyncio.exceptions": {
+   "name": "asyncio.exceptions",
+   "kind": "source",
+   "status": "compiled",
+   "reached_by": "asyncio:eager:11",
+   "dynamic_unknown_lines": [],
+   "path": "asyncio/exceptions.py",
    "edges": []
+  },
+  "asyncio.format_helpers": {
+   "name": "asyncio.format_helpers",
+   "kind": "source",
+   "status": "compiled",
+   "reached_by": "asyncio.events:eager:31",
+   "dynamic_unknown_lines": [],
+   "path": "asyncio/format_helpers.py",
+   "edges": [
+    {
+     "importer": "asyncio.format_helpers",
+     "target": "functools",
+     "cls": "eager",
+     "line": 1,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.format_helpers",
+     "target": "inspect",
+     "cls": "eager",
+     "line": 2,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.format_helpers",
+     "target": "reprlib",
+     "cls": "eager",
+     "line": 3,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.format_helpers",
+     "target": "sys",
+     "cls": "eager",
+     "line": 4,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.format_helpers",
+     "target": "traceback",
+     "cls": "eager",
+     "line": 5,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.format_helpers",
+     "target": "asyncio",
+     "cls": "eager",
+     "line": 7,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.format_helpers",
+     "target": "asyncio.constants",
+     "cls": "eager",
+     "line": 7,
+     "func": ""
+    }
+   ]
+  },
+  "asyncio.futures": {
+   "name": "asyncio.futures",
+   "kind": "source",
+   "status": "compiled",
+   "reached_by": "asyncio:eager:12",
+   "dynamic_unknown_lines": [],
+   "path": "asyncio/futures.py",
+   "edges": [
+    {
+     "importer": "asyncio.futures",
+     "target": "concurrent",
+     "cls": "eager",
+     "line": 8,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.futures",
+     "target": "concurrent.futures",
+     "cls": "eager",
+     "line": 8,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.futures",
+     "target": "contextvars",
+     "cls": "eager",
+     "line": 9,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.futures",
+     "target": "logging",
+     "cls": "eager",
+     "line": 10,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.futures",
+     "target": "sys",
+     "cls": "eager",
+     "line": 11,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.futures",
+     "target": "types",
+     "cls": "eager",
+     "line": 12,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.futures",
+     "target": "asyncio",
+     "cls": "eager",
+     "line": 14,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.futures",
+     "target": "asyncio.base_futures",
+     "cls": "eager",
+     "line": 14,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.futures",
+     "target": "asyncio",
+     "cls": "eager",
+     "line": 15,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.futures",
+     "target": "asyncio.events",
+     "cls": "eager",
+     "line": 15,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.futures",
+     "target": "asyncio",
+     "cls": "eager",
+     "line": 16,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.futures",
+     "target": "asyncio.exceptions",
+     "cls": "eager",
+     "line": 16,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.futures",
+     "target": "asyncio",
+     "cls": "eager",
+     "line": 17,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.futures",
+     "target": "asyncio.format_helpers",
+     "cls": "eager",
+     "line": 17,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.futures",
+     "target": "_asyncio",
+     "cls": "optional",
+     "line": 473,
+     "func": ""
+    }
+   ]
+  },
+  "asyncio.graph": {
+   "name": "asyncio.graph",
+   "kind": "source",
+   "status": "compiled",
+   "reached_by": "asyncio:eager:13",
+   "dynamic_unknown_lines": [],
+   "path": "asyncio/graph.py",
+   "edges": [
+    {
+     "importer": "asyncio.graph",
+     "target": "dataclasses",
+     "cls": "eager",
+     "line": 3,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.graph",
+     "target": "io",
+     "cls": "eager",
+     "line": 4,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.graph",
+     "target": "sys",
+     "cls": "eager",
+     "line": 5,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.graph",
+     "target": "types",
+     "cls": "eager",
+     "line": 6,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.graph",
+     "target": "asyncio",
+     "cls": "eager",
+     "line": 8,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.graph",
+     "target": "asyncio.events",
+     "cls": "eager",
+     "line": 8,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.graph",
+     "target": "asyncio",
+     "cls": "eager",
+     "line": 9,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.graph",
+     "target": "asyncio.futures",
+     "cls": "eager",
+     "line": 9,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.graph",
+     "target": "asyncio",
+     "cls": "eager",
+     "line": 10,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.graph",
+     "target": "asyncio.tasks",
+     "cls": "eager",
+     "line": 10,
+     "func": ""
+    }
+   ]
+  },
+  "asyncio.locks": {
+   "name": "asyncio.locks",
+   "kind": "source",
+   "status": "compiled",
+   "reached_by": "asyncio:eager:14",
+   "dynamic_unknown_lines": [],
+   "path": "asyncio/locks.py",
+   "edges": [
+    {
+     "importer": "asyncio.locks",
+     "target": "collections",
+     "cls": "eager",
+     "line": 6,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.locks",
+     "target": "enum",
+     "cls": "eager",
+     "line": 7,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.locks",
+     "target": "asyncio",
+     "cls": "eager",
+     "line": 9,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.locks",
+     "target": "asyncio.exceptions",
+     "cls": "eager",
+     "line": 9,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.locks",
+     "target": "asyncio",
+     "cls": "eager",
+     "line": 10,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.locks",
+     "target": "asyncio.mixins",
+     "cls": "eager",
+     "line": 10,
+     "func": ""
+    }
+   ]
+  },
+  "asyncio.log": {
+   "name": "asyncio.log",
+   "kind": "source",
+   "status": "compiled",
+   "reached_by": "asyncio.base_events:eager:52",
+   "dynamic_unknown_lines": [],
+   "path": "asyncio/log.py",
+   "edges": [
+    {
+     "importer": "asyncio.log",
+     "target": "logging",
+     "cls": "eager",
+     "line": 3,
+     "func": ""
+    }
+   ]
+  },
+  "asyncio.mixins": {
+   "name": "asyncio.mixins",
+   "kind": "source",
+   "status": "compiled",
+   "reached_by": "asyncio.locks:eager:10",
+   "dynamic_unknown_lines": [],
+   "path": "asyncio/mixins.py",
+   "edges": [
+    {
+     "importer": "asyncio.mixins",
+     "target": "threading",
+     "cls": "eager",
+     "line": 3,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.mixins",
+     "target": "asyncio",
+     "cls": "eager",
+     "line": 4,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.mixins",
+     "target": "asyncio.events",
+     "cls": "eager",
+     "line": 4,
+     "func": ""
+    }
+   ]
+  },
+  "asyncio.protocols": {
+   "name": "asyncio.protocols",
+   "kind": "source",
+   "status": "compiled",
+   "reached_by": "asyncio:eager:15",
+   "dynamic_unknown_lines": [],
+   "path": "asyncio/protocols.py",
+   "edges": []
+  },
+  "asyncio.queues": {
+   "name": "asyncio.queues",
+   "kind": "source",
+   "status": "compiled",
+   "reached_by": "asyncio:eager:17",
+   "dynamic_unknown_lines": [],
+   "path": "asyncio/queues.py",
+   "edges": [
+    {
+     "importer": "asyncio.queues",
+     "target": "collections",
+     "cls": "eager",
+     "line": 10,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.queues",
+     "target": "heapq",
+     "cls": "eager",
+     "line": 11,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.queues",
+     "target": "types",
+     "cls": "eager",
+     "line": 12,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.queues",
+     "target": "asyncio",
+     "cls": "eager",
+     "line": 14,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.queues",
+     "target": "asyncio.locks",
+     "cls": "eager",
+     "line": 14,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.queues",
+     "target": "asyncio",
+     "cls": "eager",
+     "line": 15,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.queues",
+     "target": "asyncio.mixins",
+     "cls": "eager",
+     "line": 15,
+     "func": ""
+    }
+   ]
+  },
+  "asyncio.runners": {
+   "name": "asyncio.runners",
+   "kind": "source",
+   "status": "compiled",
+   "reached_by": "asyncio:eager:16",
+   "dynamic_unknown_lines": [],
+   "path": "asyncio/runners.py",
+   "edges": [
+    {
+     "importer": "asyncio.runners",
+     "target": "contextvars",
+     "cls": "eager",
+     "line": 3,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.runners",
+     "target": "enum",
+     "cls": "eager",
+     "line": 4,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.runners",
+     "target": "functools",
+     "cls": "eager",
+     "line": 5,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.runners",
+     "target": "inspect",
+     "cls": "eager",
+     "line": 6,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.runners",
+     "target": "threading",
+     "cls": "eager",
+     "line": 7,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.runners",
+     "target": "signal",
+     "cls": "eager",
+     "line": 8,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.runners",
+     "target": "asyncio",
+     "cls": "eager",
+     "line": 9,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.runners",
+     "target": "asyncio.coroutines",
+     "cls": "eager",
+     "line": 9,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.runners",
+     "target": "asyncio",
+     "cls": "eager",
+     "line": 10,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.runners",
+     "target": "asyncio.events",
+     "cls": "eager",
+     "line": 10,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.runners",
+     "target": "asyncio",
+     "cls": "eager",
+     "line": 11,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.runners",
+     "target": "asyncio.exceptions",
+     "cls": "eager",
+     "line": 11,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.runners",
+     "target": "asyncio",
+     "cls": "eager",
+     "line": 12,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.runners",
+     "target": "asyncio.tasks",
+     "cls": "eager",
+     "line": 12,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.runners",
+     "target": "asyncio",
+     "cls": "eager",
+     "line": 13,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.runners",
+     "target": "asyncio.constants",
+     "cls": "eager",
+     "line": 13,
+     "func": ""
+    }
+   ]
+  },
+  "asyncio.selector_events": {
+   "name": "asyncio.selector_events",
+   "kind": "source",
+   "status": "compiled",
+   "reached_by": "asyncio.unix_events:eager:23",
+   "dynamic_unknown_lines": [],
+   "path": "asyncio/selector_events.py",
+   "edges": [
+    {
+     "importer": "asyncio.selector_events",
+     "target": "collections",
+     "cls": "eager",
+     "line": 9,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.selector_events",
+     "target": "errno",
+     "cls": "eager",
+     "line": 10,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.selector_events",
+     "target": "functools",
+     "cls": "eager",
+     "line": 11,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.selector_events",
+     "target": "itertools",
+     "cls": "eager",
+     "line": 12,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.selector_events",
+     "target": "os",
+     "cls": "eager",
+     "line": 13,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.selector_events",
+     "target": "selectors",
+     "cls": "eager",
+     "line": 14,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.selector_events",
+     "target": "socket",
+     "cls": "eager",
+     "line": 15,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.selector_events",
+     "target": "warnings",
+     "cls": "eager",
+     "line": 16,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.selector_events",
+     "target": "weakref",
+     "cls": "eager",
+     "line": 17,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.selector_events",
+     "target": "ssl",
+     "cls": "optional",
+     "line": 19,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.selector_events",
+     "target": "asyncio",
+     "cls": "eager",
+     "line": 23,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.selector_events",
+     "target": "asyncio.base_events",
+     "cls": "eager",
+     "line": 23,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.selector_events",
+     "target": "asyncio",
+     "cls": "eager",
+     "line": 24,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.selector_events",
+     "target": "asyncio.constants",
+     "cls": "eager",
+     "line": 24,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.selector_events",
+     "target": "asyncio",
+     "cls": "eager",
+     "line": 25,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.selector_events",
+     "target": "asyncio.events",
+     "cls": "eager",
+     "line": 25,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.selector_events",
+     "target": "asyncio",
+     "cls": "eager",
+     "line": 26,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.selector_events",
+     "target": "asyncio.futures",
+     "cls": "eager",
+     "line": 26,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.selector_events",
+     "target": "asyncio",
+     "cls": "eager",
+     "line": 27,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.selector_events",
+     "target": "asyncio.protocols",
+     "cls": "eager",
+     "line": 27,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.selector_events",
+     "target": "asyncio",
+     "cls": "eager",
+     "line": 28,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.selector_events",
+     "target": "asyncio.sslproto",
+     "cls": "eager",
+     "line": 28,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.selector_events",
+     "target": "asyncio",
+     "cls": "eager",
+     "line": 29,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.selector_events",
+     "target": "asyncio.transports",
+     "cls": "eager",
+     "line": 29,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.selector_events",
+     "target": "asyncio",
+     "cls": "eager",
+     "line": 30,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.selector_events",
+     "target": "asyncio.trsock",
+     "cls": "eager",
+     "line": 30,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.selector_events",
+     "target": "asyncio",
+     "cls": "eager",
+     "line": 31,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.selector_events",
+     "target": "asyncio.log",
+     "cls": "eager",
+     "line": 31,
+     "func": ""
+    }
+   ]
+  },
+  "asyncio.sslproto": {
+   "name": "asyncio.sslproto",
+   "kind": "source",
+   "status": "compiled",
+   "reached_by": "asyncio.base_events:eager:46",
+   "dynamic_unknown_lines": [],
+   "path": "asyncio/sslproto.py",
+   "edges": [
+    {
+     "importer": "asyncio.sslproto",
+     "target": "collections",
+     "cls": "eager",
+     "line": 5,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.sslproto",
+     "target": "enum",
+     "cls": "eager",
+     "line": 6,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.sslproto",
+     "target": "warnings",
+     "cls": "eager",
+     "line": 7,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.sslproto",
+     "target": "ssl",
+     "cls": "optional",
+     "line": 9,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.sslproto",
+     "target": "asyncio",
+     "cls": "eager",
+     "line": 13,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.sslproto",
+     "target": "asyncio.constants",
+     "cls": "eager",
+     "line": 13,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.sslproto",
+     "target": "asyncio",
+     "cls": "eager",
+     "line": 14,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.sslproto",
+     "target": "asyncio.exceptions",
+     "cls": "eager",
+     "line": 14,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.sslproto",
+     "target": "asyncio",
+     "cls": "eager",
+     "line": 15,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.sslproto",
+     "target": "asyncio.protocols",
+     "cls": "eager",
+     "line": 15,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.sslproto",
+     "target": "asyncio",
+     "cls": "eager",
+     "line": 16,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.sslproto",
+     "target": "asyncio.transports",
+     "cls": "eager",
+     "line": 16,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.sslproto",
+     "target": "asyncio",
+     "cls": "eager",
+     "line": 17,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.sslproto",
+     "target": "asyncio.log",
+     "cls": "eager",
+     "line": 17,
+     "func": ""
+    }
+   ]
+  },
+  "asyncio.staggered": {
+   "name": "asyncio.staggered",
+   "kind": "source",
+   "status": "compiled",
+   "reached_by": "asyncio.base_events:eager:47",
+   "dynamic_unknown_lines": [],
+   "path": "asyncio/staggered.py",
+   "edges": [
+    {
+     "importer": "asyncio.staggered",
+     "target": "contextlib",
+     "cls": "eager",
+     "line": 5,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.staggered",
+     "target": "asyncio",
+     "cls": "eager",
+     "line": 7,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.staggered",
+     "target": "asyncio.events",
+     "cls": "eager",
+     "line": 7,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.staggered",
+     "target": "asyncio",
+     "cls": "eager",
+     "line": 8,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.staggered",
+     "target": "asyncio.exceptions",
+     "cls": "eager",
+     "line": 8,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.staggered",
+     "target": "asyncio",
+     "cls": "eager",
+     "line": 9,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.staggered",
+     "target": "asyncio.locks",
+     "cls": "eager",
+     "line": 9,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.staggered",
+     "target": "asyncio",
+     "cls": "eager",
+     "line": 10,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.staggered",
+     "target": "asyncio.tasks",
+     "cls": "eager",
+     "line": 10,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.staggered",
+     "target": "asyncio",
+     "cls": "eager",
+     "line": 11,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.staggered",
+     "target": "asyncio.futures",
+     "cls": "eager",
+     "line": 11,
+     "func": ""
+    }
+   ]
+  },
+  "asyncio.streams": {
+   "name": "asyncio.streams",
+   "kind": "source",
+   "status": "compiled",
+   "reached_by": "asyncio:eager:18",
+   "dynamic_unknown_lines": [],
+   "path": "asyncio/streams.py",
+   "edges": [
+    {
+     "importer": "asyncio.streams",
+     "target": "collections",
+     "cls": "eager",
+     "line": 5,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.streams",
+     "target": "socket",
+     "cls": "eager",
+     "line": 6,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.streams",
+     "target": "sys",
+     "cls": "eager",
+     "line": 7,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.streams",
+     "target": "warnings",
+     "cls": "eager",
+     "line": 8,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.streams",
+     "target": "weakref",
+     "cls": "eager",
+     "line": 9,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.streams",
+     "target": "asyncio",
+     "cls": "eager",
+     "line": 14,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.streams",
+     "target": "asyncio.coroutines",
+     "cls": "eager",
+     "line": 14,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.streams",
+     "target": "asyncio",
+     "cls": "eager",
+     "line": 15,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.streams",
+     "target": "asyncio.events",
+     "cls": "eager",
+     "line": 15,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.streams",
+     "target": "asyncio",
+     "cls": "eager",
+     "line": 16,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.streams",
+     "target": "asyncio.exceptions",
+     "cls": "eager",
+     "line": 16,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.streams",
+     "target": "asyncio",
+     "cls": "eager",
+     "line": 17,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.streams",
+     "target": "asyncio.format_helpers",
+     "cls": "eager",
+     "line": 17,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.streams",
+     "target": "asyncio",
+     "cls": "eager",
+     "line": 18,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.streams",
+     "target": "asyncio.protocols",
+     "cls": "eager",
+     "line": 18,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.streams",
+     "target": "asyncio",
+     "cls": "eager",
+     "line": 19,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.streams",
+     "target": "asyncio.log",
+     "cls": "eager",
+     "line": 19,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.streams",
+     "target": "asyncio",
+     "cls": "eager",
+     "line": 20,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.streams",
+     "target": "asyncio.tasks",
+     "cls": "eager",
+     "line": 20,
+     "func": ""
+    }
+   ]
+  },
+  "asyncio.subprocess": {
+   "name": "asyncio.subprocess",
+   "kind": "source",
+   "status": "compiled",
+   "reached_by": "asyncio:eager:19",
+   "dynamic_unknown_lines": [],
+   "path": "asyncio/subprocess.py",
+   "edges": [
+    {
+     "importer": "asyncio.subprocess",
+     "target": "subprocess",
+     "cls": "eager",
+     "line": 3,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.subprocess",
+     "target": "asyncio",
+     "cls": "eager",
+     "line": 5,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.subprocess",
+     "target": "asyncio.events",
+     "cls": "eager",
+     "line": 5,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.subprocess",
+     "target": "asyncio",
+     "cls": "eager",
+     "line": 6,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.subprocess",
+     "target": "asyncio.protocols",
+     "cls": "eager",
+     "line": 6,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.subprocess",
+     "target": "asyncio",
+     "cls": "eager",
+     "line": 7,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.subprocess",
+     "target": "asyncio.streams",
+     "cls": "eager",
+     "line": 7,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.subprocess",
+     "target": "asyncio",
+     "cls": "eager",
+     "line": 8,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.subprocess",
+     "target": "asyncio.tasks",
+     "cls": "eager",
+     "line": 8,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.subprocess",
+     "target": "asyncio",
+     "cls": "eager",
+     "line": 9,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.subprocess",
+     "target": "asyncio.log",
+     "cls": "eager",
+     "line": 9,
+     "func": ""
+    }
+   ]
+  },
+  "asyncio.taskgroups": {
+   "name": "asyncio.taskgroups",
+   "kind": "source",
+   "status": "compiled",
+   "reached_by": "asyncio:eager:21",
+   "dynamic_unknown_lines": [],
+   "path": "asyncio/taskgroups.py",
+   "edges": [
+    {
+     "importer": "asyncio.taskgroups",
+     "target": "asyncio",
+     "cls": "eager",
+     "line": 7,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.taskgroups",
+     "target": "asyncio.events",
+     "cls": "eager",
+     "line": 7,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.taskgroups",
+     "target": "asyncio",
+     "cls": "eager",
+     "line": 8,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.taskgroups",
+     "target": "asyncio.exceptions",
+     "cls": "eager",
+     "line": 8,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.taskgroups",
+     "target": "asyncio",
+     "cls": "eager",
+     "line": 9,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.taskgroups",
+     "target": "asyncio.futures",
+     "cls": "eager",
+     "line": 9,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.taskgroups",
+     "target": "asyncio",
+     "cls": "eager",
+     "line": 10,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.taskgroups",
+     "target": "asyncio.tasks",
+     "cls": "eager",
+     "line": 10,
+     "func": ""
+    }
+   ]
+  },
+  "asyncio.tasks": {
+   "name": "asyncio.tasks",
+   "kind": "source",
+   "status": "compiled",
+   "reached_by": "asyncio:eager:20",
+   "dynamic_unknown_lines": [],
+   "path": "asyncio/tasks.py",
+   "edges": [
+    {
+     "importer": "asyncio.tasks",
+     "target": "concurrent",
+     "cls": "eager",
+     "line": 13,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.tasks",
+     "target": "concurrent.futures",
+     "cls": "eager",
+     "line": 13,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.tasks",
+     "target": "contextvars",
+     "cls": "eager",
+     "line": 14,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.tasks",
+     "target": "functools",
+     "cls": "eager",
+     "line": 15,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.tasks",
+     "target": "inspect",
+     "cls": "eager",
+     "line": 16,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.tasks",
+     "target": "itertools",
+     "cls": "eager",
+     "line": 17,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.tasks",
+     "target": "math",
+     "cls": "eager",
+     "line": 18,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.tasks",
+     "target": "types",
+     "cls": "eager",
+     "line": 19,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.tasks",
+     "target": "weakref",
+     "cls": "eager",
+     "line": 20,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.tasks",
+     "target": "types",
+     "cls": "eager",
+     "line": 21,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.tasks",
+     "target": "asyncio",
+     "cls": "eager",
+     "line": 23,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.tasks",
+     "target": "asyncio.base_tasks",
+     "cls": "eager",
+     "line": 23,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.tasks",
+     "target": "asyncio",
+     "cls": "eager",
+     "line": 24,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.tasks",
+     "target": "asyncio.coroutines",
+     "cls": "eager",
+     "line": 24,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.tasks",
+     "target": "asyncio",
+     "cls": "eager",
+     "line": 25,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.tasks",
+     "target": "asyncio.events",
+     "cls": "eager",
+     "line": 25,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.tasks",
+     "target": "asyncio",
+     "cls": "eager",
+     "line": 26,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.tasks",
+     "target": "asyncio.exceptions",
+     "cls": "eager",
+     "line": 26,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.tasks",
+     "target": "asyncio",
+     "cls": "eager",
+     "line": 27,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.tasks",
+     "target": "asyncio.futures",
+     "cls": "eager",
+     "line": 27,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.tasks",
+     "target": "asyncio",
+     "cls": "eager",
+     "line": 28,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.tasks",
+     "target": "asyncio.queues",
+     "cls": "eager",
+     "line": 28,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.tasks",
+     "target": "asyncio",
+     "cls": "eager",
+     "line": 29,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.tasks",
+     "target": "asyncio.timeouts",
+     "cls": "eager",
+     "line": 29,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.tasks",
+     "target": "_asyncio",
+     "cls": "optional",
+     "line": 390,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.tasks",
+     "target": "_asyncio",
+     "cls": "optional",
+     "line": 1139,
+     "func": ""
+    }
+   ]
+  },
+  "asyncio.threads": {
+   "name": "asyncio.threads",
+   "kind": "source",
+   "status": "compiled",
+   "reached_by": "asyncio:eager:23",
+   "dynamic_unknown_lines": [],
+   "path": "asyncio/threads.py",
+   "edges": [
+    {
+     "importer": "asyncio.threads",
+     "target": "functools",
+     "cls": "eager",
+     "line": 3,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.threads",
+     "target": "contextvars",
+     "cls": "eager",
+     "line": 4,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.threads",
+     "target": "asyncio",
+     "cls": "eager",
+     "line": 6,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.threads",
+     "target": "asyncio.events",
+     "cls": "eager",
+     "line": 6,
+     "func": ""
+    }
+   ]
+  },
+  "asyncio.timeouts": {
+   "name": "asyncio.timeouts",
+   "kind": "source",
+   "status": "compiled",
+   "reached_by": "asyncio:eager:22",
+   "dynamic_unknown_lines": [],
+   "path": "asyncio/timeouts.py",
+   "edges": [
+    {
+     "importer": "asyncio.timeouts",
+     "target": "enum",
+     "cls": "eager",
+     "line": 1,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.timeouts",
+     "target": "types",
+     "cls": "eager",
+     "line": 3,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.timeouts",
+     "target": "asyncio",
+     "cls": "eager",
+     "line": 5,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.timeouts",
+     "target": "asyncio.events",
+     "cls": "eager",
+     "line": 5,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.timeouts",
+     "target": "asyncio",
+     "cls": "eager",
+     "line": 6,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.timeouts",
+     "target": "asyncio.exceptions",
+     "cls": "eager",
+     "line": 6,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.timeouts",
+     "target": "asyncio",
+     "cls": "eager",
+     "line": 7,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.timeouts",
+     "target": "asyncio.tasks",
+     "cls": "eager",
+     "line": 7,
+     "func": ""
+    }
+   ]
+  },
+  "asyncio.transports": {
+   "name": "asyncio.transports",
+   "kind": "source",
+   "status": "compiled",
+   "reached_by": "asyncio:eager:24",
+   "dynamic_unknown_lines": [],
+   "path": "asyncio/transports.py",
+   "edges": []
+  },
+  "asyncio.trsock": {
+   "name": "asyncio.trsock",
+   "kind": "source",
+   "status": "compiled",
+   "reached_by": "asyncio.base_events:eager:51",
+   "dynamic_unknown_lines": [],
+   "path": "asyncio/trsock.py",
+   "edges": [
+    {
+     "importer": "asyncio.trsock",
+     "target": "socket",
+     "cls": "eager",
+     "line": 1,
+     "func": ""
+    }
+   ]
+  },
+  "asyncio.unix_events": {
+   "name": "asyncio.unix_events",
+   "kind": "source",
+   "status": "compiled",
+   "reached_by": "asyncio:eager:48",
+   "dynamic_unknown_lines": [],
+   "path": "asyncio/unix_events.py",
+   "edges": [
+    {
+     "importer": "asyncio.unix_events",
+     "target": "errno",
+     "cls": "eager",
+     "line": 3,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.unix_events",
+     "target": "io",
+     "cls": "eager",
+     "line": 4,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.unix_events",
+     "target": "itertools",
+     "cls": "eager",
+     "line": 5,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.unix_events",
+     "target": "os",
+     "cls": "eager",
+     "line": 6,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.unix_events",
+     "target": "selectors",
+     "cls": "eager",
+     "line": 7,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.unix_events",
+     "target": "signal",
+     "cls": "eager",
+     "line": 8,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.unix_events",
+     "target": "socket",
+     "cls": "eager",
+     "line": 9,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.unix_events",
+     "target": "stat",
+     "cls": "eager",
+     "line": 10,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.unix_events",
+     "target": "subprocess",
+     "cls": "eager",
+     "line": 11,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.unix_events",
+     "target": "sys",
+     "cls": "eager",
+     "line": 12,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.unix_events",
+     "target": "threading",
+     "cls": "eager",
+     "line": 13,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.unix_events",
+     "target": "warnings",
+     "cls": "eager",
+     "line": 14,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.unix_events",
+     "target": "asyncio",
+     "cls": "eager",
+     "line": 16,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.unix_events",
+     "target": "asyncio.base_events",
+     "cls": "eager",
+     "line": 16,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.unix_events",
+     "target": "asyncio",
+     "cls": "eager",
+     "line": 17,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.unix_events",
+     "target": "asyncio.base_subprocess",
+     "cls": "eager",
+     "line": 17,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.unix_events",
+     "target": "asyncio",
+     "cls": "eager",
+     "line": 18,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.unix_events",
+     "target": "asyncio.constants",
+     "cls": "eager",
+     "line": 18,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.unix_events",
+     "target": "asyncio",
+     "cls": "eager",
+     "line": 19,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.unix_events",
+     "target": "asyncio.coroutines",
+     "cls": "eager",
+     "line": 19,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.unix_events",
+     "target": "asyncio",
+     "cls": "eager",
+     "line": 20,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.unix_events",
+     "target": "asyncio.events",
+     "cls": "eager",
+     "line": 20,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.unix_events",
+     "target": "asyncio",
+     "cls": "eager",
+     "line": 21,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.unix_events",
+     "target": "asyncio.exceptions",
+     "cls": "eager",
+     "line": 21,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.unix_events",
+     "target": "asyncio",
+     "cls": "eager",
+     "line": 22,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.unix_events",
+     "target": "asyncio.futures",
+     "cls": "eager",
+     "line": 22,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.unix_events",
+     "target": "asyncio",
+     "cls": "eager",
+     "line": 23,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.unix_events",
+     "target": "asyncio.selector_events",
+     "cls": "eager",
+     "line": 23,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.unix_events",
+     "target": "asyncio",
+     "cls": "eager",
+     "line": 24,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.unix_events",
+     "target": "asyncio.tasks",
+     "cls": "eager",
+     "line": 24,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.unix_events",
+     "target": "asyncio",
+     "cls": "eager",
+     "line": 25,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.unix_events",
+     "target": "asyncio.transports",
+     "cls": "eager",
+     "line": 25,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.unix_events",
+     "target": "asyncio",
+     "cls": "eager",
+     "line": 26,
+     "func": ""
+    },
+    {
+     "importer": "asyncio.unix_events",
+     "target": "asyncio.log",
+     "cls": "eager",
+     "line": 26,
+     "func": ""
+    }
+   ]
   },
   "atexit": {
    "name": "atexit",

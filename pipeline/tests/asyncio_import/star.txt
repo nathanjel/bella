@@ -1,0 +1,7 @@
+from asyncio import *
+import asyncio
+import unittest
+
+for name in asyncio.__all__:
+    print(name, globals()[name] is getattr(asyncio, name))
+print(unittest.IsolatedAsyncioTestCase.__module__, unittest.IsolatedAsyncioTestCase.__name__)

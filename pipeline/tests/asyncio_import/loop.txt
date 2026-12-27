@@ -1,0 +1,32 @@
+import asyncio
+import errno
+import os
+import warnings
+
+warnings.simplefilter("always", ResourceWarning)
+for _ in range(3):
+    loop = asyncio.new_event_loop()
+    try:
+        selector = loop._selector
+        sockets = loop._ssock, loop._csock
+        fds = selector.fileno(), sockets[0].fileno(), sockets[1].fileno()
+        print(type(loop).__name__, type(selector).__name__, len(set(fds)))
+        for fd in fds:
+            print(os.fstat(fd).st_mode, os.get_inheritable(fd))
+        for s in sockets:
+            print(type(s).__name__, s.family.name, s.type.name, s.getblocking())
+        print(loop.is_running(), loop.is_closed(), loop.get_debug(), type(loop.time()).__name__)
+        handle = loop.call_soon(print, "unexpected")
+        print(type(handle).__name__, handle.cancelled())
+        handle.cancel()
+        print(handle.cancelled())
+    finally:
+        loop.close()
+    loop.close()
+    print(loop.is_running(), loop.is_closed())
+    for fd in fds:
+        try:
+            os.fstat(fd)
+            print("open")
+        except OSError as exc:
+            print(exc.errno == errno.EBADF)

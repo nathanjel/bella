@@ -54,6 +54,7 @@ roots = [
   # process and signals
   "signal", "atexit", "gc", "subprocess",
   "select", "selectors", "socket",   # phase 4, one-thread waits (Question 100)
+  "asyncio",   # Linux selector loop creation and close (C-7-131)
   "ssl",   # Lib/ssl.py propagates the omission of _ssl (D-20)
   # hashing
   "hashlib", "hmac", "secrets", "uuid",
@@ -107,6 +108,36 @@ compiled = [
   "urllib.parse", "uuid", "warnings", "weakref", "_colorize",
   "_opcode_metadata", "_pydatetime", "_pydecimal", "_py_abc", "_weakrefset",
   "_strptime", "_py_warnings", "_missing_stdlib_info",
+  "asyncio",   # Lib/asyncio/__init__.py, also imported by unittest.async_case
+  "asyncio.base_events",   # BaseEventLoop and Server, imported by the package
+  "asyncio.base_futures",   # Future representations cached by _asyncio
+  "asyncio.base_subprocess",   # Unix loop subprocess transport base
+  "asyncio.base_tasks",   # Task representations and stack helpers cached by _asyncio
+  "asyncio.constants",   # limits and debug settings used by the loop
+  "asyncio.coroutines",   # coroutine checks cached by _asyncio
+  "asyncio.events",   # loop policy and handles, imports _asyncio during initialisation
+  "asyncio.exceptions",   # public exceptions, including both cached by _asyncio
+  "asyncio.format_helpers",   # callback formatting for events
+  "asyncio.futures",   # Future aliases and adapters exported by the package
+  "asyncio.graph",   # call graph inspection exports
+  "asyncio.locks",   # synchronisation primitives used by staggered
+  "asyncio.log",   # transport logger used by sslproto
+  "asyncio.mixins",   # loop binding shared by locks and queues
+  "asyncio.protocols",   # protocol base classes for the loop and streams
+  "asyncio.queues",   # queue exports used by tasks
+  "asyncio.runners",   # Runner and run exports
+  "asyncio.selector_events",   # selector loop and socket pair for unix_events
+  "asyncio.sslproto",   # guarded SSL support imported by base_events even without _ssl (D-20)
+  "asyncio.staggered",   # connection racing used by base_events
+  "asyncio.streams",   # stream reader and writer exports
+  "asyncio.subprocess",   # process API exported alongside streams
+  "asyncio.taskgroups",   # TaskGroup export
+  "asyncio.tasks",   # Task and task registry aliases required by staggered
+  "asyncio.threads",   # to_thread export, still subject to the pool boundary
+  "asyncio.timeouts",   # timeout exports used by tasks
+  "asyncio.transports",   # transport classes shared by the loop implementations
+  "asyncio.trsock",   # transport socket proxy used by base_events
+  "asyncio.unix_events",   # Linux EventLoop and policy selected by sys.platform
   "concurrent", "concurrent.futures", "concurrent.futures._base",
   "_threading_local",   # threading's fallback under `from _thread import _local`, in a handler the closure cannot prove dead; never imported, since _thread has _local
   "_ast_unparse",   # ast.unparse: the annotationlib shim's FORWARDREF and STRING need it (decision S-1)
@@ -119,6 +150,7 @@ mapped = [
   "_opcode", "_operator", "_random", "_sha1", "_sha2", "_sha3", "_socket", "_sre", "_stat",
   "_statistics", "_string", "_struct", "_typing", "math", "math.integer", "_math_integer", "_hmac",
   "_decimal",   # the C module over libmpdec 4.0.0 (runtime/prelude/_decimal.py; RL-1137, the author's C, 2026-12-03)
+  "_asyncio",   # native events, futures and tasks bindings, operations stop by name
   "_interpreters",   # concurrent.futures probes it for __all__. Operations stop by name.
   "_posixsubprocess",   # fork_exec validates its arguments and stops before creating a child
   "_datetime",  # the C module, transcribed (runtime/src/datetime.cpp; phase 2's B3, the author's C on RL-1168, 2026-12-08)
@@ -138,7 +170,6 @@ core = [
 "concurrent.futures.thread" = "stop importing concurrent.futures.thread (thread pools)"
 "concurrent.futures.interpreter" = "stop importing concurrent.futures.interpreter (interpreter pools)"
 _thread = "single-threaded primitives (runtime/prelude/_thread.py) under CPython's own threading module, which is compiled: locks, RLock, local, Event, Condition, Semaphore, the main thread; creating a thread raises with the milestone name"
-asyncio = "runtime/shims/asyncio.py (tools/shim_names.py): the import succeeds, for unittest.async_case; each name CPython's package has stops the program by name when read, any other is an AttributeError as CPython's; async is [P2+]"
 annotationlib = "CPython's own module (runtime/shims/annotationlib.py) with eight marked changes: where CPython rebuilds an annotate function from __code__ against substitute globals and cells, it calls the second entry point the compiler generates for each __annotate__ (spec section 3, decision S-1 of docs/staging.md), so VALUE, FORWARDREF and STRING are CPython's. Evaluating the text of a reference or annotation (ForwardRef.evaluate of an expression, eval_str=True) raises with the milestone name, as does an annotate function the compiler did not generate. dataclasses, typing, functools and inspect use it while the module runs (spec section 8; cases C-3-13, C-3-21, C-3-22)"
 _collections_abc = "CPython's own module (runtime/shims/_collections_abc.py) with one marked change: the generator, coroutine, async-generator and frame-locals-proxy types are imported from _types (core), as types.py does, instead of being probed by making a coroutine, an async generator and a frame (decision P-2, 2026-11-02; async is [P2+]). The objects are the same (case C-7-18)"
 codeop = "for traceback only (review log D-4): the PyCF_* flags with CPython's values; compile_command, Compile and CommandCompiler stop the program with the E-08 refusal, which except clauses cannot catch. A program's own import of codeop gets the same shim (Question 80)"

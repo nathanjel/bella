@@ -42,7 +42,6 @@ KNOWN_MODULES: dict[str, str] = {
     # First-use imports only. test_futures_import also checks the forces through the package.
     **{f"concurrent.futures.{pool}": f"importing 'concurrent.futures.{pool}' (the standard library: step 3b)"
        for pool in ("process", "thread", "interpreter")},
-    "asyncio": "dir(asyncio) (the async milestone: [P2+], spec section 7's Concurrency row)",
     # the import system's two: the runtime keeps names of its own in their namespaces (D-34)
     **{name: f"the namespace of {name} as a whole (dir, vars, __dict__ or a function's __globals__: the runtime keeps names of its "
              "own in it, which CPython's module does not have)" for name in ("_frozen_importlib", "_frozen_importlib_external")},
@@ -137,9 +136,9 @@ def sweep(only: list[str] | None = None) -> dict[str, str]:
         env = {**os.environ, "PYTHONHASHSEED": "0"}
 
         def both(name: str) -> tuple[subprocess.CompletedProcess[str], subprocess.CompletedProcess[str]]:
-            # D-20. The pin must also lack _ssl for the ssl row.
+            # D-20. Compare ssl and its guarded importers with the same omission.
             reference = [sys.executable, str(prog)]
-            if name == "ssl":
+            if name == "ssl" or name.startswith("asyncio."):
                 reference = [sys.executable, "-c", "import sys\nsys.modules['_ssl'] = None\n" + prog.read_text(encoding="utf-8")]
             ref, got = (subprocess.run([*command, name], capture_output=True, text=True, env=env, cwd=folder, timeout=300,
                                        stdin=subprocess.DEVNULL) for command in (reference, [binary]))

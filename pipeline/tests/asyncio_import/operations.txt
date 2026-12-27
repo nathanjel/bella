@@ -1,0 +1,58 @@
+import _asyncio as api
+import sys
+
+names = [n for n in vars(api) if not n.startswith("__")]
+print(names)
+if len(sys.argv) > 1:
+    name = sys.argv[1]
+    fn = getattr(api, name.split(".")[0])
+    try:
+        if name.endswith(".__class_getitem__"):
+            fn[int]
+        elif name.endswith(".__new__"):
+            fn.__new__(fn)
+        elif name in ("Future", "Task"):
+            import asyncio
+            loop = asyncio.new_event_loop()
+            try:
+                if name == "Task":
+                    # Suspend first so a stop before Task takes ownership
+                    # does not leave a never-awaited coroutine.
+                    coro = asyncio.sleep(0)
+                    coro.send(None)
+                    loop.run_until_complete(fn(coro, loop=loop))
+                else:
+                    fn(loop=loop)
+            finally:
+                loop.close()
+        elif name in ("get_running_loop", "get_event_loop", "_get_running_loop", "current_task", "all_tasks"):
+            fn()
+        elif name == "_set_running_loop":
+            fn(None)
+        elif name.startswith("_register") or name.startswith("_unregister"):
+            class Item:
+                pass
+            fn(Item())
+        else:
+            fn(None, None)
+    except BaseException as exc:
+        print(type(exc).__name__)
+    print("returned")
+else:
+    for name in names:
+        fn = getattr(api, name)
+        for args, kw in [((1, 2, 3), {}), ((), {"bad": 1})]:
+            try:
+                fn(*args, **kw)
+            except TypeError as exc:
+                print(name, exc.args)
+    for cls in (api.Future, api.Task):
+        class Child(cls):
+            pass
+
+        for method in (cls.__new__, cls.__class_getitem__, Child.__class_getitem__):
+            for args, kw in [((), {}), ((1, 2), {}), ((), {"bad": 1})]:
+                try:
+                    method(*args, **kw)
+                except TypeError as exc:
+                    print(method.__qualname__, exc.args)

@@ -56,11 +56,17 @@ def show(t):
 def reach(value):
     for t in (value if isinstance(value, type) else type(value)).__mro__:
         show(t)
+# Survey _ast before the Python package pulled in by _asyncio imports ast
+# and adds Tuple.dims. The pin's inventory uses the same order.
 for m in MODULES:
     print("module", m.__name__, sorted(vars(m)))
 for m in [*MODULES, types]:
     for value in list(vars(m).values()):
         reach(value)
+import _asyncio
+print("module", _asyncio.__name__, sorted(vars(_asyncio)))
+for value in list(vars(_asyncio).values()):
+    reach(value)
 def function():
     yield
 class Old:
@@ -120,7 +126,7 @@ def compare() -> tuple[list[str], list[str]]:
     # and the built-in modules a shim writes (_thread), which the table has as cpython_names.py takes them (review F48, RL-1064)
     lock = json.loads((ROOT / "closure.lock.json").read_text(encoding="utf-8"))
     shims = sorted(n for n, m in lock["modules"].items() if m["status"] == "shim" and m["kind"] == "builtin")
-    modules = [m for m in manifest["mapped"] + manifest["core"] + shims if m not in NOT_IMPORTED and m not in ("builtins", "sys")]
+    modules = [m for m in manifest["mapped"] + manifest["core"] + shims if m not in NOT_IMPORTED and m not in ("builtins", "sys", "_asyncio")]
     scopes = table()
     with tempfile.TemporaryDirectory() as tmp:
         prog = Path(tmp, "prog.py")

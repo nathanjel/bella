@@ -1,0 +1,16 @@
+import sys
+
+key = "asyncio.base_futures"
+sys.modules[key] = object()
+try:
+    import asyncio
+except AttributeError as exc:
+    print("first", exc.name, exc.obj is sys.modules[key])
+    print(sorted(k for k in sys.modules if k.startswith("asyncio") or k == "_asyncio"))
+del sys.modules[key]
+# Retained submodules do not give a new parent their attributes again.
+try:
+    import _asyncio
+except NameError as error:
+    print("retry", error.name)
+    print(sorted(k for k in sys.modules if k.startswith("asyncio") or k == "_asyncio"))

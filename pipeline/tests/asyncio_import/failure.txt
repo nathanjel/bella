@@ -1,0 +1,42 @@
+import sys
+import weakref
+
+refs = []
+held = []
+
+
+class Attribute:
+    pass
+
+
+key = "asyncio.base_tasks"
+
+
+class Incomplete:
+    def __getattr__(self, name):
+        if name.startswith("_task_"):
+            m = sys.modules["_asyncio"]
+            print(name, m.__spec__._initializing, m.Task.__base__ is m.Future)
+            if name != sys.argv[1]:
+                held.append(m)
+                attr = Attribute()
+                refs.append(weakref.ref(attr))
+                return attr
+        raise AttributeError(name)
+
+
+sys.modules[key] = Incomplete()
+try:
+    import _asyncio
+except AttributeError as exc:
+    print("failed", exc.name, exc.obj is sys.modules[key])
+    print(sorted(k for k in sys.modules if k.startswith("asyncio") or k == "_asyncio"))
+    package = sys.modules["asyncio"]
+    print(hasattr(package, "base_tasks"), package.__spec__._initializing)
+    old = package.Future
+    del sys.modules[key]
+    import _asyncio
+    print(package is sys.modules["asyncio"], package.base_tasks is sys.modules[key])
+    print(package.Future is old, old is _asyncio.Future, package.Task is _asyncio.Task)
+    print(package.get_event_loop is _asyncio.get_event_loop, _asyncio.__spec__._initializing)
+    print([ref() is not None for ref in refs])
