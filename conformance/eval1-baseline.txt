@@ -102,6 +102,8 @@ C-3-130_async_with.py
 C-3-131_async_for.py
 C-3-132_async_generator.py
 C-3-133_async_generator_close.py
+C-3-134_async_genexpr.py
+C-3-135_async_comprehensions.py
 C-6-01_int_exactness.py
 C-6-02_float_int_exact_comparison.py
 C-6-03_container_order.py
