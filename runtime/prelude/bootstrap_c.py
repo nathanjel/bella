@@ -440,8 +440,8 @@ def _union_type_check(arg, msg):
         return type(None)
     if _is_unionable(arg):
         return arg
-    import typing
-    return typing._type_check(arg, msg)
+    _module, check = _import_module_attr("typing", "_type_check", True)  # noqa: F821  # provided by stand_ins_over
+    return check(arg, msg)
 
 
 class _UnionBuilder:

@@ -37,6 +37,8 @@ except NameError:
     def _missing(*args: object) -> Any:
         raise ImportError("this file needs the runtime's primitives")
 
+    _import_module_attr: Callable[[str, str], Any] = _missing
+
     _bella_refuse: Callable[..., Any] = _missing
     _bella_bootstrap: Callable[..., Any] = _missing
     _structseq: Callable[..., Any] = _missing
@@ -641,8 +643,7 @@ the C library strftime function.
 """
     if kwds:
         raise TypeError("time.strptime() takes no keyword arguments")
-    import _strptime
-    return _strptime._strptime_time(*args)
+    return _import_module_attr("_strptime", "_strptime_time")(*args)
 
 
 # ---- the time zone (init_timezone) ------------------------------------------------------------------------------------------

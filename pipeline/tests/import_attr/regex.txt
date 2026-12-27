@@ -1,0 +1,45 @@
+# Other library imports can warm _sre's cache before this lookup.
+import builtins
+import re
+import sys
+import types
+
+pattern = re.compile("(x)")
+original = builtins.__import__
+decoy = types.ModuleType("re")
+
+
+def replacement(*args):
+    print("replacement")
+    raise LookupError
+
+
+class Reader:
+    @property
+    def _compile_template(self):
+        print("read")
+        return re._compile_template
+
+
+def hook(*args):
+    print("import", len(args), args[0], args[1] is args[2], args[3], args[4])
+    return decoy
+
+
+mode = sys.argv[1]
+if mode != "missing":
+    decoy._compile_template = replacement
+if mode == "hook":
+    builtins.__import__ = hook
+elif mode == "reader":
+    sys.modules["re"] = Reader()
+else:
+    sys.modules["re"] = decoy
+try:
+    for i in range(2):
+        print(pattern.sub(r"\1", "x"))
+except BaseException as exc:
+    print("caught", type(exc).__name__)
+finally:
+    builtins.__import__ = original
+    sys.modules["re"] = re

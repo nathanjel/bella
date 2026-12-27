@@ -1,0 +1,90 @@
+import _json
+import builtins
+import json.decoder
+import sys
+import types
+
+name = "json.decoder"
+original = sys.modules[name]
+importer = builtins.__import__
+decoder = json.JSONDecoder()
+
+
+class Replacement(Exception):
+    pass
+
+
+class Reader:
+    def __init__(self, label):
+        self.label = label
+
+    @property
+    def JSONDecodeError(self):
+        print("read", self.label)
+        return Replacement
+
+
+def hook(*args):
+    print("import", len(args), args[0], args[1]["__name__"], args[1] is args[2], args[3], args[4])
+    if mode == "hook drop":
+        del sys.modules[name]
+    if mode == "hook swap":
+        sys.modules[name] = Reader("swapped")
+    return Reader("result")
+
+
+def scan(text):
+    return _json.scanstring(text, 1)
+
+
+for entry in (scan, json.loads, decoder.decode, decoder.raw_decode):
+    for mode in ("package module", "package reader", "cache module", "cache reader", "reload", "missing",
+                 "hook", "hook drop", "hook swap"):
+        print(entry.__name__, mode)
+        other = types.ModuleType(name)
+        other.JSONDecodeError = Replacement
+        if mode == "package module":
+            json.decoder = other
+        elif mode == "package reader":
+            json.decoder = Reader("package")
+        elif mode == "cache module":
+            sys.modules[name] = other
+        elif mode == "cache reader":
+            sys.modules[name] = Reader("cache")
+        elif mode == "reload":
+            del sys.modules[name]
+        elif mode == "missing":
+            del original.JSONDecodeError
+        else:
+            builtins.__import__ = hook
+        try:
+            entry('"')
+        except BaseException as exc:
+            print(type(exc).__name__, type(exc) is json.JSONDecodeError,
+                  sys.modules.get(name) is original, sys.modules.get(name) is json.decoder)
+        finally:
+            builtins.__import__ = importer
+            original.JSONDecodeError = json.JSONDecodeError
+            sys.modules[name] = original
+            json.decoder = original
+
+# No decoder lookup at all on the successful path.
+builtins.__import__ = hook
+try:
+    for entry in (scan, json.loads, decoder.decode, decoder.raw_decode):
+        print(entry.__name__, entry('"ok"'))
+finally:
+    builtins.__import__ = importer
+
+key = "_import_module_attr"
+for m in (_json, json):
+    print(m.__name__, key in dir(m), key in vars(m), hasattr(m, key))
+print(key in getattr(_json.scanstring, "__globals__", {}))
+try:
+    from _json import _import_module_attr
+except Exception as exc:
+    print("_json", type(exc).__name__)
+try:
+    from json import _import_module_attr
+except Exception as exc:
+    print("json", type(exc).__name__)

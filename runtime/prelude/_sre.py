@@ -36,6 +36,8 @@ except NameError:
     def _missing(*args: object) -> Any:
         raise ImportError("this file needs the runtime's primitives")
 
+    _import_module_attr: Callable[[str, str], Any] = _missing
+
     _number_index: Callable[..., int] = _missing
     _tp_name: Callable[..., str] = _missing
     _keyword_suggestion: Callable[..., str | None] = _missing
@@ -284,8 +286,7 @@ def _matched(self: object, name: str, mode: int, args: tuple[object, ...], kwds:
 
 def _compile_template(pattern: object, repl: object) -> object:   # compile_template
     if not _compile_template_func:
-        import re  # noqa: PLC0415
-        _compile_template_func.append(re._compile_template)  # type: ignore[attr-defined]
+        _compile_template_func.append(_import_module_attr("re", "_compile_template"))
     func = _compile_template_func[0]
     again = ""
     try:

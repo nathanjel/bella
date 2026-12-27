@@ -14,6 +14,11 @@ try:
     _class_name                                  # noqa: B018  # _PyType_Name of a class itself
     _type_fullname                               # noqa: B018  # %T: the fully qualified name of an object's type
 except NameError:
+    from typing import Any
+
+    def _import_module_attr(module: str, name: str) -> Any:
+        raise ImportError("this file needs the runtime's primitives")
+
     def _arg_type(value: object) -> str:
         return "None" if value is None else _tp_name(value).encode()[:50].decode("utf-8", "ignore")
 
@@ -196,9 +201,8 @@ class Template:
         return _build(strings, self._interpolations + other._interpolations)
 
     def __reduce__(self) -> object:             # template_reduce
-        import string.templatelib
-
-        return (string.templatelib._template_unpickle, (self._strings, self._interpolations))
+        unpickle = _import_module_attr("string.templatelib", "_template_unpickle")
+        return (unpickle, (self._strings, self._interpolations))
 
 
 class TemplateIter:

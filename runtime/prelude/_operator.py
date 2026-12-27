@@ -36,6 +36,8 @@ except NameError:
     def _missing(*args: object) -> Any:
         raise ImportError("this file needs the runtime's primitives")
 
+    _import_module_attr: Callable[[str, str], Any] = _missing
+
     _bella_new_instance: Callable[..., Any] = _missing
     _number_index: Callable[..., int] = _missing
     _lookup_special: Callable[..., tuple[Any, ...]] = _missing
@@ -543,5 +545,5 @@ class methodcaller:
         _noargs("methodcaller.__reduce__", args, kwds)
         if not self._c_kwds:
             return (type(self), (self._a_name, *self._b_args))
-        from functools import partial
+        partial = _import_module_attr("functools", "partial")
         return (partial(type(self), self._a_name, **self._c_kwds), self._b_args)

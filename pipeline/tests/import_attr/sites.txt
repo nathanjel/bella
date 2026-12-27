@@ -1,0 +1,131 @@
+import _py_warnings
+import _pydecimal
+import _strptime
+import builtins
+import decimal
+import functools
+import operator
+import re
+import string.templatelib
+import struct
+import sys
+import time
+import types
+import typing
+import warnings
+
+
+def template():
+    return string_template.__reduce__()[0].__name__
+
+
+def warning():
+    warnings.filters[:] = [("error", None, Warning, re.compile("sample"), 0), ("ignore", None, Warning, None, 0)]
+    warnings.warn_explicit("msg", UserWarning, "sample.py", 1)
+
+
+def compare():
+    return memoryview(b"a") == memoryview(b"a").cast("b")
+
+
+def time_parse():
+    return time.strptime("2000", "%Y").tm_year
+
+
+def fallback():
+    return format(decimal.Decimal("1"), "invalid")
+
+
+def method():
+    return type(operator.methodcaller("x", key=1).__reduce__()[0]).__name__
+
+
+def variable():
+    return typing_typevar("T", bound=int).__bound__.__name__
+
+
+def generic():
+    return typing.Generic[parameter].__origin__.__name__
+
+
+def union():
+    return typing_union[int, 42].__args__[0].__name__
+
+
+def unpack():
+    return type(next(iter(variadic))).__name__
+
+
+def replacement(*args, **kwargs):
+    print("replacement")
+    if mode == "memory error":
+        raise MemoryError
+    if mode == "import error":
+        raise ImportError
+    raise LookupError
+
+
+class Reader:
+    def __getattr__(self, key):
+        if key == attribute:
+            print("read", key)
+            if mode == "lifetime":
+                sys.modules[name] = saved
+                return replacement
+            return getattr(saved, key)
+        raise AttributeError(key)
+
+    def __del__(self):
+        if mode == "lifetime":
+            print("released")
+
+
+def hook(*args):
+    if args[0] != name:
+        return importer(*args)
+    print("import", len(args), args[0], args[1] is args[2], args[3], args[4])
+    return decoy
+
+
+string_template = string.templatelib.Template("sample")
+typing_typevar = typing.TypeVar
+typing_union = typing.Union
+parameter = typing.TypeVar("T")
+variadic = typing.TypeVarTuple("Ts")
+sites = {
+    "template": ("string.templatelib", "_template_unpickle", template),
+    "warning": ("_py_warnings", "_match_filename", warning),
+    "compare": ("struct", "Struct", compare),
+    "time": ("_strptime", "_strptime_time", time_parse),
+    "decimal": ("_pydecimal", "Decimal", fallback),
+    "method": ("functools", "partial", method),
+    "variable": ("typing", "_type_check", variable),
+    "generic": ("typing", "_generic_class_getitem", generic),
+    "union": ("typing", "_type_check", union),
+    "unpack": ("typing", "Unpack", unpack),
+}
+site, mode = sys.argv[1:]
+name, attribute, run = sites[site]
+saved = sys.modules[name]
+decoy = types.ModuleType(name)
+setattr(decoy, attribute, replacement)
+importer = builtins.__import__
+if mode == "package":
+    string.templatelib = decoy
+elif mode in ("cache", "import error", "memory error"):
+    sys.modules[name] = decoy
+elif mode in ("reader", "lifetime"):
+    sys.modules[name] = Reader()
+elif mode == "missing":
+    sys.modules[name] = types.ModuleType(name)
+elif mode == "hook":
+    builtins.__import__ = hook
+try:
+    print("returned", run())
+except BaseException as exc:
+    print("caught", type(exc).__name__)
+finally:
+    builtins.__import__ = importer
+    sys.modules[name] = saved
+    if mode == "package":
+        string.templatelib = saved

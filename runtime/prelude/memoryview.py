@@ -25,6 +25,11 @@ try:
     _is_c_type                                   # noqa: B018  # the object's type is CPython's, not a class of the program's
     _bella_holds                                 # noqa: B018  # the program holds a module of this name
 except NameError:                                # CPython runs this file: what stands for them
+    from typing import Any
+
+    def _import_module_attr(module: str, name: str) -> Any:
+        raise ImportError("this file needs the runtime's primitives")
+
     def _arg_type(value: object) -> str:
         return "None" if value is None else _tp_name(value).encode()[:50].decode("utf-8", "ignore")
 
@@ -350,9 +355,13 @@ def _equal_items(mine: memoryview, exporter: object, other: tuple[object, str, i
     if not _bella_holds("struct"):               # a compiled program holds only the modules its imports reach and its policy includes
         _bella_refuse("comparing memoryviews whose formats differ ('B', 'b', 'c') in a program without the struct module, which "
                       "CPython imports to compare them (import struct, or list it in bella.toml's [closure] include)")
-    struct = __import__("struct").Struct         # struct_get_unpacker: PyImport_ImportModuleAttrString("struct", "Struct")
-    unpack_v = struct(str.encode(mine._format, "ascii")).unpack_from
-    unpack_w = struct(str.encode(fmt, "ascii")).unpack_from
+    try:                                        # struct_get_unpacker imports Struct afresh for each operand
+        unpack_v = _import_module_attr("struct", "Struct")(str.encode(mine._format, "ascii")).unpack_from
+        unpack_w = _import_module_attr("struct", "Struct")(str.encode(fmt, "ascii")).unpack_from
+    except (ImportError, MemoryError):          # fix_struct_error_int
+        raise
+    except BaseException:
+        return False
     item_v = bytearray(1)                        # the unpacker's item, which it copies each item into (x->item, x->mview)
     item_w = bytearray(1)
     view_v = memoryview(item_v)

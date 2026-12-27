@@ -40,6 +40,8 @@ except NameError:
     def _missing(*args: object) -> Any:
         raise ImportError("this file needs the runtime's primitives")
 
+    _import_module_attr: Callable[[str, str], Any] = _missing
+
     _raise_exception_object: Callable[[object, object], None] = _missing   # PyErr_SetObject
 
     _bella_refuse: Callable[..., Any] = _missing
@@ -253,7 +255,7 @@ def _matched(obj: object, arg: object, arg2: object) -> bool:   # check_matched
     if arg is not _ABSENT:                       # otherwise a regex filter: its match() method
         result = obj.match(arg)  # type: ignore[attr-defined]
     else:
-        from _py_warnings import _match_filename
+        _match_filename = _import_module_attr("_py_warnings", "_match_filename")
         result = _match_filename(obj, arg2)
     return bool(result)
 

@@ -36,6 +36,8 @@ except NameError:
     def _missing(*args: object) -> Any:
         raise ImportError("this file needs the runtime's primitives")
 
+    _import_module_attr: Callable[[str, str], Any] = _missing
+
     _bella_new_instance = object.__new__
     _bella_refuse: Callable[..., Any] = _missing
     _unpack_keywords: Callable[..., Any] = _missing
@@ -1895,8 +1897,7 @@ _py_decimal: list[object] = []                   # state->PyDecimal: _pydecimal.
 
 def _pydec_format(dec: Decimal, ctx: Context, fmt: str) -> str:   # pydec_format
     if not _py_decimal:
-        import _pydecimal
-        _py_decimal.append(_pydecimal.Decimal)
+        _py_decimal.append(_import_module_attr("_pydecimal", "Decimal"))
     pydec = _py_decimal[0](_dec_str(dec))  # type: ignore[operator]
     failed = False
     try:

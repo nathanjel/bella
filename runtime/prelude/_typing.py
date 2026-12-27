@@ -65,6 +65,8 @@ except NameError:
     def _missing(*args: object) -> Any:
         raise ImportError("this file needs the runtime's primitives")
 
+    _import_module_attr: Callable[[str, str, bool], Any] = _missing
+
     _bella_refuse: Callable[..., Any] = _missing
 
     def _tp_name(obj: object) -> str:
@@ -141,9 +143,8 @@ def _new_receiver(args: tuple[object, ...], owner: type, shown: str) -> None:   
 
 
 def _typing_call(name: str, *args: object, **kwds: object) -> object:   # call_typing_func_object
-    import typing
-
-    return getattr(typing, name)(*args, **kwds)
+    _module, func = _import_module_attr("typing", name, True)   # keep typing through the call
+    return func(*args, **kwds)
 
 
 def _type_check(arg: object, msg: str) -> object:   # type_check: typing._type_check, except for None
@@ -876,9 +877,8 @@ def _typevartuple_alloc(name: str, bound: object, default_value: object, covaria
 
 
 def _unpack_typevartuple(tvt: object) -> object:   # unpack: typing.Unpack[tvt]
-    import typing
-
-    return typing.Unpack[tvt]  # type: ignore[index]
+    _module, unpack = _import_module_attr("typing", "Unpack", True)
+    return unpack[tvt]
 
 
 def _unpack_typevartuples(params: tuple[object, ...]) -> tuple[object, ...]:   # unpack_typevartuples

@@ -1413,9 +1413,19 @@ void fill_functools(Module* m) {
     g->deletable = true;
     key->attrs.set(BELLA_NAME("obj"), Obj::of(g));
 }
+// Python/import.c, PyImport_ImportModuleAttr. The typing helpers spell out
+// the same lookup but hold the module through the subsequent call or subscript.
+static Ref i_import_module_attr(Obj, Args a) {
+    positional_only(a, "_import_module_attr", 2, 3);
+    Ref module = native_import(name_arg(a.pos(0))->text.c_str());
+    Ref value = getattr(module.get(), intern(name_arg(a.pos(1))->text));
+    if (a.npos == 3 && a.pos(2) == boolean(true)) return tuple_new({module.get(), value.get()});
+    return value;
+}
 void fill_sre(Module* m) {
     fill_in_python(m, "_sre", "_sre", prelude_sre::module_body,
-                   {{"_number_index", i_number_index}, {"_tp_name", i_tp_name}, {"_keyword_suggestion", i_keyword_suggestion}, {"_sre_call", i_sre_call}, {"_present", i_present_c_class}});
+                   {{"_import_module_attr", i_import_module_attr},
+                    {"_number_index", i_number_index}, {"_tp_name", i_tp_name}, {"_keyword_suggestion", i_keyword_suggestion}, {"_sre_call", i_sre_call}, {"_present", i_present_c_class}});
 }
 void fill_codecs(Module* m) {
     fill_in_python(m, "_codecs", "_codecs", prelude_codecs::module_body,
@@ -1512,7 +1522,8 @@ static Ref i_raise_exception_object(Obj, Args a) {
 }
 void fill_json(Module* m) {
     fill_in_python(m, "_json", "_json", prelude_json::module_body,
-                   {{"_number_index", i_number_index}, {"_tp_name", i_tp_name}, {"_json_escape", i_json_escape},
+                   {{"_import_module_attr", i_import_module_attr},
+                    {"_number_index", i_number_index}, {"_tp_name", i_tp_name}, {"_json_escape", i_json_escape},
                     {"_json_scanstring", i_json_scanstring}, {"_json_scan", i_json_scan}, {"_json_encode", i_json_encode},
                     {"_raise_exception_object", i_raise_exception_object}});
 }
@@ -1528,7 +1539,8 @@ void fill_struct(Module* m) {
 }
 void fill_time(Module* m) {
     fill_in_python(m, "time", "time", prelude_time::module_body,
-                   {{"_bella_refuse", i_bella_refuse}, {"_bella_bootstrap", i_bella_bootstrap}, {"_tp_name", i_tp_name}, {"_structseq", i_structseq},
+                   {{"_import_module_attr", i_import_module_attr},
+                    {"_bella_refuse", i_bella_refuse}, {"_bella_bootstrap", i_bella_bootstrap}, {"_tp_name", i_tp_name}, {"_structseq", i_structseq},
                     {"_sys", i_posix_sys}, {"_warn", i_bella_import_warning}});
 }
 void fill_math_integer(Module* m) {
@@ -1611,7 +1623,8 @@ Obj warning_function(bool explicitly) {
 }
 void fill_warnings(Module* m) {
     fill_in_python(m, "_warnings", "_warnings", prelude_warnings::module_body,
-                   {{"_bella_refuse", i_bella_refuse}, {"_tp_name", i_tp_name}, {"_number_index", i_number_index}, {"_frame", i_warnings_frame}, {"_quiet_callers", i_warnings_quiet_callers},
+                   {{"_import_module_attr", i_import_module_attr},
+                    {"_bella_refuse", i_bella_refuse}, {"_tp_name", i_tp_name}, {"_number_index", i_number_index}, {"_frame", i_warnings_frame}, {"_quiet_callers", i_warnings_quiet_callers},
                     {"_bella_finalizing", [](Obj, Args) { return Ref::steal(boolean(interpreter_finalizing())); }},
                     {"_bella_import_if_held", i_bella_import_if_held}, {"_raise_exception_object", i_raise_exception_object},
                     {"_find_source_encoding", i_find_source_encoding}, {"_fd_seek", i_fd_seek}, {"_bella_holds", i_bella_holds}});
@@ -1662,7 +1675,8 @@ void fill_imp(Module* m) {
 }
 void fill_decimal(Module* m) {                   // _decimal, the C module: libmpdec 4.0.0 under the prelude (RL-1137, the author's C)
     fill_in_python(m, "_decimal", "decimal", prelude_decimal::module_body,
-                   {{"_bella_refuse", i_bella_refuse}, {"_tp_name", i_tp_name}, {"_warn", i_bella_import_warning}, {"_mpd", i_mpd},
+                   {{"_import_module_attr", i_import_module_attr},
+                    {"_bella_refuse", i_bella_refuse}, {"_tp_name", i_tp_name}, {"_warn", i_bella_import_warning}, {"_mpd", i_mpd},
                     {"_context_var_type", i_context_var_type}});
     static const std::vector<std::pair<const Str*, const Str*>> context_getattr{{BELLA_NAME("traps"), BELLA_NAME("_traps_dict")},
                                                                                 {BELLA_NAME("flags"), BELLA_NAME("_flags_dict")}};
@@ -1683,7 +1697,8 @@ Ref copy_current_context() {
 }
 void fill_typing(Module* m) {
     fill_in_python(m, "_typing", "typing", prelude_typing::module_body,
-                   {{"_bella_refuse", i_bella_refuse}, {"_tp_name", i_tp_name}, {"_bella_caller_module", i_bella_caller_module},
+                   {{"_import_module_attr", i_import_module_attr},
+                    {"_bella_refuse", i_bella_refuse}, {"_tp_name", i_tp_name}, {"_bella_caller_module", i_bella_caller_module},
                     {"_bella_class_set", i_bella_class_set}, {"_bella_bootstrap", i_bella_bootstrap},
                     {"_sequence_size", i_sequence_size}, {"_sequence_concat", i_sequence_concat}, {"_tp_name", i_tp_name}});
 }
@@ -1702,7 +1717,8 @@ void fill_string(Module* m) {
 }
 void fill_operator(Module* m) {                  // its types are named for `operator`, the module that shows them
     fill_in_python(m, "_operator", "operator", prelude_operator::module_body,
-                   {{"_number_index", i_number_index}, {"_lookup_special", i_lookup_special}, {"_sequence_concat", i_sequence_concat}, {"_tp_name", i_tp_name}});
+                   {{"_import_module_attr", i_import_module_attr},
+                    {"_number_index", i_number_index}, {"_lookup_special", i_lookup_special}, {"_sequence_concat", i_sequence_concat}, {"_tp_name", i_tp_name}});
 }
 
 void set_bootstrap_module(Module* m) { bootstrap_module() = m; }
@@ -1728,6 +1744,13 @@ Module* stand_ins_over(Module* bootstrap) {
     own->flags &= ~GC_EXTERNAL;                 // discard the fresh empty dict, before the module is exposed
     decref(own);
     forget_module(m);                            // not a module of sys.modules; a namespace the runtime's own code runs in
+    // The three start-up preludes for C types run outside fill_in_python.
+    // Bind the primitive in their private globals, never in builtins itself.
+    Ref lookup = bella::own(new Builtin("_import_module_attr", i_import_module_attr));
+    auto* tmpl = static_cast<ClassObject*>(dict_get(intrinsics(), Obj::of(BELLA_NAME("template"))).object());
+    auto* reduce = static_cast<Builtin*>(tmpl->attrs.find(BELLA_NAME("__reduce__"))->object());
+    for (Module* ns : {m, as_function(view_of_memory_function().get())->module, as_function(reduce->written.get())->module})
+        dict_set(ns->dict, Obj::of(BELLA_NAME("_import_module_attr")), lookup.get());
     stand_ins_module() = m;
     return m;
 }
