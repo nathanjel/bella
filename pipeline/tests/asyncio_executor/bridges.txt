@@ -1,0 +1,82 @@
+import asyncio
+import concurrent.futures as cf
+import contextvars
+import socket
+
+value = contextvars.ContextVar("value", default=0)
+
+
+class SameThread(cf.ThreadPoolExecutor):
+    def submit(self, fn, /, *args, **kwargs):
+        print("submit", value.get())
+        source = cf.Future()
+        try:
+            source.set_result(fn(*args, **kwargs))
+        except BaseException as exc:
+            source.set_exception(exc)
+        return source
+
+    def shutdown(self, wait=True, **kwargs):
+        print("shutdown", wait)
+        super().shutdown(wait, **kwargs)
+
+
+class Deferred(cf.Executor):
+    def submit(self, fn, /, *args, **kwargs):
+        self.source = cf.Future()
+        self.source.add_done_callback(lambda f: print("source cancelled", f.cancelled()))
+        return self.source
+
+
+def work(*, key):
+    print("work", value.get(), key)
+    value.set(3)
+    return 42
+
+
+async def fail():
+    raise LookupError
+
+
+async def exercise(loop):
+    deferred = Deferred()
+    wrapper = loop.run_in_executor(deferred, print, 1)
+    wrapper.add_done_callback(lambda f: print("wrapper cancelled", f.cancelled()))
+    print("cancel", wrapper.cancel(), deferred.source.cancelled())
+    await asyncio.sleep(0)
+    print("after", deferred.source.cancelled())
+    remote = asyncio.run_coroutine_threadsafe(fail(), loop)
+    try:
+        await asyncio.wrap_future(remote)
+    except LookupError as exc:
+        print(type(exc).__name__, remote.exception() is exc)
+    try:
+        asyncio.run_coroutine_threadsafe(None, loop)
+    except TypeError as exc:
+        print("invalid", type(exc).__name__)
+    value.set(1)
+    h = loop.call_soon_threadsafe(lambda: print("context", value.get()))
+    job = asyncio.to_thread(work, key=7)
+    value.set(2)
+    print("lazy", loop._default_executor is None, h.cancelled())
+    loop.set_default_executor(SameThread())
+    print("result", await job, value.get())
+    # No resolver submit for converted numeric ports or flags. No listener
+    # or transport needed. Observe only the loopback host, never its port.
+    for port in (None, "", b"", "0", b"0", 0):
+        s = await loop.create_server(asyncio.Protocol, "127.0.0.1", port,
+                                     flags=socket.AI_NUMERICHOST, start_serving=False)
+        print("literal", type(port).__name__, s.sockets[0].getsockname()[0])
+        s.close()
+        await s.wait_closed()
+    info = socket.getaddrinfo("127.0.0.1", 0, socket.AF_INET, socket.SOCK_STREAM)
+    print("direct", info[0][4])
+    print("executor", info == await loop.getaddrinfo("127.0.0.1", 0, family=socket.AF_INET, type=socket.SOCK_STREAM))
+    print("blocking", socket.getnameinfo(("127.0.0.1", 80), socket.NI_NUMERICHOST | socket.NI_NUMERICSERV))
+
+
+loop = asyncio.new_event_loop()
+try:
+    loop.run_until_complete(exercise(loop))
+finally:
+    loop.close()

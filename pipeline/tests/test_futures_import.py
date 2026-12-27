@@ -1,7 +1,7 @@
 """The first-use boundary of concurrent.futures and the native probe that controls __all__.
 
 Both evaluators run the host library. For a force compare their entire runs with the pin, and
-the compiled output up to the force with the same run. Only the compiled leg stops there.
+the compiled run too. Process and interpreter pools still stop at the import.
 """
 from __future__ import annotations
 
@@ -48,12 +48,15 @@ def test_import(tmp_path: Path, name: str) -> None:
     *((mode, pool) for mode in ("read", "from", "retry") for pool in POOLS),
     ("star", "process"), ("lazy", "thread"),
 ])
-def test_pool_stops_on_force(tmp_path: Path, mode: str, pool: str) -> None:
+def test_pool_first_use_and_stops(tmp_path: Path, mode: str, pool: str) -> None:
     template = "force" if mode in ("read", "from") else mode
     source = (HERE / f"{template}.txt").read_text(encoding="utf-8")
     force = "chosen = cf.POOL" if mode == "read" else "from concurrent.futures import POOL as chosen"
     source = source.replace("FORCE", force).replace("POOL", pool.title() + "PoolExecutor").replace("MODULE", pool)
     binary, output = compare(tmp_path, source)
+    if pool == "thread":
+        assert run(binary) == (0, output, "")
+        return
     before, marker, after = output.partition("loaded ")
     assert marker and after
     assert run(binary) == (70, before, f"bella: not implemented: importing 'concurrent.futures.{pool}' "

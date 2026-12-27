@@ -616,10 +616,11 @@
    }
   },
   "1c": {
-   "modules": 65,
+   "modules": 67,
    "list": {
     "_asyncio": "mapped",
     "_interpreters": "mapped",
+    "_queue": "mapped",
     "_socket": "mapped",
     "asyncio": "compiled",
     "asyncio.base_events": "compiled",
@@ -657,7 +658,7 @@
     "concurrent.futures._base": "compiled",
     "concurrent.futures.interpreter": "shim",
     "concurrent.futures.process": "shim",
-    "concurrent.futures.thread": "shim",
+    "concurrent.futures.thread": "compiled",
     "configparser": "compiled",
     "html": "compiled",
     "html.entities": "compiled",
@@ -665,6 +666,7 @@
     "marshal": "core",
     "optparse": "compiled",
     "pprint": "compiled",
+    "queue": "compiled",
     "secrets": "compiled",
     "socket": "compiled",
     "ssl": "compiled",

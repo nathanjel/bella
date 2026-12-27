@@ -1,0 +1,12 @@
+{
+ "case": "C-7-140_asyncio_executor_boundary.py",
+ "clause": "C-7-140",
+ "spec": "section 7 (Concurrency)",
+ "status": "P1",
+ "source": "Lib/asyncio/base_events.py, futures.py, tasks.py, threads.py, Lib/concurrent/futures",
+ "recorded_with": "3.15.2",
+ "authoritative": true,
+ "stdout": "after shutdown RuntimeError\nfinish False\nwork 4 3 True\nsource False\nsubmitted True\nreturned True True\nvalue 7\nwrapper True False\nfinish False\nwork 4 -1 True\nsource False\nsubmitted True\nreturned True True\nerror ValueError True\nwrapper True False\nsubmitted False\nreturned False True\nfinish False\nwork 4 3 True\nsource False\nwrapper True False\nvalue 7\nsubmitted False\nreturned False True\nfinish False\nwork 4 -1 True\nsource False\nwrapper True False\nerror ValueError True\nsubmitted False\nsource True\ncancel source True True\nawait CancelledError\nfinish True\nwrapper True True\nhandles True False True\nposted True False\nfirst\nsecond\nchild return\nleaving return\nconcurrent False\nresult 17\nposted True False\nchild self\nleaving self\nconcurrent True\ncancelled CancelledError\nposted True False\nchild caller\nconcurrent True\ncaller True\nleaving caller\ncancelled CancelledError\nreject TypeError\ndefault\nfinish False\nwork 5 6 True\nsource False\nsubmitted True\ndefault value 11\ndefault\nfinish False\nwork 2 7 True\nsource False\nsubmitted True\nkeyword 9\ndirect True\ndefault\nfinish False\nsource False\nsubmitted True\nloop True\ndefault\nfinish False\nsource False\nsubmitted True\nreverse ('127.0.0.1', '0')\nliteral False 1\nshutdown False False\nclosed True\n",
+ "stderr": "",
+ "exit_code": 0
+}

@@ -95,7 +95,7 @@
    "nt"
   ]
  },
- "module_count": 306,
+ "module_count": 308,
  "errors": [],
  "notes": [],
  "unsupported_functions": {
@@ -852,6 +852,15 @@
      "func": "__getattr__"
     }
    ]
+  },
+  "_queue": {
+   "name": "_queue",
+   "kind": "builtin",
+   "status": "mapped",
+   "reached_by": "queue:optional:9",
+   "dynamic_unknown_lines": [],
+   "path": null,
+   "edges": []
   },
   "_random": {
    "name": "_random",
@@ -4855,11 +4864,75 @@
   "concurrent.futures.thread": {
    "name": "concurrent.futures.thread",
    "kind": "source",
-   "status": "shim",
+   "status": "compiled",
    "reached_by": "concurrent.futures:first-use:21",
    "dynamic_unknown_lines": [],
    "path": "concurrent/futures/thread.py",
-   "edges": []
+   "edges": [
+    {
+     "importer": "concurrent.futures.thread",
+     "target": "concurrent",
+     "cls": "eager",
+     "line": 8,
+     "func": ""
+    },
+    {
+     "importer": "concurrent.futures.thread",
+     "target": "concurrent.futures",
+     "cls": "eager",
+     "line": 8,
+     "func": ""
+    },
+    {
+     "importer": "concurrent.futures.thread",
+     "target": "concurrent.futures._base",
+     "cls": "eager",
+     "line": 8,
+     "func": ""
+    },
+    {
+     "importer": "concurrent.futures.thread",
+     "target": "itertools",
+     "cls": "eager",
+     "line": 9,
+     "func": ""
+    },
+    {
+     "importer": "concurrent.futures.thread",
+     "target": "queue",
+     "cls": "eager",
+     "line": 10,
+     "func": ""
+    },
+    {
+     "importer": "concurrent.futures.thread",
+     "target": "threading",
+     "cls": "eager",
+     "line": 11,
+     "func": ""
+    },
+    {
+     "importer": "concurrent.futures.thread",
+     "target": "types",
+     "cls": "eager",
+     "line": 12,
+     "func": ""
+    },
+    {
+     "importer": "concurrent.futures.thread",
+     "target": "weakref",
+     "cls": "eager",
+     "line": 13,
+     "func": ""
+    },
+    {
+     "importer": "concurrent.futures.thread",
+     "target": "os",
+     "cls": "eager",
+     "line": 14,
+     "func": ""
+    }
+   ]
   },
   "configparser": {
    "name": "configparser",
@@ -11135,6 +11208,65 @@
    "dynamic_unknown_lines": [],
    "path": null,
    "edges": []
+  },
+  "queue": {
+   "name": "queue",
+   "kind": "source",
+   "status": "compiled",
+   "reached_by": "concurrent.futures.thread:eager:10",
+   "dynamic_unknown_lines": [],
+   "path": "queue.py",
+   "edges": [
+    {
+     "importer": "queue",
+     "target": "threading",
+     "cls": "eager",
+     "line": 3,
+     "func": ""
+    },
+    {
+     "importer": "queue",
+     "target": "types",
+     "cls": "eager",
+     "line": 4,
+     "func": ""
+    },
+    {
+     "importer": "queue",
+     "target": "collections",
+     "cls": "eager",
+     "line": 5,
+     "func": ""
+    },
+    {
+     "importer": "queue",
+     "target": "heapq",
+     "cls": "eager",
+     "line": 6,
+     "func": ""
+    },
+    {
+     "importer": "queue",
+     "target": "time",
+     "cls": "eager",
+     "line": 7,
+     "func": ""
+    },
+    {
+     "importer": "queue",
+     "target": "_queue",
+     "cls": "optional",
+     "line": 9,
+     "func": ""
+    },
+    {
+     "importer": "queue",
+     "target": "_queue",
+     "cls": "optional",
+     "line": 25,
+     "func": ""
+    }
+   ]
   },
   "random": {
    "name": "random",

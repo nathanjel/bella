@@ -1,0 +1,190 @@
+import asyncio
+import concurrent.futures as cf
+import socket
+import sys
+import threading
+
+operation, shape = sys.argv[1:3]
+loop = asyncio.new_event_loop()
+driver = loop
+if shape == "closed":
+    loop.close()
+    driver = asyncio.new_event_loop()
+
+
+class AtStart(Exception):
+    pass
+
+
+start = threading._start_joinable_thread
+
+
+def trace_start(bootstrap, **kwargs):
+    # threading.py:1142. Observe the actual target and the queue *after*
+    # submit. Never run the worker (even the reference must not do DNS).
+    thread = bootstrap.__self__
+    target = thread._target.__name__
+    print("start", target, loop._default_executor is not None, flush=True)
+    if target == "_worker":
+        print("queued", thread._args[-1].qsize(), flush=True)
+    if len(sys.argv) > 3:
+        print("reference boundary")
+        raise AtStart
+    return start(bootstrap, **kwargs)
+
+
+threading._start_joinable_thread = trace_start
+
+
+def mark(name, value):
+    print(name, flush=True)
+    return value
+
+
+def work(*args):
+    print("ran")
+
+
+async def coro():
+    print("ran coroutine")
+
+
+class Port:
+    def __int__(self):
+        print("int", flush=True)
+        if shape == "overflow":
+            raise OverflowError
+        raise ValueError
+
+
+class File:
+    mode = "r" if shape == "text" else "rb"
+
+    def seek(self, offset):
+        print("seek", offset, flush=True)
+        if shape == "seek":
+            raise OSError
+
+    def readinto(self, view):
+        print("read")
+        return 0
+
+
+class Transport(asyncio.transports._FlowControlMixin):
+    _sendfile_compatible = asyncio.constants._SendfileMode.FALLBACK
+
+    def is_closing(self):
+        return shape == "closing"
+
+    def get_protocol(self):
+        return asyncio.Protocol()
+
+    def is_reading(self):
+        return False
+
+    def pause_reading(self):
+        print("pause", flush=True)
+
+    def set_protocol(self, proto):
+        print("protocol", type(proto).__name__, flush=True)
+
+
+async def exercise():
+    print(operation, shape, flush=True)
+    if shape == "missing":
+        await getattr(asyncio if operation == "to_thread" else loop, operation)()
+    if shape == "shutdown":
+        await loop.shutdown_default_executor()
+    if operation == "shutdown_default_executor":
+        if shape == "custom":
+            class Local(cf.ThreadPoolExecutor):
+                def shutdown(self, wait=True, **kwargs):
+                    print("custom shutdown", wait)
+            loop.set_default_executor(Local())
+        else:
+            loop.set_default_executor(cf.ThreadPoolExecutor())
+        await loop.shutdown_default_executor(mark("timeout", object() if shape == "timeout" else None))
+    elif operation in ("run_in_executor", "to_thread"):
+        fn = coro if shape == "coroutine" else 42 if shape == "noncallable" else work
+        if operation == "to_thread":
+            print("building")
+            job = asyncio.to_thread(mark("fn", fn), mark("arg", 1), key=mark("keyword", 2))
+            print("awaiting", flush=True)
+            await job
+        else:
+            pool = None
+            if shape == "executor":
+                pool = object()
+            if shape in ("explicit", "retired"):
+                pool = cf.ThreadPoolExecutor()
+                if shape == "retired":
+                    pool.shutdown()
+            if shape == "trace":
+                original = cf.ThreadPoolExecutor.submit
+
+                def submit(self, f, *args):
+                    print("submit", self is loop._default_executor, self._thread_name_prefix, args, flush=True)
+                    return original(self, f, *args)
+                cf.ThreadPoolExecutor.submit = submit
+            await loop.run_in_executor(mark("pool", pool), mark("fn", fn), mark("arg", 1))
+    elif operation in ("sock_sendfile", "sendfile"):
+        offset = {"offset": -1, "type": "x"}.get(shape, 2)
+        count = {"count": 0, "negative": -2, "wrong": "x"}.get(shape, 8)
+        f = object() if shape == "file" else File()
+        if operation == "sock_sendfile":
+            kind = socket.SOCK_DGRAM if shape == "dgram" else socket.SOCK_STREAM
+            with socket.socket(socket.AF_INET, kind) as sock:
+                sock.setblocking(False)
+                await loop.sock_sendfile(sock, mark("file", f), offset, count, fallback=shape != "disabled")
+        else:
+            transport = Transport(loop=loop)
+            if shape == "unsupported":
+                transport._sendfile_compatible = asyncio.constants._SendfileMode.UNSUPPORTED
+            await loop.sendfile(transport, mark("file", f), offset, count, fallback=shape != "disabled")
+    else:
+        literal = "127.0.0.1"
+        host = {"numeric": literal, "service": literal, "zone": "::1%lo", "wrong": 42,
+                "wild": None, "blank": "", "mixed": [literal, "localhost"],
+                "family": literal, "proto": literal, "local": literal,
+                "remote": literal, "badfamily": literal, "nul": "127.0.0.1\0"}.get(shape, "localhost")
+        port = {"service": "http", "port": object(), "overflow": Port(), "convert": Port()}.get(shape, 0)
+        family = {"family": socket.AF_INET6, "badfamily": "inet"}.get(shape, 0)
+        proto = 99 if shape == "proto" else 0
+        addr = (mark("host", host), mark("port", port))
+        if operation == "getaddrinfo":
+            await loop.getaddrinfo(*addr, family=family, proto=proto)
+        elif operation == "getnameinfo":
+            await loop.getnameinfo(42 if shape == "tuple" else addr, object() if shape == "flags" else 0)
+        elif operation == "sock_connect":
+            with socket.socket() as sock:
+                sock.setblocking(False)
+                await loop.sock_connect(sock, (host,) if shape == "short" else addr)
+        elif operation == "create_datagram_endpoint":
+            remote = ("localhost", 0) if shape == "remote" else None
+            if shape == "short":
+                addr = (host,)
+            if shape == "unix":
+                family = socket.AF_UNIX
+            await loop.create_datagram_endpoint(work, local_addr=addr, remote_addr=remote,
+                                                family=family, proto=proto)
+        else:
+            kw = dict(family=family)
+            if shape == "conflict":
+                kw["sock"] = object()
+            if operation == "create_connection":
+                local = ("localhost", 0) if shape == "local" else None
+                await loop.create_connection(work, *addr, local_addr=local, proto=proto, **kw)
+            else:
+                await loop.create_server(work, *addr, **kw)
+
+
+try:
+    driver.run_until_complete(exercise())
+except AtStart:
+    print("unwound")
+except BaseException as exc:
+    print("caught", type(exc).__name__)
+else:
+    print("returned")
+finally:
+    driver.close()

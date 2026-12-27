@@ -66,7 +66,7 @@ roots = [
   "zlib",
   # command lines and configuration files, admitted for pycodestyle (author, 2026-11-08; docs/targets.md section 5 item 3)
   "optparse", "configparser",
-  "concurrent.futures",   # Future on one thread (Question 100), with the three first-use boundaries below
+  "concurrent.futures",   # Future on one thread (Question 100), with lazy pool imports
 ]
 
 compiled = [
@@ -138,7 +138,7 @@ compiled = [
   "asyncio.transports",   # transport classes shared by the loop implementations
   "asyncio.trsock",   # transport socket proxy used by base_events
   "asyncio.unix_events",   # Linux EventLoop and policy selected by sys.platform
-  "concurrent", "concurrent.futures", "concurrent.futures._base",
+  "concurrent", "concurrent.futures", "concurrent.futures._base", "concurrent.futures.thread", "queue",
   "_threading_local",   # threading's fallback under `from _thread import _local`, in a handler the closure cannot prove dead; never imported, since _thread has _local
   "_ast_unparse",   # ast.unparse: the annotationlib shim's FORWARDREF and STRING need it (decision S-1)
 ]
@@ -151,6 +151,7 @@ mapped = [
   "_statistics", "_string", "_struct", "_typing", "math", "math.integer", "_math_integer", "_hmac",
   "_decimal",   # the C module over libmpdec 4.0.0 (runtime/prelude/_decimal.py; RL-1137, the author's C, 2026-12-03)
   "_asyncio",   # native events, futures and tasks bindings, operations stop by name
+  "_queue",   # SimpleQueue for concurrent.futures.thread
   "_interpreters",   # concurrent.futures probes it for __all__. Operations stop by name.
   "_posixsubprocess",   # fork_exec validates its arguments and stops before creating a child
   "_datetime",  # the C module, transcribed (runtime/src/datetime.cpp; phase 2's B3, the author's C on RL-1168, 2026-12-08)
@@ -164,10 +165,9 @@ core = [
 ]
 
 [phase1.shim]
-# PEP 810 first-use edges. No pool source or substitute class. The closed world's unbuilt
+# PEP 810 first-use edges. Process and interpreter pools only. The closed world's unbuilt
 # submodule entry stops the import at lookup, after sys.modules, including on a lazy retry.
 "concurrent.futures.process" = "stop importing concurrent.futures.process (process pools)"
-"concurrent.futures.thread" = "stop importing concurrent.futures.thread (thread pools)"
 "concurrent.futures.interpreter" = "stop importing concurrent.futures.interpreter (interpreter pools)"
 _thread = "single-threaded primitives (runtime/prelude/_thread.py) under CPython's own threading module, which is compiled: locks, RLock, local, Event, Condition, Semaphore, the main thread; creating a thread raises with the milestone name"
 annotationlib = "CPython's own module (runtime/shims/annotationlib.py) with eight marked changes: where CPython rebuilds an annotate function from __code__ against substitute globals and cells, it calls the second entry point the compiler generates for each __annotate__ (spec section 3, decision S-1 of docs/staging.md), so VALUE, FORWARDREF and STRING are CPython's. Evaluating the text of a reference or annotation (ForwardRef.evaluate of an expression, eval_str=True) raises with the milestone name, as does an annotate function the compiler did not generate. dataclasses, typing, functools and inspect use it while the module runs (spec section 8; cases C-3-13, C-3-21, C-3-22)"

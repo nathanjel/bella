@@ -1,0 +1,15 @@
+import asyncio
+import queue
+import sys
+
+print("before", flush=True)
+try:
+    if sys.argv[1] == "wait":
+        queue.SimpleQueue().get()
+    else:
+        loop = asyncio.new_event_loop()
+        loop.run_in_executor(None, print, "ran")
+except BaseException:
+    print("caught")
+finally:
+    print("finally")

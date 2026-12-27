@@ -1,0 +1,52 @@
+import concurrent.futures as cf
+import queue
+import _queue
+import weakref
+
+print(queue.Empty is _queue.Empty, queue.SimpleQueue is _queue.SimpleQueue)
+print(queue.SimpleQueue[int].__origin__ is queue.SimpleQueue)
+q = queue.SimpleQueue()
+print(weakref.ref(q)() is q, q.empty(), q.qsize(), q.__sizeof__())
+
+
+class Block:
+    def __bool__(self):
+        print("bool")
+        return False
+
+
+for i in range(19):
+    q.put_nowait(item=i)
+q.put("last", Block(), object())
+print(q.qsize(), q.empty(), q.__sizeof__())
+print(q.get(Block(), -1), q.get(timeout=0))
+while not q.empty():
+    print(q.get_nowait(), q.qsize(), q.__sizeof__())
+for fn in (q.get_nowait, lambda: q.get(False), lambda: q.get(timeout=0), lambda: q.get(timeout=0.001),
+           lambda: q.get(timeout=-1), lambda: q.get(timeout="x"), lambda: q.put(),
+           lambda: q.put_nowait(1, 2), lambda: queue.SimpleQueue(1)):
+    try:
+        fn()
+    except Exception as e:
+        print(type(e).__module__, type(e).__name__)
+
+
+class Child(queue.SimpleQueue):
+    def __init__(self, value):
+        self.put(value)
+
+
+print(Child(5).get())
+for opts in (dict(max_workers=0), dict(initializer=0), dict(unknown=0)):
+    try:
+        cf.ThreadPoolExecutor(**opts)
+    except Exception as e:
+        print(type(e).__name__)
+pool = cf.ThreadPoolExecutor()
+print(type(pool._work_queue).__name__, pool._work_queue.empty(), len(pool._threads))
+pool.shutdown(cancel_futures=True)
+print(pool._work_queue.get_nowait())
+try:
+    pool.submit(print)
+except RuntimeError as e:
+    print(type(e).__name__)

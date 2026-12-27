@@ -41,7 +41,7 @@ KNOWN_NAMES: dict[str, tuple[set[str], str]] = {
 KNOWN_MODULES: dict[str, str] = {
     # First-use imports only. test_futures_import also checks the forces through the package.
     **{f"concurrent.futures.{pool}": f"importing 'concurrent.futures.{pool}' (the standard library: step 3b)"
-       for pool in ("process", "thread", "interpreter")},
+       for pool in ("process", "interpreter")},
     # the import system's two: the runtime keeps names of its own in their namespaces (D-34)
     **{name: f"the namespace of {name} as a whole (dir, vars, __dict__ or a function's __globals__: the runtime keeps names of its "
              "own in it, which CPython's module does not have)" for name in ("_frozen_importlib", "_frozen_importlib_external")},
