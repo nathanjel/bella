@@ -1,0 +1,75 @@
+import _asyncio as a
+import gc
+import os
+import sys
+from collections.abc import Coroutine
+
+
+def record(*items, w=os.write, s=str):
+    w(1, (" ".join(s(v) for v in items) + "\n").encode())
+
+
+class Loop:
+    def __init__(self):
+        self.q = []
+
+    def get_debug(self):
+        return False
+
+    def call_soon(self, fn, *args, context):
+        self.q.append((fn, args, context))
+
+    def step(self):
+        fn, args, ctx = self.q.pop(0)
+        return ctx.run(fn, *args)
+
+    def call_exception_handler(self, d, p=record, keys=list):
+        task = d.get("task", d.get("future"))
+        p("report", task.get_name(), keys(d))
+
+
+class C(Coroutine):
+    def __await__(self):
+        return self
+
+    def send(self, value):
+        raise KeyError
+
+    def throw(self, err):
+        raise err
+
+
+class Marker:
+    def __init__(self, name):
+        self.name = name
+
+    def __del__(self, p=record):
+        p("mark", self.name)
+
+
+class Fin(a.Task):
+    def __del__(self, p=record, base=a.Task):
+        p("fin", self.get_name())
+        base.__del__(self)
+
+
+def create(cls, name):
+    task = cls(C(), name=name, loop=loop)
+    task.mark = Marker(name)
+    if name.endswith("E"):
+        loop.step()
+    else:
+        loop.q.clear()
+    if mode == "exitcycle":
+        task.link = task
+    return task
+
+
+mode = sys.argv[1]
+loop = Loop()
+a._set_running_loop(loop)
+if mode != "exitgc":
+    gc.disable()
+alive = [create(a.Task, "P"), create(Fin, "FP"), create(a.Task, "E"), create(Fin, "FE")]
+a._set_running_loop(None)
+record("bye")

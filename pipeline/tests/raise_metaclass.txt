@@ -69,11 +69,6 @@ def sweep(meta):
                    for form in ("class", "instance", "triple"))
     for different in (False, True):
         for path in paths:
-            # A prelude's raise sees only the constructed instance. Redirects
-            # from an explicit warning category or JSONDecodeError need the
-            # original class as well (reported separately).
-            if different and path in ("category", "json"):
-                continue
             print(mode, different, path, end=" ")
             redirect = False
             foreign = KeyError()
@@ -84,7 +79,7 @@ def sweep(meta):
                 e = Exit(7) if different else SystemExit(7)
             if path in ("stop", "return"):
                 e = SubStop() if different else Stop()
-            redirect = different and path in ("class", "class_from", "gen_class", "coro_class")
+            redirect = different and path in ("class", "class_from", "category", "json", "gen_class", "coro_class")
             cause = OSError()
             try:
                 if path == "instance":
@@ -103,9 +98,9 @@ def sweep(meta):
                     except BaseException:
                         raise
                 if path == "warn":
-                    warnings.warn(e)
+                    warnings.warn(e)  # noqa: B028  # default stacklevel
                 if path == "category":
-                    warnings.warn("bad", W)
+                    warnings.warn("bad", W)  # noqa: B028  # default stacklevel
                 if path == "strict":
                     codecs.strict_errors(e)
                 if path == "json":
@@ -133,7 +128,7 @@ def sweep(meta):
                     except ExceptionGroup as eg:
                         if path == "group":
                             raise
-                        raise eg.exceptions[0]
+                        raise eg.exceptions[0]  # noqa: B904  # implicit chaining
                 if path.startswith(("gen_", "coro_")):
                     driver = generate(None) if path.startswith("gen_") else wait()
                     if path.endswith("_class"):
@@ -154,3 +149,76 @@ warnings.simplefilter("error")
 warnings.simplefilter("ignore", DeprecationWarning)
 for mode in ("absent", "true", "false", "object", "error"):
     sweep(type if mode == "absent" else Meta)
+
+
+# _PyErr_ChainStackItem only consults the exception in the suspended frame.
+class Logging(type):
+    def __subclasscheck__(cls, other):
+        print("check", other is cls, sys.exception() is handled, end=" ")
+        return True
+
+
+class Thrown(Exception, metaclass=Logging):
+    pass
+
+
+class Pause:
+    def __await__(self):
+        yield
+
+
+def generator(inside):
+    if inside:
+        try:
+            raise handled
+        except ValueError:
+            yield
+    else:
+        yield
+
+
+async def coroutine(inside):
+    if inside:
+        try:
+            raise handled
+        except ValueError:
+            await Pause()
+    else:
+        await Pause()
+
+
+async def async_generator(inside):
+    if inside:
+        try:
+            raise handled
+        except ValueError:
+            yield
+    else:
+        yield
+
+
+for factory in (generator, coroutine, async_generator):
+    for inside in (False, True):
+        for as_class in (False, True):
+            handled = ValueError()
+            target = factory(inside)
+            if factory is async_generator:
+                try:
+                    target.__anext__().send(None)
+                except StopIteration:
+                    pass
+            else:
+                target.send(None)
+            arg = Thrown if as_class else Thrown()
+            print(factory.__name__, inside, as_class, end=" ")
+            try:
+                raise KeyError
+            except KeyError as caller:
+                try:
+                    if factory is async_generator:
+                        target.athrow(arg).send(None)
+                    else:
+                        target.throw(arg)
+                except BaseException as ex:
+                    print(type(ex).__name__, ex is arg, ex.__context__ is handled,
+                          ex.__context__ is caller, ex.__context__ is None)

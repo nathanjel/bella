@@ -70,3 +70,26 @@ def test_private_construction(tmp_path: Path) -> None:
     assert want == (0, "TaskStepMethWrapper True True\nNone\nNone\nFutureIter True True\nTrue None\nTrue None\n", "")
     status, out, err = run(binary, "private")
     assert status == 70 and not out and "subclasses of the built-in type 'object'" in err
+
+
+def test_shutdown(tmp_path: Path) -> None:
+    compare(tmp_path, "shutdown", "control", "python", "pending", "child", "done", "failed", "drop")
+
+
+@pytest.mark.parametrize(("name", "modes"), [
+    ("helpers", ("helpers",)),
+    ("exit_tasks", ("exitgc", "exit", "exitcycle")),
+])
+def test_cache_finalizers(tmp_path: Path, name: str, modes: tuple[str, ...]) -> None:
+    # D-07 leaves exit order to the runtime. Compare sorted lines on each
+    # stream separately, retaining duplicates and the helpers' stderr writes.
+    program = tmp_path / "prog.py"
+    source = (HERE / f"{name}.txt").read_text(encoding="utf-8")
+    program.write_text("# mypy: ignore-errors\n" + source, encoding="utf-8")
+    binary = str(build(program, "prog.py", notes=False))
+    for mode in modes:
+        want = run(sys.executable, "-P", "-s", str(program), mode)
+        got = run(binary, mode)
+        assert got[0] == want[0] == 0 and want[1], (mode, got, want)
+        for actual, expected in zip(got[1:], want[1:], strict=True):
+            assert sorted(actual.splitlines(keepends=True)) == sorted(expected.splitlines(keepends=True)), mode

@@ -32,6 +32,8 @@ except NameError:
     def _missing(*args: object) -> Any:
         raise ImportError("this file needs the runtime's primitives")
 
+    _raise_exception_object: Callable[[object, object], None] = _missing   # PyErr_SetObject
+
     _bella_new_instance = object.__new__
     _number_index = operator.index
 
@@ -88,7 +90,8 @@ def _parse_args(name: str, args: tuple[object, ...], kwds: dict[str, object], na
 def _raise_errmsg(msg: str, s: str, end: int) -> None:   # raise_errmsg: json.decoder.JSONDecodeError
     import json.decoder
 
-    raise json.decoder.JSONDecodeError(msg, s, end)
+    cls = json.decoder.JSONDecodeError
+    _raise_exception_object(cls, cls(msg, s, end))
 
 
 def scanstring(*args: object, **kwds: object) -> tuple[str, int]:

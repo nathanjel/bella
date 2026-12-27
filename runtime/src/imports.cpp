@@ -1505,10 +1505,16 @@ Ref i_bella_class_set(Obj, Args a) {             // a store into a type's dict a
     static_cast<ClassObject*>(a.pos(0).object())->set_attr(intern(name_arg(a.pos(1))->text), a.pos(2));
     return none_ref();
 }
+[[noreturn]] void raise_exception_object(Obj cls, Obj value);  // generator.cpp: _PyErr_SetObject
+static Ref i_raise_exception_object(Obj, Args a) {
+    positional_only(a, "_raise_exception_object", 2, 2);
+    raise_exception_object(a.pos(0), a.pos(1));
+}
 void fill_json(Module* m) {
     fill_in_python(m, "_json", "_json", prelude_json::module_body,
                    {{"_number_index", i_number_index}, {"_tp_name", i_tp_name}, {"_json_escape", i_json_escape},
-                    {"_json_scanstring", i_json_scanstring}, {"_json_scan", i_json_scan}, {"_json_encode", i_json_encode}});
+                    {"_json_scanstring", i_json_scanstring}, {"_json_scan", i_json_scan}, {"_json_encode", i_json_encode},
+                    {"_raise_exception_object", i_raise_exception_object}});
 }
 void fill_binascii(Module* m) {
     fill_in_python(m, "binascii", "binascii", prelude_binascii::module_body,
@@ -1607,7 +1613,7 @@ void fill_warnings(Module* m) {
     fill_in_python(m, "_warnings", "_warnings", prelude_warnings::module_body,
                    {{"_bella_refuse", i_bella_refuse}, {"_tp_name", i_tp_name}, {"_number_index", i_number_index}, {"_frame", i_warnings_frame}, {"_quiet_callers", i_warnings_quiet_callers},
                     {"_bella_finalizing", [](Obj, Args) { return Ref::steal(boolean(interpreter_finalizing())); }},
-                    {"_bella_import_if_held", i_bella_import_if_held},
+                    {"_bella_import_if_held", i_bella_import_if_held}, {"_raise_exception_object", i_raise_exception_object},
                     {"_find_source_encoding", i_find_source_encoding}, {"_fd_seek", i_fd_seek}, {"_bella_holds", i_bella_holds}});
     warning_hooks().warn = Ref::share(dict_get(m->dict, Obj::of(BELLA_NAME("warn"))));
     warning_hooks().warn_explicit = Ref::share(dict_get(m->dict, Obj::of(BELLA_NAME("warn_explicit"))));

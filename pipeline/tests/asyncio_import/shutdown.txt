@@ -1,0 +1,58 @@
+import _asyncio
+import asyncio
+import os
+import sys
+from collections.abc import Coroutine
+
+mode = sys.argv[1]
+
+
+class Loop:
+    def get_debug(self):
+        return False
+
+    def call_soon(self, fn, *, context):
+        self.cb = fn
+
+    def call_exception_handler(self, d, w=os.write):
+        w(1, b"pending\n" if "task" in d else b"error\n")
+
+
+class C(Coroutine):
+    def __await__(self):
+        return self
+
+    def send(self, x):
+        if mode == "failed":
+            raise LookupError
+        raise StopIteration
+
+    def throw(self, e):
+        raise e
+
+
+class Marker:
+    def __del__(self, w=os.write):
+        w(1, b"marker\n")
+
+
+class Child(asyncio.Task):
+    def __del__(self, w=os.write, base=asyncio.Task):
+        w(1, b"child\n")
+        base.__del__(self)
+
+
+m = Marker()
+loop = Loop()
+if mode == "python":
+    asyncio.iscoroutine(C())
+elif mode != "control":
+    t = (Child if mode == "child" else asyncio.Task)(C(), loop=loop)
+    if mode in ("done", "failed"):
+        _asyncio._set_running_loop(loop)
+        loop.cb()
+        _asyncio._set_running_loop(None)
+    del loop.cb
+    if mode == "drop":
+        del t
+os.write(1, b"bye\n")

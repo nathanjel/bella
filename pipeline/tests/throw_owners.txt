@@ -1,0 +1,181 @@
+import _asyncio
+import gc
+import sys
+import warnings
+import weakref
+
+
+warnings.simplefilter("ignore", DeprecationWarning)
+kind, mode, count = sys.argv[1:]
+print(kind, mode, count, flush=True)
+active = False
+trace_id = None
+
+
+def empty():
+    return None
+
+
+type_ref = value_ref = failed_ref = empty
+
+
+def observe(where):
+    gc.collect()
+    print(where, type_ref() is not None, value_ref() is not None, failed_ref() is not None, flush=True)
+
+
+class Loop:
+    def get_debug(self):
+        return False
+
+
+class Watch(_asyncio.Future):
+    def __del__(self):
+        # The iterator drops the future between NormalizeException and Restore.
+        self.hold = None
+        for ref in (value_ref, failed_ref):
+            if ref() is not None:
+                ref().__traceback__ = None
+        observe("detach")
+
+
+class Payload(Exception):
+    pass
+
+
+class Meta(type):
+    def __subclasscheck__(cls, other):
+        global trace_id
+        if active:
+            observe("restart")
+            # Tracebacks cannot take weak references. Keep only the identity
+            # and check it in the restored chain once the field has gone.
+            trace_id = id(failed_ref().__traceback__)
+            if mode == "repeat" and cls.__name__ == "First":
+                restart()
+            return mode == "accepted"
+        return True
+
+    def __call__(cls, *args):
+        global value_ref
+        if not args:
+            return super().__call__()
+        if isinstance(args[0], Payload):
+            observe("restore")
+            return args[0]
+        result = Payload()
+        value_ref = weakref.ref(result)
+        if mode == "value":
+            args[0].hold = result
+        return result
+
+
+class Failed(Exception, metaclass=Meta):
+    # Release the old traceback and any additional owner of the replacement.
+    # The normalized triple has to survive this callback and future detach.
+    def __del__(self):
+        self.__traceback__ = None
+        self.hold = None
+        observe("release")
+
+
+def make(first):
+    global type_ref, failed_ref
+
+    class First(Failed):
+        pass
+
+    class Temporary(Failed):
+        pass
+
+    cls = First if first else Temporary
+    type_ref = weakref.ref(cls)
+    exc = cls()
+    failed_ref = weakref.ref(exc)
+    return exc
+
+
+def restart(first=False):
+    global active
+    active = False
+    try:
+        raise make(first)
+    finally:
+        active = True
+
+
+class Start(Exception):
+    def __new__(cls, *args):
+        global value_ref
+        if mode == "constructed":
+            if args and isinstance(args[0], Payload):
+                observe("restore")
+                return args[0]
+            result = Payload()
+            value_ref = weakref.ref(result)
+            if kind == "future":
+                watch().hold = result
+            return result
+        restart(mode == "repeat")
+
+
+def trace():
+    try:
+        raise LookupError
+    except LookupError as err:
+        return err.__traceback__
+
+
+def generator():
+    yield
+
+
+async def coroutine():
+    pass
+
+
+async def async_generator():
+    yield
+
+
+def arguments():
+    global trace_id, type_ref, value_ref
+    if mode == "instance":
+        class Local(Exception):
+            pass
+        exc = Local()
+        type_ref = weakref.ref(Local)
+        value_ref = weakref.ref(exc)
+        exc.__traceback__ = trace()
+        trace_id = id(exc.__traceback__)
+        return (exc, None, exc.__traceback__)[:int(count)]
+    return (Start, 1, trace())[:int(count)]
+
+
+if kind == "future":
+    owner = Watch(loop=Loop())
+    watch = weakref.ref(owner)
+    target = iter(owner)
+    del owner
+elif kind == "generator":
+    target = generator()
+elif kind == "coroutine":
+    target = coroutine()
+else:
+    target = async_generator()
+
+try:
+    if kind == "async_generator":
+        target.athrow(*arguments()).send(None)
+    else:
+        target.throw(*arguments())
+except BaseException as err:
+    observe("caught")
+    found = False
+    tb = err.__traceback__
+    while tb is not None:
+        if id(tb) == trace_id:
+            found = True
+        tb = tb.tb_next
+    print(type(err).__name__, err is value_ref(), err is failed_ref(), found, flush=True)
+observe("end")

@@ -1294,9 +1294,20 @@ void finalize_asyncio_caches() {
     }
     if (roots.empty()) return;
     detail::GcList unreachable;
-    for (auto* root : roots) --root->refs;
-    detail::trial_deletion<true>(roots, unreachable);
-    for (auto* root : roots) ++root->refs;
+    {
+        // The trial itself borrows the count word. Save original counts
+        // before any discounts, including for repeated cache entries.
+        struct RestoreCounts {
+            std::vector<std::pair<Object*, std::uint32_t>> saved;
+            ~RestoreCounts() {
+                for (auto [root, refs] : saved) root->refs = refs;
+            }
+        } restore;
+        restore.saved.reserve(roots.size());
+        for (auto* root : roots) restore.saved.emplace_back(root, root->refs);
+        for (auto* root : roots) --root->refs;
+        detail::trial_deletion<true>(roots, unreachable);
+    }
     auto& gc = detail::collector();
     gc.collecting = true;
     detail::finalize_garbage(unreachable);

@@ -203,7 +203,7 @@ Ref create_exception(Obj typ, Obj val) {
 // PyErr_NormalizeException, shared by gen_set_exception and FutureIter_throw.
 // A failed check or construction replaces the input triple and restarts.
 // A missing traceback leaves the previous one in force (errors.c:470).
-Ref normalize_throw(Obj& typ, Obj val, Ref& saved_tb) {
+Ref normalize_throw(Obj& typ, Obj val, Ref& saved_type, Ref& saved_tb) {
     Ref failure;
     for (int depth = 1; ; ++depth) {
         try {
@@ -213,6 +213,8 @@ Ref normalize_throw(Obj& typ, Obj val, Ref& saved_tb) {
             }
             return create_exception(typ, val);
         } catch (const PyError& e) {
+            saved_type = Ref{};
+            failure = Ref{};
             if (depth == 32) {                   // Py_NORMALIZE_RECURSION_LIMIT
                 try {
                     raise_new("RecursionError", "maximum recursion depth exceeded while normalizing an exception");
@@ -224,9 +226,30 @@ Ref normalize_throw(Obj& typ, Obj val, Ref& saved_tb) {
             }
             val = failure.get();
             typ = Obj::of(type_of(val));
+            // The input arguments live through restore. A restart's class
+            // can lose its last owner when a different value replaces failure.
+            saved_type = Ref::share(typ);
             if (Obj tb = traceback_of(val); !tb.is_unset()) saved_tb = Ref::share(tb);
         }
     }
+}
+// Keep the replacement triple through Py_CLEAR(future) and PyErr_Restore.
+// Restore can construct again (RL-480), without a normalization restart.
+Ref throw_class(Obj typ, Obj val, Obj tb, Obj* future) {
+    Ref saved_type, saved_tb;
+    Ref exc = normalize_throw(typ, val, saved_type, saved_tb);
+    if (future) decref(std::exchange(*future, Obj{}));
+    if (Obj::of(type_of(exc.get())) != typ) {
+        try {
+            exc = create_exception(typ, exc.get());
+        } catch (const PyError& e) {
+            if (future) rethrow(e);
+            return e.exc;                        // goes straight into the generator
+        }
+    }
+    if (!saved_tb.get().is_unset()) tb = saved_tb.get();
+    if (!tb.is_unset()) set_exception_field(exc.get(), "__traceback__", tb);
+    return exc;
 }
 // gen_set_exception: what throw(typ, val, tb) raises in the generator. What cannot be thrown fails here, in the caller, and
 // the generator stays where it was: a third argument that is no traceback, an instance with a value beside it, what is no
@@ -235,25 +258,11 @@ Ref normalize_throw(Obj& typ, Obj val, Ref& saved_tb) {
 Ref exception_of(Obj typ, Obj val = Obj{}, Obj tb = Obj{}) {
     if (!tb.is_unset() && tb == None()) tb = Obj{};
     if (!tb.is_unset() && !is_kind(tb, Kind::Traceback)) raise_new("TypeError", "throw() third argument must be a traceback object");
-    Ref exc, saved_tb;
-    if (is_exception_class(typ)) {
-        exc = normalize_throw(typ, val, saved_tb);
-        if (!saved_tb.get().is_unset()) tb = saved_tb.get();
-        // PyErr_Restore can construct again (RL-480). A failure here
-        // goes straight into the generator, without a normalization restart.
-        if (Obj::of(type_of(exc.get())) != typ) {
-            try {
-                exc = create_exception(typ, exc.get());
-            } catch (const PyError& e) {
-                return e.exc;
-            }
-        }
-    } else if (is_exception_instance(typ)) {
-        if (!val.is_unset() && val != None()) raise_new("TypeError", "instance exception may not have a separate value");
-        exc = Ref::share(typ);
-    } else {
+    if (is_exception_class(typ)) return throw_class(typ, val, tb, nullptr);
+    if (!is_exception_instance(typ))
         raise_new("TypeError", "exceptions must be classes or instances deriving from BaseException, not " + type_of(typ)->name);
-    }
+    if (!val.is_unset() && val != None()) raise_new("TypeError", "instance exception may not have a separate value");
+    Ref exc = Ref::share(typ);
     if (!tb.is_unset()) set_exception_field(exc.get(), "__traceback__", tb);   // PyErr_Restore with a traceback: the exception's own from here
     return exc;
 }
@@ -818,17 +827,13 @@ Ref future_throw_exception(Args a, Obj& future) {
     if (a.npos > 1) warn_ex("DeprecationWarning", "the (type, exc, tb) signature of throw() is deprecated, use the single-arg signature instead.");
     Obj typ = a.pos(0), val = a.npos > 1 ? a.pos(1) : None(), tb = a.npos > 2 ? a.pos(2) : None();
     if (tb != None() && !is_kind(tb, Kind::Traceback)) raise_new("TypeError", "throw() third argument must be a traceback");
-    Ref exc, saved_tb;
-    if (is_exception_class(typ)) {
-        exc = normalize_throw(typ, val, saved_tb);
-    } else if (is_exception_instance(typ)) {
-        if (val != None()) raise_new("TypeError", "instance exception may not have a separate value");
-        exc = Ref::share(typ);
-        typ = Obj::of(type_of(exc.get()));
-        if (tb == None()) saved_tb = Ref::share(traceback_of(exc.get()));
-    } else {
+    if (is_exception_class(typ)) return throw_class(typ, val, tb == None() ? Obj{} : tb, &future);
+    if (!is_exception_instance(typ))
         raise_new("TypeError", "exceptions must be classes deriving BaseException or instances of such a class");
-    }
+    if (val != None()) raise_new("TypeError", "instance exception may not have a separate value");
+    Ref exc = Ref::share(typ), saved_tb;
+    typ = Obj::of(type_of(exc.get()));
+    if (tb == None()) saved_tb = Ref::share(traceback_of(exc.get()));
     decref(std::exchange(future, Obj{}));
     if (Obj::of(type_of(exc.get())) != typ) exc = create_exception(typ, exc.get());
     if (!saved_tb.get().is_unset()) tb = saved_tb.get();
@@ -960,7 +965,7 @@ void gen_raise_pending(Generator* g) {
         pop_delegate(g);
     }
     g->thrown_unstarted = g->state_before_resume == GenState::Created;   // no try of the frame's covers its first instruction
-    if (g->handling != 0) raise(exc.get());       // _PyErr_ChainStackItem: this frame's own exception only
+    if (g->handling != 0) raise_exception_object({}, exc.get());   // _PyErr_ChainStackItem: this frame's own exception only
     throw PyError(std::move(exc));
 }
 void gen_delegate_to(Generator* g, Obj iterable) {   // GET_YIELD_FROM_ITER

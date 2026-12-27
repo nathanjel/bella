@@ -40,6 +40,8 @@ except NameError:
     def _missing(*args: object) -> Any:
         raise ImportError("this file needs the runtime's primitives")
 
+    _raise_exception_object: Callable[[object, object], None] = _missing   # PyErr_SetObject
+
     _bella_refuse: Callable[..., Any] = _missing
 
     def _tp_name(o: object, limit: int | None = None) -> str:
@@ -612,7 +614,7 @@ def _warn_explicit(category: object, message: object, filename: object, lineno: 
     given, item = _get_filter(category, text, lineno, module, filename)
     action = _own_data(given)                    # _PyUnicode_EqualToASCIIString: the action's characters (RL-698)
     if action == "error":
-        raise message  # type: ignore[misc]
+        _raise_exception_object(category, message)
     if action == "ignore":
         return
     rc = False
