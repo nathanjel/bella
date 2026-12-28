@@ -1,0 +1,33 @@
+import annotationlib
+import builtins
+import sys
+
+
+class Box[T]:
+    def get[U](self, u: U, v: Undefined) -> T | U:
+        raise NotImplementedError
+
+
+class Pair[A, *Ts]:
+    def both[B](self, b: B, missing: Undefined) -> tuple[A | B, *Ts]:
+        raise NotImplementedError
+
+
+def hook(*args):
+    if args[0] == "typing":
+        print("import", len(args), args[0], args[1] is args[2], args[3], args[4])
+    return importer(*args)
+
+
+def shown(annotations):
+    return {k: (f"ForwardRef({v.__forward_arg__!r})" if isinstance(v, annotationlib.ForwardRef) else v) for k, v in annotations.items()}
+
+
+importer = builtins.__import__
+if sys.argv[1] == "hook":
+    builtins.__import__ = hook
+try:
+    for owner in (Box.get, Pair.both):
+        print(shown(annotationlib.get_annotations(owner, format=annotationlib.Format.FORWARDREF)))
+finally:
+    builtins.__import__ = importer

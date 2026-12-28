@@ -1,0 +1,22 @@
+import annotationlib
+import builtins
+
+
+class Box[T]:
+    def get[U](self, u: U, v: Undefined) -> T | U:
+        raise NotImplementedError
+
+
+def hook(*args):
+    if args[0] == "typing":
+        print("import", args[0], type(args[1]).__name__, args[1].get("__name__"), "__builtins__" in args[1])
+    return importer(*args)
+
+
+importer = builtins.__import__
+builtins.__import__ = hook
+try:
+    annotationlib.get_annotations(Box.get, format=annotationlib.Format.FORWARDREF)
+finally:
+    builtins.__import__ = importer
+print(Box.__type_params__[0] | Box.get.__type_params__[0])
