@@ -602,10 +602,8 @@ Obj entry_function(const AnnotateEntry& e) {     // borrowed: its unit's `_entri
     if (it == run.end()) {
         Module* m = new_module("<annotate entry points>");
         forget_module(m);
-        // An entry point's frame is a frame of the program's: native code that imports a named module under it (a union of
-        // two type parameters calls typing) reads the frame's globals' __builtins__ (PyImport_Import), which CPython's
-        // re-run has from the annotate function's globals; without it the import raised KeyError, FORWARDREF's first try was
-        // given up and the second met text to evaluate (the nightly of 2026-12-28, C-3-65)
+        // This is the private unit (including its own builtins), used only for the generated helpers.
+        // The evaluator's FrameGuard uses annotate_frame over the globals supplied by annotationlib.
         dict_set(m->dict, Obj::of(BELLA_NAME("__builtins__")), Obj::of(builtins_module()->dict));
         Ref made = list_new({});
         dict_set(m->dict, Obj::of(BELLA_NAME("_rt")), Obj::of(annotate_rt()));

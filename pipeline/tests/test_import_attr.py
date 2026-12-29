@@ -16,7 +16,7 @@ SITES = ("template", "warning", "compare", "time", "decimal", "method", "variabl
 pytestmark = pytest.mark.skipif(not shutil.which("g++"), reason="needs g++")
 
 
-@pytest.mark.parametrize("name", ["decoder", "regex", "sites", "forwardref"])
+@pytest.mark.parametrize("name", ["decoder", "regex", "sites", "forwardref", "entry_names", "entry_helpers"])
 def test_import_attr(tmp_path: Path, name: str) -> None:
     program = tmp_path / "prog.py"
     source = (HERE / f"{name}.txt").read_text(encoding="utf-8")
@@ -39,12 +39,12 @@ def test_import_attr(tmp_path: Path, name: str) -> None:
 
 
 def test_entry_point_globals(tmp_path: Path) -> None:
-    """RL-1786, open: what a replaced `__import__` is given as globals when native code imports under the frame of an
-    annotate entry point (CPython's re-run has the stand-in dictionary; a compiled program the entry points' module)."""
+    """A220 A-1 and A-2. The import hook and the next annotation load share the globals of this invocation."""
     program = tmp_path / "prog.py"
     source = (HERE / "entry_globals.txt").read_text(encoding="utf-8")
     program.write_text("# mypy: ignore-errors\n" + source, encoding="utf-8")
     binary = str(build(program, "prog.py", notes=False))
-    line = "import typing {} {} True\n"
-    assert run(sys.executable, "-P", "-s", str(program)) == (0, line.format("_StringifierDict", "__main__") * 2 + "T | U\n", "")
-    assert run(binary) == (0, line.format("dict", "<annotate entry points>") * 2 + "T | U\n", "")
+    for mode in ("plain", "hook"):
+        want = run(sys.executable, "-P", "-s", str(program), mode)
+        assert want[0] == 0 and want[1] and not want[2], (mode, want)
+        assert run(binary, mode) == want, mode

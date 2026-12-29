@@ -99,6 +99,7 @@ def signature(sig: F.Signature, prototype: bool = False) -> str:
 class Emitter:
     def __init__(self, unit: U.Unit) -> None:
         self.unit = unit
+        self.annotate = unit.namespace.startswith("bella::annotate_")
         self.names = dict(unit.names)
         self.globals = {n: i for i, n in enumerate(unit.globals or ())}
         self.by_code = {f.key: f for f in unit.functions}
@@ -107,7 +108,9 @@ class Emitter:
     def emit(self) -> str:
         u = self.unit
         out = [f"// {u.filename}, compiled by Bella (L2 -> C++26). Generated: do not edit.",
-               '#include "bella/runtime.hpp"', "", f"namespace {u.namespace} {{",
+               '#include "bella/runtime.hpp"', "",
+               *(["namespace bella { Ref annotate_frame(Obj globals); }", ""] if self.annotate else []),
+               f"namespace {u.namespace} {{",
                "namespace rt = ::bella;", "using rt::Obj;", "using rt::Ref;", "",
                "static bool constants_made = false;      // made once, by the module's first run"]
         for _, ident in u.names:
@@ -251,7 +254,13 @@ class Emitter:
             case "frame" | "marked" | "captured-frame":
                 code = "*gen1->code" if a.kind == "captured-frame" else fn.symbol
                 guard = "".join(", " + self.vars[n] for n in ns)
-                self.add(1, f"rt::{'MarkedFrameGuard' if a.kind == 'marked' else 'FrameGuard'} frame({code}, M{guard});")
+                module = "M"
+                if self.annotate and f.namespace != "module":
+                    # build.annotate_entries: M supplies only the evaluator's helpers (_rt and the format guard).
+                    # Its explicit name loads and its Python frame share _g, including through a native import.
+                    self.add(1, f"Ref rerun = rt::annotate_frame({self.vars['_g']}.get());")
+                    module = "static_cast<rt::Module*>(rerun.get().object())"
+                self.add(1, f"rt::{'MarkedFrameGuard' if a.kind == 'marked' else 'FrameGuard'} frame({code}, {module}{guard});")
             case "expose":
                 self.add(1, "frame.ns = ns;                             // what locals() is in a class body")
             case "stack":

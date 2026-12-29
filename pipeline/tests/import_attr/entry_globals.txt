@@ -1,22 +1,103 @@
 import annotationlib
 import builtins
+import sys
+
+F = annotationlib.Format
+marker = int
 
 
 class Box[T]:
-    def get[U](self, u: U, v: Undefined) -> T | U:
+    def get[U](self, v: Undefined, u: T | U) -> marker:
         raise NotImplementedError
+
+
+class Pair[A, *Ts]:
+    def both[B](self, v: Undefined, u: tuple[A | B, *Ts]) -> marker:
+        raise NotImplementedError
+
+
+T = Box.__type_params__[0]
+U = Box.get.__type_params__[0]
+
+
+def plain(v: Undefined, u: T | U) -> marker:
+    pass
+
+
+def defined(u: T | U) -> marker:
+    pass
+
+
+class Fields:
+    v: Undefined
+    u: T | U
+    result: marker
+
+
+v: Undefined
+u: T | U
+result: marker
+
+
+def show(label, owner, fmt):
+    try:
+        values = annotationlib.get_annotations(owner, format=fmt)
+    except NameError as exc:
+        print(label, fmt.name, type(exc).__name__, exc.name)
+        return
+    value = values.get("result", values.get("return"))
+    print(label, fmt.name, values["u"], value if fmt == F.STRING else value.__name__, marker.__name__)
+
+
+saved = []
+previous = None
+nested = False
+
+
+class Stop(BaseException):
+    pass
+
+
+importer = builtins.__import__
 
 
 def hook(*args):
     if args[0] == "typing":
-        print("import", args[0], type(args[1]).__name__, args[1].get("__name__"), "__builtins__" in args[1])
+        g = args[1]
+        b = g.get("__builtins__")
+        print("import", args[0], type(g).__name__, g.get("__name__"), "__builtins__" in g,
+              type(b).__name__, b is builtins, getattr(g.get("marker"), "__name__", None),
+              "_entries" in g, "_rt" in g, g is args[2], g is globals())
+        if g is not globals():
+            saved.append(g)
+            g["marker"] = str
+            if nested:
+                if len(saved) == 1:
+                    try:
+                        show("inner", Box.get, F.FORWARDREF)
+                    except Stop:
+                        print("caught", saved[0] is saved[1])
+                elif len(saved) == 2:
+                    raise Stop
     return importer(*args)
 
 
-importer = builtins.__import__
-builtins.__import__ = hook
+if sys.argv[1] == "hook":
+    builtins.__import__ = hook
 try:
-    annotationlib.get_annotations(Box.get, format=annotationlib.Format.FORWARDREF)
+    for label, owner in (("method", Box.get), ("variadic", Pair.both), ("function", plain),
+                         ("class", Fields), ("module", sys.modules[__name__]), ("defined", defined)):
+        for fmt in (F.VALUE, F.STRING, F.FORWARDREF, F.FORWARDREF):
+            saved.clear()
+            show(label, owner, fmt)
+            if saved:
+                print("same within", all(g is saved[0] for g in saved), "same as previous", saved[0] is previous)
+                previous = saved[0]
+    if sys.argv[1] == "hook":
+        saved.clear()
+        nested = True
+        show("outer", Box.get, F.FORWARDREF)
+        print("restored", saved[0] is saved[-1])
 finally:
     builtins.__import__ = importer
-print(Box.__type_params__[0] | Box.get.__type_params__[0])
+print(marker.__name__)

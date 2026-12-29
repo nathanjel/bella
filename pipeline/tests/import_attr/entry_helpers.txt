@@ -1,0 +1,33 @@
+import annotationlib
+import builtins
+import typing
+
+_rt = int
+NotImplementedError = bool
+
+
+def f[T, U](missing: Missing, union: T | U, names: locals(), mapping: globals(),
+            first: _rt, second: NotImplementedError):
+    pass
+
+
+original = builtins.__import__
+
+
+def hook(*args):
+    if args[0] == "typing":
+        ns = args[1]
+        print(ns["_rt"].__name__, ns["NotImplementedError"].__name__)
+        ns["_rt"] = str
+        ns["NotImplementedError"] = tuple
+    return original(*args)
+
+
+builtins.__import__ = hook
+try:
+    values = annotationlib.get_annotations(f, format=annotationlib.Format.FORWARDREF)
+finally:
+    builtins.__import__ = original
+for key, item in (("_rt", "first"), ("NotImplementedError", "second")):
+    print(key, key in values["names"], values[item].__name__, values["mapping"][key] is values[item])
+print(_rt.__name__, NotImplementedError.__name__)

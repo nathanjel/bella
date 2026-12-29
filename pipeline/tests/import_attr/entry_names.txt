@@ -1,0 +1,35 @@
+import annotationlib
+import builtins
+import typing
+lazy from decimal import Decimal
+
+_rt = int
+_entries = bool
+saved = []
+
+
+def f[T, U](v: Undefined, u: T | U, seen: globals(), value: _rt, other: _entries) -> Decimal:
+    pass
+
+
+original = builtins.__import__
+
+
+def hook(*args):
+    if args[0] in ("typing", "decimal"):
+        g = args[1]
+        print(args[0], type(g).__name__, g.get("__name__"), g is args[2], g.get("_rt") is int, g.get("_entries") is bool)
+        saved.append(g)
+        if g.get("_rt") is int:
+            g["_rt"] = str
+            g["_entries"] = tuple
+    return original(*args)
+
+
+builtins.__import__ = hook
+try:
+    result = annotationlib.get_annotations(f, format=annotationlib.Format.FORWARDREF)
+finally:
+    builtins.__import__ = original
+print(result["seen"] is saved[0], result["value"].__name__, result["other"].__name__, result["return"].__name__)
+print(_rt.__name__, _entries.__name__)
