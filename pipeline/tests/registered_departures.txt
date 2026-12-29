@@ -108,6 +108,145 @@ with_a_global()
 print("the module:", k)
 
 
+# D-68: only a child of the function containing the comprehension reads the enclosing variable.
+def result(child: Callable[[], int]) -> int | str:
+    try:
+        return child()
+    except NameError as e:
+        return type(e).__name__
+
+
+def nested_reads() -> None:
+    y = 37
+
+    def after() -> None:
+        def child() -> int:
+            return y
+        got = [(lambda: y)() for y in [7]]
+        print("child after a list comprehension:", got, result(child))
+
+    def before() -> None:
+        def child() -> int:
+            return y
+        value = result(child)
+        got = [(lambda: y)() for y in [7]]
+        print("child before a list comprehension:", value, got)
+
+    def inside() -> None:
+        def child() -> int:
+            return y
+        try:
+            got = [child() for y in [7] if (lambda: y)()]
+        except NameError as e:
+            print("child inside a list comprehension:", type(e).__name__)
+        else:
+            print("child inside a list comprehension:", got)
+
+    def in_a_set() -> None:
+        def child() -> int:
+            return y
+        got = {(lambda: y)() for y in [7]}
+        print("child after a set comprehension:", sorted(got), result(child))
+
+    def in_a_dict() -> None:
+        def child() -> int:
+            return y
+        got = {y: (lambda: y)() for y in [7]}
+        print("child after a dict comprehension:", got, result(child))
+
+    def uncaptured() -> None:
+        def child() -> int:
+            return y
+        got = [y for y in [7]]
+        print("child after a list, not captured:", got, result(child))
+
+    def reads_too() -> None:
+        def child() -> int:
+            return y
+        first = y
+        got = [(lambda: y)() for y in [7]]
+        print("the function reads too, then its child:", first, got, result(child))
+
+    def generator() -> None:
+        def child() -> int:
+            return y
+        got = list((lambda: y)() for y in [7])
+        print("child after a generator expression:", got, result(child))
+
+    def other_after() -> None:
+        got = [y for y in [7]]
+        try:
+            print("another comprehension reads after it:", got, [y for i in [2]])
+        except NameError as e:
+            print("another comprehension reads after it:", got, type(e).__name__)
+
+    def other_before() -> None:
+        first = [y for i in [2]]
+        got = [y for y in [7]]
+        print("another comprehension reads before it:", first, got)
+
+    def dict_after_set() -> None:
+        got = {y for y in [7]}
+        try:
+            print("a dict comprehension reads after a set comprehension:", sorted(got), {n: y for n in [2]})
+        except NameError as e:
+            print("a dict comprehension reads after a set comprehension:", sorted(got), type(e).__name__)
+
+    def generator_after() -> None:
+        got = [y for y in [7]]
+        try:
+            print("a generator expression reads after it:", got, list(y for i in [2]))
+        except NameError as e:
+            print("a generator expression reads after it:", got, type(e).__name__)
+
+    def reads_itself_other() -> None:
+        first = y
+        got = [y for y in [7]]
+        print("the function reads too, then another comprehension:", first, got, [y for i in [2]])
+
+    def assigns() -> None:
+        def child() -> None:
+            nonlocal y
+            y = 81
+        got = [y for y in [7]]
+        child()
+        print("a nested function assigns the name:", got)
+
+    after()
+    before()
+    inside()
+    in_a_set()
+    in_a_dict()
+    uncaptured()
+    reads_too()
+    generator()
+    other_after()
+    other_before()
+    dict_after_set()
+    generator_after()
+    reads_itself_other()
+    assigns()             # last: a compiled program's assignment reaches this function's variable
+    print("the enclosing function's variable after the nested assignment:", y)
+
+
+def global_child() -> None:
+    def child() -> int:
+        return k
+    got = [k for k in [7]]
+    print("child reads a global:", got, result(child))
+
+
+def global_lambda() -> None:
+    child = lambda: k
+    got = [k for k in [7]]
+    print("lambda reads a global:", got, result(child))
+
+
+nested_reads()
+global_child()
+global_lambda()
+
+
 # D-63 (a class pattern's attributes), D-43 (a dict comprehension's key and value), D-69 (a slice's two bounds): what is let go
 # of first when something raises; each row prints the names in the order their objects died
 EVENTS: list[str] = []
@@ -176,5 +315,263 @@ for label, run in (("class pattern, wildcards, the guard raises:", attributes), 
     try:
         run()
     except (ZeroDivisionError, ValueError):
+        EVENTS.append("handler")
+    print(label, " ".join(EVENTS))
+
+
+# D-71 (a comprehension's captured target read before the clause that binds it), D-72 (the AttributeError of a property's
+# getter at a later run of one place), D-74 (when a failing statement's frame enters the traceback) and D-75 (the exception
+# and the cause of a `raise ... from` that raises TypeError), registered on 2026-12-28
+def early_reads() -> None:
+    y = 37
+
+    def declared() -> None:
+        nonlocal y
+        seen: list[str] = []
+        try:
+            got = [(lambda: y)() for x in [1] if seen.append(type(y).__name__) is None for y in [7]]
+            print("early read, list, declared nonlocal:", "no error", got, seen, y)
+        except NameError as e:
+            print("early read, list, declared nonlocal:", type(e).__name__, y)
+
+    def read_only() -> None:
+        seen: list[str] = []
+        try:
+            got = [(lambda: y)() for x in [1] if seen.append(type(y).__name__) is None for y in [7]]
+            print("early read, list, only read:", "no error", got, seen, y)
+        except NameError as e:
+            print("early read, list, only read:", type(e).__name__, y)
+
+    def in_a_set() -> None:
+        seen: list[str] = []
+        try:
+            got = {(lambda: y)() for x in [1] if seen.append(type(y).__name__) is None for y in [7]}
+            print("early read, set, only read:", "no error", sorted(got), seen, y)
+        except NameError as e:
+            print("early read, set, only read:", type(e).__name__, y)
+
+    def in_a_dict() -> None:
+        seen: list[str] = []
+        try:
+            got = {x: (lambda: y)() for x in [1] if seen.append(type(y).__name__) is None for y in [7]}
+            print("early read, dict, only read:", "no error", got, seen, y)
+        except NameError as e:
+            print("early read, dict, only read:", type(e).__name__, y)
+
+    def in_an_iterable() -> None:
+        seen: list[str] = []
+        try:
+            got = [(lambda: y)() for x in [1] for z in [seen.append(type(y).__name__)] for y in [7]]
+            print("early read in a later clause's iterable:", "no error", got, seen, y)
+        except NameError as e:
+            print("early read in a later clause's iterable:", type(e).__name__, y)
+
+    def by_a_function() -> None:
+        seen: list[str] = []
+        try:
+            got = [(lambda: y)() for x in [1] if seen.append((lambda: type(y).__name__)()) is None for y in [7]]
+            print("early read by a function made inside:", "no error", got, seen, y)
+        except NameError as e:
+            print("early read by a function made inside:", type(e).__name__, y)
+
+    def by_a_generator_expression_inside() -> None:
+        seen: list[str] = []
+        try:
+            got = [(lambda: y)() for x in [1] if seen.extend(type(y).__name__ for _ in [0]) is None for y in [7]]
+            print("early read by a generator expression made inside:", "no error", got, seen, y)
+        except NameError as e:
+            print("early read by a generator expression made inside:", type(e).__name__, y)
+
+    def by_a_comprehension_inside() -> None:
+        seen: list[str] = []
+        try:
+            got = [(lambda: y)() for x in [1] if seen.extend([type(y).__name__ for _ in [0]]) is None for y in [7]]
+            print("early read by a comprehension made inside:", "no error", got, seen, y)
+        except NameError as e:
+            print("early read by a comprehension made inside:", type(e).__name__, y)
+
+    def by_a_set_comprehension_inside() -> None:
+        seen: list[str] = []
+        try:
+            got = [(lambda: y)() for x in [1] if seen.extend({type(y).__name__ for _ in [0]}) is None for y in [7]]
+            print("early read by a set comprehension made inside:", "no error", got, seen, y)
+        except NameError as e:
+            print("early read by a set comprehension made inside:", type(e).__name__, y)
+
+    def by_a_dict_comprehension_inside() -> None:
+        seen: list[str] = []
+        try:
+            got = [(lambda: y)() for x in [1] if seen.extend({type(y).__name__: 0 for _ in [0]}) is None for y in [7]]
+            print("early read by a dict comprehension made inside:", "no error", got, seen, y)
+        except NameError as e:
+            print("early read by a dict comprehension made inside:", type(e).__name__, y)
+
+    def nested_captured() -> None:
+        seen: list[str] = []
+        try:
+            got = [(lambda: w)() for x in [1] if seen.extend([type(w).__name__ for _ in [0]]) is None for w in [7]]
+            print("a nested comprehension's early read, captured:", "no error", got, seen)
+        except NameError as e:
+            print("a nested comprehension's early read, captured:", type(e).__name__)
+
+    def nested_uncaptured() -> None:
+        seen: list[str] = []
+        try:
+            got = [0 for x in [1] if seen.extend([type(w).__name__ for _ in [0]]) is None for w in [7]]
+            print("a nested comprehension's early read, not captured:", "no error", got, seen)
+        except NameError as e:
+            print("a nested comprehension's early read, not captured:", type(e).__name__)
+
+    def uncaptured() -> None:
+        seen: list[str] = []
+        try:
+            got = [y for x in [1] if seen.append(type(y).__name__) is None for y in [7]]
+            print("early read, not captured:", "no error", got, seen, y)
+        except NameError as e:
+            print("early read, not captured:", type(e).__name__, y)
+
+    def by_generator_expression() -> None:
+        seen: list[str] = []
+        try:
+            got = list((lambda: y)() for x in [1] if seen.append(type(y).__name__) is None for y in [7])
+            print("early read, generator expression:", "no error", got, seen, y)
+        except NameError as e:
+            print("early read, generator expression:", type(e).__name__, y)
+
+    def after_the_binding() -> None:
+        seen: list[str] = []
+        got = [(lambda: y)() for x in [1] for y in [7] if seen.append(type(y).__name__) is None]
+        print("read after the binding clause:", "no error", got, seen)
+
+    declared()
+    read_only()
+    in_a_set()
+    in_a_dict()
+    in_an_iterable()
+    by_a_function()
+    by_a_generator_expression_inside()
+    by_a_comprehension_inside()
+    by_a_set_comprehension_inside()
+    by_a_dict_comprehension_inside()
+    nested_captured()
+    nested_uncaptured()
+    uncaptured()
+    by_generator_expression()
+    after_the_binding()
+    print("the enclosing function after the early reads:", y)
+
+
+early_reads()
+
+
+class Raising:
+    @property
+    def x(self) -> Callable[[], int]:
+        raise AttributeError
+
+
+RAISING = Raising()
+
+
+def read(found: list[str]) -> None:
+    try:
+        RAISING.x
+    except AttributeError as e:
+        found.append(f"{e.name} {e.obj is RAISING} {e.obj is None}")
+
+
+def called(found: list[str]) -> None:
+    try:
+        RAISING.x()
+    except AttributeError as e:
+        found.append(f"{e.name} {e.obj is RAISING} {e.obj is None}")
+
+
+for label, place in (("property read, six runs of one place:", read), ("property called, six runs of one place:", called)):
+    found: list[str] = []
+    for _ in range(6):
+        place(found)
+    print(label, ", ".join(found))
+
+
+def marker() -> int:
+    try:
+        raise LookupError
+    except LookupError as e:
+        assert e.__traceback__ is not None
+        return e.__traceback__.tb_lineno
+
+
+BASE = marker()                  # the lines below are counted from the marker's raise
+ERROR = KeyError()
+
+
+def entries() -> list[int]:
+    lines = []
+    tb = ERROR.__traceback__
+    while tb is not None:
+        lines.append(tb.tb_lineno - BASE)
+        tb = tb.tb_next
+    return lines
+
+
+class Watch:
+    def __init__(self, clears: bool) -> None:
+        self.clears = clears
+
+    def __del__(self) -> None:
+        EVENTS.append(f"finaliser {entries()}")
+        if self.clears:
+            ERROR.__traceback__ = None
+
+
+class Failing:
+    def __getitem__(self, key: object) -> object:
+        raise ERROR
+
+
+def held_by_the_statement(clears: bool) -> None:
+    try:
+        print(Watch(clears), Failing()[0])
+    except KeyError:
+        EVENTS.append(f"handler {entries()}")
+
+
+def held_by_a_name(clears: bool) -> None:
+    watch = Watch(clears)
+    try:
+        print(watch, Failing()[0])
+    except KeyError:
+        EVENTS.append(f"handler {entries()}")
+    del watch                    # here on both sides: under CPython the traceback's frame would keep it
+
+
+for label, fails, clears in (("a temporary's finaliser reads the traceback:", held_by_the_statement, False),
+                             ("a temporary's finaliser clears the traceback:", held_by_the_statement, True),
+                             ("a named object's finaliser reads the traceback:", held_by_a_name, False)):
+    EVENTS.clear()
+    ERROR = KeyError()
+    fails(clears)
+    print(label, ", ".join(EVENTS))
+
+
+class Chained(Exception):
+    def __del__(self) -> None:
+        EVENTS.append("exception")
+
+
+def an_instance() -> None:
+    raise Chained() from Recording("cause")
+
+
+def a_class() -> None:
+    raise Chained from Recording("cause")
+
+
+for label, run in (("raise from what is no exception, an instance:", an_instance), ("raise from what is no exception, a class:", a_class)):
+    EVENTS.clear()
+    try:
+        run()
+    except TypeError:
         EVENTS.append("handler")
     print(label, " ".join(EVENTS))

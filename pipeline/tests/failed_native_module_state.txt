@@ -1,0 +1,45 @@
+# D-19's clause of 2026-12-28 (RL-1682): the program of pipeline/tests/test_failed_native_module_state.py. The native
+# `_asyncio` takes two objects of the program's from a replaced `asyncio.base_tasks` and then fails on a third name.
+import gc
+import os
+import sys
+import weakref
+from collections.abc import Callable
+
+
+class Token:
+    def __init__(self, name: str) -> None:
+        self.name = name
+
+    def __del__(self, write: Callable[[int, bytes], int] = os.write) -> None:
+        write(1, f"finalised {self.name}\n".encode())
+
+
+REFS: list[weakref.ref[object]] = []
+
+
+class Stand_in:
+    made = 0
+
+    def __getattr__(self, name: str) -> object:
+        if name.startswith("__"):
+            raise AttributeError(name)
+        if name == "_task_print_stack":             # the third name the native module reads: its execution fails here
+            REFS.append(weakref.ref(sys.modules["_asyncio"]))
+            raise LookupError
+        Stand_in.made += 1
+        token = Token(f"token{Stand_in.made}")
+        REFS.append(weakref.ref(token))
+        return token
+
+
+sys.modules["asyncio.base_tasks"] = Stand_in()
+try:
+    import asyncio
+except LookupError:
+    print("failed, _asyncio in sys.modules:", "_asyncio" in sys.modules, flush=True)
+del sys.modules["asyncio.base_tasks"]
+print("alive:", [r() is not None for r in REFS], flush=True)
+gc.collect()
+print("alive after a collection:", [r() is not None for r in REFS], flush=True)
+print("the last line", flush=True)

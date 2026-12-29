@@ -23,6 +23,7 @@ class Finding:
     id: str
     message: str
     allowance_error: bool = False
+    target: str = ""  # Distinguish D-68 findings for different names at one comprehension.
 
     def format(self, filename: str) -> str:
         return f"{filename}:{self.line}:{self.col}: {self.id}: {self.message}"
@@ -49,14 +50,14 @@ def lint(source: str, filename: str, *, lean: bool = False, syntax_warnings_off:
         return top in BUILT_IN or not ((directory / f"{top}.py").is_file()
                                        or (directory / top / "__init__.py").is_file())
 
-    def report(line: int, offset: int, code: str, message: str = "") -> None:
+    def report(line: int, offset: int, code: str, message: str = "", target: str = "") -> None:
         if code in selected:
             col = 1 + len(lines[line - 1].encode()[:offset].decode())
-            found.add(Finding(line, col, code, message or RULES[code].message))
+            found.add(Finding(line, col, code, message or RULES[code].message, target=target))
 
-    def emit(node: ast.AST, code: str) -> None:
+    def emit(node: ast.AST, code: str, message: str = "", target: str = "") -> None:
         assert isinstance(node, (ast.stmt, ast.expr, ast.alias, ast.keyword, ast.excepthandler, ast.pattern))
-        report(node.lineno, node.col_offset, code)
+        report(node.lineno, node.col_offset, code, message, target)
 
     class Builtins(_BuiltinsBinding):
         def refuse(self, node: ast.AST, how: str) -> None:
@@ -86,7 +87,7 @@ def lint(source: str, filename: str, *, lean: bool = False, syntax_warnings_off:
                     emit(node, "D-10")
 
     Builtins().visit(tree)
-    Checks(tree, library, emit, lean).run(tree)
+    Checks(tree, library, emit, lean).run(tree, source)
 
     allowed: set[tuple[int, str]] = set()
     unused = []

@@ -1,15 +1,20 @@
-"""Run with python -m pytest tools/tests/test_bella_lint.py. No C++ build or program execution."""
+"""Run with python -m pytest tools/tests/test_bella_lint.py. The scope sweep runs on the host CPython."""
 
+import ast
+import os
 import re
 import subprocess
 import sys
 import tomllib
+from collections.abc import Iterator, Sequence
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
 from tools.bella_lint import lint
 from tools.bella_lint.rules import REGISTER, ROOT, RULES, SIZE_RULE
+from tools.tests.comprehension_scopes import NestedCase, cases, nested_cases, nested_program, use_cases
 
 # Each snippet is a complete module. Check the actual site, including uses nested in a scope.
 PAIRS = {
@@ -60,6 +65,11 @@ PAIRS = {
     "D-67": (2, "x = 0\ng = (lambda: (yield x))()", "def g():\n    yield (lambda: 0)"),
     "D-68": (4, "def outer():\n    i = 70\n    def inner():\n        return [lambda: i for i in range(3)], i\n    return inner",
              "def outer():\n    i = 70\n    def inner():\n        return [i for i in range(3)], i\n    return inner"),
+    # the comprehension itself is D-68's, allowed on its first line; the early read stands on the second
+    "D-71": (5, "def outer():\n    y = 37\n    def work():\n        return [(lambda: y)() for x in [1]  # bella: allow D-68\n"
+                "                if type(y) for y in [7]], y\n    return work",
+             "def outer():\n    y = 37\n    def work():\n        return [y for x in [1]\n"
+             "                if type(y) for y in [7]], y\n    return work"),
 }
 
 
@@ -94,6 +104,231 @@ def test_pairs() -> None:
         assert len(unused) == 1 and unused[0].id == code and "Unused" in unused[0].message
         if lean or off:
             assert sites(yes) == []
+
+
+def test_early_reads() -> None:
+    """D-71: a target of D-68 read inside the comprehension before its clause has bound it. Each shape is one CPython
+    hands a cell object and a compiled program refuses (measured on 3.15.2, 2026-12-29); D-68 flags the comprehension
+    beside it, since what the function reads from the name afterwards is D-68's."""
+    def program(body: str, *, declared: bool = False, before: str = "") -> str:
+        return ("def outer():\n    y = 37\n    def work():\n" + ("        nonlocal y\n" if declared else "") + before
+                + f"        return {body}, y\n    return work")
+
+    read = "seen.append(type(y))"
+    capture = "(lambda: y)()"
+    early = (
+        f"[{capture} for x in [1] if {read} for y in [7]]",                          # an earlier clause's condition
+        f"{{{capture} for x in [1] if {read} for y in [7]}}",
+        f"{{x: {capture} for x in [1] if {read} for y in [7]}}",
+        f"[{capture} for x in [1] for z in [{read}] for y in [7]]",                  # a later clause's iterable
+        f"{{{capture}: 0 for x in [1] for z in [{read}] for y in [7]}}",
+        f"{{**{{0: {capture}}} for x in [1] if {read} for y in [7]}}",               # one that unpacks (PEP 798; the pipeline refuses it)
+        f"[{capture} for x in [1] for y in [{read}]]",                               # the binding clause's own iterable
+        f"[{capture} for x in [1] for d[{read}], y in [(1, 7)]]",                    # its target, before the name
+        f"[{capture} for x in [1] for d[{read}] in [1] for y in [7]]",               # an earlier clause's target
+        f"[{capture} for x in [1] if (lambda: {read})() for y in [7]]",              # made there: a function,
+        f"[{capture} for x in [1] if list({read} for _ in [0]) for y in [7]]",       # a generator expression,
+        f"[{capture} for x in [1] if [{read} for _ in [0]] for y in [7]]",           # a comprehension
+        f"[{capture} for x in [1] if (lambda t={read}: t)() for y in [7]]",          # a default, evaluated outside
+        f"[{capture} for x in [1] if list(t for t in [{read}]) for y in [7]]",       # a first iterable, the same
+        f"[{capture} for x in [1] if [0 for y in [{read}]] for y in [7]]",
+    )
+    for body in early:
+        for declared in (False, True):
+            line = 5 if declared else 4
+            assert sites(program(body, declared=declared)) == [("D-68", line), ("D-71", line)], body
+    # two levels down, and the read alone allowed
+    deep = ("def outer():\n    y = 37\n    def middle():\n        def work():\n"
+            f"            return [{capture} for x in [1] if {read} for y in [7]], y\n        return work\n    return middle")
+    assert sites(deep) == [("D-68", 5), ("D-71", 5)]
+    assert sites(deep.replace(", y\n", ", y  # bella: allow D-71\n")) == [("D-68", 5)]
+    # D-68 alone: the read is the function's, comes after the binding, or is of another variable of the name
+    late = (
+        f"[{capture} for y in [{read}]]",                                            # the first iterable is the function's
+        f"[{capture} for x in [1] for y in [7] if {read}]",
+        f"[{capture} for x in [1] for y, d[{read}] in [(7, 1)]]",                    # the target, after the name
+        f"[{capture} for x in [1] if [{read} for y in [5]] for y in [7]]",           # a nested comprehension's own target
+        f"[{capture} for x in [1] if (lambda y: {read})(0) for y in [7]]",           # a lambda's parameter
+        f"[{capture} for x in [1] for y in [7]]",
+    )
+    for body in late:
+        assert sites(program(body)) == [("D-68", 4)], body
+    # neither: nothing captures the target, a generator expression, the name is the function's own or a global, the
+    # function does not read the enclosing function's variable, a function of the module
+    assert sites(program(f"[y for x in [1] if {read} for y in [7]]")) == []
+    assert sites(program(f"list({capture} for x in [1] if {read} for y in [7])")) == []
+    assert sites(program(f"[{capture} for x in [1] if {read} for y in [7]]", before="        y = 5\n")) == []
+    assert sites(program(f"[{capture} for x in [1] if {read} for y in [7]]", before="        global y\n")) == []
+    assert sites(program(f"[{capture} for x in [1] if {read} for y in [7]]").replace("]], y\n", "]]\n")) == []
+    assert sites(f"y = 37\ndef work():\n    return [{capture} for x in [1] if {read} for y in [7]], y") == []
+
+
+def test_comprehension_scopes() -> None:
+    programs = list(cases())
+    assert len(programs) >= 200
+    result = subprocess.run([sys.executable, "-P", "-s", "-"], text=True, capture_output=True, check=True,
+                            input="".join(case.source for case in programs))
+    for case, row in zip(programs, result.stdout.splitlines(), strict=True):
+        name, types, after, outer, error = ast.literal_eval(row)
+        assert name == case.name and outer == 37, row
+        assert error in ("", "UnboundLocalError", "NameError"), row
+        found = lint(case.source, "scopes.py", select={"D-68", "D-71"})
+        assert [(f.id, f.line, f.col) for f in found] == case.sites(types, after), (row, case.source)
+
+
+NESTED_MESSAGE = ("A function nested beside this comprehension reads the name from an enclosing function: "
+                  "CPython raises NameError at that read; a compiled program reads the enclosing function's variable.")
+
+
+OTHER_MESSAGE = ("Another use of this name in the function (a comprehension, a generator expression or a nested "
+                 "function's assignment) is, under CPython, a use of the function's own variable: a read can raise "
+                 "UnboundLocalError or NameError and a nonlocal assignment does not reach the enclosing function's "
+                 "variable; a compiled program reads and writes the enclosing function's variable.")
+
+
+def observations[T: NestedCase](programs: Sequence[T]) -> Iterator[tuple[T, list[int | None], list[int], str, int | str | None]]:
+    result = subprocess.run([sys.executable, "-P", "-s", "-"], text=True, capture_output=True, check=True,
+                            env={**os.environ, "PYTHONHASHSEED": "0"}, input="".join(c.source for c in programs))
+    for case, row in zip(programs, result.stdout.splitlines(), strict=True):
+        label, seen, direct, error, outer = ast.literal_eval(row)
+        assert label == case.name and error in ("", "NameError", "UnboundLocalError"), row
+        yield case, seen, direct, error, outer
+
+
+def check_target(case: NestedCase, message: str) -> None:
+    found = lint(case.source, "scopes.py", select={"D-68", "D-71"})
+    expected = [("D-68", *case.position(), "y", message)] if message else []
+    assert [(f.id, f.line, f.col, f.target, f.message) for f in found] == expected, (case.name, case.source)
+
+
+def test_nested_readers() -> None:
+    programs = list(nested_cases())
+    assert len(programs) >= 648
+    for case, seen, direct, error, outer in observations(programs):
+        message = ""
+        if error:
+            assert error == "NameError" and not seen and outer == 37, case.name
+            message = OTHER_MESSAGE if case.use in {"generator", "update"} else NESTED_MESSAGE
+        elif case.use == "store":
+            assert seen == [None] and outer in {37, 81}, case.name
+            if outer == 37:
+                message = OTHER_MESSAGE
+        elif direct == [7]:
+            message = RULES["D-68"].message
+        check_target(case, message)
+
+
+def test_other_uses() -> None:
+    programs = list(use_cases())
+    assert len(programs) == 1944
+    # Isolate the independent L1 global lookup difference with a control
+    # that does not even have the binding comprehension.
+    controls = [replace(c, source=c.source.replace(c.comp, "pass")) for c in programs if c.global_l1()]
+    assert len(controls) == 120
+    baseline = {c.name: (c.name, *row) for c, *row in observations(controls)}
+    # Compare the opposite order live. A sibling comprehension that runs first
+    # can succeed. Its twin that runs last must actually fail for a warning.
+    differences = set()
+    for case, seen, direct, error, outer in observations(programs):
+        if recorded := case.global_l1():
+            row = (case.name, seen, direct, error, outer)
+            assert row == baseline[case.name] == (case.name, [53], [], "", 37)
+            assert row != recorded
+        elif error:
+            assert not seen and outer == 37, case.name
+            assert error == ("UnboundLocalError" if case.use in {"list", "set", "dict"} else "NameError")
+            differences.add(case.name)
+        elif direct == [7] or seen == [7]:
+            differences.add(case.name)
+        elif case.use in {"store", "readback", "update", "delete"} and case.owner not in {"assign", "param"}:
+            assert seen == ([81] if case.use == "readback" else [None]), case.name
+            changed = {"store": 81, "readback": 81, "update": 38, "delete": "UnboundLocalError"}
+            assert outer in (37, changed[case.use]), case.name
+            if outer == 37:
+                differences.add(case.name)
+    for case in programs:
+        message = ""
+        if case.last() in differences or case.name in differences:
+            if case.capture and case.owner != "plain":
+                message = RULES["D-68"].message
+            else:
+                message = NESTED_MESSAGE if case.use == "def" else OTHER_MESSAGE
+        check_target(case, message)
+
+
+def test_other_use_sites() -> None:
+    head = "def outer(y, z):\n    def work():\n"
+    # A preceding comprehension can keep y free. The capture still exposes
+    # a cell to the early read, even without any direct read in work.
+    line = "        return [y for i in [1]], [(lambda: y)() for i in [1] if type(y) for y in [7]]"
+    assert sites(head + line) == [("D-68", 3), ("D-71", 3)]
+    line = "        return [lambda: (y, z) for y, z in [(7, 8)]], y, z"
+    assert [(f.id, f.col, f.target) for f in lint(head + line, "p.py")] == [
+        ("D-68", 16, "y"), ("D-68", 16, "z")]
+    # Same target used by several readers or stores gets one finding.
+    code = ("        def child():\n            nonlocal y\n            y = 81\n            return y\n"
+            "        return [y for y in [7]], [y for i in [2]], child()")
+    assert [(f.line, f.target, f.message) for f in lint(head + code, "p.py")] == [(7, "y", OTHER_MESSAGE)]
+    # Uses in a first iterable and a default are work's own. Reads inside
+    # nested comprehensions binding y are local to the relevant comprehension.
+    for expr in ("[i for i in [y]]", "list(i for i in [y])", "(lambda a=y: a)()",
+                 "[[y for i in [1]] for y in [8]]", "[lambda: y for y in [8]]"):
+        assert not lint(head + f"        return [y for y in [7]], {expr}", "p.py"), expr
+    for expr in ('f"{[y for y in [7]]}"', 't"{[y for y in [7]]}"',
+                 "[*[y] for y in [7]]", "{*[y] for y in [7]}", "{**{0:y} for y in [7]}"):
+        assert sites(head + f"        return {expr}, [y for i in [2]]") == [("D-68", 3)], expr
+
+
+def test_nested_reader_sites() -> None:
+    for capture in (False, True):
+        # The rule flags the shape even when the child is never called.
+        case = nested_program("list", capture, call="never")
+        found = lint(case.source, "p.py")
+        assert [(f.id, f.line, f.col, f.message) for f in found] == [("D-68", *case.position(), NESTED_MESSAGE)]
+        assert not lint(case.source.replace(case.comp, case.comp + "  # bella: allow D-68"), "p.py")
+
+    head = "def outer(y, z):\n    def work():\n"
+    line = "        return [y for y, z in [(7, 8)] for y in [1]], [z for z in [2]]"
+    source = head + "        def child(): return y, z\n        other = lambda: y\n" + line
+    assert [(f.id, f.line, f.col, f.target) for f in lint(source, "p.py")] == [
+        ("D-68", 5, 16, "y"), ("D-68", 5, 16, "z"), ("D-68", 5, line.index("[z") + 1, "z")
+    ]
+    # The generator itself can own both the comprehension and the reader.
+    line = "        return next(([y for y in [7]], (lambda: y)()) for j in [1])"
+    assert [(f.id, f.col) for f in lint(head + line, "p.py")] == [("D-68", line.index("[y") + 1)]
+    assert not lint(head + line.replace("for j", "for y"), "p.py")
+    # A lambda inside a different comprehension capturing its own target is not a sibling reader.
+    assert not lint(head + "        return [y for y in [7]], [lambda: y for y in [8]]", "p.py")
+    # The same holds through a child declaring nonlocal. Only its own comprehension is D-68.
+    code = ("        def child():\n            nonlocal y\n            return [lambda: y for y in [8]]\n"
+            "        return [y for y in [7]], child()")
+    assert sites(head + code) == [("D-68", 5)]
+
+
+def test_same_line_scopes() -> None:
+    # Each pair has identical table names and lines. Only one body captures y.
+    head = "def outer():\n    y = 37\n    def work():\n"
+    for a, b in (("(lambda y: y)(0)", "(lambda: y)()"),
+                 ("next(y for y in [0])", "next(y for j in [0])")):
+        for first, second in ((a, b), (b, a)):
+            line = f"        return [{first} for y in [1]], [{second} for y in [2]], y"
+            expected = line.index(f"[{b}") + 1
+            assert [(f.id, f.line, f.col) for f in lint(head + line, "p.py")] == [("D-68", 4, expected)]
+    # Only the last two reads can see a cell. The first lambda binds its own y.
+    line = "        return [y for i in [1] if ((lambda: ((y := 1), y))(), (lambda: y)(), y) for y in [7]], y"
+    assert [(f.id, f.col) for f in lint(head + line, "p.py")] == [
+        ("D-68", line.index("[y") + 1), ("D-71", line.index("y)()") + 1), ("D-71", line.index("y) for") + 1)
+    ]
+
+
+def test_private_target() -> None:
+    # Private names, a would-be marker and a non-ASCII prefix on the diagnostic line.
+    line = '            return "ł", [(lambda: __y)() for i in [1] if type(__y) for __y in [7]], __y'
+    source = ("class C:\n    def outer():\n        __y = 37\n        def work():\n"
+              "            _bella_scope_0 = 0\n" + line)
+    assert [(f.id, f.col) for f in lint(source, "p.py")] == [
+        ("D-68", line.index("[(") + 1), ("D-71", line.index("__y) for __y") + 1)
+    ]
 
 
 def test_sweeps() -> None:

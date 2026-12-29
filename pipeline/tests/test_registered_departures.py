@@ -1,4 +1,5 @@
-"""Entries of the deviation register decided on 2026-12-24 (the author, Questions 110, 112 and 119), each held on both sides.
+"""Entries of the deviation register decided on 2026-12-24 (the author, Questions 110, 112 and 119) and on 2026-12-28 (D-71,
+D-72, D-74 and D-75), each held on both sides.
 
 D-67 and D-68 (RL-1420, RL-1365): two places where CPython 3.15.2 departs from its own documentation and a compiled program
 follows the documentation.
@@ -10,6 +11,11 @@ follows the documentation.
   a target, and a function made inside the comprehension captures the target. CPython runs the comprehension inside the
   function (PEP 709) and afterwards the function reads the comprehension's last value; the language reference gives a
   comprehension a scope of its own, and a compiled program reads the enclosing function's variable.
+  Where the function does not read the name itself (addition of 2026-12-29), CPython gives the other uses of the
+  name in the function a variable of the function's own: a nested function's read raises NameError before, inside
+  or after the comprehension, even when nothing captures the target; another comprehension's read after it raises
+  UnboundLocalError and a generator expression's NameError; a nested function's `nonlocal` assignment does not
+  reach the enclosing function's variable. A compiled program reads and writes the enclosing function's variable.
 
 Three orders in which values are let go of when something raises (RL-1348, RL-1350, RL-1354), where a compiled program's is
 the reverse of CPython's and no exact fix is free:
@@ -18,9 +24,27 @@ the reverse of CPython's and no exact fix is free:
 * D-43: a dictionary comprehension's key and value, when the key's hash raises.
 * D-69: the two bounds of a slice in an augmented assignment whose right side raises (with a step both sides agree).
 
+Registered on 2026-12-28 (RL-1659, RL-1462, RL-1461, RL-1463):
+
+* D-71: a target of D-68's kind read inside the comprehension before the clause that binds it. CPython hands the read a cell
+  object and goes on; a compiled program raises UnboundLocalError, or its base NameError where a function, a
+  generator expression or another comprehension made inside the comprehension makes the read. Both sides raise when
+  nothing captures the target and for a generator expression.
+* D-72: a property's getter raises an AttributeError with neither `name` nor `obj`. CPython fills them at a place's first run
+  and not from its second, once the read is specialised; a compiled program at every run. In a call both leave them unset.
+* D-74: a statement fails while it holds an object that nothing else holds. CPython adds the frame's entry to the traceback
+  before that object is let go of, a compiled program after: the object's finaliser finds the entry under CPython alone,
+  and where it clears the traceback the handler finds the entry in a compiled program alone. The lines printed are counted
+  from a marker's. With the object held by a name both sides agree.
+* D-75: `raise E() from C()` where `C()` is no exception: CPython lets go of the exception first, a compiled program of the
+  cause. With the class `E` both sides agree.
+
 The rows (registered_departures.txt) are run on both sides; the lines that differ are exactly the entries' own, each with
 the compiled program's answer written here, so that a change on either side shows. The second evaluator is held to the
-compiled program's lines, since both follow L2's scopes and its generators.
+compiled program's lines, since both follow L2's scopes and its generators, but for D-74's two rows, where it has CPython's:
+the statement that fails there is run by the host, whose order that is. Two controls outside D-71 go the other way
+(RL-1790, open): a nested comprehension's read of the enclosing comprehension's target before its binding raises
+UnboundLocalError on both sides and NameError under the second evaluator alone, which is held to that here.
 
 Run under pytest or directly: python3 -m pipeline.tests.test_registered_departures
 """
@@ -47,9 +71,44 @@ DEPARTURES = {
     "list, only read:": ("2 [2, 2, 2]", "70 [2, 2, 2]"),                                            # D-68
     "set, only read:": ("2 [2, 2, 2]", "70 [2, 2, 2]"),                                             # D-68
     "dict, only read:": ("2 [2, 2, 2]", "70 [2, 2, 2]"),                                            # D-68
+    "child after a list comprehension:": ("[7] NameError", "[7] 37"),                              # D-68
+    "child before a list comprehension:": ("NameError [7]", "37 [7]"),                             # D-68
+    "child inside a list comprehension:": ("NameError", "[37]"),                                   # D-68
+    "child after a set comprehension:": ("[7] NameError", "[7] 37"),                               # D-68
+    "child after a dict comprehension:": ("{7: 7} NameError", "{7: 7} 37"),                        # D-68
+    "child after a list, not captured:": ("[7] NameError", "[7] 37"),                              # D-68
+    "another comprehension reads after it:": ("[7] UnboundLocalError", "[7] [37]"),                # D-68
+    "a dict comprehension reads after a set comprehension:": ("[7] UnboundLocalError", "[7] {2: 37}"),  # D-68
+    "a generator expression reads after it:": ("[7] NameError", "[7] [37]"),                       # D-68
+    "the enclosing function's variable after the nested assignment:": ("37", "81"),               # D-68
     "class pattern, wildcards, the guard raises:": ("subject a b handler", "subject b a handler"),  # D-63
     "dict comprehension, the key's hash raises:": ("key value handler", "value key handler"),       # D-43
     "two bounds, the right side raises:": ("old hi lo box handler", "old lo hi box handler"),       # D-69
+    "early read, list, declared nonlocal:": ("no error [7] ['cell'] 7", "UnboundLocalError 37"),    # D-71
+    "early read, list, only read:": ("no error [7] ['cell'] 7", "UnboundLocalError 37"),            # D-71
+    "early read, set, only read:": ("no error [7] ['cell'] 7", "UnboundLocalError 37"),             # D-71
+    "early read, dict, only read:": ("no error {1: 7} ['cell'] 7", "UnboundLocalError 37"),         # D-71
+    "early read in a later clause's iterable:": ("no error [7] ['cell'] 7", "UnboundLocalError 37"),  # D-71
+    "early read by a function made inside:": ("no error [7] ['cell'] 7", "NameError 37"),           # D-71
+    "early read by a generator expression made inside:": ("no error [7] ['cell'] 7", "NameError 37"),  # D-71
+    "early read by a comprehension made inside:": ("no error [7] ['cell'] 7", "NameError 37"),  # D-71
+    "early read by a set comprehension made inside:": ("no error [7] ['cell'] 7", "NameError 37"),  # D-71
+    "early read by a dict comprehension made inside:": ("no error [7] ['cell'] 7", "NameError 37"),  # D-71
+    "property read, six runs of one place:": (                                                       # D-72
+        "x True False, None False True, None False True, None False True, None False True, None False True",
+        "x True False, x True False, x True False, x True False, x True False, x True False",
+    ),
+    "a temporary's finaliser reads the traceback:": ("finaliser [36, 31], handler [36, 31]",
+                                                     "finaliser [31], handler [36, 31]"),           # D-74
+    "a temporary's finaliser clears the traceback:": ("finaliser [36, 31], handler []", "finaliser [31], handler [36]"),  # D-74
+    "raise from what is no exception, an instance:": ("exception cause handler", "cause exception handler"),  # D-75
+}
+# the rows where the second evaluator has CPython's line and not the compiled program's
+AS_CPYTHON = {"a temporary's finaliser reads the traceback:", "a temporary's finaliser clears the traceback:"}
+# the rows where the second evaluator alone differs (RL-1790, open): CPython's and the compiled program's line, then its
+SECOND_EVALUATOR = {
+    "a nested comprehension's early read, captured:": ("UnboundLocalError", "NameError"),
+    "a nested comprehension's early read, not captured:": ("UnboundLocalError", "NameError"),
 }
 
 
@@ -59,18 +118,26 @@ def _lines(*cmd: str, cwd: Path) -> list[str]:
     return proc.stdout.splitlines()
 
 
-def _expected(reference: list[str]) -> list[str]:
-    """CPython's lines with the registered departures replaced by the compiled program's; each must be there as CPython's."""
+def _expected(reference: list[str], *, evaluator: bool = False) -> list[str]:
+    """CPython's lines with the registered departures replaced by the compiled program's; each must be there as CPython's.
+    For the second evaluator the rows of AS_CPYTHON stay CPython's and those of SECOND_EVALUATOR take its own line."""
     out = []
     seen = set()
     for line in reference:
         for label, (theirs, ours) in DEPARTURES.items():
             if line.startswith(label):
                 assert line == f"{label} {theirs}", line
-                line = f"{label} {ours}"
+                if not (evaluator and label in AS_CPYTHON):
+                    line = f"{label} {ours}"
+                seen.add(label)
+        for label, (theirs, its) in SECOND_EVALUATOR.items():
+            if line.startswith(label):
+                assert line == f"{label} {theirs}", line
+                if evaluator:
+                    line = f"{label} {its}"
                 seen.add(label)
         out.append(line)
-    assert seen == set(DEPARTURES), sorted(set(DEPARTURES) - seen)
+    assert seen == set(DEPARTURES) | set(SECOND_EVALUATOR), sorted((set(DEPARTURES) | set(SECOND_EVALUATOR)) - seen)
     return out
 
 
@@ -83,8 +150,9 @@ def _program(tmp: Path) -> Path:
 def test_the_second_evaluator_follows_the_documentation(tmp_path: Path) -> None:
     source = _program(tmp_path)
     reference = _lines(sys.executable, "-P", "-s", str(source), cwd=tmp_path)
-    assert len(reference) == 23
-    assert _lines(sys.executable, str(RUN), str(source), cwd=tmp_path) == _expected(reference)
+    assert len(reference) == 63
+    assert AS_CPYTHON <= set(DEPARTURES)
+    assert _lines(sys.executable, str(RUN), str(source), cwd=tmp_path) == _expected(reference, evaluator=True)
 
 
 def test_a_compiled_program_follows_the_documentation(tmp_path: Path) -> None:

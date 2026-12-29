@@ -146,4 +146,12 @@ RULES = {
                  "A StopIteration that leaves this lambda's generator stays one in CPython; a compiled program raises RuntimeError, as for def."),
     "D-68": Rule("yes", "A comprehension target that is a variable of an enclosing function, captured inside the comprehension",
                  "After this comprehension CPython reads its last value from the enclosing function's variable; a compiled program reads the variable."),
+    "D-71": Rule("yes", "A read of such a captured comprehension target inside the comprehension before the clause that binds it",
+                 "CPython hands this read, where it runs before the binding clause, a cell object; a compiled program raises UnboundLocalError, or NameError where a function, a generator expression or another comprehension made inside it makes the read."),
+    "D-72": Rule("no", "The name and object of an AttributeError from a property's getter at a specialised read"),
+    "D-73": Rule("no", "The type of a Future's iterator after a repeated failed import of _asyncio"),
+    "D-74": Rule("no", "When a failing statement's frame enters the traceback, against the lifetime of what the statement holds"),
+    "D-75": Rule("no", "Lifetime of the exception and the cause in a raise ... from that raises TypeError"),
+    "D-76": Rule("no", "The descriptor number a socket keeps after its __init__ has failed"),
+    "D-77": Rule("no", "The C library's last error at select.epoll.fromfd of a number below -1"),
 }

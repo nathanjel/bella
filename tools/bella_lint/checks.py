@@ -9,6 +9,7 @@ from collections import Counter
 from collections.abc import Callable
 from pathlib import Path
 from types import BuiltinFunctionType
+from typing import Protocol
 
 from pipeline.exclusions import _bindings, _Finder
 
@@ -118,11 +119,15 @@ def possible_staging_references(tree: ast.Module) -> set[str]:
     return names
 
 
+class _Emit(Protocol):
+    def __call__(self, node: ast.AST, code: str, message: str = "", target: str = "") -> None: ...
+
+
 class Checks(_Finder):
     """Reuse the finder for imports and shadowing. excluded_uses supplies its findings separately."""
 
     def __init__(self, tree: ast.Module, library: Callable[[str], bool],
-                 emit: Callable[[ast.AST, str], None], lean: bool) -> None:
+                 emit: _Emit, lean: bool) -> None:
         super().__init__(tree, library, library)
         self.emit = emit
         self.lean = lean
@@ -142,7 +147,7 @@ class Checks(_Finder):
         self.metaclasses = {kw.value.id for c in ast.walk(tree) if isinstance(c, ast.ClassDef)
                             for kw in c.keywords if kw.arg == "metaclass" and isinstance(kw.value, ast.Name)}
 
-    def run(self, tree: ast.Module) -> None:
+    def run(self, tree: ast.Module, source: str) -> None:
         for node in ast.walk(tree):
             if isinstance(node, ast.Import):
                 for a in node.names:
@@ -153,8 +158,21 @@ class Checks(_Finder):
                 self.imports.update(f"{node.module}.{a.name}" for a in node.names)
         for found in yielding_lambdas(tree):
             self.emit(found, "D-67")
-        for comp in captured_targets(tree):
-            self.emit(comp, "D-68")
+        for comp, target, reason, reads in captured_targets(tree, source):
+            if reason == "reader":
+                self.emit(comp, "D-68", "A function nested beside this comprehension reads the name from an enclosing "
+                          "function: CPython raises NameError at that read; a compiled program reads the enclosing "
+                          "function's variable.", target)
+            elif reason == "other":
+                self.emit(comp, "D-68", "Another use of this name in the function (a comprehension, a generator "
+                          "expression or a nested function's assignment) is, under CPython, a use of the function's "
+                          "own variable: a read can raise UnboundLocalError or NameError and a nonlocal assignment "
+                          "does not reach the enclosing function's variable; a compiled program reads and writes "
+                          "the enclosing function's variable.", target)
+            else:
+                self.emit(comp, "D-68", target=target)
+            for read in reads:
+                self.emit(read, "D-71")
         self.visit(tree)
         if self.handlers:
             for call in self.handlers if self.lean else self.generators:
