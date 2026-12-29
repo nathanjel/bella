@@ -18,7 +18,7 @@ namespace {
 
 [[noreturn]] void os_error(int code) {            // PyErr_SetFromErrno
     if (code == EINTR) check_signals();
-    Ref number = int_from_i64(code), text = str_new(code ? std::strerror(code) : "Error");
+    Ref number = int_from_i64(code), text = code ? strerror_text(code) : str_new("Error");
     Ref exc = invoke(Obj::of(exception_class("OSError")), {number.get(), text.get()});
     raise(exc.get());
 }

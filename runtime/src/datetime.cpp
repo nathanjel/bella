@@ -842,7 +842,7 @@ const Str* unicode_arg(Obj v, const std::string& fname, const std::string& which
 }
 [[noreturn]] void raise_from_errno() {           // PyErr_SetFromErrno(PyExc_OSError)
     int e = errno;
-    Ref code = int_from_i64(e), text = str_new(std::strerror(e));
+    Ref code = int_from_i64(e), text = strerror_text(e);
     Ref exc = invoke(Obj::of(exception_class("OSError")), {code.get(), text.get()});
     raise(exc.get());
 }
@@ -2314,11 +2314,7 @@ Ref local_timezone_from_timestamp(time_t timestamp) {
     const char* zone = local_time_tm.tm_zone;
     Ref d = new_delta(0, static_cast<int>(local_time_tm.tm_gmtoff), 0, true);
     Ref nameo;
-    if (zone != nullptr) {                       // PyUnicode_DecodeLocale(zone, "surrogateescape"): UTF-8 mode's decoder
-        Ref raw = bytes_new(zone);
-        Ref encoding = str_new("utf-8"), errors = str_new("surrogateescape");
-        nameo = str_from_bytes(raw.get(), encoding.get(), errors.get());
-    }
+    if (zone != nullptr) nameo = decode_locale(zone, true);   // PyUnicode_DecodeLocale(zone, "surrogateescape")
     return new_timezone(d.get(), nameo.get());
 }
 Ref datetime_epoch() {                           // the state's epoch: datetime(1970, 1, 1, tzinfo=timezone.utc)

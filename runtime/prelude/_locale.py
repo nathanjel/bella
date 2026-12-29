@@ -1,5 +1,8 @@
 """_locale, in Python over the C library's locale calls in posix.cpp (Modules/_localemodule.c); see posix.py beside it.
 
+What the C library gives as text arrives decoded as CPython decodes it (PyUnicode_DecodeLocale: by LC_CTYPE as it stands,
+strictly), LC_CTYPE made the locale of the text's own category where the C does that (localeconv, nl_langinfo).
+
 The process locale is what the runtime set at the start as CPython's start does: LC_CTYPE from the environment, coerced to C.UTF-8
 when that is the C locale (PEP 538), the other categories C. Phase 1 is the C and UTF-8 locales (manifest: the rest of locale is
 [P2+]); a program may still set another, and what the C library answers for it is what it gets.
@@ -137,10 +140,10 @@ def _noargs(name: str, args: tuple[object, ...], kwds: dict[str, object]) -> Non
         raise TypeError("_locale." + name + "() takes no arguments (" + str(len(args)) + " given)")
 
 
-def _c_string(value: object, what: str) -> bytes:   # str: the C string, UTF-8 with surrogateescape (PyUnicode_EncodeLocale in a UTF-8 locale), no null inside
+def _c_string(value: object, what: str) -> bytes:   # the clinic's str: the C string as UTF-8 (PyUnicode_AsUTF8AndSize, strict), no null inside
     if not issubclass(type(value), str):
         raise TypeError(what + " must be str, not " + _arg_type(value))
-    encoded = str.encode(value, "utf-8", "surrogateescape")
+    encoded = str.encode(value, "utf-8")
     if 0 in encoded:
         raise ValueError("embedded null character")
     return encoded
@@ -154,13 +157,20 @@ def _c_string_or_none(value: object, what: str) -> bytes | None:   # str(accept=
     return _c_string(value, what)
 
 
-def _decode(value: bytes) -> str:                # locale_decode: PyUnicode_DecodeLocale
-    return bytes.decode(value, "utf-8", "surrogateescape")
+_CATEGORY = {RADIXCHAR: LC_NUMERIC, THOUSEP: LC_NUMERIC, YESEXPR: LC_MESSAGES, NOEXPR: LC_MESSAGES, CRNCYSTR: LC_MONETARY,
+             CODESET: LC_CTYPE}                  # langinfo_constants: the category of an item's text; LC_TIME for the others
+
+
+def _from_errno(result: object) -> object:       # a NULL from the C library: PyErr_SetFromErrno(PyExc_OSError)
+    if issubclass(type(result), int):
+        code = -result  # type: ignore[operator]
+        if code == 4:                            # EINTR: run pending handlers first, as in posix._fail
+            _sys("check")
+        raise OSError(code, _sys("strerror", code) if code else "Error")
+    return result
 
 
 def _int(value: object) -> int:                  # PyLong_AsInt, as the clinic's int converter
-    if issubclass(type(value), float):
-        raise TypeError("'float' object cannot be interpreted as an integer")
     out = _number_index(value)
     if out > 2**31 - 1 or out < -(2**31):
         raise OverflowError("Python int too large to convert to C int")
@@ -174,16 +184,12 @@ def setlocale(*args: object, **kwds: object) -> str:
     result = _sys("setlocale", category, locale)
     if result is None:
         raise Error("unsupported locale setting" if locale is not None else "locale query failed")
-    return _decode(result)
+    return result  # type: ignore[no-any-return]
 
 
 def localeconv(*args: object, **kwds: object) -> dict[str, object]:
     _noargs("localeconv", args, kwds)
-    fields = _sys("localeconv")
-    out: dict[str, object] = {}
-    for name, value in fields:
-        out[name] = _decode(value) if issubclass(type(value), bytes) else value
-    return out
+    return dict(_sys("localeconv"))
 
 
 def strcoll(*args: object, **kwds: object) -> int:
@@ -211,40 +217,42 @@ def nl_langinfo(*args: object, **kwds: object) -> str:
     key = _int(_one("nl_langinfo", args, kwds))
     if key not in _LANGINFO:
         raise ValueError("unsupported langinfo constant")
-    return _decode(_sys("nl_langinfo", key))
+    return _sys("nl_langinfo", key, _CATEGORY.get(key, LC_TIME))  # type: ignore[no-any-return]
 
 
 def getencoding(*args: object, **kwds: object) -> str:
     _noargs("getencoding", args, kwds)
-    return _decode(_sys("nl_langinfo", CODESET))
+    return _sys("getencoding")  # type: ignore[no-any-return]
 
 
 def gettext(*args: object, **kwds: object) -> str:
     msg = _one("gettext", args, kwds)
-    return _decode(_sys("gettext", None, _c_string(msg, "gettext() argument"), None))
+    return _sys("gettext", None, _c_string(msg, "gettext() argument"), None)  # type: ignore[no-any-return]
 
 
 def dgettext(*args: object, **kwds: object) -> str:
     _positional("dgettext", args, kwds, 2, 2)
     domain = _c_string_or_none(args[0], "dgettext() argument 1")
-    return _decode(_sys("gettext", domain, _c_string(args[1], "dgettext() argument 2"), None))
+    return _sys("gettext", domain, _c_string(args[1], "dgettext() argument 2"), None)  # type: ignore[no-any-return]
 
 
 def dcgettext(*args: object, **kwds: object) -> str:
     _positional("dcgettext", args, kwds, 3, 3)
     domain = _c_string_or_none(args[0], "dcgettext() argument 1")
     msg = _c_string(args[1], "dcgettext() argument 2")
-    return _decode(_sys("gettext", domain, msg, _int(args[2])))
+    return _sys("gettext", domain, msg, _int(args[2]))  # type: ignore[no-any-return]
 
 
 def textdomain(*args: object, **kwds: object) -> str:
     domain = _one("textdomain", args, kwds)
-    return _decode(_sys("textdomain", _c_string_or_none(domain, "textdomain() argument")))
+    return _from_errno(_sys("textdomain", _c_string_or_none(domain, "textdomain() argument")))  # type: ignore[return-value]
 
 
 def bindtextdomain(*args: object, **kwds: object) -> object:
     _positional("bindtextdomain", args, kwds, 2, 2)
     domain = _c_string(args[0], "bindtextdomain() argument 1")
+    if not domain:
+        raise Error("domain must be a non-empty string")
     dirname = args[1]
     if dirname is not None:                      # PyUnicode_FSConverter: a path, as the file system encodes it
         if not issubclass(type(dirname), (str, bytes)):
@@ -260,13 +268,11 @@ def bindtextdomain(*args: object, **kwds: object) -> object:
         dirname = str.encode(dirname, "utf-8", "surrogateescape") if issubclass(type(dirname), str) else _buffer_bytes(dirname)
         if 0 in dirname:
             raise ValueError("embedded null byte")
-    result = _sys("bindtextdomain", domain, dirname)
-    return None if result is None else _decode(result)
+    return _from_errno(_sys("bindtextdomain", domain, dirname))
 
 
 def bind_textdomain_codeset(*args: object, **kwds: object) -> object:
     _positional("bind_textdomain_codeset", args, kwds, 2, 2)
     domain = _c_string(args[0], "bind_textdomain_codeset() argument 1")
     codeset = _c_string_or_none(args[1], "bind_textdomain_codeset() argument 2")
-    result = _sys("bind_textdomain_codeset", domain, codeset)
-    return None if result is None else _decode(result)
+    return _sys("bind_textdomain_codeset", domain, codeset)

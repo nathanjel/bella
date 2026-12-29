@@ -17,7 +17,6 @@ try:
     _tp_name                                     # noqa: B018  # Py_TYPE(o)->tp_name
     _structseq                                   # noqa: B018  # bootstrap.py's: a type of named tuples
     _sys                                         # noqa: B018  # posix.cpp: one C library call by name
-    _bella_module_set                            # noqa: B018  # PyModule_Add on the module itself, once imported (tzset)
     _number_index                                # noqa: B018  # PyNumber_Index
     _warn                                        # noqa: B018  # PyErr_WarnEx(category, message, 1)
     _as_double                                   # noqa: B018  # PyFloat_AsDouble
@@ -44,7 +43,6 @@ except NameError:
     _structseq: Callable[..., Any] = _missing
     _sys: Callable[..., Any] = _missing
     _warn: Callable[..., Any] = _missing
-    _bella_module_set: Callable[..., Any] = _missing
 
     def _tp_name(o: object) -> str:
         return type(o).__name__
@@ -399,7 +397,7 @@ def _tm_to_struct(fields: tuple[object, ...]) -> object:   # tmtotuple: the C ra
     year, mon, mday, hour, minute, sec, wday, yday, isdst, zone, gmtoff = fields
     year = (year + 1900 + 2**31) % 2**32 - 2**31  # type: ignore[operator]   # tm_year + 1900 in a C int: past 2**31 the pin's build wraps (review F17 #17)
     return struct_time((year, mon + 1, mday, hour, minute, sec, (wday + 6) % 7, yday + 1, isdst,  # type: ignore[operator]
-                        bytes.decode(zone, "utf-8", "surrogateescape"), gmtoff))  # type: ignore[arg-type]
+                        _sys("decode_locale", zone if zone is not None else b""), gmtoff))   # PyUnicode_DecodeLocale(p->tm_zone, "surrogateescape")
 
 
 def _time_t_arg(name: str, args: tuple[object, ...], kwds: dict[str, object]) -> int:   # parse_time_t_args: "|O"
@@ -597,21 +595,7 @@ the C library strftime function.
     elif tm[8] > 1:  # type: ignore[operator]
         tm[8] = 1
     text = str.__str__(fmt)  # type: ignore[arg-type]  # the text itself, whatever a subclass's __str__ says
-    out: list[str] = []
-    i = 0
-    n = len(text)
-    while i < n:                                 # an ASCII run through the C's strftime, then the rest up to the next % as it is
-        start = i
-        while i < n and "\x01" <= text[i] <= "\x7f":
-            i += 1
-        if i > start:
-            piece = _sys("strftime", str.encode(text[start:i], "ascii"), *tm)
-            out.append(bytes.decode(piece, "utf-8", "surrogateescape"))
-        start = i
-        while i < n and text[i] != "%":
-            i += 1
-        out.append(text[start:i])
-    return "".join(out)
+    return _sys("strftime", text, *tm)  # type: ignore[no-any-return]
 
 
 def strptime(*args: object, **kwds: object) -> object:
@@ -656,9 +640,9 @@ tzname = ("", "")
 
 def _init_timezone(imported: bool) -> None:
     """init_timezone as this build has it (no HAVE_DECL_TZNAME): tzset, then the local time of a January and a July of the current
-    year decide timezone, altzone, daylight and tzname; the zone names are at most nine characters."""
+    year decide timezone, altzone, daylight and tzname; the zone names are at most nine bytes."""
     global timezone, altzone, daylight, tzname
-    _sys("tzset")
+    module = _sys("tzset", imported)
     year = (365 * 24 + 6) * 3600
     t = (_clock_ns(CLOCK_REALTIME) // _SEC_TO_NS) // year * year
     jan = _broken_down("localtime", t)
@@ -668,21 +652,29 @@ def _init_timezone(imported: bool) -> None:
     if not (-48 * 3600 <= janzone <= 48 * 3600) or not (-48 * 3600 <= julyzone <= 48 * 3600):
         raise RuntimeError("invalid GMT offset")
     if janzone < julyzone:
-        timezone, altzone, tzname = julyzone, janzone, (julyname, janname)
+        standard, summer, names = julyzone, janzone, (julyname, janname)
     else:
-        timezone, altzone, tzname = janzone, julyzone, (janname, julyname)
-    daylight = int(janzone != julyzone)
-    if imported:                                 # the module has its own copy of these names once imported
-        _bella_module_set("timezone", timezone)
-        _bella_module_set("altzone", altzone)
-        _bella_module_set("daylight", daylight)
-        _bella_module_set("tzname", tzname)
+        standard, summer, names = janzone, julyzone, (janname, julyname)
+    dst = int(janzone != julyzone)
+    if imported:                                 # PyModule_AddIntConstant on the module PyImport_ImportModule found this time
+        target = _sys("timezone_dict", module)
+        target["timezone"] = standard
+        target["altzone"] = summer
+        target["daylight"] = dst
+    else:                                        # initial import: fill_in_python copies the prelude's globals into the module
+        timezone, altzone, daylight = standard, summer, dst
+    # Py_BuildValue("(zz)") after the three numbers are published. A strict UTF-8 failure leaves the old tzname.
+    pair = (bytes.decode(names[0], "utf-8"), bytes.decode(names[1], "utf-8"))
+    if imported:
+        target["tzname"] = pair
+    else:
+        tzname = pair
 
 
-def _zone_name(tm: tuple[object, ...]) -> str:   # get_zone: strncpy of tm_zone (or three spaces) into nine characters
+def _zone_name(tm: tuple[object, ...]) -> bytes:   # get_zone: strncpy of tm_zone (three spaces for NULL) into nine bytes
     zone = tm[9]
-    data = zone if zone else b"   "  # type: ignore[truthy-bool]
-    return bytes.decode(data[:9], "utf-8", "surrogateescape")  # type: ignore[index]
+    data = zone if zone is not None else b"   "
+    return data[:9]  # type: ignore[index,no-any-return]
 
 
 def tzset(*args: object, **kwds: object) -> None:

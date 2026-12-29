@@ -63,7 +63,7 @@ Socket* sock(Obj self) { return static_cast<Socket*>(self.object()); }
 
 [[noreturn]] void os_error(int code) {
     if (code == EINTR) check_signals();
-    Ref number = int_from_i64(code), text = str_new(code ? std::strerror(code) : "Error");
+    Ref number = int_from_i64(code), text = code ? strerror_text(code) : str_new("Error");
     Ref exc = invoke(Obj::of(exception_class("OSError")), {number.get(), text.get()});
     raise(exc.get());
 }
@@ -281,7 +281,7 @@ Ref fs_string(const char* data) {
 
 [[noreturn]] void lookup_error(int code, bool host = false) {
     if (!host && code == EAI_SYSTEM) os_error(errno);
-    Ref number = int_from_i64(code), message = fs_string(host ? ::hstrerror(code) : ::gai_strerror(code));
+    Ref number = int_from_i64(code), message = decode_locale(host ? ::hstrerror(code) : ::gai_strerror(code), true);   // decode_error_message
     Ref exc = invoke(resolver_error(host).get(), {number.get(), message.get()});
     raise(exc.get());
 }

@@ -34,6 +34,7 @@
 
 #include <cerrno>
 #include <climits>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
@@ -965,7 +966,8 @@ Ref p_posix_f(Args a) {
     }
     return int_from_i64(-r);
 }
-Ref p_strerror(Args a) { return str_new(std::strerror(int_of(a.pos(0)))); }
+Ref p_strerror(Args a) { return strerror_text(int_of(a.pos(0))); }
+Ref p_decode_locale(Args a) { return decode_locale(bytes_data(a.pos(0)).c_str(), true); }   // a zone's name: PyUnicode_DecodeLocale(..., "surrogateescape")
 Ref p_umask(Args a) { return int_from_i64(umask(static_cast<mode_t>(int_of(a.pos(0))))); }
 Ref p_urandom(Args a) {
     std::string buf(static_cast<std::size_t>(i64_of(a.pos(0))), '\0');
@@ -1052,10 +1054,109 @@ Ref p_getgrall(Args) {
     endgrent();
     return out;
 }
-// the C library's locale (Modules/_localemodule.c): bytes in, bytes out, None for NULL
-Ref bytes_or_none(const char* s) { return s == nullptr ? none_ref() : bytes_new(s); }
+// the C library's locale (Modules/_localemodule.c): bytes in; the library's text out as CPython decodes it, None for NULL
 const char* c_string_or_null(Obj v) { return v == None() ? nullptr : bytes_data(v).c_str(); }
-Ref p_setlocale(Args a) { return bytes_or_none(setlocale(int_of(a.pos(0)), c_string_or_null(a.pos(1)))); }
+// PyUnicode_DecodeLocale (Objects/unicodeobject.c, unicode_decode_locale with the current locale; Python/fileutils.c,
+// decode_current_locale, _Py_mbstowcs, _Py_mbrtowc, is_valid_wide_char): the text by LC_CTYPE as it stands, in UTF-8 mode
+// too. Strict (CPython's errors NULL), a byte that does not decode raises UnicodeDecodeError for the codec "locale"; with
+// surrogateescape it becomes U+DC00 + the byte
+// (decode_locale and strerror_text are the runtime's, declared in runtime.hpp: every text the C library gives goes through)
+bool valid_wide_char(wchar_t ch) { return !(ch >= 0xD800 && ch <= 0xDFFF) && ch <= 0x10FFFF; }
+// PyUnicode_FromWideChar: on UCS-4 builds even a lone surrogate is a character. Check the unsigned Py_UCS4 value.
+void append_wide(std::u32string& cps, const wchar_t* w, std::size_t n) {
+    for (std::size_t i = 0; i < n; ++i) {
+        const auto ch = static_cast<char32_t>(w[i]);
+        if (ch > 0x10ffff) {
+            char message[80];
+            std::snprintf(message, sizeof message, "character U+%x is not in range [U+0000; U+10ffff]", static_cast<unsigned>(ch));
+            raise_new("ValueError", message);
+        }
+        cps += ch;
+    }
+}
+Ref str_of_wide(const wchar_t* w, std::size_t n) {
+    std::u32string cps;
+    cps.reserve(n);
+    append_wide(cps, w, n);
+    return str_from_codepoints(cps);
+}
+}  // namespace
+Ref decode_locale(const char* arg, bool surrogateescape) {
+    const std::size_t failed = static_cast<std::size_t>(-1), incomplete = static_cast<std::size_t>(-2);
+    // A count below the capacity means mbstowcs saw the terminator. If it filled the buffer, start over
+    // with the C's sizing pass: no assumption about the number of characters per byte in this locale.
+    wchar_t local[128];
+    std::size_t count = mbstowcs(local, arg, std::size(local));
+    if (count < std::size(local) && std::all_of(local, local + count, valid_wide_char))
+        return str_of_wide(local, count);
+    if (count == std::size(local)) {
+        const std::size_t argsize = mbstowcs(nullptr, arg, 0);
+        if (argsize != failed) {
+            std::vector<wchar_t> whole(argsize + 1);
+            count = mbstowcs(whole.data(), arg, whole.size());
+            if (count != failed && std::all_of(whole.data(), whole.data() + count, valid_wide_char))
+                return str_of_wide(whole.data(), count);
+        }
+    }
+    // the conversion failed: character by character, escaping (or refusing) what does not decode
+    std::size_t left = std::strlen(arg) + 1;
+    std::vector<wchar_t> res(left);
+    const unsigned char* in = reinterpret_cast<const unsigned char*>(arg);
+    std::size_t out = 0;
+    mbstate_t mbs;
+    std::memset(&mbs, 0, sizeof mbs);
+    while (left != 0) {
+        std::size_t converted = mbrtowc(&res[out], reinterpret_cast<const char*>(in), left, &mbs);
+        if (converted != 0 && converted != failed && converted != incomplete && !valid_wide_char(res[out])) converted = failed;
+        if (converted == 0) break;               // the end of the string
+        if (converted == failed || converted == incomplete) {
+            if (!surrogateescape) {
+                const auto at = static_cast<std::int64_t>(in - reinterpret_cast<const unsigned char*>(arg));
+                Ref codec = str_new("locale"), object = bytes_new(arg), why = str_new("decoding error");
+                Ref exc = invoke(Obj::of(exception_class("UnicodeDecodeError")),
+                                 {codec.get(), object.get(), Obj::small(at), Obj::small(at + 1), why.get()});
+                raise(exc.get());
+            }
+            res[out++] = static_cast<wchar_t>(0xdc00 + *in++);
+            --left;
+            std::memset(&mbs, 0, sizeof mbs);
+            continue;
+        }
+        in += converted;
+        left -= converted;
+        ++out;
+    }
+    return str_of_wide(res.data(), out);
+}
+Ref strerror_text(int code) {                    // _Py_strerror: the GNU strerror_r with a buffer of a hundred bytes
+    char buffer[100];
+    const char* message = strerror_r(code, buffer, sizeof buffer);
+    return decode_locale(message, true);
+}
+namespace {
+Ref decoded_or_none(const char* s) { return s == nullptr ? none_ref() : decode_locale(s); }
+// LC_CTYPE made the locale of another category while its text is decoded (locale_decode_monetary, _Py_GetLocaleconvNumeric
+// and change_locale all do this), and put back when the object goes: also where the decoding raises
+struct CtypeAs {
+    std::string old;
+    bool changed = false;
+    CtypeAs(int category, const char* query_error) {
+        const char* ctype = setlocale(LC_CTYPE, nullptr);
+        if (ctype == nullptr) raise_new(query_error, "failed to get LC_CTYPE locale");
+        old = ctype;
+        const char* loc = setlocale(category, nullptr);
+        if (loc != nullptr && old != loc) {
+            setlocale(LC_CTYPE, loc);
+            changed = true;
+        }
+    }
+    CtypeAs(const CtypeAs&) = delete;
+    CtypeAs& operator=(const CtypeAs&) = delete;
+    ~CtypeAs() {
+        if (changed) setlocale(LC_CTYPE, old.c_str());
+    }
+};
+Ref p_setlocale(Args a) { return decoded_or_none(setlocale(int_of(a.pos(0)), c_string_or_null(a.pos(1)))); }
 Ref grouping_list(const char* s) {               // copy_grouping: the bytes up to a 0, CHAR_MAX included when it ends the run
     Ref out = list_new({});
     if (s == nullptr || s[0] == '\0') return out;
@@ -1066,11 +1167,13 @@ Ref grouping_list(const char* s) {               // copy_grouping: the bytes up 
     }
     return out;
 }
+bool one_ascii(const char* s) { return std::strlen(s) == 1 && static_cast<unsigned char>(s[0]) <= 127; }   // locale_is_ascii
+bool short_ascii(const char* s) { return !(std::strlen(s) > 1 || static_cast<unsigned char>(s[0]) > 127); }
 Ref p_localeconv(Args) {                         // (name, value) pairs in the order the C module builds its dict
     lconv* l = localeconv();
     Ref out = list_new({});
     auto text = [&](const char* name, const char* value) {
-        Ref n = str_new(name), v = bytes_new(value == nullptr ? "" : value), pair = tuple_new({n.get(), v.get()});
+        Ref n = str_new(name), v = decode_locale(value), pair = tuple_new({n.get(), v.get()});
         list_append(out.get(), pair.get());
     };
     auto number = [&](const char* name, char value) {
@@ -1081,10 +1184,16 @@ Ref p_localeconv(Args) {                         // (name, value) pairs in the o
         Ref n = str_new(name), v = grouping_list(value), pair = tuple_new({n.get(), v.get()});
         list_append(out.get(), pair.get());
     };
-    text("int_curr_symbol", l->int_curr_symbol);
-    text("currency_symbol", l->currency_symbol);
-    text("mon_decimal_point", l->mon_decimal_point);
-    text("mon_thousands_sep", l->mon_thousands_sep);
+    {                                            // locale_decode_monetary: the four in LC_MONETARY's encoding, where one is
+        std::unique_ptr<CtypeAs> monetary;       // not a single ASCII character
+        if (!one_ascii(l->int_curr_symbol) || !one_ascii(l->currency_symbol) || !one_ascii(l->mon_decimal_point)
+            || !one_ascii(l->mon_thousands_sep))
+            monetary = std::make_unique<CtypeAs>(LC_MONETARY, "RuntimeWarning");
+        text("int_curr_symbol", l->int_curr_symbol);
+        text("currency_symbol", l->currency_symbol);
+        text("mon_decimal_point", l->mon_decimal_point);
+        text("mon_thousands_sep", l->mon_thousands_sep);
+    }
     grouping("mon_grouping", l->mon_grouping);
     text("positive_sign", l->positive_sign);
     text("negative_sign", l->negative_sign);
@@ -1096,8 +1205,15 @@ Ref p_localeconv(Args) {                         // (name, value) pairs in the o
     number("n_sep_by_space", l->n_sep_by_space);
     number("p_sign_posn", l->p_sign_posn);
     number("n_sign_posn", l->n_sign_posn);
-    text("decimal_point", l->decimal_point);
-    text("thousands_sep", l->thousands_sep);
+    {                                            // _Py_GetLocaleconvNumeric: the two in LC_NUMERIC's encoding, where one is
+        std::unique_ptr<CtypeAs> numeric;        // longer than a byte or outside ASCII; both decoded before either is stored
+        if (!short_ascii(l->decimal_point) || !short_ascii(l->thousands_sep)) numeric = std::make_unique<CtypeAs>(LC_NUMERIC, "RuntimeWarning");
+        Ref point = decode_locale(l->decimal_point), sep = decode_locale(l->thousands_sep);
+        Ref n1 = str_new("decimal_point"), p1 = tuple_new({n1.get(), point.get()});
+        list_append(out.get(), p1.get());
+        Ref n2 = str_new("thousands_sep"), p2 = tuple_new({n2.get(), sep.get()});
+        list_append(out.get(), p2.get());
+    }
     grouping("grouping", l->grouping);
     return out;
 }
@@ -1117,16 +1233,52 @@ Ref p_strxfrm(Args a) {
     for (std::size_t i = 0; i < n; ++i) cps += static_cast<char32_t>(out[i]);
     return str_from_codepoints(cps);
 }
-Ref p_nl_langinfo(Args a) { return bytes_or_none(nl_langinfo(static_cast<nl_item>(int_of(a.pos(0))))); }
+// _locale_nl_langinfo_impl for an item the prelude has checked: (item, the item's category). The text is taken first; where
+// the category is not LC_CTYPE and the text is not all ASCII (always for ALT_DIGITS and ERA with any text: gh-133740),
+// LC_CTYPE is the category's locale while it is decoded. glibc separates the strings of ALT_DIGITS (at most 100) and ERA
+// with NULs, which become semicolons (decode_strings)
+Ref p_nl_langinfo(Args a) {
+    const int item = int_of(a.pos(0)), category = int_of(a.pos(1));
+    const char* result = nl_langinfo(static_cast<nl_item>(item));
+    if (result == nullptr) result = "";
+    const bool strings = item == ALT_DIGITS || item == ERA;
+    const bool ascii = std::all_of(result, result + std::strlen(result), [](char c) { return static_cast<unsigned char>(c) <= 127; });
+    std::unique_ptr<CtypeAs> other;
+    if (category != LC_CTYPE && *result != '\0' && (strings || !ascii)) other = std::make_unique<CtypeAs>(category, "RuntimeError");
+    if (strings && *result != '\0') {
+        const std::size_t max_count = item == ALT_DIGITS ? 100 : static_cast<std::size_t>(-1);
+        std::string joined;
+        std::size_t i = 0;
+        for (std::size_t count = 0; count < max_count && result[i] != '\0'; ++count) {
+            const std::size_t n = std::strlen(result + i);
+            if (count != 0) joined += ';';
+            joined.append(result + i, n);
+            i += n + 1;
+        }
+        return decode_locale(joined.c_str());
+    }
+    return decode_locale(result);
+}
+Ref p_getencoding(Args) {                        // _Py_GetLocaleEncoding: the codeset's name, "utf-8" for none
+    const char* encoding = nl_langinfo(CODESET);
+    if (encoding == nullptr || encoding[0] == '\0') return str_new("utf-8");
+    return decode_locale(encoding, true);
+}
 Ref p_gettext(Args a) {                          // (domain or None, msg, category or None): gettext, dgettext, dcgettext
     const char* msg = bytes_data(a.pos(1)).c_str();
-    if (a.pos(0) == None()) return bytes_new(gettext(msg));
-    if (a.pos(2) == None()) return bytes_new(dgettext(bytes_data(a.pos(0)).c_str(), msg));
-    return bytes_new(dcgettext(bytes_data(a.pos(0)).c_str(), msg, int_of(a.pos(2))));
+    const char* domain = c_string_or_null(a.pos(0));
+    if (a.pos(2) != None()) return decode_locale(dcgettext(domain, msg, int_of(a.pos(2))));
+    return decode_locale(domain == nullptr ? gettext(msg) : dgettext(domain, msg));
 }
-Ref p_textdomain(Args a) { return bytes_or_none(textdomain(c_string_or_null(a.pos(0)))); }
-Ref p_bindtextdomain(Args a) { return bytes_or_none(bindtextdomain(bytes_data(a.pos(0)).c_str(), c_string_or_null(a.pos(1)))); }
-Ref p_bind_textdomain_codeset(Args a) { return bytes_or_none(bind_textdomain_codeset(bytes_data(a.pos(0)).c_str(), c_string_or_null(a.pos(1)))); }
+Ref p_textdomain(Args a) {                       // NULL: the errno, negative, for the caller's OSError
+    const char* domain = textdomain(c_string_or_null(a.pos(0)));
+    return domain == nullptr ? failed() : decode_locale(domain);
+}
+Ref p_bindtextdomain(Args a) {
+    const char* dirname = bindtextdomain(bytes_data(a.pos(0)).c_str(), c_string_or_null(a.pos(1)));
+    return dirname == nullptr ? failed() : decode_locale(dirname);
+}
+Ref p_bind_textdomain_codeset(Args a) { return decoded_or_none(bind_textdomain_codeset(bytes_data(a.pos(0)).c_str(), c_string_or_null(a.pos(1)))); }
 Ref p_getuid(Args) { return int_from_u64(getuid()); }
 Ref p_geteuid(Args) { return int_from_u64(geteuid()); }
 Ref p_getgid(Args) { return int_from_u64(getgid()); }
@@ -1173,7 +1325,7 @@ Ref p_clock_settime(Args a) {                    // (clk_id, sec, nsec)
 Ref tm_tuple(const tm& b) {                      // the eleven of tmtotuple, in C's own ranges: tm_year since 1900, tm_mon from 0...
     Ref year = int_from_i64(b.tm_year), mon = int_from_i64(b.tm_mon), mday = int_from_i64(b.tm_mday), hour = int_from_i64(b.tm_hour),
         min = int_from_i64(b.tm_min), sec = int_from_i64(b.tm_sec), wday = int_from_i64(b.tm_wday), yday = int_from_i64(b.tm_yday),
-        isdst = int_from_i64(b.tm_isdst), zone = bytes_new(b.tm_zone == nullptr ? "" : b.tm_zone), gmtoff = int_from_i64(b.tm_gmtoff);
+        isdst = int_from_i64(b.tm_isdst), zone = b.tm_zone == nullptr ? none_ref() : bytes_new(b.tm_zone), gmtoff = int_from_i64(b.tm_gmtoff);
     return tuple_new({year.get(), mon.get(), mday.get(), hour.get(), min.get(), sec.get(), wday.get(), yday.get(), isdst.get(), zone.get(), gmtoff.get()});
 }
 Ref p_localtime(Args a) {                        // _PyTime_localtime: the tm, or -errno (EINVAL when the library says nothing)
@@ -1186,7 +1338,7 @@ Ref p_localtime(Args a) {                        // _PyTime_localtime: the tm, o
 Ref p_gmtime(Args a) {                           // _PyTime_gmtime
     time_t t = static_cast<time_t>(i64_of(a.pos(0)));
     tm b{};
-    errno = 0;
+    errno = 0;                                   // time_gmtime clears it before calling _PyTime_gmtime
     if (gmtime_r(&t, &b) == nullptr) { if (errno == 0) errno = EINVAL; return failed(); }
     return tm_tuple(b);
 }
@@ -1207,27 +1359,48 @@ Ref p_mktime(Args a) {                           // time_mktime's sentinel: tm_w
     if (tt == static_cast<time_t>(-1) && b.tm_wday == -1) return none_ref();
     return int_from_i64(static_cast<std::int64_t>(tt));
 }
-Ref p_strftime(Args a) {                         // time_strftime1: the C's strftime of an ASCII format, the buffer doubled until it fits
-    std::string format = bytes_data(a.pos(0));
+Ref p_strftime(Args a) {                         // time_strftime and time_strftime1 (Modules/timemodule.c)
+    const Str* text = name_arg(a.pos(0));
     tm b = tm_of(a, 1);
-    std::string zone;
-    if (a.pos(10) != None()) { zone = bytes_data(a.pos(10)); b.tm_zone = zone.c_str(); }
+    if (a.pos(10) != None()) b.tm_zone = bytes_data(a.pos(10)).c_str();
     if (a.pos(11) != None()) b.tm_gmtoff = static_cast<long>(i64_of(a.pos(11)));
+    constexpr auto limit = static_cast<std::size_t>(SSIZE_MAX) / sizeof(wchar_t);
+    if (text->length > limit - 1) raise_new("MemoryError", "");
+    std::wstring format;
+    std::u32string result;
     std::size_t bufsize = 1024;
-    std::string out;
-    while (true) {
-        out.assign(bufsize, '\0');
-        std::size_t n = strftime(out.data(), bufsize, format.c_str(), &b);
-        if (n == 0 && bufsize < 256 * format.size()) { bufsize += bufsize; continue; }
-        out.resize(n);
-        return bytes_new(out);
+    std::vector<wchar_t> out;
+    std::size_t i = 0;
+    while (i < text->length) {
+        format.clear();
+        for (; i < text->length; ++i) {
+            char32_t ch = text->at(i);
+            if (!ch || ch > 127) break;
+            format += static_cast<wchar_t>(ch);
+        }
+        if (!format.empty()) {
+            // A zero can mean empty. The growth limit uses this span's length, but even a zero keeps the new size.
+            for (;;) {
+                if (bufsize > limit) raise_new("MemoryError", "");
+                out.resize(bufsize);
+                std::size_t n = wcsftime(out.data(), bufsize, format.c_str(), &b);
+                if (n == 0 && bufsize < 256 * format.size()) { bufsize += bufsize; continue; }
+                append_wide(result, out.data(), n);
+                break;
+            }
+        }
+        while (i < text->length && text->at(i) != '%') result += text->at(i++);
     }
+    return str_from_codepoints(result);
 }
-Ref p_tzset(Args) {                              // tzset, then the library's timezone, daylight and tzname (init_timezone)
+Ref p_tzset(Args a) {                            // time_tzset imports first. A failed import must leave the C zone alone.
+    Ref module = truth(a.pos(0)) ? native_import("time") : none_ref();
     tzset();
-    Ref tz = int_from_i64(timezone), dl = int_from_i64(daylight), n0 = bytes_new(tzname[0] == nullptr ? "" : tzname[0]),
-        n1 = bytes_new(tzname[1] == nullptr ? "" : tzname[1]);
-    return tuple_new({tz.get(), dl.get(), n0.get(), n1.get()});
+    return module;
+}
+Ref p_timezone_dict(Args a) {                    // PyModule_AddObjectRef checks at the first insertion and writes the dict directly
+    if (!is_kind(a.pos(0), Kind::Module)) raise_new("TypeError", "PyModule_AddObjectRef() first argument must be a module");
+    return module_dict_get(a.pos(0));
 }
 Ref p_nanosleep(Args a) {                        // pysleep: clock_nanosleep on the monotonic clock to a deadline, again after a signal
     std::int64_t ns = i64_of(a.pos(0));
@@ -1259,15 +1432,15 @@ const std::map<std::string_view, Primitive>& primitives() {
         {"rename", p_rename}, {"chdir", p_chdir}, {"access", p_access}, {"readlink", p_readlink}, {"symlink", p_symlink}, {"link", p_link},
         {"open", p_open}, {"close", p_close}, {"copy_file_range", p_copy_file_range}, {"readv", p_readv}, {"writev", p_writev}, {"eventfd", p_eventfd}, {"memfd", p_memfd}, {"mknod", p_mknod}, {"splice", p_splice}, {"timerfd", p_timerfd}, {"setid", p_setid}, {"tty", p_tty}, {"spawn", p_spawn}, {"wait", p_wait}, {"system", p_system}, {"kill", p_kill}, {"killpg", p_killpg}, {"check", p_check}, {"look", p_look}, {"look_lean", p_look_lean}, {"exec", p_exec}, {"abort", p_abort}, {"chroot", p_chroot}, {"sched", p_sched}, {"pidfd_open", p_pidfd_open}, {"ctermid", p_ctermid}, {"getlogin", p_getlogin}, {"getgrouplist", p_getgrouplist}, {"sendfile", p_sendfile}, {"chmod", p_chmod}, {"fchmod", p_fchmod}, {"utime", p_utime}, {"xattr", p_xattr}, {"read", p_read}, {"write", p_write}, {"lseek", p_lseek}, {"isatty", p_isatty}, {"statvfs", p_statvfs}, {"conf", p_conf}, {"chown", p_chown}, {"ids", p_ids}, {"loadavg", p_loadavg}, {"sched_yield", p_sched_yield}, {"getrandom", p_getrandom}, {"wstatus", p_wstatus}, {"dev", p_dev}, {"dup2", p_dup2}, {"pipe", p_pipe}, {"inheritable", p_inheritable}, {"blocking", p_blocking}, {"closerange", p_closerange}, {"fildes", p_fildes}, {"sync", p_sync},
         {"truncate", p_truncate}, {"pread", p_pread}, {"pwrite", p_pwrite}, {"lockf", p_lockf}, {"posix_f", p_posix_f}, {"ftruncate", p_ftruncate},
-        {"strerror", p_strerror}, {"umask", p_umask}, {"urandom", p_urandom}, {"cpu_count", p_cpu_count}, {"terminal_size", p_terminal_size},
+        {"strerror", p_strerror}, {"decode_locale", p_decode_locale}, {"umask", p_umask}, {"urandom", p_urandom}, {"cpu_count", p_cpu_count}, {"terminal_size", p_terminal_size},
         {"uname", p_uname}, {"times", p_times}, {"getpid", p_getpid}, {"getppid", p_getppid}, {"getuid", p_getuid}, {"geteuid", p_geteuid},
         {"getgid", p_getgid}, {"getegid", p_getegid}, {"putenv", p_putenv}, {"unsetenv", p_unsetenv}, {"clearenv", p_clearenv}, {"exit", p_exit},
         {"environ", p_environ}, {"refuse", p_refuse}, {"getpwuid", p_getpwuid}, {"getpwnam", p_getpwnam}, {"getpwall", p_getpwall},
         {"getgrgid", p_getgrgid}, {"getgrnam", p_getgrnam}, {"getgrall", p_getgrall}, {"setlocale", p_setlocale}, {"localeconv", p_localeconv},
-        {"strcoll", p_strcoll}, {"strxfrm", p_strxfrm}, {"nl_langinfo", p_nl_langinfo}, {"gettext", p_gettext}, {"textdomain", p_textdomain},
+        {"strcoll", p_strcoll}, {"strxfrm", p_strxfrm}, {"nl_langinfo", p_nl_langinfo}, {"getencoding", p_getencoding}, {"gettext", p_gettext}, {"textdomain", p_textdomain},
         {"bindtextdomain", p_bindtextdomain}, {"bind_textdomain_codeset", p_bind_textdomain_codeset},
         {"clock_gettime", p_clock_gettime}, {"clock_getres", p_clock_getres}, {"clock_settime", p_clock_settime}, {"localtime", p_localtime},
-        {"gmtime", p_gmtime}, {"mktime", p_mktime}, {"strftime", p_strftime}, {"tzset", p_tzset}, {"nanosleep", p_nanosleep},
+        {"gmtime", p_gmtime}, {"mktime", p_mktime}, {"strftime", p_strftime}, {"tzset", p_tzset}, {"timezone_dict", p_timezone_dict}, {"nanosleep", p_nanosleep},
         {"pthread_getcpuclockid", p_pthread_getcpuclockid}};
     return table;
 }

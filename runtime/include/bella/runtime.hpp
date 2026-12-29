@@ -951,6 +951,8 @@ Ref build_folded_set(std::initializer_list<Obj> items);   // a set display CPyth
 Ref sequence_fast(Obj v, const char* message);   // PySequence_Fast: a list or tuple itself, else a list of its items
 std::string utf8_with_errors(Obj text, const char* errors);   // what a text stream writes (UTF-8 mode, D-15)
 Ref unicode_decode(std::string_view s, const std::string* encoding, const std::string* errors);   // PyUnicode_Decode: null is UTF-8, strict
+Ref decode_locale(const char* text, bool surrogateescape = false);   // PyUnicode_DecodeLocale: the C library's text by LC_CTYPE as it stands
+Ref strerror_text(int code);                     // _Py_strerror: an errno's message, decoded so with surrogateescape
 std::array<std::int64_t, 4> slice_indices(Obj sl, std::int64_t length,    // PySlice_Unpack and AdjustIndices: start, stop, step, count
                                           const char* message = "slice indices must be integers or have an __index__ method");
 // The two halves, for a sequence whose length a bound's __index__ may change (list, bytearray: RL-1169): the bounds read first,

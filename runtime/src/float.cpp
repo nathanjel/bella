@@ -84,7 +84,7 @@ Ref float_pow(double iv, double iw) {            // float_pow, whose special cas
     }
     if (negate_result) ix = -ix;
     if (errno == ERANGE) {                       // PyErr_SetFromErrno: (errno, strerror)
-        Ref number = int_from_i64(ERANGE), message = str_new(std::strerror(ERANGE));
+        Ref number = int_from_i64(ERANGE), message = strerror_text(ERANGE);
         Ref exc = invoke(Obj::of(exception_class("OverflowError")), {number.get(), message.get()});
         raise(exc.get());
     }

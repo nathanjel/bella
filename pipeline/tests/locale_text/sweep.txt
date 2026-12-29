@@ -1,0 +1,84 @@
+import locale
+import sys
+
+NAMES = sys.argv[1].split(",")
+ITEMS = sorted((name, getattr(locale, name)) for name in (
+    "ABDAY_1", "ABDAY_7", "ABMON_1", "ABMON_12", "ALT_DIGITS", "AM_STR", "CODESET", "CRNCYSTR", "DAY_1", "DAY_7", "D_FMT", "D_T_FMT",
+    "ERA", "ERA_D_FMT", "ERA_D_T_FMT", "ERA_T_FMT", "MON_1", "MON_12", "NOEXPR", "PM_STR", "RADIXCHAR", "THOUSEP", "T_FMT", "T_FMT_AMPM",
+    "YESEXPR"))
+OTHERS = (locale.LC_MONETARY, locale.LC_NUMERIC, locale.LC_TIME, locale.LC_MESSAGES, locale.LC_COLLATE)
+
+
+def attempt(label: str, call: object, *args: object) -> None:
+    try:
+        value = call(*args)  # type: ignore[operator]
+    except UnicodeError as e:
+        print(label, type(e).__name__, ascii(e.encoding), ascii(e.object), e.start, e.end, ascii(e.reason))
+    except OSError as e:
+        print(label, type(e).__name__, e.errno)
+    except Exception as e:
+        print(label, type(e).__name__, ascii(e.args))
+    else:
+        print(label, ascii(sorted(value.items()) if isinstance(value, dict) else value))
+
+
+def sign(value: int) -> int:
+    return (value > 0) - (value < 0)
+
+
+def state(tag: str) -> None:
+    attempt(tag + " conv", locale.localeconv)
+    for name, item in ITEMS:
+        attempt(f"{tag} {name}", locale.nl_langinfo, item)
+    attempt(tag + " query", locale.setlocale, locale.LC_ALL)
+    attempt(tag + " encoding", locale.getencoding)
+    attempt(tag + " gettext", locale.gettext, "caf\xe9 \u20ac")
+    attempt(tag + " dgettext", locale.dgettext, "none", "\xa3")
+    attempt(tag + " dcgettext", locale.dcgettext, "none", "\u20b9", locale.LC_MESSAGES)
+    attempt(tag + " strcoll", lambda: [sign(locale.strcoll(a, b)) for a, b in (("a", "B"), ("\xe9", "f"), ("\u20ac", "z"), ("a", "a"))])
+    attempt(tag + " strxfrm", lambda: sign((locale.strxfrm("\xe9") > locale.strxfrm("f")) - (locale.strxfrm("\xe9") < locale.strxfrm("f"))))
+    attempt(tag + " currency", locale.currency, 1234567.891, True, True)
+    attempt(tag + " format", locale.format_string, "%.3f", 1234567.891, True)
+
+
+state("start")
+for ctype in NAMES:
+    try:
+        locale.setlocale(locale.LC_ALL, ctype)
+    except locale.Error:
+        print(ctype, "not installed")
+        continue
+    state(ctype)
+    for other in NAMES:
+        if other == ctype:
+            continue
+        try:
+            locale.setlocale(locale.LC_ALL, ctype)
+            for category in OTHERS:
+                locale.setlocale(category, other)
+        except locale.Error:
+            continue
+        state(f"{ctype}+{other}")
+
+locale.setlocale(locale.LC_ALL, "C")
+attempt("surrogate gettext", locale.gettext, "\udc80")
+attempt("surrogate setlocale", locale.setlocale, locale.LC_ALL, "\udc80")
+attempt("null setlocale", locale.setlocale, locale.LC_ALL, "a\0b")
+attempt("empty bindtextdomain", locale.bindtextdomain, "", None)
+attempt("bindtextdomain query", locale.bindtextdomain, "nodomain", None)
+attempt("bindtextdomain set", locale.bindtextdomain, "nodomain", "/nonexistent/caf\xe9")
+attempt("bindtextdomain bytes", locale.bindtextdomain, "nodomain", b"/nonexistent/\xff")
+attempt("textdomain query", locale.textdomain, None)
+attempt("textdomain set", locale.textdomain, "caf\xe9")
+attempt("textdomain query 2", locale.textdomain, None)
+attempt("codeset query", locale.bind_textdomain_codeset, "nodomain", None)
+attempt("codeset set", locale.bind_textdomain_codeset, "nodomain", "ISO-8859-15")
+attempt("codeset query 2", locale.bind_textdomain_codeset, "nodomain", None)
+for name in ("en_GB.iso885915", "C.utf8", "C"):
+    try:
+        locale.setlocale(locale.LC_ALL, name)
+    except locale.Error:
+        continue
+    attempt(name + " textdomain query", locale.textdomain, None)
+    attempt(name + " bindtextdomain query", locale.bindtextdomain, "nodomain", None)
+    attempt(name + " gettext high", locale.gettext, "\xff\xfe")

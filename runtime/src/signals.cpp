@@ -164,7 +164,7 @@ void report_wakeup_error(int error) {            // report_wakeup_write_error
     Obj saved = detail::raising();               // PyErr_GetRaisedException ... PyErr_SetRaisedException: what is in flight stays so
     const void* owner = detail::raising_owner();
     try {
-        Ref number = int_from_i64(error), text = str_new(std::strerror(error));
+        Ref number = int_from_i64(error), text = strerror_text(error);
         Ref exc = invoke(Obj::of(exception_class("OSError")), {number.get(), text.get()});   // PyErr_SetFromErrno: errno's own class
         raise(exc.get());
     } catch (const PyError& e) {
@@ -364,7 +364,7 @@ Ref s_strsignal(Args a) {                        // signal_strsignal_impl's thre
     errno = 0;
     const char* text = strsignal(int_of(a.pos(0)));
     if (errno != 0 || text == nullptr || std::strstr(text, "Unknown signal") != nullptr) return none_ref();
-    return str_new(text);
+    return unicode_decode(text, nullptr, nullptr);   // PyUnicode_FromString: UTF-8, strict, whatever the locale's encoding is
 }
 Ref s_siginterrupt(Args a) {                     // (signum, flag): the flags read, SA_RESTART cleared or set, and written back
     int signum = int_of(a.pos(0));
@@ -459,7 +459,7 @@ Ref s_pthread_kill(Args a) {                     // (the id's 64 bits as a C lon
 Ref s_pidfd_send_signal(Args a) {                // (pidfd, signum, flags): siginfo is NULL
     return result(syscall(__NR_pidfd_send_signal, int_of(a.pos(0)), int_of(a.pos(1)), nullptr, int_of(a.pos(2))));
 }
-Ref s_strerror(Args a) { return str_new(std::strerror(int_of(a.pos(0)))); }
+Ref s_strerror(Args a) { return strerror_text(int_of(a.pos(0))); }
 Ref s_monotonic(Args) {                          // PyTime_MonotonicRaw, for _PyDeadline_Init and _PyDeadline_Get: "silently ignore error"
     timespec now{};
     (void)clock_gettime(CLOCK_MONOTONIC, &now);

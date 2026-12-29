@@ -201,6 +201,8 @@ C-7-137_asyncio_runner.py
 C-7-138_asyncio_gather_timeouts_taskgroup.py
 C-7-139_asyncio_queues_locks.py
 C-7-140_asyncio_executor_boundary.py
+C-7-144_locale_text.py
+C-7-145_time_text.py
 C-7-10_files_and_os.py
 C-7-11_process_signals_gc.py
 C-7-12_zlib.py

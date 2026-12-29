@@ -1111,7 +1111,7 @@ constexpr std::int64_t READ_MAX = INT64_MAX;     // _PY_READ_MAX and _PY_WRITE_M
 // PyErr_SetFromErrnoWithFilenameObject: a handler that raises at EINTR goes first (Python/errors.c), then errno's own class
 [[noreturn]] void raise_errno(int code, Obj filename = Obj{}) {
     if (code == EINTR) check_signals();
-    Ref number = int_from_i64(code), text = str_new(std::strerror(code));
+    Ref number = int_from_i64(code), text = strerror_text(code);
     Ref exc = filename.is_unset() ? invoke(Obj::of(exception_class("OSError")), {number.get(), text.get()})
                                   : invoke(Obj::of(exception_class("OSError")), {number.get(), text.get(), filename});
     raise(exc.get());

@@ -787,8 +787,9 @@ int fp_setreadl(struct tok_state* tok, const char* enc) {
      * the end of line.*/
     pos = ftell(tok->fp);
     if (pos == -1 || lseek(fd, (off_t)(pos > 0 ? pos - 1 : pos), SEEK_SET) == (off_t)-1) {
-        Ref number = int_from_i64(errno);            // PyErr_SetFromErrnoWithFilename(PyExc_OSError, NULL)
-        Ref words = str_new(std::strerror(errno));
+        const int error = errno;
+        Ref number = int_from_i64(error);            // PyErr_SetFromErrnoWithFilename(PyExc_OSError, NULL)
+        Ref words = strerror_text(error);
         set_error("OSError", {number.get(), words.get()});
         return 0;
     }
@@ -1003,8 +1004,9 @@ struct tok_state* _PyTokenizer_FromFile(FILE* fp, const char* enc, const char* /
 FILE* fdopen_borrow(int fd) {
     fd = fcntl(fd, F_DUPFD_CLOEXEC, 0);              // _Py_dup: a copy that a child does not inherit
     if (fd < 0) {
-        Ref number = int_from_i64(errno);
-        Ref words = str_new(std::strerror(errno));
+        const int error = errno;
+        Ref number = int_from_i64(error);
+        Ref words = strerror_text(error);
         set_error("OSError", {number.get(), words.get()});
         return NULL;
     }

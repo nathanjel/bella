@@ -1,0 +1,190 @@
+# mypy: ignore-errors
+import _locale
+import datetime
+import locale
+import os
+import select
+import signal
+import socket
+import sys
+import time
+import types
+
+
+def show(label, fn, *args):
+    try:
+        value = fn(*args)
+    except (UnicodeDecodeError, UnicodeEncodeError) as e:
+        print(label, type(e).__name__, e.encoding, ascii(e.object), e.start, e.end, ascii(e.reason))
+    except Exception as e:
+        print(label, type(e).__name__, ascii(e.args))
+    else:
+        print(label, ascii(list(value.items()) if isinstance(value, dict) else value))
+
+
+def categories(other):
+    items = ["ABDAY_" + str(i) for i in range(1, 8)] + ["DAY_" + str(i) for i in range(1, 8)]
+    items += ["ABMON_" + str(i) for i in range(1, 13)] + ["MON_" + str(i) for i in range(1, 13)]
+    items += "ALT_DIGITS AM_STR CODESET CRNCYSTR D_FMT D_T_FMT ERA ERA_D_FMT ERA_D_T_FMT ERA_T_FMT".split()
+    items += "NOEXPR PM_STR RADIXCHAR THOUSEP T_FMT T_FMT_AMPM YESEXPR _DATE_FMT".split()
+    for category in (locale.LC_CTYPE, locale.LC_MONETARY, locale.LC_NUMERIC, locale.LC_TIME, locale.LC_MESSAGES, locale.LC_COLLATE):
+        print(category, locale.setlocale(category, other))
+        show("conv", locale.localeconv)
+        print(locale.setlocale(locale.LC_CTYPE))
+        for key in items:
+            show(key, locale.nl_langinfo, getattr(_locale, key))
+            print(locale.setlocale(locale.LC_CTYPE))
+        locale.setlocale(category, setting)
+
+
+class Index(float):
+    def __index__(self):
+        print("index", int(self))
+        return int(self)
+
+
+class Plain(float):
+    pass
+
+
+def arguments():
+    for obj in (Index(1), Index(locale.CODESET), Plain(0), 1.5, 1 << 100):
+        show("set", _locale.setlocale, obj)
+        show("item", locale.nl_langinfo, obj)
+        show("dc", locale.dcgettext, None, "word", obj)
+        show("order", locale.dcgettext, None, "bad\0", obj)
+    for path in (b'a\xffz', b'a\xe2\x82', b'a\xe2\x82z', b'\xed\xa0\x80', b'\xf4\x90\x80\x80', b'\xf8\x88\x80\x80\x80', b'A\xc3\xa9\xff'):
+        show("path", locale.bindtextdomain, "sample", path)
+        show("query", locale.bindtextdomain, "sample", None)
+    for size in (126, 127, 128, 129, 512):
+        for tail in (b"", b"\xc3\xa9", b"\xc3\xa9\xff"):
+            show("boundary", locale.bindtextdomain, "sample", b"a" * size + tail)
+    show("set", locale.bind_textdomain_codeset, "sample", "é")
+    for name in ("C", "C.UTF-8"):
+        locale.setlocale(locale.LC_CTYPE, name)
+        show("query", locale.bind_textdomain_codeset, "sample", None)
+
+
+def fields(m):
+    print(getattr(m, "timezone", None), getattr(m, "altzone", None), getattr(m, "daylight", None), ascii(getattr(m, "tzname", None)))
+
+
+def zone(path, replacement):
+    os.environ["TZ"] = ":" + path
+    if replacement == "module":
+        m = types.ModuleType("time")
+        m.tzname = ("before",)
+        sys.modules["time"] = m
+    elif replacement == "none":
+        sys.modules["time"] = None
+    elif replacement == "object":
+        sys.modules["time"] = 42
+    elif replacement == "missing":
+        del sys.modules["time"]
+    try:
+        show("set", time.tzset)
+        fields(time)
+        fields(sys.modules.get("time"))
+        print(time is sys.modules.get("time"))
+    finally:
+        sys.modules["time"] = time
+    year = (365 * 24 + 6) * 3600
+    for stamp in (0, int(time.time()) // year * year + year // 2):
+        local = time.localtime(stamp)
+        print(ascii(local.tm_zone), local.tm_gmtoff)
+        show("format", time.strftime, "%Z", local)
+        dt = datetime.datetime.fromtimestamp(stamp, datetime.timezone.utc)
+        show("datetime", lambda: dt.astimezone().tzname())
+    os.environ["TZ"] = "UTC0"
+    show("reset", time.tzset)
+    fields(time)
+
+
+def formats():
+    tm = time.gmtime(0)
+    for width in (1023, 1024, 2047, 2048, 3000, 4095, 4096):
+        part = "%" + str(width) + "Y"
+        for prefix in ("abc" + part, "abc%9999Y", "", part):
+            for sep in ("é", "\0", "\udc80literal"):
+                print(width, ascii(sep), len(time.strftime(prefix + sep + part, tm)))
+    for z in ("", None, 5, "A\0B", "\udc80", "é", "🍄"):
+        value = time.struct_time((2020, 1, 1, 0, 0, 0, 1, 1, 0, z, 0))
+        for fmt in ("%Z", "%Y"):
+            show("zone", time.strftime, fmt, value)
+    for value in (None, (), (2020, 13, 1, 0, 0, 0, 0, 0, 0)):
+        show("bad", time.strftime, "%Z", value)
+
+
+def errors():
+    for i in [*range(-1, 141), -2147483648, 2147483647]:
+        show(i, os.strerror, i)
+    for i in range(66):
+        show(i, signal.strsignal, i)
+    for fn in (open, os.stat):
+        try:
+            fn("/nonexistent/bella_locale_text")
+        except OSError as e:
+            print(type(e).__name__, e.errno, ascii(e.strerror), e.strerror == os.strerror(e.errno))
+    show("close", os.close, -1)
+    show("gai", socket.getaddrinfo, "invalid", None, 0, 0, 0, socket.AI_NUMERICHOST)
+    show("clock", time.clock_gettime, -1000000)
+    show("gmtime", time.gmtime, 2**61)
+    show("select", select.poll().modify, 5, 1)
+    show("timer", signal.getitimer, 100)
+    show("overflow", pow, 2.0, 1024)
+
+
+def handler(sig, frame):
+    raise LookupError("handler")
+
+
+mode, setting = sys.argv[1:3]
+locale.setlocale(locale.LC_ALL, setting)
+if mode == "categories":
+    categories(sys.argv[3])
+elif mode == "args":
+    arguments()
+elif mode == "catalog":
+    locale.bindtextdomain("sample", sys.argv[3])
+    locale.textdomain("sample")
+    for domain in (None, "sample"):
+        for category in (locale.LC_TIME, locale.LC_MESSAGES, locale.LC_ALL):
+            show("catalog", locale.dcgettext, domain, "word", category)
+    # LC_CTYPE stays put, but a different catalog can change strerror_r's result.
+    show("before", os.strerror, 2)
+    locale.bindtextdomain("libc", sys.argv[3])
+    show("after", os.strerror, 2)
+elif mode == "zone":
+    zone(sys.argv[3], sys.argv[4])
+elif mode == "formats":
+    formats()
+elif mode == "errors":
+    errors()
+else:
+    locale.setlocale(locale.LC_MONETARY, "C.UTF-8")
+    locale.setlocale(locale.LC_TIME, "C.UTF-8")
+    os.environ["BELLA_TEST_LOCALE"] = mode
+    if mode == "wide":
+        for fmt in ("%a", "%b", "%c", "%d"):
+            show(fmt, lambda: [ord(x) for x in time.strftime(fmt, time.gmtime(0))])
+    elif mode == "gmtime":
+        for n in (1, 2):
+            signal.strsignal(n)
+            try:
+                time.gmtime(12345)
+            except OSError as exc:
+                print(n, exc.errno)
+    elif mode in ("msg", "interrupt"):
+        if mode == "msg":
+            errors()
+            show("host", socket.gethostbyname_ex, "127.0.0.1")
+        else:
+            signal.signal(signal.SIGUSR1, handler)
+        show("text", locale.textdomain, "sample")
+        show("bind", locale.bindtextdomain, "sample", None)
+    else:
+        show("conv", locale.localeconv)
+        print(locale.getencoding())
+        for item in (locale.CRNCYSTR, locale.ERA, locale.ALT_DIGITS):
+            show(item, locale.nl_langinfo, item)
+            print(locale.getencoding())
