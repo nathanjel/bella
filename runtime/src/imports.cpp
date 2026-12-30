@@ -29,6 +29,7 @@ void fill_interpreters(Module*);                  // runtime/src/interpreters.cp
 namespace prelude_itertools { Ref module_body(Module* m); }   // runtime/prelude/itertools.py
 namespace prelude_operator { Ref module_body(Module* m); }    // runtime/prelude/_operator.py
 namespace prelude_thread { Ref module_body(Module* m); }      // runtime/prelude/_thread.py
+void put_deque_methods(Dict* ns);   // deque.cpp
 namespace prelude_collections { Ref module_body(Module* m); } // runtime/prelude/_collections.py
 namespace prelude_string { Ref module_body(Module* m); }      // runtime/prelude/_string.py
 namespace prelude_stat { Ref module_body(Module* m); }        // runtime/prelude/_stat.py
@@ -60,6 +61,7 @@ namespace prelude_sha3 { Ref module_body(Module* m); }        // runtime/prelude
 namespace prelude_blake2 { Ref module_body(Module* m); }      // runtime/prelude/_blake2.py
 namespace prelude_hmac { Ref module_body(Module* m); }        // runtime/prelude/_hmac.py
 namespace prelude_csv { Ref module_body(Module* m); }         // runtime/prelude/_csv.py
+void put_context_methods(Module* ns);   // context.cpp
 namespace prelude_contextvars { Ref module_body(Module* m); }   // runtime/prelude/_contextvars.py
 namespace prelude_bisect { Ref module_body(Module* m); }      // runtime/prelude/_bisect.py
 namespace prelude_random { Ref module_body(Module* m); }      // runtime/prelude/_random.py
@@ -1060,8 +1062,10 @@ void fill_in_python(Module* m, const char* name, const char* types_module, Ref (
         Ref b = own(new Builtin(primitive, fn));
         dict_set(ns->dict, Obj::of(N(primitive)), b.get());
     }
+    if (body == prelude_collections::module_body) put_deque_methods(ns->dict);
     if (body == prelude_itertools::module_body) put_itertools_types(ns->dict);
     body(ns);
+    if (body == prelude_contextvars::module_body) put_context_methods(ns);
     if (Obj intr = dict_get(ns->dict, Obj::of(BELLA_NAME("__intrinsics__"))); !intr.is_unset())   // what the runtime calls by name, not the module's
         for (Obj n : static_cast<List*>(intr.object())->items) dict_set(intrinsics(), n, dict_get(ns->dict, n));
     if (Obj hidden = dict_get(ns->dict, Obj::of(BELLA_NAME("__hidden_classes__"))); !hidden.is_unset())   // a C type of no module's namespace
@@ -1319,6 +1323,8 @@ void fill_collections(Module* m) {               // its types are named for `col
                     {"_held_once", i_held_once}, {"_tuple_set", i_tuple_set}});
     auto cls = [&](const char* n) { return static_cast<ClassObject*>(dict_get(m->dict, Obj::of(N(n))).object()); };
     cls("deque")->sequence_slots = true;
+    for (const char* name : {"__len__", "append", "popleft"})
+        static_cast<Builtin*>(cls("deque")->attrs.find(N(name))->object())->owner = cls("deque");
     auto member = [](ClassObject* c, const char* name, Ref (*get)(Obj), void (*set)(Obj, Obj)) {
         auto* g = new GetSet(name, c, get, set);
         g->cls = types().member_descriptor;
@@ -1540,9 +1546,20 @@ void fill_struct(Module* m) {
                     {"_float_pack", i_float_pack}, {"_float_unpack", i_float_unpack}, {"_as_c_complex", i_as_c_complex},
                     {"_warn", i_bella_import_warning}});
 }
+// time.cpp
+Ref time_time(Obj, Args), time_time_ns(Obj, Args);
+Ref time_monotonic(Obj, Args), time_monotonic_ns(Obj, Args);
+Ref time_perf_counter(Obj, Args), time_perf_counter_ns(Obj, Args);
+Ref time_process_time(Obj, Args), time_process_time_ns(Obj, Args);
+Ref time_thread_time(Obj, Args), time_thread_time_ns(Obj, Args);
 void fill_time(Module* m) {
     fill_in_python(m, "time", "time", prelude_time::module_body,
                    {{"_import_module_attr", i_import_module_attr},
+                    {"time", time_time}, {"time_ns", time_time_ns},
+                    {"monotonic", time_monotonic}, {"monotonic_ns", time_monotonic_ns},
+                    {"perf_counter", time_perf_counter}, {"perf_counter_ns", time_perf_counter_ns},
+                    {"process_time", time_process_time}, {"process_time_ns", time_process_time_ns},
+                    {"thread_time", time_thread_time}, {"thread_time_ns", time_thread_time_ns},
                     {"_bella_refuse", i_bella_refuse}, {"_bella_bootstrap", i_bella_bootstrap}, {"_tp_name", i_tp_name}, {"_structseq", i_structseq},
                     {"_sys", i_posix_sys}, {"_warn", i_bella_import_warning}});
 }
@@ -1554,9 +1571,11 @@ void fill_math_integer(Module* m) {
     dict_set(m->dict, Obj::of(BELLA_NAME("__name__")), own_name.get());
     fill_in_python(m, "math.integer", "math.integer", prelude_math_integer::module_body, {{"_tp_name", i_tp_name}});
 }
+Ref math_ulp(Obj, Args);   // libm.cpp
 void fill_math(Module* m) {                      // math_exec: the module, then math.integer's six functions and the submodule itself
     fill_in_python(m, "math", "math", prelude_math::module_body,
                    {{"_tp_name", i_tp_name}, {"_libm", i_libm}, {"_float_pack", i_float_pack}, {"_float_unpack", i_float_unpack},
+                    {"ulp", math_ulp},
                     {"_keyword_suggestion", i_keyword_suggestion}});
     // math_exec: PyImport_ImportModule("_math_integer"), the built-in module's own name, so sys.modules has it under that
     // name too; its six functions; and the module as math.integer, in sys.modules and in math

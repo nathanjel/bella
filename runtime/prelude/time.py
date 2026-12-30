@@ -1,5 +1,5 @@
-"""time, in Python (Modules/timemodule.c and Python/pytime.c) over posix.cpp's calls: the clocks and their float and nanosecond
-forms, sleep, gmtime, localtime, mktime, strftime, asctime, ctime, strptime through _strptime, struct_time, tzset and the library's
+"""time, in Python (Modules/timemodule.c and Python/pytime.c) over posix.cpp's calls and time.cpp's clocks:
+sleep, gmtime, localtime, mktime, strftime, asctime, ctime, strptime through _strptime, struct_time, tzset and the library's
 timezone, altzone, daylight and tzname, get_clock_info, the CLOCK_* constants. Each conversion is the C's: a timestamp floors to a
 time_t with its messages, a sleep rounds its nanoseconds up, a float of nanoseconds is exact where it can be."""
 
@@ -41,6 +41,17 @@ except NameError:
     _bella_refuse: Callable[..., Any] = _missing
     _bella_bootstrap: Callable[..., Any] = _missing
     _structseq: Callable[..., Any] = _missing
+    # time.cpp supplies these METH_NOARGS functions.
+    time: Callable[[], float] = _missing
+    time_ns: Callable[[], int] = _missing
+    monotonic: Callable[[], float] = _missing
+    monotonic_ns: Callable[[], int] = _missing
+    perf_counter: Callable[[], float] = _missing
+    perf_counter_ns: Callable[[], int] = _missing
+    process_time: Callable[[], float] = _missing
+    process_time_ns: Callable[[], int] = _missing
+    thread_time: Callable[[], float] = _missing
+    thread_time_ns: Callable[[], int] = _missing
     _sys: Callable[..., Any] = _missing
     _warn: Callable[..., Any] = _missing
 
@@ -126,12 +137,6 @@ def _seconds_to_ns(value: object, round_up: bool) -> int:   # _PyTime_FromSecond
     return int(d)
 
 
-def _ns_to_seconds(ns: int) -> float:            # PyTime_AsSecondsDouble
-    if ns % _SEC_TO_NS == 0:
-        return float(ns // _SEC_TO_NS)
-    return ns / 1e9
-
-
 def _clock_ns(clk_id: int) -> int:               # a clock's reading in nanoseconds (_PyTime_FromTimespec)
     result = _sys("clock_gettime", clk_id)
     if type(result) is int:
@@ -197,89 +202,6 @@ def _one(name: str, args: tuple[object, ...], kwds: dict[str, object]) -> object
 
 
 # ---- the clocks -------------------------------------------------------------------------------------------------------------
-
-def time(*args: object, **kwds: object) -> float:
-    """time() -> floating-point number
-
-Return the current time in seconds since the Epoch.
-Fractions of a second may be present if the system clock provides them."""
-    _noargs("time", args, kwds)
-    return _ns_to_seconds(_clock_ns(CLOCK_REALTIME))
-
-
-def time_ns(*args: object, **kwds: object) -> int:
-    """time_ns() -> int
-
-Return the current time in nanoseconds since the Epoch."""
-    _noargs("time_ns", args, kwds)
-    return _clock_ns(CLOCK_REALTIME)
-
-
-def monotonic(*args: object, **kwds: object) -> float:
-    """monotonic() -> float
-
-Monotonic clock, cannot go backward."""
-    _noargs("monotonic", args, kwds)
-    return _ns_to_seconds(_clock_ns(CLOCK_MONOTONIC))
-
-
-def monotonic_ns(*args: object, **kwds: object) -> int:
-    """monotonic_ns() -> int
-
-Monotonic clock, cannot go backward, as nanoseconds."""
-    _noargs("monotonic_ns", args, kwds)
-    return _clock_ns(CLOCK_MONOTONIC)
-
-
-def perf_counter(*args: object, **kwds: object) -> float:
-    """perf_counter() -> float
-
-Performance counter for benchmarking."""
-    _noargs("perf_counter", args, kwds)
-    return _ns_to_seconds(_clock_ns(CLOCK_MONOTONIC))
-
-
-def perf_counter_ns(*args: object, **kwds: object) -> int:
-    """perf_counter_ns() -> int
-
-Performance counter for benchmarking as nanoseconds."""
-    _noargs("perf_counter_ns", args, kwds)
-    return _clock_ns(CLOCK_MONOTONIC)
-
-
-def process_time(*args: object, **kwds: object) -> float:
-    """process_time() -> float
-
-Process time for profiling: sum of the kernel and user-space CPU time."""
-    _noargs("process_time", args, kwds)
-    return _ns_to_seconds(_clock_ns(CLOCK_PROCESS_CPUTIME_ID))
-
-
-def process_time_ns(*args: object, **kwds: object) -> int:
-    """process_time() -> int
-
-Process time for profiling as nanoseconds:
-sum of the kernel and user-space CPU time."""
-    _noargs("process_time_ns", args, kwds)
-    return _clock_ns(CLOCK_PROCESS_CPUTIME_ID)
-
-
-def thread_time(*args: object, **kwds: object) -> float:
-    """thread_time() -> float
-
-Thread time for profiling: sum of the kernel and user-space CPU time."""
-    _noargs("thread_time", args, kwds)
-    return _ns_to_seconds(_clock_ns(CLOCK_THREAD_CPUTIME_ID))
-
-
-def thread_time_ns(*args: object, **kwds: object) -> int:
-    """thread_time() -> int
-
-Thread time for profiling as nanoseconds:
-sum of the kernel and user-space CPU time."""
-    _noargs("thread_time_ns", args, kwds)
-    return _clock_ns(CLOCK_THREAD_CPUTIME_ID)
-
 
 def clock_gettime(*args: object, **kwds: object) -> float:
     """Return the time of the specified clock clk_id as a float."""

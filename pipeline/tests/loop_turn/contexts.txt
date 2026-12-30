@@ -1,0 +1,66 @@
+import asyncio
+import contextvars
+import traceback
+
+var = contextvars.ContextVar("v", default=-1)
+marker = object()
+
+def attempt(fn, *args, **kw):
+    try:
+        result = fn(*args, **kw)
+        print("returned", result is marker, type(result).__name__, var.get())
+    except BaseException as e:
+        print(type(e).__name__, [f.name for f in traceback.extract_tb(e.__traceback__)], var.get())
+
+class Callback:
+    def call(self, level, *args, fail, **kw):
+        print(level, var.get(), args, list(kw.items()))
+        token = var.set(level)
+        copy = contextvars.copy_context()
+        print(copy[var], copy.run(var.get))
+        try:
+            if level:
+                return copy.run(self.call, level - 1, *args, fail=fail, **kw)
+            if fail:
+                raise fail
+            return marker
+        finally:
+            print("leaving", level, var.get())
+            var.reset(token)
+            print("reset", var.get(), copy[var])
+
+def check():
+    ctx = contextvars.Context()
+    callback = Callback().call
+    for level in range(6):
+        for fail in (None, ValueError, BaseException):
+            attempt(ctx.run, callback, level, *range(level), fail=fail, func=1, ctx=2)
+            print("outside", var.get(), var in ctx)
+    for count in range(3):
+        for kw in ({}, {"x": 1}):
+            attempt(contextvars.copy_context, *range(count), **kw)
+            attempt(ctx.run, *range(count), **kw)
+    attempt(contextvars.Context.run)
+    attempt(contextvars.Context.run, None, int)
+    attempt(ctx.run, ctx.run, int)
+    attempt(ctx.run, contextvars.Context().run, ctx.run, int)
+    attempt(ctx.run, var.set, 99)
+    print("persisted", ctx[var], ctx.run(var.get), var.get())
+    attempt(ctx.run, callback, 0, fail=None)
+    print("after reset", ctx[var], var.get())
+    attempt(ctx.run, lambda **kw: print(list(kw.items())), self=1, callable=2)
+
+async def step():
+    token = var.set(42)
+    check()
+    await asyncio.sleep(0)
+    print("resumed", var.get())
+    check()
+    var.reset(token)
+
+check()
+root = var.set(11)
+asyncio.run(step())
+print("caller", var.get())
+var.reset(root)
+print("end", var.get())

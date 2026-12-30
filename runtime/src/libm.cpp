@@ -62,6 +62,19 @@ Ref pair(double r, int err) {
 }
 }  // namespace
 
+// Modules/mathmodule.c, math_ulp_impl. float_as_double reads a float (including
+// a subtype) directly, then tries __float__ and __index__ as the clinic does.
+Ref math_ulp(Obj, Args a) {
+    if (a.npos != 1 || a.nkw) onearg(a, "math.ulp");
+    double x = float_as_double(a.pos(0));
+    if (std::isnan(x)) return float_ref(x);
+    x = std::fabs(x);
+    if (std::isinf(x)) return float_ref(x);
+    double next = std::nextafter(x, INFINITY);
+    if (std::isinf(next)) return float_ref(x - std::nextafter(x, -INFINITY));
+    return float_ref(next - x);
+}
+
 // _libm(name, *floats) -> (result, errno): the library's function by name; ldexp takes (x, int), frexp answers ((m, e), errno),
 // modf ((fraction, integral), errno), fma takes three
 Ref i_libm(Obj, Args a) {

@@ -1,0 +1,58 @@
+import math
+import struct
+import warnings
+
+class Float(float):
+    def __float__(self):
+        raise AssertionError
+
+class Real:
+    def __init__(self, value):
+        self.value = value
+
+    def __float__(self):
+        if self.value is None:
+            raise LookupError
+        return self.value
+
+    def __index__(self):
+        return 2
+
+class Index:
+    def __init__(self, value):
+        self.value = value
+
+    def __index__(self):
+        if self.value is None:
+            raise ArithmeticError
+        return self.value
+
+class NoFloat(Index):
+    __float__ = None
+
+def show(*args, **kw):
+    try:
+        result = math.ulp(*args, **kw)
+        print(type(result).__name__, result.hex())
+    except BaseException as error:
+        print(type(error).__name__)
+
+print(math.ulp.__name__, math.ulp.__module__, math.ulp.__self__ is math)
+for exponent in [0, 1, 2, 1022, 1023, 1024, 2045, 2046, 2047] + list(range(3, 2045, 13)):
+    for fraction in (0, 1, 1 << 51, (1 << 52) - 1):
+        for sign in (0, 1):
+            bits = sign << 63 | exponent << 52 | fraction
+            show(struct.unpack(">d", bits.to_bytes(8, "big"))[0])
+for value in (True, False, 0, -1, 2**1024, None, "1", b"2", 1j, object(),
+              Float(-8), Real(3.0), Real(None), Real(3), Index(3), Index(None),
+              Index(1.0), Index(2**1024), NoFloat(4)):
+    show(value)
+for action in ("always", "error"):
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter(action)
+        for value in (Real(Float(42)), Index(True)):
+            show(value)
+        print([w.category.__name__ for w in caught])
+for count in range(5):
+    for keywords in ({}, {"x": 1}, {"a": 0}, {"x": 1, "other": 2}):
+        show(*([Real(None)] * count), **keywords)

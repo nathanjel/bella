@@ -22,6 +22,7 @@ except NameError:
     def _missing(*args: object) -> Any:
         raise ImportError("this file needs the runtime's primitives")
 
+    copy_context: Callable[[], Context] = _missing   # native in context.cpp
     _bella_new_instance = object.__new__
     _bella_refuse: Callable[..., Any] = _missing
 
@@ -203,15 +204,6 @@ The result is returned as a list of 2-tuples (variable, value)."""
         _no_args("Context.copy", args, kwds)
         return _context_from_vars(self._vars)
 
-    def run(self, *args: object, **kwds: object) -> object:   # context_run: _PyContext_Enter, the call, _PyContext_Exit
-        if len(args) < 1:
-            raise TypeError("run() missing 1 required positional argument")
-        _enter(self)
-        try:
-            return args[0](*args[1:], **kwds)  # type: ignore[operator]
-        finally:
-            _exit(self)
-
 
 def _vars_equal(a: dict[ContextVar, object], b: dict[ContextVar, object]) -> bool:   # _PyHamt_Eq
     if len(a) != len(b):
@@ -248,31 +240,6 @@ def _get() -> Context:                           # context_get
     if _current is None:
         _current = _context_from_vars(_Vars())
     return _current
-
-
-def _enter(ctx: Context) -> None:                # _PyContext_Enter
-    global _current
-    if ctx._entered:
-        raise RuntimeError("cannot enter context: " + _repr_text(ctx) + " is already entered")
-    ctx._entered = True
-    ctx._prev = _current
-    _current = ctx
-
-
-def _exit(ctx: Context) -> None:                 # _PyContext_Exit
-    global _current
-    if not ctx._entered:
-        raise RuntimeError("cannot exit context: " + _repr_text(ctx) + " has not been entered")
-    if _current is not ctx:
-        raise RuntimeError("cannot exit context: thread state references a different context object")
-    _current = ctx._prev
-    ctx._prev = None
-    ctx._entered = False
-
-
-def copy_context(*args: object, **kwds: object) -> Context:   # PyContext_CopyCurrent
-    _no_args("_contextvars.copy_context", args, kwds)
-    return _context_from_vars(_get()._vars)
 
 
 class ContextVar:

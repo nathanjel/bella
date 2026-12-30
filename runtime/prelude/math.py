@@ -1,7 +1,7 @@
 """math, in Python (Modules/mathmodule.c) over the C library's functions (libm.cpp's `_libm`, answering the result and errno): the
 wrappers math_1, math_1a and math_2 with their error rules and messages, CPython's own gamma, lgamma, sinpi, remainder, log, log2 and
 log10, fsum (Shewchuk), hypot and dist (the double-length vector norm), sumprod (triple length), pow's special cases, nextafter with
-steps, ulp, isclose, prod, floor, ceil and trunc through the special methods, ldexp, frexp, modf, the constants. comb, factorial, gcd,
+steps, isclose, prod, floor, ceil and trunc through the special methods, ldexp, frexp, modf, the constants. comb, factorial, gcd,
 isqrt, lcm and perm are math.integer's (runtime/prelude/_math_integer.py), set by the runtime when the module is made."""
 
 __all__ = ["acos", "acosh", "asin", "asinh", "atan", "atan2", "atanh", "cbrt", "ceil", "copysign", "cos", "cosh", "degrees", "dist", "e",
@@ -30,6 +30,7 @@ except NameError:
     def _missing(*args: object) -> Any:
         raise ImportError("this file needs the runtime's primitives")
 
+    ulp: Callable[[object], float] = _missing    # native in libm.cpp
     _libm: Callable[..., Any] = _missing
     _float_pack: Callable[..., bytes] = _missing
     _float_unpack: Callable[..., float] = _missing
@@ -1113,7 +1114,7 @@ def _long_to_double(v: object) -> float | None:  # PyLong_AsDouble, None where i
         return None
 
 
-# ---- isclose, prod, nextafter, ulp ----------------------------------------------------------------------------------------------
+# ---- isclose, prod, nextafter ----------------------------------------------------------------------------------------------
 
 def isclose(*args: object, **kwds: object) -> bool:
     """Determine whether two floating-point numbers are close in value.
@@ -1238,18 +1239,3 @@ an integer.  Raises ValueError if steps is negative."""
 
 def _bits_float(bits: int) -> float:
     return _float_unpack(int.to_bytes(bits & (2**64 - 1), 8, "little"), True)  # type: ignore[no-any-return]
-
-
-def ulp(*args: object, **kwds: object) -> float:
-    """Return the value of the least significant bit of the float x."""
-    x = _clinic_double(_one("ulp", args, kwds))
-    if _isnan(x):
-        return x
-    x = abs(x)
-    if _isinf(x):
-        return x
-    x2 = _c("nextafter", x, _INF)
-    if _isinf(x2):
-        x2 = _c("nextafter", x, -_INF)
-        return x - x2
-    return x2 - x

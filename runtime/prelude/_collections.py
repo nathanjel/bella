@@ -53,6 +53,10 @@ except NameError:
     def _missing(*args: object) -> Any:
         raise ImportError("this file needs the runtime's primitives")
 
+    # deque.cpp supplies these unbound descriptors to the class and its helpers.
+    _d_size: Callable[[object], int] = _missing
+    _d_append: Callable[[object, object], None] = _missing
+    _d_popleft: Callable[[object], object] = _missing
     _bella_new_instance: Callable[..., Any] = _missing
     _bella_state_set = object.__setattr__
     _bella_state_get = getattr
@@ -197,10 +201,6 @@ def _wrapper(args: tuple[object, ...], kwds: dict[str, object], cls: type, name:
 
 # ---- the deque's own operations, on its list
 
-def _d_size(self: object) -> int:
-    return len(self._a_items) - self._b_start  # type: ignore[attr-defined]
-
-
 def _d_at(self: object, index: int) -> object:   # from the left
     return self._a_items[len(self._a_items) - 1 - index]  # type: ignore[attr-defined]
 
@@ -224,25 +224,6 @@ def _d_popright(self: object) -> object:         # deque_pop_impl
         self._b_start = 0  # type: ignore[attr-defined]
     self._d_state += 1  # type: ignore[attr-defined]
     return item
-
-
-def _d_popleft(self: object) -> object:          # deque_popleft_impl
-    items = self._a_items  # type: ignore[attr-defined]
-    if self._b_start == len(items):  # type: ignore[attr-defined]
-        raise IndexError("pop from an empty deque")
-    item = items.pop()
-    self._d_state += 1  # type: ignore[attr-defined]
-    return item
-
-
-def _d_append(self: object, item: object) -> None:   # deque_append_lock_held
-    _d_right_cell(self)
-    self._b_start -= 1  # type: ignore[attr-defined]
-    self._a_items[self._b_start] = item  # type: ignore[attr-defined]
-    if self._c_maxlen >= 0 and _d_size(self) > self._c_maxlen:  # type: ignore[attr-defined]
-        _d_popleft(self)
-    else:
-        self._d_state += 1  # type: ignore[attr-defined]
 
 
 def _d_appendleft(self: object, item: object) -> None:   # deque_appendleft_lock_held
@@ -468,9 +449,7 @@ class deque:
         if given_iterable:
             _d_extend(self, iterable)
 
-    def append(*args: object, **kwds: object) -> None:
-        item = _one(args, kwds, deque, "append", "deque")
-        _d_append(args[0], item)
+    append = _d_append
 
     def appendleft(*args: object, **kwds: object) -> None:
         item = _one(args, kwds, deque, "appendleft", "deque")
@@ -488,9 +467,7 @@ class deque:
         _noargs(args, kwds, deque, "pop", "deque")
         return _d_popright(args[0])
 
-    def popleft(*args: object, **kwds: object) -> object:
-        _noargs(args, kwds, deque, "popleft", "deque")
-        return _d_popleft(args[0])
+    popleft = _d_popleft
 
     def clear(*args: object, **kwds: object) -> None:
         _noargs(args, kwds, deque, "clear", "deque")
@@ -594,9 +571,7 @@ class deque:
                 return
         raise ValueError("deque.remove(x): x not in deque")
 
-    def __len__(*args: object, **kwds: object) -> int:
-        _wrapper(args, kwds, deque, "__len__", 0)
-        return _d_size(args[0])
+    __len__ = _d_size
 
     def __iter__(*args: object, **kwds: object) -> object:
         _wrapper(args, kwds, deque, "__iter__", 0)

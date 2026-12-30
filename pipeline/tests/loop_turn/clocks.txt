@@ -1,0 +1,27 @@
+import time
+
+for name, clock_id in (("monotonic", time.CLOCK_MONOTONIC),
+                       ("perf_counter", time.CLOCK_MONOTONIC),
+                       ("time", time.CLOCK_REALTIME),
+                       ("process_time", time.CLOCK_PROCESS_CPUTIME_ID),
+                       ("thread_time", time.CLOCK_THREAD_CPUTIME_ID)):
+    info = time.get_clock_info(name)
+    print(name, info.implementation, info.monotonic, info.adjustable, info.resolution.hex())
+    for suffix in ("", "_ns"):
+        read = getattr(time, name + suffix)
+        print(read.__name__, read.__module__, read.__self__ is time)
+        for count in range(4):
+            for keywords in ({}, {"x": 1}, {"a": 1, "b": 2}):
+                try:
+                    result = read(*([None] * count), **keywords)
+                    print(count, len(keywords), type(result).__name__)
+                except BaseException as error:
+                    print(count, len(keywords), type(error).__name__)
+        before = time.clock_gettime_ns(clock_id)
+        values = [read() for _ in range(128)]
+        after = time.clock_gettime_ns(clock_id)
+        if not suffix:
+            before, after = before / 1e9, after / 1e9
+        print(before <= min(values), max(values) <= after)
+        if info.monotonic:
+            print(all(a <= b for a, b in zip(values, values[1:], strict=False)))
