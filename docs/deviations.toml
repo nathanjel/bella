@@ -5,6 +5,9 @@
 # expires = the phase in which a temporary deviation ends, if any.
 
 [deviations.D-01]
+reference = "open"
+measured = "CPython 3.15.2"
+cites = ["Language Reference 3.15.2, Data model, Objects, values and types", "Library Reference 3.15.2, Built-in functions, Built-in functions"]
 summary = "id() returns a number of the runtime's own that differs from CPython's and may be reused differently: an object's is taken from its address, and a value held without an object (a small int, a float in the value) has the number its value gives, so two such equal values have one id (D-03)"
 status = "accepted"
 decision = 1
@@ -12,12 +15,18 @@ lint = "yes"
 observable = "unobservable in value; identity relationships are preserved up to a consistent renaming within one run"
 
 [deviations.D-02]
+reference = "open"
+measured = "CPython 3.15.2"
+cites = ["Library Reference 3.15.2, Built-in functions, Built-in functions", "Language Reference 3.15.2, Data model, Basic customization", "Language Reference 3.15.2, Data model, Objects, values and types"]
 summary = "default __repr__ prints a different address after 'at 0x'"
 status = "accepted"
 decision = 1
 lint = "yes"
 
 [deviations.D-03]
+reference = "open"
+measured = "CPython 3.15.2"
+cites = ["Language Reference 3.15.2, Data model, Objects, values and types", "Language Reference 3.15.2, Expressions, Literals and object identity", "Library Reference 3.15.2, io, Buffered streams"]
 summary = "`is` between equal immutable values may differ from CPython's in either direction: equal small-integer immediates and equal interned strings are identical more often, and so, in a build that holds floats in the value (`BELLA_FLOAT_WORDS`), are equal floats of ordinary size (0.0, and those of magnitude from 2^-255 to below 2^257, but 2^-255 itself); a library function may give back the object it was given where CPython's makes an equal new one, or the other way. Constants are folded and merged as CPython's compiler folds and merges them (a tuple of constants, an operation on constants, a module's equal constants), so they are one object where CPython's are; that is not promised, as CPython does not promise it. Identity only: values, hashes and the calls made into the program's own code agree. An `is` counts wherever it stands, in a library's code as in the program's: where an identity difference changes another observable, it is a defect, not this deviation, unless the program brought it about with an equal value of its own where a library compares its own object by identity (an equal literal for `argparse.SUPPRESS` or `optparse.SUPPRESS_USAGE`), which this deviation covers"
 status = "accepted"
 decision = 1
@@ -25,12 +34,19 @@ lint = "partial"
 note = "The language reference leaves it to the implementation (Data model, 3.1: \"should not be relied upon\"); CPython's compiler warns only where an operand of `is` or `is not` is a literal other than None, True, False and Ellipsis, or a tuple of constants (`check_is_arg`, Python/codegen.c:1860), and nowhere for the other rows (review F48, RL-977: eleven shapes differ compiled without a warning on either side). Worded so on 2026-11-29 (Question 73: A), where it said CPython warns on code that depends on this. Widened by the author on 2026-11-24 (Question 37: B): it named small ints and interned strings, true more often; reviews A28 and A32 found the other direction (RL-623, a tuple of constants; RL-699 to RL-704, RL-719, RL-720, which of two equal objects a library function gives back). Tuples of constants are also folded as CPython's compiler folds them (done 2026-12-01, C-3-93), so RL-623 agrees, and the summary's example of a tuple of constants was dropped the same day (the author's approval, spec v0.75): the allowance stays general, and the summary says the folding is not promised, as CPython does not promise it; inexact folding stays covered, but for a NaN (RL-972, 2026-11-28): a NaN CPython's compiler folds is one object, and identity decides `in`, `count`, `index`, `remove`, dict and set lookups and the equality of lists and tuples for it, so a new NaN at each evaluation is a defect by this entry's own rule, which the folding pass fixed (2026-12-01: C-3-93's NaN rows agree). The boundary is Question 29's: the extra `__hash__` calls of a starred call to a cache were a defect. Lint (bella-lint, not written yet), partial: `is` or `is not` with a literal operand other than None, True, False and Ellipsis, or one whose declared type is int, float, complex, str, bytes, tuple or frozenset; not operands declared object, a type parameter, a union or a protocol, nor `operator.is_` or `assertIs`. Whose `is` counts, decided on 2026-11-28 (Question 68: A; of three: these words; CPython's interning of string constants too, a literal of name characters interned and any other one object a module; every such row a defect): a library's `is` counts as the program's; measured on 3.15.2 (F48 probe `sentinels`), `add_argument('--x', default='==SUPPRESS==')` gives `{'x': '==SUPPRESS=='}` under CPython and `{}` compiled, `help='==SUPPRESS=='` lists the option under CPython and hides it compiled (the compiled program interns every literal that has no lone surrogate; one that has is an object of its own, made once), and `OptionParser(usage='SUPPRESS' + 'USAGE')`, suppressed under CPython (its compiler folds and interns the constant), is suppressed compiled too since the folding pass (2026-12-01); `argparse.SUPPRESS` itself is in about 164 thousand Python files on GitHub, its literal in about 6.6 thousand, most of them copies of argparse"
 
 [deviations.D-04]
+reference = "mixed"
+measured = "CPython 3.15.2"
+since = "b 3.14.5, g 3.3 callbacks, 3.4 get_stats, 3.15 duration and candidates"
+cites = ["Library Reference 3.15.2, gc, gc — Garbage Collector interface", "Language Reference 3.15.2, Data model, Objects, values and types", "PEP 442 (final), Predictability"]
 summary = "reference cycles are collected at a different moment and their members are finalised in a different order among themselves, and the callbacks of weak references to them are called in a different order; an object the runtime makes on demand while a finaliser runs may keep its class to a later collection; what a collection counts, and the objects gc.garbage holds under DEBUG_SAVEALL and their order, are the runtime's own; after gc.DEBUG_SAVEALL has kept a class and its subclass, an attribute assigned on the class more than once shows its current value through the subclass, where CPython 3.15.2 goes on showing the first"
 status = "accepted"
 lint = "partial"
 note = "PEP 442's cyclic sequence (weakrefs cleared, finalisers, resurrection check, clear) is kept; only timing and order among members differ. With the collector by trial deletion (the author's decisions of 2026-11-14; runtime/include/bella/object.hpp, 2026-11-23): there are no generations and every collection is a full one, gc.collect(generation) checking its argument and otherwise ignoring it; what gc.collect() returns, gc.get_count(), gc.get_stats() and the numbers gc.callbacks are given are the runtime's own, in CPython's shapes; an automatic collection runs when the candidates pass the first threshold and a quarter of the objects tracked after the last one (a lint rule for a gc.collect() result, get_count(), get_stats() or gc.garbage that reaches output is to come with bella-lint). The author's decision of 2026-11-28 (Question 58; of three: N, these words; W, no promise that one collection frees a cycle; K, a complete collection kept and RL-1040 fixed in the collector): a class's __mro__ tuple and its namespace view are made when first read, so one a finaliser reads first during a collection is a new object holding the class, and PEP 442's resurrection check keeps the class to the next collection; measured on 3.15.2 (pipeline/tests/review_f48/gcmoment): a class whose instance's __del__ reads type(self).__mro__ first, or whose __slots__ subclass's inherited __del__ reads type(self).__dict__ first, is dead after one gc.collect() under CPython and after two compiled (RL-1040); under DEBUG_SAVEALL a module's cycle gives gc.garbage as ['dict', 'module'] under CPython and ['module', 'dict'] compiled (RL-1049), and a class's cycle holds a mappingproxy and one tuple compiled where CPython's holds three tuples (RL-1103). gc.collect(generation) is a full collection here, which the spec does not promise.. The callbacks' order is the author's clause of 2026-12-24 (Question 120, RL-1427): two objects, each a cycle of its own with a weak reference that has a callback, die in one collection; CPython calls the first object's callback first, a compiled program the second's (the order in which they became candidates), and a callback that still reaches the other object can thereby decide which survives (review A124: 8,041 of its generated rows differ by this order alone). CPython's order is that of its generation lists, which the runtime does not have; the finalisers' order is free for the same reason"
 
 [deviations.D-05]
+reference = "open"
+measured = "CPython 3.15.2"
+cites = ["Language Reference 3.15.2, Data model, Set types", "Library Reference 3.15.2, Built-in Types, Set Types — set, frozenset"]
 summary = "set and frozenset iteration order"
 status = "decided"
 decision = 4
@@ -38,6 +54,9 @@ lint = "yes"
 note = "CPython's set table algorithm is implemented, so order matches for value-hashed elements; identity-hashed elements are unobservable in CPython too; a set written as a display of constants is D-64 (the pointer added on 2026-12-24, the author's word)"
 
 [deviations.D-06]
+reference = "mixed"
+measured = "CPython 3.15.2"
+cites = ["Library Reference 3.15.2, sys, sys — System-specific parameters and functions", "Language Reference 3.15.2, Data model, Traceback objects", "Language Reference 3.15.2, Simple statements, The assert statement"]
 summary = "traceback line text"
 status = "decided"
 decision = 6
@@ -45,12 +64,18 @@ lint = "yes"
 note = "release builds print each entry's file, line and function, without the source line and the marks beneath it; debug builds are to reproduce CPython's format from source maps and are not built yet ([P2+]): BELLA_KEEP_DEBUG keeps the C++ compiler's debug information and changes no report (review A85, 2026-12-22)"
 
 [deviations.D-07]
+reference = "open"
+measured = "CPython 3.15.2"
+cites = ["Language Reference 3.15.2, Data model, Basic customization", "Library Reference 3.15.2, weakref, weakref — Weak references"]
 summary = "the order in which objects still alive at exit are finalised, and the step of the exit at which each finaliser runs (what it finds of its module's globals, sys and the builtins), never earlier than CPython's: a finaliser finds at least what CPython's finds; but for the order CPython's reference guarantees (a module's globals whose names begin with a single underscore are deleted before its other globals); which objects are finalised is CPython's; whether a weak reference's callback runs at exit follows the order; but for three shapes around the native _asyncio, each needing a finaliser that runs during the exit: an object that a finaliser hands, during the exit, to a registry of tasks that the program substituted is finalised in a compiled program and not under CPython; a new eager task in a reference cycle that a finaliser registers during the exit is finalised under CPython and not in a compiled program when the task refers to itself, and in a compiled program and not under CPython when the running loop holds the module's functions; and the add of a substituted registry that holds its members strongly runs before the builtins are cleared in a compiled program and after it under CPython."
 status = "accepted"
 lint = "no"
 note = "unspecified in CPython but for one order: its language reference does not guarantee that __del__ runs for objects alive at exit, and warns that the globals a finaliser needs may be deleted or None, but guarantees that globals whose name begins with a single underscore are deleted from their module before other globals (Doc/reference/datamodel.rst, 3.15.2, lines 2085-2087; _PyModule_ClearDict's two passes), which the runtime keeps (C-9-13's alive row). Whether what a file left open has buffered reaches the file depends on the order, in CPython too: with the collector disabled and a function defined, CPython 3.15.2 leaves such a file empty, where the runtime writes it (review F48, RL-985; corrected 2026-11-28, Question 59: A, the summary's 'a file left open is flushed and closed' removed). Sharpened by the author on 2026-11-24 (Question 39: B; it read 'finalisation order of module globals at exit'): the freedom is kept for a faster exit, which A (the exit's order promised as CPython's) would have closed. The exit's steps are CPython's (H4, RL-514; finalize_modules' steps), and within a step the runtime finalises in its own order, which differs from CPython's in 34 of 126 simple placements (review F48, RL-988: a list, a tuple, the collector disabled, two modules); a change to the steps gets a DECISIONS entry. C-9-13 keeps the rows of which objects are finalised; its rows of order and step are the runtime's choice, held by a design test Given a floor on 2026-11-28 (Question 66: B; of three: the words alone, with C-9-13's weak-reference rows moved to the design test; these words and the floor; CPython's callbacks promised): a finaliser's step is never earlier than CPython's, which the runtime keeps by following CPython's steps and a faster exit would keep by leaving more in place; in CPython 3.15.2's library 34 of 48 __del__ methods read a global or builtin name directly and 14 bind one as a default, in the venv 24 of 26 read one (review F48, RL-989; counted then as 29 of 42, and again by the symbol tables on 2026-12-22, review A85: 694 files of the library without its tests, 993 of the environment's packages). Whether a weak reference's callback runs at exit depends on where the referent and the reference sit (8 of the reviewer's 16 placements call it, compiled as CPython), so C-9-13's rows weak and weak_main are held by test_exit_steps.py, the runtime's choice, and no longer by the case (RL-990). The author's answer of 2026-12-27 to Question 123 added to the summary the three shapes around the native `_asyncio`, in words approved on 2026-12-28 (RL-1721, RL-1740, RL-1742, RL-1744, RL-1745); no use is known, and it is to be looked at again with the design of native-module state"
 
 [deviations.D-08]
+reference = "open"
+measured = "CPython 3.15.2"
+cites = ["Language Reference 3.15.2, Execution model, Exceptions"]
 summary = "runtime-generated human-readable wording of built-in exception messages"
 status = "decided"
 decision = 11
@@ -59,18 +84,29 @@ expires = "phase 2 (revisit)"
 note = "structured and user-supplied payloads stay observable: user args, KeyError key, OSError errno/filename, StopIteration.value, UnicodeError fields, .name of AttributeError/NameError/ImportError; programs that branch on exempt wording are outside the guarantee; the harness masks wording per exception type"
 
 [deviations.D-09]
+reference = "open"
+measured = "CPython 3.15.2"
+cites = ["Language Reference 3.15.2, Simple statements, The assert statement", "Library Reference 3.15.2, Built-in Constants, Built-in Constants"]
 summary = "assertions are active by default; a build-profile switch that strips them and makes __debug__ false is planned as the -O equivalent"
 status = "decided"
 decision = 7
 lint = "yes"
 
 [deviations.D-10]
+reference = "departs"
+measured = "CPython 3.15.2"
+since = "3.14"
+cites = ["Language Reference 3.15.2, Compound statements, finally clause", "PEP 765 (final), Specification"]
 summary = "return, break or continue leaving a finally block is a compile-time error (CPython warns: SyntaxWarning, PEP 765)"
 status = "decided"
 decision = 8
 lint = "yes"
 
 [deviations.D-11]
+reference = "departs"
+measured = "CPython 3.15.2"
+since = "3.7"
+cites = ["Library Reference 3.15.2, Built-in functions, Built-in functions", "Library Reference 3.15.2, sys, sys — System-specific parameters and functions"]
 summary = "breakpoint() calls sys.breakpointhook, as CPython's does; the hook sys starts with prints a warning and continues"
 status = "decided"
 decision = 9
@@ -78,17 +114,27 @@ lint = "yes"
 note = "the warning is the one CPython's sys.breakpointhook gives for a hook it cannot import, a RuntimeWarning at the caller's line with the text 'Ignoring unimportable $PYTHONBREAKPOINT: \"pdb.set_trace\"' (the author's decision of 2026-11-14, over a text of Bella's own): what a CPython without pdb prints for the same program; nothing under PYTHONBREAKPOINT=0, as in CPython. Where PYTHONBREAKPOINT names a hook, the call stops the program by name (an import by a name the build never saw, [P2+]), where CPython imports the module and calls the hook, or gives the same warning with the hook's name when it cannot (review A85, 2026-12-22). The plain explanation is the lint rule's"
 
 [deviations.D-12]
+reference = "silent"
+measured = "CPython 3.15.2"
+cites = ["Language Reference 3.15.2, Data model, Import-related attributes on module objects"]
 summary = "__file__ is the source path recorded at build, not a path on the running machine"
 status = "accepted"
 lint = "yes"
 
 [deviations.D-13]
+reference = "silent"
+measured = "CPython 3.15.2"
+since = "3.3 (widths only)"
+cites = ["PEP 393 (final), Specification", "Language Reference 3.15.2, Data model, Immutable sequences", "PEP 393 (final), Flexible String Representation"]
 summary = "str internal representation: PEP 393 kinds (Latin-1, UCS-2, UCS-4) with a UTF-8 copy beside them; no observable difference intended"
 status = "decided"
 decision = 3
 lint = "no"
 
 [deviations.D-14]
+reference = "silent"
+measured = "CPython 3.15.2"
+cites = ["Language Reference 3.15.2, Data model, Basic customization", "Library Reference 3.15.2, Built-in functions, Built-in functions"]
 summary = "hash randomisation uses SipHash-1-3 with the PYTHONHASHSEED protocol; a program that fixes the seed sees CPython's values only if the runtime's seeding matches CPython's"
 status = "accepted"
 decision = 5
@@ -96,6 +142,10 @@ lint = "no"
 note = "seeding compatibility is a conformance clause"
 
 [deviations.D-15]
+reference = "departs"
+measured = "CPython 3.15.2"
+since = "a 3.7, b 3.11"
+cites = ["Library Reference 3.15.2, os, Python UTF-8 Mode", "Library Reference 3.15.2, Built-in functions, Built-in functions", "Library Reference 3.15.2, io, Text I/O"]
 summary = "UTF-8 mode is always on and cannot be turned off (PYTHONUTF8=0, -X utf8=0); encoding=\"locale\" is ignored and means UTF-8 (narrowed in v0.4: CPython 3.15 has UTF-8 mode on by default, PEP 686; narrowed in v0.23: PYTHONIOENCODING is honoured for the standard streams, as CPython honours it)"
 status = "decided"
 decision = 10
@@ -103,6 +153,9 @@ lint = "yes"
 note = "PYTHONIOENCODING by the author's decision of 2026-11-20 (of two: honoured, D-15 narrowed; ignored as decision 10 had it, with the runtime and the harness changed to that). The runtime had honoured it since the standard streams became _io objects (2026-11-07) and the harness sets it for every case, while this entry said it was ignored (review log RL-526). Case C-8-17 holds it. A codec outside the set of section 7 is D-20's: the program ends at its start as CPython ends for a name that is no encoding"
 
 [deviations.D-16]
+reference = "mixed"
+measured = "CPython 3.15.2"
+cites = ["Library Reference 3.15.2, sys, sys — System-specific parameters and functions", "Library Reference 3.15.2, platform, Cross platform", "Library Reference 3.15.2, importlib, importlib.machinery -- Importers and path hooks"]
 summary = "sys.implementation.name is 'bella' and platform.python_implementation() is 'Bella' (platform is [P2+]: the words bind its port, and until then importing it stops by name); sys.implementation.cache_tag and __spec__.cached are None, and importlib.util.cache_from_source raises NotImplementedError, as CPython does for an implementation with no bytecode cache"
 status = "decided"
 decision = 12
@@ -110,6 +163,10 @@ lint = "yes"
 note = "cache_tag and __spec__.cached added by the author 2026-11-05: a compiled program has no .pyc, and the implementation says so"
 
 [deviations.D-17]
+reference = "silent"
+measured = "CPython 3.15.2"
+since = "3.5 RecursionError"
+cites = ["Library Reference 3.15.2, sys, getrecursionlimit()", "Library Reference 3.15.2, sys, setrecursionlimit(limit)", "Library Reference 3.15.2, Built-in Exceptions, Concrete exceptions"]
 summary = "recursion limit: a per-call depth counter raises RecursionError at sys.getrecursionlimit(), default 1000. The counter takes an entry per call of a function written in Python. Where CPython counts otherwise, the depth a program reaches with a given limit differs: CPython takes a second entry for a class's call that its specialised call serves (a call written with positional arguments only, of a class whose metaclass is `type` and whose `__new__` is `object`'s, that enters an `__init__` written in Python without `*args`, `**kwargs` or keyword-only parameters; and not for every such call: not a call site's first, nor each at a site that calls more than one class), so a recursion through such calls reaches about twice the depth compiled that it reaches under CPython, never less; CPython's specialised instructions enter some frames without checking the limit (a generator resumed by `for` or `yield from`, a call with `*args` or `**kwargs`, a bound method object called with a keyword, and, until its frame block is full, a property's getter and a `__getitem__` reached by subscript), so a recursion made only of such frames runs past the limit under CPython and raises `RecursionError` at the limit in a compiled program; and the frames of CPython's import system that a closed world of one thread does without: its path finder and its reading of a module's code, which run before the module's body, and its module locks, which also run when an import finds its module initialising and when a lock goes (D-33). A compiled call uses the program's stack, where CPython keeps the frames of Python calls elsewhere: a recursion of Python calls reaches the limit the program set as under CPython, within the memory the program has, and a walk of data nested deeper than the stack holds (what CPython does in C: the repr, str, comparison and hash of nested containers, json) raises RecursionError where the stack is nearly used (32 MiB for the main thread by default, the policy's main_stack_mib), which CPython reaches at another depth or not at all"
 status = "decided"
 decision = 2
@@ -118,12 +175,19 @@ observable = "measured on 3.15.2 (2026-11-26; `pipeline/tests/test_recursion_cou
 note = "the class's call: the author's decision of 2026-11-26 (Question 38 put again; of two: A, one entry everywhere and these words; B, two entries where CPython's instruction can serve the call, a test at every class's call and words for the rest): A. It replaces the answer of 2026-11-24 (two entries for every class's call that enters a Python `__init__`), which was put on one measured shape; review F48 measured fifteen (RL-979). The frames entered without a check: the author's decision of 2026-11-26 (Question 49, RL-980; of two: A, these words; B, such frames not counted in a compiled program, which then never raises where CPython ends and runs on where CPython does check): A. Lint: `sys.setrecursionlimit`, and a handler of `RecursionError`"
 
 [deviations.D-18]
+reference = "mixed"
+measured = "CPython 3.15.2"
+since = "c 3.15, d 3.15, e 3.2, g 3.7, h 3.10, j 3.8, k 3.11"
+cites = ["Library Reference 3.15.2, sys, sys — System-specific parameters and functions", "Library Reference 3.15.2, site, site — Site-specific configuration hook", "Library Reference 3.15.2, site, Startup entry points (.start files)"]
 summary = "PYTHONPATH, .pth and .start files, site, the lazy-imports mode (PYTHON_LAZY_IMPORTS, -X lazy_imports; always normal) and PYTHONWARNINGS are ignored; sys.path reflects the build; the warning filters a program starts with are those CPython has without PYTHONWARNINGS and -W, and sys.warnoptions is empty. So is every other variable that configures CPython's start-up and that the specification does not say is read (read: PYTHONHASHSEED, PYTHONUNBUFFERED, PYTHONINTMAXSTRDIGITS, PYTHON_CPU_COUNT, PYTHONCOERCECLOCALE, PYTHONIOENCODING for the standard streams as D-15 says, and PYTHONBREAKPOINT as D-11 says). Of the ignored ones these change what a script sees under CPython: PYTHONOPTIMIZE (__debug__ and assert; D-09), PYTHONDEVMODE (sys.flags.dev_mode, the warning filters), PYTHONWARNDEFAULTENCODING (an EncodingWarning at open() without an encoding), PYTHONDONTWRITEBYTECODE and PYTHONPYCACHEPREFIX (sys.dont_write_bytecode, sys.pycache_prefix), PYTHONSAFEPATH, PYTHONNOUSERSITE, PYTHONDEBUG, PYTHONVERBOSE and PYTHONINSPECT (a field of sys.flags; the lines of -v; the prompt after the script), PYTHONMALLOCSTATS and PYTHONPROFILEIMPORTTIME (a table on standard error)"
 status = "accepted"
 lint = "yes"
 note = "PYTHONWARNINGS by the author's decision of 2026-11-20 (of three: honoured everywhere, with CPython's option parser in the runtime; honoured in a program that holds `warnings`; ignored), taken for now, with the first kept to be looked at again (TODO, Later). Measured on 3.15.2: under PYTHONWARNINGS=error CPython has sys.warnoptions == ['error'] and raises the DeprecationWarning of `~True`; a compiled program has an empty list and prints the warning, as CPython does without the variable (pipeline/tests/test_start_up_environment.py; review log RL-483). The lint rule is the older one, for writes to sys.path: a variable of the environment is not in the program's text. The other variables by the author's decision of the same day (of three: the class named as ignored; that, with PYTHONUNBUFFERED, PYTHONINTMAXSTRDIGITS and PYTHON_CPU_COUNT honoured, which was taken; the paragraph left as it was), after a probe under 42 settings on both sides (review log RL-527); case C-8-16 holds the three and PYTHONHASHSEED, and pipeline/tests/test_start_up_environment.py the ignored ones, each against CPython without the variable"
 
 [deviations.D-19]
+reference = "open"
+measured = "CPython 3.15.2"
+cites = ["Language Reference 3.15.2, Data model, Objects, values and types", "Library Reference 3.15.2, weakref, weakref — Weak references", "Language Reference 3.15.2, The import system, Loading"]
 summary = "the runtime's own module objects are immortal: the modules CPython writes in C (math, time, _csv and the like, and the import system's own) live, with their classes and functions, to the end of the process, and so do the code objects of every compiled function, so a weak reference to one is never cleared and its callback never called, where CPython frees such a module at the exit, or earlier when a program takes it out of sys.modules and lets go of it, and a function or a code object with its last holder. A module of the program's is reference-counted (spec section 9); where the execution of one of the runtime's own modules fails, what that module had already taken hold of (objects of the program's among them) lives to the exit, as the failed module does, and those objects are finalised there, where CPython frees them with the failed module, if nothing else holds them, at the latest at a `gc.collect()`"
 status = "decided"
 lint = "partial"
@@ -131,6 +195,10 @@ observable = "measured on 3.15.2 (2026-11-26; `pipeline/tests/test_review_2026_1
 note = "the author's decision of 2026-11-26 (Question 51, RL-1011; of two: A, these words; B, the runtime's own modules dying at the exit as CPython's do, the exit's sequence over about fifty more modules, two to three days): A. D-19 had been ended on 2026-11-25 (Question 44) on the statement that nothing of it was left to see, which review F48 showed false. An object of the program's that only such a module's state holds (a dialect given to csv.register_dialect, a str subclass's object in struct's cache) is not this entry but a defect (RL-987: D-07 promises that which objects are finalised at the exit is CPython's), except what the failed execution of such a module had taken (the author's decision of 2026-12-28, RL-1682), which lives to the exit. Lint: a weak reference made to a module object. The functions and code objects: the author's decision of 2026-11-28 (Question 71, RL-1014; of three: A, these words; B, code objects counted, a counted wrapper over each static one, and the C modules' functions dying with their module's entry, several days; C, a weak reference to either stopped by name): A. Lint: a weak reference made to a code object or to a function of such a module. The clause on a failed execution is the author's of 2026-12-28, in the approved words (RL-1682); use, as put: none known"
 
 [deviations.D-20]
+reference = "mixed"
+measured = "CPython 3.15.2"
+since = "a 3.12, b 3.6, c 3.2 algorithms_available, d 3.10 OpenSSL minimum, h 3.2 binary transforms restored, 3.4 aliases restored, i 3.2 binary transforms restored, 3.4 aliases restored"
+cites = ["Library Reference 3.15.2, hashlib, Key derivation", "Library Reference 3.15.2, hashlib, Hash algorithms", "Library Reference 3.15.2, hashlib, Attributes"]
 summary = "modules the phase-1 manifest omits behave as not installed (spec section 7): hashlib.pbkdf2_hmac and hashlib.scrypt are absent and hashlib.algorithms_available equals algorithms_guaranteed (no OpenSSL); ssl cannot be imported: the OpenSSL module _ssl is omitted, so import ssl raises ModuleNotFoundError for _ssl, as on a CPython built without OpenSSL, and the library's modules that guard that import take their fallbacks; shutil.get_archive_formats() and get_unpack_formats() list only gztar, tar and zip (no bz2, lzma or zstd; calling the built-in formats is [P2+], C-7-04); a codec outside the set of section 7 raises LookupError; the line '<Category>: Enable tracemalloc to get the object allocation traceback', which CPython's warning hook adds beneath a shown warning that has a source (an unclosed file's ResourceWarning), is not printed: tracemalloc is excluded (E-03) and left out of _py_warnings' imports, so the hook takes the path its own code has for a tracemalloc that cannot be imported. decimal and datetime are CPython's C modules, _decimal (phase 2's B1) and _datetime (phase 2's B3)."
 status = "accepted"
 lint = "partial"
@@ -139,12 +207,19 @@ note = "review log D-6, decided 2026-11-01. Lint flags pbkdf2_hmac, scrypt, algo
 expires = "phase 2 (revisit)"
 
 [deviations.D-21]
+reference = "mixed"
+measured = "CPython 3.15.2"
+since = "e 3.14, f 3.3 base pair, 3.14 path initialization instead of site"
+cites = ["Library Reference 3.15.2, sys, executable", "Library Reference 3.15.2, sys, sys — System-specific parameters and functions", "Library Reference 3.15.2, sys, base_exec_prefix"]
 summary = "a compiled program has no CPython installation: sys.executable is the program, sys.prefix, base_prefix, exec_prefix and base_exec_prefix the directory above the one it is in, and sys.version says bella and the compiler (sys.version_info is the pin's); sys._base_executable is sys.executable and sys._home None, as outside a virtual environment, sys._git names bella with no tag or revision, and sys._jit has no JIT (Question 76)"
 status = "accepted"
 lint = "yes"
 note = "gettext, a P1 module, reads sys.base_prefix when it imports and argparse reads sys.executable, neither in the spec's sys surface; proposed and accepted by the author 2026-11-06, with the lint rule: a read of sys.executable is flagged, since a program that starts [sys.executable, '-m', ...] or [sys.executable, '-c', ...] starts itself, not an interpreter"
 
 [deviations.D-24]
+reference = "mixed"
+measured = "CPython 3.15.2"
+cites = ["Library Reference 3.15.2, signal, Execution of Python signal handlers", "Library Reference 3.15.2, signal, General rules", "Library Reference 3.15.2, signal, Module contents"]
 summary = "a build with fidelity \"lean\" (pipeline/build.py --fidelity lean, BELLA_FIDELITY=lean) leaves out what is listed here, for speed on well-tested programs: its generated code never looks for a pending signal, so a Python signal handler runs only where the runtime itself looks (when a call that sends a signal or waits is over, before a call that may wait, and in a wait a signal interrupts), where CPython also looks at every function's entry and every loop's turn; SIGINT is not taken at start (no default_int_handler), so Ctrl-C ends the program by the signal; a handler is given None for its frame; a failed write to the wakeup descriptor is reported when the handlers are over, where CPython reports it at the handler's entry; and a collection the threshold schedules runs only at the runtime's own looks, at gc.collect() and at the exit, where CPython's runs at the next look of its evaluation loop, so a lean program that makes cycles in a loop that never waits keeps them until it asks or ends. An exact build, the default, has none of this"
 status = "accepted"
 lint = "yes"
@@ -152,6 +227,9 @@ observable = "measured on the first lean build (2026-11-11): case C-7-75 prints 
 note = "the author's decisions of 2026-11-11: compiled code looks for signals where CPython's evaluation loop does, \"with a compile flag/switch, so that one can choose C for production code (under a broader flag that drops these rare compatibility items for the sake of speed on well tested programs)\", a handler's frame None under it; the name fidelity = \"exact\" | \"lean\" confirmed the same day. One runtime library serves both builds: -DBELLA_LEAN reaches only the units compiled from the program and the standard library (pipeline/build.py, _unit_flags), and the main unit hands the runtime BELLA_IS_LEAN. Another rare-compatibility item may join the switch only with the author's approval, listed here. The clause on collections is the author's decision of 2026-11-14 (of four: at the allocation that crosses the threshold; one check kept in lean generated code; this; at a frame's entry with a backstop), listed here once the collector was in the header, in spec v0.78 (2026-12-03): the collection the threshold schedules is a bit of the breaker the looks read (runtime/src/signals.cpp, look_for_signals). Lint, for a lean build: a program that installs a Python handler (signal.signal with a callable) or reads a handler's frame"
 
 [deviations.D-25]
+reference = "mixed"
+measured = "CPython 3.15.2"
+cites = ["Library Reference 3.15.2, signal, Execution of Python signal handlers", "Library Reference 3.15.2, signal, Module contents", "Library Reference 3.15.2, signal, Note on Signal Handlers and Exceptions"]
 summary = "in an exact build a pending signal's Python handler runs where CPython's evaluation loop looks (a frame's start, a loop's turn, a break CPython compiles backward) and where its C looks in the calls that wait or send a signal, except: (a) CPython also looks when any call of a built-in is over (_CHECK_PERIODIC_AT_END); compiled code does not, so a signal noted in straight-line code is handled at the next frame start, loop turn, or call that waits or signals; (b) CPython's block layout makes a few backward jumps that are not breaks (the end of a match case or of a with statement that ends an except clause; a conditional jump from code only a handler reaches back into code the normal path reaches); (c) all, any, tuple, list or set called with one generator expression is a loop in the caller in CPython, with its turn's look there; compiled, the generator's resume look runs the handler in the <genexpr> frame; (d) importlib's Python looks at a first import are not repeated (runtime/prelude/bootstrap.py is prelude), so the handler runs at the imported module's entry; (e) the looks CPython's C takes in work of its own are taken (the regular-expression engine every 4096 steps; PyObject_Str and PyObject_Repr before they ask the object, so str(), repr(), ascii(), print and the formatting that goes through them; an int's decimal text; the rows of a long product and the words of a long quotient: case C-7-85), but for what follows from the size of an int's digits and from what is Python in the one and C in the other: CPython's ints have 30-bit digits and its multi-digit loops look from 2**30 on, where a compiled program's ints are one machine word up to 2**62 and its loops look when both operands have two words or more (2**64), so a product, quotient, remainder or power with an operand between the two does not look; a quotient or remainder of two integer literals of that length, which CPython's compiler folds, is computed when the program runs, and looks; where CPython hands a long conversion or division to its Python module _pylong, a handler that lists the stack sees that module's frames, and compiled there are none; and a built-in function the runtime writes in Python that puts a number of its own into a message asks for the number's text as a program would, and looks, where the C prints it itself; (f) a handler owed when an uncaught exception other than SystemExit is reported runs in CPython inside the default excepthook, given its frame, and what it raises is swallowed; compiled, it runs at the look after the report and is given None"
 status = "accepted"
 lint = "partial"
@@ -160,6 +238,10 @@ note = "the author's decision of 2026-11-11 (option A, CPython's own check sites
 expires = "phase 2 (revisit)"
 
 [deviations.D-26]
+reference = "requires"
+measured = "CPython 3.15.2"
+since = "3.3 timed wait, 3.5 retry with recomputed timeout"
+cites = ["Library Reference 3.15.2, signal, Module contents"]
 summary = "signal.sigtimedwait returns None when the time was used up while handlers of signals that interrupted the wait ran; CPython 3.15.2 returns a struct_siginfo made from a siginfo_t nothing wrote"
 status = "accepted"
 lint = "no"
@@ -167,6 +249,9 @@ observable = "measured on 3.15.2 (2026-11-11): with a 0.3 s timeout and a handle
 note = "approved by the author on 2026-11-11 with the _signal increment: CPython's answer is undefined behaviour of its own (signalmodule.c, signal_sigtimedwait_impl, which leaves the loop on a deadline it computed after the handlers without clearing si), so no program can rely on it; None is what the same call gives when the wait times out without a handler"
 
 [deviations.D-27]
+reference = "mixed"
+measured = "CPython 3.15.2"
+cites = ["Library Reference 3.15.2, warnings, warnings — Warning control", "Library Reference 3.15.2, warnings, Available Functions", "Library Reference 3.15.2, sys, sys — System-specific parameters and functions"]
 summary = "a program that holds no `warnings` module (it imports no library module written in Python, or none that reaches it) has its warnings printed by the runtime as CPython's C prints them when its import of `warnings` fails (Python/_warnings.c, get_warnings_attr and show_warning; Python/traceback.c, display_source_line). CPython imports `warnings` when the first warning is shown and prints through it. The line with the file, the line number, the category and the text is the same, and so is the source line of most warnings. What differs: `warnings` is not in sys.modules afterwards, nor what it imports (linecache); the source line is the file's line without the spaces, tabs and form feeds before it, where the module strips white space of every kind at both ends; a file not found by its name is looked for by the last part of its name in each directory of sys.path, where linecache joins the whole of a relative name; the text reaches sys.stderr in a write for each part (nine for a warning with its source line), not in one; whatever a write raises ends the printing and is dropped, where the module lets all but an OSError out of the call that warned; where an error filter turns the warning for a never-awaited coroutine into an exception, the traceback in the report of that exception (in the default report, and as given to a `sys.unraisablehook`) names the line that let go of the coroutine, where CPython's names the frame of its library helper (`_warn_unawaited_coroutine`)"
 status = "accepted"
 lint = "no"
@@ -174,6 +259,10 @@ observable = "measured on 3.15.2 (2026-11-15; case C-7-86, whose second expectat
 note = "the author's decision of 2026-11-14 (of three: link the library's core of 79 modules into every program, 34 MB against 72 MB; leave the stop by name; CPython's own fallback), taken with the first two differences named; the others were found while writing the increment (2026-11-15) and are listed so that none stays silent. Only a program that imports no library module written in Python lacks `warnings`: any of os, re, abc, enum, collections, functools, typing brings it. The program's own import of a module it does not hold still stops by name, after a warning as before one. No lint rule: whether a warning will be shown is not known before the program runs; the build knows whether the program holds `warnings` and could say so. The clause on the never-awaited coroutine's warning is the author's of 2026-12-28, in the approved words (RL-1532); use, as put: none known"
 
 [deviations.D-28]
+reference = "silent"
+measured = "CPython 3.15.2"
+since = "a 3.10, d 3.13, e 3.12, f 3.12, g 3.15, h 3.15"
+cites = ["Library Reference 3.15.2, sys, sys — System-specific parameters and functions"]
 summary = "the report of an exception that the runtime prints itself ends with the exception's own message: the report of an uncaught exception, of `sys.excepthook` and `sys.__excepthook__`, and of an exception that can only be told of (in a `__del__`, an atexit callback, a generator's close). CPython has its `traceback` module print these reports (Python/pythonrun.c, _PyErr_Display calling traceback._print_exception_bltin), and the module adds to the last line of an AttributeError, a NameError, an ImportError and a ModuleNotFoundError what was probably meant (Lib/traceback.py, TracebackException.__init__: `. Did you mean: 'rate'?`, `. Did you mean '.total' instead of '.totl'?`, `. Did you mean to use a 'list' object?`, `. Did you forget to import 'fractions'?`), and puts `Standard library module 'x' was not found` in place of the message of a ModuleNotFoundError that names a module of the standard library. A compiled program's report has neither, whether or not the program holds `traceback`. Everything above the last line is the same but for the source lines D-06 leaves out, and so is the exception: its class, its attributes and `str()` of it. `traceback`'s own functions give the additions as CPython does (C-7-88). The report also has no colour, ever: CPython's `traceback` colours the report of an exception nothing caught when standard error is a terminal, and anywhere under PYTHON_COLORS=1 or FORCE_COLOR (Lib/_colorize.py, can_colorize; NO_COLOR, PYTHON_COLORS=0 and TERM=dumb turn it off); the report CPython prints without `traceback` is plain"
 status = "accepted"
 lint = "no"
@@ -181,6 +270,10 @@ observable = "measured on 3.15.2 (2026-11-19; case C-7-89, whose second expectat
 note = "no colour: the author's decision of 2026-11-20 (of two: plain always; coloured as CPython colours, with can_colorize and the colours of the parts ported into the runtime's report), review log RL-528. Measured with standard error on a pseudo-terminal: CPython's report of a ZeroDivisionError has 36 escape sequences, the compiled program's none (pipeline/tests/test_runtime_reports.py, twelve settings of the terminal and the variables). Before that: the author's decision of 2026-11-19 (of four: the report's last line from `traceback` in a program that holds it; the whole report from `traceback`; `traceback`'s rules ported into the runtime; left as it is). CPython's C differs from a compiled program in two things when it has no `traceback`: it prints an exception group as one exception and leaves the notes out, which a compiled program prints as `traceback` does; so a case that declares D-28 reports no group and no note. A SyntaxError's keyword hint needs what the parser left in the exception, which a compiled program has no parser to leave (E-01). A thread's report is CPython's C too and would differ the same way; threads are [P2+]. No lint rule: whether an exception will go uncaught is not known before the program runs"
 
 [deviations.D-29]
+reference = "mixed"
+measured = "CPython 3.15.2"
+since = "a 3.12, b 3.12, c 3.8, d 3.8"
+cites = ["Language Reference 3.15.2, Lexical analysis, Unrecognized escape sequences", "Library Reference 3.15.2, warnings, warnings — Warning control", "Library Reference 3.15.2, Built-in Exceptions, Warnings"]
 summary = "a build with --syntax-warnings=off (pipeline/build.py; BELLA_SYNTAX_WARNINGS=off for the harnesses) never gives the warnings CPython's compiler gives for the main program's text. CPython compiles a main program at each start and warns each time, before the first statement, of an escape sequence that is none, a number that runs into a keyword, `is` with a literal, an assertion of a tuple, a literal called or subscripted: SyntaxWarnings on standard error, each with the file, the line and the line's text, and `warnings` and `linecache` imported for them. A build without the switch, the default, gives the same ones in the same order (case C-8-19). With the switch the program writes none of them and its first statement finds `warnings` imported only if its own imports reach it; nothing else changes, and a literal past the limit of digits still ends its start with the SyntaxError"
 status = "accepted"
 lint = "yes"
@@ -188,6 +281,9 @@ observable = "measured on the first build with the switch (2026-11-21; pipeline/
 note = "the author's decision of 2026-11-21 on review log RL-572 (of three: the executable gives the main program's warnings at its start; a deviation under which only the build reports them; the build refuses such a program): the first, \"with an option to disable printing that completely\". The switch is a build's, as the fidelity is (D-24), and independent of it: a lean build warns unless it is built with this switch too. The build's own note of the warnings (a build that does not run the program says each once, the main program's and those of the program's other modules, which a compiled program never gives: as from CPython's cached code) is the same with and without the switch. Lint, for a build with the switch: a main program whose text CPython's compiler warns of"
 
 [deviations.D-30]
+reference = "silent"
+measured = "CPython 3.15.2"
+cites = ["Library Reference 3.15.2, sys, sys — System-specific parameters and functions", "Library Reference 3.15.2, site, site — Site-specific configuration hook"]
 summary = "before a program's first statement `sys.modules` holds the modules the runtime's own start imported, in the runtime's order: sys, builtins, _frozen_importlib, _frozen_importlib_external, _imp, _io, _contextvars, _warnings, _codecs, codecs, encodings.aliases, encodings, encodings.utf_8, _signal, __main__ (and the module of the codec PYTHONIOENCODING names, as CPython's start has it; and warnings, with what it imports, where the main program's text makes CPython's compiler warn: C-8-19). CPython's start has others and another order: _thread, _weakref, marshal, posix, time and zipimport, which its core imports, and what `site` imports unless -S says not (_abc, abc, _stat, stat, _collections_abc, errno, genericpath, posixpath, os.path, os, _sitebuiltins, site); it has no _contextvars. A module is in `sys.modules` once the program, or a module it imports, has imported it, as under CPython"
 status = "accepted"
 lint = "yes"
@@ -195,6 +291,10 @@ observable = "measured on 3.15.2 and compiled (2026-11-21, review A26's finding,
 note = "the author's decision of 2026-11-21 (Question 27; of three: a deviation that says it; the start's modules as `python -S` has them; as `python` has them): the first, \"registered deviation\", with the third \"as an item deferred for later re-consideration\" (TODO, Later). It is what the closed world implies (a program holds the modules its imports reach; `site` is not run, E-04 and D-18) and had no entry of its own. Lint: a read of `sys.modules` (a subscript, `in`, `get`) for a module the program does not import"
 
 [deviations.D-31]
+reference = "silent"
+measured = "CPython 3.15.2"
+since = "3.4 format version 3"
+cites = ["Library Reference 3.15.2, marshal, marshal — Internal Python object serialization"]
 summary = "At version 3 and above (the default, 6), what `marshal.dumps` and `marshal.dump` write depends on the program's reference counts and identities, in CPython between two programs as here, so a compiled program's bytes may differ from CPython's, length included; `marshal.loads` gives equal values back (a set it loads may iterate in another order, D-05). `loads`, `load`, and `dumps` at version 2 and below are exact. Code objects stop by name (E-02)"
 status = "accepted"
 lint = "yes"
@@ -202,6 +302,9 @@ observable = "measured on 3.15.2 (2026-11-24): `x = [12345678]` at module level,
 note = "the author's decision of 2026-11-24 (Question 33; of four: flags by the runtime's counts as a deviation; flags by a rule over the value alone as a deviation; `dumps` at version 3 and above stopping by name; `marshal` excluded): the first. A compiled program's counts are not CPython's (a compiled function's local holds its own reference; CPython 3.15 borrows one), so no rule can give CPython's bits in general. Lint: `marshal.dumps` or `marshal.dump` without a version of 2 or below. The causes the words of 2026-11-24 named (an object a global holds, a function's local, a constant the code holds, which strs are interned) are joined by D-03's identities and the ints with no identity, and the words had promised the bytes never differ in length nor `loads` in what it returns: corrected on 2026-11-28 (Question 60: B; of two: the detail kept and corrected in the spec, or the spec saying less and the detail kept here), since CPython's own bytes and loaded sets differ between two programs whose counts differ. `marshal` is not ported yet (`import marshal` stops by name); these words bind the port. Since 2026-11-28 `marshal` is [P2+] (Question 61: A, nothing phase 1 compiles uses it): D-31 is the words for its port"
 
 [deviations.D-32]
+reference = "silent"
+measured = "CPython 3.15.2"
+cites = ["Library Reference 3.15.2, io, Text I/O"]
 summary = "`TextIOWrapper.tell` never hands the decoder bytes that are not the stream's: where the estimate of how many of the snapshot's bytes to decode again exceeds the snapshot (a ratio of bytes to characters left from the chunk before a `seek`), it is capped at the snapshot's length, where CPython's C (built without its assert) reads past the snapshot, first into the NUL that ends every bytes object. The position `tell` returns agrees; a decoder written in Python sees other calls (CPython's first `decode` of the snapshot and that NUL, with the `getstate` and `setstate` after it, are not made)"
 status = "accepted"
 lint = "no"
@@ -209,6 +312,9 @@ observable = "measured on 3.15.2 (2026-11-24): a decoder that decodes two bytes 
 note = "the author's decision of 2026-11-24 (Question 31, RL-756; of three: a deviation, the one NUL copied with longer estimates capped, or open until upstream settles it): the first. The cap was RL-347's (2026-11-13). The C's assert states the invariant the code relies on, and `_pyio` checks it; the state looks like a CPython defect, to be reported upstream (TODO). No lint rule can find a stale ratio. Settled upstream (found 2026-12-01): gh-160811, fixed by GH-160812 and backported to 3.15 (GH-161702), merged 2026-11-09, after 3.15.2: an estimate past the snapshot makes `skip_bytes` 0. When the pin moves to a release with it, the prelude takes that rule and this deviation closes"
 
 [deviations.D-33]
+reference = "silent"
+measured = "CPython 3.15.2"
+cites = ["Language Reference 3.15.2, The import system, The module cache", "Language Reference 3.15.2, The import system, Loading", "Language Reference 3.15.2, The import system, The import system"]
 summary = "The import system takes no locks. CPython takes a module's lock, by the module's name, to import a module not yet in `sys.modules` and to wait for one still initialising, and holds its global import lock while it does (`_imp.lock_held()` is true in code that runs then; here it is false). The lock table is keyed by the name, whose `__hash__` and `__eq__` CPython calls there: a name whose class overrides them does not reach an import here (E-04). CPython runs part of the locks' work in weakref callbacks, where an exception (a `RecursionError` at the limit, a signal handler's) is reported as ignored and the program goes on, and the lock code's frames count toward the recursion limit (D-17). `_frozen_importlib`'s lock machinery (`_ModuleLock`, `_ModuleLockManager`, `_DummyModuleLock`, `_BlockingOnManager`, `_DeadlockError`, `_ImportLockContext`, `_get_module_lock`, `_has_deadlocked`, `_module_locks`, `_blocking_on`, `_WeakValueDictionary`, and `_List`, `_thread` and `_weakref`, which CPython binds for it) stops the program with a message naming D-33; `_lock_unlock_module` takes nothing and returns `None` whatever its argument; and the code objects of `_find_and_load` and `_lock_unlock_module` have no local `lock`; and the lock code's calls are not made: CPython reads `_thread.RLock`, `allocate_lock` and `get_ident`, `_weakref.ref`, and `_imp.acquire_lock` and `release_lock` from their modules at each import, so a program that replaced one sees it called there; here it is not"
 status = "decided"
 lint = "partial"
@@ -217,6 +323,10 @@ observable = "measured on 3.15.2 (2026-11-25): `__import__` of a str subclass wh
 note = "the author's decision of 2026-11-25 (Question 47, RL-950; of three: A, these words now; B, CPython's locks now on the runtime's `_thread` of one thread, about 400 lines of CPython's text; C, A now and B with the threads milestone): C, \"C please\". The words differ from the draft put with the question: a check of the draft the same day (review W47, RL-953) found the hash called four times, not once, `__eq__` called too, the lock taken for a module still initialising, the global import lock, the weakref callbacks and `_lock_unlock_module`'s argument, and three more names. Lint: a read of the lock machinery's names from `importlib._bootstrap` or `_frozen_importlib`; (an import by a name of a str subclass with methods of its own is E-04's since 2026-11-27)"
 
 [deviations.D-34]
+reference = "mixed"
+measured = "CPython 3.15.2"
+since = "a 3.4, f 3.3 SourcelessFileLoader, g 3.3 SourceFileLoader, 3.4 concrete InspectLoader.get_code, h 3.4, i 3.3, j 3.3 path_stats, k 3.3 path_stats and concrete loader, 3.4 set_data change, l 3.7 optional reader, 3.11 NamespaceLoader exposed, m 3.11 NamespaceLoader exposed, n 3.5, p 3.4, r 3.4 frozen loader API, s 3.4 public exec_module protocol, u 3.15 discover protocol, v 3.3 public invalidation, 3.7 deletion of None entries"
+cites = ["Library Reference 3.15.2, importlib, importlib.machinery -- Importers and path hooks", "Library Reference 3.15.2, importlib, importlib.abc -- Abstract base classes related to import", "Language Reference 3.15.2, Data model, Module dictionaries"]
 summary = "The import system's functions a closed world does without. The functions of `_frozen_importlib` and `_frozen_importlib_external` are CPython's text but for forty of the 149 the two modules share with CPython's. Thirty stop the program when called (two of them after a first part), where a closed world cannot do what CPython's text does or the module it needs is outside the manifest: the path finders' searches (`PathFinder._get_spec`, `._path_hooks`, `._path_importer_cache`, `.find_spec`, `.find_distributions`, `FileFinder.find_spec`, `._fill_cache`, `._find_children`) and installing them (`_frozen_importlib_external._install`); bytecode (`_compile_bytecode`, `_code_to_timestamp_pyc`, `_code_to_hash_pyc`, `SourcelessFileLoader.get_code`, `SourceLoader.get_code`, `.source_to_code`, `._cache_bytecode`, `SourceFileLoader._cache_bytecode`, `.set_data`); reading a module's source or data when the program runs (`SourceLoader.get_source`, `.path_mtime`, `.path_stats`, `SourceFileLoader.path_stats`, `FileLoader.get_data`); resources (`FileLoader.get_resource_reader`, `NamespaceLoader.get_resource_reader`) and a namespace package's code (`NamespaceLoader.get_code`); extension modules (`ExtensionFileLoader.create_module`, `.exec_module`, `AppleFrameworkLoader.create_module`); and `_exec`, which is `importlib.reload` (E-04). Six do the closed world's part of the work: `_find_spec` asks the built-in importer and then the modules the program was built with, whatever its `path` says; `FrozenImporter.exec_module` and `_LoaderBasics.exec_module` run a module's compiled body, the first for any module the program has, where CPython's raises ImportError for one that is not frozen; `_setup` takes the one argument the runtime's start gives it (`(builtin_names)` for `(sys_module, _imp_module)`); `PathFinder.discover` lists the program's own modules; and `PathFinder.invalidate_caches`, and so `importlib.invalidate_caches()`, does not import `importlib.metadata`. Two leave out the module locks (D-33), `_gcd_import` has the stop of E-04's name that overrides str's methods, and `_find_and_load_unlocked`, loading `genericpath` for the first time while `os` is not yet imported, imports `os` first, as CPython's start has imported it (D-30). Their code objects are of the runtime's text: the parameters are CPython's, so `inspect.signature` agrees but for `_setup`, and `co_nlocals` and the names of `co_varnames` after the parameters are not, for thirty-two of them. A function's `__globals__` in the two modules stops the program, as `dir()` and `vars()` of the modules do: the runtime keeps names of its own there"
 status = "decided"
 lint = "partial"
@@ -224,6 +334,9 @@ observable = "measured on 3.15.2 (2026-11-27). The text: `pipeline/tests/test_im
 note = "the author's decision of 2026-11-26 (Question 48, RL-948's remainder and RL-957; of three: A, registered; B, CPython's text with the refusal first, about 370 lines never run; C, a table of CPython's names and counts carried into the code records): A, \"answer A for the above\". The question put the set as 25: the sweep it counted with looked the source loaders up in the wrong module and compared nothing for 20 of its lines (review F48, RL-1032). The words were written after the recount and after 22 functions that ran as CPython's text were made it again (2026-11-27), so the set is what is left. Lint: a read of `__code__` or `__globals__` of a function taken from `importlib.machinery`, `importlib.util` or the two modules; a call of one of the thirty"
 
 [deviations.D-35]
+reference = "mixed"
+measured = "CPython 3.15.2"
+cites = ["Language Reference 3.15.2, The import system, The import system", "Library Reference 3.15.2, Built-in functions, Built-in functions"]
 summary = "A replaced `builtins.__import__` is called by the program's imports and the library's Python text as CPython calls it; where a module CPython writes in C imports, whether the replacement is called is not CPython's: CPython 3.15.2 calls it when `warnings.warn` looks for the warnings module and not when a copy's reduce looks for `copyreg`, and the compiled program the other way"
 status = "decided"
 lint = "yes"
@@ -231,6 +344,9 @@ observable = "measured on 3.15.2 (2026-11-29): the F48 probe `builtinswrites` (`
 note = "the author's decision of 2026-11-29 (Question 74, RL-1106; of three: A, E-06's first clause dropped and the write honoured, the runtime's own code that stands for C finding the builtins as the program started with them; B, E-06 enforced, the write refused or stopped; C, words only): A. Put as part of A, a replaced `__import__` was to stay excluded and not detected; the words approved make it this deviation, since section 4 refuses an exclusion the compiler can see and the program's own imports call the replacement as CPython's do. Exact would mean each of the 134 imports inside the runtime's preludes made as its C makes it (PyImport_Import, which calls `builtins.__import__`, against PyImport_GetModule or PyImport_ImportModuleLevelObject, which do not). Lint: a write to `builtins.__import__` (assignment, `setattr`, `vars(builtins)`, `del`)."
 
 [deviations.D-36]
+reference = "open"
+measured = "CPython 3.15.2"
+cites = ["Language Reference 3.15.2, Data model, Basic customization"]
 summary = "at the exit, the values a program stored on the namespace of a module CPython writes in C (measured: 34, such as `math`, `itertools` and `zlib`) may be let go of before the main module's values, where CPython lets go of them after: the runtime keeps those modules for its own code, so what such a value refers to outlives the exit's collection; the same finalisers run, in another order"
 status = "decided"
 lint = "no"
@@ -238,6 +354,9 @@ observable = "measured on 3.15.2 (2026-12-02, the final round's A3, RL-1123): pi
 note = "the author's decision of 2026-12-03 (RL-1123; of three: A, a fix now, which changes how long a module lives, the model first, about a day; B, registered, to be looked at again with phase 2's pass for module globals; C, dropped and noted): B. Narrowed on 2026-12-04 (the author's A on B2's point 3, of A, this; B, functions pointing at the namespace directly, for one load a read; C, the program's view of a C module dying as CPython's does, a change to the runtime's own modules): a function already holds its module's namespace and not the module (Question 36, hold_globals), so the cause first written here, that a compiled function's GlobalsRef holds its module, was wrong; CPython's C modules are the runtime's own (immortal, its code works in their namespaces). No lint rule: what refers to a module at the exit is not in the source"
 
 [deviations.D-37]
+reference = "silent"
+measured = "CPython 3.15.2"
+cites = ["Language Reference 3.15.2, Data model, Immutable sequences", "Library Reference 3.15.2, Built-in functions, Built-in functions", "Library Reference 3.15.2, Built-in Exceptions, Concrete exceptions"]
 summary = "an allocation of a size the program chose that the host cannot give raises MemoryError, as CPython's does; where CPython first checks the size and raises OverflowError instead (a size near `sys.maxsize`: `bytes(sys.maxsize)`, `os.urandom(sys.maxsize)`, a buffered stream's `read1(sys.maxsize)`), a compiled program raises MemoryError"
 status = "decided"
 lint = "no"
@@ -245,6 +364,10 @@ observable = "measured on 3.15.2 (2026-12-03, review R51, RL-1136): `bytes(sys.m
 note = "the author's decision of 2026-12-03 (RL-1136, A: an allocation failure is a MemoryError where the runtime calls a built-in, a type's constructor or an operator, and at the top level; done the same day, C-8-28), with these words approved the same day. CPython's size checks are its C's own, one per allocating function (`_PyBytes_FromSize`, `PyBytes_FromStringAndSize`, the buffered reader's), made before the size reaches the allocator; the runtime's allocator throws for a size it cannot give, and the runtime turns that into MemoryError. No lint rule: the size is a value"
 
 [deviations.D-38]
+reference = "mixed"
+measured = "CPython 3.15.2"
+since = "b 3.5 writable module class, c 3.5 writable module class only"
+cites = ["Language Reference 3.15.2, Data model, Invoking Descriptors", "Language Reference 3.15.2, Data model, Customizing module attribute access", "Language Reference 3.15.2, Data model, Modules"]
 summary = "a module's attribute under a name the module type keeps as a data descriptor (`__class__`, `__dict__`) while the module's namespace has an entry of that name: CPython 3.15.2's specialised read gives the entry from a place's second read on (gh-162565), and after a module's class is changed to a subclass of the module type it gives the entry in place of the subclass's data descriptor of that name (gh-156399, fixed after 3.15.2); a compiled program gives the type's answer at every read, as CPython's first read does"
 status = "decided"
 lint = "yes"
@@ -252,6 +375,9 @@ observable = "measured on 3.15.2 (2026-12-04): `vars(m)['__class__'] = 'entry'` 
 note = "the author's decision of 2026-12-04 (Question 83, A: 'zero code and no need to reproduce a code already flagged wrong'), with these words. CPython's LOAD_ATTR_MODULE guards on the namespace's keys and the type's `tp_getattro`, which a subclass inherits, and never asks the type for a data descriptor; gh-156399 is fixed by python/cpython#156474 (main, 2026-10-22, no backport to 3.15 as of 2026-12-04), gh-162565 is open (#162568). Use counted: none in 3.15.2's standard library, the development environment, the six targets or the corpus (`importlib.util._LazyModule` defines `__getattribute__`, so CPython's guard fails there). To be looked at again when the pin moves. Lint: a write under `__class__` or `__dict__` to a module's namespace (`globals()`, `vars(module)`, a module's `__dict__`)"
 
 [deviations.D-39]
+reference = "silent"
+measured = "CPython 3.15.2"
+cites = ["Language Reference 3.15.2, Expressions, Calls", "Library Reference 3.15.2, Built-in Exceptions, Concrete exceptions"]
 summary = "a `**` mapping with a key that is not a str, given to a callable whose C takes the mapping as it is (`collections.OrderedDict` and its `update`, `str.format`, `functools.partial`, `operator.methodcaller`): the call raises TypeError \"keywords must be strings\", where CPython's hands the mapping on. The check is the call's, made before the callable is entered, whatever the callable is written in"
 status = "decided"
 lint = "partial"
@@ -259,6 +385,9 @@ observable = "measured on 3.15.2 (2026-12-07, review S52 builtins F1): `collecti
 note = "the author's decision of 2026-12-08 (B of two: a marker that skips the check on such functions, with a sweep; or this entry), with these words approved the same day. Use counted: none found; the reviewer's 4,700-call sweep found these five. Lint: a dict display after `**` whose keys include one that is not a str"
 
 [deviations.D-40]
+reference = "open"
+measured = "CPython 3.15.2"
+cites = ["Language Reference 3.15.2, Data model, Objects, values and types", "Language Reference 3.15.2, Expressions, Complex comprehensions", "PEP 709 (final), Specification"]
 summary = "the order in which a list, set or dict comprehension lets go of the last values of its loop variables: CPython (PEP 709) restores the variables the comprehension shadowed after its loop, in the order of the code's variables, and in an expression statement after the discarded result; a compiled comprehension's variables are its code's own, let go of when its code returns, the last bound first and before the result"
 status = "decided"
 lint = "no"
@@ -266,6 +395,10 @@ observable = "measured on 3.15.2 (2026-12-07, review S52 comprehensions F1 and F
 note = "the author's decision of 2026-12-08 (B of two: the comprehension's code handing its variables back to be let go of in CPython's order, a few hours of L2 and emitter work; or this entry), with these words approved the same day. CPython's static swap elimination moves the restore after the POP_TOP of an expression statement only. No lint: every comprehension has it; a program sees it only through the death of the last values"
 
 [deviations.D-41]
+reference = "requires"
+measured = "CPython 3.15.2"
+since = "3.14 Template API"
+cites = ["Language Reference 3.15.2, Expressions, Calls", "Library Reference 3.15.2, string.templatelib, Types"]
 summary = "`string.templatelib.Template(**m)` with an empty mapping: CPython's `template_new` refuses any keyword dict it is given (TypeError \"Template.__new__ only accepts *args arguments\"); a compiled call does not tell an empty `**` from none, and makes the template"
 status = "decided"
 lint = "yes"
@@ -273,6 +406,9 @@ observable = "measured on 3.15.2 (2026-12-07, review S52 calls F6): `Template(**
 note = "the author's decision of 2026-12-08 (A of two: this entry; or a bit on a starred call saying a dict was given), with these words approved the same day. Lint: a call of `Template` with a `**` argument"
 
 [deviations.D-42]
+reference = "open"
+measured = "CPython 3.15.2"
+cites = ["Language Reference 3.15.2, Execution model, Exceptions", "Library Reference 3.15.2, Built-in Exceptions, Concrete exceptions"]
 summary = "an error message that CPython 3.15.2's adaptive interpreter changes once a place is specialised: a `str`, `bytes` or `tuple` repeated by an int past `sys.maxsize` (`*` in either order, `*=`) raises OverflowError \"cannot fit 'int' into an index-sized integer\" at a place's first run and \"Python int too large to convert to C ssize_t\" from its second; a compiled program gives the first at every run, as D-38 gives a first read's answer (`list` and `bytearray` keep the first in CPython too)"
 status = "decided"
 lint = "no"
@@ -280,6 +416,9 @@ observable = "measured on 3.15.2 (2026-12-08): a function repeating `'0'`, `b'0'
 note = "the author's decision of 2026-12-08 (A of two: this entry, beside D-38; or a count per place on the raising path), with these words approved the same day. The specialised multiply converts the int with PyLong_AsSsize_t, the generic one with PyNumber_AsSsize_t's OverflowError. No lint: the size is a value"
 
 [deviations.D-43]
+reference = "open"
+measured = "CPython 3.15.2"
+cites = ["Language Reference 3.15.2, Data model, Objects, values and types", "Language Reference 3.15.2, Expressions, Set displays", "Language Reference 3.15.2, Expressions, Complex comprehensions"]
 summary = "a set display with an item equal to an earlier one: CPython 3.15.2's `BUILD_SET` gives each item to the set as it adds it (`_PySet_AddTakeRef`), so a duplicate dies at its add, before the next item is hashed; a compiled display holds its items until the set is built and lets go of the duplicates then, the last first. A display long enough for CPython to build item by item (a set display of more than 30 items: `BUILD_SET 0` and `SET_ADD`; a dict display of more than 15 pairs: `MAP_ADD`) is built item by item in a compiled program too and agrees, the duplicate, the replaced value and the repeated key dying at their add. Where an item's `__hash__` or `__eq__` raises during the display, CPython lets go of the failing item, then of the items after it in their order, then of the set; a compiled display lets go of the items after it first, the last first. A dictionary comprehension whose key's `__hash__` raises lets go of the value, then of the key; CPython of the key, then of the value"
 status = "decided"
 lint = "no"
@@ -287,6 +426,10 @@ observable = "measured on 3.15.2 (2026-12-07, review S52 comprehensions F5): `{H
 note = "the author's decision of 2026-12-08 (B of two: the display taking its items over, as a call does since Question 30, about three hours; or this entry), with these words approved the same day. The dict half of RL-1163 was fixed (a display's pairs are let go of as BUILD_MAP's stack is, the last pushed first). No lint. The comprehension's sentence is the author's of 2026-12-24 (Question 110, RL-1350; review A100): CPython's `MAP_ADD` hands key and value to the dict, which on a hash that raises lets go of the key first and on a comparison that raises of the value first, so no one order of unwinding two temporaries is right; an insertion that takes both over would be an operation of its own in the runtime and the evaluator"
 
 [deviations.D-44]
+reference = "silent"
+measured = "CPython 3.15.2"
+since = "3.10 name and obj attributes"
+cites = ["Library Reference 3.15.2, Built-in Exceptions, Concrete exceptions"]
 summary = "an AttributeError raised by a read through `super()` (a descriptor of a class above, such as a property's getter): CPython 3.15.2 gives it the name and the `super` object at a place's first run and neither from its second, once the place is specialised (`LOAD_SUPER_ATTR_ATTR` and `_METHOD` call `_PySuper_Lookup`, where the generic read is `PyObject_GetAttr`'s); a compiled program gives the first run's at every run, as D-38 and D-42 give a first run's answer"
 status = "decided"
 lint = "no"
@@ -294,6 +437,9 @@ observable = "measured on 3.15.2 (2026-12-10, review A55 F4): `super().m()` at o
 note = "the author's decision of 2026-12-10 on Question 84 (A of two: this entry; or a run counter per `super()` read place imitating the specialiser, whose counters after a failed specialisation or a deopt cannot be followed exactly), with these words approved the same day. RL-1198. No lint: the trigger is a value"
 
 [deviations.D-45]
+reference = "open"
+measured = "CPython 3.15.2"
+cites = ["Language Reference 3.15.2, Data model, Objects, values and types", "Language Reference 3.15.2, Data model, Basic customization"]
 summary = "an argument a call of a class gives `__init__`: CPython 3.15.2 holds it in the call until `__init__` returns at a place's first run, and from the place's second run, once the place is specialised (`CALL_ALLOC_AND_ENTER_INIT`: a positional call of a class whose metaclass is `type`, whose `__new__` is `object`'s and whose `__init__` is a function without `*args`, `**kwargs` or keyword-only parameters), gives it to `__init__`'s frame alone; a compiled program holds it in the call at every run. An argument nothing else holds therefore dies, under CPython's specialised call, when `__init__` lets go of its parameter (`del`, a new value), before `__init__` goes on; compiled, once the call returns"
 status = "decided"
 lint = "no"
@@ -301,6 +447,9 @@ observable = "measured on 3.15.2 (2026-12-10, C-3-106's probe): `C(Temp(n))` eig
 note = "the author's decision of 2026-12-11 on Question 85 (A of three: this entry; or the arguments handed to `__init__` whenever the runtime's per-class entry serves a positional call, which still differs at a place's first run since the entry is the class's, not the place's; or a run counter per call place imitating the specialiser, whose counters after a failed specialisation or a deopt cannot be followed exactly), with these words approved the same day. Found building C4's class call (C-3-106), whose entry keeps the generic call's lifetimes. In the stdlib 110 of 1,059 such `__init__` functions rebind a parameter and none deletes one. No lint: the trigger is a value's lifetime"
 
 [deviations.D-46]
+reference = "open"
+measured = "CPython 3.15.2"
+cites = ["Language Reference 3.15.2, Data model, Objects, values and types"]
 summary = "an attribute store's new value, where the old value's death lets go of its other references (a finaliser that deletes the attribute): CPython 3.15.2 holds it in the store until the store returns at a place's first run, and from the place's second run, once the place is specialised (`STORE_ATTR_INSTANCE_VALUE`, `STORE_ATTR_SLOT`, `STORE_ATTR_WITH_HINT`), gives it to the object before the old value is let go of, so it can die inside the old value's finaliser; a compiled store holds it until the store returns at every run, as CPython's first run does"
 status = "decided"
 lint = "no"
@@ -308,6 +457,9 @@ observable = "measured on 3.15.2 (2026-12-11, review A56 F1): `box.x = Incoming(
 note = "the author's decision of 2026-12-11 on Question 86 (A of two: this entry and D-47; or one entry for the class of differences CPython's adaptive interpreter makes once a place is specialised, its later members listed without a question each), with these words approved the same day. RL-1201. The specialised stores take the value over (`PyStackRef_AsPyObjectSteal`) before the old value goes; the generic `_STORE_ATTR` borrows it for `PyObject_SetAttr` and lets go after. 1 of the standard library's 48 `__del__` methods stores or deletes an attribute of another object (`tkinter/dnd.py`; 48 by the recount of 2026-12-22, review A85, where this said 44). No lint: the trigger is a value's lifetime"
 
 [deviations.D-47]
+reference = "silent"
+measured = "CPython 3.15.2"
+cites = ["Library Reference 3.15.2, abc, abc — Abstract Base Classes"]
 summary = "a class whose metaclass is `type`, given a non-empty `__abstractmethods__` after calls at a place: CPython 3.15.2 raises TypeError at the place's next calls until the place is specialised again (`CALL_ALLOC_AND_ENTER_INIT`, which does not ask whether the class is abstract), and from then makes instances; a compiled call raises TypeError at every call, as CPython's generic call does"
 status = "decided"
 lint = "no"
@@ -315,6 +467,9 @@ observable = "measured on 3.15.2 (2026-12-11, review A56 F2): a class called eig
 note = "the author's decision of 2026-12-11 on Question 86 (A of two), with these words approved the same day. RL-1202. Neither `specialize_class_call` nor `_CHECK_OBJECT` nor `_ALLOCATE_OBJECT` asks `Py_TPFLAGS_IS_ABSTRACT`, so `object_new`'s check is skipped once the place is specialised again after the version moved. The standard library assigns `__abstractmethods__` only for `ABCMeta`'s classes (`_py_abc.py`, `abc.update_abstractmethods`), whose calls CPython never specialises this way. No lint: the trigger is a value"
 
 [deviations.D-49]
+reference = "silent"
+measured = "CPython 3.15.2"
+cites = ["Language Reference 3.15.2, Data model, Special methods", "Language Reference 3.15.2, Data model, Special method lookup"]
 summary = "a class whose metaclass's `mro()` lists a class that cannot be reached from it by following `__bases__`: a special method set on or deleted from that class after the class is made can be seen by attribute lookup on the class and its instances while the operation it serves (`len()`, an operator, `repr()`, the class's call) still behaves as before under CPython 3.15.2; in a compiled program the operation follows the change"
 status = "decided"
 lint = "partial"
@@ -322,6 +477,9 @@ observable = "measured on 3.15.2 (2026-12-12): a class `R5` whose metaclass's `m
 note = "the author's decision of 2026-12-12 on Question 88 (A of four: this entry; an exclusion with a stop by name at such a write; `tp_init`'s history alone, exact for a class's call; every slot's history through such MROs), with these words approved the same day after codex's suggestions (\"can\" for the general case, `__bases__` for the reach, the mechanism out of the specification). Found by the model's self-test (seed 99991; the oracle's class calls since C-3-106 reach it); older. CPython fills a class's type slots from its MRO when the class is made (`fixup_slot_dispatchers`) and updates them for a special method set or deleted on a class only down that class's subclasses (`update_slot`, `update_subclasses`, `recurse_down_subclasses`), never through the MROs a metaclass's `mro()` makes; a slot that already looks the method up by name (`slot_tp_init`, ...) sees a replacement, one left at a base's function does not. The model and the runtime find special methods by name along the MRO, keeping a slot's history for `__new__` alone (RL-810), which goes down the subclasses as CPython's does. None in the 3.15.2 standard library, the venv's packages or the targets' vendored code defines a metaclass `mro`; on GitHub, canteen, paya and ipyflow put a class that cannot be reached by `__bases__` into an MRO and, in the modules read, set no special method on it afterwards. The self-test's oracle compares no class call of a class this entry covers. Lint (bella-lint, not written yet), partial: a metaclass that defines `mro`"
 
 [deviations.D-50]
+reference = "open"
+measured = "CPython 3.15.2"
+cites = ["Language Reference 3.15.2, Data model, Objects, values and types", "Language Reference 3.15.2, Simple statements, Assignment statements"]
 summary = "where CPython 3.15.2 has specialised a subscript store at a place (`STORE_SUBSCR_LIST_INT`, `STORE_SUBSCR_DICT`, from the place's second run), the moment the stored value or the dict is let go of can differ from the place's first run; a compiled store behaves as CPython's first run at every run"
 status = "decided"
 lint = "no"
@@ -329,6 +487,9 @@ observable = "measured on 3.15.2 (2026-12-13, review A60 F1 and F5): (a) `items[
 note = "the author's decision of 2026-12-14 on Question 91 (A of three: this entry, as D-46 for attribute stores; one entry for the class of differences CPython's specialised instructions make, Question 86's option B, declined then; a run counter per place imitating the specialiser, declined for D-45), in the shorter of the two wordings offered, the details here. RL-1217, RL-1221; older than the loop regions (the boxed stores the same). 6 of the standard library's and the venv's 74 `__del__` methods (tests aside) mutate a container, two of them a dict of their own that they then hand on (`asyncio`'s future and task), four one that others hold (`subprocess._active`, `threading._active`, the interpreters' queues, `z3`'s models; recounted on 2026-12-22, review A85, where this said 5). No lint: the trigger is a value's lifetime"
 
 [deviations.D-51]
+reference = "mixed"
+measured = "CPython 3.15.2"
+cites = ["Language Reference 3.15.2, Data model, Objects, values and types", "Language Reference 3.15.2, Compound statements, except* clause", "Library Reference 3.15.2, Built-in Exceptions, Exception groups"]
 summary = "where a program's exception group class replaces `derive`, an `except*` statement can let go of the groups its clauses split off (the previous match, the old remainder, and the original group when a split raises) at other moments than CPython 3.15.2's; seen in the order of their finalisers, or in `sys.exception()` within one"
 status = "decided"
 lint = "no"
@@ -336,6 +497,9 @@ observable = "measured on 3.15.2 (2026-12-16 at `6005fb0`; review A61 F6 and F8)
 note = "the author's decision of 2026-12-16 on Question 93 (3, the first of three: three deviations in the drafted words; the `except*` fix and two deviations; other words). RL-1229, RL-1231. CPython's `CHECK_EG_MATCH` releases its inputs (the old remainder) before `PyErr_SetHandledException` lets the previous match go, and its exception table pops the handler's stack values (the original group among them) while the match is still the handled exception; the compiled desugaring sets the handled exception inside its `%eg_match` call, before it rebinds the remainder, and lets the original group go in the enclosing catch after the handler's `rt::Handling` has ended. The exact fix costs a call per clause and a guard in each `except*` handler, inside `except*` statements only. Counted: no `except*` in the standard library, the venv's 42 packages or the six targets; one `derive` in the venv (Hypothesis's `FlakyFailure`); 39 large PyPI packages' wheels (8,791 files): one `except*` (Django's ASGI handler, one clause) and two classes defining `derive`, neither with a finaliser. No lint: the trigger is a value's lifetime"
 
 [deviations.D-52]
+reference = "silent"
+measured = "CPython 3.15.2"
+cites = ["Language Reference 3.15.2, Data model, Special writable attributes", "Language Reference 3.15.2, Data model, Traceback objects"]
 summary = "a `match` statement whose subject is let go of before a case body whose first statement's first instruction is on a later line than the statement: CPython 3.15.2 lets it go at that instruction's line, a compiled program at the statement's; seen in the line of a finaliser's warning or traceback"
 status = "decided"
 lint = "no"
@@ -343,6 +507,10 @@ observable = "measured on 3.15.2 (2026-12-16 at `6005fb0`): `match make([1]):` w
 note = "the author's decision of 2026-12-16 on Question 93 (3: three deviations in the drafted words). RL-1224's residue: after a case that works on a copy CPython pops the subject at the body's first instruction (`codegen_match_inner`'s NEXT_LOCATION), the desugaring at the body's first statement's line. The words drafted for the question had a second case, a guarded last case whose pattern fails in a sub-pattern on a later line, inferred from the desugaring's code when RL-1224 was fixed; measured before this entry over nine shapes (a class keyword's list, a second keyword, a mapping key, an or-pattern, a list class pattern, a class sub-pattern starting on a later line, a starred item, an as-capture, a guard failing on a later line; `test_review_2026_12_15_a61.py`), each lets the subject go at CPython's line (`emit_and_reset_fail_pop` at the case pattern's location), so the entry has the one case. Its trigger was not counted. No lint: the trigger is a value's lifetime"
 
 [deviations.D-53]
+reference = "silent"
+measured = "CPython 3.15.2"
+since = "3.13 static attributes tuple"
+cites = ["Language Reference 3.15.2, Data model, Special attributes"]
 summary = "a class whose metaclass puts in `__static_attributes__` a str CPython 3.15.2 has not hashed yet: CPython leaves that name out of the class's shared keys until an instance first stores it (then after the names already there), a compiled class keeps it at its place in the tuple; seen in the order an instance's attributes are let go of"
 status = "decided"
 lint = "no"
@@ -350,6 +518,10 @@ observable = "measured on 3.15.2 (2026-12-16 at `6005fb0`): a metaclass replacin
 note = "the author's decision of 2026-12-16 on Question 93 (3: three deviations in the drafted words). RL-1227's residue: `_PyDict_NewKeysForClass` takes an exact str of the tuple only when `unicode_get_hash` has its hash already, and a later store appends the name through `insert_split_key`; the runtime does not know whether CPython would have hashed a str. Counted (2026-12-16): no write of `__static_attributes__` in the standard library, the venv's packages, the targets or the 39 PyPI packages' wheels (its name appears there only in lists of names to skip). No lint: the trigger is a value's lifetime"
 
 [deviations.D-54]
+reference = "silent"
+measured = "CPython 3.15.2"
+since = "d 3.13 __static_attributes__"
+cites = ["Language Reference 3.15.2, Data model, Special writable attributes", "Language Reference 3.15.2, Data model, Traceback objects", "Language Reference 3.15.2, Data model, Methods on code objects"]
 summary = "where CPython 3.15.2 lets a value go at a point its compiler gives no line (among them some discarded results of expression statements, a failed comprehension's partial result, a loop's iterator on some ways out through `finally`), the frame's line there is -1; a compiled program's can be the line in force; seen in a finaliser's warning (its line, and so whether a filter shows it again) or traceback; the same holds where a class body stores the names its compiler adds at its end into a namespace from __prepare__ after a statement that ends in a discarded choice: seen from that mapping's __setitem__"
 status = "decided"
 lint = "no"
@@ -357,6 +529,9 @@ observable = "measured on 3.15.2 (2026-12-19 at `be4874f`), a class `Logged` who
 note = "the author's decision of 2026-12-19 on Question 94 (2), the words approved the same day after two earlier drafts that the session's sweep and then the advisers' found too narrow. RL-1236, RL-1237, RL-1238; reviews A64 (codex and agy, each an analysis of its own, both for a deviation). `codegen_stmt_expr` emits the discard's POP_TOP with NO_LOCATION; `flowgraph.c` gives it a line only where the block is copied into a jump (`inline_small_or_no_lineno_blocks`, at most four instructions, or `duplicate_exits_without_lineno`) or has one predecessor. An exact fix was estimated at one to two days (agy) and 26 to 57 hours (codex): the line differs by path, by a `finally`'s copy and by the callee found at run time. Counted: in 2,168 files (the standard library, the venv's packages, the targets) four expression statements are a conditional, an `and` or an `or`, two of them discarded at no line, both of None; no chained comparison and no such call of a generator expression is a statement in the 1,687 files codex parsed or the 1,577 agy did. No lint: the trigger is a value's lifetime. The clause on a class body is the author's of 2026-12-29 (RL-1887; review A225): no further change of code. Use, as put: `__prepare__` is defined in one file of the standard library, `enum.py`, whose mapping does not raise for that name, in no installed package and in no file of the project"
 
 [deviations.D-55]
+reference = "open"
+measured = "CPython 3.15.2"
+cites = ["Language Reference 3.15.2, Data model, Objects, values and types"]
 summary = "when a chain of objects, each held only by the one before, is let go of at its head and is too long for the native stack, the remaining deaths are put off and finalisers run in another order than CPython's from that link on. Where that begins is the implementation's, and CPython's own place changes from run to run. Every object dies once, and shorter chains agree"
 status = "decided"
 lint = "no"
@@ -364,6 +539,10 @@ observable = "measured on 3.15.2 (2026-12-19 at `df5eaa5`), a chain of `Link` ob
 note = "the author's decision of 2026-12-20 on Question 95 (3), in the drafted words. RL-1241 (review A65). Both put a death off where the native stack is nearly used (`_Py_Dealloc`'s margin, RL-624) and go on from a list of those put off; which link that is depends on the stack's size, its start address and the frames of the build, so there is no one order of CPython's to match. No lint: the trigger is a chain's length"
 
 [deviations.D-56]
+reference = "open"
+measured = "CPython 3.15.2"
+since = "3.7 dictionary order"
+cites = ["Library Reference 3.15.2, Built-in functions, Built-in functions", "Library Reference 3.15.2, Built-in Types, Mapping types — dict, frozendict", "Library Reference 3.15.2, Built-in Types, Dictionary view objects"]
 summary = "a loop over a copy of a class's namespace (`vars(C).copy()`) that deletes keys from the copy and stores keys in it may visit other entries than CPython's, or raise RuntimeError where CPython does not, or the other way. What the copy holds, and in which order, agrees, and so does a loop that does not change it"
 status = "decided"
 lint = "no"
@@ -371,6 +550,9 @@ observable = "measured on 3.15.2 (2026-12-20), `class Body3` with three int attr
 note = "the author's decision of 2026-12-20 (\"Finding 2 - register\"), on review A71's second finding. RL-1256. CPython's class keeps the table its body filled, with the place of the deleted `__qualname__` and of every name deleted since; the runtime makes a class's dict from its names when it is first asked for, without those places, so a copy of it is rebuilt an insert later. Offered beside it: the exact fix, every store and deletion of a class's making followed, about half a day. No lint: the trigger is a loop's work"
 
 [deviations.D-57]
+reference = "silent"
+measured = "CPython 3.15.2"
+cites = ["Language Reference 3.15.2, Data model, numbers.Real (float)"]
 summary = "when an arithmetic operation is given two NaNs, the sign and payload of the NaN it gives back may differ from CPython's (`nan + -nan`: CPython's has the first operand's, the compiled program's may have the second's). Which NaNs the operands were, and every other result, agree"
 status = "decided"
 lint = "no"
@@ -378,6 +560,9 @@ observable = "measured on 3.15.2 (2026-12-20, review A73): `+` and `*` of two Na
 note = "the author's decision of 2026-12-21 (Question 96, point 4: A), on review A73's finding RL-1263. GCC may swap the operands of a commutative operation, and x86's addsd and mulsd give the first operand's NaN; CPython's own answer is its C compiler's and its machine's, and IEEE 754 leaves the choice open. Offered beside it: the first operand forced by inline assembly for + and * on x86-64, a rule doubles in machine locals (design B) would have to follow too. No use found in the standard library or the targets (`_pydecimal` handles a NaN before it reads a sign). No lint: the trigger is two values' bits"
 
 [deviations.D-58]
+reference = "silent"
+measured = "CPython 3.15.2"
+cites = ["Language Reference 3.15.2, Data model, Objects, values and types", "Library Reference 3.15.2, Built-in Types, Mapping types — dict, frozendict", "Library Reference 3.15.2, Built-in Types, Set Types — set, frozenset"]
 summary = "when a key's `__eq__`, called during a lookup in a dict, empties that dict and stores into it again, the compiled program starts the lookup again; CPython starts again unless its allocator gave the new table the address of the old one, and then goes on with the comparison's answer. The same holds for a set whose table an element's `__eq__` replaces during a look-up in it (emptied and filled again, taken from another set by an operation, rebuilt after removals): a compiled program starts the look-up again; CPython starts again unless its allocator gave the new table the address of the old one"
 status = "decided"
 lint = "no"
@@ -385,6 +570,9 @@ observable = "measured on 3.15.2 (2026-12-21): two keys of one hash, `d = {left:
 note = "the author's decision of 2026-12-21 (Question 99, point 1: A), on review A69's finding RL-1254. CPython asks whether the dict changed under a comparison by the address of its keys table (`dk == mp->ma_keys`, Objects/dictobject.c), and its allocator gives the table made after the clear the place of the one just freed; the runtime's dict counts its rebuilt tables (`layout`) and so always notices. CPython's answer is an accident of its allocator and changes with an unrelated allocation. No use found: of 202 `__eq__` and 141 `__hash__` methods in the standard library and the environment's packages none changes a container. No lint: the trigger is what a method does when it runs"
 
 [deviations.D-59]
+reference = "silent"
+measured = "CPython 3.15.2"
+cites = ["Language Reference 3.15.2, Expressions, Subscriptions and slicings", "Language Reference 3.15.2, Simple statements, Assignment statements", "Language Reference 3.15.2, Data model, Emulating container types"]
 summary = "when a key's `__index__`, run by an item operation (`o[k]`, `o[k] = v`, `del o[k]`), adds, replaces or removes `__getitem__`, `__setitem__` or `__delitem__` on the receiver's class, what the operation then does may differ from CPython's. CPython calls what its slot tables hold after the conversion, which the class's earlier installs and removals also decide (a class with no such method: the one just installed, with the index made and a negative one counted from the end); the compiled program looks its methods up by name (a class with none: the TypeError; a subclass of `deque`: the method as it is after the conversion, with the index as made). An `__index__` that leaves those methods alone agrees"
 status = "decided"
 lint = "no"
@@ -392,6 +580,9 @@ observable = "measured on 3.15.2 (2026-12-21, review A75): `class Seq: pass`, a 
 note = "the author's decision of 2026-12-21 (Question 99, point 2: B), on review A75's finding RL-1270. `PyObject_SetItem` converts the key and `PySequence_SetItem` reads `sq_ass_item` afterwards; `update_one_slot` leaves `mp_ass_subscript` empty on a fresh subclass of a sequence-only type and generic once a method was installed and removed. The runtime has methods by name and no such tables. Offered beside it: a stop by name when the receiver's class's three lookups change across the conversion (exact detection, about an hour), and CPython's slot tables modelled per class (days). No use found: of the four `__index__` methods in the standard library and the environment's packages none assigns or deletes an attribute of a class. No lint: the trigger is what a method does when it runs"
 
 [deviations.D-60]
+reference = "open"
+measured = "CPython 3.15.2"
+cites = ["Language Reference 3.15.2, Data model, Objects, values and types"]
 summary = "a receiver read through a property, and the receiver and key that `o[k]` gives a class's `__getitem__`: CPython 3.15.2 holds them in the read until the getter or the method returns at a place's first run, and from the place's second run, once the place is specialised (`LOAD_ATTR_PROPERTY`, `BINARY_OP_SUBSCR_GETITEM`: a getter or a `__getitem__` that is a function), gives them to that function's frame alone; a compiled read holds them until the function returns at every run. A receiver or key nothing else holds therefore dies, under CPython's specialised read, when the function lets go of its parameter (`del`, a new value), before the function goes on; compiled, once the read returns"
 status = "decided"
 lint = "no"
@@ -399,6 +590,9 @@ observable = "measured on 3.15.2 (2026-12-21, review A77): `Logged(\"left\").pro
 note = "the author's decision of 2026-12-21 on Question 101 (A of three: this entry, as D-45 for a class's call and D-46 and D-50 for stores; the receiver and key always given to the function's frame, which differs at each place's first run; a run counter per place imitating the specialiser, declined for D-45): an artificial case either way, and behaviour of CPython's that is not the same at every run is more a problem of its own than something to follow. RL-1275; older than the pass `views`, with which review A77 found it (a build without the pass does the same). Of 549 property getters in the standard library none rebinds or deletes `self` (438 in the environment's packages and 60 in the targets: none); of 66 `__getitem__` methods with one key none rebinds `self`, 11 rebind the key and none deletes it (49 and 7: 12 and none), and a rebound key shows only where the key was a temporary with a finaliser or a weak reference. No lint: the trigger is a value's lifetime"
 
 [deviations.D-61]
+reference = "silent"
+measured = "CPython 3.15.2"
+cites = ["Library Reference 3.15.2, codecs, Stateless Encoding and Decoding", "Library Reference 3.15.2, Built-in Exceptions, Base classes", "Library Reference 3.15.2, Built-in Types, Memory Views"]
 summary = "a codec call takes its input's bytes when it begins and does not hold the input while it works; CPython holds the input's buffer until the call returns. Where code the call itself runs (the `__bool__` of a `final` argument, a warning's hook, the `__getitem__` of `charmap_decode`'s mapping) resizes a bytearray that is the call's input or releases a memoryview that is, CPython raises BufferError there and a compiled program does what was asked; where it changes the bytearray's bytes, CPython's codec may decode the changed bytes and a compiled program's decodes those the call began with. A function a program puts in place of `codecs.charmap_decode` is given the data as `bytes` where CPython gives it a memoryview"
 status = "decided"
 lint = "no"
@@ -406,6 +600,9 @@ observable = "measured on 3.15.2 (2026-12-22 at `7f57999`; reviews A88 and A89, 
 note = "the author's decision of 2026-12-22 on Question 103 (2: this entry, against holding an export for the call's length in each codec function, which costs where a call takes its buffer), the words approved 2026-12-23 (Question 104). RL-1299, RL-1300. No use is known: it takes an argument or a hook that changes the very input of the call it is part of, and no assignment to a function of `codecs` is in the standard library without its tests, the environment's packages or the targets. No lint: the trigger is what code does when it runs"
 
 [deviations.D-62]
+reference = "silent"
+measured = "CPython 3.15.2"
+cites = ["Library Reference 3.15.2, Built-in functions, Built-in functions", "Library Reference 3.15.2, Built-in Types, Memory Views", "Library Reference 3.15.2, Built-in Exceptions, Base classes"]
 summary = "while `bytearray(source)` or `bytearray.__init__` reads an iterable, a view of that bytearray taken by the iterable's own code (a memoryview made in its `__next__`) is refused by a compiled program at the next item, with BufferError; CPython raises it when the bytearray next needs more room, which the sizes it had before decide, and not at all when the items end first"
 status = "decided"
 lint = "no"
@@ -413,6 +610,9 @@ observable = "not measured as a difference of outcome in a program at hand (2026
 note = "the author's decision of 2026-12-23 on Question 104, in the drafted words. Exact only with CPython's allocation sizes modelled through every bytearray operation. No use found: the trigger is a source that exports the very bytearray it fills. No lint"
 
 [deviations.D-63]
+reference = "open"
+measured = "CPython 3.15.2"
+cites = ["Language Reference 3.15.2, Data model, Objects, values and types", "Language Reference 3.15.2, Compound statements, Guards"]
 summary = "the items of a sequence and the attributes of an object a `match` pattern takes apart are let go of together when the case is decided, the last first; CPython lets go of each when its sub-pattern has been tried"
 status = "decided"
 lint = "no"
@@ -420,6 +620,9 @@ observable = "measured on 3.15.2 (2026-12-22 at `f3b9aae`; review A93, finding 2
 note = "the author's decision of 2026-12-23 on Question 105 (3A of three: this entry; each item taken out at its sub-pattern's turn, a store an item at run time; the items kept in reverse, which settles the order among them and not the moment). RL-1329. CPython unpacks onto its stack (`UNPACK_SEQUENCE`) and each sub-pattern consumes its item; the frontend unpacks into one hidden list (`sequence`, pipeline/l1/frontend.py). Use: 7 sequence patterns in the standard library, none with a wildcard item; 3 in the environment's packages, one with two wildcards, its subject a name. No lint: the trigger is a value's lifetime. The attributes of a class pattern are the author's of 2026-12-24 (Question 110, RL-1348; review A100): the frontend holds them together in one temporary, and no order of clearing it puts an earlier attribute's death before a later sub-pattern; a hidden variable an attribute would add a store to every class pattern. Use: 109 class patterns in the standard library and the environment's packages, none with two attributes in a guarded case"
 
 [deviations.D-64]
+reference = "open"
+measured = "CPython 3.15.2"
+cites = ["Library Reference 3.15.2, Built-in Types, Set Types — set, frozenset", "Language Reference 3.15.2, Expressions, Set displays"]
 summary = "the iteration order of a set written as a display of three or more constants (also where the display is only iterated or tested for membership). CPython 3.15.2 builds it from a constant in the module's code, and that constant's order depends on how the code came to be: compiled from source at this run (the main script, a module's first import) or read from a `.pyc` (later imports), and for `str` items also on which strings the process had interned before. At one hash seed the same display can therefore be walked in different orders in different runs. A compiled program gives the order of code compiled from source for items whose hash does not depend on the seed, and for `str` and `bytes` items the order of a set the items are added to one by one as written"
 status = "decided"
 lint = "yes"
@@ -427,6 +630,10 @@ observable = "measured on 3.15.2 (2026-12-24, at one hash seed): `for x in {16, 
 note = "the author's decision of 2026-12-24 on Question 117 (a deviation, not an imitation: behaviour of CPython's that changes between runs, as Question 101's), with these words approved the same day. RL-1414 (review A118). CPython's optimiser folds the display into a frozenset constant (`BUILD_SET 0`, `LOAD_CONST`, `SET_UPDATE`); `marshal` writes a frozenset's items sorted, so the table read back from a `.pyc` is built in another order than the compiler's, and the compiler's interning of string constants can rebuild the table once more, depending on what was interned before. Counted (2026-12-23): 447 such displays in the standard library, the environment's packages and the targets; a program reads the order of 26; one or two of those differ from adding the items as written at each of the seeds 0 to 3. Lint: the display iterated into output"
 
 [deviations.D-65]
+reference = "mixed"
+measured = "CPython 3.15.2"
+since = "a 3.11 sys.exception, b 3.11 sys.exception, c 3.11 sys.exception, f 3.11 sys.exception, g 3.11 sys.exception"
+cites = ["Language Reference 3.15.2, Compound statements, except clause", "Library Reference 3.15.2, sys, exception()", "PEP 3110 (final), Semantic Changes"]
 summary = "which exception a finaliser or a weak reference's callback, or the `__setitem__` or `__delitem__` of a class body's namespace (a mapping from `__prepare__`) when the name is cleared, finds being handled (`sys.exception()`) when it runs at one of three moments: (a) the value an `except … as` name held is let go of as the clause ends without an error; (b) a loop's iterator is let go of by a `break` or `return` inside a handler; (c) a `with` statement's context manager is let go of after its `__exit__` declined an exception, or raised. CPython 3.15.2 has ended the handling by then, and the finaliser finds the exception handled before, or none. A compiled program lets go while the exception is still the one handled; for (a) that is how the language reference translates `except E as N` (`del N` in a `finally` inside the clause), and the reference does not say for (b) and (c). What runs, and in which order, is the same"
 status = "decided"
 lint = "no"
@@ -434,6 +641,9 @@ observable = "measured on 3.15.2 (2026-12-23, review A119: 229 of its 2,295 gene
 note = "the author's decision of 2026-12-24 on Question 118 (a deviation, of three: the handling ended before the cleanup at every handler's exit, exact and free at run time, a change of the emitted text at each; this entry; the rows left open), since for the handler's name the compiled order is the language reference's (8.4.1: `except E as N: foo` is translated to `try: foo` with `finally: del N` inside the clause), with these words approved the same day. RL-1409 to RL-1411. CPython's bytecode has `POP_EXCEPT` before the `STORE_FAST` and `DELETE_FAST` of the name and before the `POP_TOP` of the iterator, and lets go of a `with`'s saved exit after `POP_EXCEPT`. Use: of the 76 `__del__` methods in the standard library and the environment's packages none reads the exception being handled. No lint: the trigger is a finaliser's run. The clause on a class body's namespace is the author's of 2026-12-24 (RL-1430): a third thing that sees moment (a); in the 1,627 files of the standard library and the environment's packages no class body has a named handler at its own level, one `__prepare__` is defined, and no `__setitem__` or `__delitem__` reads the exception being handled. The words \"or raised\" in (c) are the author's of 2026-12-26 (RL-1496): after an exit that raised, or whose awaited result or truth test raised, the manager is let go of at the same place"
 
 [deviations.D-66]
+reference = "silent"
+measured = "CPython 3.15.2"
+cites = ["Library Reference 3.15.2, sys, sys — System-specific parameters and functions"]
 summary = "the sizes returned by `sys.getsizeof` and by the built-in `__sizeof__` methods are the compiled program's own. A type's `__basicsize__` and `__itemsize__` are CPython's, so the relations CPython shows between them and `object.__sizeof__` need not hold (section 2, C-3-94)"
 status = "decided"
 lint = "yes"
@@ -441,6 +651,10 @@ observable = "measured on 3.15.2 (2026-12-24): `sys.getsizeof([])` is 56 and `[]
 note = "the author's decision of 2026-12-24, in the drafted words (Question 107's increment of the linter asked for an entry the rule can name). Nothing changes in what a compiled program does: section 2 has said since v0.37 that these sizes are the compiled program's own, and since v0.62 (Question 67) that a type's `__basicsize__` and `__itemsize__` are CPython's. `bella-lint` reports a call of `sys.getsizeof` (also under another name it was imported as) and a call of a `__sizeof__` method; a class that defines `__sizeof__` is not reported"
 
 [deviations.D-67]
+reference = "requires"
+measured = "CPython 3.15.2"
+since = "3.7 all-code conversion"
+cites = ["Language Reference 3.15.2, Expressions, Yield expressions", "PEP 479 (final), Proposal", "Library Reference 3.15.2, Built-in Exceptions, Concrete exceptions"]
 summary = "a `StopIteration` that leaves the body of a generator made by a `lambda` that yields: CPython 3.15.2 lets it leave as it is, where every other generator's becomes RuntimeError (PEP 479). A compiled program turns it into RuntimeError in a lambda's generator too"
 status = "decided"
 lint = "yes"
@@ -448,6 +662,10 @@ observable = "measured on 3.15.2 (2026-12-24; `pipeline/tests/registered_departu
 note = "the author's decision of 2026-12-24 on Question 119 (a deviation; the other course was a separate exit for a lambda's generator, small and free at run time), in the drafted words. CPython's compiler gives a lambda's code no conversion of the exception, though its library reference says of StopIteration that PEP 479 holds for all code since 3.7; the compiled program does what the documentation says. Review A121, RL-1420. Use: of 339 lambdas in the standard library one yields (`_collections_abc.py`, to take the generator type), of 405 in the environment's packages and 12 in the targets none"
 
 [deviations.D-68]
+reference = "requires"
+measured = "CPython 3.15.2"
+since = "a 3.12 comprehension inlining, b 3.12 comprehension inlining, c 3.12 comprehension inlining, d 3.12 alias scopes, 3.13 defaults, e 3.14 annotation scopes for annotations, f 3.12 comprehension inlining, g 3.12 type parameters, 3.13 defaults"
+cites = ["Language Reference 3.15.2, Expressions, Complex comprehensions", "Language Reference 3.15.2, Execution model, Resolution of names", "Language Reference 3.15.2, Execution model, Annotation scopes"]
 summary = "the value a function reads from a variable of an enclosing function after a list, set or dictionary comprehension in it has used the same name as a target and a function made inside the comprehension has captured it. CPython 3.15.2, which runs the comprehension inside the function (PEP 709), reads the comprehension's last value; the language reference gives a comprehension a scope of its own, and a compiled program reads the enclosing function's variable. Where the function does not read the name itself, the other uses of the name in the function's comprehensions and generator expressions and in functions nested in it are, under CPython 3.15.2, uses of a variable of the function's own: a read can raise UnboundLocalError or NameError, and a nested function's nonlocal assignment does not reach the enclosing function's variable; a compiled program reads and writes the enclosing function's variable, as the language reference says. In a class body the same holds: where CPython 3.15.2's running of a list, set or dictionary comprehension inside the class body changes what the name of its target refers to elsewhere in the class, a compiled program gives the name the meaning the language reference gives it. Among the arrangements measured: the annotation scopes of the class after the comprehension resolve the name, under CPython, in the class and the module and not in the enclosing function; a function defined in the class body, before or after the comprehension, that uses the enclosing function's variable of that name finds, under CPython, a variable of the class's own that starts empty, when a function made inside the comprehension has captured the target (a read raises NameError; a `nonlocal` assignment does not reach the enclosing function's variable); and a direct read of a type parameter of that name, of a `type` statement, generic function or generic class after the comprehension, gives under CPython the module's variable or a builtin of that name, or NameError where there is none (in the alias's value, the function's annotations, and the bounds, constraints and defaults of type parameters). In each, a compiled program uses the enclosing function's variable or the type parameter; and in each, another use of the name in the class body (an assignment, a read, a `nonlocal` declaration, an earlier comprehension) can make CPython agree with the language reference"
 status = "decided"
 lint = "yes"
@@ -455,6 +673,9 @@ observable = "measured on 3.15.2 (2026-12-24; `pipeline/tests/registered_departu
 note = "the author's decision of 2026-12-24 on Question 112 (a deviation, not an imitation of the mix-up in the frontend's scopes), in the drafted words. CPython saves and restores the function's variable by its place among the fast locals and makes the captured cell at the place among the free variables, so that after the comprehension the function reads the comprehension's cell; the language reference (6.2.4) gives a comprehension an implicitly nested scope. Review A111, RL-1365, whose row named `nonlocal` alone: a read is enough. Use: in 634 files of the standard library and 993 of the environment's packages three comprehensions reuse as a target a variable of an enclosing function that the function reads, and none of them captures it. The sentence on the other uses of the name is the author's of 2026-12-29, given in two answers: first a narrower sentence on a nested function's read, then this general one, which replaces it (RL-1791). Found by the codex sessions that rebuilt the linter's rule on the interpreter's symbol tables, and measured by the integrator. Use: no case of the shape in 1,098 files of the standard library (tests left out), 904 files of the installed packages and 667 files of the project. The linter flags these shapes as D-68 (generated sweeps of 402, 648 and 1,944 programs with CPython as the live oracle; the lint of the corpus unchanged). The first sentence on a class body was the author's of 2026-12-29 (RL-1902; review A223): register it, not imitate CPython, with no change of code. CPython copies the comprehension's target into the class's symbol table when it inlines the comprehension, between the analyses of the class's child scopes. Use: no case of the wider shape in 1,098 + 904 + 667 files. The words on a class body were put to the author four times on 2026-12-30 (two sentences, their corrections, a condition on the second, and one general paragraph, which replaces them and the sentence of 2026-12-29), each change after a measurement or a review's counterexample (RL-1970, RL-1971, RL-1984, RL-1985); no change of code. Kept rows: `pipeline/tests/registered_departures.txt`, 110 rows of class bodies, 65 of them departing and 45 controls; review A247 verified that both evaluators match all 110 pins, and the compiled program passed the kept test in three runs of the step"
 
 [deviations.D-69]
+reference = "open"
+measured = "CPython 3.15.2"
+cites = ["Language Reference 3.15.2, Simple statements, Augmented assignment statements", "Language Reference 3.15.2, Data model, Objects, values and types"]
 summary = "the two bounds of a slice in an augmented assignment whose right side raises are let go of the lower first; CPython lets go of the upper first"
 status = "decided"
 lint = "no"
@@ -462,6 +683,10 @@ observable = "measured on 3.15.2 (2026-12-24; `pipeline/tests/registered_departu
 note = "the author's decision of 2026-12-24 on Question 110 (a deviation, with D-63's and D-43's additions of the same day). CPython keeps the two bounds on its stack (`BINARY_SLICE`, `STORE_SLICE`) and unwinds them the upper first; the lowering holds one slice object, which lets go of its lower bound first, and with three bounds CPython builds a slice too. Keeping the bounds apart and building the slice a second time at the store would add work to the path that does not raise. RL-1354. Use: no augmented assignment to a slice in the 1,627 files of the standard library and the environment's packages"
 
 [deviations.D-71]
+reference = "mixed"
+measured = "CPython 3.15.2"
+since = "3.12 comprehension inlining"
+cites = ["Language Reference 3.15.2, Expressions, Complex comprehensions", "Language Reference 3.15.2, Execution model, Resolution of names", "PEP 709 (final), Specification"]
 summary = "a read of a comprehension's target inside the comprehension before the clause that binds it, where the name is also a variable of an enclosing function that the function reads or declares nonlocal, and a function made inside the list, set or dictionary comprehension captures the target. CPython 3.15.2, which runs the comprehension inside the function (PEP 709), does not raise and hands the read a cell object; the language reference gives a comprehension a scope of its own, and a compiled program raises UnboundLocalError, or NameError where a function, a generator expression or another comprehension made inside the comprehension makes the read. What the function reads from the name afterwards is D-68."
 status = "decided"
 lint = "yes"
@@ -469,6 +694,10 @@ observable = "measured on 3.15.2 (2026-12-28, the integrator's probes; `pipeline
 note = "the author's decision of 2026-12-27 on Question 121 (a deviation; the other course was to imitate CPython's nested cell), the words approved on 2026-12-28. In CPython's code for such a function the name is both a cell and a free variable, and the inlined comprehension saves and restores one of the two slots while it makes its cell, stores and reads in the other; a compiled program and both evaluators treat the target as the comprehension's own name. RL-1659. Use: no comprehension in 2,093 files of the standard library and the installed packages has a target named like a `nonlocal` or `global` declaration of its function (RL-1659); for a target that reuses a variable the function only reads, D-68's count stands (in 634 files of the standard library and 993 of the environment's packages three comprehensions reuse such a variable as a target and none of them captures it). Lint: the linter has a rule for this entry, which flags a list, set or dictionary comprehension whose target has the name of a variable of an enclosing function that the function reads or declares nonlocal, where a function made inside the comprehension captures the target and the target is read inside the comprehension before the clause that binds it. The NameError forms are the author's two answers of 2026-12-29 (RL-1789)"
 
 [deviations.D-72]
+reference = "silent"
+measured = "CPython 3.15.2"
+since = "3.10 name and obj attributes"
+cites = ["Language Reference 3.15.2, Expressions, Attribute references", "Library Reference 3.15.2, Built-in Exceptions, Concrete exceptions", "Language Reference 3.15.2, Data model, Invoking Descriptors"]
 summary = "an AttributeError with neither `name` nor `obj` that a property's getter raises when the property is read (`o.x`; not in a call `o.x()`, where both sides leave them unset): CPython 3.15.2 gives it the attribute's name and the object at a place's first run and neither from its second, once the place is specialised (`LOAD_ATTR_PROPERTY` enters the getter directly, without the generic read's step that fills them); a compiled program gives the first run's at every run, as D-44 does for a read through `super()`"
 status = "decided"
 lint = "no"
@@ -476,6 +705,9 @@ observable = "measured on 3.15.2 (2026-12-28, the integrator's probe; `pipeline/
 note = "the author's decision of 2026-12-28 (both run-varying differences registered), in the approved words. CPython's specialised instruction for a property calls the getter without the generic read's step that fills the two fields; a compiled read takes that step at every run. RL-1462. Use, as put: no handler in the standard library, the installed packages or the six targets reads `e.name` or `e.obj`; `traceback` reads them for its \"Did you mean\" hint. No lint: the trigger is a later run of one place"
 
 [deviations.D-73]
+reference = "silent"
+measured = "CPython 3.15.2"
+cites = ["Language Reference 3.15.2, Data model, Awaitable Objects", "Library Reference 3.15.2, asyncio-future, Future Object", "Language Reference 3.15.2, The import system, Loading"]
 summary = "the type of the iterator that `iter()` or `__await__()` gives for a Future or a Task after a failed import of `_asyncio` has been repeated: CPython 3.15.2 can give one of the failed attempt's type, once such an iterator has been destroyed (it reuses the object from a free list); a compiled program always gives the type that belongs to the Future's class"
 status = "decided"
 lint = "no"
@@ -483,6 +715,9 @@ observable = "measured on 3.15.2 (2026-12-27, the review's run, review A186; `re
 note = "the author's decision of 2026-12-28 (both run-varying differences registered), in the approved words. CPython takes the new iterator from a free list, where one of an earlier attempt's type can lie; a compiled program allocates with the defining module's type every time. RL-1700. Use, as put: none known. No lint: the trigger is a repeated failed import"
 
 [deviations.D-74]
+reference = "silent"
+measured = "CPython 3.15.2"
+cites = ["Language Reference 3.15.2, Data model, Traceback objects", "Library Reference 3.15.2, Built-in Exceptions, Base classes"]
 summary = "when a statement fails while it holds an object that nothing else holds, a compiled program adds the frame's entry to the exception's traceback after that object is let go of; CPython adds it before. A finaliser of such an object that reads the exception's `__traceback__` finds the frame's entry under CPython and not in a compiled program, and where it clears `__traceback__` the handler finds the frame's entry in a compiled program and not under CPython"
 status = "decided"
 lint = "no"
@@ -490,6 +725,9 @@ observable = "measured on 3.15.2 (2026-12-25, the review's run, review A133; `pi
 note = "the author's decision of 2026-12-28 (both unwinding-order differences registered), in the approved words. CPython records the entry at its error label before it pops the stack; a compiled statement's temporaries are destroyed by the unwinding before the catch records the frame. RL-1461. Use, as put: none of the 74 `__del__` methods in the standard library and the installed packages touches a traceback. No lint: the trigger is a value's lifetime"
 
 [deviations.D-75]
+reference = "open"
+measured = "CPython 3.15.2"
+cites = ["Language Reference 3.15.2, Simple statements, The raise statement", "Language Reference 3.15.2, Data model, Objects, values and types", "Library Reference 3.15.2, Built-in Exceptions, Concrete exceptions"]
 summary = "in a `raise ... from` statement that raises TypeError because the cause is neither an exception nor None, where the exception and the cause are instances that only the statement holds, a compiled program lets go of the cause first and CPython of the exception first"
 status = "decided"
 lint = "no"
@@ -497,6 +735,9 @@ observable = "measured on 3.15.2 (2026-12-25, the review's run, review A133; `pi
 note = "the author's decision of 2026-12-28 (both unwinding-order differences registered), in the approved words. CPython's `do_raise` releases the value before the cause on its error exit; the statement's temporaries die newest first. RL-1463. Use, as put: none of the 440 `raise ... from` statements has a constant cause other than None. No lint: the trigger is a value's lifetime"
 
 [deviations.D-76]
+reference = "silent"
+measured = "CPython 3.15.2"
+cites = ["Library Reference 3.15.2, socket, Socket Objects"]
 summary = "a socket object whose `__init__` fails after it has taken the descriptor given as `fileno`: both sides close the descriptor; a compiled program's object then holds none, while CPython 3.15.2's keeps the number, so that `fileno()` still gives it, and a later `close()` of the object, or its finalisation (with a ResourceWarning), closes whatever is open under that number then"
 status = "decided"
 lint = "no"
@@ -504,6 +745,9 @@ observable = "measured on 3.15.2 (2026-12-25, the review's run, review A137; `sw
 note = "the author's decision of 2026-12-28 (register it), in the approved words. CPython's failure path closes the descriptor and leaves the field, so that a later close closes whatever has reused the number; a compiled program clears it. RL-1474. Use, as put: none known; reached by the reviewer only inside a sandbox that refused a mode change. No lint: the trigger is a failure inside the operating system's call"
 
 [deviations.D-77]
+reference = "silent"
+measured = "CPython 3.15.2"
+cites = ["Library Reference 3.15.2, select, Edge and level trigger polling (epoll) objects"]
 summary = "which OSError `select.epoll.fromfd` raises for a descriptor number below -1: it reports whatever error the C library last recorded (no system call is made), under CPython 3.15.2 as in a compiled program, and the two are not promised to have recorded the same"
 status = "decided"
 lint = "no"
@@ -511,13 +755,31 @@ observable = "measured on 3.15.2 (2026-12-25, the review's run, review A135; `re
 note = "the author's decision of 2026-12-28 (register as not promised), in the approved words. `fromfd` of a number below -1 reports the errno it finds without a system call. RL-1468. Use, as put: no call of `epoll.fromfd` in the standard library or the installed packages. No lint: the trigger is the C library's last error"
 
 [deviations.D-78]
+reference = "requires"
+measured = "CPython 3.15.2"
+since = "a 2.5, b 3.5"
+cites = ["Language Reference 3.15.2, Compound statements, The with statement", "Language Reference 3.15.2, Compound statements, The async with statement"]
 summary = "`with` and `async with` load the manager's `__enter__` (`__aenter__`) before its `__exit__` (`__aexit__`), as the Language Reference's steps say (Compound statements, 'The with statement' and 'The async with statement'); CPython 3.15.2 loads them in the other order, as PEP 343 and PEP 492 showed it. A program can tell only where a lookup runs code of its own (a descriptor on the manager's type), fails or finds nothing: the two lookups are seen in the other order; where the first fails, the second is not made; and where both would fail, the error is the `__enter__` lookup's, under CPython the `__exit__` lookup's. What a lookup's own code changes, the other lookup finds, so the callable obtained and whether the statement is entered can differ; and where the second lookup fails, the first one's result is let go of without having been called"
 status = "decided"
 lint = "yes"
 observable = "measured on 3.15.2 (2026-12-29; `pipeline/tests/with_lookup_order.txt`, 69 output lines of which 60 differ): with a descriptor for each of the two methods, CPython looks up `__exit__` and then `__enter__` (`__aexit__`, `__aenter__`), a compiled program `__enter__` and then `__exit__`; where the `__enter__` lookup raises LookupError and the `__exit__` lookup OSError, CPython raises OSError and a compiled program LookupError. A lookup's own effect on the other, measured on 3.15.2 (2026-12-30, the integrator's runs of review A235's reductions): where `__enter__`'s getter enables what `__exit__`'s asks for, CPython raises and this project's side runs the body"
 note = "the author's decision of 2026-12-29, under the author's rule of that day that the language as its documents define it comes first, the change being exact and free at run time; the words approved the same day, their last sentence added on 2026-12-30. The manual: reference/compound_stmts.rst, \"The with statement\", the numbered steps (`__enter__` is loaded, then `__exit__`, then `__enter__` is invoked), and \"The async with statement\". PEP 343 and PEP 492 show the other order. RL-1917, RL-1920. Use, as put: of 140 context-manager classes in 1,098 files of the standard library and 904 of the installed packages none has a descriptor for the methods; two in the standard library use plain aliases"
 
+[deviations.D-79]
+reference = "silent"
+measured = "CPython 3.15.2"
+cites = ["Language Reference 3.15.2, Introduction, Introduction", "Language Reference 3.15.2, Lexical analysis, Reserved classes of identifiers", "Language Reference 3.15.2, Simple statements, The import statement"]
+summary = "names outside the documents. A library module of a compiled program can carry names of the runtime's own, each beginning with an underscore, that CPython's module does not have (`conformance/names-surplus.txt` lists them: five, in `annotationlib` and `codeop`), and a compiled program lacks names of CPython's modules and built-in types that the documents do not list (`conformance/names-documented.txt` marks them `tracked`: 38). Neither kind is part of the language as its documents define it: what can be reached through a name of the runtime's own is not promised, and an undocumented name of CPython's is not owed. A documented name that a compiled program lacks is not covered by this entry"
+status = "decided"
+lint = "no"
+observable = "measured on 3.15.2 (2026-12-29, the sweep of the names of every module of the closure): `conformance/names-surplus.txt` holds 5 names of the runtime's own, `annotationlib:_bella`, `annotationlib:_bella_ast_expr`, `annotationlib:_bella_refuse_eval`, `annotationlib:_bella_refuse_text`, `codeop:_bella`; `conformance/names-documented.txt` marks 38 of its 113 names `tracked` and gives each of the other 75 the lines of the documents that list it"
+note = "the author's decision of 2026-12-29: the private name `_bella` to be registered, then two typed notes of the same day (the runtime's and the compiler's own helpers and private names do not break conformance to the language as defined; CPython's undocumented underscore names are not owed, only tracked), then the words of this entry, approved that day (RL-1806; `docs/DECISIONS.md`, 2026-12-30). No document read at 3.15.2 disallows such names (Language Reference, Introduction, and Lexical analysis, 'Reserved classes of identifiers')"
+
 [deviations.D-80]
+reference = "mixed"
+measured = "CPython 3.15.2"
+since = "a 3.10 union classinfo, b 3.10 union classinfo"
+cites = ["Library Reference 3.15.2, Built-in functions, isinstance", "Library Reference 3.15.2, Built-in functions, issubclass", "Language Reference 3.15.2, Data model, Customizing instance and subclass checks"]
 summary = "`isinstance` and `issubclass` with class information that is no class. Where the second argument, or a member of a tuple or union given as it, is reached and is neither a class nor an object whose type has `__instancecheck__` or `__subclasscheck__`, a compiled program raises the TypeError the Library Reference states for 'any other case'. CPython 3.15.2 first reads the object's `__bases__` and, if that is a tuple, takes the object for a class: `class P: __bases__ = ()` makes `isinstance(1, P())` False and `isinstance(1, (P(), int))` True, where a compiled program raises TypeError for both. A compiled program does not read `__bases__` there, so a property of that name does not run and its exception is not seen, and what CPython does after that read (the first argument's `__class__`, the walk over its bases, later members of the tuple) does not happen. What precedes the member stands: a match found earlier in a tuple or union still gives True"
 status = "decided"
 lint = "no"

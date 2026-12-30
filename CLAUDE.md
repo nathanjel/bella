@@ -1,7 +1,10 @@
 # Working in the Bella repository
 
-Bella is a Python → C++26 compiler with exact CPython 3.15.2 semantics. This file is for any
-agent or person working here. It is short on purpose; the documents it points to are long.
+Bella is a Python → C++26 compiler. It answers first to the language as its documents define it
+(the Language Reference, the Library Reference and the PEPs at 3.15.2) and keeps CPython 3.15.2 as
+its reference implementation: exact where the documents leave a choice or are silent, every
+difference registered. This file is for any agent or person working here. It is short on purpose;
+the documents it points to are long.
 
 ## Authority
 
@@ -61,6 +64,7 @@ make record             conformance expectations under the pinned CPython
 make verify             the pinned CPython reproduces every recorded expectation and the runtime's
                         table of CPython's names (tools/cpython_names.py; fails closed)
 make check-conformance  RUNNER="python3 {case}" today; the compiled runner later
+make conformance-tables section 11's summary and docs/conformance.md, from their data and the register
 make slice              CPython == eval1 == C++ on pipeline/examples
 make emitted-text       replay ARCHIVE=... against fresh C++ (ACTION=save or check for fresh oracle inputs)
 make int-test           int.hpp vs CPython with UBSan
