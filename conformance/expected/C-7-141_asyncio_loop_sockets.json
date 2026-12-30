@@ -1,0 +1,12 @@
+{
+ "case": "C-7-141_asyncio_loop_sockets.py",
+ "clause": "C-7-141",
+ "spec": "section 7 (Concurrency)",
+ "status": "P1",
+ "source": "Lib/asyncio/selector_events.py, unix_events.py, base_events.py",
+ "recorded_with": "3.15.2",
+ "authoritative": true,
+ "stdout": "accept 1\nconnect True\nstream True False True\nafter 0 False False\nafter 0 False False\nb'!'\nrefused ConnectionRefusedError\nafter 0 False False\nsent 5\nb'hel' True\nreply 1 5\n4 b'repl\\x00' True\nafter 0 False False\nempty b''\ncancel 1 True\nCancelledError\nafter 0 False False\nslice 1\n5 b'.hello..'\nafter 0 False False\ncopy b'sent'\nwriter 2 False\nreceived True True True\nafter 0 False False\neof b''\nBrokenPipeError\nnative 4 True b'cdef'\nafter 0 False False\nnative 5 True b'fghij'\nafter 0 False False\nnative 0 True b''\nafter 0 False False\npartial 2 True\ncancelled 1\nafter 0 False False\nTrue True\nrestart 2\nreceived True True True\nsent True True\nafter 0 False False\nready False 3 True\nready True 2 True\nafter 0 False False\nreuse True 1 True b'y'\n",
+ "stderr": "",
+ "exit_code": 0
+}

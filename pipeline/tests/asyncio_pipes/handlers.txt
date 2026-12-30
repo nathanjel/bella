@@ -1,0 +1,116 @@
+import asyncio
+import os
+import signal
+import socket
+import sys
+
+
+async def coro():
+    pass
+
+
+def previous(number, frame):
+    events.append("previous")
+
+
+def fail(value):
+    events.append(value)
+    raise ArithmeticError
+
+
+def exception(owner, context):
+    events.append((owner is loop, sorted(context), type(context["exception"]).__name__))
+
+
+def check_byte():
+    # The loop cannot drain its self-socket until action returns. Even a
+    # discarded signal must have reached it before the handler is removed.
+    try:
+        byte = loop._ssock.recv(1, socket.MSG_PEEK)
+    except BlockingIOError:
+        byte = b""
+    if byte != bytes([sig]):
+        raise AssertionError("signal not delivered")
+
+
+def action():
+    try:
+        if operation in ("replace", "remove", "pending", "discard"):
+            loop.add_signal_handler(sig, events.append, "old")
+        if real and operation in ("pending", "discard"):
+            signal.raise_signal(sig)
+            check_byte()
+        if operation in ("remove", "discard", "absent"):
+            events.append(loop.remove_signal_handler(sig))
+            events.append(loop.remove_signal_handler(sig))
+        else:
+            if operation == "async":
+                loop.add_signal_handler(sig, coro)
+            elif operation == "invalid":
+                loop.add_signal_handler(sig, 42)
+            elif operation == "fail":
+                loop.add_signal_handler(sig, fail, "raising")
+            else:
+                loop.add_signal_handler(sig, events.append, "new")
+            events.append("added")
+            if real and operation != "pending":
+                os.kill(os.getpid(), sig)
+                check_byte()
+        events.append("marker")
+    except Exception as exc:
+        if real and state != "closed" and operation in deliveries:
+            raise
+        events.append(type(exc).__name__)
+
+
+async def turns():
+    if state == "running":
+        action()
+    # Read the wakeup socket, queue the Handle and run the next snapshot.
+    for _ in range(4):
+        await asyncio.sleep(0)
+
+
+deliveries = ("add", "replace", "pending", "discard", "fail", "invalid")
+sig = int(sys.argv[1])
+state, operation = sys.argv[2:]
+# The SIGALRM rows only take zero-delay turns. Bound a spin there with a
+# different signal. The parent enforces a wall-clock limit on every row.
+timer = signal.ITIMER_PROF if sig == signal.SIGALRM else signal.ITIMER_REAL
+real = sig not in (signal.SIGKILL, -1)
+guard = signal.SIGPROF if sig == signal.SIGALRM else signal.SIGALRM
+signal.signal(guard, signal.SIG_DFL)
+mask = signal.pthread_sigmask(signal.SIG_UNBLOCK, [guard, sig] if real else [guard])
+signal.setitimer(timer, 30, 30)
+try:
+    before = len(os.listdir("/proc/self/fd"))
+    events = []
+    loop = asyncio.new_event_loop()
+    loop.set_exception_handler(exception)
+    if real:
+        original = signal.signal(sig, previous)
+    if state == "closed":
+        loop.close()
+    elif state == "stopped":
+        loop.run_until_complete(asyncio.sleep(0))
+    if state != "running":
+        action()
+    if state != "closed":
+        loop.run_until_complete(turns())
+        if real and operation in deliveries and operation != "discard":
+            if operation == "invalid":
+                delivered = any(isinstance(e, tuple) and e[-1] == "TypeError" for e in events)
+            else:
+                delivered = ("raising" if operation == "fail" else "new") in events
+            if not delivered:
+                raise AssertionError("callback not delivered")
+    loop.close()
+    if real:
+        current = signal.signal(sig, original)
+        events.append((current is previous, current == signal.SIG_DFL,
+                       current is signal.default_int_handler))
+    print(int(sig), state, operation, events, signal.set_wakeup_fd(-1) == -1)
+    print("balanced", len(os.listdir("/proc/self/fd")) == before)
+finally:
+    signal.setitimer(timer, 0)
+    signal.pthread_sigmask(signal.SIG_SETMASK, mask)

@@ -224,6 +224,9 @@ C-7-137_asyncio_runner.py
 C-7-138_asyncio_gather_timeouts_taskgroup.py
 C-7-139_asyncio_queues_locks.py
 C-7-140_asyncio_executor_boundary.py
+C-7-141_asyncio_loop_sockets.py
+C-7-142_asyncio_streams.py
+C-7-143_asyncio_pipes_signals.py
 C-7-144_locale_text.py
 C-7-145_time_text.py
 C-7-10_files_and_os.py

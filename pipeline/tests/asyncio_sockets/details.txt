@@ -1,0 +1,229 @@
+import asyncio
+import io
+import os
+import signal
+import socket
+import struct
+import sys
+import tempfile
+import threading
+
+signal.alarm(15)
+mode = sys.argv[1]
+print(mode, flush=True)
+
+
+async def receive(loop, sock, size):
+    data = bytearray()
+    while len(data) < size:
+        part = await loop.sock_recv(sock, size - len(data))
+        assert part
+        data.extend(part)
+    return bytes(data)
+
+
+async def files(loop, a, b):
+    with tempfile.TemporaryDirectory() as folder:
+        path = folder + "/data"
+        with open(path, "w") as text:
+            try:
+                await loop.sock_sendfile(a, text)
+            except Exception as exc:
+                print("text", type(exc).__name__)
+        with open(path, "rb") as f:
+            print("empty", await loop.sock_sendfile(a, f, fallback=False), f.tell())
+        with open(path, "wb") as out:
+            out.write(b"0123456789")
+        with open(path, "rb") as f:
+            for start, count in ((4, 3), (6, 100), (12, None), (0, None)):
+                f.seek(2)
+                n = await loop.sock_sendfile(a, f, start, count, fallback=False)
+                print("range", n, f.tell(), await receive(loop, b, n))
+            # The first write is complete but the writer still has to observe
+            # count exhaustion. Make cancellation visible to that ready handle.
+            f.seek(1)
+            task = asyncio.create_task(loop.sock_sendfile(a, f, 2, 4, fallback=False))
+            await asyncio.sleep(0)
+            print("ready", task.done(), a.fileno() in loop._selector.get_map())
+            loop.call_soon(task.cancel)
+            try:
+                await task
+            except asyncio.CancelledError:
+                prefix = bytearray()
+                while True:
+                    try:
+                        part = b.recv(4)
+                    except BlockingIOError:
+                        break
+                    assert part
+                    prefix.extend(part)
+                print("cancelled", f.tell(), bytes(prefix), loop.remove_writer(a))
+        for fallback in (False, True):
+            with open("/dev/null", "rb") as f:
+                print("device", fallback, await loop.sock_sendfile(a, f, fallback=fallback))
+        for source in (io.BytesIO(b"payload"), open("/dev/null", "rb")):
+            with source:
+                try:
+                    print("result", await loop.sock_sendfile(a, source, count=3, fallback=False))
+                except Exception as exc:
+                    print(type(source).__name__, type(exc).__name__)
+
+
+async def peer(loop):
+    with socket.socket() as listener, socket.socket() as client:
+        listener.bind(("127.0.0.1", 0))
+        listener.listen()
+        listener.setblocking(False)
+        client.setblocking(False)
+        await loop.sock_connect(client, listener.getsockname())
+        server, addr = await loop.sock_accept(listener)
+        with server:
+            task = asyncio.create_task(loop.sock_recv(client, 1))
+            await asyncio.sleep(0)
+            server.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+        try:
+            print("data", await task)
+        except Exception as exc:
+            print("reset", type(exc).__name__, loop.remove_reader(client))
+        try:
+            await loop.sock_sendall(client, b"x")
+        except Exception as exc:
+            print("send", type(exc).__name__, loop.remove_writer(client))
+
+
+async def transport(loop, a, b):
+    owner = loop._make_socket_transport(a, asyncio.Protocol())
+    await asyncio.sleep(0)
+    try:
+        for fd in (a, a.fileno()):
+            for method in ("add_reader", "add_writer", "remove_reader", "remove_writer"):
+                args = (fd, print) if method.startswith("add") else (fd,)
+                try:
+                    getattr(loop, method)(*args)
+                except Exception as exc:
+                    print(type(fd).__name__, method, type(exc).__name__)
+        try:
+            await loop.sock_recv(a, 2)
+        except Exception as exc:
+            print("read", type(exc).__name__)
+    finally:
+        owner.close()
+        await asyncio.sleep(0)
+    print("closed", a.fileno() == -1)
+
+
+async def turns(loop, a, b):
+    log = []
+    for by_fd in (True, False):
+        arg = a.fileno() if by_fd else a
+        done = asyncio.Event()
+
+        def read(arg=arg):
+            log.append(("read", a.recv(1), loop.remove_reader(arg)))
+            loop.call_soon(log.append, "next")
+
+        def write(arg=arg, done=done):
+            log.append(("write", loop.remove_writer(arg)))
+            done.set()
+
+        loop.add_reader(arg, log.append, "old reader")
+        loop.add_reader(arg, read)
+        loop.add_writer(arg, log.append, "old writer")
+        loop.add_writer(arg, write)
+        loop.call_soon(log.append, "before")
+        await loop.sock_sendall(b, b"x")
+        await done.wait()
+        print(log, loop.remove_reader(arg), loop.remove_writer(arg))
+        log.clear()
+    fd = a.fileno()
+    loop.add_reader(fd, log.append, "stale")
+    loop.add_writer(fd, log.append, "stale writer")
+    other, d = socket.socketpair()
+    with other, d:
+        os.dup2(other.fileno(), fd, inheritable=False)
+        a.setblocking(False)
+        d.setblocking(False)
+        await loop.sock_sendall(d, b"y")
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        print("reused", a.fileno() == fd, log, loop._selector.get_key(a).events)
+        try:
+            print("remove", loop.remove_reader(a))
+        except OSError as exc:
+            print("modify", type(exc).__name__)
+        print("remaining", fd in loop._selector.get_map(), loop.remove_writer(fd))
+        loop.add_reader(a, loop.remove_reader, a)
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        print("new", loop.remove_reader(a), a.recv(1))
+
+
+async def boundary(loop, a, b):
+    start = threading._start_joinable_thread
+
+    def trace(callback, **kwargs):
+        worker = callback.__self__
+        print(worker._target.__name__, worker._args[-1].qsize(), flush=True)
+        if len(sys.argv) > 2:
+            raise Stop
+        return start(callback, **kwargs)
+
+    threading._start_joinable_thread = trace
+    try:
+        if mode in ("device", "memory"):
+            source = open("/dev/null", "rb") if mode == "device" else io.BytesIO(b"abc")
+            with source:
+                await loop.sock_sendfile(a, source, count=2, fallback=True)
+        else:
+            with socket.socket(type=socket.SOCK_DGRAM) as sock:
+                sock.setblocking(False)
+                address = {
+                    "name": ("localhost", 0),
+                    "service": ("127.0.0.1", "http"),
+                    "none": (None, 0),
+                    "nul": ("localhost\x00", 0),
+                    "too_many": ("localhost", 0, 0, 0, 0),
+                    "short": ("localhost",),
+                    "overflow": ("127.0.0.1", 65536),
+                    "closed": ("localhost", 0),
+                    "badhost": (object(), 0),
+                    "literal": ("127.0.0.1", "0"),
+                }[mode]
+                if mode == "closed":
+                    sock.close()
+                await loop.sock_connect(sock, address)
+                print("connected")
+    except Stop:
+        print("reference")
+    except BaseException as exc:
+        print("caught", type(exc).__name__)
+    finally:
+        threading._start_joinable_thread = start
+
+
+class Stop(Exception):
+    pass
+
+
+async def main(loop):
+    a, b = socket.socketpair()
+    with a, b:
+        a.setblocking(False)
+        b.setblocking(False)
+        if mode == "files":
+            await files(loop, a, b)
+        elif mode == "peer":
+            await peer(loop)
+        elif mode == "transport":
+            await transport(loop, a, b)
+        elif mode == "turns":
+            await turns(loop, a, b)
+        else:
+            await boundary(loop, a, b)
+
+
+loop = asyncio.new_event_loop()
+try:
+    loop.run_until_complete(main(loop))
+finally:
+    loop.close()

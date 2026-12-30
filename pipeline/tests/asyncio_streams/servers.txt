@@ -1,0 +1,331 @@
+import asyncio
+import contextlib
+import os
+import signal
+import socket
+import sys
+import tempfile
+
+signal.alarm(20)
+mode, kind = sys.argv[1:]
+unix = kind == "unix"
+family = socket.AF_UNIX if unix else socket.AF_INET
+local = ("127.0.0.1", 0)
+
+
+class Sender(asyncio.Protocol):
+    def __init__(self):
+        self.ready = asyncio.Event()
+        self.closed = asyncio.Event()
+        self.log = []
+
+    def connection_made(self, t):
+        self.transport = t
+        self.log.append("made")
+        self.ready.set()
+
+    def pause_writing(self):
+        self.log.append("pause")
+
+    def resume_writing(self):
+        self.log.append("resume")
+
+    def connection_lost(self, exc):
+        self.log.append(("lost", type(exc).__name__))
+        self.closed.set()
+
+
+class Sink(asyncio.BufferedProtocol):
+    def __init__(self):
+        self.data = bytearray()
+        self.buffer = bytearray(16384)
+        self.closed = asyncio.Event()
+        self.log = []
+
+    def connection_made(self, t):
+        self.log.append("made")
+        t.pause_reading()
+
+    def get_buffer(self, hint):
+        return memoryview(self.buffer)[1:-1]
+
+    def buffer_updated(self, n):
+        if not self.data:
+            self.log.append("update")
+        self.data.extend(self.buffer[1:n + 1])
+
+    def eof_received(self):
+        self.log.append("eof")
+        return False
+
+    def connection_lost(self, exc):
+        self.log.append(("lost", type(exc).__name__))
+        self.closed.set()
+
+
+async def queued(loop, path):
+    a, b = Sender(), Sink()
+    if unix:
+        server = await loop.create_unix_server(lambda: a, path)
+    else:
+        server = await loop.create_server(lambda: a, *local)
+    async with server:
+        if unix:
+            reader, _ = await loop.create_unix_connection(lambda: b, path)
+        else:
+            reader, _ = await loop.create_connection(lambda: b, *server.sockets[0].getsockname())
+        await a.ready.wait()
+        writer = a.transport
+        writer.get_extra_info("socket").setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 4096)
+        writer.set_write_buffer_limits(high=1024, low=0)
+        # Guarantee an accepted prefix even if the first send would block.
+        writer.write(b"x")
+        while writer.get_write_buffer_size():
+            await asyncio.sleep(0)
+        block = bytes(range(251)) * 2048
+        for count in range(1, 33):  # At most 16 MiB per fill.
+            writer.write(block)
+            if writer.get_write_buffer_size() > 1024:
+                break
+        else:
+            raise AssertionError("no backpressure within the fill budget")
+        data = b"x" + block * count
+        queued = writer.get_write_buffer_size()
+        print("queued", 1024 < queued < len(data), a.log)
+        server.close()
+        if mode == "discard":
+            server.abort_clients()
+            expected = data[:len(data) - queued]
+        else:
+            server.close_clients()
+            expected = data
+        print("closing", writer.is_closing(), writer.get_write_buffer_size() == 0)
+        reader.resume_reading()
+        await a.closed.wait()
+        await b.closed.wait()
+        print(a.log, b.log, b.data == expected)
+
+
+class Accepted(asyncio.Protocol):
+    def __init__(self, number, log, ready):
+        self.number = number
+        self.log = log
+        self.ready = ready
+
+    def connection_made(self, t):
+        self.log.append(("made", self.number))
+        t.write(bytes([self.number]))
+        self.ready.set()
+
+    def connection_lost(self, exc):
+        self.log.append(("lost", self.number, type(exc).__name__))
+
+
+async def clients(loop, path):
+    ready = asyncio.Event()
+    log = []
+    readers = []
+    writers = []
+
+    def factory():
+        return Accepted(len(writers), log, ready)
+
+    with socket.socket(family) as sock:
+        sock.bind(path if unix else local)
+        addr = sock.getsockname()
+        create = loop.create_unix_server if unix else loop.create_server
+        server = await create(factory, sock=sock, backlog=3, start_serving=False)
+        async with server:
+            print("bound", len(server.sockets), server.is_serving(),
+                  server.sockets[0].family == family, os.path.exists(path))
+            if mode == "forever":
+                task = asyncio.create_task(server.serve_forever())
+                await asyncio.sleep(0)
+            else:
+                await server.start_serving()
+                await server.start_serving()
+            print("started", server.is_serving())
+            for i in range(3):
+                ready.clear()
+                if unix:
+                    r, w = await asyncio.open_unix_connection(path)
+                else:
+                    r, w = await asyncio.open_connection(*addr, family=socket.AF_UNSPEC,
+                                                         happy_eyeballs_delay=0.1)
+                await ready.wait()
+                print(i, await r.readexactly(1))
+                readers.append(r)
+                writers.append(w)
+            print(log)
+            log.clear()
+            waiter = asyncio.create_task(server.wait_closed())
+            if mode == "forever":
+                task.cancel()
+                try:
+                    await task
+                except asyncio.CancelledError:
+                    print("cancelled")
+            else:
+                server.close()
+                await asyncio.sleep(0)
+                print("pending", waiter.done(), server.is_serving(), len(server.sockets))
+                if mode == "abort":
+                    server.abort_clients()
+                else:
+                    server.close_clients()
+            await waiter
+            print("closed", sorted(log), server.is_serving(), sock.fileno() < 0, os.path.exists(path))
+            for r, w in zip(readers, writers):
+                print("client", await r.read(), r.at_eof())
+                w.close()
+                await w.wait_closed()
+
+
+async def paths(loop, path):
+    with open(path, "wb") as file:
+        file.write(b"keep")
+    try:
+        await loop.create_unix_server(asyncio.Protocol, path)
+    except OSError as exc:
+        with open(path, "rb") as file:
+            print(type(exc).__name__, exc.errno, file.read())
+    os.unlink(path)
+    for cleanup, replace in ((False, False), (True, False), (True, True)):
+        # The second bind encounters the stale socket left by the first.
+        async with await loop.create_unix_server(asyncio.Protocol, path, cleanup_socket=cleanup):
+            print("made", os.path.exists(path))
+            if replace:
+                os.rename(path, path + ".old")
+                with open(path, "wb") as file:
+                    file.write(b"new")
+        print("left", cleanup, replace, os.path.exists(path))
+    with open(path, "rb") as file:
+        print(file.read())
+
+
+class Flag:
+    def __init__(self, name):
+        self.name = name
+
+    def __bool__(self):
+        print("bool", self.name)
+        return True
+
+
+async def options(loop, path):
+    create = loop.create_unix_server if unix else loop.create_server
+    for start in (True, False):
+        for backlog in ("bad", 1 << 60, -1, 0):
+            with socket.socket(family) as s:
+                s.bind(path if unix else local)
+                print("create", start, backlog)
+                server = None
+                try:
+                    server = await create(asyncio.Protocol, sock=s, backlog=backlog, start_serving=start)
+                    print("created", server.is_serving())
+                    await server.start_serving()
+                    print("started", server.is_serving())
+                except Exception as exc:
+                    print("caught", type(exc).__name__, server is not None and server.is_serving())
+                if server is not None:
+                    server.close()
+                    await server.wait_closed()
+            if os.path.exists(path):
+                os.unlink(path)
+    if not unix:
+        for enabled in (False, True):
+            async with await create(asyncio.Protocol, *local, reuse_address=Flag("addr") if enabled else False) as server:
+                print("address", bool(server.sockets[0].getsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR)))
+        with socket.socket() as sock:
+            sock.bind(local)
+            async with await create(asyncio.Protocol, sock=sock, reuse_address=Flag("ignored"),
+                                    reuse_port=Flag("ignored")) as server:
+                print("supplied", server.is_serving())
+
+
+async def reuse(loop):
+    create = loop.create_server
+    for enabled in (False, True):
+        async with await create(asyncio.Protocol, *local, reuse_address=Flag("addr") if enabled else False,
+                                reuse_port=Flag("port") if enabled else False) as server:
+            s = server.sockets[0]
+            print("options", bool(s.getsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR)),
+                  bool(s.getsockopt(socket.SOL_SOCKET, socket.SO_REUSEPORT)))
+    async with await asyncio.start_server(lambda r, w: None, *local, reuse_port=True) as server:
+        print("wrapper", bool(server.sockets[0].getsockopt(socket.SOL_SOCKET, socket.SO_REUSEPORT)))
+
+
+async def lifecycle(loop, path):
+    ready = loop.create_future()
+    gate = asyncio.Event()
+
+    async def handler(r, w):
+        ready.set_result(asyncio.current_task())
+        await gate.wait()
+        w.close()
+        await w.wait_closed()
+
+    with socket.socket(family) as sock:
+        sock.bind(path if unix else local)
+        sock.listen()
+        if unix:
+            server = await asyncio.start_unix_server(handler, sock=sock)
+            r, w = await asyncio.open_unix_connection(path)
+        else:
+            server = await asyncio.start_server(handler, sock=sock)
+            r, w = await asyncio.open_connection(*sock.getsockname())
+        task = await ready
+        waiter = asyncio.create_task(server.wait_closed())
+        forever = asyncio.create_task(server.serve_forever())
+        await asyncio.sleep(0)
+        try:
+            await server.serve_forever()
+        except RuntimeError as exc:
+            print("double", type(exc).__name__)
+        waiter.cancel()
+        try:
+            await waiter
+        except asyncio.CancelledError:
+            print("cancelled", server.is_serving())
+        server.close()
+        print("close", sock.fileno() < 0, task.done())
+        try:
+            await forever
+        except asyncio.CancelledError:
+            print("forever", await r.read(), r.at_eof())
+        await server.wait_closed()
+        print("departed", task.done(), server.is_serving(), len(server.sockets))
+        server.close_clients()
+        server.abort_clients()
+        gate.set()
+        await task
+        w.close()
+        await w.wait_closed()
+        for restart in (server.serve_forever, server.start_serving):
+            try:
+                await restart()
+            except Exception as exc:
+                print("restart", type(exc).__name__, server.is_serving())
+
+
+async def main(path):
+    loop = asyncio.get_running_loop()
+    print(mode, kind, flush=True)
+    if mode == "lifecycle":
+        await lifecycle(loop, path)
+    elif mode == "reuse":
+        await reuse(loop)
+    elif mode == "paths":
+        await paths(loop, path)
+    elif mode in ("discard", "flush"):
+        await queued(loop, path)
+    elif mode == "options":
+        await options(loop, path)
+    else:
+        await clients(loop, path)
+
+
+# Linux allows 107 pathname bytes. Bind relative to the temporary
+# directory so even a long temp base costs nothing (one byte per name).
+with tempfile.TemporaryDirectory() as directory, contextlib.chdir(directory):
+    asyncio.run(main("s"))

@@ -1,0 +1,89 @@
+import asyncio
+import signal
+import socket
+import sys
+
+LOCAL = ("127.0.0.1", 0)
+
+
+def events(s: socket.socket) -> int:
+    loop = asyncio.get_running_loop()
+    key = loop._selector.get_map().get(s.fileno())  # type: ignore[attr-defined]
+    return 0 if key is None else int(key.events)
+
+
+def removed(s: socket.socket) -> None:
+    loop = asyncio.get_running_loop()
+    print("after", events(s), loop.remove_reader(s), loop.remove_writer(s.fileno()))
+
+
+async def tcp() -> None:
+    loop = asyncio.get_running_loop()
+    with socket.socket() as listener, socket.socket() as client:
+        listener.bind(LOCAL)
+        listener.setblocking(False)
+        client.setblocking(False)
+        listener.listen()
+        accept = asyncio.create_task(loop.sock_accept(listener))
+        await asyncio.sleep(0)
+        print("accept", events(listener))
+        connect = asyncio.create_task(loop.sock_connect(client, listener.getsockname()))
+        await asyncio.sleep(0)
+        print("connect", events(client) == (0 if connect.done() else 2))
+        await connect
+        peer, addr = await accept
+        with peer:
+            print("tcp", addr == client.getsockname(), peer.getblocking(),
+                  client.getpeername() == listener.getsockname())
+            removed(listener)
+            removed(client)
+            await loop.sock_sendall(client, b"!")
+            print(await loop.sock_recv(peer, 1))
+
+
+async def refusal() -> None:
+    loop = asyncio.get_running_loop()
+    with socket.socket() as bound, socket.socket() as client:
+        bound.bind(LOCAL)
+        client.setblocking(False)
+        try:
+            await loop.sock_connect(client, bound.getsockname())
+        except OSError as exc:
+            print("refused", type(exc).__name__)
+        removed(client)
+
+
+async def datagrams(a: socket.socket, b: socket.socket) -> None:
+    loop = asyncio.get_running_loop()
+    a.setblocking(False)
+    b.setblocking(False)
+    print("sent", await loop.sock_sendto(a, b"hello", b.getsockname()))
+    msg, addr = await loop.sock_recvfrom(b, 3)
+    print(msg, addr == a.getsockname())
+    buf = bytearray(5)
+    read = asyncio.create_task(loop.sock_recvfrom_into(a, buf, 4))
+    await asyncio.sleep(0)
+    print("reply", events(a), await loop.sock_sendto(b, b"reply", addr))
+    n, addr = await read
+    print(n, bytes(buf), addr == b.getsockname())
+    removed(a)
+
+
+async def main() -> None:
+    if sys.argv[1] == "tcp":
+        await tcp()
+        return
+    if sys.argv[1] == "refusal":
+        await refusal()
+        return
+    with socket.socket(type=socket.SOCK_DGRAM) as a, socket.socket(type=socket.SOCK_DGRAM) as b:
+        a.bind(LOCAL)
+        b.bind(LOCAL)
+        await datagrams(a, b)
+
+
+signal.setitimer(signal.ITIMER_REAL, 20, 20)
+try:
+    asyncio.run(main())
+finally:
+    signal.setitimer(signal.ITIMER_REAL, 0)

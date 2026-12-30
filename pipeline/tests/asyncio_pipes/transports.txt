@@ -1,0 +1,124 @@
+import asyncio
+import os
+import signal
+import socket
+
+
+class Protocol(asyncio.Protocol):
+    def __init__(self):
+        self.events = []
+        self.done = asyncio.Event()
+
+    def connection_made(self, transport):
+        self.events.append("made")
+
+    def connection_lost(self, exc):
+        self.events.append(type(exc).__name__)
+        self.done.set()
+
+    def pause_writing(self):
+        self.events.append("pause")
+
+    def resume_writing(self):
+        self.events.append("resume")
+
+    def data_received(self, data):
+        self.events.append(data.decode())
+
+    def eof_received(self):
+        self.events.append("eof")
+
+
+def flags(fd):
+    result = []
+    for get in (os.get_blocking, os.get_inheritable):
+        try:
+            result.append(get(fd))
+        except OSError as err:
+            result.append(err.errno)
+    return result
+
+
+async def row(loop, sockets, read, state, operation):
+    if sockets:
+        pipe, peer = socket.socketpair()
+    else:
+        r, w = os.pipe()
+        src, dst = os.fdopen(r, "rb", 0), os.fdopen(w, "wb", 0)
+        pipe, peer = (src, dst) if read else (dst, src)
+    fd = pipe.fileno()
+    os.set_inheritable(fd, True)
+    connect = loop.connect_read_pipe if read else loop.connect_write_pipe
+    t, p = await connect(Protocol, pipe)
+    opened = flags(fd)
+    if state == "paused":
+        if read:
+            t.pause_reading()
+        else:
+            t.set_write_buffer_limits(high=0)
+            while not t.get_write_buffer_size():
+                t.write(b"x" * 65536)
+    elif state == "gone":
+        peer.close()
+    elif state in ("closing", "closed"):
+        t.close()
+        if state == "closed":
+            await p.done.wait()
+
+    def observation():
+        return (t.is_closing(), t.is_reading() if read else t.get_write_buffer_size() > 0,
+                t.get_protocol() is p, t.get_extra_info("pipe") is pipe)
+
+    initial = observation()
+    try:
+        if operation == "write":
+            result = t.write(memoryview(b"hi"))
+        elif operation == "lines":
+            result = t.writelines([b"a", bytearray(b"b")])
+        elif operation == "bad":
+            result = t.write("x")
+        elif operation == "limits":
+            result = t.set_write_buffer_limits(high=2, low=3)
+        else:
+            result = getattr(t, operation)()
+    except Exception as exc:
+        result = type(exc).__name__
+    after = observation()
+    if state == "paused" and not read:
+        # Force peer loss even after write_eof with a nonempty buffer.
+        peer.close()
+    if state == "gone" and operation != "pause_reading" and not t.is_closing():
+        await p.done.wait()
+    t.close()
+    await p.done.wait()
+    t.close()
+    peer.close()
+    await asyncio.sleep(0)
+    print(sockets, read, state, operation, opened, initial, result, after, p.events, flags(fd))
+
+
+async def main():
+    loop = asyncio.get_running_loop()
+    errors = []
+
+    def report(loop, ctx):
+        errors.append((sorted(ctx), type(ctx.get("exception")).__name__))
+
+    loop.set_exception_handler(report)
+    for sockets in (False, True):
+        for read in (False, True):
+            operations = ("pause_reading", "resume_reading", "is_reading") if read else (
+                "write", "lines", "bad", "limits", "abort", "can_write_eof", "write_eof")
+            for state in ("fresh", "paused", "closing", "closed", "gone"):
+                for op in (*operations, "close", "is_closing"):
+                    await row(loop, sockets, read, state, op)
+                    if errors:
+                        print("errors", errors)
+                        errors.clear()
+
+
+signal.setitimer(signal.ITIMER_REAL, 30, 30)
+before = len(os.listdir("/proc/self/fd"))
+asyncio.run(main())
+print("balanced", len(os.listdir("/proc/self/fd")) == before)
+signal.setitimer(signal.ITIMER_REAL, 0)

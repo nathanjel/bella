@@ -1,0 +1,125 @@
+# Only unnamed socketpair endpoints. No Unix pathname budget needed.
+import asyncio
+import concurrent.futures
+import io
+import signal
+import socket
+import sys
+import tempfile
+import threading
+
+signal.alarm(20)
+operation, shape = sys.argv[1:3]
+loop = asyncio.new_event_loop()
+start = threading._start_joinable_thread
+
+
+class Stop(Exception):
+    pass
+
+
+def trace(callback, **kwargs):
+    worker = callback.__self__
+    print(worker._target.__name__, worker._args[-1].qsize(), flush=True)
+    if len(sys.argv) > 3:
+        raise Stop
+    return start(callback, **kwargs)
+
+
+class Local(concurrent.futures.ThreadPoolExecutor):
+    def submit(self, fn, /, *args):
+        print("submit", fn.__name__, len(args[0]))
+        result = concurrent.futures.Future()
+        result.set_result(fn(*args))
+        return result
+
+
+class Port:
+    def __int__(self):
+        print("convert", flush=True)
+        if shape == "overflow":
+            raise OverflowError
+        raise ValueError
+
+
+async def file_test(path):
+    a, b = socket.socketpair()
+    with a, b:
+        t, p = await loop.create_unix_connection(asyncio.Protocol, sock=a)
+        try:
+            if shape == "local":
+                loop.set_default_executor(Local())
+            if shape.startswith("native"):
+                with open(path, "wb") as file:
+                    file.write(b"0123456789")
+                source = open(path, "rb")
+            else:
+                source = io.BytesIO(b"0123456789")
+            with source:
+                if shape == "native-paused":
+                    t.pause_reading()
+                print("before", t.is_reading(), flush=True)
+                try:
+                    sent = await loop.sendfile(t, source, 2, 6, fallback=shape in ("local", "fallback"))
+                    data = b""
+                    while len(data) < 6:
+                        part = b.recv(6 - len(data))
+                        assert part
+                        data += part
+                    t.write_eof()
+                    b.setblocking(False)
+                    tail = await loop.sock_recv(b, 1)
+                    assert tail == b"", tail
+                    print("sent", sent, data)
+                finally:
+                    print("restore", t.get_protocol() is p, t.is_reading(), source.tell())
+        finally:
+            t.close()
+            await asyncio.sleep(0)
+
+
+async def exercise(path):
+    print(operation, shape, flush=True)
+    if operation == "sendfile":
+        await file_test(path)
+        return
+    host = {"service": "127.0.0.1", "wild": None, "blank": "", "mixed": ["127.0.0.1", "localhost"],
+            "local": "127.0.0.1", "nul": "localhost\x00", "wrong": 42}.get(shape, "localhost")
+    port = {"service": "http", "overflow": Port(), "convert": Port()}.get(shape, 0)
+    kw = {"family": socket.AF_UNSPEC}
+    if shape == "conflict":
+        kw["sock"] = object()
+    if shape == "happy":
+        kw["happy_eyeballs_delay"] = 0.01
+    if shape == "local":
+        kw["local_addr"] = ("localhost", 0)
+    if shape == "hostname":
+        kw["server_hostname"] = "localhost"
+    if shape == "tls":
+        kw["ssl"] = True
+    if shape == "timeout":
+        kw["ssl_shutdown_timeout"] = 1
+    if operation == "open_connection":
+        await asyncio.open_connection(host, port, **kw)
+    elif operation == "start_server":
+        await asyncio.start_server(lambda r, w: None, host, port, **kw)
+    elif operation == "create_connection":
+        await loop.create_connection(asyncio.Protocol, host, port, **kw)
+    else:
+        await loop.create_server(asyncio.Protocol, host, port, **kw)
+
+
+threading._start_joinable_thread = trace
+try:
+    if shape.startswith("native"):
+        with tempfile.TemporaryDirectory() as directory:
+            loop.run_until_complete(exercise(directory + "/file"))
+    else:
+        loop.run_until_complete(exercise(None))
+except Stop:
+    print("reference")
+except BaseException as exc:
+    print("caught", type(exc).__name__)
+finally:
+    threading._start_joinable_thread = start
+    loop.close()

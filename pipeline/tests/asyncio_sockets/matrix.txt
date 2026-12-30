@@ -1,0 +1,392 @@
+import asyncio
+import errno
+import signal
+import socket
+import sys
+import tempfile
+import zlib
+
+signal.signal(signal.SIGALRM, signal.SIG_DFL)
+signal.pthread_sigmask(signal.SIG_UNBLOCK, [signal.SIGALRM])
+signal.setitimer(signal.ITIMER_REAL, 20, 20)
+op, family, state = sys.argv[1:]
+print(op, family, state, flush=True)
+unix = family.startswith("unix")
+dgram = family.endswith("dgram")
+af = socket.AF_UNIX if unix else socket.AF_INET6 if family.startswith("v6") else socket.AF_INET
+kind = socket.SOCK_DGRAM if dgram else socket.SOCK_STREAM
+host = "::1" if family.startswith("v6") else "127.0.0.1"
+reading = op.startswith("recv")
+waiting = state in ("wait", "cancel", "hangup")
+# A stream read may return any non-empty prefix. Exercise it with one byte.
+data = b"x" if reading and not dgram else b"abc"
+large = bytes(range(251)) * 2048
+
+
+def endpoint():
+    sock = socket.socket(af, kind)
+    sock.setblocking(False)
+    return sock
+
+
+def events(loop, fd):
+    if loop.is_closed():
+        return "closed"
+    key = loop._selector.get_map().get(fd)
+    return key.events if key else 0
+
+
+def cleanup(loop, fd):
+    print("after", events(loop, fd), loop.remove_reader(fd), loop.remove_writer(fd))
+
+
+async def receive(loop, sock, size):
+    data = bytearray()
+    while len(data) < size:
+        part = await loop.sock_recv(sock, size - len(data))
+        assert part
+        data.extend(part)
+    return bytes(data)
+
+
+def empty_queue(sock):
+    try:
+        sock.recv(1)
+    except BlockingIOError:
+        return
+    raise AssertionError("extra datagram")
+
+
+async def operation(loop, a, dst, f, payload):
+    buf = bytearray(b"........")
+    view = memoryview(buf)[2:6]
+    size = 0 if state == "zero" else 4
+    args = {
+        "recv": (size,),
+        "recv_into": (view[:size],),
+        "recvfrom": (size,),
+        "recvfrom_into": (view[:size],),
+        "sendall": (payload,),
+        "sendto": (payload, dst),
+        "connect": (dst,),
+        "accept": (),
+        "sendfile": (f, 0, len(payload) or None),
+    }[op]
+    if state == "bad_socket":
+        a = object()
+    if state == "wrong":
+        if op == "sendfile":
+            args = (f, "offset")
+        elif op == "sendto":
+            args = (object(), dst)
+        else:
+            args = (object(),)
+    kwargs = {"fallback": False} if op == "sendfile" else {}
+    result = await getattr(loop, "sock_" + op)(a, *args, **kwargs)
+    if op == "accept":
+        conn, addr = result
+        with conn:
+            print("accepted", conn.getblocking(), addr == conn.getpeername())
+    elif op == "sendfile" and state == "hangup":
+        assert result == len(payload)
+    elif op.startswith("recvfrom"):
+        value, addr = result
+        print("from", value, addr is None, addr == dst)
+    else:
+        print("result", result)
+    if op.endswith("into"):
+        print(bytes(buf))
+
+
+class PendingConnect:
+    """Require the writer path even if the real handshake finishes inline."""
+
+    def __init__(self, client):
+        self.client = client
+
+    def __getattr__(self, name):
+        return getattr(self.client, name)
+
+    def connect(self, address):
+        self.client.connect(address)
+        raise BlockingIOError(errno.EINPROGRESS, "connect in progress")
+
+
+async def tcp_connect(loop, client, target):
+    fd = client.fileno()
+    suspended = state in ("wait", "cancel")
+    if state == "preconnected":
+        client.setblocking(True)
+        client.connect(target)
+        client.setblocking(False)
+    sock = PendingConnect(client) if suspended else client
+    task = asyncio.create_task(loop.sock_connect(sock, target))
+    await asyncio.sleep(0)
+    # No I/O dispatch can overtake this already runnable coroutine.
+    pending = not task.done()
+    if suspended:
+        assert pending
+    expected = "closed" if loop.is_closed() else 2 if pending else 0
+    print("connect registration", events(loop, fd) == expected)
+    if state == "cancel":
+        cancelled = task.cancel()
+        assert cancelled
+        print("cancel", cancelled)
+    try:
+        result = await task
+    except asyncio.CancelledError as exc:
+        assert state == "cancel" and pending
+        outcome = type(exc).__name__
+    except RuntimeError as exc:
+        # A closed loop can only reject the call if it needs a writer.
+        assert loop.is_closed() and not pending and type(exc) is RuntimeError
+        outcome = type(exc).__name__
+    except ConnectionRefusedError as exc:
+        assert state == "fresh"
+        outcome = type(exc).__name__
+    except OSError as exc:
+        if state != "preconnected" or exc.errno != errno.EISCONN or client.getpeername() != target:
+            raise
+        outcome = type(exc).__name__ + " EISCONN"
+    else:
+        assert state not in ("fresh", "cancel") and result is None and client.getpeername() == target
+        assert not loop.is_closed() or not pending
+        outcome = "success"
+    print("connect outcome", task.cancelled() == (state == "cancel"), outcome)
+    cleanup(loop, fd)
+    if state == "cancel":
+        # A cancelled connect need not undo the kernel handshake. Retry
+        # independently so neither acceptance nor a second connect on the
+        # original socket is required for progress.
+        with endpoint() as listener, endpoint() as retry:
+            listener.bind((host, 0))
+            listener.listen()
+            await loop.sock_connect(retry, listener.getsockname())
+            conn, addr = await loop.sock_accept(listener)
+            with conn:
+                await loop.sock_sendall(retry, data)
+                print("connected", await receive(loop, conn, len(data)))
+            cleanup(loop, retry.fileno())
+
+
+async def exercise(loop, a, b, target, f):
+    if (op == "connect" and not unix and not dgram
+            and state in ("ready", "wait", "cancel", "fresh", "idle", "loop", "preconnected")):
+        await tcp_connect(loop, a, target)
+        return
+    fd = a.fileno()
+    payload = b"" if state == "zero" else data
+    if state == "blocking":
+        a.setblocking(True)
+    elif state == "closed":
+        a.close()
+    elif state == "peer":
+        b.close()
+    elif state in ("ready", "zero", "idle") and reading:
+        driver = asyncio.get_running_loop()
+        await driver.sock_sendall(b, data)
+        readable = asyncio.Event()
+        driver.add_reader(a, readable.set)
+        await readable.wait()
+        driver.remove_reader(a)
+
+    pressure = op.startswith("send") and (waiting or state == "loop" and (unix or not dgram))
+    if pressure:
+        # A smaller queue only saves iterations. Observe suspension below.
+        try:
+            a.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 4096)
+        except OSError:
+            pass
+        if not dgram:
+            payload = large
+
+    # Without a reader, keep sending the actual request until the coroutine
+    # yields for writability (or a closed loop rejects registration). Count
+    # whole inline transfers separately from the possibly partial last one.
+    queued = 0
+    sampled = False
+
+    async def fill():
+        nonlocal queued
+        while True:
+            if op == "sendto":
+                result = await loop.sock_sendto(a, memoryview(payload), target)
+                assert result == len(payload)
+            else:
+                result = await loop.sock_sendall(a, memoryview(payload))
+                assert result is None
+            if sampled:
+                print("result", result)
+                return
+            queued += 1
+
+    async def drain():
+        for _ in range(queued):
+            if dgram:
+                chunk = await loop.sock_recv(b, len(payload) + 1)
+            else:
+                chunk = await receive(loop, b, len(payload))
+            assert chunk == payload
+
+    if pressure and op != "sendfile":
+        task = asyncio.create_task(fill())
+    else:
+        task = asyncio.create_task(operation(loop, a, target, f, memoryview(payload)))
+    await asyncio.sleep(0)
+    sampled = True
+    print("first", task.done(), events(loop, fd))
+    if state == "cancel" or (not task.done() and state in ("fresh", "peer")):
+        print("cancel", task.cancel())
+    elif state == "hangup":
+        if op == "sendfile":
+            # Unix pair. Drain synchronously before closing so no writer
+            # callback can advance the file beyond the bytes we saw.
+            progress = bytearray()
+            while True:
+                try:
+                    part = b.recv(8192)
+                except BlockingIOError:
+                    break
+                assert part
+                progress.extend(part)
+            assert progress and payload.startswith(progress)
+        b.close()
+    elif waiting:
+        if reading:
+            await loop.sock_sendall(b, data)
+        elif op == "accept":
+            await loop.sock_connect(b, a.getsockname())
+        elif op.startswith("send"):
+            await drain()
+    if state == "wait" and not dgram and op in ("sendall", "sendfile"):
+        got = bytearray()
+        while len(got) < len(payload):
+            part = await loop.sock_recv(b, 8192)
+            assert part
+            got.extend(part)
+            await asyncio.sleep(0)
+
+    try:
+        await task
+    except BrokenPipeError as exc:
+        if op == "sendfile" and state == "hangup":
+            print("repaired", f.tell() == len(progress) < len(payload), type(exc).__name__)
+        else:
+            print("caught", "BrokenPipeError")
+    except BaseException as exc:
+        print("caught", type(exc).__name__)
+    else:
+        if op == "sendfile" and state == "hangup":
+            # Native sendfile registers even after sending the entire file.
+            print("repaired", f.tell() == len(progress) == len(payload), "exhausted")
+    if state == "wait" and not dgram and op in ("sendall", "sendfile"):
+        print("whole", len(got), zlib.crc32(got), got == payload)
+    cleanup(loop, fd)
+    retry = data
+    if state == "cancel":
+        if op == "accept":
+            await loop.sock_connect(b, a.getsockname())
+        elif reading:
+            await loop.sock_sendall(b, data)
+        else:
+            await drain()
+            if dgram:
+                empty_queue(b)
+                retry = memoryview(b"xyz")
+            else:
+                # The last transfer can still be in flight. Read concurrently
+                # with the delimiter so a full window cannot block the sender.
+                marker = asyncio.create_task(loop.sock_sendall(a, b"\xff"))
+                prefix = bytearray()
+                while not prefix.endswith(b"\xff"):
+                    part = await loop.sock_recv(b, 8192)
+                    assert part
+                    prefix.extend(part)
+                await marker
+                sent = len(prefix) - 1
+                print("prefix", (queued > 0 or sent > 0) and sent <= len(payload), payload.startswith(prefix[:-1]))
+                if op == "sendfile":
+                    # Cancellation removes the writer before its next turn.
+                    print("position", f.tell() == 0, f.tell())
+        await operation(loop, a, target, f, retry)
+        cleanup(loop, fd)
+    if state in ("ready", "zero", "cancel", "wait"):
+        if op in ("sendall", "sendfile", "sendto"):
+            if op == "sendfile":
+                print("position", f.tell())
+            if dgram:
+                expected = retry if state == "cancel" else payload
+                packet = await loop.sock_recv(b, len(expected) + 1)
+                assert packet == expected
+                print("peer", packet)
+                empty_queue(b)
+            elif state != "wait" and payload:
+                print("peer", await receive(loop, b, len(data)))
+        elif reading and state == "zero" and not dgram:
+            print("left", await receive(loop, a, len(data)))
+
+
+async def main(f):
+    driver = asyncio.get_running_loop()
+    loop = driver
+    if state in ("blocking", "idle", "loop"):
+        loop = asyncio.new_event_loop()
+        if state == "blocking":
+            loop.set_debug(True)
+        else:
+            loop.close()
+    target = "" if unix else (host, 0)
+    try:
+        if state in ("wrong", "bad_socket", "closed", "blocking", "fresh"):
+            with endpoint() as a, endpoint() as b:
+                if op in ("connect", "sendto"):
+                    b.bind(target)
+                    target = b.getsockname()
+                await exercise(loop, a, b, target, f)
+        elif op in ("connect", "accept"):
+            with endpoint() as listener, endpoint() as client:
+                listener.bind(target)
+                target = listener.getsockname()
+                if not dgram:
+                    listener.listen()
+                if op == "accept":
+                    if not waiting and state != "loop":
+                        await driver.sock_connect(client, target)
+                    await exercise(loop, listener, client, target, f)
+                else:
+                    await exercise(loop, client, listener, target, f)
+        elif unix:
+            a, b = socket.socketpair(type=kind)
+            with a, b:
+                a.setblocking(False)
+                b.setblocking(False)
+                if dgram:
+                    a.bind("")
+                    b.bind(target)
+                await exercise(loop, a, b, b.getsockname(), f)
+        elif dgram:
+            with endpoint() as a, endpoint() as b:
+                a.bind(target)
+                b.bind(target)
+                await driver.sock_connect(a, b.getsockname())
+                await driver.sock_connect(b, a.getsockname())
+                await exercise(loop, a, b, b.getsockname(), f)
+        else:
+            with endpoint() as listener, endpoint() as a:
+                listener.bind(target)
+                listener.listen()
+                await driver.sock_connect(a, listener.getsockname())
+                b, addr = await driver.sock_accept(listener)
+                with b:
+                    await exercise(loop, a, b, b.getsockname(), f)
+    finally:
+        if loop is not driver:
+            loop.close()
+
+
+with tempfile.TemporaryDirectory() as folder:
+    path = folder + "/data"
+    with open(path, "wb") as out:
+        out.write(large if waiting or state == "loop" else b"" if state == "zero" else data)
+    with open(path, "rb") as f:
+        asyncio.run(main(f))

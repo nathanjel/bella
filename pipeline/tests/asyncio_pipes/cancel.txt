@@ -1,0 +1,87 @@
+import asyncio
+import os
+import signal
+import sys
+
+
+class Protocol(asyncio.Protocol):
+    def __init__(self):
+        self.events = []
+        self.closed = asyncio.Event()
+
+    def connection_made(self, transport):
+        self.events.append(("made", transport.is_closing()))
+
+    def connection_lost(self, exc):
+        self.events.append(("lost", type(exc).__name__))
+        self.closed.set()
+
+
+async def attach(read):
+    loop = asyncio.get_running_loop()
+    r, w = os.pipe()
+    with os.fdopen(r, "rb", 0) as src, os.fdopen(w, "wb", 0) as dst:
+        pipe = src if read else dst
+        fd = pipe.fileno()
+        connect = loop.connect_read_pipe if read else loop.connect_write_pipe
+        protocol = Protocol()
+        task = asyncio.create_task(connect(lambda: protocol, pipe))
+        # Construction has queued connection_made and waiter completion.
+        # Cancel before either runs. The loop must close the transport.
+        await asyncio.sleep(0)
+        print("attach", read, protocol.events, task.done(), task.cancel())
+        try:
+            await task
+        except asyncio.CancelledError as exc:
+            print(type(exc).__name__)
+        await protocol.closed.wait()
+        print(protocol.events, pipe.closed, loop.remove_reader(fd), loop.remove_writer(fd))
+
+
+async def signals(cancel):
+    loop = asyncio.get_running_loop()
+    sig = signal.SIGUSR1
+    gate = asyncio.Event()
+    events = []
+
+    def fired():
+        events.append(("fired", loop.remove_signal_handler(sig)))
+        gate.set()
+
+    loop.add_signal_handler(sig, fired)
+    task = asyncio.create_task(gate.wait())
+    await asyncio.sleep(0)
+    print("waiting", task.done())
+    if cancel:
+        print("cancel", task.cancel())
+        try:
+            await task
+        except asyncio.CancelledError as exc:
+            events.append(type(exc).__name__)
+    signal.raise_signal(sig)
+    # The byte is already in the self-socket. Allow the read and the
+    # queued Handle their turns without racing a second timer.
+    for _ in range(4):
+        if gate.is_set():
+            break
+        await asyncio.sleep(0)
+    if not gate.is_set():
+        raise AssertionError("signal not delivered")
+    if not cancel:
+        await task
+    print(events, task.cancelled(), loop.remove_signal_handler(sig),
+          signal.getsignal(sig) == signal.SIG_DFL, signal.set_wakeup_fd(-1) == -1)
+
+
+mode = sys.argv[1]
+signal.signal(signal.SIGALRM, signal.SIG_DFL)
+mask = signal.pthread_sigmask(signal.SIG_UNBLOCK, [signal.SIGALRM, signal.SIGUSR1])
+signal.setitimer(signal.ITIMER_REAL, 20, 20)
+try:
+    if mode in ("read", "write"):
+        asyncio.run(attach(mode == "read"))
+    else:
+        asyncio.run(signals(mode == "cancel"))
+finally:
+    signal.setitimer(signal.ITIMER_REAL, 0)
+    signal.pthread_sigmask(signal.SIG_SETMASK, mask)

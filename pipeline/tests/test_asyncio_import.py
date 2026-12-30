@@ -3,8 +3,11 @@ from __future__ import annotations
 
 import os
 import shutil
+import signal
 import subprocess
 import sys
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
@@ -15,9 +18,29 @@ HERE = Path(__file__).with_name("asyncio_import")
 pytestmark = pytest.mark.skipif(not shutil.which("g++"), reason="needs g++")
 
 
+@contextmanager
+def child_reaping() -> Iterator[None]:
+    # SIG_IGN discards exit statuses, including those of grandchildren.
+    previous = signal.getsignal(signal.SIGCHLD)
+    if previous == signal.SIG_DFL:
+        yield
+        return
+    if previous is None:
+        pytest.skip("cannot restore an unknown SIGCHLD handler after child reaping")
+    try:
+        signal.signal(signal.SIGCHLD, signal.SIG_DFL)
+    except (OSError, ValueError) as exc:
+        pytest.skip(f"cannot set SIGCHLD to default for child reaping ({exc})")
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGCHLD, previous)
+
+
 def run(*command: str) -> tuple[int, str, str]:
-    result = subprocess.run(command, env={**os.environ, "PYTHONHASHSEED": "0"}, text=True,
-                            stdin=subprocess.DEVNULL, capture_output=True, timeout=60)
+    with child_reaping():
+        result = subprocess.run(command, env={**os.environ, "PYTHONHASHSEED": "0"}, text=True,
+                                stdin=subprocess.DEVNULL, capture_output=True, timeout=60)
     return result.returncode, result.stdout, result.stderr
 
 

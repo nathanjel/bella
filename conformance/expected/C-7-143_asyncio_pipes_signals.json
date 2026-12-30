@@ -1,0 +1,12 @@
+{
+ "case": "C-7-143_asyncio_pipes_signals.py",
+ "clause": "C-7-143",
+ "spec": "section 7 (Concurrency)",
+ "status": "P1",
+ "source": "Lib/asyncio/unix_events.py, streams.py, Modules/signalmodule.c, selectmodule.c",
+ "recorded_with": "3.15.2",
+ "authoritative": true,
+ "stdout": "fifo True True\nflags False False\nflags False False\nopen True True (16384, 65536)\npaused False False\npaused False False\nhigh (2, 8) 8 ['made']\nover True ['made', 'pause']\nclosing True True\nlost ['made', 'abc', 'abcde', 'eof', 'NoneType'] ['made', 'pause', 'resume', 'NoneType'] False 0\npayload True\nclosed OSError\nclosed OSError\nsocket True True\nflags False False\nflags False False\nopen True True (16384, 65536)\npaused False False\npaused False False\nclosing True True\nlost ['made', 'abc', 'abcde', 'eof', 'NoneType'] ['made', 'NoneType'] False 0\nclosed OSError\nclosed OSError\nabort False ['made', 'BrokenPipeError'] 0\nabort True ['made', 'pause', 'NoneType'] 0\nstreams True two True True True\ncallback old True\nrunner False\ncallback two True\ncallback new True\ncallback two True\ncallback int True\norder ['old', 'sent', 'marker', 'two', 'new', 'two', 'int']\nremove True False True False\nremove True False False True\nfailure True ['exception', 'handle', 'message'] LookupError\ninvalid RuntimeError\ninvalid ValueError\nasync TypeError\nshutdown True True True\ninstall True\nbytes True True True\n",
+ "stderr": "",
+ "exit_code": 0
+}

@@ -1,0 +1,62 @@
+import asyncio
+import contextlib
+import signal
+import socket
+import sys
+import tempfile
+
+signal.alarm(20)
+mode = sys.argv[1]
+
+
+async def main(path):
+    loop = asyncio.get_running_loop()
+    print(mode, flush=True)
+    if mode == "upgrade":
+        await loop.start_tls(None, None, object())
+    elif mode == "writer":
+        a, b = socket.socketpair()
+        with a, b:
+            r, w = await asyncio.open_unix_connection(sock=a)
+            try:
+                await w.start_tls(object(), server_hostname="localhost")
+            finally:
+                w.close()
+                await w.wait_closed()
+    elif mode.startswith("server"):
+        value = {"server-true": True, "server-false": False}.get(mode, object())
+        async with await asyncio.start_unix_server(lambda r, w: None, path, ssl=value) as server:
+            print("serving", server.is_serving())
+    else:
+        a, b = socket.socketpair()
+        with a, b:
+            kw = {"sock": a}
+            if mode != "missing":
+                kw["server_hostname"] = "localhost"
+            if mode != "hostname":
+                kw["ssl"] = object() if mode == "object" else mode != "false"
+            if mode == "timeout":
+                kw["ssl_handshake_timeout"] = 0
+            if mode == "shutdown":
+                kw["ssl_shutdown_timeout"] = -1
+            if mode == "plain":
+                kw = {"sock": a, "ssl": False}
+            # Give a real SSL client a complete invalid record without a peer task.
+            if mode == "handshake":
+                b.sendall(b"not TLS")
+            try:
+                r, w = await asyncio.open_unix_connection(**kw)
+                print("plaintext", w.get_extra_info("sslcontext") is None)
+                w.close()
+                await w.wait_closed()
+            finally:
+                print("closed", a.fileno() < 0)
+
+
+try:
+    # Linux allows 107 pathname bytes. Bind relative to the temporary
+    # directory so even a long temp base costs nothing (one byte per name).
+    with tempfile.TemporaryDirectory() as directory, contextlib.chdir(directory):
+        asyncio.run(main("s"))
+except BaseException as exc:
+    print("caught", type(exc).__name__)

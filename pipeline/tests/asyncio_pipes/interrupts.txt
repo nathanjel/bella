@@ -1,0 +1,94 @@
+import asyncio
+import os
+import selectors
+import signal
+import sys
+import time
+
+
+def interrupt(number, frame):
+    global active, arrived
+    if not active:
+        return
+    active = False
+    arrived = time.monotonic()
+    log.append("signal")
+    if mode == "raise":
+        raise LookupError
+    if mode == "expired":
+        # Readiness after the deadline must only reach the NEXT select.
+        time.sleep(window + 0.05)
+    os.write(w, b"!")
+
+
+def probe(factory):
+    global active, r, w, arrived
+    r, w = os.pipe()
+    os.set_blocking(r, False)
+    try:
+        with factory() as selector:
+            selector.register(r, selectors.EVENT_READ)
+            # Only expired tests a deadline. The handler itself may be
+            # descheduled before writing, even after recording arrival.
+            timeout = window if mode == "expired" else None
+            active = True
+            try:
+                print("waiting", flush=True)
+                deadline = time.monotonic() + timeout if timeout is not None else None
+                ready = selector.select(timeout)
+                log.append("ready" if ready else "timeout")
+            except LookupError:
+                log.append("raised")
+            finally:
+                active = False
+            if selector.select(0):
+                log.append(os.read(r, 1).decode())
+            # Classify by delivery time alone, never by the selector result.
+            # The parent can miss the syscall entirely on a loaded machine.
+            stamp = arrived if arrived is not None else time.monotonic()
+            if deadline is not None and stamp >= deadline:
+                print("missed", log)
+            else:
+                print(factory.__name__, mode, log)
+    finally:
+        os.close(r)
+        os.close(w)
+
+
+async def wake():
+    loop = asyncio.get_running_loop()
+    gate = asyncio.Event()
+
+    def finish():
+        log.append("signal")
+        gate.set()
+
+    loop.add_signal_handler(signal.SIGUSR1, finish)
+    try:
+        # Only the signal can resume this task. A separate fatal alarm
+        # bounds a broken wakeup without competing with the queued Handle.
+        print("waiting", flush=True)
+        await gate.wait()
+        log.append("resumed")
+    finally:
+        loop.remove_signal_handler(signal.SIGUSR1)
+    print("loop", log)
+
+
+active = False
+arrived = None
+log = []
+name, mode = sys.argv[1:]
+window = float(os.environ.get("BELLA_TEST_WAIT", "0.3"))
+signal.signal(signal.SIGALRM, signal.SIG_DFL)
+mask = signal.pthread_sigmask(signal.SIG_UNBLOCK, [signal.SIGALRM, signal.SIGUSR1])
+signal.setitimer(signal.ITIMER_REAL, 20, 20)
+try:
+    if name == "loop":
+        asyncio.run(wake())
+    else:
+        signal.signal(signal.SIGUSR1, interrupt)
+        probe(getattr(selectors, name))
+finally:
+    signal.setitimer(signal.ITIMER_REAL, 0)
+    signal.pthread_sigmask(signal.SIG_SETMASK, mask)

@@ -1,0 +1,75 @@
+import asyncio
+import os
+import signal
+
+
+async def streams(mode):
+    loop = asyncio.get_running_loop()
+    r, w = os.pipe()
+    src = asyncio.StreamReader(limit=100)
+    dst = asyncio.StreamReader()
+    reader, rx = await loop.connect_read_pipe(
+        lambda: asyncio.StreamReaderProtocol(src), os.fdopen(r, "rb", 0))
+    writer, tx = await loop.connect_write_pipe(
+        lambda: asyncio.StreamReaderProtocol(dst), os.fdopen(w, "wb", 0))
+    out = asyncio.StreamWriter(writer, tx, None, loop)
+    writer.set_write_buffer_limits(high=0)
+    reader.pause_reading()
+    sent = 0
+    while not writer.get_write_buffer_size():
+        out.write(b"a" * 65536)
+        sent += 65536
+    task = asyncio.create_task(out.drain())
+    await asyncio.sleep(0)
+    print(mode, "drain", task.done(), out.can_write_eof())
+    if mode == "cancel":
+        print("cancel", task.cancel())
+        try:
+            await task
+        except asyncio.CancelledError as exc:
+            print(type(exc).__name__, writer.get_write_buffer_size() > 0)
+        task = asyncio.create_task(out.drain())
+        await asyncio.sleep(0)
+        print("retry", task.done())
+    if mode == "broken":
+        reader.close()
+        await asyncio.sleep(0)
+    elif mode == "abort":
+        writer.abort()
+    else:
+        reader.resume_reading()
+        # A low read limit makes the transport pause. Keep consuming while
+        # drain waits for a resume_writing callback.
+        print("read", await src.readexactly(sent) == b"a" * sent)
+    try:
+        await task
+        print("drained")
+    except Exception as exc:
+        print("drain", type(exc).__name__)
+    if mode == "flush":
+        out.writelines([b"abc", b"def"])
+        out.write_eof()
+        try:
+            await src.readexactly(8)
+        except asyncio.IncompleteReadError as exc:
+            print("partial", exc.expected, exc.partial.decode(), src.at_eof())
+    out.close()
+    out.close()
+    try:
+        await out.wait_closed()
+        print("closed", out.is_closing())
+    except Exception as exc:
+        print("close", type(exc).__name__)
+    reader.close()
+
+
+async def main():
+    for mode in ("flush", "broken", "abort", "cancel"):
+        await streams(mode)
+
+
+signal.setitimer(signal.ITIMER_REAL, 30, 30)
+before = len(os.listdir("/proc/self/fd"))
+asyncio.run(main())
+print("balanced", len(os.listdir("/proc/self/fd")) == before)
+signal.setitimer(signal.ITIMER_REAL, 0)

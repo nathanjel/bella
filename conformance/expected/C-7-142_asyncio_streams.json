@@ -1,0 +1,12 @@
+{
+ "case": "C-7-142_asyncio_streams.py",
+ "clause": "C-7-142",
+ "spec": "section 7 (Concurrency)",
+ "status": "P1",
+ "source": "Lib/asyncio/streams.py, base_events.py, selector_events.py, unix_events.py",
+ "recorded_with": "3.15.2",
+ "authoritative": true,
+ "stdout": "bound False 1 TransportSocket\nserving True\nsocket TransportSocket True False\nsockname tuple 2\npeername tuple 2\nsocket TransportSocket True False\nsockname tuple 2\npeername tuple 2\nreading True\npaused False\nlimits True True 0\nset (0, 1024)\nresume True\nhalf False 0\n['made', 'data', 'eof', 'lost NoneType'] True True\n['made', 'data', 'keep', 'lost NoneType'] True True\nclosed False 0 False\npackets ['made', 'ping', 'tuple', 'NoneType'] ['made', 'pong', 'tuple', 'NoneType'] True True\nbound False 1 TransportSocket\nserving True\nsocket TransportSocket True False\nsockname str False\npeername str True\nsocket TransportSocket True False\nsockname str True\npeername str False\nreading True\npaused False\nlimits True True 0\nset (0, 1024)\nqueued True ['made', 'pause']\nresume True\nhalf False 0\n['made', 'pause', 'resume', 'data', 'eof', 'lost NoneType'] True True\n['made', 'data', 'keep', 'lost NoneType'] True True\nclosed False 0 False\npackets ['made', 'ping', 'str', 'NoneType'] ['made', 'pong', 'str', 'NoneType'] True True\nstreams True TransportSocket True False False\nsplit False\nb'ab<>' b'line\\n'\ncancel True\nCancelledError\nretry b'oldnew'\nLimitOverrunError 9 b'123456789!'\nIncompleteReadError b'end' 4 True\nblocked False True\ndrained True True\nwriter True\nwriter True\nhandler b'' ['finally', 'exception', 'message', 'transport', 'LookupError'] False\nhandler b'' ['finally'] True\n",
+ "stderr": "",
+ "exit_code": 0
+}

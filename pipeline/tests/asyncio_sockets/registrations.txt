@@ -1,0 +1,121 @@
+import asyncio
+import signal
+import socket
+import struct
+import sys
+import tempfile
+
+
+async def registrations(loop, a, b, mode):
+    closed = asyncio.new_event_loop()
+    closed.close()
+    for arg in (a, a.fileno()):
+        await callbacks(loop, closed, a, b, mode, arg)
+
+
+async def callbacks(loop, closed, a, b, mode, arg):
+    for method in ("add_reader", "add_writer", "remove_reader", "remove_writer"):
+        args = (arg, print) if method.startswith("add") else (arg,)
+        try:
+            result = getattr(closed, method)(*args)
+        except Exception as exc:
+            result = type(exc).__name__
+        print(type(arg).__name__, method, result)
+
+    events = []
+    # Queue both directions on one key even if a loopback packet arrives late.
+    readable = asyncio.Event()
+    loop.add_reader(arg, readable.set)
+    await loop.sock_sendall(b, b"x")
+    await readable.wait()
+    loop.remove_reader(arg)
+    if mode == "cancel":
+        # Remove after the selector has queued the ready handles, before
+        # they run. Neither may fire, and the byte must still be there.
+        loop.add_reader(arg, events.append, "old reader")
+        loop.add_writer(arg, events.append, "old writer")
+
+        def cancel():
+            events.append((loop.remove_reader(arg), loop.remove_writer(arg)))
+
+        loop.call_soon(cancel)
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        print("cancel", events, loop.remove_reader(arg), loop.remove_writer(arg))
+        events.clear()
+    read = asyncio.Event()
+    wrote = asyncio.Event()
+
+    def reader():
+        events.append(("read", a.recv(1), loop.remove_reader(arg)))
+        read.set()
+
+    def writer():
+        events.append(("write", a.send(b"y"), loop.remove_writer(arg)))
+        wrote.set()
+
+    loop.add_reader(arg, reader)
+    loop.add_writer(arg, writer)
+    await read.wait()
+    await wrote.wait()
+    print("pair", a.getblocking(), events, await loop.sock_recv(b, 1),
+          loop.remove_reader(arg), loop.remove_writer(arg))
+
+
+async def loss(loop, a, b, op):
+    # Wait for the reset to be visible without consuming the pending error.
+    ready = asyncio.Event()
+    loop.add_reader(a, ready.set)
+    b.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+    b.close()
+    await ready.wait()
+    print("peer", op, loop.remove_reader(a))
+    try:
+        if op == "sendfile":
+            with tempfile.TemporaryFile() as f:
+                f.write(b"x")
+                f.seek(0)
+                await loop.sock_sendfile(a, f, fallback=False)
+        else:
+            arg = bytearray(1) if op.endswith("into") else b"x" if op == "sendall" else 1
+            await getattr(loop, "sock_" + op)(a, arg)
+    except Exception as exc:
+        print(type(exc).__name__, type(exc.__cause__).__name__)
+    else:
+        print("returned")
+    print("after", loop.remove_reader(a), loop.remove_writer(a))
+
+
+async def main(family, mode):
+    loop = asyncio.get_running_loop()
+    if family == "tcp":
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1", 0))
+            listener.listen()
+            listener.setblocking(False)
+            a = socket.socket()
+            a.setblocking(False)
+            await loop.sock_connect(a, listener.getsockname())
+            b, addr = await loop.sock_accept(listener)
+    elif family == "inet-dgram":
+        a, b = socket.socket(type=socket.SOCK_DGRAM), socket.socket(type=socket.SOCK_DGRAM)
+        a.bind(("127.0.0.1", 0))
+        b.bind(("127.0.0.1", 0))
+        a.connect(b.getsockname())
+        b.connect(a.getsockname())
+    else:
+        a, b = socket.socketpair(type=socket.SOCK_STREAM if family == "unix" else socket.SOCK_DGRAM)
+    with a, b:
+        a.setblocking(mode == "blocking")
+        b.setblocking(False)
+        if mode in ("blocking", "cancel", "pair"):
+            await registrations(loop, a, b, mode)
+        else:
+            await loss(loop, a, b, mode)
+
+
+signal.setitimer(signal.ITIMER_REAL, 20, 20)
+try:
+    asyncio.run(main(*sys.argv[1:]))
+finally:
+    signal.setitimer(signal.ITIMER_REAL, 0)

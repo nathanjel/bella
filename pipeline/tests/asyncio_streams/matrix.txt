@@ -1,0 +1,246 @@
+import asyncio
+import contextlib
+import errno
+import select
+import signal
+import socket
+import struct
+import sys
+import tempfile
+from collections.abc import Buffer
+
+signal.alarm(20)
+kind, op, state = sys.argv[1:]
+unix = kind.startswith("unix")
+udp = kind.endswith("dgram")
+v6 = kind.startswith("v6")
+family = socket.AF_UNIX if unix else socket.AF_INET6 if v6 else socket.AF_INET
+local = ("::1" if v6 else "127.0.0.1", 0)
+watch_sends = udp and not unix and state == "gone" and op in ("address", "implicit", "other")
+inject = watch_sends and not (kind == "inet-dgram" and op == "other")
+sent: list[bytes] = []
+refusal = ConnectionRefusedError(errno.ECONNREFUSED, "injected")
+
+
+class RefusingSocket(socket.socket):
+    def send(self, data: Buffer, *args: int) -> int:
+        n = super().send(data, *args)
+        sent.append(bytes(data)[:n])
+        return n
+
+    def sendto(self, data: Buffer, *args: int | str | Buffer | tuple[object, ...]) -> int:
+        n = super().sendto(data, *args)
+        sent.append(bytes(data)[:n])
+        return n
+
+    def recvfrom(self, size):
+        data, _ = super().recvfrom(size)
+        assert data == b"trigger"
+        raise refusal
+
+
+class Trace(asyncio.Protocol, asyncio.DatagramProtocol):
+    def __init__(self):
+        self.log = []
+        self.eof = asyncio.Event()
+        self.error = asyncio.Event()
+        self.received = asyncio.Event()
+        self.data = bytearray()
+        self.closed = asyncio.Event()
+
+    def connection_made(self, t):
+        self.log.append("made")
+        # A fresh stream has no peer. Don't race its ENOTCONN read.
+        if not udp and state in ("fresh", "gone"):
+            t.pause_reading()
+
+    def data_received(self, data):
+        if udp:
+            self.log.append("unexpected stream data")
+        self.data.extend(data)
+        if len(self.data) >= 4:
+            self.received.set()
+
+    def datagram_received(self, data, addr):
+        self.log.append(("packet", data, type(addr).__name__))
+        self.received.set()
+
+    def eof_received(self):
+        self.log.append("eof")
+        self.eof.set()
+        return True
+
+    def connection_lost(self, exc):
+        self.log.append(("lost", type(exc).__name__))
+        self.closed.set()
+
+    def error_received(self, exc):
+        if inject and exc is not refusal:
+            self.log.append("unexpected error")
+        self.log.append(("error", type(exc).__name__))
+        self.error.set()
+
+    def pause_writing(self):
+        self.log.append("pause")
+
+    def resume_writing(self):
+        self.log.append("resume")
+
+
+async def setup(loop, path, peer, protocol):
+    if udp:
+        peer.bind("b" if unix else local)
+        addr = peer.getsockname()
+        connected = state != "fresh"
+        if kind == "inet-dgram":
+            # Keep the address factory's destination validation on this leg.
+            original = socket.socket
+            try:
+                if watch_sends:
+                    socket.socket = RefusingSocket
+                t, _ = await loop.create_datagram_endpoint(
+                    lambda: protocol, local_addr=local, remote_addr=addr if connected else None)
+            finally:
+                socket.socket = original
+        else:
+            factory = RefusingSocket if watch_sends else socket.socket
+            s = factory(family, socket.SOCK_DGRAM)
+            s.bind("a" if unix else local)
+            if connected:
+                s.connect(addr)
+            t, _ = await loop.create_datagram_endpoint(lambda: protocol, sock=s)
+        return t, peer, addr
+
+    s = socket.socket(family)
+    if state != "fresh":
+        peer.bind(path if unix else local)
+        peer.listen(1)
+        s.connect(peer.getsockname())
+        peer, _ = peer.accept()
+    factory = loop.create_unix_connection if unix else loop.create_connection
+    t, _ = await factory(lambda: protocol, sock=s)
+    return t, peer, None
+
+
+def exercise(t, addr):
+    if op == "read":
+        t.pause_reading()
+        t.pause_reading()
+        print("pause", t.is_reading())
+        t.resume_reading()
+        t.resume_reading()
+    elif op == "limits":
+        low, high = t.get_write_buffer_limits()
+        print("default", low > 0, high == low * 4)
+        for args in ({"high": 12}, {"low": 5}, {"high": 0}, {"high": 2, "low": 3},
+                     {"low": -1}, {"high": -1}, {"high": "bad"}):
+            try:
+                t.set_write_buffer_limits(**args)
+            except Exception as exc:
+                print(type(exc).__name__)
+            print(t.get_write_buffer_limits())
+    elif op == "write":
+        t.write(b"abcd")
+    elif op == "lines":
+        t.writelines([b"", b"ab", memoryview(b"cd"), b""])
+    elif op == "eof":
+        t.write_eof()
+        t.write_eof()
+    elif op == "address":
+        t.sendto(b"abcd", addr)
+    elif op == "other":
+        t.sendto(b"abcd", t.get_extra_info("sockname"))
+    elif op == "implicit":
+        t.sendto(b"abcd")
+    elif op == "abort":
+        t.abort()
+    else:
+        assert op == "close"
+        t.close()
+
+
+async def main(path):
+    print(kind, op, state, flush=True)
+    loop = asyncio.get_running_loop()
+    p = Trace()
+
+    def report(loop, ctx):
+        p.log.append((sorted(ctx), type(ctx["exception"]).__name__))
+
+    loop.set_exception_handler(report)
+    with socket.socket(family, socket.SOCK_DGRAM if udp else socket.SOCK_STREAM) as listener:
+        t, peer, addr = await setup(loop, path, listener, p)
+        with peer:
+            if state == "local-eof":
+                t.write_eof()
+            elif state == "remote-eof":
+                peer.shutdown(socket.SHUT_WR)
+                await p.eof.wait()
+            elif state == "gone" and (not udp or unix):
+                if not udp and not unix:
+                    peer.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+                peer.close()
+                if not udp:
+                    poller = select.poll()
+                    # Only wait for hangup or error, under the program alarm.
+                    poller.register(t.get_extra_info("socket"), 0)
+                    [(_, flags)] = poller.poll()
+                    assert flags & (select.POLLHUP if unix else select.POLLERR)
+            elif state in ("closing", "closed"):
+                t.close()
+                if state == "closed":
+                    await p.closed.wait()
+            print("before", t.is_reading(), t.is_closing(), p.log)
+            try:
+                exercise(t, addr)
+            except Exception as exc:
+                print("caught", type(exc).__name__)
+            print("after", t.is_reading(), t.is_closing(), p.log)
+            if op == "read" and state == "connected":
+                if udp:
+                    peer.sendto(b"ping", t.get_extra_info("sockname"))
+                else:
+                    peer.sendall(b"ping")
+                await p.received.wait()
+                print("received", bytes(p.data), p.log)
+            if inject:
+                # Keep the destination reserved. Check real delivery before
+                # triggering the transport's receive-error path independently.
+                peer.setblocking(False)
+                data, sender = await loop.sock_recvfrom(peer, 8)
+                print("packet", data, type(sender).__name__)
+                await loop.sock_sendto(peer, b"trigger", t.get_extra_info("sockname"))
+                await p.error.wait()
+            elif unix and udp and state == "gone" and op in ("implicit", "address", "other"):
+                await p.error.wait()
+            t.close()
+            await p.closed.wait()
+            if watch_sends:
+                # The factory must reject the other destination before sending.
+                assert sent == ([b"abcd"] if inject else []), sent
+            print("done", p.log, t.get_extra_info("socket").fileno() < 0, t.get_write_buffer_size() == 0)
+            if not udp and state == "connected" and op == "read":
+                print("eof", t.can_write_eof())
+                for key in ("peername", "sockname", "sslcontext", "cipher", "unknown"):
+                    value = t.get_extra_info(key, False)
+                    print(key, type(value).__name__, value is False)
+            if state in ("connected", "remote-eof") and op in ("write", "lines"):
+                data = b""
+                while len(data) < 4:
+                    part = peer.recv(4 - len(data))
+                    assert part
+                    data += part
+                tail = peer.recv(1)
+                assert tail == b"", tail
+                print("bytes", data)
+            if udp and (state == "connected" and (op in ("address", "implicit")
+                                                  or op == "other" and kind != "inet-dgram")
+                        or state == "fresh" and op == "address"):
+                data, sender = peer.recvfrom(8)
+                print("packet", data, type(sender).__name__)
+
+
+# Linux allows 107 pathname bytes. Bind relative to the temporary
+# directory so even a long temp base costs nothing (one byte per name).
+with tempfile.TemporaryDirectory() as directory, contextlib.chdir(directory):
+    asyncio.run(main("s"))

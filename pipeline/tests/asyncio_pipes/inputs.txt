@@ -1,0 +1,68 @@
+import asyncio
+import os
+import signal
+import sys
+
+
+class Dead:
+    def __init__(self):
+        self.fd = os.open("/dev/null", os.O_RDONLY)
+        os.close(self.fd)
+
+    def fileno(self):
+        return self.fd
+
+    def close(self):
+        pass
+
+
+class Protocol(asyncio.Protocol):
+    def __init__(self):
+        self.data = bytearray()
+        self.closed = asyncio.Event()
+
+    def data_received(self, data):
+        self.data.extend(data)
+
+    def connection_lost(self, exc):
+        print("lost", type(exc).__name__)
+        self.closed.set()
+
+
+async def main():
+    loop = asyncio.get_running_loop()
+    for connect in (loop.connect_read_pipe, loop.connect_write_pipe):
+        with open(sys.argv[1], "rb") as regular:
+            closed = open(sys.argv[1], "rb")
+            closed.close()
+            for pipe in (regular, closed, Dead()):
+                try:
+                    t, p = await connect(Protocol, pipe)
+                except Exception as e:
+                    print(connect.__name__, type(e).__name__, getattr(e, "errno", None))
+                else:
+                    t.close()
+                    await p.closed.wait()
+            print("retained", not regular.closed)
+    path = sys.argv[2]
+    os.mkfifo(path)
+    try:
+        r = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+        w = os.open(path, os.O_WRONLY | os.O_NONBLOCK)
+    finally:
+        os.unlink(path)
+    read, rx = await loop.connect_read_pipe(Protocol, os.fdopen(r, "rb", 0))
+    write, tx = await loop.connect_write_pipe(Protocol, os.fdopen(w, "wb", 0))
+    write.writelines([b"abc", memoryview(b"xyz")])
+    write.close()
+    await tx.closed.wait()
+    await rx.closed.wait()
+    print("fifo", rx.data == b"abcxyz", read.is_closing())
+
+
+sys.unraisablehook = lambda report: print("unraisable", report.exc_type.__name__)
+signal.setitimer(signal.ITIMER_REAL, 30, 30)
+before = len(os.listdir("/proc/self/fd"))
+asyncio.run(main())
+print("balanced", len(os.listdir("/proc/self/fd")) == before)
+signal.setitimer(signal.ITIMER_REAL, 0)

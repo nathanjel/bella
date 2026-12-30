@@ -1,0 +1,94 @@
+import asyncio
+import os
+import signal
+import sys
+
+
+def note(num, frame):
+    trace.append(("handled", num))
+
+
+def report(args):
+    trace.append(("full", args.exc_type.__name__, args.exc_value.errno))
+
+
+numbers = (signal.SIGUSR1, signal.SIGUSR2, signal.SIGCHLD, signal.SIGTERM)
+original = {sig: signal.getsignal(sig) for sig in numbers}
+
+
+def main():
+    global trace
+    before = len(os.listdir("/proc/self/fd"))
+    r, w = os.pipe()
+    try:
+        signal.set_wakeup_fd(w)
+    except Exception as exc:
+        print("blocking", type(exc).__name__)
+    os.set_blocking(r, False)
+    os.set_blocking(w, False)
+    trace = []
+    sys.unraisablehook = report
+    for sig in numbers:
+        signal.signal(sig, note)
+    print("first", signal.set_wakeup_fd(w) == -1)
+    for sig in numbers:
+        signal.raise_signal(sig)
+        os.kill(os.getpid(), sig)
+    expected = [s for s in numbers for _ in range(2)]
+    if trace != [("handled", s) for s in expected]:
+        raise AssertionError("signal not delivered")
+    try:
+        received = os.read(r, 64)
+    except BlockingIOError:
+        received = b""
+    if received != bytes(expected):
+        raise AssertionError("wakeup byte not delivered")
+    print("bytes", received == bytes(expected), trace)
+    for block in (b"x" * 4096, b"x"):
+        while True:
+            try:
+                os.write(w, block)
+            except BlockingIOError:
+                break
+    for warn in (False, True):
+        trace.clear()
+        print("same", signal.set_wakeup_fd(w, warn_on_full_buffer=warn) == w)
+        for sig in numbers:
+            signal.raise_signal(sig)
+        if [event[1] for event in trace if event[0] == "handled"] != list(numbers):
+            raise AssertionError("signal not delivered")
+        print("full", warn, trace)
+    sys.unraisablehook = sys.__unraisablehook__
+
+    # The first loop registration takes over an existing fd. Removing the
+    # last one disables wakeups, even when some other fd preceded the loop.
+    for close in (True, False):
+        signal.set_wakeup_fd(w)
+        loop = asyncio.new_event_loop()
+        loop.add_signal_handler(signal.SIGUSR1, trace.clear)
+        loop.add_signal_handler(signal.SIGUSR2, trace.clear)
+        loop.remove_signal_handler(signal.SIGUSR1)
+        sock = signal.set_wakeup_fd(-1)
+        print("taken", sock >= 0 and sock != w)
+        signal.set_wakeup_fd(sock)
+        if not close:
+            print("last", loop.remove_signal_handler(signal.SIGUSR2))
+        loop.close()
+        print("after", signal.set_wakeup_fd(-1) == -1,
+              signal.getsignal(signal.SIGUSR1) == signal.SIG_DFL,
+              signal.getsignal(signal.SIGUSR2) == signal.SIG_DFL)
+    os.close(r)
+    os.close(w)
+    print("balanced", len(os.listdir("/proc/self/fd")) == before)
+
+
+signal.signal(signal.SIGALRM, signal.SIG_DFL)
+mask = signal.pthread_sigmask(signal.SIG_UNBLOCK, [signal.SIGALRM, *numbers])
+signal.setitimer(signal.ITIMER_REAL, 30, 30)
+try:
+    main()
+finally:
+    signal.setitimer(signal.ITIMER_REAL, 0)
+    for sig in numbers:
+        signal.signal(sig, original[sig])
+    signal.pthread_sigmask(signal.SIG_SETMASK, mask)

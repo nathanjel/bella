@@ -1,0 +1,249 @@
+import asyncio
+import contextlib
+import signal
+import socket
+import struct
+import sys
+import tempfile
+
+signal.alarm(20)
+mode, kind = sys.argv[1:]
+unix = kind == "unix"
+
+
+async def frames(r, w):
+    for sep in (b"", (), (b"x", b"")):
+        try:
+            await r.readuntil(sep)
+        except Exception as exc:
+            print("separator", type(exc).__name__)
+    w.write(b"abc\r")
+    task = asyncio.create_task(r.readuntil((b"\r\n", b"\n")))
+    while len(r._buffer) < 4:
+        await asyncio.sleep(0)
+    print("first", task.done())
+    w.write(b"\n")
+    print("line", await task)
+    w.write(b"1234567890")
+    try:
+        await r.readuntil(b"::")
+    except asyncio.LimitOverrunError as exc:
+        print(type(exc).__name__, exc.consumed, await r.readexactly(10))
+    w.write(b"123456789\nok\n")
+    # With just the nine digits, readline clears them before seeing the
+    # newline. Exercise recovery with the entire overlong line present.
+    while len(r._buffer) < 13:
+        await asyncio.sleep(0)
+    try:
+        await r.readline()
+    except ValueError as exc:
+        print(type(exc).__name__, await r.readline())
+    w.write(b"part")
+    pending = asyncio.create_task(r.readuntil(b"/"))
+    while len(r._buffer) < 4 or r._waiter is None:
+        await asyncio.sleep(0)
+    try:
+        await r.readexactly(8)
+    except RuntimeError as exc:
+        print("concurrent", type(exc).__name__)
+    pending.cancel()
+    try:
+        await pending
+    except asyncio.CancelledError:
+        print("cancelled")
+    w.write_eof()
+    try:
+        await r.readuntil(b"/")
+    except asyncio.IncompleteReadError as exc:
+        print(type(exc).__name__, exc.partial, exc.expected, r.at_eof(), await r.read())
+
+
+async def pressure(r, w, reader_transport):
+    t = w.transport
+    t.set_write_buffer_limits(high=1024, low=0)
+    w.get_extra_info("socket").setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 4096)
+    reader_transport.pause_reading()
+    # More than SC_IOV_MAX pieces. Exercise partial sendmsg and the leftover
+    # deque, including an empty middle chunk and a final nonuniform tail.
+    head = bytes(range(251)) * 4096
+    pieces = [bytes([i % 251]) * 31 for i in range(2200)]
+    w.write(head)
+    w.writelines([*pieces, b"", b"tail"])
+    extra = 0
+    while t.get_write_buffer_size() <= 1024:
+        if extra == 15:
+            raise AssertionError("no backpressure within the fill budget")
+        w.write(head)
+        extra += 1
+    first = asyncio.create_task(w.drain())
+    second = asyncio.create_task(w.drain())
+    await asyncio.sleep(0)
+    print("pressure", t.get_write_buffer_size() > 0, first.done(), second.done())
+    first.cancel()
+    try:
+        await first
+    except asyncio.CancelledError:
+        print("cancelled")
+    w.write_eof()
+    reader_transport.resume_reading()
+    data = await r.read()
+    await second
+    print("drained", data == head + b"".join(pieces) + b"tail" + head * extra,
+          t.get_write_buffer_size(), r.at_eof())
+
+
+async def tuple_limits():
+    separators = (b"!", b"::", b"xyz")
+    for sep in separators:
+        for n in (4, 5):
+            r = asyncio.StreamReader(limit=4)
+            r.feed_data(b"a" * n + sep)
+            r.feed_eof()
+            try:
+                print(sep, await r.readuntil(separators))
+            except asyncio.LimitOverrunError as exc:
+                print(sep, exc.consumed, await r.read())
+
+
+async def reset():
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        listener.listen()
+        r, w = await asyncio.open_connection(*listener.getsockname())
+        peer, _ = listener.accept()
+        with peer:
+            peer.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+        try:
+            await r.read()
+        except OSError as exc:
+            print("read", type(exc).__name__)
+        for i in range(2):
+            w.write(b"x")
+            try:
+                await w.drain()
+            except OSError as exc:
+                print("drain", i, type(exc).__name__)
+        w.close()
+        try:
+            await w.wait_closed()
+        except OSError as exc:
+            print("close", type(exc).__name__)
+
+
+async def local(loop):
+    a, b = socket.socketpair()
+    with b:
+        r, w = await asyncio.open_unix_connection(sock=a)
+        if mode == "drop":
+            errors = []
+            loop.set_exception_handler(lambda loop, ctx: errors.append(sorted(ctx)))
+            t = w.transport
+            del w
+            print("drop", t.is_closing(), await r.read(), r.at_eof(), errors)
+            return
+        if mode == "wait":
+            task = asyncio.create_task(w.wait_closed())
+            await asyncio.sleep(0)
+        else:
+            b.sendall(b"x")
+            task = asyncio.create_task(r.readline())
+            while not r._buffer or r._waiter is None:
+                await asyncio.sleep(0)
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            print("cancelled", mode, w.is_closing())
+        if mode == "line":
+            b.sendall(b"y\n")
+            print("retry", await r.readline())
+            w.write_eof()
+            w.write_eof()
+            try:
+                w.write(b"after")
+            except RuntimeError as exc:
+                print("eof", type(exc).__name__)
+        w.close()
+        try:
+            await w.wait_closed()
+        except asyncio.CancelledError:
+            print("waiter cancelled")
+        print("local", await r.read(), r.at_eof())
+        try:
+            w.write(b"closed")
+        except RuntimeError as exc:
+            print("write", type(exc).__name__)
+        print("peer", b.recv(8))
+
+
+async def main(path):
+    loop = asyncio.get_running_loop()
+    if mode == "tuple":
+        return await tuple_limits()
+    if mode == "reset":
+        return await reset()
+    if mode in ("drop", "wait", "line"):
+        return await local(loop)
+    accepted = loop.create_future()
+    cleanup = loop.create_future()
+    errors = []
+
+    def report(loop, ctx):
+        errors.append((sorted(ctx), type(ctx["exception"]).__name__, ctx["transport"].is_closing()))
+
+    def callback(r, w):
+        if mode == "sync":
+            raise ValueError
+        accepted.set_result((r, w))
+
+    async def handler(r, w):
+        accepted.set_result((r, w, asyncio.current_task()))
+        try:
+            if mode == "raise":
+                raise LookupError
+            await r.read()
+        finally:
+            await asyncio.sleep(0)
+            # The handler may finish before open_connection returns.
+            cleanup.set_result(w.is_closing())
+
+    loop.set_exception_handler(report)
+    cb = handler if mode in ("cancel", "raise") else callback
+    limit = 8 if mode == "frames" else 65536
+    if unix:
+        server = await asyncio.start_unix_server(cb, path, limit=limit)
+    else:
+        server = await asyncio.start_server(cb, "127.0.0.1", 0, limit=limit)
+    async with server:
+        if unix:
+            reader, writer = await asyncio.open_unix_connection(path)
+        else:
+            reader, writer = await asyncio.open_connection(*server.sockets[0].getsockname())
+        print("opened", mode, kind, type(writer.get_extra_info("peername")).__name__)
+        if mode in ("cancel", "raise", "sync"):
+            if mode != "sync":
+                r, w, task = await accepted
+                if mode == "cancel":
+                    task.cancel()
+                print("cleanup", await cleanup)
+            print("callback", await reader.read(), errors)
+            if mode != "sync":
+                await w.wait_closed()
+                print("handler", task.cancelled(), w.is_closing())
+        else:
+            r, w = await accepted
+            if mode == "frames":
+                await frames(r, writer)
+            else:
+                await pressure(r, writer, w.transport)
+            w.close()
+            await w.wait_closed()
+            print("normal", errors)
+        writer.close()
+        await writer.wait_closed()
+
+
+# Linux allows 107 pathname bytes. Bind relative to the temporary
+# directory so even a long temp base costs nothing (one byte per name).
+with tempfile.TemporaryDirectory() as directory, contextlib.chdir(directory):
+    asyncio.run(main("s"))

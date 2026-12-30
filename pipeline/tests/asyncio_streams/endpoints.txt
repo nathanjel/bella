@@ -1,0 +1,251 @@
+import asyncio
+import contextlib
+import os
+import signal
+import socket
+import struct
+import sys
+import tempfile
+
+signal.alarm(20)
+mode = sys.argv[1]
+local = ("127.0.0.1", 0)
+
+
+async def cancel(task):
+    print("pending", not task.done())
+    task.cancel()
+    try:
+        await task
+    except asyncio.CancelledError:
+        print("cancelled", task.cancelled())
+
+
+async def setup(loop):
+    # Hold the last await before bind or the connect on a known socket.
+    # No scheduler delay or unroutable address is needed.
+    entered = asyncio.Event()
+    sockets = []
+
+    async def hold(sock, addr):
+        sockets.append(sock)
+        entered.set()
+        await asyncio.Event().wait()
+
+    async def resolve(*args, **kwargs):
+        entered.set()
+        await asyncio.Event().wait()
+
+    if mode == "bind":
+        loop._create_server_getaddrinfo = resolve
+        opening = asyncio.start_server(lambda r, w: None, *local)
+    else:
+        loop.sock_connect = hold
+        if mode == "connect":
+            opening = asyncio.open_connection(*local)
+        elif mode == "unix":
+            opening = asyncio.open_unix_connection("s")
+        else:
+            opening = loop.create_datagram_endpoint(asyncio.DatagramProtocol, remote_addr=local)
+    task = asyncio.create_task(opening)
+    await entered.wait()
+    await cancel(task)
+    print("released", [s.fileno() < 0 for s in sockets])
+
+
+class Receiver(asyncio.BufferedProtocol):
+    def __init__(self):
+        self.ready = asyncio.Event()
+        self.closed = asyncio.Event()
+        self.buf = bytearray(8)
+        self.data = bytearray()
+
+    def get_buffer(self, hint):
+        if mode == "empty":
+            return b""
+        return self.buf
+
+    def buffer_updated(self, n):
+        if mode == "raise":
+            raise LookupError
+        self.data.extend(self.buf[:n])
+        self.ready.set()
+
+    def connection_lost(self, exc):
+        print("lost", type(exc).__name__, bytes(self.data))
+        self.closed.set()
+
+
+async def accepted(loop):
+    errors = []
+
+    def report(loop, ctx):
+        errors.append((sorted(ctx), type(ctx["exception"]).__name__))
+
+    loop.set_exception_handler(report)
+    with socket.socket() as listener, socket.socket() as peer:
+        listener.bind(local)
+        addr = listener.getsockname()
+        if mode == "refused":
+            # Bound and deliberately not listening. Keep the port reserved.
+            try:
+                await asyncio.open_connection(*addr)
+            except OSError as exc:
+                print("dial", type(exc).__name__)
+            return
+        listener.listen()
+        listener.setblocking(False)
+        if mode == "accept":
+            task = asyncio.create_task(loop.sock_accept(listener))
+            await asyncio.sleep(0)
+            await cancel(task)
+        peer.connect(addr)
+        sock, _ = await loop.sock_accept(listener)
+        old = sock.fileno()
+        transport, p = await loop.connect_accepted_socket(Receiver, sock)
+        if mode == "consumer":
+            task = asyncio.create_task(p.ready.wait())
+            await asyncio.sleep(0)
+            await cancel(task)
+        peer.sendall(b"x")
+        if mode not in ("empty", "raise"):
+            await p.ready.wait()
+            if mode == "reset":
+                peer.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+            peer.close()
+        await p.closed.wait()
+        print("closed", transport.is_closing(), sock.fileno() < 0, errors)
+        if mode == "accept":
+            # Reuse the released descriptor and act on the old transport.
+            # Keep both ends open while installing the replacement.
+            a, b = socket.socketpair()
+            with a, b:
+                if b.fileno() == old:
+                    a, b = b, a
+                if a.fileno() != old:
+                    os.dup2(a.fileno(), old)
+                    a = socket.socket(fileno=old)
+                with a:
+                    transport.abort()
+                    a.setblocking(False)
+                    b.sendall(b"y")
+                    print("reused", a.fileno() == old, await loop.sock_recv(a, 1))
+
+
+class ShortWrite(socket.socket):
+    partial = False
+
+    def sendmsg(self, buffers):
+        if not self.partial:
+            # One byte cuts through the first vector. Retry on would-block.
+            n = super().sendmsg([next(iter(buffers))[:1]])
+            self.partial = n == 1
+            return n
+        return super().sendmsg(buffers)
+
+
+async def vectors():
+    a, b = socket.socketpair()
+    with b, ShortWrite(fileno=a.detach()) as sock:
+        r, w = await asyncio.open_unix_connection(sock=sock)
+        w.writelines([b"ab", b"", b"cd"])
+        w.close()
+        await w.wait_closed()
+        data = b""
+        while len(data) < 4:
+            part = b.recv(4 - len(data))
+            assert part
+            data += part
+        tail = b.recv(1)
+        assert tail == b"", tail
+        print("partial", sock.partial, data)
+
+
+class Packets(asyncio.DatagramProtocol):
+    def __init__(self):
+        self.closed = asyncio.Event()
+        self.log = []
+
+    def pause_writing(self):
+        self.log.append("pause")
+
+    def resume_writing(self):
+        self.log.append("resume")
+
+    def connection_lost(self, exc):
+        self.log.append(type(exc).__name__)
+        self.closed.set()
+
+
+class BlockOnce(socket.socket):
+    blocked = False
+
+    def sendto(self, data, addr):
+        if not self.blocked:
+            self.blocked = True
+            raise BlockingIOError
+        n = super().sendto(data, addr)
+        self.sent.append(bytes(data))
+        return n
+
+
+async def packets(loop):
+    unix = mode == "address"
+    family = socket.AF_UNIX if unix else socket.AF_INET
+    with socket.socket(family, socket.SOCK_DGRAM) as peer:
+        peer.bind("b" if unix else local)
+        addr = peer.getsockname()
+        if unix:
+            t, p = await loop.create_datagram_endpoint(Packets, local_addr="a", remote_addr=addr, family=family)
+        elif mode == "queue":
+            sock = BlockOnce(family, socket.SOCK_DGRAM)
+            sock.sent = []
+            sock.bind(local)
+            t, p = await loop.create_datagram_endpoint(Packets, sock=sock)
+        else:
+            t, p = await loop.create_datagram_endpoint(Packets, family=family, allow_broadcast=mode == "broadcast")
+            s = t.get_extra_info("socket")
+            print("broadcast", bool(s.getsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST)))
+        if mode == "queue":
+            t.set_write_buffer_limits(high=1, low=0)
+            data = bytearray(b"one")
+            t.sendto(data, addr)
+            data[0] = 0
+            t.sendto(b"two", addr)
+            print("queued", t.get_write_buffer_size() > 1, p.log)
+        else:
+            t.sendto(b"one", addr)
+        t.close()
+        await p.closed.wait()
+        print("closed", t.get_write_buffer_size() == 0, p.log)
+        if mode == "queue":
+            # Check order at the socket and delivery independently.
+            print("sent", sock.sent)
+            for packet in sorted([peer.recv(8), peer.recv(8)]):
+                print("packet", packet)
+        else:
+            print("packet", peer.recv(8))
+
+
+async def main():
+    loop = asyncio.get_running_loop()
+    if mode in ("bind", "connect", "unix", "datagram"):
+        await setup(loop)
+    elif mode in ("address", "queue", "family", "broadcast"):
+        await packets(loop)
+    elif mode == "vectors":
+        await vectors()
+    elif mode == "debug":
+        print(loop.get_debug())
+    else:
+        await accepted(loop)
+
+
+print(mode, flush=True)
+if mode == "debug":
+    asyncio.run(main(), debug=True)
+else:
+    # Linux allows 107 pathname bytes. All Unix names are one byte
+    # relative to the temporary directory, independent of the temp base.
+    with tempfile.TemporaryDirectory() as directory, contextlib.chdir(directory):
+        asyncio.run(main())
