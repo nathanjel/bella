@@ -736,8 +736,8 @@ bool flush_std_stream(const char* name, bool report) {   // a closed file is lef
         Ref fl = getattr(f, BELLA_NAME("flush"));
         invoke(fl.get(), {});
         return true;
-    } catch (const PyError& e) {
-        if (report) report_unraisable(std::string("Exception ignored while flushing sys.") + name, e);
+    } catch (PyError& e) {
+        if (report) report_unraisable(std::string("Exception ignored while flushing sys.") + name, take_raised(e));
         return false;
     }
 }
@@ -873,23 +873,26 @@ bool object_issubclass(Obj derived, Obj cls) {
     return real_issubclass(derived, cls);
 }
 namespace {
-// check_class: an object with a tuple __bases__ is a class to these checks (the abstract
-// protocol, which the runtime does not have yet); anything else is not
-void check_class(Obj v, const char* message) {
+// D-80: after special method lookup, __bases__ cannot make an object class information.
+[[noreturn, gnu::cold, gnu::noinline]] void invalid_classinfo(const char* message) {
+    raise_new("TypeError", message);
+}
+// Only issubclass's first argument still uses CPython's abstract class protocol.
+[[noreturn, gnu::cold, gnu::noinline]] void check_derived(Obj v) {
     Ref bases;
     try {
         bases = getattr(v, BELLA_NAME("__bases__"));
     } catch (const PyError& e) {
         if (!is_attribute_error(e)) rethrow(e);
     }
-    if (!is_kind(bases.get(), Kind::Tuple)) raise_new("TypeError", message);
-    throw NotImplemented("isinstance and issubclass with an object that is not a class but has __bases__");
+    if (!is_kind(bases.get(), Kind::Tuple)) raise_new("TypeError", "issubclass() arg 1 must be a class");
+    throw NotImplemented("issubclass with a first argument that is not a class but has __bases__");
 }
 }  // namespace
 
 // _PyObject_RealIsInstance (object_isinstance): the type's MRO, or a proxy's __class__
 bool real_isinstance(Obj inst, Obj cls) {
-    if (!is_kind(cls, Kind::Class)) check_class(cls, "isinstance() arg 2 must be a type, a tuple of types, or a union");
+    if (!is_kind(cls, Kind::Class)) invalid_classinfo("isinstance() arg 2 must be a type, a tuple of types, or a union");
     auto* c = static_cast<ClassObject*>(cls.object());
     if (isinstance(inst, c)) return true;
     Ref icls;
@@ -905,9 +908,8 @@ bool real_isinstance(Obj inst, Obj cls) {
 bool real_issubclass(Obj derived, Obj cls) {
     if (is_kind(cls, Kind::Class) && is_kind(derived, Kind::Class))
         return is_subclass(static_cast<ClassObject*>(derived.object()), static_cast<ClassObject*>(cls.object()));
-    if (!is_kind(derived, Kind::Class)) check_class(derived, "issubclass() arg 1 must be a class");
-    check_class(cls, "issubclass() arg 2 must be a class, a tuple of classes, or a union");
-    return false;
+    if (!is_kind(derived, Kind::Class)) check_derived(derived);
+    invalid_classinfo("issubclass() arg 2 must be a class, a tuple of classes, or a union");
 }
 
 // An attribute name of a subclass of str whose __hash__ or __eq__ is its own: CPython's dict calls them in the lookup, and the
@@ -2516,12 +2518,19 @@ struct NameIndex {
     std::size_t longest = 0;
 
     constexpr NameIndex() {
-        for (std::size_t i = 0; i < std::size(CPYTHON_NAMES); ++i) {
-            std::string_view key = CPYTHON_NAMES[i].key;
-            longest = std::max(longest, key.size());
-            std::size_t slot = name_hash(seed, key) % capacity;
-            while (rows[slot]) slot = (slot + 1) % capacity;
-            rows[slot] = i + 1;
+        // Put the numeric type records (flags, heapflags, sizes, offsets) in
+        // first. Adding a name such as final:builtin_method must not displace
+        // a pattern's flag lookup. The lookup itself stays a single index.
+        for (bool metadata : {true, false}) {
+            for (std::size_t i = 0; i < std::size(CPYTHON_NAMES); ++i) {
+                auto [key, kind] = CPYTHON_NAMES[i];
+                bool numeric = !kind.empty() && (kind.front() == '-' || (kind.front() >= '0' && kind.front() <= '9'));
+                if (numeric != metadata) continue;
+                longest = std::max(longest, key.size());
+                std::size_t slot = name_hash(seed, key) % capacity;
+                while (rows[slot]) slot = (slot + 1) % capacity;
+                rows[slot] = i + 1;
+            }
         }
     }
 };
@@ -3760,11 +3769,8 @@ Ref i_warnings_quiet_callers(Obj, Args a) {
 
 // ---- the program ----
 namespace {
-void print_traceback(Obj exc);
-void print_traceback(Obj exc, bool chain);
-}  // namespace
+void print_unraisable(Obj exc);
 
-namespace {
 // what a report writes to: sys.stderr's write, called for each piece, and what it raises leaves
 struct ErrSink {
     Obj file;
@@ -3818,7 +3824,7 @@ void write_unraisable(Obj type, Obj value, Obj tb, Obj message, Obj object) {
         err.raw(":\n");
     }
     if (is_exception_instance(value)) {          // _print_exception_bltin(value, file); when it fails, the one exception by the C
-        print_traceback(value, false);
+        print_unraisable(value);
         return;
     }
     if (value.is_unset() || value == None()) {   // traceback.print_exception(None)
@@ -3841,58 +3847,73 @@ void write_unraisable(Obj type, Obj value, Obj tb, Obj message, Obj object) {
 // format_unraisable_v: sys.unraisablehook(UnraisableHookArgs(class, exception, traceback, message, None)). An exception with
 // no traceback gets one of the frame that is running, if any. No hook, or None for one, is the default hook; a hook that
 // raises (SystemExit too) or cannot be called is reported by the default hook itself, as the object, with its own exception
-void format_unraisable(const std::string* context, Obj exc) {
-    Ref type = Ref::share(Obj::of(type_of(exc)));
-    Ref tb = Ref::share(traceback_of(exc));
+void format_unraisable(const std::string* context, Ref exc, Obj shown = {}) {
+    // Reverse of done: decref type, value, traceback, message and hook, then clear the writer's error.
+    Ref writer_error, held, message, tb, value = std::move(exc);
+    Ref type = Ref::share(Obj::of(type_of(value.get())));
+    tb = Ref::share(traceback_of(value.get()));
     if (!is_kind(tb.get(), Kind::Traceback)) {
         tb = none_ref();
-        if (detail::current_frame() != nullptr && is_exception_instance(exc)) {
-            traceback_from_current_frame(exc);   // _PyTraceBack_FromFrame(NULL, frame), then PyException_SetTraceback
-            tb = Ref::share(traceback_of(exc));
+        if (detail::current_frame() != nullptr && is_exception_instance(value.get())) {
+            traceback_from_current_frame(value.get());   // _PyTraceBack_FromFrame(NULL, frame), then PyException_SetTraceback
+            tb = Ref::share(traceback_of(value.get()));
         }
     }
-    Ref message = context != nullptr ? str_new(*context) : none_ref();
+    message = none_ref();
+    if (shown.is_unset()) {
+        if (context != nullptr) message = str_new(*context);
+    } else {
+        try {
+            Ref r = repr_of(shown);
+            message = str_new(*context + name_arg(r.get())->text);
+        } catch (const PyError&) {               // PyUnicode_FromFormatV failed on %R (RL-705)
+            message = none_ref();
+        }
+    }
     auto sys = native_modules().find("sys");
     Obj hook = sys != native_modules().end() && sys->second != nullptr ? dict_get(sys->second->dict, Obj::of(BELLA_NAME("unraisablehook"))) : Obj{};
-    if (hook.is_unset() || hook == None() || unraisable_args_type().get().is_unset()) {
-        try {                                    // "Call the default unraisable hook (ignore failure)"
-            write_unraisable(type.get(), exc, tb.get(), message.get(), None());
-        } catch (const PyError&) {
-        }
-        return;
-    }
-    Ref held = Ref::share(hook);                 // the hook may replace itself
-    try {
-        Ref fields = tuple_new({type.get(), exc, tb.get(), message.get(), None()});
-        Ref args = invoke(unraisable_args_type().get(), {fields.get()});
-        invoke(held.get(), {args.get()});
-    } catch (const PyError& failed) {            // sys.unraisablehook failed: log its error using default hook
-        Obj raised = failed.exc.get();
-        Ref failure = str_new("Exception ignored in sys.unraisablehook");
-        Obj its = traceback_of(raised);
+    Obj object = None();
+    if (!hook.is_unset() && hook != None() && !unraisable_args_type().get().is_unset()) {
+        held = Ref::share(hook);                 // the hook may replace itself
         try {
-            write_unraisable(Obj::of(type_of(raised)), raised, is_kind(its, Kind::Traceback) ? its : None(), failure.get(), held.get());
-        } catch (const PyError&) {               // the default hook's own failure is ignored
+            Ref fields = tuple_new({type.get(), value.get(), tb.get(), message.get(), None()});
+            Ref args = invoke(unraisable_args_type().get(), {fields.get()});
+            fields = Ref{};
+            Ref result = invoke(held.get(), {args.get()});
+            args = Ref{};
+            return;
+        } catch (PyError& failed) {
+            // format_unraisable_v's error label (RL-1492): hook_args is gone. Drop the
+            // original before fetching the hook's failure. Its frame may still own args.
+            object = held.get();
+            message = str_new("Exception ignored in sys.unraisablehook");
+            type = Ref{};
+            value = Ref{};
+            tb = Ref{};
+            value = take_raised(failed);
+            type = Ref::share(Obj::of(type_of(value.get())));
+            tb = Ref::share(traceback_of(value.get()));
         }
+    }
+    try {                                        // "Call the default unraisable hook (ignore failure)"
+        write_unraisable(type.get(), value.get(), tb.get(), message.get(), object);
+    } catch (PyError& failed) {
+        writer_error = take_raised(failed);
     }
 }
 }  // namespace
-void report_unraisable(const std::string& context, const PyError& e) { format_unraisable(&context, e.exc.get()); }
-void report_unraisable(const std::string& context, Obj exc) { format_unraisable(&context, exc); }
-void report_unraisable(Obj exc) { format_unraisable(nullptr, exc); }
-// PyErr_FormatUnraisable with a %R in its format: making the message may itself raise (a __repr__ of the program's), and the C
-// clears that error and reports the exception with no message (err_msg None). Before, what the repr raised left the handler
-// and ended the program (RL-705)
-void report_unraisable(const char* context, Obj shown, const PyError& e) {
-    std::optional<std::string> text;
-    try {
-        Ref r = repr_of(shown);
-        text = name_arg(r.get())->text;
-    } catch (const PyError&) {
-        // format_unraisable_v clears the formatting error before calling the hook.
+Ref take_raised(PyError& e) {
+    if (detail::raising_owner() == &e) {
+        detail::raising() = Obj{};
+        detail::raising_owner() = nullptr;
     }
-    if (text) report_unraisable(context + *text, e);
-    else report_unraisable(e.exc.get());
+    return std::move(e.exc);
+}
+void report_unraisable(const std::string& context, Ref exc) { format_unraisable(&context, std::move(exc)); }
+void report_unraisable(Ref exc) { format_unraisable(nullptr, std::move(exc)); }
+void report_unraisable(const char* context, Obj shown, Ref exc) {
+    std::string prefix(context);
+    format_unraisable(&prefix, std::move(exc), shown);
 }
 
 namespace {
@@ -4247,6 +4268,7 @@ void format_record(ErrSink& err, PrintContext& ctx, Record* top) {   // Tracebac
 // C's reading of sys.tracebacklimit (an int: nothing at all for zero or less, the newest that many; else the newest 1000),
 // repeated entries folded, then the class and str() of the value. A group is printed as any exception and notes are not
 // printed. Each piece is a write of its own, as the C makes them
+template<bool unraisable_syntax = false>
 void print_plain_one(ErrSink& err, Obj value, bool past_traceback = false) {  // print_exception
     if (!is_exception_value(value)) {
         err.raw("TypeError: print_exception(): Exception expected for value, ");
@@ -4254,7 +4276,7 @@ void print_plain_one(ErrSink& err, Obj value, bool past_traceback = false) {  //
         err.raw(" found\n");
         return;
     }
-    if (is_subclass(type_of(value), exception_class("SyntaxError")))
+    if (!unraisable_syntax && is_subclass(type_of(value), exception_class("SyntaxError")))
         throw NotImplemented("the report of a SyntaxError by CPython's C, after its traceback module failed on the exception");
     Obj tb = exception_field(value, "__traceback__");
     try {
@@ -4346,6 +4368,12 @@ void print_plain_one(ErrSink& err, Obj value, bool past_traceback = false) {  //
     }
     err.raw("\n");
 }
+// Only write_unraisable_exc_file prints a SyntaxError like any other exception. Select that
+// specialization here so print_exception keeps its unconditional SyntaxError check.
+[[gnu::cold, gnu::noinline]] void print_unraisable_one(ErrSink& err, Obj value) {
+    if (is_subclass(type_of(value), exception_class("SyntaxError"))) print_plain_one<true>(err, value, true);
+    else print_plain_one(err, value, true);
+}
 void print_plain(ErrSink& err, Obj value, std::unordered_set<const Object*>& seen) {   // print_exception_recursive
     seen.insert(value.object());                 // print_exception_cause_and_context
     if (is_exception_value(value)) {
@@ -4374,7 +4402,16 @@ void print_plain(ErrSink& err, Obj value, std::unordered_set<const Object*>& see
     }
     print_plain_one(err, value);
 }
+// write_unraisable_exc_file tries to import traceback._print_exception_bltin. A None entry
+// halts the import (_find_and_load). After finalize_modules disables the finders, only
+// a cached module can still be imported (_find_spec).
+bool traceback_available() {
+    Obj module = dict_get(sys_modules(), Obj::of(BELLA_NAME("traceback")));
+    if (!module.is_unset()) return module != None();
+    return !shutting_down() && dict_get(native_module_named("sys")->dict, Obj::of(BELLA_NAME("meta_path"))) != None();
+}
 // PyErr_Display. `chain` is false for the unraisable hook's own fallback, which prints the one exception
+template<bool try_traceback = true>
 void print_traceback(Obj exc, bool chain) {
     HoldLooks hold;                              // the report stands for traceback's Python: no check of the C's own in it (D-25 (f))
     if (native_module_named("sys") == nullptr) { // before there is a sys there is no report to make: the C stream has the class
@@ -4388,18 +4425,20 @@ void print_traceback(Obj exc, bool chain) {
     Ref held = Ref::share(file);
     ErrSink err{file};
     try {
-        Records rs;
-        Record* top = build_records(rs, exc);    // TracebackException(...): nothing is written while it is made
-        PrintContext ctx;
-        format_record(err, ctx, top);            // written as it is formatted: what was written stays when a later piece fails
-        return;
+        if constexpr (try_traceback) {
+            Records rs;
+            Record* top = build_records(rs, exc);    // TracebackException(...): nothing is written while it is made
+            PrintContext ctx;
+            format_record(err, ctx, top);            // written as it is formatted: what was written stays when a later piece fails
+            return;
+        }
     } catch (const PyError&) {
         // "traceback module failed, fall back to pure C": the error is cleared
     }
     try {
         std::unordered_set<const Object*> seen;
         if (chain) print_plain(err, exc, seen);
-        else print_plain_one(err, exc, true);
+        else print_unraisable_one(err, exc);
     } catch (const PyError& e) {
         if (!chain) rethrow(e);                  // write_unraisable_exc_file failed: the hook has failed, and its caller reports that (RL-730)
         throw NotImplemented("the report of an exception when sys.stderr cannot be written (CPython writes the object's address and reference count to the C stream)");
@@ -4412,6 +4451,25 @@ void print_traceback(Obj exc, bool chain) {
     }
 }
 void print_traceback(Obj exc) { print_traceback(exc, true); }
+
+// Keep the import check out of PyErr_Display. A failed import and a failed display
+// both reach the same unchained fallback, including its writes and flush.
+[[gnu::cold, gnu::noinline]] void print_unraisable(Obj exc) {
+    HoldLooks hold;
+    bool available = false;
+    try {
+        available = traceback_available();
+    } catch (const PyError&) {
+        // Clear the import error before writing the fallback.
+    }
+    if (available) print_traceback(exc, false);
+    else print_traceback<false>(exc, false);
+}
+
+// Keep the owning Ref and its cleanup entirely off the successful call paths.
+[[gnu::cold, gnu::noinline]] void report_failed_call(const char* context, Obj shown, PyError& e) {
+    report_unraisable(context, shown, take_raised(e));
+}
 
 // a finaliser's exception is reported and dropped; the exception being propagated, if any,
 // stays the one frame records attach to (A9-4)
@@ -4440,8 +4498,8 @@ void call_finalizer(Obj fn, Obj self) {
         }
         try {
             Ref r = unbound ? invoke(fn, {self}) : invoke(del.get(), Args{});
-        } catch (const PyError& e) {
-            report_unraisable("Exception ignored while calling deallocator ", del.get(), e);
+        } catch (PyError& e) {
+            report_failed_call("Exception ignored while calling deallocator ", del.get(), e);
         }
     } catch (const NotImplemented& e) {          // a refusal in a finaliser still stops the program
         stop_where_nothing_leaves(e, dynamic_cast<const RefusedAsync*>(&e) != nullptr);
@@ -4449,14 +4507,22 @@ void call_finalizer(Obj fn, Obj self) {
     restore();
 }
 const bool finalizer_hook_installed = (finalizer_hook() = call_finalizer, true);
+[[gnu::cold, gnu::noinline]] void report_failed_weakref(Obj fn, Obj holder, PyError& e) {
+    // handle_weakref_callbacks (gc.c) leaves the callback attached. PyObject_ClearWeakRefs
+    // detaches it before handle_callback, even during a collection (object.hpp).
+    report_failed_call(weak_record(holder.object())->callback != 0
+                       ? "Exception ignored on calling weakref callback "
+                       : "Exception ignored while calling weakref callback ", fn, e);
+}
 // handle_callback: what a weak reference's callback raises is reported, and goes no further
 void call_weakref_callback(Obj fn, Obj holder) {
     Obj saved = detail::raising();
     const void* owner = detail::raising_owner();
+    const Obj args[] = {holder};
     try {
-        Ref r = invoke(fn, {holder});
-    } catch (const PyError& e) {
-        report_unraisable("Exception ignored while calling weakref callback ", fn, e);
+        Ref r = invoke(fn, Args{args, 1});
+    } catch (PyError& e) {
+        report_failed_weakref(fn, args[0], e);
     } catch (const NotImplemented& e) {          // a refusal in a callback still stops the program
         stop_where_nothing_leaves(e, dynamic_cast<const RefusedAsync*>(&e) != nullptr);
     }
@@ -4521,8 +4587,8 @@ void clear_module_dict(Dict* d) {
             }
             try {
                 dict_set(d, key.get(), None());
-            } catch (const PyError& e) {
-                report_unraisable("Exception ignored while clearing module dict", e);
+            } catch (PyError& e) {
+                report_unraisable("Exception ignored while clearing module dict", take_raised(e));
             }
         }
 }
@@ -4646,8 +4712,8 @@ void finalize_at_exit(const std::unordered_set<Module*>& runtime_own, int& statu
         Ref key = Ref::share(modules->entries[i].key);
         try {
             dict_set(modules, key.get(), None());
-        } catch (const PyError& e) {
-            report_unraisable("Exception ignored while removing modules", e);
+        } catch (PyError& e) {
+            report_unraisable("Exception ignored while removing modules", take_raised(e));
         }
     }
     dict_clear(modules);                         // finalize_clear_modules_dict
@@ -4657,8 +4723,8 @@ void finalize_at_exit(const std::unordered_set<Module*>& runtime_own, int& statu
         try {
             for (std::size_t i = 0; i < copy->entries.size(); ++i)
                 if (!copy->entries[i].key.is_unset()) dict_set(builtins->dict, copy->entries[i].key, copy->entries[i].value);
-        } catch (const PyError& e) {
-            report_unraisable("Exception ignored while restoring builtins", e);
+        } catch (PyError& e) {
+            report_unraisable("Exception ignored while restoring builtins", take_raised(e));
         }
     }
     collect_at_exit();
@@ -5460,8 +5526,8 @@ int run_program(int argc, char** argv, ModuleBody main_body, const char* main_fi
                         Ref shutdown = getattr(threading, BELLA_NAME("_shutdown"));
                         invoke(shutdown.get(), {});
                     }
-                } catch (const PyError& e) {
-                    report_unraisable("Exception ignored on threading shutdown", e);
+                } catch (PyError& e) {
+                    report_unraisable("Exception ignored on threading shutdown", take_raised(e));
                 }
                 finish_pending_calls();          // _Py_FinishPendingCalls: a failed wakeup write's report still queued is printed before atexit
                 again = false;

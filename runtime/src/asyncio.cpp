@@ -276,9 +276,9 @@ Ref future_finalize(Obj self, Args a) {
     try {
         handler = getattr(f[Loop], BELLA_NAME("call_exception_handler"));
         invoke(handler.get(), {context.get()});
-    } catch (const PyError& e) {
+    } catch (PyError& e) {
         if (!handler.get().is_unset())
-            report_unraisable("Exception ignored while calling asyncio function ", handler.get(), e);
+            report_unraisable("Exception ignored while calling asyncio function ", handler.get(), take_raised(e));
     }
     return none_ref();
 }
@@ -783,9 +783,9 @@ Ref task_finalize(Obj self, Args a) {
         try {
             handler = getattr(t[Loop], BELLA_NAME("call_exception_handler"));
             invoke(handler.get(), {context.get()});
-        } catch (const PyError& e) {
+        } catch (PyError& e) {
             if (!handler.get().is_unset())
-                report_unraisable("Exception ignored while calling asyncio function ", handler.get(), e);
+                report_unraisable("Exception ignored while calling asyncio function ", handler.get(), take_raised(e));
         }
     }
     return future_finalize(self, {});

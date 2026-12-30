@@ -1,0 +1,12 @@
+{
+ "case": "C-3-141_patterns_meet_instances_of_every_kind.py",
+ "clause": "C-3-141",
+ "spec": "section 3",
+ "status": "P1",
+ "source": "sequence and mapping patterns stopped at typing.Generic and bound C methods",
+ "recorded_with": "3.15.2",
+ "authoritative": true,
+ "stdout": "Plain - False own\nBox - False generic\nParcel - False generic\nConcrete - False generic\nPoint nonempty False field\nRecord - False field\nColor - False own\nItems empty False own\nPair nonempty False own\nTable - True own\nText - False own\nData - False own\nBuffer - False own\nQueue nonempty False own\nrange nonempty False own\nmemoryview nonempty False own\nRow nonempty False own\nInheritedRow nonempty False own\nIndex - True own\nInheritedIndex - True own\nValueError - False own\nfunction - False own\nmethod - False own\nbuiltin_method - False own\ngenerator - False own\ncoroutine - False own\nmodule - False own\ntype - False own\nbound state None\n",
+ "stderr": "",
+ "exit_code": 0
+}

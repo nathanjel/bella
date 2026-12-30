@@ -21,8 +21,7 @@ try:
     _sys                                         # noqa: B018  # the system calls, by name
     _bella_new_instance                          # noqa: B018  # tp_alloc: an instance of a type a program cannot make
     _bella_state_set                             # noqa: B018  # a C function's store into its struct's field (RL-507)
-    _unraisable                                  # noqa: B018  # PyErr_FormatUnraisable: a message and the exception
-    _resource_warning                            # noqa: B018  # PyErr_ResourceWarning: a message and the object left open
+    _resource_warning                            # noqa: B018  # ScandirIterator_finalize's PyErr_ResourceWarning and report
     _warn                                        # noqa: B018  # PyErr_WarnEx(category, message, 1): a message and the category's name
     _as_double                                   # noqa: B018  # PyFloat_AsDouble, with its messages
     _unpack_keywords                             # noqa: B018  # _PyArg_UnpackKeywords
@@ -66,7 +65,6 @@ except NameError:
     _sys: Callable[..., Any] = _missing
     _bella_new_instance: Callable[..., Any] = _missing
     _bella_state_set = object.__setattr__
-    _unraisable: Callable[..., Any] = _missing
     _resource_warning: Callable[..., Any] = _missing
     _warn: Callable[..., Any] = _missing
     _as_double: Callable[..., float] = _missing
@@ -409,16 +407,7 @@ class ScandirIterator:
         was_closed = self._s_stream is None  # type: ignore[attr-defined]
         _scandir_close(self)
         if not was_closed:
-            try:
-                shown = _repr_text(self)
-            except BaseException:  # noqa: BLE001  # %R failed: PyErr_ResourceWarning returns its error, which is no Warning: dropped
-                return
-            try:                                 # PyErr_ResourceWarning(op, 1, "unclosed scandir iterator %R", iterator)
-                _resource_warning("unclosed scandir iterator " + shown, self)
-            except Warning as e:                 # spurious errors can appear at shutdown: only a warning made an error is reported
-                _unraisable("Exception ignored while finalizing scandir iterator " + shown, e)
-            except BaseException:  # noqa: BLE001, S110
-                pass
+            _resource_warning(self)
 
 
 def _scandir_noargs(name: str, args: tuple[object, ...], kwds: dict[str, object]) -> ScandirIterator:   # METH_NOARGS

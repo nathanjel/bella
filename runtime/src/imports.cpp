@@ -1444,17 +1444,20 @@ IoHooks& io_hooks() {
     static IoHooks hooks;
     return hooks;
 }
-Ref i_unraisable(Obj, Args a) {                   // _unraisable(message, exception): PyErr_FormatUnraisable, for an exception a prelude
-    positional_only(a, "_unraisable", 2, 2);     // caught; the message is None when it did not format (a %R whose repr raised)
-    if (a.pos(0) == None()) report_unraisable(a.pos(1));
-    else report_unraisable(name_arg(a.pos(0))->text, a.pos(1));
+// A prelude hands over its pending exception in a one-item list. Pop it here so neither
+// the prelude's locals nor the arguments of this call keep it through a failed hook's report.
+Ref i_unraisable(Obj, Args a) {
+    positional_only(a, "_unraisable", 2, 2);
+    Ref exc = invoke(getattr(a.pos(1), BELLA_NAME("pop")).get(), {});
+    if (a.pos(0) == None()) report_unraisable(std::move(exc));
+    else report_unraisable(name_arg(a.pos(0))->text, std::move(exc));
     return none_ref();
 }
 Ref i_io_call(Obj, Args a) {                      // _io_call(name, ...)
     const std::string& name = name_arg(a.pos(0))->text;
     Args r{a.data + 1, a.npos - 1, nullptr, 0};
     if (name == "refuse") throw NotImplemented(name_arg(r.pos(0))->text);
-    if (name == "unraisable") return i_unraisable(Obj{}, r);   // (message or None, exception)
+    if (name == "unraisable") return i_unraisable(Obj{}, r);   // (message or None, [exception])
     if (name == "resource_warning") return i_resource_warning(Obj{}, r);   // (message, source)
     if (name == "warn") return i_bella_import_warning(Obj{}, r);   // (message, the category's name): PyErr_WarnEx(category, message, 1)
     if (name == "leak") {                        // what the C stores over without letting go of it: its count is never given
@@ -1724,10 +1727,25 @@ void fill_typing(Module* m) {
                     {"_bella_class_set", i_bella_class_set}, {"_bella_bootstrap", i_bella_bootstrap},
                     {"_sequence_size", i_sequence_size}, {"_sequence_concat", i_sequence_concat}, {"_tp_name", i_tp_name}});
 }
+// ScandirIterator_finalize: catch the warning here, where it is still the pending
+// exception. A Python except suite would keep it and chain it to a hook failure (RL-1492).
+Ref i_scandir_warning(Obj, Args a) {
+    positional_only(a, "_resource_warning", 1, 1);
+    Obj self = a.pos(0);
+    try {
+        Ref message = str_new("unclosed scandir iterator " + name_arg(repr_of(self).get())->text);
+        Obj args[] = {message.get(), self};
+        return i_resource_warning(Obj{}, Args{args, 2});
+    } catch (PyError& e) {
+        if (is_subclass(type_of(e.exc.get()), exception_class("Warning")))
+            report_unraisable("Exception ignored while finalizing scandir iterator ", self, take_raised(e));
+    }
+    return none_ref();
+}
 void fill_posix(Module* m) {
     fill_in_python(m, "posix", "posix", prelude_posix::module_body,
                    {{"_number_index", i_number_index}, {"_tp_name", i_tp_name}, {"_keyword_suggestion", i_keyword_suggestion}, {"_structseq", i_structseq}, {"_sys", i_posix_sys}, {"_sequence_check", i_sequence_check},
-                    {"_unraisable", i_unraisable}, {"_resource_warning", i_resource_warning}, {"_warn", i_bella_import_warning}});
+                    {"_resource_warning", i_scandir_warning}, {"_warn", i_bella_import_warning}});
     dict_set(m->dict, Obj::of(BELLA_NAME("error")), Obj::of(exception_class("OSError")));
     static_cast<ClassObject*>(dict_get(m->dict, Obj::of(BELLA_NAME("DirEntry"))).object())->disallow_instantiation = true;
 }

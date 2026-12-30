@@ -1072,12 +1072,12 @@ void traceback_from_current_frame(Obj exc);       // _PyTraceBack_FromFrame(NULL
     detail::raising_owner() = &e;
     throw;
 }
-// An exception nothing can propagate (from a finaliser): reported on stderr as CPython reports
-// an unraisable exception, then dropped.
-void report_unraisable(const std::string& context, const PyError& e);
-void report_unraisable(const std::string& context, Obj exc);   // the same, for an exception a prelude caught
-void report_unraisable(Obj exc);                  // one whose message did not format (PyErr_FormatUnraisable clears that error): no first line
-void report_unraisable(const char* context, Obj shown, const PyError& e);   // context + repr(shown); no first line if the repr raises (RL-705)
+// _PyErr_GetRaisedException: take the caught exception and clear its propagation mark.
+// PyErr_FormatUnraisable owns that reference, including while it calls sys.unraisablehook.
+Ref take_raised(PyError& e);
+void report_unraisable(const std::string& context, Ref exc);
+void report_unraisable(Ref exc);                  // a prelude's message did not format: no first line
+void report_unraisable(const char* context, Obj shown, Ref exc);   // context + repr(shown); no first line if the repr raises (RL-705)
 void write_stderr(const std::string& text);       // PyFile_WriteString to sys.stderr: nothing when it is None, errors ignored
 void sys_write_stderr(const std::string& text);   // PySys_WriteStderr: sys.stderr's write, else the C stream; 1000 bytes
 [[noreturn]] void stop_where_nothing_leaves(const NotImplemented& e, bool refused = false);   // a stop in a finaliser, a weak reference's callback or a dying coroutine: the program's stdout, the stop's line, status 70

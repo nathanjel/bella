@@ -187,15 +187,11 @@ Ref io_del(Obj self, Args a) {
             setattr(self, BELLA_NAME("_finalizing"), boolean(true));
         } catch (const PyError&) {
         }
-        std::optional<PyError> failed;
         try {
             Ref done = call_method(self, BELLA_NAME("close"));
-        } catch (const PyError& e) {
-            failed.emplace(e);
+        } catch (PyError& e) {
+            report_unraisable("Exception ignored while finalizing file ", self, take_raised(e));
         }
-        // PyErr_FormatUnraisable has taken the pending error: the repr and the hook run with whatever was handled around the
-        // finaliser, not this error (RL-728)
-        if (failed) report_unraisable("Exception ignored while finalizing file ", self, *failed);
     }
     return none_ref();
 }
@@ -1253,16 +1249,15 @@ struct WritableHold {                            // the clinic's PyBuffer_Releas
 void fileio_dealloc_warn(Obj self, Obj source) {
     FileIOObject* f = fio(self);
     if (f->fd < 0 || !f->closefd) return;
-    std::optional<PyError> warned;
     try {
         Ref shown = repr_of(source);
         Ref message = str_new("unclosed file " + name_arg(shown.get())->text);
         Obj args[] = {message.get(), source};
         i_resource_warning(Obj{}, Args{args, 2});
-    } catch (const PyError& e) {
-        if (is_subclass(type_of(e.exc.get()), exception_class("Warning"))) warned.emplace(e);
+    } catch (PyError& e) {
+        if (is_subclass(type_of(e.exc.get()), exception_class("Warning")))
+            report_unraisable("Exception ignored while finalizing file ", self, take_raised(e));
     }
-    if (warned) report_unraisable("Exception ignored while finalizing file ", self, *warned);
 }
 // internal_close: the descriptor let go first, the stat with it, then close()'s error
 void internal_close(FileIOObject* f) {

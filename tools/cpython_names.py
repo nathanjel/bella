@@ -156,10 +156,16 @@ def type_names():
             OFFSETS[key] = f"{t.__dictoffset__},{t.__weakrefoffset__}"
             SIZES[key] = f"{t.__basicsize__},{t.__itemsize__}"
             if t.__flags__ & (1 << 10) and key not in HEAPFLAGS:   # what a class that says nothing has, on this base
-                try:
-                    HEAPFLAGS[key] = str(type("Z", (t,), {}).__flags__)
-                except Exception:
-                    pass
+                # Generic.__init_subclass__ rejects a bare Generic base. Both
+                # Generic[T] and PEP 695 classes have Generic as their tp_base.
+                # Let any other failed probe fail the recording, not omit a row.
+                if t is typing.Generic:
+                    class Z[T]:
+                        pass
+                    assert Z.__base__ is t
+                else:
+                    Z = type("Z", (t,), {})
+                HEAPFLAGS[key] = str(Z.__flags__)
             if t.__itemsize__:                   # object_getstate_default's tests, for a type written in C
                 ITEMSIZE.add(key)
             else:                                # a heap type too: the C makes most of its own from a spec (itertools, _struct, _io), and
@@ -191,6 +197,11 @@ def type_names():
         yield 1
     async def agen():
         yield 1
+    async def coro():
+        pass
+    pending = coro()
+    wrapper = pending.__await__()
+    pending.close()
     # types.AsyncGeneratorType covers the generator but neither of its
     # driver types. Finish both probes so neither warns on release.
     stream = agen()
@@ -220,8 +231,13 @@ def type_names():
     import _asyncio
     for v in asyncio_types(_asyncio):
         add(v)
+    # Types without module bindings. A bound METH_METHOD (PyCMethod_Type)
+    # differs from an ordinary bound builtin such as [].append.
+    samples.extend((_io.BytesIO().getbuffer, wrapper))
     for s in samples:
         add(type(s))
+    # The private type of an ABC's _abc_impl keeps a class statement's layout in the runtime (abc.cpp), so it has no
+    # rows of numbers here: only its constructor's signature and that it is final.
     abc_data = type(abc.ABC._abc_impl)
     SIGNATURES["method:" + tp_name(abc_data) + ".__new__"] = abc_data.__new__.__text_signature__ or ""
     # No member inventory for this exception yet. Record its C name and

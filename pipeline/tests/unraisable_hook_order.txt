@@ -1,0 +1,346 @@
+# mypy: ignore-errors
+import _asyncio
+import _io
+import _signal
+import _socket
+import atexit
+import gc
+import os
+import sys
+import warnings
+import weakref
+
+gc.disable()
+saved = []
+
+
+class Original(RuntimeWarning):
+    def __del__(self, write=os.write):
+        write(2, b"released\n")
+
+
+class HookError(Exception):
+    def __del__(self, write=os.write):
+        write(2, b"hook-dead\n")
+
+
+class WriterError(Exception):
+    def __del__(self, write=os.write):
+        write(2, b"writer-dead\n")
+
+
+class Broken:
+    closed = False
+
+    def write(self, text, write=os.write, error=WriterError):
+        write(2, b"write\n")
+        raise error()
+
+    def flush(self):
+        pass
+
+
+def interrupt(arg, error=KeyboardInterrupt):
+    raise error
+
+
+def syntax(arg, error=SyntaxError):
+    raise error
+
+
+def returns(arg, write=os.write):
+    write(2, b"returned\n")
+
+
+def holds(arg, write=os.write, error=HookError):
+    write(2, b"holds\n")
+    raise error(1)
+
+
+def drops(arg, write=os.write, error=HookError):
+    write(2, b"drops\n")
+    del arg
+    raise error(1)
+
+
+def rebinds(arg, write=os.write):
+    write(2, b"rebinds\n")
+    arg = None  # noqa: F841 - release the argument by rebinding the local
+    raise KeyError(1)
+
+
+def stores(arg, write=os.write, keep=saved):
+    write(2, b"stores\n")
+    keep.append(arg)
+    del arg
+    raise KeyError(1)
+
+
+def fail(*args):
+    raise Original
+
+
+class Victim:
+    def __del__(self):
+        raise Original
+
+
+def deallocator():
+    Victim()
+
+
+def weak():
+    obj = Loop()
+    ref = weakref.ref(obj, fail)
+    del obj
+    assert ref() is None
+
+
+def weakcycle():
+    obj = Loop()
+    obj.cycle = obj
+    ref = weakref.ref(obj, fail)
+    del obj
+    gc.collect()
+    assert ref() is None
+
+
+def gen():
+    try:
+        yield
+    finally:
+        raise Original
+
+
+def generator():
+    g = gen()
+    next(g)
+    del g
+
+
+class Pause:
+    def __await__(self):
+        yield
+
+
+async def coro():
+    try:
+        await Pause()
+    finally:
+        raise Original
+
+
+def coroutine():
+    c = coro()
+    c.send(None)
+    del c
+
+
+class Delegate:
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        return None
+
+    @property
+    def close(self):
+        raise Original
+
+
+def outer():
+    yield from Delegate()
+
+
+def delegate():
+    g = outer()
+    next(g)
+    g.close()
+
+
+async def stream():
+    yield 1
+
+
+def asyncgen():
+    sys.set_asyncgen_hooks(finalizer=fail)
+    g = stream()
+    try:
+        g.__anext__().send(None)
+    except StopIteration:
+        pass
+    del g
+    sys.set_asyncgen_hooks(finalizer=None)
+
+
+def driver():
+    stream().asend(None)
+
+
+def unawaited():
+    old = warnings._warn_unawaited_coroutine
+    warnings._warn_unawaited_coroutine = fail
+    coro()
+    warnings._warn_unawaited_coroutine = old
+
+
+def fallback():
+    old = warnings._warn_unawaited_coroutine
+    del warnings._warn_unawaited_coroutine
+    coro()
+    warnings._warn_unawaited_coroutine = old
+
+
+class File(_io._IOBase):
+    def close(self):
+        raise Original
+
+
+def close():
+    File()
+
+
+def resource():
+    _io.FileIO(os.devnull)
+
+
+def socket():
+    _socket.socket(_socket.AF_UNIX)
+
+
+def scandir():
+    os.scandir(".")
+
+
+class Loop:
+    def get_debug(self):
+        return False
+
+    def call_soon(self, fn, *, context):
+        pass
+
+    def call_exception_handler(self, context):
+        raise Original
+
+
+def future():
+    _asyncio.Future(loop=Loop()).set_exception(ValueError)
+
+
+def task():
+    c = coro()
+    _asyncio.Task(c, loop=Loop())
+    c.close()
+
+
+def collect(phase, info):
+    if phase == "start":
+        raise Original
+
+
+def callback():
+    gc.callbacks.append(collect)
+    gc.collect()
+    gc.callbacks.remove(collect)
+
+
+def at_exit():
+    atexit.register(fail)
+    atexit._run_exitfuncs()
+
+
+class BadRepr:
+    def __repr__(self):
+        raise ValueError
+
+    def __call__(self):
+        raise Original
+
+
+def no_message():
+    atexit.register(BadRepr())
+    atexit._run_exitfuncs()
+
+
+def wakeup():
+    r, w = os.pipe()
+    os.set_blocking(w, False)
+    _signal.signal(_signal.SIGUSR1, lambda *args: None)
+    _signal.set_wakeup_fd(w)
+    os.close(w)
+    _signal.raise_signal(_signal.SIGUSR1)
+    _signal.set_wakeup_fd(-1)
+    os.close(r)
+
+
+def race():
+    # The first pending handler changes the second before its turn.
+    a, b = _signal.SIGUSR1, _signal.SIGUSR2
+    _signal.signal(a, lambda *args: _signal.signal(b, _signal.SIG_IGN))
+    _signal.signal(b, fail)
+    _signal.pthread_sigmask(_signal.SIG_BLOCK, [a, b])
+    _signal.raise_signal(a)
+    _signal.raise_signal(b)
+    _signal.pthread_sigmask(_signal.SIG_UNBLOCK, [a, b])
+
+
+class Threading:
+    def _shutdown(self):
+        os.write(2, b"== threading\n")
+        raise Original
+
+
+class Out:
+    closed = False
+
+    def flush(self):
+        if not sys.is_finalizing():
+            return
+        os.write(2, b"== flush\n")
+        raise Original
+
+
+class Key(str):
+    def __hash__(self, final=sys.is_finalizing, write=os.write, error=Original):
+        if final():
+            write(2, b"== " + self.encode() + b"\n")
+            raise error("late")
+        return str.__hash__(self)
+
+
+class Garbage:
+    def __repr__(self, write=os.write, error=Original):
+        write(2, b"== garbage\n")
+        raise error("late")
+
+
+hooks = dict(default=sys.__unraisablehook__, returns=returns, number=5, builtin=abs, holds=holds,
+             drops=drops, rebinds=rebinds, stores=stores, interrupt=interrupt, syntax=syntax, missing=None)
+mode = sys.argv[1]
+if mode == "blocked":
+    sys.modules["traceback"] = None
+    mode = "interrupt"
+if mode.startswith("broken-"):
+    sys.stderr = sys.__stderr__ = Broken()
+    mode = mode[7:]
+if mode == "deleted":
+    del sys.unraisablehook
+else:
+    sys.unraisablehook = hooks[mode]
+
+warnings.simplefilter("always")
+warnings._showwarnmsg = fail
+for source in (deallocator, weak, weakcycle, generator, coroutine, delegate, asyncgen, driver, unawaited, fallback,
+               close, resource, socket, scandir, future, task, callback, at_exit, no_message, wakeup, race):
+    os.write(2, b"== " + source.__name__.encode() + b"\n")
+    source()
+    os.write(2, b"after\n")
+    saved.clear()
+
+sys.modules["threading"] = Threading()
+sys.stdout = Out()
+sys.modules[Key("remove")] = sys
+sys.__dict__[Key("_clear")] = True
+gc.garbage.append(Garbage())
+gc.set_debug(gc.DEBUG_UNCOLLECTABLE)
+warnings.simplefilter("error", ResourceWarning)

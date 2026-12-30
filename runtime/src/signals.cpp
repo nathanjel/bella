@@ -167,8 +167,8 @@ void report_wakeup_error(int error) {            // report_wakeup_write_error
         Ref number = int_from_i64(error), text = strerror_text(error);
         Ref exc = invoke(Obj::of(exception_class("OSError")), {number.get(), text.get()});   // PyErr_SetFromErrno: errno's own class
         raise(exc.get());
-    } catch (const PyError& e) {
-        report_unraisable("Exception ignored while trying to write to the signal wakeup fd", e);
+    } catch (PyError& e) {
+        report_unraisable("Exception ignored while trying to write to the signal wakeup fd", take_raised(e));
     }
     detail::raising() = saved;
     detail::raising_owner() = owner;
@@ -213,8 +213,8 @@ void check_signals() {                           // PyErr_CheckSignals -> _PyErr
         if (!is_python_handler(func.get())) {    // "No Python signal handler due to aforementioned race condition"
             try {
                 raise_new("OSError", "Signal " + std::to_string(i) + " ignored due to race condition");
-            } catch (const PyError& e) {
-                report_unraisable("Exception ignored while calling signal handler", e);
+            } catch (PyError& e) {
+                report_unraisable("Exception ignored while calling signal handler", take_raised(e));
             }
             continue;
         }

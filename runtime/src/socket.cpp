@@ -241,9 +241,9 @@ Ref finalize(Obj self, Args a) {
             Ref text = str_new("unclosed " + name_arg(repr_of(self).get())->text);
             Obj args[] = {text.get(), self};
             i_resource_warning(Obj{}, Args{args, 2});
-        } catch (const PyError& e) {
+        } catch (PyError& e) {
             if (is_subclass(type_of(e.exc.get()), exception_class("Warning")))
-                report_unraisable("Exception ignored while finalizing socket ", self, e);
+                report_unraisable("Exception ignored while finalizing socket ", self, take_raised(e));
             else pending = e.exc;
         }
         ::close(std::exchange(s->fd, -1));

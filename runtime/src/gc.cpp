@@ -76,8 +76,8 @@ void invoke_callbacks(const char* phase, std::int64_t collected, double duration
         Ref cb = Ref::share(static_cast<List*>(list.object())->items[i]);
         try {
             Ref r = invoke(cb.get(), {phase_obj.get(), info.get()});
-        } catch (const PyError& e) {
-            report_unraisable("Exception ignored while calling GC callback ", cb.get(), e);
+        } catch (PyError& e) {
+            report_unraisable("Exception ignored while calling GC callback ", cb.get(), take_raised(e));
         }
     }
 }
@@ -168,15 +168,15 @@ void dump_gc_shutdown_stats() {
     try {
         Ref text = str_new(message), where = str_new("gc");
         invoke(warning_function(true), {text.get(), Obj::of(exception_class("ResourceWarning")), where.get(), Obj::small(0), where.get()});
-    } catch (const PyError& e) {
-        report_unraisable("Exception ignored in GC shutdown", e);
+    } catch (PyError& e) {
+        report_unraisable("Exception ignored in GC shutdown", take_raised(e));
     }
     if (!(s.debug & DEBUG_UNCOLLECTABLE)) return;
     Ref repr;
     try {
         repr = repr_of(s.garbage);
-    } catch (const PyError& e) {
-        report_unraisable("Exception ignored in GC shutdown while formatting garbage", e);
+    } catch (PyError& e) {
+        report_unraisable("Exception ignored in GC shutdown while formatting garbage", take_raised(e));
         return;
     }
     const Str* text = as_str(repr.get());

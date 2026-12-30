@@ -1,0 +1,315 @@
+# The test inserts imports from closure.lock.json. Ask CPython which name leads to
+# each distinct class, including classes seen only as bases or as types of values.
+import abc
+import collections
+import copy
+import enum
+import io
+import itertools
+import sys
+import types
+import typing
+
+
+def modules():
+    # IMPORTS
+    return sys.modules
+
+
+class Plain:
+    def method(self):
+        pass
+
+
+class Sequence:
+    def __getitem__(self, i):
+        raise IndexError
+
+
+class Generic[T]:
+    pass
+
+
+T = typing.TypeVar("T")
+
+
+class Box(typing.Generic[T]):
+    pass
+
+
+def generator():
+    yield 1
+
+
+async def coroutine():
+    pass
+
+
+async def stream():
+    yield 1
+
+
+def cell(x):
+    return (lambda: x).__closure__[0]
+
+
+def unraisable():
+    class Final:
+        def __del__(self):
+            raise ValueError
+    seen = []
+    hook, sys.unraisablehook = sys.unraisablehook, seen.append
+    try:
+        Final()
+    finally:
+        sys.unraisablehook = hook
+    return seen[0]
+
+
+def samples():
+    import _codecs, _contextvars, _csv, _decimal, _functools, _sre, _string, _struct
+    import datetime, posix, re, select, unicodedata, zlib
+    c = coroutine()
+    wrapper = c.__await__()
+    c.close()
+    a = stream()
+    send = a.__anext__()
+    next(send, None)
+    close = a.aclose()
+    next(close, None)
+    default = anext(a, None)
+    next(default, None)
+    ordered = collections.OrderedDict()
+    context = _contextvars.copy_context()
+    with posix.scandir(".") as scan:
+        yield scan
+    try:
+        raise ValueError
+    except ValueError as exc:
+        yield exc.__traceback__
+    yield from (Plain(), Box(), Generic(), abc.ABC._abc_impl,
+                generator, Plain().method, len, [].append, io.BytesIO().getbuffer,
+                list.append, list.__add__, [].__add__, dict.fromkeys, vars(dict)["fromkeys"],
+                vars(type)["__name__"], vars(types.FunctionType)["__closure__"],
+                cell(1), generator.__code__, vars(type), generator(), c, wrapper, a, send, close, default,
+                iter(list, 1), iter(Sequence()), iter(list[int]), slice(1), range(1), memoryview(b""),
+                sys.get_asyncgen_hooks(), t"", t"{1}".interpolations[0], iter(t""),
+                datetime.date(1, 1, 1).isocalendar(), _decimal.localcontext(), _decimal.Context().flags,
+                _contextvars.Token.MISSING, context.keys(), context.values(), context.items(),
+                zlib.compressobj(), zlib.decompressobj(), _struct.iter_unpack("b", b"b"),
+                re.compile("").scanner(""), _sre.template("", [""]), _codecs.charmap_build("\x00a"),
+                _string.formatter_parser(""), _string.formatter_field_name_split("a")[1],
+                _functools.cmp_to_key(len), _csv.reader([]), _csv.writer(sys.stdout),
+                itertools.tee([])[0], next(itertools.groupby([1]))[1], select.poll(),
+                unicodedata.iter_graphemes(""), next(unicodedata.iter_graphemes("x")),
+                typing.TypeVar("X", bound=int).evaluate_bound)
+    yield unraisable()
+    for container in ([], (), set(), frozenset(), "", "é", b"", bytearray(), memoryview(b""),
+                      range(1), range(2**70), collections.deque(), {}, frozendict(), ordered):
+        yield iter(container)
+        if hasattr(container, "__reversed__"):
+            yield reversed(container)
+    for mapping in ({}, frozendict(), ordered):
+        for view in (mapping.keys(), mapping.values(), mapping.items()):
+            yield view
+            yield iter(view)
+            yield reversed(view)
+
+
+def metadata(t):
+    return (t.__flags__, t.__basicsize__, t.__itemsize__, t.__dictoffset__, t.__weakrefoffset__)
+
+
+def patterns(x):
+    match x:
+        case [*_]:
+            sequence = True
+        case _:
+            sequence = False
+    match x:
+        case {}:
+            return sequence, True
+    return sequence, False
+
+
+def instance(cls, base):
+    # Avoid running arbitrary initializers of library classes (e.g. opening a
+    # file, starting a thread or installing a logging handler). Use the base
+    # allocator directly where its layout requires one.
+    if getattr(cls, "__abstractmethods__", None):
+        cls.__abstractmethods__ = frozenset()
+    if base is sys.modules["annotationlib"]._Stringifier:
+        return cls("x", stringifier_dict={})
+    if issubclass(cls, enum.Enum):
+        return cls.MEMBER
+    try:
+        return object.__new__(cls)
+    except TypeError:
+        pass
+    if issubclass(cls, sys.modules["ast"].AST):
+        return sys.modules["ast"].AST.__new__(cls)
+    if issubclass(cls, str):
+        return str.__new__(cls, "x")
+    if issubclass(cls, int):
+        return int.__new__(cls, 1)
+    if issubclass(cls, dict):
+        return dict.__new__(cls)
+    if issubclass(cls, type):
+        return type.__new__(cls, "Example", (), {})
+    if issubclass(cls, tuple):
+        return tuple.__new__(cls, (1,) * len(getattr(base, "_fields", ())))
+    if issubclass(base, BaseExceptionGroup):
+        return cls("message", [ValueError()])
+    if issubclass(base, BaseException):
+        return base.__new__(cls)
+    if issubclass(base, types.GenericAlias):
+        return types.GenericAlias.__new__(cls, list, (int,))
+    if base in (enumerate, reversed, itertools.chain, itertools.cycle, itertools.accumulate,
+                itertools.permutations, itertools.groupby, itertools.pairwise):
+        return cls(())
+    if base in (itertools.combinations, itertools.combinations_with_replacement, itertools.batched):
+        return cls((), 1)
+    if base in (itertools.islice, itertools.repeat):
+        return cls((), 0)
+    if base in (filter, map, itertools.dropwhile, itertools.takewhile, itertools.filterfalse, itertools.starmap):
+        return cls(len, ())
+    if base is itertools.compress:
+        return cls((), ())
+    if issubclass(base, (staticmethod, classmethod)):
+        return base.__new__(cls, generator)
+    if base is sys.modules["functools"].partial:
+        return cls(len)
+    if base is super:
+        return cls(object)
+    if issubclass(base, sys.modules["weakref"].ReferenceType):
+        return sys.modules["weakref"].ReferenceType.__new__(cls, Plain)
+    if base in (sys.modules["datetime"].date, sys.modules["datetime"].datetime):
+        return cls(2000, 1, 1)
+    if base is sys.modules["_struct"].Struct:
+        return cls("b")
+    if issubclass(base, sys.modules["_socket"].socket):
+        return sys.modules["_socket"].socket.__new__(cls)
+    if issubclass(base, type(sys)):
+        return types.ModuleType.__new__(cls, "example")
+    return base.__new__(cls)
+
+
+def state(x):
+    s = object.__getstate__(x)
+    if s is None:
+        return None
+    if isinstance(s, tuple):
+        return bool(s[0]), sorted(s[1])
+    return sorted(s)
+
+
+def child(base):
+    if base is typing.Generic:
+        class Child(typing.Generic[T]):
+            pass
+    elif issubclass(base, enum.Enum):
+        class Child(base):
+            MEMBER = "value" if issubclass(base, str) else 1
+    elif hasattr(base, "__del__"):
+        class Child(base):
+            def __del__(self):
+                pass
+    else:
+        class Child(base):
+            pass
+    return Child
+
+
+def observe(base, limit):
+    # CPython sets the last operation each route permits. A failed operation
+    # inside that range on the replay is an error, never a shorter comparison.
+    row = []
+    if limit == "direct":
+        return "direct", row
+    try:
+        cls = child(base)
+    except TypeError:
+        if limit:
+            raise
+        return "direct", row
+    print(metadata(cls), end=" ", flush=True)
+    if limit == "child":
+        return "child", row
+    try:
+        x = instance(cls, base)
+    except TypeError:
+        if limit:
+            raise
+        return "child", row
+    assert type(x) is cls, base
+    row.extend((patterns(x), state(x)))
+    if limit == "state":
+        return "state", row
+    try:
+        other = copy.copy(x)
+    except Exception:
+        if limit:
+            raise
+        return "state", row
+    row.append((type(other) is cls, other is x, state(other)))
+    return "copy", row
+
+
+def discover(mods):
+    # Prefer the class itself over an incidental alias in an instance's MRO.
+    routes = {}
+    for module, namespace in mods.items():
+        for name, value in list(namespace.items()):
+            for step, t in (("class", value), ("type", type(value))):
+                if not isinstance(t, type) or t.__module__ == "_sitebuiltins":
+                    continue
+                for index, base in enumerate(t.__mro__):
+                    rank = (index, step, name != base.__name__, module != base.__module__)
+                    if id(base) not in routes or rank < routes[id(base)][0]:
+                        routes[id(base)] = rank, (module, name, step, index, "")
+    return [route for rank, route in routes.values()]
+
+
+def run():
+    loaded = modules()
+    mods = {"samples": {str(i): x for i, x in enumerate(samples())}}
+    # These two accelerator types have no module binding. Observe the iterator
+    # and the callback directly, without enumerating interpreter subclasses.
+    import _asyncio
+
+    class Loop:
+        def get_debug(self):
+            return False
+
+        def call_soon(self, callback, *, context):
+            self.step = callback
+
+    loop = Loop()
+    task = _asyncio.Task(coroutine(), loop=loop)
+    mods["private"] = {"TaskStepMethWrapper": type(loop.step), "FutureIter": type(iter(task))}
+    _asyncio._set_running_loop(loop)
+    try:
+        loop.step()
+    finally:
+        _asyncio._set_running_loop(None)
+    task.result()
+    if len(sys.argv) == 1:
+        for name in MODULES:
+            mods[name] = vars(loaded[name])
+        rows = discover(mods)
+    else:
+        rows = [line.split() for line in sys.stdin]
+    for module, name, step, index, limit in rows:
+        print(module, name, step, index, end=" ", flush=True)
+        v = mods[module][name] if module in ("samples", "private") else getattr(loaded[module], name)
+        base = (v if step == "class" else type(v)).__mro__[int(index)]
+        print(metadata(base), end=" ", flush=True)
+        action, row = observe(base, limit)
+        if module == "samples":
+            row.append(patterns(v))
+            if base is type(io.BytesIO().getbuffer) or base is type(abc.ABC._abc_impl) or base.__name__ == "coroutine_wrapper":
+                row.append(state(v))
+        print(row, action)
+
+
+run()

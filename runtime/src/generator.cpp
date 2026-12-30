@@ -116,20 +116,20 @@ void unawaited(Generator* g) {
             invoke(hook.get(), {self});
             return;
         }
-    } catch (const PyError& e) {
+    } catch (PyError& e) {
         // An error looking up the helper has not warned, even if it is
         // itself a RuntimeWarning. Only an error from the call can have.
         bool warned = !hook.get().is_unset() && isinstance(e.exc.get(), exception_class("RuntimeWarning"));
         hook = Ref{};
-        report_unraisable(context, self, e);
+        report_unraisable(context, self, take_raised(e));
         if (warned) return;
     }
     try {
         Ref name = str_of(g->qualname.get());
         Ref message = str_new("coroutine '" + name_arg(name.get())->text + "' was never awaited");
         invoke(warning_function(false), {message.get(), Obj::of(exception_class("RuntimeWarning")), Obj::small(1), self});
-    } catch (const PyError& e) {
-        report_unraisable(context, self, e);
+    } catch (PyError& e) {
+        report_unraisable(context, self, take_raised(e));
     }
 }
 
@@ -287,8 +287,8 @@ void close_iter(Obj yf) {
     Ref meth;
     try {
         meth = optional_getattr(yf, BELLA_NAME("close"));
-    } catch (const PyError& e) {                 // PyErr_FormatUnraisable, and no close is called (RL-481)
-        report_unraisable("Exception ignored while closing generator ", yf, e);
+    } catch (PyError& e) {                 // PyErr_FormatUnraisable, and no close is called (RL-481)
+        report_unraisable("Exception ignored while closing generator ", yf, take_raised(e));
         return;
     }
     if (!meth.get().is_unset()) Ref ignored = invoke(meth.get(), {});
@@ -416,8 +416,8 @@ Ref throw_m(Obj self, Args a) {                   // gen_throw
         if (!hook.is_unset()) {
             try {
                 invoke(hook, {Obj::of(g)});
-            } catch (const PyError& e) {
-                report_unraisable("Exception ignored while finalizing generator ", Obj::of(g), e);
+            } catch (PyError& e) {
+                report_unraisable("Exception ignored while finalizing generator ", Obj::of(g), take_raised(e));
             }
             return;
         }
@@ -428,8 +428,8 @@ Ref throw_m(Obj self, Args a) {                   // gen_throw
     }
     try {
         gen_close(g);
-    } catch (const PyError& e) {
-        report_unraisable("Exception ignored while closing generator ", Obj::of(g), e);
+    } catch (PyError& e) {
+        report_unraisable("Exception ignored while closing generator ", Obj::of(g), take_raised(e));
     }
 }
 Ref del_m(Obj self, Args a) {                     // tp_finalize's wrapper
@@ -743,8 +743,8 @@ void warn_driver(AsyncGenDriver* driver) {
                              static_cast<AsyncThrow*>(driver)->closing() ? "aclose" : "athrow";
         Ref message = str_new(std::string("coroutine method '") + method + "' of " + name_arg(name.get())->text + " was never awaited");
         invoke(warning_function(false), {message.get(), Obj::of(exception_class("RuntimeWarning")), Obj::small(1), source});
-    } catch (const PyError& e) {
-        report_unraisable("Exception ignored while finalizing async generator ", source, e);
+    } catch (PyError& e) {
+        report_unraisable("Exception ignored while finalizing async generator ", source, take_raised(e));
     }
 }
 Ref driver_del(Obj self, Args a) {

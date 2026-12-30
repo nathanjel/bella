@@ -41,14 +41,14 @@ def _noargs(qualname: str, args: tuple[object, ...], kwds: dict[str, object]) ->
 
 
 def _call_one(func: object, args: tuple[object, ...], kwargs: dict[str, object] | None) -> None:
-    failed: BaseException | None = None
+    failed: list[BaseException] | None = None
     try:
         if kwargs is None:
             func(*args)  # type: ignore[operator]
         else:
             func(*args, **kwargs)  # type: ignore[operator]
     except BaseException as e:  # noqa: BLE001  # PyErr_FormatUnraisable takes whatever is set: SystemExit and KeyboardInterrupt too
-        failed = e
+        failed = [e]                            # _unraisable takes the exception out of this list (RL-1492)
     if failed is not None:                       # the error is pending, not handled, while the C makes its report: the repr and the
         try:                                     # hook see what was handled around the callbacks (RL-728); %R is the characters (RL-748)
             message: str | None = "Exception ignored in atexit callback " + _repr_text(func)

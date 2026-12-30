@@ -1,0 +1,115 @@
+# mypy: ignore-errors
+import functools
+import sys
+
+
+class Empty:
+    __bases__ = ()
+
+    def __repr__(self):
+        return "empty"
+
+
+class Base:
+    __bases__ = (int,)
+
+
+class List:
+    __bases__ = [int]
+
+
+class Raises:
+    @property
+    def __bases__(self):
+        events.append("bases")
+        raise LookupError("bases")
+
+
+class Absent:
+    pass
+
+
+class Hook(Raises):
+    def __instancecheck__(self, x):
+        events.append("instance")
+        return x == 1
+
+    def __subclasscheck__(self, x):
+        events.append("subclass")
+        return x is int
+
+
+class Proxy:
+    @property
+    def __class__(self):
+        events.append("class")
+        return int
+
+
+class Pair(tuple):
+    def __iter__(self):
+        raise AssertionError("not sequence iteration")
+
+
+events = []
+
+
+def row(name, fn, *args):
+    events.clear()
+    try:
+        result = fn(*args)
+    except Exception as exc:
+        result = type(exc).__name__ + " " + str(exc)
+    print(name, *events, result)
+
+
+def union():
+    return int | empty
+
+
+def pattern():
+    match 1:
+        case empty():
+            return True
+    return False
+
+
+def handler():
+    try:
+        raise ValueError()
+    except empty:
+        return True
+
+
+@functools.singledispatch
+def dispatch(x):
+    return False
+
+
+empty = Empty()
+if len(sys.argv) > 1:
+    row("first", issubclass, Empty() if sys.argv[1] == "empty" else Base(), int)
+else:
+    for label, fn, x in (("i", isinstance, 1), ("s", issubclass, int)):
+        for name, info in (("empty", empty), ("base", Base()), ("list", List()), ("raises", Raises()),
+                           ("absent", Absent()), ("hook", Hook()), ("alias", list[int])):
+            row(label + "-" + name, fn, x, info)
+            row(label + "-" + name + "-before", fn, x, (info, int))
+            row(label + "-" + name + "-after", fn, x, (int, info))
+            row(label + "-" + name + "-nested", fn, x, (str, Pair((info,))))
+        row(label + "-hook-false", fn, str, Hook())
+        row(label + "-union", fn, x, str | int)
+        row(label + "-union-late", fn, x, int | list[int])
+        row(label + "-union-early", fn, x, list[int] | int)
+        row(label + "-proxy-info", fn, x, Proxy())
+    row("union", union)
+    row("proxy", isinstance, Proxy(), int)
+    row("proxy-exact", isinstance, Proxy(), Proxy)
+    row("proxy-empty", isinstance, Proxy(), empty)
+    row("first-list", issubclass, List(), int)
+    row("first-raises", issubclass, Raises(), int)
+    row("first-absent", issubclass, Absent(), int)
+    row("first-hook", issubclass, empty, Hook())
+    row("pattern", pattern)
+    row("handler", handler)
+    row("register", dispatch.register, empty, pattern)
