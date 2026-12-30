@@ -11,7 +11,7 @@ from pathlib import Path
 from types import BuiltinFunctionType
 from typing import Protocol
 
-from pipeline.exclusions import _bindings, _Finder
+from pipeline.exclusions import _bindings, _Finder, _scope
 
 from .rules import ROOT, SIZE_RULE
 from .scopes import captured_targets, yielding_lambdas
@@ -63,6 +63,50 @@ _LIST_WRITES = {"append", "clear", "extend", "insert", "pop", "remove", "reverse
                 "__setitem__", "__delitem__", "__iadd__", "__imul__"}
 _BYTECODE = {"co_code", "co_consts", "co_names", "co_lines", "co_positions", "co_lnotab",
              "co_stacksize", "co_exceptiontable", "replace"}
+
+
+_MANAGER_PAIRS = ({"__enter__", "__exit__"}, {"__aenter__", "__aexit__"})
+_MANAGER_NAMES = set.union(*_MANAGER_PAIRS)
+_WRAPPERS = {"builtins.staticmethod", "builtins.classmethod"}
+
+
+def _manager_members(cls: ast.ClassDef, qual: Callable[[ast.expr], str]) -> tuple[set[str], bool]:
+    """Collect bindings in this class, including conditional definitions.
+    Only the outermost decorator determines the installed descriptor.
+    """
+    methods: set[str] = set()
+    descriptors: set[str] = set()
+    external: set[str] = set()
+    pending: list[ast.AST] = list(cls.body)
+    while pending:
+        node = pending.pop()
+        if isinstance(node, (ast.Global, ast.Nonlocal)):
+            external.update(node.names)
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            if node.name in _MANAGER_NAMES:
+                methods.add(node.name)
+                if node.decorator_list and qual(node.decorator_list[0]) not in _WRAPPERS:
+                    descriptors.add(node.name)
+        elif isinstance(node, (ast.Assign, ast.AnnAssign)):
+            value = node.value
+            if value is None:  # an annotation alone does not install a member
+                continue
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            for target in targets:
+                if isinstance(target, ast.Name) and target.id in _MANAGER_NAMES:
+                    methods.add(target.id)
+                    if not (isinstance(value, (ast.Lambda, ast.Constant))
+                            or isinstance(value, ast.Call) and qual(value.func) in _WRAPPERS):
+                        descriptors.add(target.id)
+                else:
+                    pending.append(target)
+        elif isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store) and node.id in _MANAGER_NAMES:
+            descriptors.add(node.id)
+        elif isinstance(node, (ast.Import, ast.ImportFrom)):
+            descriptors.update(name for name, _ in _bindings([node]) if name in _MANAGER_NAMES)
+        elif not isinstance(node, (ast.ClassDef, ast.Lambda, ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)):
+            pending.extend(ast.iter_child_nodes(node))
+    return (methods | descriptors) - external, bool(descriptors - external)
 
 
 def string(node: ast.expr | None) -> str:
@@ -144,6 +188,7 @@ class Checks(_Finder):
         self.explicit: set[ast.ExceptHandler] = set()
         # A fact is local to the scope that binds a spelling. A new binding hides it.
         self.facts: dict[tuple[int, str], str] = {}
+        self.managers: dict[tuple[int, str], set[str]] = {}
         self.metaclasses = {kw.value.id for c in ast.walk(tree) if isinstance(c, ast.ClassDef)
                             for kw in c.keywords if kw.arg == "metaclass" and isinstance(kw.value, ast.Name)}
 
@@ -158,19 +203,31 @@ class Checks(_Finder):
                 self.imports.update(f"{node.module}.{a.name}" for a in node.names)
         for found in yielding_lambdas(tree):
             self.emit(found, "D-67")
-        for comp, target, reason, reads in captured_targets(tree, source):
-            if reason == "reader":
-                self.emit(comp, "D-68", "A function nested beside this comprehension reads the name from an enclosing "
+        for site, target, reason, reads in captured_targets(tree, source):
+            if reason == "class_reader":
+                self.emit(site, "D-68", "CPython reads an initially empty class cell here. A read before a write raises "
+                          "NameError. A compiled program reads the enclosing binding.", target)
+            elif reason == "class_write":
+                self.emit(site, "D-68", "CPython redirects this nonlocal assignment to an initially empty class cell. "
+                          "A compiled program writes to the enclosing variable.", target)
+            elif reason == "type_parameter":
+                self.emit(site, "D-68", "After the class comprehension CPython looks in the module and then builtins here. "
+                          "If neither defines the name it raises NameError. A compiled program reads the type parameter.", target)
+            elif reason == "annotation":
+                self.emit(site, "D-68", "In later annotation scopes of this class CPython looks for this name in the "
+                          "class and module. A compiled program reads the enclosing function's variable.", target)
+            elif reason == "reader":
+                self.emit(site, "D-68", "A function nested beside this comprehension reads the name from an enclosing "
                           "function: CPython raises NameError at that read; a compiled program reads the enclosing "
                           "function's variable.", target)
             elif reason == "other":
-                self.emit(comp, "D-68", "Another use of this name in the function (a comprehension, a generator "
+                self.emit(site, "D-68", "Another use of this name in the function (a comprehension, a generator "
                           "expression or a nested function's assignment) is, under CPython, a use of the function's "
                           "own variable: a read can raise UnboundLocalError or NameError and a nonlocal assignment "
                           "does not reach the enclosing function's variable; a compiled program reads and writes "
                           "the enclosing function's variable.", target)
             else:
-                self.emit(comp, "D-68", target=target)
+                self.emit(site, "D-68", target=target)
             for read in reads:
                 self.emit(read, "D-71")
         self.visit(tree)
@@ -190,16 +247,19 @@ class Checks(_Finder):
                 return ".".join(binding[1:])
         return ""
 
-    def fact(self, node: ast.expr) -> str:
-        if not isinstance(node, ast.Name):
-            return ""
+    def binding_depth(self, name: str) -> int:
         for depth in range(len(self.stack), 0, -1):
             scope = self.stack[depth - 1]
             if scope.kind == "class" and depth != len(self.stack):
                 continue
-            if node.id in scope.bound:
-                return self.facts.get((depth, node.id), "")
-        return self.facts.get((0, node.id), "")
+            if name in scope.bound:
+                return depth
+        return 0
+
+    def fact(self, node: ast.expr) -> str:
+        if not isinstance(node, ast.Name):
+            return ""
+        return self.facts.get((self.binding_depth(node.id), node.id), "")
 
     def annotation(self, node: ast.expr) -> str:
         if isinstance(node, ast.Subscript):
@@ -208,6 +268,7 @@ class Checks(_Finder):
 
     def _function(self, node: ast.FunctionDef | ast.AsyncFunctionDef | ast.Lambda, body: list[ast.AST]) -> None:
         outer = self.facts.copy()
+        managers = self.managers.copy()
         previous = self.unstaged
         if not isinstance(node, ast.Lambda) and node.name not in self.referenced and not self.stack:
             self.unstaged = True
@@ -223,6 +284,7 @@ class Checks(_Finder):
         super()._function(node, body)
         self.bindings, self.in_index, self.broad = previous_bindings, previous_index, previous_broad
         self.facts = outer
+        self.managers = managers
         self.unstaged = previous
 
     def visit_AnnAssign(self, node: ast.AnnAssign) -> None:
@@ -463,6 +525,34 @@ class Checks(_Finder):
     def runtime(self) -> bool:
         return self.guarded or any(scope.kind == "function" for scope in self.stack)
 
+    def manager(self, node: ast.ClassDef) -> None:
+        scope = _scope("class", _bindings(list(node.body)))
+        methods: set[str] = set()
+        descriptor = False
+        if _MANAGER_NAMES.intersection(scope.bound):
+            self.stack.append(scope)
+            methods, descriptor = _manager_members(node, self.qual)
+            self.stack.pop()
+            if descriptor:
+                self.emit(node, "D-78")
+
+        # An unknown ancestor may supply the other half. Remember even an
+        # empty class so a later subclass can be checked for a missing mate.
+        members = methods.copy()
+        for base in node.bases:
+            if self.qual(base) == "builtins.object":
+                continue
+            if not isinstance(base, ast.Name):
+                return
+            known = self.managers.get((self.binding_depth(base.id), base.id))
+            if known is None:
+                return
+            members.update(known)
+        if not descriptor and any(pair & methods and not pair <= members for pair in _MANAGER_PAIRS):
+            self.emit(node, "D-78")
+        if self.bindings[node.name] == 1:
+            self.managers[len(self.stack), node.name] = members
+
     def visit_ClassDef(self, node: ast.ClassDef) -> None:
         meta = node.name in self.metaclasses or any(self.qual(b) in {"builtins.type", "abc.ABCMeta"} for b in node.bases)
         if self.runtime():
@@ -481,7 +571,13 @@ class Checks(_Finder):
             ):
                 self.emit(method, "D-04")
         outer = self.facts.copy()
+        self.manager(node)
+        managers = self.managers.copy()
+        bindings = self.bindings
+        self.bindings = Counter(name for name, _ in _bindings(list(node.body)))
         super().visit_ClassDef(node)
+        self.bindings = bindings
+        self.managers = managers
         self.facts = outer
         if not (node.bases or node.decorator_list or node.keywords) and not any(
             name in {"__repr__", "__new__"} for name, _ in _bindings(list(node.body))

@@ -144,7 +144,7 @@ RULES = {
     "D-69": Rule("no", "Lifetime of a slice's two bounds in an augmented assignment whose right side raises"),
     "D-67": Rule("yes", "A lambda whose body yields",
                  "A StopIteration that leaves this lambda's generator stays one in CPython; a compiled program raises RuntimeError, as for def."),
-    "D-68": Rule("yes", "A comprehension target that is a variable of an enclosing function, captured inside the comprehension",
+    "D-68": Rule("yes", "A comprehension target affecting an enclosing variable, a method, or a later class annotation or type parameter read",
                  "After this comprehension CPython reads its last value from the enclosing function's variable; a compiled program reads the variable."),
     "D-71": Rule("yes", "A read of such a captured comprehension target inside the comprehension before the clause that binds it",
                  "CPython hands this read, where it runs before the binding clause, a cell object; a compiled program raises UnboundLocalError, or NameError where a function, a generator expression or another comprehension made inside it makes the read."),
@@ -154,4 +154,8 @@ RULES = {
     "D-75": Rule("no", "Lifetime of the exception and the cause in a raise ... from that raises TypeError"),
     "D-76": Rule("no", "The descriptor number a socket keeps after its __init__ has failed"),
     "D-77": Rule("no", "The C library's last error at select.epoll.fromfd of a number below -1"),
+    "D-78": Rule("yes", "A context manager with a possible descriptor or only one member of a pair",
+                 "With and async with look up the entry method before the exit method in a compiled program. "
+                 "CPython looks up the exit method first. A descriptor or missing method can expose the order."),
+    "D-80": Rule("no", "Non-class information passed to isinstance or issubclass depends on runtime values and check hooks"),
 }

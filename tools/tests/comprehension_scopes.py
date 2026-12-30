@@ -346,7 +346,238 @@ def use_cases() -> Iterator[UseCase]:
                             yield _use_program(kind, binding, owner, use, True, capture)
 
 
+_ANNOTATIONS = {
+    "method": ("def f(a: y): pass", 'C.f.__annotations__["a"]'),
+    "return": ("async def f() -> y: pass", 'C.f.__annotations__["return"]'),
+    "field": ("b: y", 'C.__annotations__["b"]'),
+    "generic": ("def f[T](a: y): pass", 'C.f.__annotations__["a"]'),
+    "bound": ("def f[T: y](): pass", "C.f.__type_params__[0].__bound__"),
+    "default": ("def f[T = y](): pass", "C.f.__type_params__[0].__default__"),
+    "alias": ("type A = y", "C.A.__value__"),
+    "mixed": ("type A[T] = y * 100 + (lambda: y)()", "C.A.__value__"),
+    "lambda": ("type A = (lambda: y)()", "C.A.__value__"),
+    "body": ("def f(): return y", "C.f()"),
+}
+
+
+def annotation_cases() -> Iterator[NestedCase]:
+    """Compare with the very same class without the target, including shared class annotations."""
+    for kind, comp in (("list", "[y for y in [7]]"), ("set", "{y for y in [7]}"),
+                       ("dict", "{y: y for y in [7]}"), ("gen", "(y for y in [7])")):
+        for use, (statement, read) in _ANNOTATIONS.items():
+            for order, pre in (("before", ""), ("after", ""), ("global", "global y"), ("nonlocal", "nonlocal y"),
+                               ("local", "y = 81"), ("read", "y"), ("shared", "a: int"), ("module", ""),
+                               ("nested", ""), ("capture", ""), ("previous", "type Earlier = y")):
+                # Capturing a class comprehension target also affects nested functions' cells (a separate NameError).
+                if order == "capture" and use in {"lambda", "mixed", "body"}:
+                    continue
+                label = f"{kind}_{use}_{order}"
+                target = comp.replace("y for", "(lambda: y)() for") if order == "capture" else comp
+                run = f"[{target} for i in [1]]" if order == "nested" else target
+                rows = (statement, run) if order == "after" else (run, statement)
+                body = "\n".join(filter(None, (pre, *rows)))
+                source = f"""y = 53
+def case_{label}({'y=37' if order != 'module' else ''}):
+    class C:
+{indent(body, '        ')}
+    print(('{label}', [{read}], [], '', y))
+case_{label}()
+"""
+                yield NestedCase(label, source, target, use)
+
+
+_CLASS_READERS = {
+    "method": ("def f(): return $y", "C.f()"),
+    "classmethod": ("@classmethod\ndef f(cls): return $y", "C.f()"),
+    "inner": ("class K:\n    def f(): return $y", "C.K.f()"),
+    "layer": ("class K:\n    y = 81\n    def f(): return $y", "C.K.f()"),
+    "class_read": ("def f():\n    class K: value = $y\n    return K.value", "C.f()"),
+    "list": ("def f(): return [$y for i in [1]][0]", "C.f()"),
+    "generator": ("def f(): return next($y for i in [1])", "C.f()"),
+    "sibling": ("g = ($y for i in [1])", "next(C.g)"),
+    "defer": ("g = (lambda: $y for i in [1])", "next(C.g)()"),
+    "alias": ("def f():\n    type A = $y\n    return A.__value__", "C.f()"),
+    "annotation": ('def f():\n    def g(a: $y): pass\n    return g.__annotations__["a"]', "C.f()"),
+    "bound": ("def f():\n    def g[T: $y](): pass\n    return g.__type_params__[0].__bound__", "C.f()"),
+    "generic": ("def f[T](): return $y", "C.f()"),
+    "nested": ("def f():\n    def child(): return $y\n    return child()", "C.f()"),
+    "lambda": ("f = lambda: $y", "C.f()"),
+    "property": ("@property\ndef f(self): return $y", "C().f"),
+    "shadow": ("def f(y=81): return $y", "C.f()"),
+    "global": ("def f():\n    global y\n    return $y", "C.f()"),
+}
+_PARAMETERS = {
+    "alias": ("type A[y] = $y", "C.A", "C.A.__value__"),
+    "pack": ("type A[*y] = $y", "C.A", "C.A.__value__"),
+    "spec": ("type A[**y] = $y", "C.A", "C.A.__value__"),
+    "list": ("type A[y] = [$y for i in [1]][0]", "C.A", "C.A.__value__"),
+    "generator": ("type A[y] = next($y for i in [1])", "C.A", "C.A.__value__"),
+    "nested_return": ("def f[y]() -> (lambda: $y)(): pass", "C.f", 'C.f.__annotations__["return"]'),
+    "constraint": ("class K[y, T: ($y, int)]: pass", "C.K", "C.K.__type_params__[1].__constraints__[0]"),
+    "self_bound": ("class K[y: $y]: pass", "C.K", "C.K.__type_params__[0].__bound__"),
+    "self_default": ("class K[y = $y]: pass", "C.K", "C.K.__type_params__[0].__default__"),
+    "forward": ("class K[T: $y, y]: pass", "C.K", "C.K.__type_params__[0].__bound__"),
+    "method_body": ("class K[y]:\n    def f(): return $y", "C.K", "C.K.f()"),
+    "lambda": ("type A[y] = (lambda: $y)()", "C.A", "C.A.__value__"),
+    "bound": ("type A[y, T: $y] = T", "C.A", "C.A.__type_params__[1].__bound__"),
+    "default": ("type A[y, T = $y] = T", "C.A", "C.A.__type_params__[1].__default__"),
+    "argument": ("def f[y](a: $y): pass", "C.f", 'C.f.__annotations__["a"]'),
+    "return": ("async def f[y]() -> $y: pass", "C.f", 'C.f.__annotations__["return"]'),
+    "method_bound": ("def f[y, T: $y](): pass", "C.f", "C.f.__type_params__[1].__bound__"),
+    "method_default": ("def f[y, T = $y](): pass", "C.f", "C.f.__type_params__[1].__default__"),
+    "value_default": ("def f[y](a=$y): pass", "C.f", "C.f.__defaults__[0]"),
+    "class_bound": ("class Inner[y, T: $y]: pass", "C.Inner", "C.Inner.__type_params__[1].__bound__"),
+    "class_default": ("class Inner[y, T = $y]: pass", "C.Inner", "C.Inner.__type_params__[1].__default__"),
+    "class_base": ("class Inner[y](list[$y]): pass", "C.Inner", "C.Inner.__orig_bases__[0].__args__[0]"),
+    "class_body": ("class Inner[y]: z = $y", "C.Inner", "C.Inner.z"),
+    "inner": ("class Inner[y]: x: $y", "C.Inner", 'C.Inner.__annotations__["x"]'),
+    "class_method": ("class Inner[y]:\n    def m(self, a: $y): pass", "C.Inner", 'C.Inner.m.__annotations__["a"]'),
+    "only_bound": ("type A[T: $y] = T", "C.A", "C.A.__type_params__[0].__bound__"),
+    "body": ("def f[y](): return $y", "C.f", "C.f()"),
+}
+
+
+@dataclass(frozen=True)
+class ClassRead(NestedCase):
+    offset: int
+    target: str
+
+    def position(self) -> tuple[int, int]:
+        return self.source.count("\n", 0, self.offset) + 1, self.offset - self.source.rfind("\n", 0, self.offset)
+
+
+def _class_case(label: str, comp: str, statement: str, read: str, *, pre: str = "", first: bool = False,
+                module: bool = False, outer: bool = False, missing: bool = False, between: str = "", post: str = "",
+                target: str = "y", generic: str = "", observe_outer: bool = False) -> ClassRead:
+    rows = (statement, between, comp) if first else (comp, between, statement)
+    body = "\n".join(filter(None, (pre, *rows, post)))
+    last = "y" if observe_outer else "None"
+    source = f"""class C{'[y]' if generic == 'class' else ''}:
+{indent(body, '    ')}
+try:
+    seen = [{read}]
+except NameError as exc:
+    print(('{label}', [], [], type(exc).__name__, {last}))
+else:
+    print(('{label}', seen, [], '', {last}))
+"""
+    if not module:
+        params = "[y]" if generic == "function" else ""
+        source = f"def case_{label}{params}({'y=37' if outer else ''}):\n" + indent(source, "    ") + f"case_{label}()\n"
+    source = ("y = 53\ndel y\n" if missing else "y = 53\n") + source
+    # Mark the exact read independently of the linter, even on a line
+    # with a type parameter or argument of the same name.
+    return ClassRead(label, source.replace("$", ""), comp, statement, source.index("$"), target)
+
+
+def _class_uses() -> Iterator[tuple[str, str, str, str]]:
+    """Vary one use before, between or after the two statements."""
+    yield "plain", "", "", ""
+    for name, extra in (("direct", "z = y"), ("dead", "if False: z = y"),
+                        ("assignment", "y = 81"), ("deletion", "y = 81\ndel y"),
+                        ("default", "def g(a=y): pass"), ("decorator", "@(y, staticmethod)[1]\ndef g(): pass"),
+                        ("base", "class K((y, object)[1]): pass"), ("body", "def g(): return y"),
+                        ("other", "[y for i in ()]"), ("first", "[i for i in [j for j in [y]]]"),
+                        ("inner", "[[i for i in [y]] for j in ()]"), ("annotation", "z: y")):
+        yield name + "_pre", extra, "", ""
+        yield name + "_between", "", extra, ""
+        yield name + "_post", "", "", extra
+
+
+def class_reader_cases() -> Iterator[ClassRead]:
+    for kind, template in (("list", "[%s for y in [7]]"), ("set", "{%s for y in [7]}"),
+                           ("dict", "{0: %s for y in [7]}"), ("gen", "(%s for y in [7])")):
+        for capture, expression in (("lambda", "(lambda: y)()"), ("generator", "next(y for i in [1])"),
+                                    ("nested", "[y for i in [1]][0]"), ("deep", "[(lambda: y)() for i in [1]][0]"),
+                                    ("bare", "y"), ("default", "(lambda y=y: y)()")):
+            comp = template % expression
+            for use, (statement, read) in _CLASS_READERS.items():
+                for order, pre in (("plain", ""), ("local", "y = 81"), ("read", "y"),
+                                   ("nonlocal", "nonlocal y"), ("module", ""), ("earlier", "[y for y in ()]")):
+                    for position in ("before", "after"):
+                        label = f"{kind}_{capture}_{use}_{order}_{position}"
+                        yield _class_case(label, comp, statement, read, pre=pre, outer=order != "module",
+                                          first=position == "before")
+    for generic in ("class", "function"):
+        for first in (True, False):
+            label = f"reader_{generic}_{first}"
+            owner = "C" if generic == "class" else f"case_{label}"
+            read = f"None if (v := C.f()) is {owner}.__type_params__[0] else v"
+            yield _class_case(label, "[lambda: y for y in ()]", "def f(): return $y", read,
+                              generic=generic, first=first)
+    for first in (True, False):
+        for name, pre, between, post in _class_uses():
+            # A second reader or a field annotation can have its own finding.
+            if name.startswith(("body_", "annotation_")):
+                continue
+            yield _class_case(f"reader_{name}_{first}", "[lambda: y for y in ()]", "def f(): return $y", "C.f()",
+                              outer=True, first=first, pre=pre, between=between, post=post)
+        yield _class_case(f"reader_iterable_{first}", "[lambda: y for y in [y]]", "def f(): return $y", "C.f()",
+                          outer=True, first=first)
+        yield _class_case(f"reader_alias_lambda_{first}", "[lambda: y for y in ()]", "type A = (lambda: $y)()",
+                          "C.A.__value__", outer=True, first=first)
+    yield _class_case("reader_earlier_field", "[lambda: y for y in ()]", "z: $y",
+                      'C.__annotations__["z"]', outer=True, first=True)
+
+
+def class_write_cases() -> Iterator[ClassRead]:
+    # Observe the method result and the enclosing variable independently.
+    for use, body in (("augment", "$y += 1\nreturn 38"), ("store", "$y = 99\nreturn y")):
+        statement = "def f():\n    nonlocal y\n" + indent(body, "    ")
+        for first in (True, False):
+            for name, pre in (("plain", ""), ("read", "y"), ("local", "y = 81"), ("declare", "nonlocal y"),
+                              ("prior", "[y for i in ()]")):
+                label = f"write_{use}_{name}_{first}"
+                yield _class_case(label, "[lambda: y for y in ()]", statement, "C.f()", outer=True,
+                                  first=first, pre=pre, observe_outer=True)
+
+
+def type_parameter_cases() -> Iterator[ClassRead]:
+    for kind, comp in (("list", "[y for y in ()]"), ("set", "{y for y in ()}"),
+                       ("dict", "{y: y for y in ()}"), ("gen", "(y for y in ())"),
+                       ("capture", "[(lambda: y)() for y in ()]"), ("local", "None")):
+        for use, (statement, owner, read) in _PARAMETERS.items():
+            for order in ("module", "function", "before", "missing", "outer"):
+                if order == "outer" and use == "only_bound":
+                    continue  # the previous class annotation clause
+                if order == "missing" and use == "value_default":
+                    continue  # evaluated at definition time, before the observation
+                label = f"{kind}_{use}_{order}"
+                index = 1 if use == "forward" else 0
+                observe = f"None if (v := {read}) is {owner}.__type_params__[{index}] else v"
+                yield _class_case(label, comp, statement, observe, pre="y = 1" if kind == "local" else "",
+                                  first=order == "before", outer=order == "outer",
+                                  module=order not in {"function", "outer"}, missing=order == "missing")
+
+    # Keep the observed declaration fixed. A use elsewhere in the class
+    # can change its binding, even when that use follows the declaration.
+    comp = "[y for y in ()]"
+    for use in ("alias", "argument"):
+        statement, owner, read = _PARAMETERS[use]
+        observe = f"None if (v := {read}) is {owner}.__type_params__[0] else v"
+        for name, pre, between, post in _class_uses():
+            yield _class_case(f"pair_{use}_{name}", comp, statement, observe, module=True,
+                              pre=pre, between=between, post=post)
+        for name, pre in (("plain", ""), ("declaration", "nonlocal y")):
+            yield _class_case(f"pair_{use}_outer_{name}", comp, statement, observe, outer=True, pre=pre)
+        if use == "argument":
+            yield _class_case("own_default", comp, "def f[y](a: $y = y): pass", observe, module=True)
+
+    for first in (True, False):
+        yield _class_case(f"builtin_{first}", "[len for len in ()]", "type A[len] = $len",
+                          "None if (v := C.A.__value__) is C.A.__type_params__[0] else 'builtin' if v is len else v",
+                          module=True, target="len", first=first)
+        for name in ("_K__x", "__x"):
+            yield _class_case(f"private_{name}_{first}", f"[{name} for {name} in ()]", "class K[__x, T: $__x]: pass",
+                              "None if (v := C.K.__type_params__[1].__bound__) is C.K.__type_params__[0] else v",
+                              module=True, target="_K__x", first=first)
+
+
 if __name__ == "__main__":
     print("".join(case.source for case in cases()), end="")
     print("".join(case.source for case in nested_cases()), end="")
     print("".join(case.source for case in use_cases()), end="")
+    print("".join(case.source for case in annotation_cases()), end="")
+    print("".join(case.source for case in class_reader_cases()), end="")
+    print("".join(case.source for case in class_write_cases()), end="")
+    print("".join(case.source for case in type_parameter_cases()), end="")

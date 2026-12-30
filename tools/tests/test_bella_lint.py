@@ -6,7 +6,7 @@ import re
 import subprocess
 import sys
 import tomllib
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import replace
 from pathlib import Path
 
@@ -14,7 +14,10 @@ import pytest
 
 from tools.bella_lint import lint
 from tools.bella_lint.rules import REGISTER, ROOT, RULES, SIZE_RULE
-from tools.tests.comprehension_scopes import NestedCase, cases, nested_cases, nested_program, use_cases
+from tools.tests.comprehension_scopes import (
+    ClassRead, NestedCase, annotation_cases, cases, class_reader_cases, class_write_cases, nested_cases, nested_program,
+    type_parameter_cases, use_cases,
+)
 
 # Each snippet is a complete module. Check the actual site, including uses nested in a scope.
 PAIRS = {
@@ -70,6 +73,8 @@ PAIRS = {
                 "                if type(y) for y in [7]], y\n    return work",
              "def outer():\n    y = 37\n    def work():\n        return [y for x in [1]\n"
              "                if type(y) for y in [7]], y\n    return work"),
+    "D-78": (1, "class Manager:\n    __enter__ = Lookup()\n    def __exit__(self, *exc): pass",
+             "class Manager:\n    def __enter__(self): pass\n    def __exit__(self, *exc): pass"),
 }
 
 
@@ -104,6 +109,109 @@ def test_pairs() -> None:
         assert len(unused) == 1 and unused[0].id == code and "Unused" in unused[0].message
         if lean or off:
             assert sites(yes) == []
+
+
+def test_manager_lookups() -> None:
+    """Observe lookup separately from invocation. Only the latter runs the ordinary methods."""
+    preamble = """
+import functools
+log = []
+class Descriptor:
+    def __init__(self, func):
+        self.func = func
+    def __get__(self, obj, owner):
+        log.append(self.func.__name__)
+        return self.func
+def descriptor(func):
+    return Descriptor(func)
+"""
+    programs = [preamble]
+    expected = []
+    for prefix in ("", "a"):
+        enter, leave = f"__{prefix}enter__", f"__{prefix}exit__"
+        asynchronous = "async " if prefix else ""
+        for kind in ("plain", "staticmethod", "classmethod", "property", "functools.cached_property",
+                     "descriptor", "call", "name", "annotation"):
+            definitions = {}
+            for name in (enter, leave):
+                rows: list[str] = []
+                method = f"{asynchronous}def {name}(*args): log.append('call {name}')"
+                if kind in {"property", "functools.cached_property"}:
+                    rows.extend((f"@{kind}", f"def {name}(self):",
+                                 f"    log.append('{name}')", f"    {asynchronous}def bound(*args): log.append('call {name}')",
+                                 "    return bound"))
+                elif kind in {"call", "name", "annotation"}:
+                    rows.append(method)
+                    if kind == "name":
+                        rows.extend((f"value = Descriptor({name})", f"{name} = value"))
+                    else:
+                        annotation = ": object" if kind == "annotation" else ""
+                        rows.append(f"{name}{annotation} = Descriptor({name})")
+                else:
+                    if kind != "plain":
+                        rows.append(f"@{kind}")
+                    rows.append(method)
+                definitions[name] = "\n    ".join(rows)
+            descriptor = kind not in {"plain", "staticmethod", "classmethod"}
+            for names in ((enter, leave), (enter,), (leave,)):
+                source = "class Manager:\n    " + "\n    ".join(definitions[n] for n in names) + "\n"
+                missing = len(names) == 1
+                assert sites(source) == ([("D-78", 1)] if descriptor or missing else []), source
+                programs.append(source + f"""
+{asynchronous}def visit():
+    try:
+        {asynchronous}with Manager():
+            log.append("body")
+    except TypeError:
+        log.append("TypeError")
+""")
+                programs.append("try: visit().send(None)\nexcept StopIteration: pass\n" if prefix else "visit()\n")
+                programs.append("print(*log)\nlog.clear()\n")
+                if missing:
+                    # Missing exit prevents even the enter lookup. Missing
+                    # enter leaves the trace of exit's descriptor alone.
+                    expected.append((f"{leave} " if descriptor and leave in names else "") + "TypeError")
+                else:
+                    expected.append((f"{leave} {enter} " if descriptor else "") + f"call {enter} body call {leave}")
+    result = subprocess.run([sys.executable, "-P", "-s", "-"], text=True, capture_output=True, check=True,
+                            env={**os.environ, "PYTHONHASHSEED": "0"}, input="".join(programs))
+    assert result.stdout.splitlines() == expected
+
+
+def test_manager_pairs() -> None:
+    for enter, leave in (("__enter__", "__exit__"), ("__aenter__", "__aexit__")):
+        for one, other in ((enter, leave), (leave, enter)):
+            first = f"    def {one}(self): pass\n"
+            second = f"    def {other}(self): pass\n"
+            base = "class Base(object):\n" + first
+            assert sites(base) == [("D-78", 1)]
+            assert sites(base + "class Mid(Base): pass\nclass C(Mid):\n" + second) == [("D-78", 1)]
+            assert sites(base + "class C(Base):\n" + first) == [("D-78", 1), ("D-78", 3)]
+            assert not sites("class Base: pass\nclass C(Base, Imported):\n" + first)
+            assert not sites("class Base(Imported): pass\nclass C(Base):\n" + first)
+            assert sites("class C(Imported):\n" + first + f"    {other} = value") == [("D-78", 1)]
+            assert sites("class C:\n" + first + f"    {other}: object") == [("D-78", 1)]
+            assert not sites("class C:\n" + first + second + f"    def f(self): {one} = value")
+            assert not sites("class C:\n" + first + f"    {other} = lambda *a: None")
+            assert not sites("class C:\n" + first + f"    {other} = staticmethod(f)")
+            assert sites("class C:\n" + first + f"    if flag:\n        {other} = value") == [("D-78", 1)]
+    assert not sites("class C: pass\nC.__enter__ = Lookup()")
+    assert not sites("class C:\n    global __enter__\n    __enter__ = value")
+    assert sites("class C:\n    from other import value as __enter__") == [("D-78", 1)]
+    assert not sites("class Base: pass\ndef f(Base):\n    class C(Base):\n        def __enter__(self): pass")
+    assert sites("def f():\n    class Base: pass\n    class C(Base):\n        def __enter__(self): pass") == [("D-78", 3)]
+    assert not sites("class C:\n    import builtins as b\n    @b.classmethod\n    def __enter__(cls): pass\n"
+                     "    @b.staticmethod\n    def __exit__(*exc): pass")
+    assert not sites("class C:\n    __exit__: object")
+    assert sites("def f():\n    class C:\n        __exit__ = __enter__ = descriptor") == [("D-78", 2)]
+    for wrapper in ("classmethod", "staticmethod"):
+        head = "class C:\n    def __exit__(self, *args): pass\n"
+        assert not sites(head + f"    @{wrapper}\n    @descriptor\n    def __enter__(self): pass")
+        assert sites(head + f"    @descriptor\n    @{wrapper}\n    def __enter__(self): pass") == [("D-78", 1)]
+        assert sites(f"{wrapper} = descriptor\n" + head + f"    @{wrapper}\n    def __enter__(self): pass") == [("D-78", 2)]
+    text = cli("--explain", "D-78").stdout
+    for part in ("metaclass", "imported", "after the class"):
+        assert part in text
 
 
 def test_early_reads() -> None:
@@ -186,7 +294,7 @@ OTHER_MESSAGE = ("Another use of this name in the function (a comprehension, a g
                  "variable; a compiled program reads and writes the enclosing function's variable.")
 
 
-def observations[T: NestedCase](programs: Sequence[T]) -> Iterator[tuple[T, list[int | None], list[int], str, int | str | None]]:
+def observations[T: NestedCase](programs: Sequence[T]) -> Iterator[tuple[T, list[int | str | None], list[int], str, int | str | None]]:
     result = subprocess.run([sys.executable, "-P", "-s", "-"], text=True, capture_output=True, check=True,
                             env={**os.environ, "PYTHONHASHSEED": "0"}, input="".join(c.source for c in programs))
     for case, row in zip(programs, result.stdout.splitlines(), strict=True):
@@ -197,7 +305,8 @@ def observations[T: NestedCase](programs: Sequence[T]) -> Iterator[tuple[T, list
 
 def check_target(case: NestedCase, message: str) -> None:
     found = lint(case.source, "scopes.py", select={"D-68", "D-71"})
-    expected = [("D-68", *case.position(), "y", message)] if message else []
+    target = case.target if isinstance(case, ClassRead) else "y"
+    expected = [("D-68", *case.position(), target, message)] if message else []
     assert [(f.id, f.line, f.col, f.target, f.message) for f in found] == expected, (case.name, case.source)
 
 
@@ -254,6 +363,116 @@ def test_other_uses() -> None:
             else:
                 message = NESTED_MESSAGE if case.use == "def" else OTHER_MESSAGE
         check_target(case, message)
+
+
+def test_class_annotation_scopes() -> None:
+    programs = list(annotation_cases())
+    assert len(programs) == 428
+    controls = [replace(c, source=c.source.replace(c.comp, "None")) for c in programs]
+    message = ("In later annotation scopes of this class CPython looks for this name in the class and module. "
+               "A compiled program reads the enclosing function's variable.")
+    for row, control in zip(observations(programs), observations(controls), strict=True):
+        case, seen, _, error, outer = row
+        assert case.name == control[0].name and not error and not control[3]
+        differs = seen != control[1]
+        if differs:
+            assert outer == 37 and (seen, control[1]) in (([53], [37]), ([5337], [3737])), case.name
+        check_target(case, message if differs else "")
+
+
+CLASS_READER = ("CPython reads an initially empty class cell here. A read before a write raises NameError. "
+                "A compiled program reads the enclosing binding.")
+CLASS_WRITE = ("CPython redirects this nonlocal assignment to an initially empty class cell. "
+               "A compiled program writes to the enclosing variable.")
+TYPE_PARAMETER = ("After the class comprehension CPython looks in the module and then builtins here. "
+                  "If neither defines the name it raises NameError. A compiled program reads the type parameter.")
+
+
+@pytest.mark.parametrize(("generate", "message", "count"), [
+    (class_reader_cases, CLASS_READER, 5255),
+    (type_parameter_cases, TYPE_PARAMETER, 883),
+    (class_write_cases, CLASS_WRITE, 20),
+])
+def test_class_reads(generate: Callable[[], Iterator[ClassRead]], message: str, count: int) -> None:
+    programs = list(generate())
+    assert len(programs) == count
+    controls = [replace(c, source=c.source.replace(c.comp, "None")) for c in programs]
+    for row, control in zip(observations(programs), observations(controls), strict=True):
+        case, seen, _, error, outer = row
+        assert case.name == control[0].name
+        differs = row[1:] != control[1:]
+        expected = message
+        if differs and message == CLASS_WRITE:
+            assert outer != control[4] and not control[3], case.name
+            if error:  # the augmented assignment reads before writing
+                assert error == "NameError" and not seen, case.name
+                expected = CLASS_READER
+            else:
+                assert seen == control[1], case.name
+        elif differs:
+            assert not control[3] and control[1] in ([37], [None]), case.name
+            assert error == "NameError" or message == TYPE_PARAMETER, case.name
+        check_target(case, expected if differs else "")
+
+
+def test_class_read_sites() -> None:
+    head = "def outer(y, z):\n    class C:\n        "
+    line = "[(lambda: (y, z))() for y, z in ()]\n        "
+    body = "def f(): return y, z, y"
+    found = lint(head + line + body, "p.py")
+    assert [(f.line, f.col, f.target, f.message) for f in found] == [
+        (4, 25, "y", CLASS_READER), (4, 28, "z", CLASS_READER), (4, 31, "y", CLASS_READER)]
+    assert not sites(head + line + body + "  # bella: allow D-68")
+    before = head + body + "\n        " + line
+    assert [(f.line, f.col, f.target, f.message) for f in lint(before, "p.py")] == [
+        (3, 25, "y", CLASS_READER), (3, 28, "z", CLASS_READER), (3, 31, "y", CLASS_READER)]
+    assert not sites(head + body + "  # bella: allow D-68\n        " + line)
+    alias = "type A[y, z] = (y, z, y)"
+    found = lint(head + line + alias, "p.py")
+    assert [(f.line, f.col, f.target, f.message) for f in found] == [
+        (4, 25, "y", TYPE_PARAMETER), (4, 28, "z", TYPE_PARAMETER), (4, 31, "y", TYPE_PARAMETER)]
+    assert not sites(head + line + alias + "  # bella: allow D-68")
+    inner = "class K[y, z, V: y, W = z](list[y]): pass"
+    assert [(f.line, f.col, f.target, f.message) for f in lint(head + line + inner, "p.py")] == [
+        (4, 9 + inner.rindex("y,"), "y", TYPE_PARAMETER), (4, 9 + inner.index("z]"), "z", TYPE_PARAMETER)]
+    assert not sites(head + line + inner + "  # bella: allow D-68")
+    assert not sites("class C:\n    [y for y in ()]\n    def f[y](self, a=y): pass")
+    head = ("from __future__ import annotations\ndef outer(y, _C__x):\n    class C:\n"
+            "        [(lambda: (y, __x))() for y, __x in [(1, 2)]]\n        ")
+    assert not sites(head + "def f[y](a: y): pass")
+    assert sites(head + "type A[y] = y") == [("D-68", 5)]
+    assert [f.target for f in lint(head + "def h(): return __x", "p.py")] == ["_C__x"]
+    body = "def g(): return (lambda y: y)(1), (lambda: y)()"
+    assert [(f.col, f.target) for f in lint(head + body, "p.py")] == [(9 + body.rindex("y"), "y")]
+
+
+def test_class_write_sites() -> None:
+    head = ("def outer(y):\n    class C:\n        [lambda: y for y in ()]\n"
+            "        def write():\n            nonlocal y\n")
+    body = "            y = 99\n            return int(y)\n        def read(): return y"
+    # The setter reads back its own store. A sibling may run in either order.
+    assert [(f.line, f.col, f.message) for f in lint(head + body, "p.py")] == [
+        (6, 13, CLASS_WRITE), (8, 28, CLASS_READER)]
+    body = "            if flag: y = 99\n            return y"
+    assert [(f.line, f.message) for f in lint(head + body, "p.py")] == [(6, CLASS_WRITE), (7, CLASS_READER)]
+    body = "            y += 1\n            return y"
+    assert [(f.line, f.col, f.message) for f in lint(head + body, "p.py")] == [(6, 13, CLASS_READER)]
+    assert not sites(head + "            y = 99  # bella: allow D-68\n            return y")
+
+
+def test_class_annotation_sites() -> None:
+    head = "def outer(y, z, _C__x):\n    class C:\n        "
+    line = "[y for y in ()]; type A = y; [y for y in ()]"
+    assert [(f.id, f.col, f.target) for f in lint(head + line, "p.py")] == [("D-68", 9, "y")]
+    assert not sites(head + line + "  # bella: allow D-68")
+    line = "[(y, z) for y, z in ()]; a: (y, z)"
+    assert [(f.id, f.target) for f in lint(head + line, "p.py")] == [("D-68", "y"), ("D-68", "z")]
+    assert [f.target for f in lint(head + "[__x for __x in ()]; a: __x", "p.py")] == ["_C__x"]
+    assert not sites("from __future__ import annotations\n" + head + "[y for y in ()]; a: y")
+    # A later alias is now covered by the type parameter clause, at the read.
+    line = "[y for y in ()]; type A[y] = y"
+    assert [(f.col, f.message) for f in lint(head + line, "p.py")] == [(9 + line.rindex("y"), TYPE_PARAMETER)]
+    assert not sites("class C[y]:\n    [y for y in ()]\n    a: y")
 
 
 def test_other_use_sites() -> None:

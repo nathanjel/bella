@@ -247,6 +247,559 @@ global_child()
 global_lambda()
 
 
+# D-68: functions defined on either side of a class comprehension, and type parameters of a later alias, method or class.
+y = 53
+
+
+def class_readers(y: int = 37) -> None:
+    class Captured:
+        def before():
+            return y
+
+        [(lambda: y)() for y in [7]]
+
+        def method():
+            return y
+
+        def nested():
+            def child():
+                return y
+            return child()
+
+        attr = lambda: y
+
+        @property
+        def value(self):
+            return y
+
+    print("class, method:", result(Captured.method))
+    print("class, before list:", result(Captured.before))
+    print("class, nested function:", result(Captured.nested))
+    print("class, lambda:", result(Captured.attr))
+    print("class, property:", result(lambda: Captured().value))
+
+    class Nested:
+        def before():
+            return y
+
+        [[y for i in [1]] for y in [7]]
+
+        def method():
+            return y
+
+    class ThroughNested:
+        def before():
+            return y
+
+        [[(lambda: y)() for i in [1]] for y in [7]]
+
+        def method():
+            return y
+
+    class Generator:
+        def before():
+            return y
+
+        [next(y for i in [1]) for y in [7]]
+
+        def method():
+            return y
+
+    class InSet:
+        def before():
+            return y
+
+        {(lambda: y)() for y in [7]}
+
+        def method():
+            return y
+
+    class InDict:
+        def before():
+            return y
+
+        {y: (lambda: y)() for y in [7]}
+
+        def method():
+            return y
+
+    print("class, nested comprehension:", result(Nested.method))
+    print("class, before nested comprehension:", result(Nested.before))
+    print("class, lambda in nested comprehension:", result(ThroughNested.method))
+    print("class, before lambda in nested comprehension:", result(ThroughNested.before))
+    print("class, generator inside:", result(Generator.method))
+    print("class, before generator inside:", result(Generator.before))
+    print("class, set:", result(InSet.method))
+    print("class, before set:", result(InSet.before))
+    print("class, dict:", result(InDict.method))
+    print("class, before dict:", result(InDict.before))
+
+    class Plain:
+        def before():
+            return y
+
+        [y for y in [7]]
+        def method():
+            return y
+
+    class PlainSet:
+        def before():
+            return y
+
+        {y for y in [7]}
+        def method():
+            return y
+
+    class PlainDict:
+        def before():
+            return y
+
+        {y: y for y in [7]}
+        def method():
+            return y
+
+    print("class, plain list:", result(Plain.method))
+    print("class, before plain list:", result(Plain.before))
+    print("class, plain set:", result(PlainSet.method))
+    print("class, before plain set:", result(PlainSet.before))
+    print("class, plain dict:", result(PlainDict.method))
+    print("class, before plain dict:", result(PlainDict.before))
+
+
+class_readers()
+
+
+def parameter(label, owner, read):
+    try:
+        value = read()
+    except NameError as e:
+        print(label, type(e).__name__)
+    else:
+        print(label, "parameter" if value is owner.__type_params__[0] else value)
+
+
+class Base[T]: pass
+
+
+class GenericReads:
+    [y for y in ()]
+    type A[y, T: y, U = y] = y
+    def m[y, T: y, U = y](self, a: y) -> y: ...
+    class Limits[y, T: y, U = y]: pass
+    class Derived[y](Base[y]): pass
+    class Body[y]:
+        value = y
+    class Method[y]:
+        def m(self, a: y): pass
+    class Inner[y]:
+        x: y
+
+
+parameter("alias value:", GenericReads.A, lambda: GenericReads.A.__value__)
+parameter("alias bound:", GenericReads.A, lambda: GenericReads.A.__type_params__[1].__bound__)
+parameter("alias default:", GenericReads.A, lambda: GenericReads.A.__type_params__[2].__default__)
+parameter("method parameter:", GenericReads.m, lambda: GenericReads.m.__annotations__["a"])
+parameter("method return:", GenericReads.m, lambda: GenericReads.m.__annotations__["return"])
+parameter("method bound:", GenericReads.m, lambda: GenericReads.m.__type_params__[1].__bound__)
+parameter("method default type:", GenericReads.m, lambda: GenericReads.m.__type_params__[2].__default__)
+parameter("class bound:", GenericReads.Limits, lambda: GenericReads.Limits.__type_params__[1].__bound__)
+parameter("class default:", GenericReads.Limits, lambda: GenericReads.Limits.__type_params__[2].__default__)
+parameter("class base:", GenericReads.Derived, lambda: GenericReads.Derived.__orig_bases__[0].__args__[0])
+parameter("class body:", GenericReads.Body, lambda: GenericReads.Body.value)
+parameter("class method annotation:", GenericReads.Method, lambda: GenericReads.Method.m.__annotations__["a"])
+parameter("nested generic class:", GenericReads.Inner, lambda: GenericReads.Inner.__annotations__["x"])
+
+
+class WithoutGlobal:
+    {z for z in ()}
+    type A[z, T: z, U = z] = z
+    def m[z, T: z, U = z](self, a: z) -> z: ...
+    class Limits[z, T: z, U = z]: pass
+
+
+parameter("missing global, alias value:", WithoutGlobal.A, lambda: WithoutGlobal.A.__value__)
+parameter("missing global, alias bound:", WithoutGlobal.A, lambda: WithoutGlobal.A.__type_params__[1].__bound__)
+parameter("missing global, alias default:", WithoutGlobal.A, lambda: WithoutGlobal.A.__type_params__[2].__default__)
+parameter("missing global, method parameter:", WithoutGlobal.m, lambda: WithoutGlobal.m.__annotations__["a"])
+parameter("missing global, method return:", WithoutGlobal.m, lambda: WithoutGlobal.m.__annotations__["return"])
+parameter("missing global, method bound:", WithoutGlobal.m, lambda: WithoutGlobal.m.__type_params__[1].__bound__)
+parameter("missing global, method default type:", WithoutGlobal.m, lambda: WithoutGlobal.m.__type_params__[2].__default__)
+parameter("missing global, class bound:", WithoutGlobal.Limits, lambda: WithoutGlobal.Limits.__type_params__[1].__bound__)
+parameter("missing global, class default:", WithoutGlobal.Limits, lambda: WithoutGlobal.Limits.__type_params__[2].__default__)
+
+
+def generic_inside():
+    class Inside:
+        {y: y for y in ()}
+        type A[y] = y
+        def m[y](self, a: y): ...
+
+    parameter("inside function, alias:", Inside.A, lambda: Inside.A.__value__)
+    parameter("inside function, method:", Inside.m, lambda: Inside.m.__annotations__["a"])
+
+
+generic_inside()
+
+
+class Earlier:
+    type A[y] = y
+    [y for y in ()]
+
+
+class InsteadGenerator:
+    (y for y in ())
+    type A[y] = y
+
+
+class InsteadLocal:
+    y = 1
+    type A[y] = y
+
+
+class OnlyBound:
+    [y for y in ()]
+    type A[T: y] = T
+
+
+parameter("earlier alias:", Earlier.A, lambda: Earlier.A.__value__)
+parameter("generator before alias:", InsteadGenerator.A, lambda: InsteadGenerator.A.__value__)
+parameter("class variable before alias:", InsteadLocal.A, lambda: InsteadLocal.A.__value__)
+parameter("only a bound:", OnlyBound.A, lambda: OnlyBound.A.__type_params__[0].__bound__)
+
+
+# A captured target can redirect a free use through several intervening scopes.
+def more_readers(y=37):
+    class Readers:
+        def nested():
+            def child(): return y
+            return child()
+
+        attr = lambda: y
+
+        @property
+        def value(self): return y
+
+        def in_list(): return [y for i in [1]][0]
+
+        [lambda: y for y in ()]
+
+        @classmethod
+        def method(cls): return y
+
+        class Inner:
+            def read(): return y
+
+        class Shadow:
+            y = 81
+            def read(): return y
+
+        def in_generator(): return next(y for i in [1])
+
+        sibling = (y for i in [1])
+        deferred = (lambda: y for i in [1])
+
+        def alias():
+            type A = y
+            return A.__value__
+
+        def annotation():
+            def g(a: y): pass
+            return g.__annotations__["a"]
+
+        def increment():
+            nonlocal y
+            y += 1
+            return 38
+
+        def write():
+            nonlocal y
+            y = 99
+            return y
+
+    print("class, before nested function:", result(Readers.nested))
+    print("class, before lambda:", result(Readers.attr))
+    print("class, before property:", result(lambda: Readers().value))
+    print("class, list in method:", result(Readers.in_list))
+    print("class, classmethod:", result(Readers.method))
+    print("class, inner method:", result(Readers.Inner.read))
+    print("class, inner method past local:", result(Readers.Shadow.read))
+    print("class, generator in method:", result(Readers.in_generator))
+    print("class, sibling generator:", result(lambda: next(Readers.sibling)))
+    print("class, sibling lambda:", result(lambda: next(Readers.deferred)()))
+    print("class, alias in method:", result(Readers.alias))
+    print("class, annotation in method:", result(Readers.annotation))
+    print("class, augmented assignment:", result(Readers.increment), y)
+    print("class, read after write:", Readers.write(), Readers.method())
+    print("class, enclosing variable after write:", y)
+
+
+def local_reader():
+    y = 37
+    class Local:
+        [lambda: y for y in ()]
+        def read(): return y
+    print("class, enclosing local:", result(Local.read))
+
+    def inner():
+        nonlocal y
+        class Nonlocal:
+            [lambda: y for y in ()]
+            def read(): return y
+        print("class, enclosing nonlocal:", result(Nonlocal.read))
+    inner()
+
+
+def global_reader():
+    global y
+    class Global:
+        [lambda: y for y in ()]
+        def read(): return y
+    print("class, enclosing global:", result(Global.read))
+
+
+class TypeReader[y]:
+    [lambda: y for y in ()]
+    def read(): return y
+
+
+def generic_reader[y]():
+    class Reader:
+        [lambda: y for y in ()]
+        def read(): return y
+    return Reader.read()
+
+
+more_readers()
+local_reader()
+global_reader()
+parameter("class, enclosing class parameter:", TypeReader, TypeReader.read)
+parameter("class, enclosing function parameter:", generic_reader, generic_reader)
+
+
+def protected_readers(y=37):
+    class Assignment:
+        y = 81
+        [lambda: y for y in ()]
+        def read(): return y
+
+    class Read:
+        [lambda: y for y in ()]
+        def read(): return y
+        z = y
+
+    class Declaration:
+        nonlocal y
+        [lambda: y for y in ()]
+        def read(): return y
+
+    class EarlierTarget:
+        [y for y in ()]
+        [lambda: y for y in ()]
+        def read(): return y
+
+    class OuterGenerator:
+        (lambda: y for y in ())
+        def read(): return y
+
+    print("class, assignment:", result(Assignment.read))
+    print("class, direct read:", result(Read.read))
+    print("class, declaration:", result(Declaration.read))
+    print("class, earlier target:", result(EarlierTarget.read))
+    print("class, outer generator:", result(OuterGenerator.read))
+
+
+protected_readers()
+
+
+class KeywordBase:
+    def __init_subclass__(cls, *, value):
+        cls.value = value
+
+
+class MoreParameters:
+    [y for y in ()]
+    type Pack[*y] = y
+    type Spec[**y] = y
+    class Constraints[y, T: (y, int)]: pass
+    class SelfBound[y: y]: pass
+    class SelfDefault[y = y]: pass
+    class Forward[T: y, y]: pass
+    type Nested[y] = ((lambda: y)(), [y for i in [1]][0], next(y for i in [1]))
+    def body[y](): return y
+    class Keyword[y](KeywordBase, value=y): pass
+    class Method[y]:
+        def read(): return y
+
+
+parameter("type variable tuple:", MoreParameters.Pack, lambda: MoreParameters.Pack.__value__)
+parameter("parameter specification:", MoreParameters.Spec, lambda: MoreParameters.Spec.__value__)
+parameter("constraint:", MoreParameters.Constraints, lambda: MoreParameters.Constraints.__type_params__[1].__constraints__[0])
+parameter("self bound:", MoreParameters.SelfBound, lambda: MoreParameters.SelfBound.__type_params__[0].__bound__)
+parameter("self default:", MoreParameters.SelfDefault, lambda: MoreParameters.SelfDefault.__type_params__[0].__default__)
+forward, later = MoreParameters.Forward.__type_params__
+print("forward bound:", "parameter" if forward.__bound__ is later else forward.__bound__)
+parameter("alias lambda:", MoreParameters.Nested, lambda: MoreParameters.Nested.__value__[0])
+parameter("alias list:", MoreParameters.Nested, lambda: MoreParameters.Nested.__value__[1])
+parameter("alias generator:", MoreParameters.Nested, lambda: MoreParameters.Nested.__value__[2])
+parameter("generic function body:", MoreParameters.body, MoreParameters.body)
+parameter("generic class keyword:", MoreParameters.Keyword, lambda: MoreParameters.Keyword.value)
+parameter("generic class method body:", MoreParameters.Method, MoreParameters.Method.read)
+
+
+class Builtin:
+    [len for len in ()]
+    type A[len] = len
+
+
+class Private:
+    [_K__x for _K__x in ()]
+    class K[__x, T: __x]: pass
+
+
+parameter("builtin fallback:", Builtin.A, lambda: "builtin" if Builtin.A.__value__ is len else Builtin.A.__value__)
+parameter("private class bound:", Private.K, lambda: Private.K.__type_params__[1].__bound__)
+
+
+def inside_parameters(y=37):
+    class Enclosing:
+        [y for y in ()]
+        type A[y] = y
+        def m[y](a: y): pass
+        class K[y, T: y]: pass
+
+    class Declared:
+        nonlocal y
+        [y for y in ()]
+        type A[y] = y
+
+    parameter("same enclosing name, alias:", Enclosing.A, lambda: Enclosing.A.__value__)
+    parameter("same enclosing name, method:", Enclosing.m, lambda: Enclosing.m.__annotations__["a"])
+    parameter("same enclosing name, class:", Enclosing.K, lambda: Enclosing.K.__type_params__[1].__bound__)
+    parameter("declaration and alias:", Declared.A, lambda: Declared.A.__value__)
+
+
+inside_parameters()
+
+
+class BeforeTarget:
+    def m[y](a: y): pass
+    class K[y, T: y]: pass
+    [y for y in ()]
+
+
+class AfterGenerator:
+    (y for y in ())
+    def m[y](a: y): pass
+    class K[y, T: y]: pass
+
+
+parameter("earlier method:", BeforeTarget.m, lambda: BeforeTarget.m.__annotations__["a"])
+parameter("earlier class:", BeforeTarget.K, lambda: BeforeTarget.K.__type_params__[1].__bound__)
+parameter("generator before method:", AfterGenerator.m, lambda: AfterGenerator.m.__annotations__["a"])
+parameter("generator before class:", AfterGenerator.K, lambda: AfterGenerator.K.__type_params__[1].__bound__)
+
+
+# Compare GenericReads.A with one additional class use at a time.
+class ReadBefore:
+    z = y
+    [y for y in ()]
+    type A[y] = y
+
+
+class ReadBetween:
+    [y for y in ()]
+    z = y
+    type A[y] = y
+
+
+class ReadAfter:
+    [y for y in ()]
+    type A[y] = y
+    z = y
+
+
+class DefaultRead:
+    [y for y in ()]
+    def m[y](a: y = y): pass
+
+
+class DecoratorRead:
+    [y for y in ()]
+    @(y, staticmethod)[1]
+    def m(): pass
+    type A[y] = y
+
+
+class BaseRead:
+    [y for y in ()]
+    class K((y, object)[1]): pass
+    type A[y] = y
+
+
+class AnnotationRead:
+    [y for y in ()]
+    z: y
+    type A[y] = y
+
+
+class PriorUse:
+    [y for i in ()]
+    [y for y in ()]
+    type A[y] = y
+
+
+class LaterUse:
+    [y for y in ()]
+    [y for i in ()]
+    type A[y] = y
+
+
+class FirstIterable:
+    [y for y in [i for i in [y]]]
+    type A[y] = y
+
+
+class EarlierInnerIterable:
+    [[i for i in [y]] for j in ()]
+    [y for y in ()]
+    type A[y] = y
+
+
+class LaterInnerIterable:
+    [y for y in ()]
+    [[i for i in [y]] for j in ()]
+    type A[y] = y
+
+
+class Assigned:
+    y = 81
+    [y for y in ()]
+    type A[y] = y
+
+
+class Deleted:
+    y = 81
+    del y
+    [y for y in ()]
+    type A[y] = y
+
+
+parameter("read before:", ReadBefore.A, lambda: ReadBefore.A.__value__)
+parameter("read between:", ReadBetween.A, lambda: ReadBetween.A.__value__)
+parameter("read after:", ReadAfter.A, lambda: ReadAfter.A.__value__)
+parameter("value default:", DefaultRead.m, lambda: DefaultRead.m.__annotations__["a"])
+parameter("decorator:", DecoratorRead.A, lambda: DecoratorRead.A.__value__)
+parameter("base expression:", BaseRead.A, lambda: BaseRead.A.__value__)
+parameter("annotation:", AnnotationRead.A, lambda: AnnotationRead.A.__value__)
+parameter("prior use:", PriorUse.A, lambda: PriorUse.A.__value__)
+parameter("later use:", LaterUse.A, lambda: LaterUse.A.__value__)
+parameter("first iterable:", FirstIterable.A, lambda: FirstIterable.A.__value__)
+parameter("earlier inner iterable:", EarlierInnerIterable.A, lambda: EarlierInnerIterable.A.__value__)
+parameter("later inner iterable:", LaterInnerIterable.A, lambda: LaterInnerIterable.A.__value__)
+parameter("assignment and target:", Assigned.A, lambda: Assigned.A.__value__)
+parameter("deletion and target:", Deleted.A, lambda: Deleted.A.__value__)
+
+
 # D-63 (a class pattern's attributes), D-43 (a dict comprehension's key and value), D-69 (a slice's two bounds): what is let go
 # of first when something raises; each row prints the names in the order their objects died
 EVENTS: list[str] = []
@@ -575,3 +1128,65 @@ for label, run in (("raise from what is no exception, an instance:", an_instance
     except TypeError:
         EVENTS.append("handler")
     print(label, " ".join(EVENTS))
+
+
+import sys
+import select
+
+# D-77. A number below -1 never reaches a system call. The errno is ambient.
+try:
+    select.poll().modify(0, 1)
+except FileNotFoundError:
+    pass
+try:
+    select.epoll.fromfd(-2)
+except OSError:
+    print("epoll below -1:", "OSError")
+
+
+# D-73. Break the accelerator's first import after it has published Future.
+key = "asyncio.base_tasks"
+sys.modules[key] = object()
+try:
+    import _asyncio
+except AttributeError:
+    first = sys.modules["asyncio"].Future
+    del sys.modules[key]
+    import _asyncio
+
+
+class Loop:
+    def get_debug(self) -> bool:
+        return False
+
+
+# Keep both alive to observe distinct types, then give back just the old one.
+old = iter(first(loop=Loop()))
+new = iter(_asyncio.Future(loop=Loop()))
+print("Future iterators held together:", type(old) is not type(new))
+del old
+print("Future iterator after retry:", type(iter(_asyncio.Future(loop=Loop()))) is type(new))
+
+# D-76. With the family omitted, getsockname's error always escapes.
+import _socket
+
+a, b = _socket.socketpair()
+fd = a.fileno()
+a.close()
+b.close()
+try:
+    _socket.socket(fileno=fd)
+except PermissionError:
+    stage = "late"
+except OSError:
+    stage = "early"
+
+s = _socket.socket.__new__(_socket.socket)
+_socket.setdefaulttimeout(0)
+try:
+    s.__init__(_socket.AF_UNIX, _socket.SOCK_STREAM, 0, fd)
+except OSError:
+    print("socket init", stage, "failure:", s.fileno() == fd, s.fileno() == -1)
+finally:
+    _socket.setdefaulttimeout(None)
+    s.detach()

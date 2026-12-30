@@ -78,6 +78,11 @@ def main() -> int:
                     print(value)
         else:
             print(RULES[code].message)
+        if code == "D-78":
+            print("The check looks for __enter__/__exit__ and __aenter__/__aexit__ bindings in a class body. "
+                  "Assignments and decorators can install descriptors. It checks for a missing partner only with "
+                  "known bases. It cannot see methods installed after the class statement or by a metaclass, "
+                  "or the methods on an instance of an imported class.")
         if code == "D-33":
             print("Imports by a str subclass are not checked yet. They need the typed increment (also E-04).")
         if RULES[code].lint == "no" and RULES[code].message:
