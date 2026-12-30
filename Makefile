@@ -12,12 +12,12 @@ JOBS    ?= $(shell nproc 2>/dev/null || echo 4)
 export BELLA_JOBS ?= $(JOBS)
 XDIST    = $(shell $(PY) -c "import xdist" 2>/dev/null && echo "-n $(JOBS)")
 CHECKS   = lint test verify probes slice int-test float-diff object-test targets-check staging-check \
-           eval1-corpus eval2-corpus compiled-corpus targets-eval1 targets-eval2 targets-compiled
+           eval1-corpus eval2-corpus compiled-corpus targets-eval1 targets-eval2 targets-eval1-async targets-eval2-async targets-compiled
 
 .PHONY: help prune-builds test checks-rest selftest closure record verify check-conformance probes slice emitted-text int-test float-diff object-test \
         object-test-lockstep object-test-sanitized object-test-reentrancy targets-record targets-check targets-closure \
         staging-check eval1-corpus eval2-corpus compiled-corpus targets-eval1 targets-eval2 targets-compiled lint bella-lint check checks clean \
-        bench
+        targets-eval1-async targets-eval2-async bench
 
 help:
 	@echo "make test              pytest (refmodel, pipeline, validation, tools) + refmodel self-check"
@@ -31,7 +31,7 @@ help:
 	@echo "make int-test          differential test of runtime/include/bella/int.hpp vs CPython"
 	@echo "make float-diff        libstdc++ to_chars/from_chars vs CPython's float digits (FLOAT_CASES=3000000 on a GCC bump)"
 	@echo "make object-test       object.hpp against the reference model and CPython in lockstep (also under ASan/UBSan)"
-	@echo "make targets-record    record the six target programs under the pinned CPython -> targets/expected/"
+	@echo "make targets-record    record the target programs under the pinned CPython -> targets/expected/"
 	@echo "make targets-check     re-run the targets (two hash seeds) and compare; TARGET_RUNNER= for compiled binaries"
 	@echo "make staging-check     the staging prototype: dry-run determinism, the P1 corpus and targets under the replay"
 	@echo "make eval1-corpus      the conformance corpus under eval1: no case of conformance/eval1-baseline.txt may regress"
@@ -39,7 +39,9 @@ help:
 	@echo "make compiled-corpus   the corpus compiled through L2 into C++ (pipeline/build.py); conformance/evalc-baseline.txt"
 	@echo "make targets-eval1     the easy three under eval1, each with its whole closure lowered (the gates' second leg)"
 	@echo "make targets-eval2     the easy three through L2 under eval2, each with its whole closure"
-	@echo "make targets-compiled  the compiled binaries against the recordings (all six: gates 1a.1 to 1a.3, and the tricky three)"
+	@echo "make targets-eval1-async  both async targets under eval1 with closure locks and both hash seeds"
+	@echo "make targets-eval2-async  both async targets under eval2 with closure locks, both hash seeds and type checks"
+	@echo "make targets-compiled  the compiled binaries against the recordings (all eight: gates 1a.1 to 1a.3, the tricky three, the async gate's two)"
 	@echo "make targets-closure   each target's closure and the phase-1 increments -> targets/closure*"
 	@echo "make lint              ruff and mypy, and the dialect programs under strict mypy (keep them clean)"
 	@echo "make check             everything above (what CI runs): the closures, then the rest at once (JOBS=$(JOBS))"
@@ -81,7 +83,17 @@ targets-eval2:
 	BELLA_CHECK_TYPES=1 $(PY) targets/run_targets.py check --target cli_easy_slugs --target service_easy_tokens --target data_easy_sales \
 	  --runner "$(EVAL2_RUNNER)"
 
-# the compiled binaries (the gates' third leg): pipeline/build.py builds each driver once (cached) and runs it; all six targets
+# Allow for lowering the full asyncio closure on a shared runner (A212-11).
+ASYNC_TARGETS = --target async_easy_orders --target async_tricky_echo
+targets-eval1-async:
+	BELLA_TARGET_TIMEOUT=$(or $(BELLA_TARGET_TIMEOUT),3600) $(PY) targets/run_targets.py check $(ASYNC_TARGETS) \
+	  --runner "$(EVAL1_RUNNER)"
+
+targets-eval2-async:
+	BELLA_TARGET_TIMEOUT=$(or $(BELLA_TARGET_TIMEOUT),3600) BELLA_CHECK_TYPES=1 $(PY) targets/run_targets.py check $(ASYNC_TARGETS) \
+	  --runner "$(EVAL2_RUNNER)"
+
+# the compiled binaries (the gates' third leg): pipeline/build.py builds each driver once (cached) and runs it; all the targets
 # (the easy three by 2026-11-08; data_tricky_toml 2026-11-09, service_tricky_markdown and cli_tricky_check 2026-11-10)
 COMPILED_RUNNER = $(shell $(PY) -c "import sys; print(sys.executable)") -P $(CURDIR)/pipeline/build.py --run {driver} {argv}
 targets-compiled:

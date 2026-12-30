@@ -73,6 +73,30 @@
     "shim": 4
    },
    "errors": []
+  },
+  "async_easy_orders": {
+   "level": "easy",
+   "stage": "later",
+   "by_status": {
+    "compiled": 209,
+    "core": 18,
+    "mapped": 33,
+    "program": 1,
+    "shim": 6
+   },
+   "errors": []
+  },
+  "async_tricky_echo": {
+   "level": "tricky",
+   "stage": "later",
+   "by_status": {
+    "compiled": 205,
+    "core": 18,
+    "mapped": 32,
+    "program": 1,
+    "shim": 6
+   },
+   "errors": []
   }
  },
  "increments": {
@@ -688,18 +712,66 @@
    }
   },
   "later": {
-   "modules": 4,
+   "modules": 48,
    "by_status": {
-    "compiled": 4
+    "compiled": 42,
+    "mapped": 4,
+    "shim": 2
    },
-   "compiled_source_lines": 5744,
+   "compiled_source_lines": 24785,
    "list": {
+    "_asyncio": "mapped",
+    "_interpreters": "mapped",
+    "_queue": "mapped",
+    "_socket": "mapped",
+    "asyncio": "compiled",
+    "asyncio.base_events": "compiled",
+    "asyncio.base_futures": "compiled",
+    "asyncio.base_subprocess": "compiled",
+    "asyncio.base_tasks": "compiled",
+    "asyncio.constants": "compiled",
+    "asyncio.coroutines": "compiled",
+    "asyncio.events": "compiled",
+    "asyncio.exceptions": "compiled",
+    "asyncio.format_helpers": "compiled",
+    "asyncio.futures": "compiled",
+    "asyncio.graph": "compiled",
+    "asyncio.locks": "compiled",
+    "asyncio.log": "compiled",
+    "asyncio.mixins": "compiled",
+    "asyncio.protocols": "compiled",
+    "asyncio.queues": "compiled",
+    "asyncio.runners": "compiled",
+    "asyncio.selector_events": "compiled",
+    "asyncio.sslproto": "compiled",
+    "asyncio.staggered": "compiled",
+    "asyncio.streams": "compiled",
+    "asyncio.subprocess": "compiled",
+    "asyncio.taskgroups": "compiled",
+    "asyncio.tasks": "compiled",
+    "asyncio.threads": "compiled",
+    "asyncio.timeouts": "compiled",
+    "asyncio.transports": "compiled",
+    "asyncio.trsock": "compiled",
+    "asyncio.unix_events": "compiled",
+    "concurrent": "compiled",
+    "concurrent.futures": "compiled",
+    "concurrent.futures._base": "compiled",
+    "concurrent.futures.interpreter": "shim",
+    "concurrent.futures.process": "shim",
+    "concurrent.futures.thread": "compiled",
     "configparser": "compiled",
     "html": "compiled",
     "html.entities": "compiled",
-    "optparse": "compiled"
+    "logging": "compiled",
+    "optparse": "compiled",
+    "queue": "compiled",
+    "socket": "compiled",
+    "ssl": "compiled"
    },
    "targets": [
+    "async_easy_orders",
+    "async_tricky_echo",
     "cli_tricky_check",
     "data_tricky_toml",
     "service_tricky_markdown"

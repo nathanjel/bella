@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run the phase-0 target programs and compare them with their recorded output.
+"""Run the target programs and compare them with their recorded output.
 
     python3 targets/run_targets.py record            # under the pinned CPython: writes expected/
     python3 targets/run_targets.py check             # CPython again (determinism, second hash seed)
@@ -9,11 +9,12 @@
 Each target is a driver script plus fixed inputs (`targets.toml`); the observable is stdout,
 stderr and the exit status. Recording is authoritative only under the pinned interpreter
 (`bella.toml`); elsewhere `--allow-unpinned` records with a non-authoritative marker, as the
-conformance harness does. `check` runs every target under PYTHONHASHSEED=1 as well as 0, so a
+conformance harness does. On CPython, `check` runs every target under PYTHONHASHSEED=1 as well as 0, so a
 program whose output depends on hash order fails before the compiler ever sees it, and once more
 in the phase-1 configuration (the manifest's omissions and the codecs outside the phase-1 set
 blocked, as deviation D-20 is simulated) when the target belongs to phase 1: it must print the
-same there, since that is how phase 1 runs it. `check` compares bytes, and only against an authoritative recording made on the
+same there, since that is how phase 1 runs it. Custom runners use seed 0 and also seed 1 for
+targets with runner_both_seeds. `check` compares bytes against an authoritative recording on the
 pinned interpreter (`--allow-unpinned` relaxes that for development); each run has a time limit.
 """
 from __future__ import annotations
@@ -52,12 +53,14 @@ class Target(TypedDict):
     argv: list[str]
     packages: list[str]
     stressors: list[str]
+    runner_both_seeds: bool
 
 
 def load_targets() -> dict[str, Target]:
     data = tomllib.loads((HERE / "targets.toml").read_text(encoding="utf-8"))
     return {name: Target(kind=t["kind"], level=t["level"], stage=t["stage"], driver=t["driver"], argv=list(t["argv"]),
-                         packages=list(t["packages"]), stressors=list(t.get("stressors", []))) for name, t in data.items()}
+                         packages=list(t["packages"]), stressors=list(t.get("stressors", [])),
+                         runner_both_seeds=t.get("runner_both_seeds", False)) for name, t in data.items()}
 
 
 # seconds per run: a hung program, or a hung compiled binary, fails instead of blocking. A compiled runner's run includes
@@ -126,8 +129,11 @@ def check(args: argparse.Namespace) -> int:
     pinned = pinned_python()
     planned: list[tuple[str, Target, int, bool]] = []
     for name, spec in selected(args):
-        # CPython: two hash seeds, then the phase-1 configuration for a phase-1 target; a compiled runner: once
-        runs = [(0, False)] if args.runner else [(0, False), (1, False)] + ([(0, True)] if spec["stage"] != "later" else [])
+        runs = [(0, False)]
+        if not args.runner or spec["runner_both_seeds"]:
+            runs.append((1, False))
+        if not args.runner and spec["stage"] != "later":
+            runs.append((0, True))
         meta = json.loads((EXPECTED / f"{name}.json").read_text(encoding="utf-8"))
         if not (meta.get("authoritative") is True and meta.get("python") == pinned) and not args.allow_unpinned:
             # the oracle must be the reference interpreter's own recording (review 2026-11-01, A4-4)

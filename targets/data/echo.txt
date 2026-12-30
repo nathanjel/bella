@@ -1,0 +1,8 @@
+1 echo north
+7 echo south
+4 message after a complete header
+2 two bytes of the length
+9 café au lait
+3 last byte of the header
+5 finish the first stream
+8 cancel this request

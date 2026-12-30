@@ -5,7 +5,8 @@
                           [--nuitka PYTHON] [--out FILE] [--against FILE] [--allow-unpinned]
 
 What is measured. bench/rows.py's seven work rows, each timing its own work inside one process (the best of --repeat runs,
-so a start is not in it); a program that does nothing (bench/nothing.py) and the six target programs (targets/targets.toml),
+so a start is not in it); a program that does nothing (bench/nothing.py) and the target programs (targets/targets.toml: the six of phase 0
+and the async gate's two, which need the loopback interface),
 timed as whole processes from the outside (the best of --repeat processes). Every system's output is compared with
 CPython's, so a row that runs fast and wrong fails instead of being reported.
 

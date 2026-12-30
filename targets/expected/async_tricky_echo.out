@@ -1,0 +1,15 @@
+request=0 split=1 bytes=10 checksum=13412
+request=1 split=7 bytes=10 checksum=47430
+request=2 split=4 bytes=31 checksum=59708
+request=3 split=2 bytes=23 checksum=21352
+request=4 split=9 bytes=13 checksum=13966
+request=5 split=3 bytes=23 checksum=28226
+request=6 split=5 bytes=23 checksum=2573
+request=7 split=8 cancelled
+echoed=8 disconnected=True serving=False
+paused=True waiting=True peer_read=True low=True
+streams_closed=True
+handler_errors=0
+done=12/12 cancelled=1 pending=0
+closed=True ready=0 scheduled=0 executor=0
+fd_delta=0 unraisable=0 warnings=0

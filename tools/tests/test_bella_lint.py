@@ -429,7 +429,7 @@ def test_strict(tmp_path: Path) -> None:
 def test_programs() -> None:
     from tools.bella_lint.gate import check_programs
 
-    assert len(list((ROOT / "targets/drivers").glob("*.py"))) == 6
+    assert len(list((ROOT / "targets/drivers").glob("*.py"))) == 8   # the six of phase 0 and the async gate's two
     assert check_programs(ROOT) == 0
 
 

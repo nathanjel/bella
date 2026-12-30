@@ -1,0 +1,16 @@
+{"cents": 1165, "line": 1, "order": "A17"}
+{"cents": 599, "line": 2, "order": "B05"}
+{"cents": 1449, "line": 3, "order": "A18"}
+{"cents": 747, "line": 4, "order": "C41"}
+{"column": 28, "error": "invalid JSON", "line": 5}
+{"cents": 2395, "line": 6, "order": "A19"}
+{"cents": 0, "line": 7, "order": "D02"}
+{"cents": 131, "line": 8, "order": "C42"}
+{"cents": 1195, "line": 9, "order": "D03"}
+{"cents": 1647, "line": 10, "order": "A20"}
+{"cents": 749, "line": 11, "order": "C43"}
+{"cents": 885, "line": 12, "order": "D04"}
+handled=12 errors=1 workers=3 waited=True
+done=8/8 cancelled=0 pending=0
+closed=True ready=0 scheduled=0 executor=0
+fd_delta=0 unraisable=0 warnings=0

@@ -1,4 +1,4 @@
-# The six candidate target programs of phase 0 (docs/targets.md has the comparison and the
+# The phase-0 candidates and the async gate (docs/targets.md has the comparison and the
 # recommendation). `targets/run_targets.py` reads this file; every driver is run from the
 # `targets/` directory with PYTHONPATH=vendor, PYTHONHASHSEED=0, PYTHONUTF8=1.
 #
@@ -8,6 +8,7 @@
 #           the tricky three follow phase 1 (review log D-7, D-10; design section 11)
 # argv      arguments after the driver path
 # packages  vendored third-party packages the driver imports (under vendor/)
+# runner_both_seeds  also check seed 1 on Bella runners (async gate)
 # stressors the dialect features the program exercises, in the words of the spec's tier table
 
 [cli_easy_slugs]
@@ -87,6 +88,36 @@ stressors = [
   "name-mangled private attribute (self.__methods) and lambda *args, **kwargs closures",
   "html.escape and html._replace_charref (private stdlib function)",
   "31 classes, 33 decorators, generators",
+]
+
+[async_easy_orders]
+kind = "service"
+level = "easy"
+stage = "later"
+driver = "drivers/async_easy_orders.py"
+argv = ["data/orders.jsonl"]
+runner_both_seeds = true
+packages = []
+stressors = [
+  "TaskGroup with bounded request and reply queues",
+  "per-request ContextVar across awaits",
+  "JSONDecodeError recovery and ordered replies",
+  "Runner shutdown, task accounting and resource checks",
+]
+
+[async_tricky_echo]
+kind = "service"
+level = "tricky"
+stage = "later"
+driver = "drivers/async_tricky_echo.py"
+argv = ["data/echo.txt"]
+runner_both_seeds = true
+packages = []
+stressors = [
+  "two concurrent TCP streams on IPv4 loopback",
+  "split network-order lengths and payloads, readexactly and drain",
+  "Event-coordinated cancellation and peer EOF",
+  "ordered checksums and shutdown accounting",
 ]
 
 # Per-target closure declarations (tools/closure.py --target NAME), for the program's own

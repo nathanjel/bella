@@ -77,6 +77,8 @@ make eval2-corpus       the corpus through L2 (to-anf, lifetimes, wf2) under eva
 make compiled-corpus    the corpus compiled through L2 into C++ (pipeline/build.py); conformance/evalc-baseline.txt
 make targets-eval1      the easy three under eval1 with their whole closures lowered (the gates' second leg)
 make targets-eval2      the easy three through L2 under eval2, each with its whole closure
+make targets-eval1-async  both async targets under eval1 with closure locks and both hash seeds
+make targets-eval2-async  both async targets under eval2 with closure locks, both hash seeds and type checks
 make bella-lint         check case declarations and target drivers with the dialect linter
 make lint               ruff and mypy, both clean; dialect programs and target drivers under strict mypy
 make bench              phase 2's benchmark set vs the boxed baseline at phase 1's close (not in check; noisy on a
