@@ -157,5 +157,6 @@ RULES = {
     "D-78": Rule("yes", "A context manager with a possible descriptor or only one member of a pair",
                  "With and async with look up the entry method before the exit method in a compiled program. "
                  "CPython looks up the exit method first. A descriptor or missing method can expose the order."),
+    "D-79": Rule("no", "The names present in a library module or on a built-in type at run time"),
     "D-80": Rule("no", "Non-class information passed to isinstance or issubclass depends on runtime values and check hooks"),
 }

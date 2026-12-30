@@ -1,0 +1,113 @@
+FrameLocalsProxy:__contains__	library/collections.abc.rst:154 peps/pep-0667.rst:156
+FrameLocalsProxy:__delitem__	peps/pep-0667.rst:177 reference/datamodel.rst:3329
+FrameLocalsProxy:__doc__	tracked
+FrameLocalsProxy:__eq__	library/collections.abc.rst:155 peps/pep-0667.rst:156
+FrameLocalsProxy:__ge__	tracked
+FrameLocalsProxy:__getitem__	library/collections.abc.rst:154 peps/pep-0667.rst:156
+FrameLocalsProxy:__gt__	tracked
+FrameLocalsProxy:__hash__	tracked
+FrameLocalsProxy:__ior__	tracked
+FrameLocalsProxy:__iter__	library/collections.abc.rst:155 peps/pep-0667.rst:156
+FrameLocalsProxy:__le__	tracked
+FrameLocalsProxy:__len__	library/collections.abc.rst:156 peps/pep-0667.rst:156
+FrameLocalsProxy:__lt__	tracked
+FrameLocalsProxy:__ne__	library/collections.abc.rst:155 peps/pep-0667.rst:156
+FrameLocalsProxy:__new__	tracked
+FrameLocalsProxy:__or__	tracked
+FrameLocalsProxy:__repr__	tracked
+FrameLocalsProxy:__reversed__	tracked
+FrameLocalsProxy:__ror__	tracked
+FrameLocalsProxy:__setitem__	peps/pep-0667.rst:159 reference/datamodel.rst:3320
+FrameLocalsProxy:copy	peps/pep-0667.rst:191
+FrameLocalsProxy:get	library/collections.abc.rst:155 peps/pep-0667.rst:156
+FrameLocalsProxy:items	library/collections.abc.rst:154 peps/pep-0667.rst:156
+FrameLocalsProxy:keys	library/collections.abc.rst:154 peps/pep-0667.rst:156
+FrameLocalsProxy:pop	peps/pep-0667.rst:177
+FrameLocalsProxy:setdefault	peps/pep-0667.rst:161
+FrameLocalsProxy:update	peps/pep-0667.rst:162
+FrameLocalsProxy:values	library/collections.abc.rst:154 peps/pep-0667.rst:156
+_thread._ExceptHookArgs:__match_args__	tracked
+_thread._ExceptHookArgs:__reduce__	tracked
+_thread._ExceptHookArgs:__replace__	tracked
+_thread._ExceptHookArgs:__repr__	tracked
+_thread._ExceptHookArgs:exc_traceback	library/threading.rst:143
+_thread._ExceptHookArgs:exc_type	library/threading.rst:141
+_thread._ExceptHookArgs:exc_value	library/threading.rst:142
+_thread._ExceptHookArgs:n_fields	tracked
+_thread._ExceptHookArgs:n_sequence_fields	tracked
+_thread._ExceptHookArgs:n_unnamed_fields	tracked
+_thread._ExceptHookArgs:thread	library/threading.rst:144
+asyncio.sslproto:SSLAgainErrors	tracked
+builtins:copyright	builtins/constants.rst:113
+builtins:credits	builtins/constants.rst:114
+builtins:exit	builtins/constants.rst:98
+builtins:help	builtins/constants.rst:105
+builtins:license	builtins/constants.rst:119
+builtins:quit	builtins/constants.rst:97
+bytearray:__alloc__	tracked
+code:__new__	tracked
+code:__replace__	tracked
+code:_co_code_adaptive	tracked
+code:_varname_from_oparg	tracked
+code:co_branches	tracked
+code:co_code	reference/datamodel.rst:1543
+code:co_consts	reference/datamodel.rst:1547
+code:co_exceptiontable	tracked
+code:co_lines	reference/datamodel.rst:1637
+code:co_linetable	reference/datamodel.rst:1561
+code:co_names	reference/datamodel.rst:1551
+code:co_positions	reference/datamodel.rst:1604
+code:co_stacksize	reference/datamodel.rst:1571
+frame:__repr__	tracked
+frame:clear	reference/datamodel.rst:1780
+frame:f_back	reference/datamodel.rst:1706
+frame:f_builtins	reference/datamodel.rst:1728
+frame:f_code	reference/datamodel.rst:1710
+frame:f_generator	reference/datamodel.rst:1737
+frame:f_globals	reference/datamodel.rst:1724
+frame:f_lasti	reference/datamodel.rst:1732
+frame:f_lineno	reference/datamodel.rst:1769
+frame:f_locals	reference/datamodel.rst:1715
+frame:f_trace	reference/datamodel.rst:1754
+frame:f_trace_lines	reference/datamodel.rst:1759
+frame:f_trace_opcodes	reference/datamodel.rst:1763
+function:__new__	tracked
+functools.partial:__vectorcalloffset__	tracked
+generator:gi_frame	library/inspect.rst:245
+hashlib:pbkdf2_hmac	library/hashlib.rst:326
+hashlib:scrypt	library/hashlib.rst:360
+operator.attrgetter:__vectorcalloffset__	tracked
+operator.itemgetter:__vectorcalloffset__	tracked
+operator.methodcaller:__vectorcalloffset__	tracked
+sys:__interactivehook__	library/sys.rst:1333
+sys:_baserepl	tracked
+sys:_clear_internal_caches	library/sys.rst:246
+sys:_clear_type_cache	library/sys.rst:234
+sys:_current_frames	library/sys.rst:254
+sys:_debugmallocstats	library/sys.rst:322
+sys:_dump_tracelets	tracked
+sys:_is_immortal	library/sys.rst:1454
+sys:_is_interned	library/sys.rst:1472
+sys:_setprofileallthreads	tracked
+sys:_settraceallthreads	tracked
+sys:activate_stack_trampoline	library/sys.rst:2066
+sys:addaudithook	library/sys.rst:73
+sys:call_tracing	library/sys.rst:218
+sys:deactivate_stack_trampoline	library/sys.rst:2082
+sys:getallocatedblocks	library/sys.rst:815
+sys:getprofile	library/sys.rst:1069
+sys:getrefcount	library/sys.rst:949
+sys:gettrace	library/sys.rst:1078
+sys:getunicodeinternedsize	library/sys.rst:830
+sys:is_remote_debug_enabled	tracked
+sys:is_stack_trampoline_active	library/sys.rst:2092
+sys:lazy_modules	library/sys.rst:1493
+sys:monitoring	library/sys.rst:2410
+sys:path_hooks	library/sys.rst:1628
+sys:remote_exec	library/sys.rst:2101
+sys:set_lazy_imports	library/sys.rst:1786
+sys:set_lazy_imports_filter	library/sys.rst:1808
+sys:setprofile	library/sys.rst:1840
+sys:settrace	library/sys.rst:1923
+traceback:tb_frame	reference/datamodel.rst:1850
+traceback:tb_lasti	reference/datamodel.rst:1861

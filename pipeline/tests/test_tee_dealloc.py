@@ -13,9 +13,8 @@ Run under pytest or directly: python3 -m pipeline.tests.test_tee_dealloc
 """
 from __future__ import annotations
 
-from pathlib import Path
-
 from pipeline.tests.test_review_2026_11_19 import same
+from tools.missing_names import SURPLUS, table
 
 PROGRAM = r'''
 import copy
@@ -98,12 +97,14 @@ def test_a_tees_links_go_in_cpythons_order() -> None:
     same(PROGRAM)
 
 
-def test_no_name_beyond_cpythons_is_listed() -> None:
-    surplus = Path(__file__).resolve().parent.parent.parent / "conformance" / "names-surplus.txt"
-    assert surplus.read_text(encoding="utf-8").split() == []
+def test_no_native_name_beyond_cpythons_is_listed() -> None:
+    # RL-731 covers every module and type of the native table. The shared list now also holds shim globals.
+    scopes = table()
+    assert "itertools._tee_dataobject" in scopes
+    assert [row for row in SURPLUS.read_text(encoding="utf-8").split() if row.partition(":")[0] in scopes] == []
 
 
 if __name__ == "__main__":
-    test_no_name_beyond_cpythons_is_listed()
+    test_no_native_name_beyond_cpythons_is_listed()
     test_a_tees_links_go_in_cpythons_order()
     print("ok")

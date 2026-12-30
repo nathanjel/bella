@@ -21,6 +21,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from pipeline.build import build
+from tools.missing_names import table
 
 ROOT = Path(__file__).resolve().parents[2]
 GETTERS = ("functools.partial", "operator.attrgetter", "operator.itemgetter", "operator.methodcaller")
@@ -84,7 +85,10 @@ NOT_YET = "(CPython has it; the runtime does not yet)"
 
 def rows() -> list[str]:
     lines = (ROOT / "conformance" / "names-baseline.txt").read_text(encoding="utf-8").splitlines()
-    return [line for line in lines if line.split(":", 1)[0] in SCOPES]
+    # The six site additions are reporting-only absences, outside the native lookup table.
+    builtins = table()["builtins"]
+    return [line for line in lines if line.split(":", 1)[0] in SCOPES
+            and (not line.startswith("builtins:") or line.partition(":")[2] in builtins)]
 
 
 def test_each_name_stops_with_its_exclusions_words() -> None:

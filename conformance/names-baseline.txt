@@ -37,6 +37,13 @@ _thread._ExceptHookArgs:n_fields
 _thread._ExceptHookArgs:n_sequence_fields
 _thread._ExceptHookArgs:n_unnamed_fields
 _thread._ExceptHookArgs:thread
+asyncio.sslproto:SSLAgainErrors
+builtins:copyright
+builtins:credits
+builtins:exit
+builtins:help
+builtins:license
+builtins:quit
 bytearray:__alloc__
 code:__new__
 code:__replace__
@@ -67,6 +74,8 @@ frame:f_trace_opcodes
 function:__new__
 functools.partial:__vectorcalloffset__
 generator:gi_frame
+hashlib:pbkdf2_hmac
+hashlib:scrypt
 operator.attrgetter:__vectorcalloffset__
 operator.itemgetter:__vectorcalloffset__
 operator.methodcaller:__vectorcalloffset__

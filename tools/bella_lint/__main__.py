@@ -61,7 +61,7 @@ def policy(directory: Path) -> tuple[set[str] | None, frozenset[str], bool]:
 
 def main() -> int:
     parser = argparse.ArgumentParser(prog="bella-lint", description=__doc__)
-    parser.add_argument("--explain", choices=RULES.keys(), metavar="ID")
+    parser.add_argument("--explain", choices=sorted(RULES.keys() | REGISTER.keys()), metavar="ID")
     for option in ("--select", "--ignore"):
         parser.add_argument(option, action="append", metavar="ID[,ID...]")
     parser.add_argument("--strict-types", action=argparse.BooleanOptionalAction, help="also check the dialect contract with mypy")
@@ -85,7 +85,7 @@ def main() -> int:
                   "or the methods on an instance of an imported class.")
         if code == "D-33":
             print("Imports by a str subclass are not checked yet. They need the typed increment (also E-04).")
-        if RULES[code].lint == "no" and RULES[code].message:
+        if code in RULES and RULES[code].lint == "no" and RULES[code].message:
             print("Partial syntax check only.", RULES[code].pattern)
         return 0
     if not args.files:

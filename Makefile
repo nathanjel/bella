@@ -14,7 +14,7 @@ XDIST    = $(shell $(PY) -c "import xdist" 2>/dev/null && echo "-n $(JOBS)")
 CHECKS   = lint test verify probes slice int-test float-diff object-test targets-check staging-check \
            eval1-corpus eval2-corpus compiled-corpus targets-eval1 targets-eval2 targets-eval1-async targets-eval2-async targets-compiled
 
-.PHONY: help prune-builds test checks-rest selftest closure record verify check-conformance probes slice emitted-text int-test float-diff object-test \
+.PHONY: conformance-tables help prune-builds test checks-rest selftest closure record verify check-conformance probes slice emitted-text int-test float-diff object-test \
         object-test-lockstep object-test-sanitized object-test-reentrancy targets-record targets-check targets-closure \
         staging-check eval1-corpus eval2-corpus compiled-corpus targets-eval1 targets-eval2 targets-compiled lint bella-lint check checks clean \
         targets-eval1-async targets-eval2-async bench
@@ -23,6 +23,7 @@ help:
 	@echo "make test              pytest (refmodel, pipeline, validation, tools) + refmodel self-check"
 	@echo "make closure           phase-1 import closure vs manifest.toml  -> closure.lock.json"
 	@echo "make record            record conformance expectations under the pinned CPython"
+	@echo "make conformance-tables  regenerate the conformance tables in docs/"
 	@echo "make verify            the pinned CPython must reproduce every recorded expectation"
 	@echo "make check-conformance run the corpus through RUNNER and compare with expected/"
 	@echo "make probes            compile the C++26 feature probes       -> toolchain-probes.md"
@@ -113,7 +114,11 @@ staging-check:
 record:
 	$(PY) conformance/harness.py record
 
+conformance-tables:
+	$(PY) tools/render_conformance.py
+
 verify:
+	$(PY) tools/render_conformance.py --check
 	$(PY) conformance/harness.py verify
 	$(PY) tools/cpython_names.py --check
 	$(PY) tools/opcode_tables.py --check
