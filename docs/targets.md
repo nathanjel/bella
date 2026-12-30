@@ -41,8 +41,9 @@ the manifest as closed on it (175 modules):*
 
 ## 1. Recommendation
 
-Six programs, two per shape, all under `targets/`. The **first attempt is the easy three**, in
-this order; the tricky three follow phase 1 (review log D-7).
+Six programs, two per shape, were chosen for the first compilation attempt, all under `targets/`.
+The **first attempt is the easy three**, in this order; the tricky three follow phase 1 (review log
+D-7). The two targets of the `async` gate (2026-12-30) are sections 2.7 and 2.8, eight programs in all.
 
 | Order | Target | Shape | Library | Why this one |
 | --- | --- | --- | --- | --- |
@@ -58,11 +59,14 @@ If only one program can be taken through end to end for Gate 0, it is `cli_easy_
 
 What was changed to make the programs deterministic and dependency-closed is in section 3; the
 decisions this work surfaced are in section 5. Every program prints the same bytes under
-`PYTHONHASHSEED=0` and `1`; their recordings are under `targets/expected/` (first recorded on
+`PYTHONHASHSEED=0` and `1`; their recordings are under `targets/expected/` (those of the first six first recorded on
 CPython 3.13.18, non-authoritative; recorded again on the pinned 3.15.2 on 2026-11-01, with
 identical output).
 
-## 2. The six programs
+## 2. The programs
+
+The table and the two paragraphs under it are of the six programs of
+2026-11-01; the `async` gate's two, which use the standard library only, are sections 2.7 and 2.8.
 
 | Target | Driver | Library (commit, date) | Vendored lines | stdlib modules (pure-Python lines) | Outside the manifest | Dialect profile (`score_candidate`) |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -222,6 +226,51 @@ What makes it tricky, all live:
   may reach into stdlib privates; the manifest compiles `html` whole.
 * `mistune.directives` (the one `ABCMeta` metaclass) is never imported by this program.
 
+### 2.7 `async_easy_orders` — total a batch of orders with a pool of tasks
+
+Added with the `async` gate (published 2026-12-30). Reads `data/orders.jsonl`, one order a line;
+three tasks in a `TaskGroup` take requests from a queue of capacity two and put replies into
+another, and a collector prints one reply for every input line in the input's order, the invalid
+fifth line included (`JSONDecodeError`, its line and column). The request's line number is a
+`ContextVar` read across awaits.
+
+Exercises: `asyncio.Runner`, `TaskGroup`, bounded `asyncio.Queue` with `task_done` and `join`,
+`sleep(0)`, `contextvars`, `json`. After the shutdown the driver reports its tasks, the loop's
+queues, open descriptors (Linux `/proc/self/fd`), unraisable errors, warnings and calls of
+`run_in_executor`, which it refuses.
+
+Closure (`targets/closure-summary.json`): 267 modules — 209 compiled, 33 mapped, 18 core,
+6 shims and the program.
+
+What had to change: nothing in the runtime; the program agreed with CPython on `eval1`, `eval2`
+with checked types and compiled in the step's runs. The runner gained `runner_both_seeds`, so
+that `check --runner` uses seeds 0 and 1, and the Makefile the goals `targets-eval1-async` and
+`targets-eval2-async`. The review's two observations the program cannot make, a `join` seen to
+wait and a producer seen to suspend at a full queue, are in `pipeline/tests/test_async_gate.py`.
+
+### 2.8 `async_tricky_echo` — a framed echo service with two concurrent streams
+
+Added with the `async` gate (published 2026-12-30). A server on `127.0.0.1` port zero and two
+clients in one program. A client sends a one-byte stream number, then frames of a four-byte
+network-order length and a payload; `data/echo.txt` gives each request's cut position and text,
+the even and odd lines going to different streams. Each first fragment is acknowledged before the
+rest is sent, and the last request is cancelled while it waits for its reply. One further frame of
+512 KiB is sent while the server's reading is paused, with small socket buffers and explicit
+watermarks, so that `drain` waits and resumes.
+
+Exercises: `start_server` and `open_connection`, `readexactly`, `drain`, `wait_closed`,
+`asyncio.Event`, `TaskGroup`, cancellation and the peer's end of file, `struct`, `socket`
+options; a watchdog of 180 s fails the run. It reports the same shutdown accounting as 2.7, and
+whether the streams closed and how many handler errors there were.
+
+Closure: 262 modules — 205 compiled, 32 mapped, 18 core, 6 shims and the program.
+
+What had to change: nothing in the runtime. The first version's `drain` never waited, and a
+`wait_closed` returning at once or a dropped handler exception would have passed (review A212);
+the paused frame and the two printed lines repair that. The pressure lines depend on the host
+honouring the two small buffer sizes (review A218). Under `eval2` with type checks the run is
+long (558.82 s in the review), and the evaluator goals allow 3600 s for a program.
+
 ## 3. What had to change, and what was rejected
 
 Changes to make the six closed and deterministic:
@@ -230,8 +279,8 @@ Changes to make the six closed and deterministic:
 * humanize: added the generated `_version.py`.
 * itsdangerous: clock injected into the signer; requests carry `advance`.
 * All drivers: inputs are files in `targets/data/`, outputs are stdout + exit status, no
-  wall-clock, no randomness, no network, no environment reads beyond what argparse does
-  (`COLUMNS` is pinned by the harness).
+  time-dependent output, no randomness, no network except the echo target's loopback connections,
+  no environment reads beyond what argparse does (`COLUMNS` is pinned by the harness).
 
 Rejected candidates, with the construct that decided it (all read in the sources):
 

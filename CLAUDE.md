@@ -67,7 +67,7 @@ make int-test           int.hpp vs CPython with UBSan
 make float-diff         libstdc++'s float digits (to_chars/from_chars) vs CPython; FLOAT_CASES=3000000 on a GCC bump
 make object-test        runtime/include/bella/object.hpp vs the reference model and CPython in lockstep (and under ASan/UBSan)
 make probes             C++26 feature report for the toolchain in use
-make targets-record     record the six target programs (pinned CPython); make targets-check compares
+make targets-record     record the target programs (pinned CPython); make targets-check compares
 make targets-closure    each target's closure and the phase-1 increments (targets/closure-summary.json)
 make staging-check      the staging prototype (docs/staging.md): the P1 corpus and targets with no exec
 make eval1-corpus       the conformance corpus under eval1 (pipeline/l1/run.py); no case of
@@ -84,7 +84,8 @@ make lint               ruff and mypy, both clean; dialect programs and target d
 make bench              phase 2's benchmark set vs the boxed baseline at phase 1's close (not in check; noisy on a
                         shared host); BENCH_SYSTEMS=cpython,compiled,nuitka adds Nuitka as a reference
 make check              closure, targets-closure, lint, test, verify, probes, slice, int-test, float-diff, object-test, targets-check,
-                        staging-check, eval1-corpus, eval2-corpus, compiled-corpus, targets-eval1, targets-eval2 (CI)
+                        staging-check, eval1-corpus, eval2-corpus, compiled-corpus, targets-eval1, targets-eval2,
+                        targets-eval1-async, targets-eval2-async (CI)
 make checks             the same without the two closure steps
 make checks-rest        the checks but the tests and the compiled corpus (CI's third part; `BELLA_TEST_SHARD=k/n make test`
                         runs the k-th of n parts of the test files)
