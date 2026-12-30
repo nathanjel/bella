@@ -32,6 +32,7 @@ C-3-111_calls_cpython_specialises_in_a_typed_body.py
 C-3-113_a_special_method_whose_descriptor_goes_while_it_is_bound.py
 C-3-11_class_attribute_becomes_descriptor.py
 C-3-12_dead_class_cache_entries.py
+C-3-13_annotations_at_runtime.py
 C-3-14_comprehension_unpacking.py
 C-3-15_generator_close_and_throw.py
 C-3-16_except_star.py
@@ -53,6 +54,8 @@ C-3-127_async_define.py
 C-3-128_await_a_token.py
 C-3-129_throw_and_close_into_delegation.py
 C-3-20_copy_protocol.py
+C-3-21_annotate_formats.py
+C-3-22_forwardref_unbound_name.py
 C-3-24_signatures_at_runtime.py
 C-3-25_calls_and_parameters.py
 C-3-26_function_objects.py
@@ -91,7 +94,9 @@ C-3-60_a_class_has_thirty_places.py
 C-3-61_the_lines_of_a_with_statement.py
 C-3-63_subclasses_of_set_and_frozenset.py
 C-3-64_subclasses_of_bytes_and_bytearray.py
+C-3-65_typing_class_syntax_entry_points.py
 C-3-66_match_runtime_half.py
+C-3-67_annotationlib_frames.py
 C-3-68_mro_and_bases_objects.py
 C-3-69_the_callables_own_slots.py
 C-3-71_the_iterators_own_methods.py
@@ -115,12 +120,18 @@ C-3-95_a_name_gone_and_a_nested_check.py
 C-3-96_the_containers_repr.py
 C-3-97_plain_missing_names.py
 C-3-98_operator_turns.py
+C-3-99_class_making_order.py
 C-3-130_async_with.py
 C-3-131_async_for.py
 C-3-132_async_generator.py
 C-3-133_async_generator_close.py
 C-3-134_async_genexpr.py
 C-3-135_async_comprehensions.py
+C-3-136_call_after_a_conditional.py
+C-3-137_a_global_declaration_over_nested_scopes.py
+C-3-138_lines_of_decisions_and_class_exits.py
+C-3-140_source_encoding.py
+C-3-141_patterns_meet_instances_of_every_kind.py
 C-6-01_int_exactness.py
 C-6-02_float_int_exact_comparison.py
 C-6-03_container_order.py
@@ -303,6 +314,7 @@ C-8-14_a_modules_name_deleted.py
 C-8-16_the_variables_a_program_reads_at_its_start.py
 C-8-17_the_encoding_of_the_standard_streams.py
 C-8-20_data_deeper_than_the_native_stack.py
+C-8-24_a_programs_own_staged_texts.py
 C-8-25_the_lazy_imports_mode_read.py
 C-8-26_genericpath_imported_before_os.py
 C-8-28_an_allocation_the_host_cannot_give.py

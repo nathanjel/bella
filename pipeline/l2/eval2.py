@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import ast
 import builtins
+from builtins import compile  # the host's own, whatever a program stores in builtins
 import contextlib
 import gc
 import operator
@@ -33,6 +34,7 @@ import string.templatelib as templatelib
 import inspect
 import sys
 import types
+import weakref
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
@@ -44,6 +46,7 @@ from pipeline.l1.staged import flags_of
 from pipeline.l2 import grammar as G
 from pipeline.l2.resolve import moved_on_use, synthetic_unwind
 from pipeline.l2.wf import _operands, _statement_lists
+from pipeline.staging import annotate_rt
 from pipeline.typevocab import admits
 
 # the oracle's types checked (phase 2's C1, the author's 4 A+C): with BELLA_CHECK_TYPES=1 every value a temporary with a type is
@@ -68,6 +71,8 @@ _CMP = {"<": "<", "<=": "<=", "==": "==", "!=": "!=", ">": ">", ">=": ">=", "in"
 # the program reached them (review 2026-11-02, A8-7); globals() needs nothing, the generated
 # functions' globals being the module's own
 _HOST_STATE = (builtins.locals, builtins.vars, builtins.dir, builtins.eval, builtins.exec, builtins.compile)
+_FACTORY_PARAMS = ", ".join(RESERVED + n for n in ("R", "codes", "END", "locals_", "K", "BE",
+                                                   *(f"h{i}" for i in range(len(_HOST_STATE)))))
 _IMPLEMENTATION = frozenset({__file__, E1.__file__})
 
 
@@ -107,7 +112,7 @@ class _Runtime:
 
     @staticmethod
     def refusing() -> bool:
-        return isinstance(sys.exception(), Refused)
+        return issubclass(type(sys.exception()), Refused)
 
     NULL = E1.NULL                               # LOAD_ATTR's method form: no object to give first
     load_method = staticmethod(E1.load_method)
@@ -155,6 +160,8 @@ class _Runtime:
         self.interp = interp
         self.G = g
         self.suspension_codes: dict[int, types.CodeType] = {}
+        self.annotation_codes: dict[int, types.CodeType] = {}
+        self.factory_args: tuple[Any, ...] = ()
         self.B = interp.builtins
         self.frame_ns: Any = g                   # the module frame's mapping (run_code sets it): a text's locals, else the globals
 
@@ -278,24 +285,23 @@ class _Runtime:
     def set_update(target: Any, value: Any) -> None:
         target.update(value)
 
-    @staticmethod
-    def dict_merge(target: dict[str, Any], m: Any, fn: Any) -> None:
-        """DICT_MERGE, with _PyEval_FormatKwargsError's errors (as eval1's `arguments`)."""
-        failure: TypeError | None = None
-        dupkey: tuple[Any] | None = None
-        try:
-            dupkey = E1._dict_merge(target, m)
-        except AttributeError:
-            if hasattr(m, "keys"):
-                raise
-            failure = TypeError(f"Value after ** must be a mapping, not {E1._fully_qualified(type(m))}")
-        if failure is not None:
-            raise failure
-        if dupkey is not None:
-            raise TypeError(f"{E1._function_str(fn)} got multiple values for keyword argument '{dupkey[0]}'")
+    dict_merge = staticmethod(E1._dict_merge)
 
     def make(self, fn: Any, code: G.Code, defaults: Any, kwdefaults: Any, annotate: Any, flags: int = 0) -> Any:
         """MAKE_FUNCTION's attributes on the host function the nested def made."""
+        if code.annotation:
+            # One code object per definition in this module, as for suspensions.
+            # Only the prologue emits a literal Ellipsis. Program ellipses
+            # come from the factory's constants table (_Translator.atom).
+            if id(code) not in self.annotation_codes:
+                # The interpreter itself owns the prelude functions, so
+                # their annotation constants must not own it in turn.
+                helper = any(self.G is g for g in self.interp.helper_globals)
+                interp = weakref.ref(self.interp) if helper else self.interp
+                factory = _AnnotationFactory(interp, self.factory_args, id(self.G))
+                consts = tuple(factory if c is Ellipsis else c for c in fn.__code__.co_consts)
+                self.annotation_codes[id(code)] = fn.__code__.replace(co_consts=consts)
+            fn.__code__ = self.annotation_codes[id(code)]
         if code.kind == "coroutine" and not inspect.iscoroutinefunction(fn):
             if id(code) not in self.suspension_codes:
                 params = tuple((p.name, p.kind) for p in code.params)
@@ -438,14 +444,55 @@ class _Runtime:
                 tb = nxt
             todo += [E1.exception_context(e), E1.exception_cause(e)]
 
-    @staticmethod
-    def call_args_tuple(value: Any) -> builtins.tuple[Any, ...]:
-        """_MAKE_CALLARGS_A_TUPLE: _Py_Check_ArgsIterable, then PySequence_Tuple."""
-        if type(value) is builtins.tuple:
-            return value
-        if getattr(type(value), "__iter__", None) is None and not E1._is_sequence(value):
-            raise TypeError(f"Value after * must be an iterable, not {E1._tp_name(type(value))}")
-        return builtins.tuple(value)
+def _pep695(kind: str, args: tuple[Any, ...], g: dict[str, Any]) -> Any:
+    """Let CPython make the PEP 695 objects, as in eval1. For a lazy
+    expression use the translated function's code and closure directly:
+    annotationlib replays that code with other globals and cells. A call
+    through a global thunk would stringify the call itself."""
+    text, *thunks = args
+    if not thunks:
+        return E1._pep695(kind, list(args), g.get("__name__", "__main__"))
+    alias = kind == "typealias"
+    result = text.split()[1].split("[")[0] if alias else "__bella_tp__"
+
+    # Have the host compiler emit MAKE_FUNCTION with exactly the closure
+    # needed by each thunk. Distinct slots keep a type parameter from
+    # shadowing an outer name. The factory gets the live cells, including
+    # any still empty at the definition.
+    cells: dict[str, types.CellType] = {}
+    codes: dict[str, types.CodeType] = {}
+    prefix = RESERVED + "lazy"
+    while prefix in text:
+        prefix += "_"
+    for i, fn in enumerate(thunks, start=-1 if alias else 0):
+        key = "v" if i == -1 else str(i)
+        marker = f"{prefix}{key}"
+        codes[marker] = fn.__code__
+        slots = [f"{marker}_{n}" for n in fn.__code__.co_freevars]
+        cells.update(zip(slots, fn.__closure__ or (), strict=True))
+        text = text.replace(f"__bella_{key}__()", f"{marker}({', '.join(slots)})")
+    source = f"def outer({', '.join(cells)}):\n def make():\n  {E1.generic_source(text)}\n  return {E1.host_name(result)}\n"
+    with quiet_compile():
+        module = compile(source, "<generic>", "exec", dont_inherit=True)
+    outer, = (c for c in module.co_consts if isinstance(c, types.CodeType))
+    factory, = (c for c in outer.co_consts if isinstance(c, types.CodeType))
+
+    def install(code: types.CodeType) -> types.CodeType:
+        if code.co_varnames[:1] == (".format",):
+            marker, = code.co_names
+            thunk = codes.pop(marker)
+            if code.co_freevars != tuple(f"{marker}_{n}" for n in thunk.co_freevars):
+                raise SlotMismatch(f"{thunk.co_qualname}: wrong closure for its evaluate function")
+            return thunk
+        return code.replace(co_consts=tuple(install(c) if isinstance(c, types.CodeType) else c for c in code.co_consts))
+
+    factory = install(factory)
+    assert not codes
+    closure = tuple(cells[n] for n in factory.co_freevars)
+    made = types.FunctionType(factory, g, closure=closure)()
+    if kind == "generic_class":
+        return made.__type_params__, made.__orig_bases__[0]
+    return made if alias else made.__type_params__
 
 
 # ---- the translation -----------------------------------------------------------------------------
@@ -460,6 +507,33 @@ class _Out:
         self.linemap.append(line)
 
 
+@dataclass(eq=False)
+class _AnnotationFactory:
+    """Code constants are invisible to cyclic GC on the pinned host. Keeping
+    the module runtime here would root its globals and its own code cache.
+    Bind the globals of each call, including annotationlib's replacements.
+    """
+    interp: Interpreter | weakref.ReferenceType[Interpreter]
+    args: tuple[Any, ...]
+    globals_id: int
+
+    def for_annotation(self, namespace: dict[str, Any]) -> tuple[Any, ...]:
+        # The original function holds its globals throughout a replay.
+        cls = _Runtime if id(namespace) == self.globals_id else _AnnotationRuntime
+        interp = self.interp() if isinstance(self.interp, weakref.ReferenceType) else self.interp
+        assert interp is not None  # prelude functions run under their owning interpreter
+        runtime = cls(interp, namespace)
+        runtime.factory_args = self.args
+        return (runtime, *self.args)
+
+
+class _AnnotationRuntime(_Runtime):
+    """LOAD_GLOBAL on annotationlib's dict subclass must call __missing__."""
+
+    def lg(self, name: str) -> Any:
+        return annotate_rt.load_global(self.G, annotate_rt.builtins_of(self.G), name)
+
+
 class _Translator:
     def __init__(self, refused: dict[str, str] | None = None, audit: bool = False) -> None:
         self.audit = audit                     # the checking mode: every release audited
@@ -471,6 +545,7 @@ class _Translator:
         self.nest: list[G.Code] = []           # the codes whose bodies are being emitted, outermost first
         self.consts: list[Any] = []            # constants with no literal spelling (inf, frozenset)
         self.hidden: frozenset[str] = frozenset()
+        self.exit_lines: tuple[int, ...] = ()
         self.k = 0
 
     def fresh(self, prefix: str) -> str:
@@ -505,9 +580,9 @@ class _Translator:
 
     def load(self, r: G.NameRef) -> str:
         if r.kind == "free" and self._frame_owns(r.id):
-            return f"{RESERVED}R.lfl(lambda: {r.id}, {r.id!r})"
+            return f"{RESERVED}R.lfl(lambda: {E1.host_name(r.id)}, {r.id!r})"
         if r.kind in ("local", "cell", "free"):
-            return r.id
+            return E1.host_name(r.id)
         if r.kind == "global":
             return f"{RESERVED}R.lg({r.id!r})"
         if r.kind == "name" and r.mapping == "module":     # in a comprehension inlined into the module's code
@@ -517,11 +592,11 @@ class _Translator:
         mapping = f"{RESERVED}ns" if r.mapping == "locals" else "__classdict__"
         if r.then == "global":
             return f"{RESERVED}R.lcg({mapping}, {r.id!r})"
-        return f"{RESERVED}R.lcf({mapping}, {r.id!r}, lambda: {r.id})"
+        return f"{RESERVED}R.lcf({mapping}, {r.id!r}, lambda: {E1.host_name(r.id)})"
 
     def store(self, r: G.NameRef, value: str) -> str:
         if r.kind in ("local", "cell", "free"):
-            return f"{r.id} = {value}"
+            return f"{E1.host_name(r.id)} = {value}"
         if r.kind == "global":
             return f"{RESERVED}R.sg({r.id!r}, {value})"
         if r.kind == "name":
@@ -530,7 +605,7 @@ class _Translator:
 
     def delete(self, r: G.NameRef) -> str:
         if r.kind in ("local", "cell", "free"):
-            return f"del {r.id}"
+            return f"del {E1.host_name(r.id)}"
         if r.kind == "global":
             return f"{RESERVED}R.dg({r.id!r})"
         if r.kind == "name":
@@ -550,7 +625,7 @@ class _Translator:
             case G.Locals():
                 return f"{RESERVED}ns"
             case G.CellOf(r):
-                return f"{R}.cell(lambda: {r.id})"
+                return f"{R}.cell(lambda: {E1.host_name(r.id)})"
             case G.Builtin(name):
                 return f"{R}.builtin({name!r})"
             case G.Binary(op_, x, y):
@@ -570,11 +645,11 @@ class _Translator:
             case G.SetAttr(obj, "__code__", value):
                 return f"{R}.code_store({a(obj)}, '__code__', {a(value)})"
             case G.GetAttr(obj, name, _):
-                return f"{a(obj)}.{name}"
+                return f"{a(obj)}.{E1.host_name(name)}"
             case G.SetAttr(obj, name, value):
-                return f"{a(obj)}.{name} = {a(value)}"
+                return f"{a(obj)}.{E1.host_name(name)} = {a(value)}"
             case G.DelAttr(obj, name):
-                return f"del {a(obj)}.{name}"
+                return f"del {a(obj)}.{E1.host_name(name)}"
             case G.GetItem(obj, key):
                 return f"{a(obj)}[{a(key)}]"
             case G.SetItem(obj, key, value):
@@ -586,7 +661,7 @@ class _Translator:
             case G.ForNext(it):
                 return f"{R}.next({a(it)})"
             case G.Call(f, args, kw, moved, method) if self.class_builder(f, sources):
-                parts = [a(x) for x in args] + [f"{k}={a(v)}" for k, v in kw]
+                parts = [a(x) for x in args] + [f"{E1.host_name(k)}={a(v)}" for k, v in kw]
                 return self.class_call(f, parts, [*args, *(v for _, v in kw)], moved)
             case G.CallEx(f, args, kwargs, moved) if self.class_builder(f, sources):
                 parts = [f"*{a(args)}"] + ([] if kwargs is None else [f"**{a(kwargs)}"])
@@ -597,7 +672,7 @@ class _Translator:
                 def given(i: int, x: G.Atom) -> str:
                     return f"({a(x)}, {a(x)} := None)[0]" if i in moved else a(x)
                 parts = [given(i, x) for i, x in enumerate(args)]
-                parts += [f"{k}={given(len(args) + j, v)}" for j, (k, v) in enumerate(kw)]
+                parts += [f"{E1.host_name(k)}={given(len(args) + j, v)}" for j, (k, v) in enumerate(kw)]
                 if method:                       # after a method load: its object first, unless the load emptied it
                     plain = self.call(a(f), parts[1:], code, callee=given(-1, f))
                     direct = f"{R}.code_callee({given(-1, f)})"
@@ -621,7 +696,7 @@ class _Translator:
                 return f"{R}.async_iter({source})"
             case G.Runtime(name, args, kw):
                 ns = f"{RESERVED}ns" if code.kind in ("module", "classbody") else "None"
-                parts = [repr(name), ns, *map(a, args), *(f"{k}={a(v)}" for k, v in kw)]
+                parts = [repr(name), ns, *map(a, args), *(f"{E1.host_name(k)}={a(v)}" for k, v in kw)]
                 return f"{R}.run({', '.join(parts)})"
             case G.BuildList(items):
                 return f"[{', '.join(map(a, items))}]"
@@ -708,17 +783,22 @@ class _Translator:
             for block in _statement_lists(code.body) for s in block)
         if not suspends and code.kind == "coroutine":
             # The signature wrapper transfers the already bound slots in co_varnames order.
-            params = ", ".join(code.varnames[:len(code.params)])
+            params = ", ".join(map(E1.host_name, code.varnames[:len(code.params)]))
         # A suspending body needs its own host coroutine so cr_await is the program delegate.
         prefix = "async " if suspends else ""
         self.out.add(indent, f"{prefix}def {name}({params}):", code.first_line or line)
         body_indent = indent + 1
         first = code.first_line or line
+        if code.annotation:
+            # annotationlib substitutes every closure cell, so load the factory
+            # arguments from a single constant installed by _Runtime.make.
+            # A fresh lambda has this activation's (possibly fake) globals.
+            self.out.add(body_indent, f"{_FACTORY_PARAMS} = (...).for_annotation((lambda: None).__globals__)", first)
         param_names = {p.name for p in code.params}
         hidden = _hidden(code)
         if code.name == "<genexpr>":
             # Reserve the load/store pair that genexpr_stack moves across generator creation.
-            iterator = code.params[1].name
+            iterator = E1.host_name(code.params[1].name)
             self.out.add(body_indent, f"{iterator} = {iterator}", first)
         for n in sorted(hidden):
             self.out.add(body_indent, f"{RESERVED}live{n} = {n in param_names}", first)
@@ -727,16 +807,16 @@ class _Translator:
             # dead assignments the symbol table sees: every local and cell of L2 is one for the
             # host, in L2's order (co_varnames follows first appearance, dead code included),
             # and a cell nothing assigns starts empty (a class's __class__, a walrus target)
-            self.out.add(body_indent, f"if False: {' = '.join(dict.fromkeys(declared))} = None", first)
+            self.out.add(body_indent, f"if False: {' = '.join(map(E1.host_name, dict.fromkeys(declared)))} = None", first)
         if code.cellvars and "shadows" in dict(code.meta):
             # Inlining can remove the last host closure over a walrus target.
-            self.out.add(body_indent, f"if False: lambda: ({', '.join(code.cellvars)})", first)
+            self.out.add(body_indent, f"if False: lambda: ({', '.join(map(E1.host_name, code.cellvars))})", first)
         if code.kind in ("generator", "async generator"):
             self.out.add(body_indent, "if False: yield", first)        # a generator even without a yield
         if code.freevars:
             # every free variable L2 records is one for the host too, stored to (a comprehension's
             # walrus target) or not (`super` alone makes __class__ free, symtable.c)
-            self.out.add(body_indent, f"nonlocal {', '.join(code.freevars)}", first)
+            self.out.add(body_indent, f"nonlocal {', '.join(map(E1.host_name, code.freevars))}", first)
         if code.qualname in self.refused:
             # S-4: the call stops the program; the body (and what it would capture) is not run
             self.out.add(body_indent, f"raise {RESERVED}R.refused({self.refused[code.qualname]!r})", first)
@@ -747,7 +827,9 @@ class _Translator:
         sources: dict[int, G.Op] = {}
         self.nest.append(code)
         outer, self.hidden = self.hidden, hidden
+        outer_lines, self.exit_lines = self.exit_lines, ()
         self.block(code.body, code, body_indent + 1, first, sources)
+        self.exit_lines = outer_lines
         self.hidden = outer
         self.nest.pop()
         if not code.body:
@@ -766,7 +848,7 @@ class _Translator:
             own = [v for v in code.varnames if v not in hidden and v not in code.cellvars and v not in code.freevars
                    and v not in {p.name for p in code.params}]
             for v in reversed(own):
-                self.out.add(body_indent + 1, f"{v} = None", first)
+                self.out.add(body_indent + 1, f"{E1.host_name(v)} = None", first)
         self.propagate(body_indent + 1, first)
         return name
 
@@ -776,11 +858,11 @@ class _Translator:
         # a parameter is declared by its hidden name (an annotate function's `.format`, a symbol of its own in CPython, which
         # may share the name `format` with a free or cell variable of the same code); the name CPython reports is written
         # into co_varnames afterwards (_check_slots), so the host's own messages name it (G15 #18)
-        pos = [p.name for p in code.params if p.kind == "positional-only"]
-        normal = [p.name for p in code.params if p.kind == "positional-or-keyword"]
-        star = next((p.name for p in code.params if p.kind == "*args"), None)
-        kwonly = [p.name for p in code.params if p.kind == "keyword-only"]
-        kwargs = next((p.name for p in code.params if p.kind == "**kwargs"), None)
+        pos = [E1.host_name(p.name) for p in code.params if p.kind == "positional-only"]
+        normal = [E1.host_name(p.name) for p in code.params if p.kind == "positional-or-keyword"]
+        star = next((E1.host_name(p.name) for p in code.params if p.kind == "*args"), None)
+        kwonly = [E1.host_name(p.name) for p in code.params if p.kind == "keyword-only"]
+        kwargs = next((E1.host_name(p.name) for p in code.params if p.kind == "**kwargs"), None)
         parts: list[str] = [*pos]
         if pos:
             parts.append("/")
@@ -843,7 +925,25 @@ class _Translator:
     def block(self, body: tuple[G.Stmt, ...], code: G.Code, indent: int, line: int,
               sources: dict[int, G.Op], loop_flag: str | None = None) -> int:
         start = len(self.out.lines)
-        for s in body:
+        # A host instruction can have only one source position. After the last
+        # unconditional Line of a class, remember the Lines actually executed,
+        # including those on break, exhaustion and through finally. Emit each
+        # implicit namespace store at the selected position, still outside
+        # the region that supplied it (its exceptions must escape that region).
+        if code.kind == "classbody" and body is code.body:
+            last = max((i for i, s in enumerate(body) if isinstance(s, G.Line)), default=-1)
+        else:
+            last = -1
+        for i, s in enumerate(body):
+            if i == last:
+                lines = {x.n for block in _statement_lists(body[i:]) for x in block if isinstance(x, G.Line)}
+                if len(lines) > 1:
+                    self.exit_lines = tuple(sorted(lines))
+            if self.exit_lines and body is code.body and isinstance(s, G.Store) and s.ref.kind == "name":
+                for n in self.exit_lines:
+                    self.out.add(indent, f"if {RESERVED}position == {n}:", n)
+                    self.stmt(s, code, indent + 1, n, sources, loop_flag)
+                continue
             line = self.stmt(s, code, indent, line, sources, loop_flag)
         if len(self.out.lines) == start:
             self.out.add(indent, "pass", line)
@@ -861,7 +961,7 @@ class _Translator:
                 source = sources.get(x.n)
                 if isinstance(source, G.Load) and source.view:
                     name = source.ref.id
-                    self.out.add(indent, f"if {name} is not {self.atom(x)}: {RESERVED}R.broken_view({name!r})", line)
+                    self.out.add(indent, f"if {E1.host_name(name)} is not {self.atom(x)}: {RESERVED}R.broken_view({name!r})", line)
 
     def stmt(self, s: G.Stmt, code: G.Code, indent: int, line: int, sources: dict[int, G.Op],
              loop_flag: str | None) -> int:
@@ -889,6 +989,8 @@ class _Translator:
                 if isinstance(s, G.Let):
                     self.typed(s.t, code, indent, line)
             case G.Line(n):
+                if self.exit_lines:
+                    add(indent, f"{RESERVED}position = {n}", n)
                 return n
             case G.Let(t, G.Yield(G.Temp() as v)):
                 # YIELD_VALUE consumes the value: nothing in the frame holds it while suspended
@@ -921,7 +1023,7 @@ class _Translator:
                                 if isinstance(t, G.Temp) and isinstance(sources.get(t.n), G.Load)}
                     if captured:
                         factory = f"{RESERVED}capture"
-                        add(indent, f"def {factory}({', '.join(captured)}):", line)
+                        add(indent, f"def {factory}({', '.join(map(E1.host_name, captured))}):", line)
                         fname = self.function(o.code, indent + 1, line)
                         add(indent + 1, f"return {fname}", line)
                         cells = ", ".join(f"{n!r}: {v}" for n, v in captured.items())
@@ -981,14 +1083,18 @@ class _Translator:
             case G.If(t, body, orelse):
                 add(indent, f"if {a(t)}:", line)
                 add(indent + 1, f"del {a(t)}", line)
-                line = self.block(body, code, indent + 1, line, sources, loop_flag)
+                # Both edges start at the test. Where their outgoing lines disagree
+                # to-anf supplies a Line for the next operation with a position.
+                taken = self.block(body, code, indent + 1, line, sources, loop_flag)
                 add(indent, "else:", line)
                 add(indent + 1, f"del {a(t)}", line)
                 line = self.block(orelse, code, indent + 1, line, sources, loop_flag)
+                if not G.falls_through(orelse):
+                    line = taken
             case G.IfEnd(t, body, orelse):
                 add(indent, f"if {a(t)} is {RESERVED}END:", line)
                 add(indent + 1, f"del {a(t)}", line)
-                line = self.block(body, code, indent + 1, line, sources, loop_flag)
+                self.block(body, code, indent + 1, line, sources, loop_flag)
                 add(indent, "else:", line)
                 line = self.block(orelse, code, indent + 1, line, sources, loop_flag)
             case G.Loop(body, holds, orelse):
@@ -1306,8 +1412,7 @@ def _check_slots(code: types.CodeType, codes: dict[str, G.Code], unchecked: froz
 def compile_module(m: G.Module, refused: dict[str, str] | None = None, audit: bool = False) -> tuple[_Compiled, str]:
     tr = _Translator(refused, audit)
     fname = tr.function(m.code, 1, 1)
-    tr.out.lines.insert(0, f"def {RESERVED}factory({RESERVED}R, {RESERVED}codes, {RESERVED}END, {RESERVED}locals_, {RESERVED}K, "
-                           f"{RESERVED}BE, {', '.join(f'{RESERVED}h{i}' for i in range(len(_HOST_STATE)))}):")
+    tr.out.lines.insert(0, f"def {RESERVED}factory({_FACTORY_PARAMS}):")
     tr.out.linemap.insert(0, 1)
     tr.out.add(1, f"return {fname}", 1)
     source = "\n".join(tr.out.lines) + "\n"
@@ -1405,7 +1510,8 @@ class Interpreter:
         rt = _Runtime(self, g)
         rt.frame_ns = ns                         # the module frame's mapping: the locals a text was given, else its globals
         factory = types.FunctionType(compiled.factory, g, f"{RESERVED}factory")
-        body = factory(rt, compiled.codes, END, _caller_locals, compiled.consts, E1.FIXED_EXCEPTIONS["BaseException"], *_HOST_STATE)
+        rt.factory_args = (compiled.codes, END, _caller_locals, compiled.consts, E1.FIXED_EXCEPTIONS["BaseException"], *_HOST_STATE)
+        body = factory(rt, *rt.factory_args)
         try:
             return body(ns)
         finally:
@@ -1515,7 +1621,7 @@ class Interpreter:
 
     def call_intrinsic(self, rt: _Runtime, name: str, ns: Any, args: tuple[Any, ...], kwargs: dict[str, Any]) -> Any:
         if name in ("type_params", "generic_class", "typealias"):
-            return E1._pep695(name, list(args), rt.G.get("__name__", "__main__"))
+            return _pep695(name, args, rt.G)
         if name == "load_build_class":
             return E1.load_build_class(rt.G, self)
         if name == "class_module":               # a class body's LOAD_NAME __name__ (RL-1130)
@@ -1533,7 +1639,7 @@ class Interpreter:
             mod, fromlist, level, mode = args
             return E1.import_name(mod, fromlist, level, mode, rt.G, ns)
         if name == "call_args_tuple":
-            return _Runtime.call_args_tuple(args[0])
+            return E1.call_args_tuple(args[0])
         fn = self.intrinsic_value(name)
         # no keyword items, no dict: a C type that refuses keywords tells CALL from CALL_FUNCTION_EX
         return fn(*args, **kwargs) if kwargs else fn(*args)
@@ -1548,8 +1654,9 @@ class Interpreter:
             loaded: dict[str, Any] = {}
             for module in ("build_class", "match"):
                 lowered = E1._lowered(E1._PRELUDE / f"{module}.py")
-                namespace = self.run_in(bound(views(lifetimes(to_l2(lowered)))), {"__name__": f"bella.{module}", **E1._PRIMITIVES})
+                namespace = {"__name__": f"bella.{module}", **E1._PRIMITIVES}
                 self.helper_globals.append(namespace)
+                self.run_in(bound(views(lifetimes(to_l2(lowered)))), namespace)
                 loaded.update(namespace)
             self.prelude = loaded
         return self.prelude[name]

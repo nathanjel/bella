@@ -133,7 +133,7 @@ def _dotted(node: ast.expr) -> str:
     return ""
 
 
-def scan(source: str, module: str, path: str) -> tuple[list[tuple[str, str]], list[NamedTupleCall]]:
+def scan(source: str | bytes, module: str, path: str) -> tuple[list[tuple[str, str]], list[NamedTupleCall]]:
     """(exec sites as (site, kind), literal namedtuple calls) of one module's source."""
     visitor = _Scopes(module, path)
     visitor.visit(ast.parse(source, path))

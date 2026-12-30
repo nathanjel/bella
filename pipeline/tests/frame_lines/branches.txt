@@ -1,0 +1,24 @@
+import warnings
+
+class B:
+    def __bool__(self):
+        warnings.warn("truth", stacklevel=2)
+        return False
+
+def probe(b, flag):
+    if (b if
+        flag else b):
+        pass
+    while (b if
+           flag else b):
+        break
+    if (b if
+        flag else
+        b):
+        pass
+
+for flag in (False, True):
+    with warnings.catch_warnings(record=True) as bag:
+        warnings.simplefilter("always")
+        probe(B(), flag)
+    print(flag, [entry.lineno - probe.__code__.co_firstlineno for entry in bag])

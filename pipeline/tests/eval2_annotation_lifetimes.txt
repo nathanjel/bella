@@ -1,0 +1,47 @@
+# mypy: ignore-errors
+import annotationlib
+import atexit
+import gc
+import importlib
+import sys
+import weakref
+
+
+def check(name):
+    module = importlib.import_module(name)
+    ref = weakref.ref(module.marker)
+    fn = module.entry
+    code = fn.__code__
+    del module.entry
+    del sys.modules[name], module
+    gc.collect()
+    print(name, ref() is not None, fn.__code__.co_freevars, len(fn.__closure__ or ()))
+    for fmt in (annotationlib.Format.VALUE, annotationlib.Format.FORWARDREF, annotationlib.Format.STRING):
+        print(fmt.name, annotationlib.call_evaluate_function(fn, fmt) if name.startswith("lazy")
+              else annotationlib.call_annotate_function(fn, fmt))
+    del fn
+    gc.collect()
+    print(name, ref() is None, code.co_freevars)
+
+
+for name in NAMES:
+    check(name)
+
+
+class Held:
+    def __del__(self) -> None:
+        print("finalised", LABEL)
+
+
+def suspended():
+    try:
+        yield
+    except GeneratorExit:
+        raise
+
+
+LABEL = "at exit"
+held = Held()
+kept = suspended()
+next(kept)
+atexit.register(print, "handler")

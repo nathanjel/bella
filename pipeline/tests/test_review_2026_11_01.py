@@ -308,7 +308,7 @@ class Probe:
     def __init__(self, tag):
         self.tag = tag
     def __get__(self, obj, owner=None):
-        log.append("lookup " + self.tag)
+        # test_with_lookup_order holds both orders. Here check the bound calls.
         tag = self.tag
         def method(*args):
             log.append("call " + tag)

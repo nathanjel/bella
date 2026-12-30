@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import sys
+from pathlib import Path
 from collections.abc import Iterator
 
 from pipeline.l2 import grammar as G
@@ -201,7 +202,7 @@ def main(argv: list[str]) -> int:
     from pipeline.l1.frontend import lower
     from pipeline.l2.lower import to_l2
     path = argv[1]
-    src = open(path, encoding="utf-8").read()
+    src = Path(path).read_bytes()
     print(module(to_l2(lower(src, path))))
     return 0
 

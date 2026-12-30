@@ -470,6 +470,11 @@ def main() -> int:
             program["__main__"] = os.path.abspath(args.entry)
             _program_modules(program, failures)
 
+        # The program's module bodies have run: the tool's own compile and exec are in place again for what follows,
+        # whatever a body stored in builtins (the scan, the probes and the annotation tables are the tool's work).
+        builtins.exec = _exec          # type: ignore[assignment]
+        builtins.eval = _eval          # type: ignore[assignment]
+        builtins.compile = _compile
         # the sources this artefact covers: exec sites, literal namedtuples, annotation tables
         covered = {n: p for n in lock_modules if (p := _source_of(n)) is not None} if args.tables == "all" else {}
         if args.shims:       # a shim replaces CPython's module of that name
@@ -478,8 +483,7 @@ def main() -> int:
         sites: dict[str, str] = {}
         calls: list[scan.NamedTupleCall] = []
         for name, path in sorted(covered.items()):
-            with open(path, encoding="utf-8") as f:
-                module_sites, module_calls = scan.scan(f.read(), name, path)
+            module_sites, module_calls = scan.scan(Path(path).read_bytes(), name, path)
             sites |= dict(module_sites)
             calls += module_calls
         # probes: each literal namedtuple call, made once, stages its text wherever it sits

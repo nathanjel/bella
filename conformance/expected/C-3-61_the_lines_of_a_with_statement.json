@@ -1,7 +1,7 @@
 {
  "case": "C-3-61_the_lines_of_a_with_statement.py",
  "clause": "C-3-61",
- "spec": "section 3 (exceptions), section 8 (an uncaught exception's report), D-06",
+ "spec": "section 3 (exceptions), section 8 (an uncaught exception's report), D-06, D-78",
  "status": "P1",
  "source": "Python/codegen.c (codegen_with_inner: the item's location for BEFORE_WITH and the calls of __exit__), found by a",
  "recorded_with": "3.15.2",

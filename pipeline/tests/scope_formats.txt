@@ -1,0 +1,28 @@
+# mypy: ignore-errors
+import annotationlib as a
+
+def show(fn):
+    try:
+        print(a.get_annotations(fn, format=a.Format.STRING))
+    except Exception as e:
+        print(type(e).__name__)
+
+def f():
+    x = 1
+    class C:
+        x = 2
+        def g(t: x): pass
+    show(C.g)
+f()
+
+class C:
+    x = 2
+    def g[x](t: x): pass
+show(C.g)
+
+class D:
+    x = int
+    def g(t: list[x], b: bytes, i: int, n: 1/0): pass
+    def h(t: list[x], n: 1.5, v: b"tag", e: ...): pass
+show(D.g)
+show(D.h)

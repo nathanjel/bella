@@ -1,0 +1,67 @@
+# Count every lookup of an iteration slot by name, including a second
+# comparison that changes the exception. Ignore type creation itself.
+class Key(str):
+    def __hash__(self):
+        if live:
+            events.append("hash")
+        return str.__hash__(self)
+
+    def __eq__(self, other):
+        if live:
+            events.append(other)
+            if fail and len(events) > 1:
+                raise LookupError
+        return str.__eq__(self, other)
+
+
+def unpack(x):
+    a, = x
+    return a
+
+
+def extended(x):
+    *a, b = x
+    return a, b
+
+
+def collect(*args):
+    return args
+
+
+def sequence(self, index):
+    if index:
+        raise IndexError
+    return 17
+
+
+def iterate(self):
+    return iter((11,))
+
+
+live = False
+for fail in (False, True):
+    for name, method in (("__iter__", None), ("__iter__", iterate),
+                         ("__getitem__", None), ("__getitem__", sequence)):
+        for op in (lambda x: collect(*x), lambda x: collect(1, *x),
+                   lambda x: [*x], lambda x: (*x,), unpack, extended):
+            value = type("C", (), {Key(name): method})()
+            events = []
+            live = True
+            try:
+                print(op(value), events)
+            except Exception as exc:
+                print(type(exc).__name__, events)
+            live = False
+
+    for base in (dict, frozendict):
+        for slot in (None, iterate, base.__iter__, staticmethod(base.__iter__)):
+            for merge in (lambda x: dict(**x), lambda x: dict(b=2, **x),
+                          lambda x: dict(a=2, **x), lambda x: {**x}):
+                mapping = type("D", (base,), {Key("__iter__"): slot})(a=1)
+                events = []
+                live = True
+                try:
+                    print(merge(mapping), events)
+                except Exception as exc:
+                    print(type(exc).__name__, events)
+                live = False

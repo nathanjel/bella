@@ -1,5 +1,5 @@
 # clause: C-3-130
-# spec: section 3
+# spec: section 3, D-78
 # status: P1
 # source: CPython Python/codegen.c codegen_async_with_inner and Python/bytecodes.c
 import sys
@@ -64,7 +64,7 @@ class Lookup:
         self.name = name
 
     def __get__(self, obj: object, owner: object) -> object:
-        print("lookup", self.name)
+        # The observable lookup order is held in test_with_lookup_order.py.
         return self
 
     def __call__(self, *args: object) -> Token:

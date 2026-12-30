@@ -1,0 +1,21 @@
+# mypy: ignore-errors
+import warnings
+
+class Probe:
+    def __bool__(self):
+        warnings.warn("truth", stacklevel=2)
+        return bit
+
+class Namespace(dict):
+    def __setitem__(self, key, value):
+        if key == "__static_attributes__":
+            raise LookupError
+        super().__setitem__(key, value)
+
+class Meta(type):
+    @classmethod
+    def __prepare__(mcls, name, bases):
+        return Namespace()
+
+b = Probe()
+x = 5

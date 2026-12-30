@@ -57,6 +57,7 @@ import re
 import shlex
 import subprocess
 import sys
+import tokenize
 import tomllib
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -95,7 +96,9 @@ class Header:
 
 def read_header(path: Path) -> Header:
     fields: dict[str, str] = {}
-    for line in path.read_text(encoding="utf-8").splitlines()[:12]:
+    with tokenize.open(path) as source:
+        lines = source.read().splitlines()[:12]
+    for line in lines:
         m = re.match(r"^#\s*(clause|spec|status|source|expect|mask|deviation|timeout):\s*(.+?)\s*$", line)
         if m:
             if m.group(1) == "deviation" and "deviation" in fields:

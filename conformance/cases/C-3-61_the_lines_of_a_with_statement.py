@@ -1,5 +1,5 @@
 # clause: C-3-61
-# spec: section 3 (exceptions), section 8 (an uncaught exception's report), D-06
+# spec: section 3 (exceptions), section 8 (an uncaught exception's report), D-06, D-78
 # status: P1
 # source: Python/codegen.c (codegen_with_inner: the item's location for BEFORE_WITH and the calls of __exit__), found by a
 # same-machine signal test, 2026-11-11 (pipeline/tests/test_signals.py, a KeyboardInterrupt out of a nested with)

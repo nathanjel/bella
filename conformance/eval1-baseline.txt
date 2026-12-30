@@ -2,6 +2,7 @@ C-2-01_evaluation_order.py
 C-2-02_chained_comparison_rich_results.py
 C-2-03_ids_in_reprs.py
 C-2-04_a_condition_tests_each_truth_once.py
+C-2-05_a_comparison_decides_a_branch.py
 C-2-06_nested_and_or_as_values.py
 C-3-01_dict_outlives_owner.py
 C-3-02_dict_replacement.py
@@ -35,6 +36,7 @@ C-3-119_sum_over_a_list_or_a_tuple_and_the_iterator_it_leaves.py
 C-3-120_a_reflected_method_that_is_no_function.py
 C-3-121_a_set_looked_for_in_a_set.py
 C-3-122_a_keywords_name_from_a_mapping.py
+C-3-123_a_sets_cursor_and_a_frozensets_hash.py
 C-3-124_an_integer_taken_through_index.py
 C-3-125_a_target_list_with_no_targets.py
 C-3-126_a_docstring_with_a_nul.py
@@ -104,6 +106,9 @@ C-3-132_async_generator.py
 C-3-133_async_generator_close.py
 C-3-134_async_genexpr.py
 C-3-135_async_comprehensions.py
+C-3-137_a_global_declaration_over_nested_scopes.py
+C-3-140_source_encoding.py
+C-3-141_patterns_meet_instances_of_every_kind.py
 C-6-01_int_exactness.py
 C-6-02_float_int_exact_comparison.py
 C-6-03_container_order.py
@@ -268,6 +273,7 @@ C-8-14_a_modules_name_deleted.py
 C-8-16_the_variables_a_program_reads_at_its_start.py
 C-8-17_the_encoding_of_the_standard_streams.py
 C-8-20_data_deeper_than_the_native_stack.py
+C-8-24_a_programs_own_staged_texts.py
 C-8-25_the_lazy_imports_mode_read.py
 C-8-26_genericpath_imported_before_os.py
 C-8-28_an_allocation_the_host_cannot_give.py

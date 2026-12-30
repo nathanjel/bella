@@ -25,6 +25,7 @@ import sys
 import warnings
 from pathlib import Path
 
+from pipeline.closed_world import read_source
 from pipeline.l4 import unit
 from pipeline.l4 import layout
 from pipeline.l1 import grammar as L
@@ -148,7 +149,7 @@ def test_a_slot_is_free_and_above_the_live_ones_wherever_a_temporary_is_assigned
     wrong: list[str] = []
     counted = methods = chains = 0
     for path in sources():
-        result = check_module(path.read_text(encoding="utf-8"), path.name)
+        result = check_module(read_source(path), path.name)
         if result is not None:
             wrong += result[0]
             counted += result[1]
@@ -180,7 +181,7 @@ if __name__ == "__main__":
     total: list[str] = []
     seen = temps = used = refused = 0
     for path in sources("--all" in sys.argv):
-        result = check_module(path.read_text(encoding="utf-8"), path.name)
+        result = check_module(read_source(path), path.name)
         if result is None:
             refused += 1
             continue

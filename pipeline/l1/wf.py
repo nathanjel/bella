@@ -285,14 +285,14 @@ class _Checker:
             return
         if isinstance(e, L.Name):
             # the scope itself, then the enclosing ones, skipping class bodies (Python's rule);
-            # __class__ is the cell of the nearest class a function is in
+            # functions can still capture the nearest class's implicit cells
             if e.id in scope.bound:
                 return
             sees_class = scope.classdict
             s: _Scope | None = scope.parent
             while s is not None:
                 if s.is_class:
-                    if e.id == "__class__" and not scope.is_class:
+                    if e.id in ("__class__", "__classdict__") and not scope.is_class:
                         return
                     if sees_class and e.id in s.bound:
                         return

@@ -46,7 +46,9 @@ class _Code:
         self.scope = scope
         self.n = 0
         self.blocks: list[_Block] = [_Block()]
-        self.line = 0
+        self.line = 0                            # last Line on every path here, or 0 if unknown
+        self.closing = False                     # a fallthrough can supply the class epilogue's line
+        self.break_closes = False                # a break can reach it through a finally
         self.expr_line = 0                       # the line of the expression being lowered: each operation says it (G15 #2)
         self.expression_temps: dict[str, G.Atom] = {}       # chained-comparison operands: temporaries
         # the temporaries of a chain's middle operands not yet evaluated, numbered when the chain is entered (number_chain)
@@ -76,17 +78,18 @@ class _Code:
         self.n += 1
         return G.Temp(self.n)
 
-    def let(self, op: G.Op) -> G.Temp:
+    def let(self, op: G.Op, *, positioned: bool = True) -> G.Temp:
         # an operation's line is its expression's, as CPython's instruction carries its own location: a call on the second line of
         # a statement is charged to that line (a traceback, a warning's stacklevel); its operands may have said other lines first
-        self.at(self.expr_line)
+        if positioned:
+            self.at(self.expr_line)
         t = self.temp()
         self.emit(G.Let(t, op))
         return t
 
-    def sub(self, stmts: tuple[L.Stmt, ...]) -> tuple[G.Stmt, ...]:
+    def sub(self, stmts: tuple[L.Stmt, ...], *, closing: bool = False) -> tuple[G.Stmt, ...]:
         self.blocks.append(_Block())
-        self.block(stmts)
+        self.block(stmts, closing=closing)
         return tuple(self.blocks.pop().stmts)
 
     def capture(self) -> None:
@@ -104,6 +107,24 @@ class _Code:
         """A point reached again from later lines: it says its line even if the code above did."""
         self.line = 0
         self.at(line)
+
+    def join_line(self, other: int) -> None:
+        """Only a line in force on both edges can suppress the next Line. In particular
+        a constant arm emits no Line of its own and inherits the test's, not its sibling's."""
+        if self.line != other:
+            self.line = 0
+
+    def loop(self, body: tuple[G.Stmt, ...], holds: tuple[G.Temp, ...], end_line: int, orelse: tuple[L.Stmt, ...]) -> None:
+        # Only exhaustion reaches else. A break skips it, possibly through a finally.
+        self.line = end_line
+        self.emit(G.Loop(body, holds, self.sub(orelse, closing=self.closing)))
+        if G.leaves_by(body, G.Break):
+            self.line = 0
+
+    def loop_body(self, body: tuple[L.Stmt, ...]) -> None:
+        outer, self.break_closes = self.break_closes, self.closing
+        self.block(body)
+        self.break_closes = outer
 
     def ref(self, name: str, ctx: str = "load") -> G.NameRef:
         if name in self.bindings:
@@ -143,7 +164,7 @@ class _Code:
                 first = next((st.line for st in node.body if st.line), 0)
                 self.at(first)
                 self.emit(G.Store(G.NameRef("cell", "__classdict__"), self.let(G.Locals())))
-            self.block(node.body)
+            self.block(node.body, closing=True)
             name = node.qualname.rsplit(".", 1)[-1]
         elif isinstance(node, L.Lambda):
             kind = "generator" if node.kind == "generator" else "lambda"
@@ -215,13 +236,19 @@ class _Code:
 
     # ---- statements ----------------------------------------------------------------------------
 
-    def block(self, stmts: tuple[L.Stmt, ...]) -> None:
-        for st in stmts:
+    def block(self, stmts: tuple[L.Stmt, ...], *, closing: bool = False) -> None:
+        # The frontend gives the epilogue and synthetic cleanup line zero. Only
+        # the last positioned statement (and its tails) can leave a line there.
+        outer = self.closing
+        last = max((i for i, st in enumerate(stmts) if st.line), default=0) if closing else len(stmts)
+        for i, st in enumerate(stmts):
             if self.out and not G.falls_through(self.out):
                 # unreachable: CPython compiles it and drops the code; its names were resolved
                 # with the rest, so only the statements go (review 2026-11-02, A8-9)
                 break
+            self.closing = i >= last
             self.stmt(st)
+        self.closing = outer
 
     def stmt(self, st: L.Stmt) -> None:
         if isinstance(st, L.FunctionDef) and st.name == "<genexpr>":
@@ -230,7 +257,7 @@ class _Code:
         self.expr_line = st.line
         match st:
             case L.ExprStmt(value=value):
-                a = self.expr(value)
+                a = self.expr(value, discard=self.closing)
                 last = self.out[-1] if self.out else None
                 if isinstance(a, G.Temp) and isinstance(last, G.Let) and last.t == a:
                     self.out[-1] = G.Do(last.op)              # POP_TOP at once
@@ -245,15 +272,25 @@ class _Code:
                 self.at(st.line)                 # the loops' iterators are let go of at the statement's line (LOC(s);
                 self.emit(G.Return(result))      # review A82, RL-1283), which a value on later lines has left
             case L.If(test=test, body=body, orelse=orelse):
-                t = self.test(test)
-                self.emit(G.If(t, self.sub(body), self.sub(orelse)))
+                t = self.test(test, closing=self.closing)
+                entry = self.line
+                taken = self.sub(body, closing=self.closing)
+                left, self.line = self.line, entry
+                other = self.sub(orelse, closing=self.closing)
+                if not G.falls_through(other):
+                    self.line = left
+                elif G.falls_through(taken):
+                    self.join_line(left)
+                self.emit(G.If(t, taken, other))
             case L.While(test=test, body=body, orelse=orelse):
                 self.capture()
                 self.again_at(st.line)                    # each test runs at the `while` line
-                t = self.test(test)
-                self.emit(G.If(t, self.sub(body), (G.EndLoop(),)))
-                loop_body = self.captured()
-                self.emit(G.Loop(loop_body, (), self.sub(orelse)))
+                t = self.test(test, closing=self.closing)
+                end_line = self.line
+                self.capture()
+                self.loop_body(body)
+                self.emit(G.If(t, self.captured(), (G.EndLoop(),)))
+                self.loop(self.captured(), (), end_line, orelse)
             case L.For(target=target, iterable=iterable, body=body, orelse=orelse, asynchronous=True):
                 it = self.expr(iterable)
                 assert isinstance(it, G.Temp) and isinstance(target, L.NameTarget)
@@ -263,27 +300,31 @@ class _Code:
                 # GET_ANEXT keeps the loop iterator below the delegate. Only
                 # the copy is popped by the ordinary installation transfer.
                 item = self.let(G.Await(self.let(G.Copy(it)), "anext"))
+                awaiting = self.line
                 self.assign(target, item)
                 turn = self.captured()
+                normal = self.line
+                self.join_line(awaiting)
                 self.capture()
                 end = self.let(G.Builtin("StopAsyncIteration"))
                 handler = G.Handler(self.captured(), end, None, (G.EndLoop(),))
                 self.emit(G.Try(turn, (handler,), (), ()))
-                self.block(body)
-                self.emit(G.Loop(self.captured(), (it,), self.sub(orelse)))
+                end_line, self.line = self.line, normal
+                self.loop_body(body)
+                self.loop(self.captured(), (it,), end_line, orelse)
             case L.For(target=target, iterable=iterable, body=body, orelse=orelse, iterator=iterator):
                 source = self.expr(iterable)
                 it = source if iterator and isinstance(source, G.Temp) else self.let(G.Iter(source))
                 self.capture()
                 self.again_at(st.line)                    # each __next__ runs at the `for` line
                 v = self.let(G.ForNext(it))
+                end_line = self.line
                 self.capture()
                 self.assign(target, v)
-                self.block(body)
+                self.loop_body(body)
                 step = self.captured()
                 self.emit(G.IfEnd(v, (G.EndLoop(),), step))
-                loop_body = self.captured()
-                self.emit(G.Loop(loop_body, (it,), self.sub(orelse)))
+                self.loop(self.captured(), (it,), end_line, orelse)
             case L.Break(looks=looks):
                 self.emit(G.Break(looks))
             case L.Continue():
@@ -312,7 +353,7 @@ class _Code:
                 # A handler, the else block, the finally block and what follows the statement are reached from lines the
                 # code lowered just before them did not run (the body's, another handler's): each says its first line again
                 # (C-3-61: a with's __exit__ after its body)
-                tried = self.sub(body)
+                tried = self.sub(body, closing=self.closing and not (orelse or finalbody))
                 lowered = []
                 for h in handlers:
                     self.line = 0
@@ -326,24 +367,27 @@ class _Code:
                         self.at(h.line)          # type on a later one (RL-1222)
                     match_ = self.captured()
                     name = self.ref(h.name, "store") if h.name is not None else None
-                    lowered.append(G.Handler(match_, ty if isinstance(ty, G.Temp) else None, name, self.sub(h.body)))
+                    handler_body = self.sub(h.body, closing=self.closing and not finalbody)
+                    lowered.append(G.Handler(match_, ty if isinstance(ty, G.Temp) else None, name, handler_body))
                 # a body that never completes never reaches its `else` (CPython compiles it and
                 # drops the code, as for any statement after a return)
                 self.line = 0
-                otherwise = self.sub(orelse) if G.falls_through(tried) else ()
+                otherwise = self.sub(orelse, closing=self.closing and not finalbody) if G.falls_through(tried) else ()
                 self.line = 0
-                final = self.sub(finalbody)
+                breaks = self.break_closes and any(G.leaves_by(b, G.Break) for b in
+                                                   (tried, otherwise, *(h.body for h in lowered)))
+                final = self.sub(finalbody, closing=self.closing or breaks)
                 self.line = 0
                 self.emit(G.Try(tried, tuple(lowered), otherwise, final))
             case L.Delete(targets=targets):
                 for tgt in targets:
                     self.delete(tgt)
             case L.Assert(test=test, msg=msg):
-                t = self.test(test)
+                t = self.test(test, closing=self.closing)
+                passing = self.line                                 # the line where the test holds and the code goes on
                 self.capture()
                 cls = self.let(G.Builtin("AssertionError"))       # LOAD_ASSERTION_ERROR
                 err = self.let(G.Call(cls, (self.expr(msg),))) if msg is not None else cls
-                passing = self.line                                 # the line where the test holds and the code goes on
                 self.at(test.line)                                  # RAISE_VARARGS at the test's line (codegen_assert; E1)
                 self.emit(G.Raise(err))
                 self.line = passing
@@ -351,7 +395,7 @@ class _Code:
             case _:
                 raise TypeError(f"to-anf: unknown L1 statement {type(st).__name__}")
 
-    def decided(self, e: L.Expr, result: G.Temp, truth: G.Temp) -> None:
+    def decided(self, e: L.Expr, result: G.Temp, truth: G.Temp, consumer: str, line: int) -> None:
         """An `and`'s or `or`'s left operand into `result` and its truth into `truth`, each operand asked once. Where the
         operand is itself an `and` or `or` (L.BoolOp, no chained comparison's), the one of its operands that decided it has
         been asked, and that answer is the truth: CPython's compiler threads the outer jump on it (Python/flowgraph.c,
@@ -359,20 +403,25 @@ class _Code:
         asked here, as the outer jump asks it (C-2-06; review A75)."""
         if not isinstance(e, L.BoolOp) or e.chain:
             self.into(self.expr(e), result)
-            self.at(self.expr_line)
+            self.at(line)
             self.emit(G.Let(truth, G.Truth(result)))
             return
         self.number_chain(e)
         a, t = self.temp(), self.temp()
-        self.decided(e.left, a, t)
+        # Adjacent decisions of the same kind fold into the consuming jump.
+        # A mixed group keeps its own jumps; only its final value reaches the
+        # consumer. The right spine can itself contain either kind of group.
+        self.decided(e.left, a, t, e.op, line if e.op == consumer else e.line)
+        short = self.line
         self.capture()
-        self.decided(e.right, result, truth)
+        self.decided(e.right, result, truth, consumer, line)
         evaluate_right = self.captured()
+        self.join_line(short)
         keep_left = (G.Let(result, G.Copy(a)), G.Let(truth, G.Truth(G.Const(e.op == "or"))))
         self.emit(G.If(t, evaluate_right, keep_left) if e.op == "and" else G.If(t, keep_left, evaluate_right))
 
-    def test(self, e: L.Expr) -> G.Temp:
-        a = self.expr(e)
+    def test(self, e: L.Expr, *, closing: bool = False) -> G.Temp:
+        a = self.expr(e, jump=closing)
         return a if isinstance(a, G.Temp) else self.let(G.Truth(a))
 
     def fast_locals(self, t: L.Target) -> bool:
@@ -514,11 +563,11 @@ class _Code:
 
     # ---- expressions ---------------------------------------------------------------------------
 
-    def expr(self, e: L.Expr) -> G.Atom:
+    def expr(self, e: L.Expr, *, discard: bool = False, jump: bool = False) -> G.Atom:
         saved = self.expr_line
         self.expr_line = e.line or saved
         try:
-            a = self._expr(e)
+            a = self._expr(e, discard, jump)
         finally:
             self.expr_line = saved
         if isinstance(a, G.Temp) and e.type != G.OBJECT and self.arms_within(e):
@@ -533,7 +582,22 @@ class _Code:
         arms = (e.body, e.orelse) if isinstance(e, L.IfExp) else (e.left, e.right) if isinstance(e, L.BoolOp) else ()
         return all(x.type == G.OBJECT or subtype(x.type, e.type) for x in arms)
 
-    def _expr(self, e: L.Expr) -> G.Atom:
+    def arm(self, e: L.Expr, result: G.Temp, discard: bool, jump: bool) -> bool:
+        """Whether the arm produced a value. For a discarded constant, replace
+        the dead copy by its missing line. A surrounding discarded choice
+        then needs no result either. Only in this context, a nested choice
+        returns an unused Const instead of a temporary defined on just some paths."""
+        value = self.expr(e, discard=discard, jump=jump)
+        if discard and isinstance(value, G.Const):
+            if isinstance(e, (L.IfExp, L.BoolOp)):
+                return False
+            if e.line and e.line != self.line:
+                self.at(e.line)
+                return False
+        self.into(value, result)
+        return True
+
+    def _expr(self, e: L.Expr, discard: bool, jump: bool) -> G.Atom:
         match e:
             case L.Const(value=value):
                 return G.Const(value)
@@ -560,9 +624,13 @@ class _Code:
             case L.UnaryOp(op=op, operand=operand):
                 return self.let(G.Unary(op, self.expr(operand)))
             case L.Truth(operand=operand):
-                return self.let(G.Truth(self.expr(operand)))
+                # In a condition the frontend has already tested each arm.
+                # codegen_jump_if branches straight from that test. The extra
+                # bool operations of L1 have no position to give a class exit.
+                synthetic = jump and isinstance(operand, (L.IfExp, L.BoolOp, L.Not))
+                return self.let(G.Truth(self.expr(operand, jump=synthetic)), positioned=not synthetic)
             case L.Not(operand=operand):
-                return self.let(G.Not(self.expr(operand)))
+                return self.let(G.Not(self.expr(operand, jump=jump)), positioned=not jump)
             case L.Compare(op=op, left=left, right=right):
                 a = self.expr(left)
                 return self.let(G.Compare(op, a, self.expr(right)))
@@ -573,26 +641,31 @@ class _Code:
                 decider: G.Atom
                 if isinstance(left, L.BoolOp) and not left.chain:
                     decider, t = self.temp(), self.temp()
-                    self.decided(left, decider, t)
+                    self.decided(left, decider, t, op, self.expr_line)
                 else:
-                    decider = self.expr(left)
-                    t = self.let(G.Truth(decider))
+                    decider = self.expr(left, jump=jump)
+                    t = self.let(G.Truth(decider), positioned=not jump)
+                short = self.line
                 self.capture()
-                self.into(self.expr(right), result)
+                produced = self.arm(right, result, discard, jump)
                 evaluate_right = self.captured()
+                self.join_line(short)
                 keep_left = (G.Let(result, G.Copy(decider)),)
                 self.emit(G.If(t, evaluate_right, keep_left) if op == "and" else G.If(t, keep_left, evaluate_right))
-                return result
+                return result if produced else G.Const(None)
             case L.IfExp(test=test, body=body, orelse=orelse):
                 result = self.temp()
                 t = self.test(test)
+                entry = self.line
                 self.capture()
-                self.into(self.expr(body), result)
+                left_value = self.arm(body, result, discard, jump)
                 then = self.captured()
+                left_line, self.line = self.line, entry
                 self.capture()
-                self.into(self.expr(orelse), result)
+                right_value = self.arm(orelse, result, discard, jump)
                 self.emit(G.If(t, then, self.captured()))
-                return result
+                self.join_line(left_line)
+                return result if left_value and right_value else G.Const(None)
             case L.Call():
                 return self.call(e)
             case L.Lambda():

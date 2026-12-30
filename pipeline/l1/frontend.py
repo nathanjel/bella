@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import __future__
 import ast
+from builtins import compile, exec  # the host's own, whatever a program stores in builtins
 import dataclasses
 import dis
 import itertools
@@ -2108,11 +2109,15 @@ class _With(ast.NodeTransformer):
 
     def _expand(self, item: ast.withitem, body: list[ast.stmt], asynchronous: bool) -> list[ast.stmt]:
         # %special is CPython's special-method lookup (_PyObject_LookupSpecial): the type's MRO,
-        # bound through the descriptor protocol, TypeError when missing. CPython 3.15 looks up
-        # __exit__ before __enter__ (review 2026-11-01, gemini 2.2.5.2; measured on 3.15.2).
-        # The async enter callable and result are single-use stack values.
-        mgr, exit_ = _tmp("mgr"), _tmp("exit")
-        enter, value = (_tmp("aenter"), _tmp("aval")) if asynchronous else (_tmp("enter"), _tmp("val"))
+        # bound through the descriptor protocol, TypeError when missing. Both forms follow
+        # the Language Reference here. CPython 3.15.2 loads the exit method first.
+        # Number the hidden names in reverse cleanup order. If the second lookup fails,
+        # release the manager before the saved enter. If calling enter fails, the manager
+        # is already gone and enter must go before exit. Async enter and its result move on use.
+        exit_ = _tmp("exit")
+        enter = _tmp("aenter" if asynchronous else "enter")
+        mgr = _tmp("mgr")
+        value = _tmp("aval" if asynchronous else "val")
         exc, err = _tmp("exc"), _tmp("err")
         enter_name, exit_name = ("__aenter__", "__aexit__") if asynchronous else ("__enter__", "__exit__")
         wait = "await " if asynchronous else ""
@@ -2131,8 +2136,8 @@ class _With(ast.NodeTransformer):
 {exit_} = None
 {enter} = None
 try:
-    {exit_} = __special__({mgr}, "{exit_name}")
     {enter} = __special__({mgr}, "{enter_name}")
+    {exit_} = __special__({mgr}, "{exit_name}")
     {mgr} = None
     {value} = {wait}{enter}()
     {enter} = None
@@ -2195,11 +2200,14 @@ finally:
         Obligation("semantics", "Preserve bindings and evaluation order through await, async generator yields and P-1 async refusals."),
         Obligation("wf", "output contains no With, AsyncWith or AsyncFor node"),
         Obligation("semantics", "Await both async manager calls and protect only the turn of an asynchronous loop."),
-        Obligation("semantics", "PEP 343: __exit__ then __enter__ looked up on the type and bound through the descriptor protocol (TypeError if missing), __exit__ receives the exception triple, a true return suppresses, __exit__ runs exactly once on every exit path"),
+        Obligation("semantics", "Language Reference, reference/compound_stmts.rst, The with statement (steps 1-4) and "
+                   "The async with statement (expansion): evaluate the manager, load enter then exit on its type "
+                   "through the descriptor protocol (TypeError if missing), then invoke enter. After successful entry, "
+                   "exit runs once on every path, receives the exception triple and suppresses on a true result."),
         Obligation("terminates", "one expansion per with-item"),
     ),
     discharge=Discharge.TESTED, status="tested",
-    evidence=("pipeline/tests/test_async_with.py", "pipeline/tests/test_async_for.py",
+    evidence=("pipeline/tests/test_with_lookup_order.py", "pipeline/tests/test_async_with.py", "pipeline/tests/test_async_for.py",
               "pipeline/tests/test_async_define.py", "pipeline/tests/test_review_2026_12_23_a100.py", "pipeline/tests/test_frontend_eval1.py", "conformance/cases/C-3-13", "conformance/cases/C-3-41", "make eval1-corpus", "make targets-eval1", "make compiled-corpus"),
 ))
 def desugar_with(tree: ast.Module) -> ast.Module:
@@ -3230,7 +3238,7 @@ def _future_flags(features: frozenset[str]) -> int:
     return flags
 
 
-def _parse(source: str, filename: str, mode: str, inherit_future: frozenset[str]) -> ast.AST:
+def _parse(source: str | bytes, filename: str, mode: str, inherit_future: frozenset[str]) -> ast.AST:
     """ast.parse, with the caller's __future__ features where a staged text inherits them: barry_as_FLUFL is the
     tokenizer's, so `<>` parses only under it (review G16 #1)."""
     tree: ast.AST = compile(source, filename, mode, ast.PyCF_ONLY_AST | _future_flags(inherit_future), dont_inherit=True)
@@ -3485,11 +3493,12 @@ class _Interactive(ast.NodeVisitor):
         pass
 
 
-def lower(source: str, filename: str = "<module>", mode: str = "exec",
+def lower(source: str | bytes, filename: str = "<module>", mode: str = "exec",
           inherit_future: frozenset[str] = frozenset(), tree: ast.Module | None = None,
           frames: dict[str, dict[str, Any]] | None = None, class_lines: dict[str, int] | None = None,
           typed: list[Typed] | None = None) -> L.Module:
-    """Parse and lower a program to L1 through the registered passes in fact order. Mode "eval"
+    """Parse and lower a program to L1 through the registered passes in fact order. File input stays
+    in bytes for CPython to tokenize with its own encoding rules. Mode "eval"
     lowers an expression (a staged eval text): the module's last statement is its value.
     `inherit_future` are the caller's __future__ features (a staged exec text compiled in the
     context of the function that runs it). `tree`: a module the build made rather than parsed, whose

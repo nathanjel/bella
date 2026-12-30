@@ -1,0 +1,12 @@
+{
+ "case": "C-3-136_call_after_a_conditional.py",
+ "clause": "C-3-136",
+ "spec": "section 3 (calls), section 7 (warnings)",
+ "status": "P1",
+ "source": "Python/codegen.c (codegen_ifexp, codegen_call_helper_impl), Python/_warnings.c (stacklevel)",
+ "recorded_with": "3.15.2",
+ "authoritative": true,
+ "stdout": "3 1\n3 3\n5 1\n5 3\n",
+ "stderr": "",
+ "exit_code": 0
+}

@@ -14,17 +14,20 @@ import ast
 import builtins
 import dataclasses
 import inspect
+import keyword
 import operator
+import re
 import string.templatelib as templatelib
 import sys
 import types
 import weakref
-from builtins import AssertionError, BaseException
+from builtins import AssertionError, BaseException, compile, exec  # the host's own, whatever a program stores in builtins
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from importlib._bootstrap import _calc___package__, _resolve_name  # type: ignore[attr-defined]  # the import system's own
+from opcode import opmap
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, TypeGuard, cast
 
 from pipeline.quiet import quiet_compile
 from pipeline.l1 import code_objects, coroutines, grammar as L
@@ -115,6 +118,9 @@ _MANAGED_DICT = 1 << 4                           # Py_TPFLAGS_MANAGED_DICT
 _GENERIC_GETATTRIBUTE = object.__dict__["__getattribute__"]
 _TYPE_DICT = type.__dict__["__dict__"]
 _TYPE_MRO = type.__dict__["__mro__"]
+_type_flags = type.__dict__["__flags__"].__get__
+_type_module = type.__dict__["__module__"].__get__
+_type_qualname = type.__dict__["__qualname__"].__get__
 
 
 def _type_lookup(tp: type, name: str) -> Any:
@@ -127,17 +133,10 @@ def _type_lookup(tp: type, name: str) -> Any:
     return _NOT_FOUND
 
 
-def _instance_dict(obj: Any, tp: type) -> Any:
-    """The dict CPython keeps for the object itself (Py_TPFLAGS_MANAGED_DICT), as its `__dict__` descriptor gives it; None
-    when there is none."""
-    for k in _TYPE_MRO.__get__(tp, type(tp)):
-        g = _TYPE_DICT.__get__(k, type(k)).get("__dict__")
-        if isinstance(g, (types.GetSetDescriptorType, types.MemberDescriptorType)):
-            try:
-                return g.__get__(obj, tp)
-            except AttributeError:
-                return None
-    return None
+# 3.15.2's type_add_common_descriptor shares one __dict__ descriptor
+# (owned by object) across heap types. Borrow it from our own class to
+# read a managed dict even when the program masks the descriptor.
+_instance_dict = Scope.__dict__["__dict__"].__get__
 
 
 def load_method(obj: Any, name: str) -> tuple[Any, Any]:
@@ -159,33 +158,29 @@ def load_method(obj: Any, name: str) -> tuple[Any, Any]:
     if _type_lookup(tp, "__getattribute__") is not _GENERIC_GETATTRIBUTE or _type_lookup(tp, "__getattr__") is not _NOT_FOUND:
         return getattr(obj, name), NULL
     descr = _type_lookup(tp, name)
-    get: Any = None
+    get: Any = _NOT_FOUND
     method = False
     if descr is not _NOT_FOUND:
         kind = type(descr)
         get = _type_lookup(kind, "__get__")
-        if get is _NOT_FOUND:
-            get = None
-        if kind.__flags__ & _METHOD_DESCRIPTOR:
+        if _type_flags(kind) & _METHOD_DESCRIPTOR:
             method = True
-        elif get is not None and (_type_lookup(kind, "__set__") is not _NOT_FOUND
-                                  or _type_lookup(kind, "__delete__") is not _NOT_FOUND):
+        elif get is not _NOT_FOUND and (_type_lookup(kind, "__set__") is not _NOT_FOUND
+                                        or _type_lookup(kind, "__delete__") is not _NOT_FOUND):
             return get(descr, obj, tp), NULL
-    if not tp.__flags__ & _MANAGED_DICT:
+    if not _type_flags(tp) & _MANAGED_DICT:
         found = getattr(obj, name)
-        if method and get is not None:
+        if method and get is not _NOT_FOUND:
             bound = get(descr, obj, tp)
             if type(found) is type(bound) and found == bound:
                 return descr, obj
         return found, NULL
-    d = _instance_dict(obj, tp)
-    if d is not None:
-        found = dict.get(d, name, _NOT_FOUND)
-        if found is not _NOT_FOUND:
-            return found, NULL
+    found = dict.get(_instance_dict(obj, tp), name, _NOT_FOUND)
+    if found is not _NOT_FOUND:
+        return found, NULL
     if method:
         return descr, obj
-    if get is not None:
+    if get is not _NOT_FOUND:
         return get(descr, obj, tp), NULL
     if descr is not _NOT_FOUND:
         return descr, NULL
@@ -248,8 +243,8 @@ def zero_arg_super(s: Any, cell: Any, first: Any) -> Any:
         empty = True
     if empty:
         raise RuntimeError("super(): empty __class__ cell")
-    if not isinstance(cls, type):
-        raise RuntimeError(f"super(): __class__ is not a type ({type(cls).__name__})")
+    if not issubclass(type(cls), type):
+        raise RuntimeError(f"super(): __class__ is not a type ({_tp_name(type(cls))})")
     return builtins.super(cls, first)
 
 
@@ -277,12 +272,21 @@ def _handing_over(value: Any) -> dict[str, Any]:
     return {**vars(builtins), "__import__": __import__}
 
 
+def host_name(name: str) -> str:
+    """Spell an already normalised identifier in generated Python source.
+    The parser recognises keyword tokens before NFKC. A fullwidth first
+    letter selects NAME and normalises back to the exact same identifier."""
+    if keyword.iskeyword(name):
+        return chr(ord(name[0]) + 0xFEE0) + name[1:]
+    return name
+
+
 def import_from(module: Any, name: str) -> Any:
     """IMPORT_FROM (_PyEval_ImportFrom, _PyEval_LazyImportFrom on a lazy object)."""
     code = _FROM_CODE.get(name)
     if code is None:
         with quiet_compile():
-            code = _FROM_CODE[name] = compile(f"from _ import {name} as __bella_value__", "<bella import>", "exec",
+            code = _FROM_CODE[name] = compile(f"from _ import {host_name(name)} as __bella_value__", "<bella import>", "exec",
                                               dont_inherit=True)
     ns: dict[str, Any] = {"__builtins__": _handing_over(module), "__name__": "<bella import>"}
     exec(code, ns)  # noqa: S102  # CPython's own IMPORT_FROM on the given object
@@ -530,17 +534,6 @@ def make_function(interp: Interpreter, node: L.FunctionDef | L.Lambda, closure: 
     return made
 
 
-def _function_str(fn: Any) -> str:
-    """_PyObject_FunctionStr: module.qualname() for a function, qualname() for a builtin."""
-    qualname = getattr(fn, "__qualname__", None)
-    if qualname is None:
-        return str(fn)
-    module = getattr(fn, "__module__", None)
-    if module is not None and module != "builtins":
-        return f"{module}.{qualname}()"
-    return f"{qualname}()"
-
-
 _NEW_HEAD, _NEW_TAIL = "NoneType.__new__(", " is not a subtype of NoneType"
 _NONE_NEW: Any = type(None).__new__
 
@@ -567,8 +560,13 @@ def _tp_name(t: type) -> str:
 def _fully_qualified(t: type) -> str:
     """%T (_PyType_GetFullyQualifiedName): module.qualname, with no module for builtins and
     __main__."""
-    module = t.__module__
-    return t.__qualname__ if module in ("builtins", "__main__") else f"{module}.{t.__qualname__}"
+    if not _type_flags(t) & (1 << 9):  # Py_TPFLAGS_HEAPTYPE
+        return _tp_name(t)
+    qualname = str.__str__(_type_qualname(t))
+    module = _type_module(t)
+    if issubclass(type(module), str) and str.__str__(module) not in ("builtins", "__main__"):
+        return f"{str.__str__(module)}.{qualname}"
+    return qualname
 
 
 def _names(names: list[str]) -> str:
@@ -682,11 +680,13 @@ def async_special(obj: Any, name: str) -> Any:
         member = _type_lookup(cls, name)
         if member is _NOT_FOUND:
             if name in ("__aenter__", "__aexit__"):
-                message = f"'{cls.__qualname__}' object does not support the asynchronous context manager protocol (missed {name} method)"
+                message = f"'{_fully_qualified(cls)}' object does not support the asynchronous context manager protocol (missed {name} method)"
                 if all(_type_lookup(type(_type_lookup(cls, key)), "__get__") is not _NOT_FOUND for key in ("__enter__", "__exit__")):
                     message += " but it supports the context manager protocol. Did you mean to use 'with'?"
                 raise TypeError(message)
             raise TypeError(f"missing {name} on {_tp_name(cls)}")
+        if name in ("__aenter__", "__aexit__"):
+            return _with_method(member, obj)
         get = _type_lookup(type(member), "__get__")
         return member if get is _NOT_FOUND else get(member, obj, cls)
     finally:
@@ -742,18 +742,31 @@ def async_turn(it: Any, line: int) -> Any:
         del value
 
 
+_METHOD_TYPE = types.MethodType   # the host's own: a program may store another object in types.MethodType
+
+
+def _with_method(member: Any, obj: Any) -> Any:
+    """LOAD_SPECIAL keeps a method descriptor and its receiver until CALL.
+    MethodType stores that pair without invoking the descriptor's __get__.
+    In particular a C descriptor checks its receiver only on the call.
+    """
+    try:
+        if _type_flags(type(member)) & _METHOD_DESCRIPTOR:
+            return _METHOD_TYPE(member, obj)
+        get = _type_lookup(type(member), "__get__")
+        return member if get is _NOT_FOUND else get(member, obj, type(obj))
+    finally:
+        del obj
+
+
 def special_lookup(obj: Any, name: str) -> Any:
-    """CPython's special-method lookup (_PyObject_LookupSpecial) as the with-statement uses it:
-    the name is looked up on the type's MRO, never on the instance, and bound through the
-    descriptor protocol; a missing method is a TypeError. The L1 intrinsic ``special``."""
+    """The with statement's special lookup on the type alone."""
     try:
         t = type(obj)
-        for k in t.__mro__:
-            if name in k.__dict__:
-                v = k.__dict__[name]
-                get = getattr(type(v), "__get__", None)
-                return get(v, obj, t) if get is not None else v
-        raise TypeError(f"'{t.__name__}' object does not support the context manager protocol")
+        member = _type_lookup(t, name)
+        if member is _NOT_FOUND:
+            raise TypeError(f"'{_fully_qualified(t)}' object does not support the context manager protocol")
+        return _with_method(member, obj)
     finally:
         del obj  # LOAD_SPECIAL leaves only the stack's manager on failure
 
@@ -955,7 +968,7 @@ class _Frame:
 
     @staticmethod
     def run_finally() -> bool:
-        return not isinstance(sys.exception(), L.Refused)
+        return not issubclass(type(sys.exception()), L.Refused)
 
 
 _BINARY = {op: cls for cls, op in _BINOPS.items()}
@@ -1365,26 +1378,31 @@ class Interpreter:
         if name in scope.globals_:
             return self.load(name, module, line)
         if scope.is_class:
-            if name not in scope.nonlocals_:
-                # LOAD_NAME and LOAD_FROM_DICT_OR_DEREF read the namespace first, through the
-                # mapping (a KeyError means absent)
-                found = True
-                try:
-                    value = scope.vars[name]
-                except KeyError:
-                    found = False
-                if found:
-                    return _reify(value, name, scope.vars)
-                if name in scope.locals_:
-                    return self.load(name, module, line)   # bound in the body: globals, builtins
+            # codegen_nameop: even a nonlocal read uses LOAD_FROM_DICT_OR_DEREF in a
+            # class body. Only stores and deletes go straight to the enclosing cell.
+            found = True
+            try:
+                value = scope.vars[name]
+            except KeyError:
+                found = False
+            if found:
+                return _reify(value, name, scope.vars)
+            if name in scope.locals_:
+                return self.load(name, module, line)   # bound in the body: globals, builtins
         elif name in scope.locals_:
             if name in scope.vars:
                 return scope.vars[name]
             # CPython 3.15 leaves UnboundLocalError.name as None (measured; NameError carries it)
             raise UnboundLocalError(f"cannot access local variable '{name}' where it is not associated with a value")
         elif scope.classdict_scope is not None and scope.classdict_scope.classdict is not None:
-            # LOAD_FROM_DICT_OR_GLOBALS / LOAD_FROM_DICT_OR_DEREF: the class's namespace first
-            mapping = scope.classdict_scope.classdict.cell_contents
+            # symtable.c analyze_name and codegen_nameop: an annotation sees the
+            # class namespace before a free or implicit global, never before an
+            # explicit global. A class binding rules out the enclosing function
+            # even if the namespace no longer holds the name.
+            cls = scope.classdict_scope
+            if name in cls.globals_:
+                return self.load(name, module, line)
+            mapping = cls.classdict.cell_contents
             found = True
             try:
                 value = mapping[name]
@@ -1392,6 +1410,8 @@ class Interpreter:
                 found = False
             if found:
                 return _reify(value, name, mapping)
+            if name in cls.locals_:
+                return self.load(name, module, line)
         # PEP 709: an inlined comprehension runs in the frame of its first enclosing scope that is not one, where the
         # frame's own variable is read as a local (LOAD_FAST_CHECK, or LOAD_DEREF of a cell): unbound, UnboundLocalError
         frame = scope
@@ -1412,8 +1432,10 @@ class Interpreter:
                 if found:
                     return _reify(value, name, s.vars)
             if s.is_class:
-                # a class body's names are invisible to what is nested in it, except the
-                # __class__ cell of the nearest class a function is in
+                # A function skips class bindings but can capture the nearest
+                # class's implicit cells. type.__new__ updates the dictionary cell.
+                if name == "__classdict__" and s.classdict is not None and not scope.is_class:
+                    return s.classdict.cell_contents
                 if name == "__class__" and s.cell is not None and not scope.is_class:
                     empty = False
                     try:
@@ -1425,6 +1447,11 @@ class Interpreter:
                                         "value in enclosing scope", name="__class__")
                 s = s.parent
                 continue
+            if name in s.globals_:
+                # a function that declares the name global hides the bindings of the functions around it from what
+                # is nested in it (symtable.c, analyze_name: the declaration takes the name out of the bound set);
+                # a class body's declaration does not, and is passed above (C-3-137)
+                return self.load(name, module, line)
             if name in s.vars:
                 return s.vars[name]
             if name in s.locals_ and s is frame and frame is not scope:
@@ -1743,10 +1770,10 @@ class Interpreter:
     def _raise(self, exc: Any, cause: Any, has_cause: bool) -> None:
         if exc is None:
             raise  # noqa: PLE0704  # re-raise the exception being handled (Python's own machinery)
-        if isinstance(exc, type) and issubclass(exc, BaseException):
+        if issubclass(type(exc), type) and issubclass(exc, BaseException):
             exc = exc()
         if has_cause:
-            if isinstance(cause, type) and issubclass(cause, BaseException):
+            if issubclass(type(cause), type) and issubclass(cause, BaseException):
                 cause = cause()
             try:
                 raise exc from cause
@@ -2022,40 +2049,20 @@ class Interpreter:
         kwargs: dict[str, Any] = {}
         run: list[tuple[str, L.Expr]] = []
 
-        def merge(m: Any, explicit: bool) -> None:
-            failure: TypeError | None = None
-            dupkey: tuple[Any] | None = None
-            try:
-                dupkey = _dict_merge(kwargs, m)
-            except AttributeError:
-                # _PyEval_FormatKwargsError: only an object without keys() is "not a mapping"
-                if explicit or hasattr(m, "keys"):
-                    raise
-                failure = TypeError(f"Value after ** must be a mapping, not {_fully_qualified(type(m))}")
-            if failure is not None:
-                raise failure                   # the AttributeError is dropped, not chained
-            if dupkey is not None:
-                raise TypeError(f"{_function_str(fn)} got multiple values for keyword argument '{dupkey[0]}'")
-
         def flush() -> None:
             if run:
                 sub = {name: self.expr(v, scope) for name, v in run}    # BUILD_MAP: every value first
                 run.clear()
-                merge(sub, explicit=True)       # into an empty dict, the first run is the dict itself
+                _dict_merge(kwargs, sub, fn)       # into an empty dict, the first run is the dict itself
         for name, v in e.kwargs:
             if name is not None:
                 run.append((name, v))
                 continue
             flush()
-            merge(self.expr(v, scope), explicit=False)
+            _dict_merge(kwargs, self.expr(v, scope), fn)
         flush()
         if lone:
-            if type(callargs) is not tuple:
-                # _Py_Check_ArgsIterable, then PySequence_Tuple
-                if getattr(type(callargs), "__iter__", None) is None and not _is_sequence(callargs):
-                    raise TypeError(f"Value after * must be an iterable, not {_tp_name(type(callargs))}")
-                callargs = tuple(callargs)
-            args = list(callargs)
+            args = list(call_args_tuple(callargs))
         return args, kwargs
 
     # ---- expressions -----------------------------------------------------------------------
@@ -2218,59 +2225,47 @@ class Interpreter:
 coroutines.walkers = (Interpreter.expr.__code__, Interpreter.stmt.__code__)
 
 
-def _is_sequence(value: Any) -> bool:
-    """PySequence_Check: a __getitem__ that is not a dict's."""
-    return not isinstance(value, dict) and getattr(type(value), "__getitem__", None) is not None
+def _positional(*args: Any) -> tuple[Any, ...]:
+    return args
 
 
-def _dict_fast(m: Any) -> bool:
-    """dict_merge's fast path (Objects/dictobject.c, CPython 3.15.2): a dict or frozendict whose
-    type keeps dict's iteration is read from its storage, each key with the hash stored with it."""
-    if isinstance(m, dict):
-        return type(m).__iter__ is dict.__iter__
-    if isinstance(m, frozendict):  # a builtin since 3.15
-        return type(m).__iter__ is frozendict.__iter__
-    return False
+def call_args_tuple(value: Any) -> tuple[Any, ...]:
+    """A lone star uses CALL_FUNCTION_EX's own slot check and tuple conversion."""
+    return value if type(value) is tuple else _positional(*value)
 
 
-def _dict_merge(target: dict[str, Any], m: Any) -> tuple[Any] | None:
-    """_PyDict_MergeUniq (dict_merge with override 2): DICT_MERGE of a call's ``**m``. From the
-    fast path each key is looked up in the target, then inserted, both with its stored hash; a
-    key already present stops the merge and is returned (``dupkey``). Anything else is read
-    through keys(), listed first, then per key: lookup, m[key], insert. Every other error
-    propagates as raised.
+def _list_extend(target: list[Any], value: Any) -> None:
+    _ = [*value]
 
-    Python code cannot pass a stored hash. For exact str keys hashing runs no Python code, so
-    the lookups are CPython's; for other keys the fast path is the host's own merge (DICT_UPDATE,
-    stored hashes too) and a duplicate is found afterwards by identity. No __hash__ runs either
-    way, as in CPython; what remains is how often __eq__ runs on unequal keys of equal hash (once
-    rather than twice, and also after a duplicate), for keywords that are not all strings, a
-    call that then fails anyway (review 2026-11-02, A7-5)."""
-    if _dict_fast(m):
-        entries = list(dict.items(m) if isinstance(m, dict) else frozendict.items(m))
-        if all(type(k) is str for k in dict.keys(target)) and all(type(k) is str for k, _ in entries):
-            for k, v in entries:
-                if k in target:
-                    return (k,)
-                target[k] = v
-            return None
-        before = len(target)
-        merged = {**target, **m}
-        added = iter(list(merged)[before:])        # the keys m added, in m's order
-        nxt = next(added, _ABSENT)
-        for k, _ in entries:
-            if k is nxt:
-                nxt = next(added, _ABSENT)
-            else:
-                return (k,)
-        target.clear()
-        target.update(merged)
-        return None
-    for k in list(m.keys()):
-        if k in target:
-            return (k,)
-        target[k] = m[k]
-    return None
+
+def _dict_merge(target: dict[str, Any], value: Any, fn: Any) -> None:
+    _ = fn, None, None, {**value}
+
+
+def _use_accumulator(helper: Callable[..., None], build: str, update: str, operation: str) -> None:
+    """Run one host LIST_EXTEND or DICT_MERGE on the existing accumulator.
+
+    Looking up a slot by name or iterating twice can run user code.
+    The two displays above supply the pinned instructions and stack layout.
+    Replace just the empty container with argument zero, and for call keywords
+    select DICT_MERGE. It expects the callable below two unused stack entries
+    and formats any error itself, without ever making the call.
+    """
+    code = helper.__code__
+    old = bytes((opmap[build], 0, opmap["LOAD_FAST_BORROW"], 1, opmap[update], 1))
+    new = bytes((opmap["LOAD_FAST"], 0, opmap["LOAD_FAST_BORROW"], 1, opmap[operation], 1))
+    if operation == "DICT_MERGE":
+        # Check the operands beneath the mapping before DICT_MERGE reads them.
+        prefix = bytes((opmap["LOAD_FAST_BORROW"], 2, opmap["LOAD_COMMON_CONSTANT"], 7,
+                        opmap["LOAD_COMMON_CONSTANT"], 7))  # fn, None, None
+        old, new = prefix + old, prefix + new
+    if code.co_code.count(old) != 1 or code.co_code.index(old) % 2:
+        raise L.Unsupported(f"unexpected {operation} helper bytecode")
+    helper.__code__ = code.replace(co_code=code.co_code.replace(old, new))
+
+
+_use_accumulator(_list_extend, "BUILD_LIST", "LIST_EXTEND", "LIST_EXTEND")
+_use_accumulator(_dict_merge, "BUILD_MAP", "DICT_UPDATE", "DICT_MERGE")
 
 
 _ABSENT = object()
@@ -2335,28 +2330,47 @@ def _star_exception(scope: Scope) -> BaseException | None:
     return exc
 
 
-def _check_except_star_type(right: Any) -> None:
-    """_PyEval_CheckExceptStarTypeValid: _PyEval_CheckExceptTypeValid, then no BaseExceptionGroup (PyObject_IsSubclass)."""
-    classes = tuple(tuple.__iter__(right)) if isinstance(right, tuple) else (right,)
+_real_subclass = builtins.issubclass   # the host's own: a handler's check runs none of the program's code
+
+
+def _except_classes(right: Any) -> tuple[Any, ...]:
+    """_PyEval_CheckExceptTypeValid. A real tuple or class, regardless of __class__."""
+    classes = tuple(tuple.__iter__(right)) if _real_subclass(type(right), tuple) else (right,)
     for c in classes:
-        if not (isinstance(c, type) and BaseException in c.__mro__):
+        if not (_real_subclass(type(c), type) and _real_subclass(c, BaseException)):
             raise TypeError("catching classes that do not inherit from BaseException is not allowed")
+    return classes
+
+
+def _exception_matches(exc: BaseException, classes: tuple[Any, ...]) -> bool:
+    # PyErr_GivenExceptionMatches compares type pointers, never __eq__ or __subclasscheck__.
+    mro = _TYPE_MRO.__get__(type(exc))
+    return any(c is base for c in classes for base in mro)
+
+
+def _check_except_star_type(right: Any) -> tuple[Any, ...]:
+    """_PyEval_CheckExceptStarTypeValid also excludes BaseExceptionGroup."""
+    classes = _except_classes(right)
     if any(issubclass(c, BaseExceptionGroup) for c in classes):
         raise TypeError("catching ExceptionGroup with except* is not allowed. Use except instead.")
+    return classes
+
+
+def _is_group(exc: object) -> TypeGuard[BaseExceptionGroup[BaseException]]:
+    return issubclass(type(exc), BaseExceptionGroup)
 
 
 def eg_match(exc: Any, match_type: Any) -> tuple[Any, Any]:
     """CHECK_EG_MATCH (_PyEval_ExceptionGroupMatch): (rest, match). The match's traceback, for a bare exception wrapped,
     would be this frame's (_PyTraceBack_FromFrame); an evaluator's frame is none of the program's, so it has none."""
-    _check_except_star_type(match_type)
+    classes = _check_except_star_type(match_type)
     if exc is None:
         return None, None
-    classes = tuple(tuple.__iter__(match_type)) if isinstance(match_type, tuple) else (match_type,)
-    if any(c in type(exc).__mro__ for c in classes):          # PyErr_GivenExceptionMatches
-        if isinstance(exc, BaseExceptionGroup):
+    if _exception_matches(exc, classes):
+        if _is_group(exc):
             return None, exc
         return None, BaseExceptionGroup("", (exc,))
-    if isinstance(exc, BaseExceptionGroup):
+    if _is_group(exc):
         pair = exc.split(match_type)                           # PyObject_CallMethod: the method the instance has
         if type(pair) is not tuple:                            # %.200s of the two tp_names
             raise TypeError(f"{type(exc).__name__}.split must return a tuple, not {type(pair).__name__}")
@@ -2369,7 +2383,7 @@ def eg_match(exc: Any, match_type: Any) -> tuple[Any, Any]:
 def _leaf_ids(exc: BaseException | None, ids: set[int]) -> None:   # collect_exception_group_leaf_ids
     if exc is None:
         return
-    if not isinstance(exc, BaseExceptionGroup):
+    if not _is_group(exc):
         ids.add(id(exc))
         return
     for e in exc.exceptions:
@@ -2383,7 +2397,7 @@ def prep_reraise_star(orig: BaseException, excs: list[Any]) -> Any:
     keeps __notes__ in the instance's dict), so it is equal for all."""
     if not excs:
         return None
-    if not isinstance(orig, BaseExceptionGroup):
+    if not _is_group(orig):
         return excs[0]                                         # a bare exception, wrapped: one clause ran at most
     raised: list[BaseException] = []
     reraised: list[BaseException] = []
@@ -2396,7 +2410,7 @@ def prep_reraise_star(orig: BaseException, excs: list[Any]) -> Any:
     ids: set[int] = set()
     for e in reraised:
         _leaf_ids(e, ids)
-    reraised_eg = BaseExceptionGroup.subgroup(orig, lambda leaf: not isinstance(leaf, BaseExceptionGroup) and id(leaf) in ids)
+    reraised_eg = BaseExceptionGroup.subgroup(orig, lambda leaf: not _is_group(leaf) and id(leaf) in ids)
     if not raised:
         return reraised_eg
     if reraised_eg is not None:
@@ -2465,11 +2479,18 @@ _STAR: dict[str, Callable[..., Any]] = {"exception": sys.exception, "eg_match": 
 def _matches(exc: BaseException, spec: Any) -> bool:
     """An except clause: _PyEval_CheckExceptTypeValid, then PyErr_GivenExceptionMatches (by the
     MRO, not __subclasscheck__)."""
-    classes = tuple(tuple.__iter__(spec)) if isinstance(spec, tuple) else (spec,)   # the items, whatever a subclass says
-    for c in classes:
-        if not (isinstance(c, type) and BaseException in c.__mro__):
-            raise TypeError("catching classes that do not inherit from BaseException is not allowed")
-    return any(c in type(exc).__mro__ for c in classes)
+    return _exception_matches(exc, _except_classes(spec))
+
+
+def generic_source(text: str) -> str:
+    """Quote names only in the frontend's PEP 695 skeleton. Between the
+    leading keyword and the closing bracket (or end of a plain alias)
+    there are just names, fixed punctuation and calls to named thunks.
+    Split on that punctuation so combining marks stay part of a name."""
+    kind, _, declaration = text.partition(" ")
+    header, bracket, tail = declaration.partition("]")
+    header = re.sub(r"[^][ ():*,=]+", lambda m: host_name(m[0]), header)
+    return f"{kind} {header}{bracket}{tail}"
 
 
 def _pep695(kind: str, args: list[Any], module_name: str) -> Any:
@@ -2486,7 +2507,7 @@ def _pep695(kind: str, args: list[Any], module_name: str) -> Any:
     for i, thunk in enumerate(thunks):
         ns[f"__bella_{i}__"] = thunk
     with quiet_compile():
-        code = compile(text, f"<{module_name}>", "exec", dont_inherit=True)
+        code = compile(generic_source(text), f"<{module_name}>", "exec", dont_inherit=True)
     if kind == "typealias":
         # the alias's __qualname__ is its value function's (co_qualname): the thunk's, which the
         # frontend named after the alias where it stands (a class, a function)
@@ -2604,21 +2625,6 @@ def setup_annotations(namespace: Any) -> None:
     namespace["__annotations__"] = {}
 
 
-def _list_extend(target: list[Any], value: Any) -> None:
-    """LIST_EXTEND: a TypeError from a value that is neither iterable nor a sequence becomes
-    "Value after * must be an iterable" (the original dropped, not chained)."""
-    error: TypeError | None = None
-    try:
-        target.extend(value)
-    except TypeError:
-        if getattr(type(value), "__iter__", None) is None and not _is_sequence(value):
-            error = TypeError(f"Value after * must be an iterable, not {_tp_name(type(value))}")
-        else:
-            raise
-    if error is not None:
-        raise error
-
-
 def _dict_update(target: dict[Any, Any], m: Any) -> None:
     """DICT_UPDATE (PyDict_Update, later keys win), done by the host's own DICT_UPDATE on a copy
     of the target: the same dict_merge, so a dict's keys keep their stored hashes and no
@@ -2630,46 +2636,27 @@ def _dict_update(target: dict[Any, Any], m: Any) -> None:
     target.update(merged)
 
 
-# PyObject_GetIter and PyIter_Next in _PyEval_UnpackIterableStackRef are independent
-# of the names the program has left in builtins (A112).
-_unpack_iter = builtins.iter
 _unpack_next = builtins.next
+_unpack_range = builtins.range  # the host's own: the factory runs before the value is looked at
+_UNPACKERS: dict[tuple[int, int], Callable[[Any], list[Any]]] = {}
 
 
 def unpack_iterable(value: Any, before: int, after: int) -> list[Any]:
-    """_PyEval_UnpackIterableStackRef (Python/ceval.c, 3.15.2): `before` items; with no starred
-    target (after == -1) the iterator must then be exhausted, read one item further only;
-    otherwise the rest becomes a list whose last `after` items go to the targets after it."""
-    error: Exception | None = None
-    try:
-        it = _unpack_iter(value)
-    except TypeError:
-        if getattr(type(value), "__iter__", None) is None and not _is_sequence(value):
-            error = TypeError(f"cannot unpack non-iterable {_tp_name(type(value))} object")
-        else:
-            raise
-    if error is not None:
-        raise error
-    items: list[Any] = []
-    for i in range(before):
-        w = _unpack_next(it, _MISSING)
-        if w is _MISSING:
-            if after == -1:
-                raise ValueError(f"not enough values to unpack (expected {before}, got {i})")
-            raise ValueError(f"not enough values to unpack (expected at least {before + after}, got {i})")
-        items.append(w)
-    if after == -1:
-        if _unpack_next(it, _MISSING) is _MISSING:
-            return items
-        if type(value) in (list, tuple, dict) and len(value) > before:
-            raise ValueError(f"too many values to unpack (expected {before}, got {len(value)})")
-        raise ValueError(f"too many values to unpack (expected {before})")
-    rest = list(it)
-    if len(rest) < after:
-        raise ValueError(f"not enough values to unpack (expected at least {before + after}, got {before + len(rest)})")
-    tail = rest[len(rest) - after:] if after else []
-    del rest[len(rest) - after:]
-    return [*items, rest, *tail]
+    """Use the host UNPACK_SEQUENCE or UNPACK_EX, including its slot checks
+    and errors. As for _display, compile only once per shape, with no user text.
+    """
+    unpack = _UNPACKERS.get((before, after))
+    if unpack is None:
+        names = [f"x{i}" for i in _unpack_range(before + 1 + after)]
+        targets = names.copy()
+        if after >= 0:
+            targets[before] = "*" + targets[before]
+        text = f"def unpack(value):\n    [{', '.join(targets)}] = value\n    return [{', '.join(names)}]"
+        namespace: dict[str, Any] = {}
+        with quiet_compile():
+            exec(compile(text, __file__, "exec", dont_inherit=True), namespace)  # noqa: S102  # names only
+        unpack = _UNPACKERS[before, after] = namespace["unpack"]
+    return unpack(value)
 
 
 def _module_of(scope: Scope) -> Scope:

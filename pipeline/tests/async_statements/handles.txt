@@ -1,6 +1,9 @@
-class Exit:
+class Saved:
+    def __init__(self, key):
+        self.key = key
+
     def __del__(self):
-        print("exit")
+        print("drop", self.key)
 
 
 class Lookup:
@@ -13,7 +16,7 @@ class Lookup:
             del obj
         if mode in ("raises", "retains") and self.key == failing:
             raise LookupError
-        return Exit()
+        return Saved(self.key)
 
 
 class Manager:
@@ -30,7 +33,8 @@ async def run():
         print("body")
 
 
-for asynchronous, enter, mode in ROWS:
+rows = [(a, e, m) for a in (False, True) for e in (False, True) for m in ("missing", "instance", "raises", "retains")]
+for asynchronous, enter, mode in rows:
     names = ("__aexit__", "__aenter__") if asynchronous else ("__exit__", "__enter__")
     failing = names[enter]
     print("row", failing, mode)

@@ -6,20 +6,19 @@ The same runner as pipeline/l1/run.py (its docstring has the conventions: refusa
 uncaught exception exits 1 with its last line), with the program and the modules the module
 system runs lowered on to L2 and run by eval2.
 """
-from __future__ import annotations
-
 import sys
 
 STARTUP = list(sys.modules)     # what CPython imported before this script's first line
 
 import os  # noqa: E402
-from pathlib import Path  # noqa: E402
-
-ROOT = Path(__file__).resolve().parents[2]
 
 if __name__ == "__main__":
     os.environ.setdefault("PYTHONHASHSEED", "0")
-    sys.path.insert(0, str(ROOT))
-    import pipeline.l1.run as run1
-    sys.path.remove(str(ROOT))
+    # Do not resolve even the launcher's pathlib through PYTHONPATH.
+    root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
+    sys.path.insert(0, root)
+    try:
+        import pipeline.l1.run as run1
+    finally:
+        sys.path.pop(0)
     raise SystemExit(run1.main(sys.argv[1:], level=2, startup=STARTUP))

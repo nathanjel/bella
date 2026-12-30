@@ -1,4 +1,4 @@
-"""Exercise async manager lookup, suspension and unwinding on all three legs."""
+"""Exercise suspension and unwinding on all three legs. Lookup rows live in test_with_lookup_order."""
 from itertools import product
 from pathlib import Path
 
@@ -16,12 +16,6 @@ def compare(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, rows: st
     assert want[0] == 0, want
     for cmd in legs(src):
         assert run(cmd) == want, cmd
-
-
-def test_lookup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    places = ("class", "instance", "missing")
-    rows = list(product(places, places, ("", "__aenter__", "__aexit__")))
-    compare(tmp_path, monkeypatch, "lookup", repr(rows))
 
 
 def test_unwind(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -53,11 +47,6 @@ def test_exception_fields(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> No
     fields = ("__context__", "__cause__", "__traceback__")
     rows = list(product(fields, (True, False), (True, False)))
     compare(tmp_path, monkeypatch, "metadata", repr(rows))
-
-
-def test_lookup_releases(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    rows = list(product((False, True), (False, True), ("missing", "instance", "raises", "retains")))
-    compare(tmp_path, monkeypatch, "handles", repr(rows))
 
 
 @pytest.mark.parametrize("name", ["builtins", "iteration", "turn_slot", "direct", "hooks"])

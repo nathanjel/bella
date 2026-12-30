@@ -1,0 +1,42 @@
+# mypy: ignore-errors
+import annotationlib as a
+
+token = 0
+
+def show(fn):
+    for fmt in (a.Format.VALUE, a.Format.FORWARDREF, a.Format.STRING):
+        try:
+            result = a.call_evaluate_function(fn, fmt)
+            if isinstance(result, a.ForwardRef):
+                result = result.__forward_arg__
+            print(fn.__qualname__, fmt.name, result)
+        except Exception as error:
+            print(fn.__qualname__, fmt.name, type(error).__name__)
+
+def outer():
+    flag = 1
+    token = 2
+    class Study:
+        {binding}
+        class Inner[T: token, V = (token, flag)]: pass
+        def fun[T: token = flag](): pass
+        type Plain = (flag, token)
+        type Alias[U = token] = (U, flag)
+    flag = 4
+    for obj in (Study.Inner, Study.fun, Study.Alias):
+        for param in obj.__type_params__:
+            if param.evaluate_bound:
+                show(param.evaluate_bound)
+            if param.evaluate_default:
+                show(param.evaluate_default)
+    show(Study.Plain.evaluate_value)
+    show(Study.Alias.evaluate_value)
+
+outer()
+def f[T: (int, str), *Ts = *tuple[int, str], **P = [T]](): pass
+t, ts, p = f.__type_params__
+show(t.evaluate_constraints)
+show(ts.evaluate_default)
+show(p.evaluate_default)
+type Late = Missing
+show(Late.evaluate_value)

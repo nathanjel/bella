@@ -1,0 +1,7 @@
+# mypy: ignore-errors
+class C:
+    x = 1
+    def m(self):
+        return __classdict__['x']
+
+print(C().m())

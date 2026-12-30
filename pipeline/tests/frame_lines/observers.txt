@@ -1,0 +1,70 @@
+# mypy: ignore-errors
+import signal
+import sys
+import traceback
+import warnings
+
+def interrupted(signum, frame):
+    events.append(("signal", [s.lineno - base for s in traceback.extract_stack(frame)]))
+
+signal.signal(signal.SIGUSR1, interrupted)
+send_signal = signal.raise_signal
+
+def see(value=None, **kw):
+    with warnings.catch_warnings(record=True) as bag:
+        warnings.simplefilter("always")
+        warnings.warn("own", stacklevel=1)
+        warnings.warn("caller", stacklevel=2)
+        warnings.warn("outer", stacklevel=3)
+        warnings.warn_explicit("explicit", UserWarning, "control.py", base + 7)
+    events.append(("truth" if value is b else "see", [w.lineno - base for w in bag]))
+    events.append(("stack", [s.lineno - base for s in traceback.extract_stack()]))
+    send_signal(signal.SIGUSR1)
+    if problem == ("truth" if value is b else "call"):
+        raise LookupError
+    return bit
+
+class Test:
+    def __bool__(self):
+        return see(self)
+    def __lt__(self, other):
+        return see(self)
+
+class Box:
+    def __getitem__(self, key):
+        see()
+        return self
+    @property
+    def prop(self):
+        see()
+        return self
+
+class Wait:
+    def __init__(self, value):
+        self.value = value
+    def __await__(self):
+        yield self.value
+
+def lines(tb):
+    result = []
+    while tb is not None:
+        result.append(tb.tb_lineno - base)
+        tb = tb.tb_next
+    return result
+
+def drive(gen):
+    gen.send(None)
+    try:
+        gen.send(None)
+    except StopIteration:
+        return
+    if problem == "throw":
+        gen.throw(LookupError())
+    elif problem == "close":
+        gen.close()
+    else:
+        gen.send(None)
+
+b = Test()
+x = 5
+box = Box()

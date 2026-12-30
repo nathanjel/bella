@@ -22,6 +22,7 @@ import json
 import os
 import subprocess
 import sys
+import tokenize
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
@@ -49,8 +50,9 @@ def phase1_blocked() -> list[str]:
 def declares(script: Path, deviation: str) -> bool:
     """Whether the script is a conformance case that declares the deviation in its header (`# deviation: D-nn`)."""
     try:
-        head = script.read_text(encoding="utf-8").split('"""', 1)[0]
-    except (OSError, UnicodeDecodeError):
+        with tokenize.open(script) as source:
+            head = source.read().split('"""', 1)[0]
+    except (OSError, SyntaxError, UnicodeDecodeError):
         return False
     return any(line.replace(" ", "") == f"#deviation:{deviation}" for line in head.splitlines())
 

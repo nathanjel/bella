@@ -1,0 +1,116 @@
+# mypy: ignore-errors
+# Keep A225's line breaks and deliberately discarded expressions.
+# ruff: noqa: E701, B018
+class Namespace(dict):
+    def __setitem__(self, key, value):
+        if key == "__static_attributes__":
+            raise ValueError
+        super().__setitem__(key, value)
+
+
+class Meta(type):
+    @classmethod
+    def __prepare__(mcls, name, bases):
+        return {} if plain else Namespace()
+
+
+class Box:
+    def __enter__(self):
+        pass
+
+    def __exit__(self, *args):
+        pass
+
+
+box = Box()
+
+
+def line(tb):
+    entry = tb.tb_next
+    # Eval1 exposes the evaluator's own frames instead of a class frame.
+    if entry.tb_next.tb_next is not None:
+        return entry.tb_frame.f_code.co_name
+    return None if entry.tb_lineno is None else entry.tb_lineno - tb.tb_lineno
+
+
+# template
+for name, b, other, plain in []:
+    try:
+        class C(metaclass=Meta):
+            pass  # insert body
+    except ValueError as exc:
+        print(name, b, other, plain, line(exc.__traceback__))
+    else:
+        print(name, b, other, plain, C.__static_attributes__)
+
+# body one
+if b: pass
+else: b and 8
+
+# body branch
+if other: pass
+else: b and 8
+
+# body branchcall
+if other: pass
+else: (3 if
+       b else
+       4)
+
+# body withbranch
+if other:
+    with box: pass
+else: b and 1
+
+# body match
+match other:
+    case True: pass
+    case _: b or 3
+
+# body forelse
+for _i in (0,):
+    if other: break
+else: (3 if
+       b else
+       4)
+
+# body whileelse
+while other: break
+else: (3 if
+       b else
+       4)
+
+# body breakwith
+for _i in (0,):
+    with box:
+        if other: break
+else: (3 if
+       b else
+       4)
+
+# body breakmatch
+for _i in (0,):
+    match other:
+        case True: break
+else: (3 if
+       b else
+       4)
+
+# body continue
+for _i in (0,):
+    if not other: break
+    continue
+else: (3 if
+       b else
+       4)
+
+# body continue-finally
+for _i in (0,):
+    try:
+        if not other: break
+        continue
+    finally:
+        pass
+else: (3 if
+       b else
+       4)

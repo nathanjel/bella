@@ -48,7 +48,7 @@ def _comprehensions(s: Scope) -> list[Scope]:
 
 
 def differences(path: Path) -> list[str]:
-    src = path.read_text(encoding="utf-8")
+    src = path.read_bytes()
     try:
         m = lower(src, str(path))
     except Unsupported:

@@ -29,18 +29,6 @@ def _created(names: set[str]) -> tuple[str, ...]:
     return tuple(sorted(names, key=lambda n: int(m[0]) if (m := re.search(r"[0-9]+$", n)) else -1, reverse=True))
 
 
-def _newest(names: set[str]) -> tuple[str, ...]:
-    # Reconstruct the stack bottom up. At the second LOAD_SPECIAL the
-    # manager is on top of the exit callable, even on a failed lookup.
-    stack: list[str] = []
-    for name in reversed(_created(names)):
-        if re.fullmatch(r"_exit[0-9]+", name) and stack and re.fullmatch(r"_mgr[0-9]+", stack[-1]):
-            stack.insert(-1, name)
-        else:
-            stack.append(name)
-    return tuple(reversed(stack))
-
-
 @dataclass
 class _Block:
     local: set[int] = field(default_factory=set)      # defs outside nested try regions
@@ -58,7 +46,7 @@ class _Block:
             self.saved.update(part.local)
 
     def drops(self) -> Drops:
-        return (*sorted(self.local | self.saved, reverse=True), *_newest(self.stores)) if self.suspends else _newest(self.stores)
+        return (*sorted(self.local | self.saved, reverse=True), *_created(self.stores)) if self.suspends else _created(self.stores)
 
 
 class _Replay(wf._Checker):
@@ -285,7 +273,7 @@ def check(code: G.Code, plan: Layout, barriers: frozenset[int], paths: CodePaths
         refs = {p.slots[t] for t in b.local if t not in p.views and t not in p.truths}
         bools = {p.slots[t] for t in b.local & p.truths}
         declarations_ok[path] = scope.refs == tuple(sorted(refs)) and scope.bools == tuple(sorted(bools))
-        _require(scope.hidden == _newest(b.stores), path, "hidden exception order")
+        _require(scope.hidden == _created(b.stores), path, "hidden exception order")
         _require(scope.persistent == (gen and (force or b.suspends)), path, "generator declaration")
         _require(scope.clears == (b.drops() if gen else ()), path, "generator row clears")
         if scope.persistent:
@@ -370,7 +358,7 @@ def check(code: G.Code, plan: Layout, barriers: frozenset[int], paths: CodePaths
                     drops: Drops = ()
                     if explicit:
                         own = {p.slots[t] for t in inner.local if t not in p.views and t not in p.truths}
-                        drops = inner.drops() if folded else (*sorted(own, reverse=True), *_newest(inner.stores))
+                        drops = inner.drops() if folded else (*sorted(own, reverse=True), *_created(inner.stores))
                         drops += tuple(p.slots[t.n] for t in s.holds)
                     _require(loop.folded == folded and loop.unwind == drops, here, "loop unwind order")
                 b.include(inner)
@@ -399,10 +387,10 @@ def check(code: G.Code, plan: Layout, barriers: frozenset[int], paths: CodePaths
                         matches = {t for test, _ in parts for t in test.local}
                         handlers[here] = (*sorted(matches, reverse=True), *chain.drops())
                 else:
-                    cleanup = tuple(_newest(parts[j][1].stores) if h.name and h.name.id not in hidden else ()
+                    cleanup = tuple(_created(parts[j][1].stores) if h.name and h.name.id not in hidden else ()
                                     for j, h in enumerate(s.handlers))
-                    native[here] = NativeTry(_newest(tried.stores) if parts else (),
-                                             _newest(whole.stores) if s.finalbody else (), cleanup)
+                    native[here] = NativeTry(_created(tried.stores) if parts else (),
+                                             _created(whole.stores) if s.finalbody else (), cleanup)
                 for name, part in (("body", tried), ("orelse", other), ("finalbody", final)):
                     declarations((*here, name), part)
                     b.include(part, nested=True)

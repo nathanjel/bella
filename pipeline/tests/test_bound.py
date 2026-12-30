@@ -46,7 +46,7 @@ def count() -> None:
         kinds: dict[str, Counter[str]] = {}
         for path in files:
             try:
-                program = lower(path.read_text(encoding="utf-8"), path.name, frames=B.bootstrap_frames().get(path.name),
+                program = lower(path.read_bytes(), path.name, frames=B.bootstrap_frames().get(path.name),
                                 class_lines=B.bootstrap_class_lines().get(path.name))
                 m = bound(views(lifetimes(to_l2(program))))
             except (Unsupported, SyntaxError) as exc:

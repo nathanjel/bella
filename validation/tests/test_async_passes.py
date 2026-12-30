@@ -250,13 +250,13 @@ def test_failed_lookup_stack_order(asynchronous: bool) -> None:
     inp, ordinary, delayed = pair("with a: pass", "async with b: pass\n")
     key = delayed if asynchronous else ordinary
     code, plan = inp.selection.symbols[key].code, inp.selection.layouts[key]
-    # Put the saved exit back above the manager in the acquisition region.
+    # Put the saved enter above the manager in the acquisition region.
     for path, scope in plan.scopes.items():
         if path == ("body",) or path[-1] != "body":
             continue
         hidden = list(scope.hidden)
         for i, name in enumerate(hidden[:-1]):
-            if name.startswith("_mgr") and hidden[i + 1].startswith("_exit"):
+            if name.startswith("_mgr") and hidden[i + 1].startswith("_aenter" if asynchronous else "_enter"):
                 hidden[i], hidden[i + 1] = hidden[i + 1], name
                 bad = replace(plan, scopes={**plan.scopes, path: replace(scope, hidden=tuple(hidden))})
                 with pytest.raises(layout.InvalidLayout, match="hidden exception order"):

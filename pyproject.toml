@@ -48,7 +48,9 @@ target-version = "py315"
 # do runtime/prelude/bootstrap.py and bootstrap_external.py (importlib._bootstrap's and _bootstrap_external's parts the import system runs).
 # bootstrap_c.py runs over bootstrap.py's namespace and uses its names, which ruff cannot see (RL-1106).
 extend-exclude = ["targets/vendor", "targets/data", "runtime/shims", "runtime/prelude/bootstrap.py", "runtime/prelude/bootstrap_c.py",
-                  "runtime/prelude/bootstrap_external.py"]
+                  "runtime/prelude/bootstrap_external.py",
+                  # Ruff requires UTF-8. make lint checks the decoded source via stdin.
+                  "conformance/cases/C-3-140_source_encoding.py"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "B", "UP", "PGH", "S102", "S307"]

@@ -1,0 +1,12 @@
+{
+ "case": "C-3-138_lines_of_decisions_and_class_exits.py",
+ "clause": "C-3-138",
+ "spec": "section 3 (Boolean operations, class statements), section 7 (tracebacks)",
+ "status": "P1",
+ "source": "Python/codegen.c (codegen_boolop, codegen_class_body), Python/flowgraph.c",
+ "recorded_with": "3.15.2",
+ "authoritative": true,
+ "stdout": "truth 3\nstore True 1\nstore False 3\n",
+ "stderr": "",
+ "exit_code": 0
+}

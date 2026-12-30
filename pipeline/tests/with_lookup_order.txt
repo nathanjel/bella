@@ -1,0 +1,196 @@
+# mypy: ignore-errors
+import sys
+
+
+class Plain:
+    def __enter__(self):
+        return 7
+
+    def __exit__(self, typ, exc, tb):
+        return False
+
+
+def plain_with(manager):
+    with manager as result:
+        return result
+
+
+print("plain", plain_with(Plain()))
+
+
+class Value:
+    def __init__(self, label):
+        self.label = label
+
+    def __del__(self):
+        log.append("-value" + self.label)
+
+
+async def resolved(value):
+    return value
+
+
+class Bound:
+    def __init__(self, key, label):
+        self.key = key
+        self.label = label
+
+    def __del__(self):
+        log.append("-" + self.key + self.label)
+
+    def __call__(self, *args):
+        log.append(self.key + self.label)
+        if self.key == "enter":
+            if mode == "call-fails":
+                raise ValueError
+            result = Value(self.label)
+        else:
+            typ, exc, tb = args
+            if exc is None:
+                assert typ is tb is None
+            else:
+                assert typ is type(exc) and tb is exc.__traceback__ and sys.exception() is exc
+            log.append(type(exc).__name__)
+            result = mode == "suppress"
+        return resolved(result) if asynchronous else result
+
+
+class Lookup:
+    def __init__(self, key, kind):
+        self.key = key
+        self.kind = kind
+
+    def __get__(self, obj, owner):
+        assert type(obj) is owner
+        label = obj.label
+        log.append("get-" + self.key + label)
+        if self.kind != "retains":
+            del obj
+        if self.kind in ("raises", "retains"):
+            if self.key == "enter":
+                raise LookupError
+            raise OSError
+        return Bound(self.key, label)
+
+
+class Manager:
+    def __init__(self, label=""):
+        self.label = label
+        log.append("make" + label)
+        for key, name, kind in methods:
+            if kind == "instance":
+                setattr(self, name, Lookup(key, kind))
+
+    def __del__(self):
+        log.append("-manager" + self.label)
+
+
+def body():
+    log.append("body")
+    if mode in ("error", "suppress"):
+        raise KeyError
+
+
+def sync():
+    if mode == "as":
+        with Manager() as x:
+            log.append("bound" + x.label)
+            body()
+        log.append("after")
+    elif mode == "two":
+        with Manager("1"), Manager("2"):
+            body()
+    elif mode == "parens":
+        with (Manager("1") as x, Manager("2") as y,):
+            log.append("bound" + x.label + y.label)
+            body()
+    elif mode == "nested":
+        with Manager("1"):
+            with Manager("2"):
+                body()
+    elif mode == "bad-target":
+        box = ()
+        with Manager() as box[0]:
+            body()
+    else:
+        with Manager():
+            body()
+
+
+async def coro():
+    if mode == "as":
+        async with Manager() as x:
+            log.append("bound" + x.label)
+            body()
+        log.append("after")
+    elif mode == "two":
+        async with Manager("1"), Manager("2"):
+            body()
+    elif mode == "parens":
+        async with (Manager("1") as x, Manager("2") as y,):
+            log.append("bound" + x.label + y.label)
+            body()
+    elif mode == "nested":
+        async with Manager("1"):
+            async with Manager("2"):
+                body()
+    elif mode == "bad-target":
+        box = ()
+        async with Manager() as box[0]:
+            body()
+    else:
+        async with Manager():
+            body()
+
+
+def gen():
+    with Manager():
+        yield "pause"
+        body()
+
+
+async def agen():
+    async with Manager():
+        yield "pause"
+        body()
+
+
+async def consume():
+    async for item in agen():
+        log.append(item)
+
+
+def run():
+    if asynchronous:
+        try:
+            (consume() if mode == "gen" else coro()).send(None)
+        except StopIteration:
+            pass
+    elif mode == "gen":
+        for item in gen():
+            log.append(item)
+    else:
+        sync()
+
+
+places = ("class", "instance", "missing", "raises", "retains")
+modes = ("as", "two", "parens", "nested", "bad-target", "error", "suppress", "call-fails", "gen")
+for asynchronous in (False, True):
+    names = ("__aenter__", "__aexit__") if asynchronous else ("__enter__", "__exit__")
+    rows = [("one", a, b) for a in places for b in places]
+    rows.extend((m, "class", "class") for m in modes)
+    for mode, enter, leave in rows:
+        methods = (("enter", names[0], enter), ("exit", names[1], leave))
+        for key, name, kind in methods:
+            if kind not in ("missing", "instance"):
+                setattr(Manager, name, Lookup(key, kind))
+        log = []
+        try:
+            run()
+        except Exception as error:
+            log.append(type(error).__name__)
+        for name in names:
+            if name in Manager.__dict__:
+                delattr(Manager, name)
+        log.append("end")
+        print("async" if asynchronous else "sync", mode, enter, leave, *log)

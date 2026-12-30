@@ -1,0 +1,21 @@
+import builtins
+import os
+import sys
+
+fd = os.open(__file__, os.O_RDONLY)
+print(fd)
+os.close(fd)
+
+original = builtins.__import__
+
+
+def hook(name, *args, **kw):
+    if name in ("builtins", "pipeline.l2.eval2"):
+        print("unexpected", name)
+    return original(name, *args, **kw)
+
+
+builtins.__import__ = hook
+import child
+sys.modules["pipeline.l2.eval2"] = None
+print("done")

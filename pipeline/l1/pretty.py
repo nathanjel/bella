@@ -15,6 +15,7 @@ Python-like on purpose, with what L1 makes explicit shown as such:
 from __future__ import annotations
 
 import sys
+from pathlib import Path
 
 from pipeline.l1 import grammar as L
 
@@ -259,12 +260,12 @@ def render(m: L.Module) -> str:
 
 def main(argv: list[str]) -> int:
     from pipeline.l1.frontend import lower
+    source: str | bytes
     if argv[:1] == ["-c"]:
         source, name = argv[1], "<string>"
     else:
         name = argv[0]
-        with open(name, encoding="utf-8") as f:
-            source = f.read()
+        source = Path(name).read_bytes()
     sys.stdout.write(render(lower(source, name)))
     return 0
 

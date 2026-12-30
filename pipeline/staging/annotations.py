@@ -78,7 +78,6 @@ class _Owner:
     scope: _Scope                     # the scope the annotation scope sits in (a class: its own)
     sees_class: bool                  # the annotation scope reads a class namespace (__classdict__)
     private: str | None               # the class name used for mangling
-    type_params: set[str]
     entries: list[Entry]
     strings: bool = False             # PEP 563: the function's __annotate__ returns the annotations' source strings
 
@@ -96,16 +95,24 @@ def mangle(private: str | None, name: str) -> str:
 
 
 class _Bindings(ast.NodeVisitor):
-    """The names one function body binds, not descending into nested scopes."""
+    """The names one function or class body binds, not descending into nested scopes."""
 
     def __init__(self) -> None:
         self.bound: set[str] = set()
         self.declared_global: set[str] = set()
         self.nonlocal_: set[str] = set()
+        self.eager_targets: set[str] = set()
 
     def visit_Name(self, node: ast.Name) -> None:
         if isinstance(node.ctx, (ast.Store, ast.Del)):
             self.bound.add(node.id)
+
+    def visit_AnnAssign(self, node: ast.AnnAssign) -> None:
+        # Only a simple name is declared by an annotation alone. A
+        # parenthesized name needs an actual assignment to bind it.
+        if node.value is None and not node.simple and isinstance(node.target, ast.Name):
+            return
+        self.generic_visit(node)
 
     def visit_Global(self, node: ast.Global) -> None:
         self.declared_global.update(node.names)
@@ -138,8 +145,22 @@ class _Bindings(ast.NodeVisitor):
     def _comprehension(self, node: ast.ListComp | ast.SetComp | ast.DictComp | ast.GeneratorExp) -> None:
         # the iteration variables are the comprehension's own; a walrus inside binds here, unless
         # it is inside a lambda (G5 3.5)
-        self.bound |= walrus_targets(node)
-        self.visit(node.generators[0].iter)
+        if isinstance(node, ast.GeneratorExp):
+            self.bound |= walrus_targets(node)
+            self.visit(node.generators[0].iter)
+            return
+        # Nested eager comprehensions inline too. Visit their expressions
+        # for := and further comprehensions, keeping targets separate.
+        for gen in node.generators:
+            self.eager_targets.update(n.id for n in ast.walk(gen.target)
+                                      if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store))
+            self.visit(gen.iter)
+            for test in gen.ifs:
+                self.visit(test)
+        # A dictionary unpacking has no separate value expression.
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, ast.expr):
+                self.visit(child)
 
     visit_ListComp = visit_SetComp = visit_DictComp = visit_GeneratorExp = _comprehension
 
@@ -236,6 +257,7 @@ class _Owners(ast.NodeVisitor):
 
     def __init__(self, pep563: bool = False) -> None:
         self.owners: list[_Owner] = []
+        self.class_targets: list[tuple[ast.ClassDef, set[str]]] = []
         self.scope = _Scope("module", "<module>", None)
         self.private: str | None = None
         # PEP 563 makes annotations strings, with no __annotate__; PEP 695's evaluate functions
@@ -251,13 +273,13 @@ class _Owners(ast.NodeVisitor):
                 if expr is not None and tp is not None:
                     starred = isinstance(expr, ast.Starred)
                     inner = expr.value if isinstance(expr, ast.Starred) else expr
-                    self.owners.append(_Owner("evaluate", tp, self.scope.kind == "class", private, set(),
+                    self.owners.append(_Owner("evaluate", tp, self.scope.kind == "class", private,
                                               [("", inner, None, starred)]))
 
     def visit_TypeAlias(self, node: ast.TypeAlias) -> None:
         tp = _typeparams_scope(node.type_params, self.scope, node.name.id, self.private)
         self._type_params(node.type_params, tp, self.private)
-        self.owners.append(_Owner("evaluate", tp or self.scope, self.scope.kind == "class", self.private, set(),
+        self.owners.append(_Owner("evaluate", tp or self.scope, self.scope.kind == "class", self.private,
                                   [("", node.value, None, False)]))
 
     def visit_FunctionDef(self, node: ast.FunctionDef | ast.AsyncFunctionDef) -> None:
@@ -283,10 +305,9 @@ class _Owners(ast.NodeVisitor):
         if node.returns:
             entries.append(("return", node.returns, None, False))
         if entries and not self.pep563:
-            self.owners.append(_Owner("function", tp or outer, outer.kind == "class", private,
-                                      {mangle(private, p.name) for p in _params(node.type_params)}, entries))
+            self.owners.append(_Owner("function", tp or outer, outer.kind == "class", private, entries))
         elif entries:                 # under the future import the compiler still makes the function's __annotate__, of strings
-            self.owners.append(_Owner("function", tp or outer, False, private, set(), entries, strings=True))
+            self.owners.append(_Owner("function", tp or outer, False, private, entries, strings=True))
         self.scope = _function_scope(node, tp or outer, private)
         for stmt in node.body:
             self.visit(stmt)
@@ -304,13 +325,16 @@ class _Owners(ast.NodeVisitor):
         self._type_params(node.type_params, tp, None)
         declared = _Bindings()
         for stmt in node.body:
-            if not isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-                declared.visit(stmt)
-        cls = _Scope("class", node.name, tp or outer, set(), {mangle(node.name, n) for n in declared.declared_global})
+            declared.visit(stmt)
+        cls = _Scope("class", node.name, tp or outer,
+                     {mangle(node.name, n) for n in declared.bound},
+                     {mangle(node.name, n) for n in declared.declared_global})
+        cls.bound -= {mangle(node.name, n) for n in declared.nonlocal_}
+        if declared.eager_targets:
+            self.class_targets.append((node, declared.eager_targets))
         entries = _body_entries(node.body, False, [0], node.name, module=False)
         if entries and not self.pep563:
-            self.owners.append(_Owner("class", cls, True, node.name,
-                                      {mangle(node.name, p.name) for p in _params(node.type_params)}, entries))
+            self.owners.append(_Owner("class", cls, True, node.name, entries))
         self.scope, self.private = cls, node.name
         for stmt in node.body:
             self.visit(stmt)
@@ -322,8 +346,12 @@ class _Owners(ast.NodeVisitor):
 
 def _resolve(owner: _Owner, name: str) -> str:
     """'free' if a function or type-parameter scope above binds the name, else 'global'."""
-    if name in owner.type_params:
-        return "free"
+    # analyze_name: check the visible class before *any* enclosing bound,
+    # including a generic method's type parameters. A class nonlocal is not
+    # a binding there, even when the class also assigns it.
+    visible = _visible_class(owner)
+    if owner.sees_class and visible is not None and name in visible.bound:
+        return "global"
     scope: _Scope | None = owner.scope
     if owner.kind == "class" and scope is not None:
         scope = scope.parent              # the class body's own names come through __classdict__
@@ -527,10 +555,11 @@ def evaluators_for_source(path: str) -> tuple[dict[str, Evaluator], list[str]]:
     """(the evaluators of the module at `path`, by entry key; what was declined, as
     "key: reason")."""
     with open(path, "rb") as f:
-        return evaluators_for_text(f.read(), path)
+        # Replay calls the host's functions with the host's original closure.
+        return evaluators_for_text(f.read(), path, replay=True)
 
 
-def evaluators_for_text(source: bytes | str, path: str) -> tuple[dict[str, Evaluator], list[str]]:
+def evaluators_for_text(source: bytes | str, path: str, *, replay: bool = False) -> tuple[dict[str, Evaluator], list[str]]:
     """evaluators_for_source of a module's text, its code's file name `path`."""
     tree = ast.parse(source, path)
     pep563 = any(isinstance(s, ast.ImportFrom) and s.module == "__future__" and any(a.name == "annotations" for a in s.names)
@@ -539,11 +568,21 @@ def evaluators_for_text(source: bytes | str, path: str) -> tuple[dict[str, Evalu
     visitor.visit(tree)
     module_entries = _body_entries(tree.body, False, [0], None, module=True)
     if module_entries and not pep563:
-        visitor.owners.append(_Owner("module", visitor.scope, False, None, set(), module_entries))
+        visitor.owners.append(_Owner("module", visitor.scope, False, None, module_entries))
     # every sub-expression's span: an IfExp or an f-string compiles to its parts' positions only (G5 3.5)
     by_span = {_span(sub): owner for owner in visitor.owners for _, ann, _, _ in owner.entries
                for sub in ast.walk(ann) if isinstance(sub, ast.expr)}
     code = compile(source, path, "exec", dont_inherit=True)   # as the import system compiles it
+    if visitor.class_targets and not replay:
+        # D-68: CPython copies an eager target's flags into a class *only*
+        # for a name absent from its symbol table. A dead class-body read
+        # prevents that copy, without binding the name. Use this control as
+        # the reference for the compiled entry points, including the exact
+        # load, closure and both execution checks. Never run this tree.
+        for cls, targets in visitor.class_targets:
+            reads: list[ast.stmt] = [ast.Expr(_name(n)) for n in sorted(targets)]
+            cls.body.append(ast.copy_location(ast.If(ast.Constant(False), reads, []), cls))
+        code = compile(ast.fix_missing_locations(tree), path, "exec", dont_inherit=True)
     evaluators: dict[str, Evaluator] = {}
     declined: list[str] = []
     for annotate in _annotate_codes(code):

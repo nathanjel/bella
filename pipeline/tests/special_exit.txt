@@ -1,0 +1,31 @@
+class Manager:
+    def __enter__(self):
+        print("entry")
+
+    async def __aenter__(self):
+        print("async entry")
+
+    __exit__ = list.clear
+    __aexit__ = list.clear
+
+
+async def run(fail):
+    async with Manager():
+        print("async body")
+        if fail:
+            raise LookupError
+
+
+for fail in (False, True):
+    try:
+        with Manager():
+            print("body")
+            if fail:
+                raise LookupError
+    except TypeError as exc:
+        print(type(exc.__context__).__name__)
+
+    try:
+        run(fail).send(None)
+    except TypeError as exc:
+        print(type(exc.__context__).__name__)

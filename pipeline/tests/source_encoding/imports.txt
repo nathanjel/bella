@@ -1,0 +1,9 @@
+import sys
+
+for name in sys.argv[1:]:
+    print(name)
+    try:
+        __import__(name)
+    except SyntaxError as exc:
+        print(type(exc).__name__, exc.msg, exc.filename, exc.lineno, exc.offset, ascii(exc.text),
+              exc.end_lineno, exc.end_offset, exc.args, exc.__cause__, exc.__context__)

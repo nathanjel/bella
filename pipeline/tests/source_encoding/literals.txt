@@ -1,0 +1,2 @@
+café = "été"  # déjà
+print(ord(café[0]), len(café), [ord(c) for c in f"à {café=}"], list(b"\xe9t\xe9"))

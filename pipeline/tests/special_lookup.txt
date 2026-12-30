@@ -1,0 +1,323 @@
+class Meta(type):
+    def __getattribute__(cls, name):
+        if name in ("__mro__", "__dict__", "__flags__", "__get__", "__iter__", "__getitem__", "__name__", "__qualname__"):
+            print(name, end=" ")
+        return type.__getattribute__(cls, name)
+
+class Missing(type):
+    def __getattr__(cls, name):
+        print(name, end=" ")
+        raise AttributeError
+
+print("manager", end=" ")
+class M(metaclass=Meta):
+    def __enter__(self): pass
+    def __exit__(self, *exc): pass
+with M(): print("body")
+
+print("properties", end=" ")
+class Properties(type):
+    @property
+    def __mro__(cls):
+        print("mro", end=" ")
+        return ()
+    @property
+    def __dict__(cls):
+        print("dict", end=" ")
+        return {}
+class P(M, metaclass=type("Both", (Meta, Properties), {})): pass
+try:
+    with P(): print("body")
+except TypeError: print("error")
+
+print("missing", end=" ")
+class NoMethod(metaclass=Meta): pass
+try:
+    with NoMethod(): print("body")
+except TypeError: print("error")
+
+print("callable", end=" ")
+class Callable(metaclass=Missing):
+    def __call__(self): pass
+class Manager:
+    __enter__ = Callable()
+    def __exit__(self, *exc): pass
+with Manager(): print("body")
+
+print("descriptor", end=" ")
+class Descriptor(metaclass=Meta):
+    def __get__(self, obj, owner): return lambda: 5
+class Managed(Manager):
+    __enter__ = Descriptor()
+m = Managed()
+m.__enter__ = lambda: 6
+with m as x: print(x)
+
+print("invalid", end=" ")
+class Bad:
+    __get__ = None
+    def __call__(self, *args): print("call", end=" ")
+class Invalid(Manager):
+    __enter__ = Bad()
+try:
+    with Invalid(): print("body", end=" ")
+except TypeError: print("error", end=" ")
+print("end")
+
+print("async", end=" ")
+class Async:
+    __aenter__ = Bad()
+    async def __aexit__(self, *args): pass
+async def run():
+    async with Async(): print("body", end=" ")
+try: run().send(None)
+except TypeError: print("error")
+except StopIteration: print("end")
+
+print("method", end=" ")
+class Method(metaclass=Meta):
+    method = Descriptor()
+Method().method()
+print("end")
+
+print("method-none", end=" ")
+class Owner:
+    method = Bad()
+try: Owner().method()
+except TypeError: print("error", end=" ")
+print("end")
+
+print("data-none", end=" ")
+class Data(Bad):
+    __set__ = None
+class DataOwner:
+    method = Data()
+d = DataOwner()
+d.__dict__["method"] = lambda: print("shadow", end=" ")
+try: d.method()
+except TypeError: print("error", end=" ")
+print("end")
+
+print("except", end=" ")
+class E(Exception, metaclass=Meta): pass
+try: raise E()
+except E: print("caught")
+
+print("except-star", end=" ")
+try: raise E()
+except* E: print("caught")
+
+class Equal(type):
+    def __eq__(cls, other):
+        print("eq", end=" ")
+        return True
+class Wrong(Exception, metaclass=Equal): pass
+print("identity", end=" ")
+try: raise ValueError()
+except Wrong: print("wrong")
+except ValueError: print("caught")
+
+print("identity-star", end=" ")
+try: raise ValueError()
+except* Wrong: print("wrong")
+except* ValueError: print("caught")
+
+print("mapping", end=" ")
+class D(dict, metaclass=Meta):
+    def keys(self): print("keys", end=" "); return []
+def show(**kw): print(kw)
+show(**D(x=1))
+
+print("mapping-shadow", end=" ")
+class Attr(type):
+    @property
+    def __iter__(cls):
+        print("iter", end=" ")
+        return None
+class Shadow(dict, metaclass=Attr):
+    def keys(self): print("keys", end=" "); return []
+show(**Shadow(y=2))
+
+print("mapping-class", end=" ")
+class Mapping:
+    @property
+    def __class__(self): print("class", end=" "); return Mapping
+    def keys(self): return []
+show(**Mapping())
+
+class Sequence(metaclass=Meta):
+    def __getitem__(self, i):
+        if i: raise IndexError
+        return 7
+class Absent(metaclass=Missing): pass
+class Disabled(metaclass=Meta):
+    __iter__ = None
+    __getitem__ = None
+class Instance:
+    @property
+    def __class__(self): print("class", end=" "); return Instance
+class Raises(metaclass=Meta):
+    def __iter__(self): raise TypeError
+for value in (Sequence(), Absent(), Disabled(), Instance(), Raises()):
+    print("star", end=" ")
+    try: print(*value)
+    except TypeError: print("error")
+    print("extend", end=" ")
+    try: print([*value])
+    except TypeError: print("error")
+    print("unpack", end=" ")
+    try:
+        x, = value
+        print(x)
+    except TypeError: print("error")
+
+print("class-pattern", end=" ")
+class PatternMeta(type):
+    def __getattr__(cls, name):
+        print(name, end=" ")
+        return ("field",)
+class Pattern(metaclass=PatternMeta):
+    field = 8
+match Pattern():
+    case Pattern(x): print(x)
+
+print("raise", end=" ")
+class Error(Exception):
+    @property
+    def __class__(self): print("class", end=" "); return Error
+try: raise Error() from Error()
+except Error: print("caught")
+
+print("raise-star", end=" ")
+try: raise Error()
+except* Error: print("caught")
+
+print("invalid-handler", end=" ")
+try:
+    try: raise ValueError()
+    except Instance(): print("wrong")
+except TypeError: print("caught")
+
+print("invalid-handler-star", end=" ")
+try:
+    try: raise ValueError()
+    except* Instance(): print("wrong")
+except TypeError: print("caught")
+
+print("dict-probe", end=" ")
+class Unusual:
+    __dict__ = Instance()
+    def f(self): print("method")
+Unusual().f()
+
+print("async-missing", end=" ")
+async def missing():
+    async with NoMethod(): print("body")
+try: missing().send(None)
+except TypeError: print("error")
+except StopIteration: print("end")
+
+print("async-inherited", end=" ")
+class AsyncBase(metaclass=Meta):
+    async def __aenter__(self): return self
+    async def __aexit__(self, *exc): pass
+    def __aiter__(self): return self
+    async def __anext__(self): raise StopAsyncIteration
+async def control():
+    async with AsyncBase() as it:
+        async for item in it: print("item", end=" ")
+try: control().send(None)
+except StopIteration: print("end")
+
+print("hidden-dict", end=" ")
+class Hidden:
+    @property
+    def __dict__(self):
+        print("dict", end=" ")
+        return {}
+    def f(self): print("class")
+hidden = Hidden()
+hidden.f = lambda: print("instance")
+hidden.f()
+
+print("mapping-error", end=" ")
+try: print(**NoMethod())
+except TypeError: print("error")
+
+print("frozen", end=" ")
+class Frozen(frozendict, metaclass=Meta):
+    def keys(self): print("keys", end=" "); return []
+show(**Frozen(z=3))
+
+for slot in ("__enter__", "__exit__"):
+    for member in (Bad(), None):
+        print("disabled", slot, end=" ")
+        class Broken:
+            def __enter__(self): pass
+            def __exit__(self, *exc): pass
+        setattr(Broken, slot, member)
+        try:
+            with Broken(): pass
+        except TypeError: print("error")
+        else: print("ok")
+
+print("super", end=" ")
+saved = []
+class Meta(type):
+    def __new__(cls, name, bases, ns):
+        saved.append(ns["__classcell__"])
+        return type.__new__(cls, name, bases, ns)
+class C(metaclass=Meta):
+    def f(self): super()
+saved[0].cell_contents = Instance()
+try: C().f()
+except RuntimeError: print("error")
+
+print("dict-getset", end=" ")
+class C:
+    __dict__ = type.__dict__["__name__"]
+    def f(self): print("method")
+try: C().f()
+except TypeError: print("error")
+
+print("finally", end=" ")
+class Err(Exception):
+    @property
+    def __class__(self): print("class", end=" "); return Err
+def gen():
+    try: raise Err()
+    finally: yield 1
+g = gen()
+print(next(g), end=" ")
+try: next(g)
+except Err: print("caught")
+
+print("deleted-dict", end=" ")
+class Value:
+    def __init__(self, label): self.label = label
+    def __del__(self): print(self.label, end=" ")
+class ManagedDict:
+    def method(self): pass
+seed = ManagedDict()
+seed.first = seed.second = None
+obj = ManagedDict()
+del obj.__dict__
+obj.method()
+obj.second = Value(2)
+obj.first = Value(1)
+del obj
+print("end")
+
+lazy import math
+class Watch(type):
+    def __getattribute__(cls, name):
+        if name == "__setitem__": print("setitem", end=" ")
+        return type.__getattribute__(cls, name)
+class NS(dict, metaclass=Watch): pass
+class Builder(type):
+    @classmethod
+    def __prepare__(cls, name, bases):
+        return NS(math=globals()["math"])
+print("lazy", end=" ")
+class Container(metaclass=Builder):
+    print(math.__name__)

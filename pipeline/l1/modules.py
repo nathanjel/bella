@@ -22,6 +22,7 @@ Which modules eval1 runs:
 """
 from __future__ import annotations
 
+import builtins
 import importlib.abc
 import importlib.machinery
 import importlib.util
@@ -57,7 +58,7 @@ def lower_file(path: Path, library: bool, typed: list[Typed] | None = None) -> L
     """A module lowered and checked; a library module's names are held to CPython's runtime
     resolution, not the program's compile-time rule (decision P-3, wf.check). `typed`: the oracle's expressions of a module of
     the program's own (eval2's checking mode, phase 2's C1)."""
-    module = lower(path.read_text(encoding="utf-8"), str(path), typed=typed)
+    module = lower(path.read_bytes(), str(path), typed=typed)
     check(module, module_names(path), strict=not library)
     return module
 
@@ -75,7 +76,7 @@ def eval1_loader(system: ModuleSystem, fullname: str, path: Path) -> importlib.m
             # The first async definition can be in an imported module.
             coroutines.enabled = True
         # exec() of a module's code gives its globals __builtins__ (the builtins dict)
-        module.__dict__.setdefault("__builtins__", vars(__import__("builtins")))
+        module.__dict__.setdefault("__builtins__", vars(builtins))
         system.interp.run_in(lowered, module.__dict__)
     loader.exec_module = exec_module  # type: ignore[method-assign]  # this instance's only
     return loader
@@ -124,6 +125,14 @@ class ModuleSystem(importlib.abc.MetaPathFinder):
                     (path not in self.closure.values() and "vendor" in path.parts)
                 self.cache[path] = lower_file(path, library=library, typed=self.typed.get(path))
             except (Unsupported, DialectError, SyntaxError, WellFormednessError) as exc:
+                # The bytes tokenizer raises before parsing, either in decoder setup (line
+                # zero) or before the filename is attached (BOM conflict, invalid UTF-8).
+                # A NUL fails before tokenization with no location tuple at all.
+                # An import can catch this error. Keep its original fields and allow a retry.
+                if isinstance(exc, SyntaxError) and (exc.lineno == 0 or
+                        exc.args == ("source code string cannot contain null bytes",) or
+                        (len(exc.args) == 2 and exc.args[1][0] is None)):
+                    raise
                 self.failures[path] = f"{type(exc).__name__}: {exc}"
                 raise Refused(f"{path.name}: {self.failures[path]}") from None
         return self.cache[path]

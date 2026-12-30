@@ -22,6 +22,7 @@ from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
 from pipeline.build import build
+from pipeline.closed_world import read_source
 from pipeline.l1.eval1 import Interpreter
 from pipeline.l1.frontend import lower
 from pipeline.l1.grammar import Unsupported
@@ -36,7 +37,7 @@ def run_cpython(path: Path) -> str:
 
 
 def run_eval1(path: Path) -> str:
-    module = lower(path.read_text(encoding="utf-8"), path.name)
+    module = lower(read_source(path), path.name)
     check(module)
     buf = io.StringIO()
     with contextlib.redirect_stdout(buf):
@@ -53,7 +54,7 @@ def run_cpp(path: Path, out_dir: Path, cxx: str, std: str) -> str:
 
 
 def xfail_reason(path: Path) -> str | None:
-    for line in path.read_text(encoding="utf-8").splitlines()[:6]:
+    for line in read_source(path).splitlines()[:6]:
         m = re.match(r"^#\s*xfail:\s*(.+)$", line)
         if m:
             return m.group(1)

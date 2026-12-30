@@ -17,12 +17,14 @@ async def use(obj):
     async with obj as value:
         print("bound", value)
 
-for enter, exit, fail in ROWS:
-    print(enter, exit, fail)
+places = ("class", "instance", "missing")
+rows = [(a, b, fail) for a in places for b in places for fail in ("", "__aenter__", "__aexit__")]
+for enter, exit, fail in rows:
+    print(enter, exit, fail or "ok")
     obj = Manager()
     obj.fail = fail
     for where, name in ((enter, "__aenter__"), (exit, "__aexit__")):
-        if hasattr(Manager, name):
+        if name in Manager.__dict__:
             delattr(Manager, name)
         if where == "class":
             setattr(Manager, name, Descriptor(name))

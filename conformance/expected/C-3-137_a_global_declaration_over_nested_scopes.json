@@ -1,0 +1,12 @@
+{
+ "case": "C-3-137_a_global_declaration_over_nested_scopes.py",
+ "clause": "C-3-137",
+ "spec": "section 3 (scopes: a name a function declares global is the module's for what is nested in it)",
+ "status": "P1",
+ "source": "Python/symtable.c (analyze_name: a global declaration takes the name out of the enclosing functions' bindings)",
+ "recorded_with": "3.15.2",
+ "authoritative": true,
+ "stdout": "the declaring function: module\na nested function: module\na lambda: module\na generator expression: ['module']\na comprehension: ['module'] ['module'] {0: 'module'}\na class body and its method: module module\ntwo levels down: module\ndeclared and not used by the function itself: module module\nbeside it, no declaration: outer outer\na class body declares it: module outer\na nested assignment under its own declaration: assigned below\nthe module's variable removed: NameError NameError\nand bound again: module again\nthe enclosing function's own: outer\nthe module's: module again\n",
+ "stderr": "",
+ "exit_code": 0
+}

@@ -21,7 +21,7 @@ def test_every_program_that_lowers_renders() -> None:
     rendered = 0
     for path in sources:
         try:
-            module = lower(path.read_text(encoding="utf-8"), str(path))
+            module = lower(path.read_bytes(), str(path))
         except (Unsupported, SyntaxError):
             continue
         assert render(module).strip(), path

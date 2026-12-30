@@ -18,35 +18,34 @@ catches it and no finally block runs. An exception the program does not catch en
 CPython ends it, with exit 1 and the exception's last line on stderr; the frames above it are
 eval1's own, so only the D-06-masked shape is comparable.
 """
-from __future__ import annotations
-
 import sys
 
 STARTUP = list(sys.modules)     # what CPython imported before this script's first line
 
 import os  # noqa: E402
-import encodings  # noqa: E402
-import traceback  # noqa: E402
-from typing import Any  # noqa: E402
-import types  # noqa: E402
-from pathlib import Path  # noqa: E402
 
-ROOT = Path(__file__).resolve().parents[2]
-REFUSED = 70
-
-
-def _refuse(message: str, prefix: str = "bella-eval1: unsupported") -> int:
-    sys.stdout.flush()
-    print(f"{prefix}: {message}", file=sys.stderr)
-    return REFUSED
-
-
-def main(argv: list[str], level: int = 1, startup: list[str] | None = None) -> int:
-    """`level` 2 runs the program through L2 and eval2 (pipeline/l2/run.py) instead of eval1."""
-    startup = STARTUP if startup is None else startup
-    sys.path.insert(0, str(ROOT))
+# -P omits the script directory but still honours PYTHONPATH. Import the
+# launcher with just Bella and the pinned interpreter's library on its path.
+_stdlib = os.path.dirname(os.__file__)
+_host_path = [_stdlib, os.path.join(_stdlib, "lib-dynload")]
+_saved_path = sys.path
+sys.path = _host_path.copy()
+try:
+    import builtins
+    import encodings
     import importlib.machinery
+    import io
+    import marshal
+    import re
+    import subprocess
+    import tokenize
+    import traceback
+    import types
+    from pathlib import Path
+    from typing import Any, Never, cast
 
+    ROOT = Path(__file__).resolve().parents[2]
+    sys.path.insert(0, str(ROOT))
     from pipeline.l1 import coroutines
     from pipeline.l1.eval1 import Interpreter
     from pipeline.l1.frontend import lower
@@ -56,7 +55,109 @@ def main(argv: list[str], level: int = 1, startup: list[str] | None = None) -> i
     from pipeline.l1.staged import Staged
     from pipeline.omissions import phase1_omissions
     from pipeline.staging import run as staging
-    sys.path.remove(str(ROOT))
+finally:
+    sys.path = _saved_path
+    del _saved_path
+
+REFUSED = 70
+
+
+
+def _refuse(message: str, prefix: str = "bella-eval1: unsupported") -> int:
+    sys.stdout.flush()
+    print(f"{prefix}: {message}", file=sys.stderr)
+    return REFUSED
+
+
+def _file_error(path: Path) -> Never:
+    """Use the pin's file tokenizer for its lookahead and token start.
+    compile(bytes) uses the string tokenizer. The helper has no program
+    search paths or modules, and cannot execute the script even on success.
+    """
+    helper = ROOT / "pipeline" / "l1" / "diagnose.py"
+    proc = subprocess.run([sys.executable, "-I", "-S", str(helper), str(path)],
+                          stdout=subprocess.PIPE, check=True)
+    name, args = marshal.loads(proc.stdout)
+    if name == "SystemError":
+        raise Unsupported(f"{path}: file parser accepted undecodable script source")
+    raise {"SyntaxError": SyntaxError, "IndentationError": IndentationError, "TabError": TabError,
+           "UnicodeDecodeError": UnicodeDecodeError}[name](*args)
+
+
+def _script_source(path: Path) -> str:
+    """Decode a main script. Ask the host's file tokenizer about malformed input
+    before lowering, since even the order of syntax and decoding errors depends
+    on how far the parser demanded tokens. Imports use the bytes tokenizer.
+    """
+    data = path.read_bytes()
+    bom = data.startswith(b"\xef\xbb\xbf")
+    raw = data.removeprefix(b"\xef\xbb\xbf")
+    cookie = cast(re.Pattern[bytes], tokenize.cookie_re)  # bytes on 3.15
+
+    # tok_underflow_file keeps the first blank/comment line pending while it
+    # seeks a declaration. EOF with no second physical line skips validation
+    # altogether. A NUL, however, is checked by the lexer on each line read.
+    encoding = "utf-8"
+    end = 0
+    for i, line in enumerate(re.finditer(rb"[^\r\n]*(?:\r\n?|\n|$)", raw)):
+        if i == 2 or not tokenize.blank_re.match(line[0]):
+            break
+        if b"\x00" in line[0]:
+            _file_error(path)
+        match = cookie.match(line[0])
+        if match:
+            encoding = tokenize._get_normal_name(match[1].decode())  # type: ignore[attr-defined]
+            end = line.end()
+            if bom and encoding != "utf-8":
+                _file_error(path)
+            break
+        if i == 0 and line.end() == len(raw):
+            return ""  # no tokens
+
+    def lines(text: bytes) -> bytes:
+        return text.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
+
+    try:
+        if encoding == "utf-8":
+            source = lines(raw).decode()
+        else:
+            # fp_setreadl backs up a byte and consumes the declaration's
+            # ending. The stream decoder only supplies the subsequent lines.
+            with io.TextIOWrapper(io.BytesIO(raw[end - 1:]), encoding=encoding) as stream:
+                stream.readline()
+                # tok_underflow_file validates the pending raw buffer, then
+                # discards the decoded result. Keep its ASCII comment syntax
+                # byte for byte: even a decoded newline cannot end a comment.
+                header = lines(raw[:end])
+                if not header.endswith(b"\n"):
+                    header += b"\n"
+                header.decode(encoding)
+                source = header.decode("latin-1") + stream.read()
+    except (UnicodeError, LookupError):
+        _file_error(path)
+    if "\x00" in source:
+        _file_error(path)
+    return source
+
+
+def main(argv: list[str], level: int = 1, startup: list[str] | None = None) -> int:
+    """`level` 2 runs the program through L2 and eval2 (pipeline/l2/run.py) instead of eval1."""
+    startup = STARTUP if startup is None else startup
+    if level == 2:
+        saved_path = sys.path
+        sys.path = [str(ROOT), *_host_path]
+        try:
+            if os.environ.get("BELLA_CHECK_TYPES") in ("1", "report"):
+                from pipeline.oracle_apart import program_types_apart
+            from pipeline.l2 import wf as wf2
+            from pipeline.l2.bound import bound
+            from pipeline.l2.eval2 import Interpreter as Interpreter2
+            from pipeline.l2.eval2 import CHECK_TYPES, TYPE_PLACES, TYPE_VIOLATIONS, TYPES_REPORT as census
+            from pipeline.l2.lifetimes import lifetimes
+            from pipeline.l2.lower import to_l2
+            from pipeline.l2.views import views
+        finally:
+            sys.path = saved_path
 
     modules, lock = "program", None
     while argv and argv[0].startswith("--"):
@@ -77,30 +178,30 @@ def main(argv: list[str], level: int = 1, startup: list[str] | None = None) -> i
     omissions = phase1_omissions(ROOT / "manifest.toml", os.listdir(Path(encodings.__file__).parent))
     path = Path(argv[0])
     unsupported = "bella-eval1: unsupported" if level == 1 else "bella-eval2: unsupported"
+    try:
+        script = _script_source(path.absolute())
+    except Unsupported as exc:
+        return _refuse(str(exc), unsupported)
+    except (SyntaxError, UnicodeDecodeError) as exc:
+        sys.stderr.writelines(traceback.format_exception_only(exc))
+        return 1
     typed: dict[Path, Any] = {}
     try:
         if level == 2 and os.environ.get("BELLA_CHECK_TYPES") in ("1", "report"):
             # eval2's checking mode (phase 2's C1): the oracle's types of the program's own modules, as the build has them, made
             # in a process of their own (the program runs in this one)
-            from pipeline.oracle_apart import program_types_apart
             typed = program_types_apart(path)
         # Drop only the launcher's imports before the main parse. A parser
         # warning can itself import warnings, which then belongs to the program.
         for name in ("warnings", "_py_warnings"):
             if name not in startup:
                 sys.modules.pop(name, None)
-        program = lower(path.read_text(encoding="utf-8"), str(path.resolve()), typed=typed.get(path.resolve()))
+        program = lower(script, str(path.resolve()), typed=typed.get(path.resolve()))
         check(program, frozenset({"__file__"}))
     except (Unsupported, DialectError, SyntaxError, WellFormednessError) as exc:
         return _refuse(str(exc), unsupported)
     interp: Any = Interpreter()
     if level == 2:
-        from pipeline.l2 import wf as wf2
-        from pipeline.l2.bound import bound
-        from pipeline.l2.eval2 import Interpreter as Interpreter2
-        from pipeline.l2.lifetimes import lifetimes
-        from pipeline.l2.lower import to_l2
-        from pipeline.l2.views import views
         try:
             lowered = bound(views(lifetimes(to_l2(program))))
             wf2.check(lowered, lifetimes=True)
@@ -154,10 +255,10 @@ def main(argv: list[str], level: int = 1, startup: list[str] | None = None) -> i
         # Collect the frontend's cycles before allocating __main__. Keeping
         # the module and its contents in the same generation matters to the
         # order of the host's exit collection (including unawaited warnings).
-        import gc
+        import gc  # a built-in module: no path entry can stand for it
         gc.collect()
     main_module = types.ModuleType("__main__")
-    main_module.__dict__["__builtins__"] = __import__("builtins")
+    main_module.__dict__["__builtins__"] = builtins
     main_module.__file__ = str(path.resolve())
     main_module.__loader__ = importlib.machinery.SourceFileLoader("__main__", str(path.resolve()))  # type: ignore[assignment]
     sys.modules["__main__"] = main_module
@@ -170,7 +271,6 @@ def main(argv: list[str], level: int = 1, startup: list[str] | None = None) -> i
     sys.setrecursionlimit(max(sys.getrecursionlimit(), 20000))
     status = _run_program(interp, program if level == 1 else lowered, main_module, system, unsupported)
     if level == 2:
-        from pipeline.l2.eval2 import CHECK_TYPES, TYPE_PLACES, TYPE_VIOLATIONS, TYPES_REPORT as census
         if TYPE_PLACES and CHECK_TYPES == "report" and census:
             # the census (tools/eval1_corpus.py --level 2): each place once, named by the program's file, appended in one write
             with open(census, "a", encoding="utf-8") as out:
@@ -186,8 +286,6 @@ def main(argv: list[str], level: int = 1, startup: list[str] | None = None) -> i
 
 def _run_program(interp: Any, module: Any, main_module: types.ModuleType, system: Any, unsupported: str) -> int:
     """The program's body under the evaluator, and the status it ends with, as `python program.py` ends."""
-    from pipeline.l1 import coroutines
-    from pipeline.l1.grammar import Refused, Unsupported   # main imported it, with the repository on the path
     try:
         interp.run_in(module, main_module.__dict__)
     except SystemExit as exc:

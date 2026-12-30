@@ -70,9 +70,9 @@ def test_check_fails_closed() -> None:
 
 
 def test_a_p2_case_passes_only_when_refused_with_the_marker() -> None:
-    assert _check(f"{sys.executable} {{case}}", "C-3-14") == 1            # CPython runs it: an accidental pass fails
-    assert _check(f"{sys.executable} {HERE / 'fake_p2_runner.py'} {{case}}", "C-3-14") == 0
-    assert _check("false {case}", "C-3-14") == 1                          # failing without the marker is not enough
+    assert _check(f"{sys.executable} {{case}}", "C-3-14_") == 1            # CPython runs it: an accidental pass fails
+    assert _check(f"{sys.executable} {HERE / 'fake_p2_runner.py'} {{case}}", "C-3-14_") == 0
+    assert _check("false {case}", "C-3-14_") == 1                          # failing without the marker is not enough
 
 
 def test_a_deviation_case_is_checked_against_the_deviation_trace() -> None:
@@ -112,7 +112,7 @@ def test_a_cases_own_time_limit_is_read() -> None:
                 assert "whole number of seconds" in str(exc), exc
             else:
                 raise AssertionError(f"a limit of {limit} accepted")
-    declared = [c for c in harness.iter_cases(None) if "# timeout:" in c.read_text(encoding="utf-8")]
+    declared = [c for c in harness.iter_cases(None) if b"# timeout:" in c.read_bytes()]
     assert declared and all(harness.read_header(c).timeout != 120 for c in declared)
 
 

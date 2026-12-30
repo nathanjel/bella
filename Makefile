@@ -188,7 +188,10 @@ prune-builds:
 bella-lint:
 	$(PY) -m tools.bella_lint.gate
 
+# Ruff reads UTF-8 only. Check the Latin-1 case under its own name after decoding.
+ENCODED_CASE = conformance/cases/C-3-140_source_encoding.py
 lint:
+	$(PY) -c 'import sys, tokenize; sys.stdout.write(tokenize.open(sys.argv[1]).read())' $(ENCODED_CASE) | $(PY) -m ruff check --stdin-filename $(ENCODED_CASE) -
 	$(PY) -m ruff check . && $(PY) -m mypy
 	# dialect programs: the input contract of design section 2 (strict, no explicit Any)
 	$(PY) -m mypy --disallow-any-explicit conformance/cases pipeline/examples bench

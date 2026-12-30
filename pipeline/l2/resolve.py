@@ -15,6 +15,7 @@ chained comparison's `_cmp` names are not variables at all: `to-anf` makes them 
 """
 from __future__ import annotations
 
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 
 from pipeline.l1 import grammar as L
@@ -104,9 +105,17 @@ class _Collector:
             s.bind(p.name)
         s.globals |= f.globals
         s.nonlocals |= f.nonlocals
-        for n in [*sorted(f.globals), *sorted(f.nonlocals)]:
-            if not (f.inlined and n in f.globals):            # an inlined comprehension's global is a := target: seen where it is bound
+        # An inlined helper's directives are synthetic. Its := targets
+        # first occur at the actual load or store, after evaluating the RHS.
+        if not f.inlined:
+            for n in [*sorted(f.globals), *sorted(f.nonlocals)]:
                 s.see(n)
+        else:
+            # Keep the existing cells for synthetic comparison operands.
+            # Their actual binds are skipped as expression temporaries.
+            for n in sorted(f.nonlocals):
+                if expression_temporary(n, s.synthetic):
+                    s.see(n)
         if f.classdict:
             s.see("__classdict__")
         self.block(f.body, s)
@@ -161,6 +170,10 @@ class _Collector:
         s = self.new("class", e, e.qualname, parent)
         s.globals |= e.globals
         s.nonlocals |= e.nonlocals
+        # symtable_visit_stmt (Global_kind, Nonlocal_kind): a directive itself
+        # enters the symbol. Even an otherwise unused nonlocal needs a cell.
+        for name in sorted(e.globals | e.nonlocals):
+            s.see(name)
         s.needs_class_cell = e.classcell
         s.needs_classdict = e.classdict
         self.block(e.body, s)
@@ -307,16 +320,8 @@ def creation_order(name: str) -> int:
 
 
 def synthetic_unwind(names: set[str]) -> tuple[str, ...]:
-    """Pop a region's hidden stack entries, newest first. The with expansion
-    allocates manager then exit together, but LOAD_SPECIAL leaves the manager
-    above the saved exit for the second lookup (both forms of with). Hygiene
-    can skip numbers, so use their order, not a fixed difference of indices.
-    """
-    order = sorted(names, key=creation_order, reverse=True)
-    for i, name in enumerate(order):
-        if name.startswith("_mgr") and i and order[i - 1].startswith("_exit"):
-            order[i - 1], order[i] = name, order[i - 1]
-    return tuple(order)
+    """Pop a region's hidden stack entries, newest first (including the with acquisition)."""
+    return tuple(sorted(names, key=creation_order, reverse=True))
 
 
 def moved_on_use(name: str, synthetic: frozenset[str]) -> bool:
@@ -400,12 +405,17 @@ def _analyze(s: Scope, bound: set[str] | None, class_entry: Scope | None) -> set
             newbound |= {n for n in local if n in s.synthetic}
         if bound is not None:
             newbound |= bound
-    # analyze_name discards a name declared global from the bound set: an enclosing function's
-    # binding of it is invisible below this scope (review 2026-11-02, A8-6)
-    newbound -= {n for n, sc in s.scopes.items() if sc == GLOBAL_EXPLICIT}
+    # analyze_name discards a name the scope itself declares global from the bound set, used there or not: an
+    # enclosing function's binding of it is invisible below this scope (review 2026-11-02, A8-6). A class body's
+    # declaration does not reach what is nested in it: analyze_block hands the bound set down before it reads the
+    # class's own names (C-3-137)
+    if s.kind != "class":
+        newbound -= s.globals
     allfree: set[str] = set()
     for child in s.children:
-        entry = s if (child.can_see_class and s.kind == "class") else None
+        # analyze_block carries the class entry through consecutive annotation
+        # scopes (e.g. generic parameters, then a bound or an alias value).
+        entry = (s if s.kind == "class" else class_entry) if child.can_see_class else None
         allfree |= _analyze(child, set(newbound), entry)
     if s.kind == "class":
         for implicit, flag in (("__class__", "needs_class_cell"), ("__classdict__", "needs_classdict")):
@@ -426,7 +436,9 @@ def _analyze(s: Scope, bound: set[str] | None, class_entry: Scope | None) -> set
             s.scopes[name] = CELL
             allfree.discard(name)
         elif sc is not None:
-            if s.kind == "class" and sc != FREE:
+            # update_symbols sets classflag for annotation scopes too: their
+            # own class lookup and a nested lambda's free variable can coexist.
+            if (s.kind == "class" or s.can_see_class) and sc != FREE:
                 class_free.add(name)
         elif bound is not None and name in bound:
             s.scopes[name] = FREE
@@ -456,14 +468,14 @@ def co_varnames(s: Scope) -> tuple[str, ...]:
 
     for i, n in enumerate(s.order):
         while at < len(inlined) and inlined[at][0] <= i:
-            add(_inlined_varnames(inlined[at][1]))
+            add(_inlined_varnames(inlined[at][1], fast))
             at += 1
         if n in s.synthetic:
             continue
         if (s.scopes.get(n) == LOCAL and (s.function_like or n in s.params)) or (n in fast and s.function_like):
             add((n,))
     while at < len(inlined):
-        add(_inlined_varnames(inlined[at][1]))
+        add(_inlined_varnames(inlined[at][1], fast))
         at += 1
     return tuple(out)
 
@@ -499,11 +511,22 @@ def _is_inlined(parent: Scope, child: Scope) -> bool:
     return any(c is child for _, c in parent.inlined_at)
 
 
-def _inlined_varnames(s: Scope) -> tuple[str, ...]:
+def _inlined_fast_uses(s: Scope, fast: set[str]) -> Iterator[str]:
+    """Fast locals of the containing frame first accessed in the inlined code.
+    Visit nested comprehensions at the call, after their first iterable."""
+    start = 0
+    for end, child in s.inlined_at:
+        yield from (n for n in s.order[start:end] if n in fast and s.scopes.get(n) == FREE)
+        yield from _inlined_fast_uses(child, fast)
+        start = end
+    yield from (n for n in s.order[start:] if n in fast and s.scopes.get(n) == FREE)
+
+
+def _inlined_varnames(s: Scope, fast: set[str]) -> tuple[str, ...]:
     """An inlined comprehension's variables as the enclosing code lists them: the names it isolates on entry, which are
     its locals and its cells (a cell of an inlined comprehension is a fast local of the enclosing code too), in order of
-    first appearance, then those of its own inlined comprehensions, as the symbol table merged them after its own. A
-    name it assigns outward is the enclosing code's, listed where that code binds it."""
+    first appearance, then those of its own inlined comprehensions, as the symbol table merged them after its own.
+    Only after LOAD_FAST_AND_CLEAR for all those names do the body's own fast accesses take slots."""
     out: list[str] = []
     seen: set[str] = set()
     for n in s.order:
@@ -514,10 +537,12 @@ def _inlined_varnames(s: Scope) -> tuple[str, ...]:
             seen.add(n)
             out.append(n)
     for _, child in sorted(s.inlined_at, key=lambda pair: pair[0]):
-        for m in _inlined_varnames(child):
+        for m in _inlined_varnames(child, set()):
             if m not in seen:
                 seen.add(m)
                 out.append(m)
+    if fast:
+        out.extend(_inlined_fast_uses(s, fast))
     return tuple(out)
 
 
@@ -590,8 +615,7 @@ class Scopes:
                 return G.NameRef("classdict", name, then="free", mapping="__classdict__")
             return G.NameRef("free", name)
         if sc == GLOBAL_EXPLICIT:
-            if ctx == "load" and s.can_see_class:
-                return G.NameRef("classdict", name, then="global", mapping="__classdict__")
+            # codegen_nameop uses LOAD_FROM_DICT_OR_GLOBALS only for an implicit global.
             return G.NameRef("global", name)
         # GLOBAL_IMPLICIT
         if s.function_like:

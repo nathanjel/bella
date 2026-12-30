@@ -1,0 +1,107 @@
+# module
+NAME = 3
+print(NAME)
+# local
+def f():
+    NAME = 4
+    print(NAME)
+    del NAME
+f()
+# parameter
+def f(NAME): print(NAME)
+f(5)
+# keyword
+def f(**kw): print(kw)
+f(NAME=6)
+# function
+def NAME(): return 7
+print(NAME.__name__, NAME())
+# class
+class NAME: pass
+print(NAME.__name__)
+# attribute
+class C: pass
+c = C()
+c.NAME = 8
+print(c.NAME)
+del c.NAME
+# import
+import sys as NAME
+print(NAME.__name__)
+# for
+for NAME in (9,): print(NAME)
+# walrus
+print((NAME := 10), NAME)
+# global
+def f():
+    global NAME
+    NAME = 11
+f()
+print(NAME)
+# nonlocal
+def f():
+    NAME = 0
+    def inner():
+        nonlocal NAME
+        NAME = 12
+    inner()
+    print(NAME)
+f()
+# comprehension
+print([NAME for NAME in (13,)])
+# exception
+try: raise ValueError(14)
+except ValueError as NAME: print(NAME.args)
+# capture
+match 15:
+    case NAME: print(NAME)
+# parameter_bound
+def X[NAME: int](): pass
+p = X.__type_params__[0]
+print(p.__name__, p.__bound__ is int)
+# alias
+type NAME = int
+print(NAME.__name__, NAME.__value__ is int)
+# keyword_only
+def f(*, NAME=18): return NAME
+print(f(), f(**{'KEY': 19}))
+# kwargs
+def f(**kw): print(kw)
+f(**{'KEY': 20})
+# additional
+import sys
+sys.ｉｆ = 21
+from sys import ｉｆ as result
+print(result)
+del sys.ｉｆ
+
+class Base:
+    def __init_subclass__(cls, **kw): print(kw)
+class Derived(Base, ｆｏｒ=22): pass
+
+def extras(ｉｆ, /, *ｆｏｒ, **ｃｌａｓｓ):
+    print(ｉｆ, ｆｏｒ, ｃｌａｓｓ)
+extras(23, 24, ｆｏｒ=25)
+
+def make():
+    ｉｆ = 26
+    type ｆｏｒ[ｃｌａｓｓ: int = str] = (ｉｆ, ｃｌａｓｓ)
+    arg = ｆｏｒ.__type_params__[0]
+    print(ｆｏｒ.__name__, arg.__name__, arg.__bound__ is int, arg.__default__ is str,
+          ｆｏｒ.__value__[0], ｆｏｒ.__value__[1] is arg)
+make()
+class Generic[ｉｆ, *ｆｏｒ, **ｃｌａｓｓ]: pass
+print([p.__name__ for p in Generic.__type_params__])
+def gen(ｉｆ):
+    yield [lambda: ｆｏｒ for ｆｏｒ in (ｉｆ,)]
+print(next(gen(27))[0]())
+async def coro(ｆｏｒ): return ｆｏｒ
+try: coro(28).send(None)
+except StopIteration as e: print(e.value)
+# g36
+import annotationlib as a
+type _l2_lazyv_T[T: int = str] = (T, "__bella_v__()")
+p = _l2_lazyv_T.__type_params__[0]
+for fn in (p.evaluate_bound, p.evaluate_default, _l2_lazyv_T.evaluate_value):
+    for fmt in (a.Format.VALUE, a.Format.FORWARDREF, a.Format.STRING):
+        print(fn.__qualname__, fmt.name, a.call_evaluate_function(fn, fmt))
