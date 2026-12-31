@@ -3451,9 +3451,10 @@ ClassObject*& exception_group_slot() {
     static ClassObject* c = nullptr;
     return c;
 }
-std::string short_type_name(ClassObject* c) {     // _PyType_Name: tp_name after its last dot
-    auto dot = c->name.rfind('.');
-    return dot == std::string::npos ? c->name : c->name.substr(dot + 1);
+std::string_view short_type_name(ClassObject* c) {   // _PyType_Name: tp_name after its last dot
+    std::string_view name = c->name;
+    auto dot = name.rfind('.');
+    return dot == std::string_view::npos ? name : name.substr(dot + 1);
 }
 Ref beg_new(Obj self, Args a) {                  // BaseExceptionGroup_new: PyArg_ParseTuple(args, "UO:BaseExceptionGroup.__new__")
     ClassObject* cls = new_wrapper_class(a, as_class(self));
@@ -3513,8 +3514,15 @@ Ref beg_repr(Obj self, Args a) {                 // "%s(%R, %U)": self.exception
             exceptions_str = repr_of(excs);
         }
     }
+    // BaseExceptionGroup_repr reads the name after the exceptions' text and before the message's repr.
+    std::string text(short_type_name(type_of(self)));
     Ref message = repr_of(exception_field(self, "msg"));
-    return str_new(short_type_name(type_of(self)) + "(" + name_arg(message.get())->text + ", " + name_arg(exceptions_str.get())->text + ")");
+    text += '(';
+    text += name_arg(message.get())->text;
+    text += ", ";
+    text += name_arg(exceptions_str.get())->text;
+    text += ')';
+    return str_take(std::move(text));
 }
 Ref beg_message_get(Obj self) { return or_none(exception_field(self, "msg")); }
 Ref beg_exceptions_get(Obj self) { return or_none(exception_field(self, "excs")); }
@@ -3784,12 +3792,32 @@ Ref key_error_str(Obj self, Args a) {             // KeyError_str: one argument 
 }
 Ref exception_repr(Obj self, Args a) {
     dunder_args(self, a, "__repr__", 0);            // a slot wrapper counts its arguments (RL-752)
-    // BaseException_repr: Name(repr(arg)) for one argument, Name + repr(args) otherwise
+    // BaseException_repr writes _PyType_Name before %R: an argument's repr can rename the class.
     Ref args = exception_args(self);
     auto& items = static_cast<Tuple*>(args.get().object())->items;
-    Ref inner = items.size() == 1 ? repr_of(items[0]) : repr_of(args.get());
-    std::string text = name_arg(inner.get())->text;
-    return str_new(type_of(self)->name + (items.size() == 1 ? "(" + text + ")" : text));
+    std::string text;
+    {
+        ClassObject* cls = type_of(self);
+        // An unrenamed native type already has the offset of its short name.
+        // Copy the view before any repr can replace its storage.
+        std::string_view name = cls->table_key.data() == cls->name.data()
+                              ? std::string_view(cls->name).substr(cls->name_prefix) : short_type_name(cls);
+        text.reserve(name.size() + 2);
+        text += name;
+    }
+    if (items.empty()) {
+        text += "()";
+    } else if (items.size() == 1) {
+        Ref inner = repr_of(items[0]);
+        const auto& rendered = name_arg(inner.get())->text;
+        text.reserve(text.size() + rendered.size() + 2);
+        text += '(';
+        text += rendered;
+        text += ')';
+    } else {
+        text += name_arg(repr_of(args.get()).get())->text;
+    }
+    return str_take(std::move(text));
 }
 // BaseException's getset and member descriptors (Objects/exceptions.c): each checks what it is
 // given, with CPython's words; none may be deleted

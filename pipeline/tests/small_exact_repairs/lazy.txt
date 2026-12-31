@@ -1,0 +1,81 @@
+# mypy: ignore-errors
+lazy import math
+
+class Namespace:
+    def __init__(self):
+        self.items = {"m": globals()["math"]}
+
+    def __getitem__(self, key):
+        if key == "m":
+            print("read")
+        return self.items[key]
+
+def write(self, key, value):
+    if key == "m":
+        print("set", value.__name__)
+    self.items[key] = value
+
+def remove(self, key):
+    print("delete", key)
+    del self.items[key]
+
+class Both(Namespace):
+    __setitem__ = write
+    __delitem__ = remove
+
+class SetterOnly(Namespace):
+    __setitem__ = write
+
+class DeleteOnly(Namespace):
+    __setitem__ = write
+    __delitem__ = remove
+
+class Neither(Namespace):
+    __setitem__ = write
+
+class Added(Namespace):
+    __setitem__ = write
+
+class Removed(Namespace):
+    __setitem__ = write
+    __delitem__ = remove
+
+class Sub(dict):
+    def __getitem__(self, key):
+        if key == "m":
+            print("read")
+        return super().__getitem__(key)
+
+class Builder(type):
+    @classmethod
+    def __prepare__(cls, name, bases):
+        if kind is Sub:
+            return Sub(m=globals()["math"])
+        return kind()
+
+    def __new__(cls, name, bases, ns):
+        return None
+
+def change():
+    # Keep assignment available for class setup, then vary the slot at the load.
+    if kind in (DeleteOnly, Neither, Added, Removed):
+        del kind.__setitem__
+    if kind is Added:
+        kind.__delitem__ = remove
+    if kind is Removed:
+        del kind.__delitem__
+
+def reset():
+    if kind in (DeleteOnly, Neither, Added, Removed):
+        kind.__setitem__ = write
+
+for kind in (Both, SetterOnly, DeleteOnly, Neither, Sub, Added, Removed):
+    print(kind.__name__)
+    try:
+        class C(metaclass=Builder):
+            change()
+            print(m.__name__)
+            print(m.__name__)
+            reset()
+    except AttributeError as err:
+        print("error", type(err).__name__, err.args)

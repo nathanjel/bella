@@ -1,0 +1,68 @@
+# mypy: ignore-errors
+import _csv
+
+class Child(_csv.Error):
+    pass
+
+def show(cls, instance):
+    print("class", repr(cls), str(cls), cls.__name__, cls.__qualname__, cls.__module__)
+    print("instance", repr(instance), str(instance), type(instance).__name__, type(instance).__qualname__, type(instance).__module__)
+    print("args", repr(cls("one")), repr(cls(1, 2)))
+
+class Rename:
+    def __repr__(self):
+        print("argument repr")
+        cls.__name__ = "During"
+        return "value"
+
+for cls in (_csv.Error, Child):
+    e = cls()
+    show(cls, e)
+    cls.__qualname__ = "Outer.Inner"
+    show(cls, e)
+    cls.__module__ = "changed"
+    show(cls, e)
+    cls.__name__ = "assigned.Name"
+    show(cls, e)
+    print("order", repr(cls(Rename())), repr(e))
+
+# The shared BaseException formatter takes the last component even for
+# program classes. Cover the empty component and both formatting branches.
+for kind in (_csv.Error, Child):
+    for name in ("Plain", ".Leading", "dotted.again.Last", "Empty.", ""):
+        kind.__name__ = name
+        for args in ((), ("x",), (1, 2)):
+            print(name, repr(kind(*args)))
+
+for kind in (Exception, ValueError, type("created.WithDot", (Exception,), {})):
+    print("control", kind.__name__, repr(kind()), repr(kind(1)), repr(kind(1, 2)))
+
+for instance in (ValueError(), ZeroDivisionError(), ValueError("x"), ZeroDivisionError("x" * 40), KeyError(1, 2)):
+    print("buffer", repr(instance))
+
+for cls in (_csv.Error, Child):
+    for args in ((Rename(),), (Rename(), 2)):
+        cls.__name__ = "assigned.LongNameBeforeCallback"
+        print("snapshot", repr(cls(*args)), repr(cls()))
+
+# An exception group reads its name after its exceptions' text and before its message's repr.
+class GroupBefore(ExceptionGroup):
+    pass
+
+class GroupMessage(str):
+    def __repr__(self):
+        print("group message")
+        GroupBefore.__name__ = "GroupDuring"
+        return "'msg'"
+
+class GroupChild(Exception):
+    def __repr__(self):
+        print("group child")
+        GroupBefore.__name__ = "GroupFromChild"
+        return "GroupChild()"
+
+print("group", repr(GroupBefore(GroupMessage("msg"), [ValueError()])), GroupBefore.__name__)
+GroupBefore.__name__ = "GroupBefore"
+print("group", repr(GroupBefore(GroupMessage("msg"), [GroupChild()])), GroupBefore.__name__)
+GroupBefore.__name__ = "dotted.GroupBefore"
+print("group", repr(GroupBefore("plain", [ValueError(), KeyError(1)])), repr(BaseExceptionGroup("base", [KeyboardInterrupt()])))

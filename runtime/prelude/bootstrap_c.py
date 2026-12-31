@@ -833,8 +833,9 @@ def _bella_structseq(name, module, fields, visible, settle=None, has_new=True, s
             raise TypeError("wrapper __repr__() takes no keyword arguments")
         if len(args) != 1:
             raise TypeError("expected 0 arguments, got " + str(len(args) - 1))
+        # structseq_repr writes the current tp_name before any field's repr.
         values = tuple.__iter__(args[0])
-        return shown + "(" + ", ".join([field + "=" + _repr_text(next(values)) for field in named[:visible]]) + ")"
+        return _bella_tp_name_of(cls) + "(" + ", ".join([field + "=" + _repr_text(next(values)) for field in labels]) + ")"
 
     def __reduce__(*args, **kwds):               # structseq_reduce
         receiver(args, "__reduce__")
@@ -876,7 +877,11 @@ def _bella_structseq(name, module, fields, visible, settle=None, has_new=True, s
     body["n_sequence_fields"] = visible
     body["n_fields"] = total
     body["n_unnamed_fields"] = unnamed
-    body["__match_args__"] = tuple([f for f in fields[:visible] if f is not None])
+    match_args = tuple([f for f in fields[:visible] if f is not None])
+    body["__match_args__"] = match_args
+    # tp_members skips unnamed slots *before* taking the visible count
+    # (stat_result). Keep these labels independently of later class writes.
+    labels = named[:visible] if unnamed else match_args
     body["__slots__"] = ("_s_past",)
     cls = type(name, (tuple,), body)
     _bella_structseq_finish(cls, module, fields, has_new)

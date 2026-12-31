@@ -4827,6 +4827,9 @@ void finalize_at_exit(const std::unordered_set<Module*>& runtime_own, int& statu
             report_unraisable("Exception ignored while restoring builtins", take_raised(e));
         }
     }
+    // The fallback linecache lives in an immortal prelude. Release its paths with
+    // the library modules, while their finalizers can still use sys and builtins.
+    release_state("_warnings", {"_origin_lines"});
     collect_at_exit();
     // finalize_modules can find a module cycle while builtins are intact.
     finalize_asyncio_caches();

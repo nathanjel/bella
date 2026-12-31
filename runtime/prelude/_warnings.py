@@ -134,44 +134,96 @@ def _unawaited_hook() -> object:
     return hook
 
 
-_origin_lines: dict[str, list[str]] = {}
+_origin_lines: dict[str, tuple[list[str], object]] = {}
 
 
 def _origin_line(filename: str, lineno: int) -> str:
-    # linecache.getline without a loader or module_globals. As in updatecache,
-    # keep the lines of a file once read. A missing file is tried again.
+    # linecache.getlines clears the whole cache if updatecache runs out of memory.
+    entry = _origin_lines.get(filename)
+    if entry is None:
+        try:
+            lines = _cache_origin_lines(filename)
+        except MemoryError:
+            _origin_lines.clear()
+            return ""
+    else:
+        lines = entry[0]
+    return lines[lineno - 1].strip() if lines and 1 <= lineno <= len(lines) else ""
+
+
+def _cache_origin_lines(filename: str) -> list[str] | None:
+    # linecache.updatecache without a loader or module_globals. A missing file is tried again.
     if not filename or (filename.startswith("<") and filename.endswith(">")):
-        return ""
-    if filename not in _origin_lines:
-        paths = [filename]
-        if not filename.startswith("/"):
-            for directory in sys.path:
-                if issubclass(type(directory), str) and directory:   # os.fspath's test of a str (PyUnicode_Check)
-                    paths.append(directory.rstrip("/") + "/" + filename)
-        for path in paths:
+        return None
+    import posix
+    path = filename
+    try:
+        posix.stat(path)
+    except OSError:
+        if filename.startswith("/"):
+            return None
+
+        def join(directory: Any, filename: str) -> str:
+            # posixpath.join with a relative str as the second component. Keep the
+            # converted directory local to the join, including across an in-place add.
+            first: Any = posix.fspath(directory)
+            # Unlike PyOS_FSPath, posixpath._get_sep uses Python's instance check:
+            # a str subclass can report bytes through __class__.
+            sep: Any = b"/" if bytes.__instancecheck__(first) else "/"
+            path = first
             try:
-                raw = _io.open(path, "rb")
-            except (OSError, ValueError):
+                if filename.startswith(sep) or not path:
+                    path = filename
+                elif path.endswith(sep):
+                    path += filename
+                else:
+                    path += sep + filename
+                return path  # type: ignore[no-any-return]
+            except (TypeError, AttributeError, BytesWarning):
+                # genericpath._check_arg_types: filename is str, first has already
+                # passed PyOS_FSPath, so only a mixed pair can change the error.
+                if str.__instancecheck__(first):
+                    raise
+            raise TypeError("Can't mix strings and bytes in path components")
+
+        for directory in sys.path:
+            try:
+                path = join(directory, filename)
+            except (TypeError, AttributeError):
                 continue
             try:
-                encoding, failed = _find_source_encoding(raw.fileno(), path, _io)
-                if failed or not _fd_seek(raw.fileno(), 0):
-                    return ""
-                # tokenize.open consumes a UTF-8 signature before the first line.
-                if raw.read(3) != b"\xef\xbb\xbf":
-                    raw.seek(0)
-                text = _io.TextIOWrapper(raw, "utf-8" if encoding is None else encoding)
-                try:
-                    _origin_lines[filename] = text.readlines()
-                finally:
-                    text.close()
-            except (OSError, UnicodeDecodeError, SyntaxError):
-                return ""
-            finally:
-                raw.close()
+                posix.stat(path)
+            except (OSError, ValueError):
+                continue
             break
-    lines = _origin_lines.get(filename)
-    return lines[lineno - 1].strip() if lines and 1 <= lineno <= len(lines) else ""
+        else:
+            return None
+    except ValueError:
+        return None
+    # updatecache opens only the first file stat found, even if open fails.
+    try:
+        raw = _io.open(path, "rb")
+    except OSError:
+        return None
+    try:
+        encoding, failed = _find_source_encoding(raw.fileno(), path, _io)
+        if failed or not _fd_seek(raw.fileno(), 0):
+            return None
+        # tokenize.open consumes a UTF-8 signature before the first line.
+        if raw.read(3) != b"\xef\xbb\xbf":
+            raw.seek(0)
+        text = _io.TextIOWrapper(raw, "utf-8" if encoding is None else encoding)
+        try:
+            lines = text.readlines()
+        finally:
+            text.close()
+    except (OSError, UnicodeDecodeError, SyntaxError):
+        return None
+    finally:
+        raw.close()
+    # Keep fullname itself, including a join result with its own __fspath__, until eviction.
+    _origin_lines[filename] = lines, path
+    return lines
 
 
 def _warn_without_library(coro: object) -> None:

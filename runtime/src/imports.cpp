@@ -154,8 +154,8 @@ Module*& bootstrap_module();
 // import_ensure_initialized: a module still initialising is waited for, by the importlib module's _lock_unlock_module (with
 // one thread the thread initialising it is this one, so the prelude's returns at once: D-33)
 bool ensure_initialized(Obj mod, Obj name) {
-    Ref spec = optional_attr(mod, BELLA_NAME("__spec__"));
-    bool busy = !spec.get().is_unset() && spec_is_initializing(spec.get());
+    // import_ensure_initialized releases the spec before looking up the lock function.
+    bool busy = spec_is_initializing(optional_attr(mod, BELLA_NAME("__spec__")).get());
     if (busy) call_bootstrap("_lock_unlock_module", {name});
     return busy;
 }
@@ -2654,7 +2654,9 @@ Ref lazy_reify(Obj placeholder, const Str* name, Obj ns) {
         Dict* d = static_cast<Dict*>(ns.object());
         if (!replace_if(d, name, placeholder, value.get()) && !imported.get().is_unset())
             lazy_replace_child(placeholder, name, d, imported.get(), value.get());
-    } else if (!is_kind(ns, Kind::Dict) && type_lookup(type_of(ns), BELLA_NAME("__setitem__")).is_unset()) {
+    } else if (!is_kind(ns, Kind::Dict) && type_lookup(type_of(ns), BELLA_NAME("__setitem__")).is_unset() &&
+               type_lookup(type_of(ns), BELLA_NAME("__delitem__")).is_unset()) {
+        // Either method supplies mp_ass_subscript, even when assignment will raise AttributeError.
         return value;                            // a read-only namespace resolves without caching
     } else {
         Ref current = mapping_get(ns, Obj::of(name));

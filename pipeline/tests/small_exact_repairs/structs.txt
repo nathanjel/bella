@@ -1,0 +1,90 @@
+# mypy: ignore-errors
+import _thread
+import copy
+import grp
+import os
+import posix
+import pwd
+import signal
+import sys
+import time
+
+route = sys.argv[1]
+modules = {"_thread": _thread, "grp": grp, "os": os, "posix": posix, "pwd": pwd, "signal": signal, "time": time}
+
+def find_type():
+    if route == "asyncgen_hooks":
+        return type(sys.get_asyncgen_hooks())
+    if route == "UnraisableHookArgs":
+        seen = []
+        class Bad:
+            def __del__(self):
+                raise ValueError
+        def grab(args):
+            seen.append(type(args))
+        saved = sys.unraisablehook
+        sys.unraisablehook = grab
+        Bad()
+        sys.unraisablehook = saved
+        return seen[0]
+    module, name = route.split(".")
+    if module == "sys":
+        return type(getattr(sys, name))
+    return getattr(modules[module], name)
+
+def make(value):
+    if cls is posix.sched_param:
+        return cls(value)
+    return cls((value,) * cls.n_sequence_fields)
+
+def show(label):
+    print(label, cls.__name__, cls.__qualname__, cls.__module__)
+    if route in ("sys.flags", "sys.version_info"):
+        print(repr(getattr(sys, route.split(".")[1])).partition("(")[0])
+    elif cls is not _thread._ExceptHookArgs:
+        print(repr(item), repr(copy.copy(item)))
+
+class Rename:
+    def __repr__(self):
+        print("field")
+        cls.__name__ = "During"
+        return "value"
+
+cls = find_type()
+if route not in ("sys.flags", "sys.version_info", "_thread._ExceptHookArgs"):
+    item = make(0)
+show("before")
+for attr, value in (("__qualname__", "Nested.Q"), ("__module__", "elsewhere"), ("__name__", "New.Name")):
+    old = getattr(cls, attr)
+    try:
+        setattr(cls, attr, value)
+    except TypeError:
+        print("immutable", attr)
+    else:
+        show(attr)
+        setattr(cls, attr, old)
+        show("restored")
+if not route.startswith("sys.") and cls is not _thread._ExceptHookArgs:
+    try:
+        cls.__name__ = "First"
+    except TypeError:
+        pass
+    else:
+        print("order", repr(make(Rename())), repr(item))
+
+if cls is not _thread._ExceptHookArgs:
+    if route in ("sys.flags", "sys.version_info"):
+        item = getattr(sys, route.split(".")[1])
+    wrapper = cls.__repr__
+    for args, kw in (((), {}), ((0,), {}), ((item, 1), {}), ((item,), {"bad": 1})):
+        try:
+            wrapper(*args, **kw)
+        except TypeError as exc:
+            print("wrapper", type(exc).__name__)
+    if cls is posix.uname_result:
+        # The C type's field table survives changes to the class dictionary.
+        del cls.sysname
+        cls.n_sequence_fields = 1
+        cls.__repr__ = lambda self: "replaced"
+        cls.__name__ = "Again"
+        print(wrapper(item), repr(item))

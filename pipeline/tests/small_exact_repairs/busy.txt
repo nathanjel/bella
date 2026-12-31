@@ -1,0 +1,50 @@
+# mypy: ignore-errors
+import sys
+
+bootstrap = sys.modules["_frozen_importlib"]
+saved = bootstrap._lock_unlock_module
+
+class Flag:
+    def __bool__(self):
+        print("truth", busy)
+        return busy
+
+    def __del__(self):
+        print("drop flag")
+
+class Spec:
+    @property
+    def _initializing(self):
+        print("initializing")
+        return Flag()
+
+    def __del__(self):
+        print("drop spec")
+
+class Entry:
+    @property
+    def __spec__(self):
+        print("spec")
+        return Spec()
+
+class Result:
+    def __del__(self):
+        print("drop result")
+
+def lock(name):
+    print("lock", name)
+    if reload_body:
+        del sys.modules[name]
+    return Result()
+
+sys.path.insert(0, ".")
+for busy, reload_body in ((False, False), (True, False), (True, True)):
+    print("import", busy, reload_body)
+    sys.modules["busy_body"] = Entry()
+    bootstrap._lock_unlock_module = lock
+    try:
+        import busy_body
+        print("returned", type(busy_body).__name__)
+    finally:
+        bootstrap._lock_unlock_module = saved
+        del sys.modules["busy_body"]

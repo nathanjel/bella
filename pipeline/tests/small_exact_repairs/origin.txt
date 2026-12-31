@@ -1,0 +1,140 @@
+# mypy: ignore-errors
+import sys
+
+async def f():
+    pass
+
+scope = {"f": f}
+exec(compile("def make():\n    return f()  # creation\n", "origin.py", "exec"), scope)
+make = scope["make"]
+exec(compile("def make():\n    return f()  # second\n", "second.py", "exec"), scope)
+second = scope["make"]
+
+class Path:
+    def __init__(self, value):
+        self.value = value
+
+    def __fspath__(self):
+        print("fspath", self.value)
+        return self.value
+
+class Text(str):
+    def endswith(self, suffix):
+        print("endswith", suffix)
+        sys.path.remove(self)
+        return str.endswith(self, suffix)
+
+class Insert:
+    def __fspath__(self):
+        # The import of warnings itself refuses a str subclass in sys.path.
+        # Insert it during line lookup and remove it before the next import.
+        print("insert")
+        sys.path.insert(1, Text("good"))
+        return "absent"
+
+class Bad:
+    def __fspath__(self):
+        print("bad")
+        raise AttributeError
+
+class Converted(str):
+    @property
+    def __class__(self):
+        print("class", self)
+        return bytes if self == "skip" else str
+
+    def __iadd__(self, value):
+        print("add", value)
+        return str(self) + value
+
+    def __del__(self):
+        print("drop", self)
+
+class Convert(Path):
+    def __fspath__(self):
+        print("convert", self.value)
+        return Converted(self.value)
+
+def event(label):
+    print(label)
+    if mode == label + "-memory":
+        raise MemoryError
+
+class Handle(Path):
+    def __del__(self):
+        print("drop handle")
+
+class Joined(str):
+    def __del__(self):
+        print("drop joined", sys.is_finalizing(), not sys.modules)
+
+class Directory(str):
+    @property
+    def __class__(self):
+        event("class")
+        return str
+
+    def __bool__(self):
+        event("bool")
+        return True
+
+    def endswith(self, suffix):
+        event("endswith")
+        return str.endswith(self, suffix)
+
+    def __add__(self, suffix):
+        event("add")
+        name = str.__add__(self, suffix)
+        if mode == "handle":
+            return Handle(name)
+        return Joined(name)
+
+    def __del__(self):
+        print("drop str")
+
+class Binary(bytes):
+    @property
+    def __class__(self):
+        event("bclass")
+        return bytes
+
+class Candidate:
+    def __fspath__(self):
+        event("path")
+        if mode == "bclass-memory":
+            return Binary(b"good")
+        return Directory("bad" if mode == "failed" else "good")
+
+def ignored(args):
+    print("ignored", type(args.exc_value).__name__)
+
+sys.unraisablehook = ignored
+mode = sys.argv[1]
+entries = {"str": ["good"], "subclass": [Insert()], "path": [Path("good")],
+           "bytes": [b"good"], "int": [1], "none": [None], "blocked": ["bad", "good"],
+           "order": [Path("absent"), Path("good"), Path("late")],
+           "skip": [Bad(), Path(1), Path(b"good"), Path("good/")],
+           "first": ["bad", Path("late")],
+           "convert": [Convert("skip"), Convert("good"), Path("late")]}
+sys.path[:0] = entries.get(mode, [Candidate(), Path("late")])
+sys.set_coroutine_origin_tracking_depth(1)
+saved = sys.stderr
+sys.stderr = None
+c = make()
+del c
+if mode == "clear":
+    # A hit, then a different file's failed fill, then a miss on the original.
+    c = make()
+    del c
+    mode = "path-memory"
+    c = second()
+    del c
+    mode = "clear"
+    c = make()
+    del c
+sys.stderr = saved
+for key in globals()["__warningregistry__"]:
+    if type(key) is tuple:
+        print(mode, key[0])
+if mode in ("joined", "handle", "failed", "clear"):
+    print("done")
