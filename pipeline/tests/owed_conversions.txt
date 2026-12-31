@@ -1,0 +1,259 @@
+# mypy: ignore-errors
+import _warnings
+import sys
+
+
+class Idx:
+    def __index__(self):
+        calls.append("index")
+        return 1
+
+
+class Raises:
+    def __init__(self, label="index"):
+        self.label = label
+
+    def __index__(self):
+        calls.append(self.label)
+        raise LookupError(self.label)
+
+
+class Bad:
+    def __index__(self):
+        calls.append("bad")
+        return "1"
+
+
+class Huge(int):
+    def __index__(self):
+        raise AssertionError
+
+
+calls = []
+lo = -(2**63)
+hi = 2**63 - 1
+bounds = [2**62 - 1, 2**62, hi, hi + 1, lo, lo - 1]
+values = bounds + [True, False, Idx(), Raises(), Bad(), 1.5, "1", Huge(2**100)]
+
+
+class Capture:
+    def __init__(self):
+        self.text = ""
+
+    def write(self, text):
+        self.text += text
+        return len(text)
+
+    def shown(self):
+        if not self.text:
+            return None
+        name, line, rest = self.text.split(":", 2)
+        return name.rsplit("/", 1)[-1], int(line)
+
+
+def failure(exc):
+    # Only the raising index hook supplies its own payload.
+    return type(exc).__name__, exc.args if isinstance(exc, LookupError) else None
+
+
+def stack_level():
+    for i, level in enumerate(values + [-1, 0, 1, 2**31, lo + 1, 2, 3]):
+        for mode in ("warn", "prefix", "faults"):
+            calls.clear()
+            capture = Capture()
+            saved = sys.stderr
+            sys.stderr = capture
+            result = None
+            try:
+                message = str((i, mode))
+                if mode == "warn":
+                    _warnings.warn(message, UserWarning, level)
+                elif mode == "prefix":
+                    _warnings.warn(message, UserWarning, level, skip_file_prefixes=("never",))
+                else:
+                    _warnings.warn(message, 7, level, skip_file_prefixes=None)
+            except Exception as exc:
+                if mode == "faults" and type(level) in (float, str) and type(exc) is TypeError:
+                    # Two TypeErrors compete here: the message tells which argument was refused.
+                    result = ("level/prefix/category message", type(exc).__name__, exc.args)
+                else:
+                    result = failure(exc)
+            finally:
+                sys.stderr = saved
+            print(485, i, mode, calls, result, capture.shown())
+
+    # Message check for two TypeErrors with no hook between them: prefixes before category.
+    try:
+        _warnings.warn("m", 7, 1, skip_file_prefixes=None)
+    except TypeError as exc:
+        print(485, "prefix/category message", exc.args)
+
+
+class Broken:
+    def __iter__(self):
+        raise TypeError("iter")
+
+
+class Other:
+    def __iter__(self):
+        raise ValueError("iter")
+
+
+class Twice:
+    def __init__(self):
+        self.count = 0
+
+    def __iter__(self):
+        self.count += 1
+        if self.count > 1:
+            raise TypeError("second")
+        return self
+
+    def __next__(self):
+        raise StopIteration
+
+
+class Payload:
+    def __del__(self):
+        calls.append("drop error argument")
+        D.__qualname__ = "ChangedMapping"
+        Output.__qualname__ = "ChangedResult"
+
+
+class Fail(TypeError):
+    def __del__(self):
+        calls.append("drop error")
+        D.__qualname__ = "Renamed"
+
+
+class Output:
+    def __iter__(self):
+        calls.append("iter")
+        if kind == "arg":
+            raise TypeError(Payload())
+        raise Fail("inner")
+
+    def __del__(self):
+        calls.append("drop output")
+
+
+class D(dict):
+    def keys(self):
+        if kind in ("arg", "exc"):
+            calls.append("keys")
+            return Output()
+        if kind == "raise":
+            raise TypeError("keys")
+        if kind == "generator":
+            return (x for x in ("z", "a"))
+        if kind == "list":
+            return ["b", "a"]
+        if kind == "iter":
+            return Broken()
+        if kind == "other":
+            return Other()
+        if kind == "twice":
+            return Twice()
+        if kind == "int":
+            return 5
+        return None
+
+
+class M(type):
+    @classmethod
+    def __prepare__(mcls, name, bases):
+        return D()
+
+
+def directory():
+    global kind
+    print(491, "zero", dir())
+    for kind in ("int", "none", "generator", "list", "raise", "iter", "other", "twice"):
+        try:
+            class C(metaclass=M):
+                names = dir()
+            print(491, kind, C.names)
+        except Exception as exc:
+            print(491, kind, type(exc).__name__, exc.args, type(exc.__context__).__name__)
+    # Formatting must see the names left by the first error's finalisers.
+    for kind in ("arg", "exc"):
+        D.__qualname__ = "D"
+        Output.__qualname__ = "Output"
+        calls.clear()
+        try:
+            class Renaming(metaclass=M):
+                names = dir()
+        except Exception as exc:
+            # Eval2 can expose the original argument. Never print an object's repr.
+            args = exc.args if type(exc.args[0]) is str else type(exc.args[0]).__name__
+            calls.append((type(exc).__name__, args, type(exc.__context__).__name__))
+        print(491, kind, calls)
+    for args in ((1, 2), (1, 2, 3)):
+        for kw in ({}, {"bad": 1}):
+            try:
+                dir(*args, **kw)
+            except Exception as exc:
+                print(491, len(args), bool(kw), type(exc).__name__, exc.args)
+
+
+classes = (UnicodeEncodeError, UnicodeDecodeError, UnicodeTranslateError)
+
+
+def make(cls, start, end, reason="why", bad_object=False):
+    obj = "a\u20acb"
+    if cls is UnicodeDecodeError:
+        obj = b"abc"
+    if bad_object:
+        obj = None
+    if cls is UnicodeTranslateError:
+        return cls(obj, start, end, reason)
+    return cls("ascii", obj, start, end, reason)
+
+
+def positions():
+    for cls in classes:
+        for i, n in enumerate(bounds + [0, 1, -1, lo + 1]):
+            for start, end in ((n, 2), (0, n), (n, n + 1)):
+                e = make(cls, 1, 2)
+                try:
+                    e.start = start
+                    e.end = end
+                    print(504, cls.__name__, i, e.start, e.end, str(e), str(make(cls, start, end)))
+                except Exception as exc:
+                    print(504, cls.__name__, i, type(exc).__name__, e.start, e.end)
+
+
+def constructors():
+    for cls in classes:
+        blank = cls.__new__(cls)
+        print(505, cls.__name__, "new", blank.start, blank.end)
+        for i, n in enumerate(values + [2**70, 0, 1]):
+            for mode, start, end, reason, bad_object in (
+                ("start", n, 2, "why", False), ("end", 0, n, "why", False),
+                ("bool", n, True, "why", False), ("both", n, Raises("end"), "why", False),
+                ("reason", 1, n, 3, False), ("object", n, 2, "why", True),
+                ("object+reason", 1, n, 3, True),
+            ):
+                calls.clear()
+                try:
+                    e = make(cls, start, end, reason, bad_object)
+                    print(505, cls.__name__, i, mode, calls, type(e.start).__name__, type(e.end).__name__,
+                          e.start if type(e.start) is int else None, e.end if type(e.end) is int else None, e.args[-3] is start, e.args[-2] is end)
+                except Exception as exc:
+                    if mode in ("reason", "object", "object+reason") and type(n) in (float, str) and type(exc) is TypeError:
+                        # Two TypeErrors compete here: the message tells which argument was refused.
+                        print(505, cls.__name__, i, mode, calls, ("position/object/reason message", type(exc).__name__, exc.args))
+                    else:
+                        print(505, cls.__name__, i, mode, calls, failure(exc))
+        # Message check for two TypeErrors: decode validates the buffer after the reason.
+        try:
+            make(cls, 1, 2, 3, True)
+        except TypeError as exc:
+            print(505, cls.__name__, "object/reason message", exc.args)
+
+
+sys.modules["warnings"] = None
+stack_level()
+directory()
+positions()
+constructors()

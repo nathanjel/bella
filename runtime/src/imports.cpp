@@ -2971,10 +2971,21 @@ Ref b_dir(Obj, Args a) {
         if (is_exact_dict(locals.get())) {
             names = invoke(Obj::of(types().list), {locals.get()});   // PyDict_Keys
         } else {                                 // PyMapping_Keys: the mapping's own keys(), as a list
-            Ref keys = getattr(locals.get(), BELLA_NAME("keys"));
-            Ref answer = invoke(keys.get(), Args{});
-            names = is_kind(answer.get(), Kind::List) && !has_attributes(answer.get().object()) ? std::move(answer)
-                                                                                                  : invoke(Obj::of(types().list), {answer.get()});
+            names = invoke(getattr(locals.get(), BELLA_NAME("keys")).get(), Args{});
+            if (!is_exact_list(names.get())) {   // method_output_as_list replaces only the first GetIter's TypeError (RL-491)
+                Ref it;
+                try {
+                    it = iter(names.get());
+                } catch (const PyError& e) {
+                    if (!isinstance(e.exc.get(), exception_class("TypeError"))) rethrow(e);
+                }
+                if (it.get().is_unset()) {       // _PyErr_Format clears the old error first. Its finalisers can rename either type.
+                    raise_new("TypeError", fully_qualified_name(type_of(locals.get())) + ".keys() must return an iterable, not " +
+                                               fully_qualified_name(type_of(names.get())));
+                }
+                names = Ref{};                   // release the result before PySequence_List takes the iterator's iterator
+                names = invoke(Obj::of(types().list), {it.get()});
+            }
         }
         list_sort_m(names.get(), Args{});        // PyList_Sort
         return names;

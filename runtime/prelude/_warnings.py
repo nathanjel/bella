@@ -663,7 +663,11 @@ def _setup_context(stack_level: int, skip_file_prefixes: tuple[object, ...] | No
                 raise TypeError("Found non-str '" + _tp_name(prefix) + "' in skip_file_prefixes.")
     depth = 0
     f = _frame(0)
-    if stack_level <= 0 or (f is not None and _is_internal_filename(f[1])):
+    if stack_level <= 0:
+        # setup_context predecrements a Py_ssize_t. Only its minimum wraps and exhausts the frames (RL-485).
+        if stack_level == -_MAXSIZE - 1:
+            f = None
+    elif f is not None and _is_internal_filename(f[1]):
         stack_level -= 1
         while stack_level > 0 and f is not None:
             depth += 1
