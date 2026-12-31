@@ -1,0 +1,21 @@
+import sys
+
+row = sys.argv[1]
+if row == "getter":
+    print(sys.getswitchinterval())
+    try:
+        sys.getswitchinterval(1)
+    except TypeError as exc:
+        print(type(exc).__name__, exc)
+elif row == "call":
+    sys.setswitchinterval(0.01)
+elif row == "read":
+    sys.setswitchinterval
+elif row == "import":
+    from sys import setswitchinterval
+elif row == "getattr":
+    print(getattr(sys, "setswitchinterval"))
+elif row == "hasattr":
+    print(hasattr(sys, "setswitchinterval"))
+elif row == "dir":
+    print("setswitchinterval" in dir(sys))

@@ -76,7 +76,7 @@ elif row == "sysbuiltins":
         'getfilesystemencodeerrors', 'getfilesystemencoding', 'getrecursionlimit', 'getsizeof', 'getswitchinterval',
         'hash_info', 'hexversion', 'implementation', 'int_info', 'intern', 'is_finalizing', 'maxsize', 'maxunicode',
         'meta_path', 'modules', 'orig_argv', 'path', 'path_importer_cache', 'platform', 'platlibdir', 'prefix',
-        'pycache_prefix', 'set_int_max_str_digits', 'setdlopenflags', 'setrecursionlimit', 'setswitchinterval',
+        'pycache_prefix', 'set_int_max_str_digits', 'setdlopenflags', 'setrecursionlimit',
         'stderr', 'stdin', 'stdlib_module_names', 'stdout', 'thread_info', 'unraisablehook', 'version',
         'version_info', 'warnoptions',
     }

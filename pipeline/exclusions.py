@@ -47,7 +47,7 @@ NAMES: dict[tuple[str, str], str] = {
     ("importlib", "reload"): "E-04",
     **{("sys", name): "E-05" for name in (
         "getrefcount", "getallocatedblocks", "getunicodeinternedsize", "_is_immortal", "_is_interned", "_clear_type_cache",
-        "_clear_internal_caches", "_debugmallocstats", "_dump_tracelets")},
+        "_clear_internal_caches", "_debugmallocstats", "_dump_tracelets", "setswitchinterval")},
     **{("gc", name): "E-05" for name in ("get_objects", "get_referrers", "get_referents")},
     **{("dis", name): "E-02" for name in (
         "Bytecode", "code_info", "dis", "disassemble", "disco", "distb", "findlinestarts", "get_instructions", "show_code")},

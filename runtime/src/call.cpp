@@ -1778,20 +1778,9 @@ Ref sys_setrecursionlimit(Obj, Args a) {          // sys_setrecursionlimit_impl
     recursion_limit() = static_cast<int>(limit);
     return none_ref();
 }
-double& switch_interval() {
-    static double value = 0.005;
-    return value;
-}
 Ref sys_getswitchinterval(Obj, Args a) {
     noargs(a, "sys.getswitchinterval");
-    return float_ref(switch_interval());
-}
-Ref sys_setswitchinterval(Obj, Args a) {          // sys_setswitchinterval_impl: nothing switches yet, and the value is kept
-    onearg(a, "sys.setswitchinterval");
-    double interval = float_as_double(a.pos(0));
-    if (interval <= 0.0) raise_new("ValueError", "switch interval must be strictly positive");
-    switch_interval() = interval;
-    return none_ref();
+    return float_ref(0.005);                     // CPython's default (E-05)
 }
 bool& finalizing() {                             // _Py_IsInterpreterFinalizing: from the end of the pre-finalization calls on
     static bool on = false;
@@ -2454,7 +2443,6 @@ Module* make_sys(int argc, char** argv) {
     put_builtin(d, "get_lazy_imports_filter", sys_get_lazy_imports_filter);
     put_builtin(d, "setrecursionlimit", sys_setrecursionlimit);
     put_builtin(d, "getswitchinterval", sys_getswitchinterval);
-    put_builtin(d, "setswitchinterval", sys_setswitchinterval);
     put_builtin(d, "is_finalizing", sys_is_finalizing);
     put_builtin(d, "getdefaultencoding", sys_getdefaultencoding);
     put_builtin(d, "getsizeof", sys_getsizeof);
@@ -2624,6 +2612,7 @@ constexpr std::string_view BYTECODE = "a code object's bytecode side: a compiled
 constexpr std::string_view FRAMES = "frame introspection: a compiled program has no frame objects of CPython's, E-02";
 constexpr std::string_view TRACING = "tracing and profiling hooks: interpreter instrumentation, E-03";
 constexpr std::string_view REFCOUNT = "CPython's internals: no CPython object graph exists, E-05";
+constexpr std::string_view SWITCH_INTERVAL = "a compiled program's threads have no interpreter time slice to set, E-05";
 // two numbers of CPython's own storage (Question 113, spec v1.08): the bytes its allocator reserved for a bytearray, and where
 // a C type keeps its vectorcall pointer (functools.partial's and operator's three getters' member)
 constexpr std::string_view STORAGE = "CPython's internals: a number of CPython's own storage, E-05";
@@ -2668,7 +2657,8 @@ constexpr AbsentByEntry ABSENT_BY_ENTRY[] = {
     {"sys:is_stack_trampoline_active", TRAMPOLINE}, {"sys:lazy_modules", START_LAZY}, {"sys:monitoring", TRACING},
     {"sys:path_hooks", IMPORT_CUSTOMISATION}, {"sys:remote_exec", REMOTE_DEBUG},
     {"sys:set_lazy_imports", IMPORT_CUSTOMISATION},
-    {"sys:set_lazy_imports_filter", IMPORT_CUSTOMISATION}, {"sys:setprofile", TRACING}, {"sys:settrace", TRACING},
+    {"sys:set_lazy_imports_filter", IMPORT_CUSTOMISATION}, {"sys:setprofile", TRACING},
+    {"sys:setswitchinterval", SWITCH_INTERVAL}, {"sys:settrace", TRACING},
     {"traceback:tb_frame", FRAMES},       {"traceback:tb_lasti", BYTECODE},
 };
 static_assert(std::ranges::is_sorted(ABSENT_BY_ENTRY, {}, &AbsentByEntry::key));

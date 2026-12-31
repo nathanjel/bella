@@ -970,6 +970,9 @@ def test_module_namespaces() -> None:
 def test_exclusion_tables() -> None:
     from pipeline.exclusions import CALLS, MODULES, NAMES, NOT_INSTALLED
 
+    assert sites("import sys\nsys.getrefcount(None)") == [("E-05", 2)]
+    assert sites("import sys\nsys.setswitchinterval(0.01)") == [("E-05", 2)]
+    assert not sites("import sys\nsys.getswitchinterval()")
     for (module, attr), code in (NAMES | CALLS).items():
         assert sites(f"import {module} as m\nm.{attr}()") == [(code, 2)]
         assert not sites(f"import {module} as m\ndef f(m): return m.{attr}()")

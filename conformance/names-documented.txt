@@ -108,6 +108,7 @@ sys:remote_exec	library/sys.rst:2101
 sys:set_lazy_imports	library/sys.rst:1786
 sys:set_lazy_imports_filter	library/sys.rst:1808
 sys:setprofile	library/sys.rst:1840
+sys:setswitchinterval	library/sys.rst:1910
 sys:settrace	library/sys.rst:1923
 traceback:tb_frame	reference/datamodel.rst:1850
 traceback:tb_lasti	reference/datamodel.rst:1861

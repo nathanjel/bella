@@ -646,7 +646,7 @@ class Tables(unittest.TestCase):
         stops = render.read_map("stops")
         self.assertEqual(Counter(r["standing"] for r in stops), Counter({
             "open": 19, "decided": 106, "internal": 36, "build": 2, "relay": 4,
-            "later": 116, "excluded": 113, "registered": 63, "specified": 15,
+            "later": 116, "excluded": 114, "registered": 63, "specified": 15,
             "tracked": 4, "runtime-only": 1, "observed": 3, "unresolved": 5,
         }))
         self.assertEqual({r["standing"] for r in stops

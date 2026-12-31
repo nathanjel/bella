@@ -108,6 +108,7 @@ sys:remote_exec
 sys:set_lazy_imports
 sys:set_lazy_imports_filter
 sys:setprofile
+sys:setswitchinterval
 sys:settrace
 traceback:tb_frame
 traceback:tb_lasti

@@ -62,6 +62,7 @@ EXCLUDED = {
     "sys:_current_frames": "E-02", "traceback:tb_frame": "E-02", "traceback:tb_lasti": "E-02",
     **{f"sys:{name}": "E-03" for name in TRACING},     # tracing and profiling hooks
     "sys:getrefcount": "E-05",
+    "sys:setswitchinterval": "E-05",
     "sys:path_hooks": "E-04", "sys:set_lazy_imports": "E-04", "sys:set_lazy_imports_filter": "E-04",
     "sys:lazy_modules": "D-30",
     # Question 76 (spec v0.69): the interactive interpreter's, instrumentation that is not tracing, CPython's internals
