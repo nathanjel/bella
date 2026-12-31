@@ -9,14 +9,15 @@ import tomllib
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import replace
 from pathlib import Path
+from textwrap import indent
 
 import pytest
 
 from tools.bella_lint import lint
 from tools.bella_lint.rules import REGISTER, ROOT, RULES, SIZE_RULE
 from tools.tests.comprehension_scopes import (
-    ClassRead, NestedCase, annotation_cases, cases, class_reader_cases, class_write_cases, nested_cases, nested_program,
-    type_parameter_cases, use_cases,
+    ClassRead, NestedCase, annotation_cases, cases, class_reader_cases, class_write_cases, enclosing_parameter_cases,
+    nested_cases, nested_program, type_parameter_cases, use_cases,
 )
 
 # Each snippet is a complete module. Check the actual site, including uses nested in a scope.
@@ -365,33 +366,36 @@ def test_other_uses() -> None:
         check_target(case, message)
 
 
+CLASS_ANNOTATION = ("In later annotation scopes of this class CPython looks for this name in the class and module. "
+                    "A compiled program reads the enclosing function's variable.")
+
+
 def test_class_annotation_scopes() -> None:
     programs = list(annotation_cases())
     assert len(programs) == 428
     controls = [replace(c, source=c.source.replace(c.comp, "None")) for c in programs]
-    message = ("In later annotation scopes of this class CPython looks for this name in the class and module. "
-               "A compiled program reads the enclosing function's variable.")
     for row, control in zip(observations(programs), observations(controls), strict=True):
         case, seen, _, error, outer = row
         assert case.name == control[0].name and not error and not control[3]
         differs = seen != control[1]
         if differs:
             assert outer == 37 and (seen, control[1]) in (([53], [37]), ([5337], [3737])), case.name
-        check_target(case, message if differs else "")
+        check_target(case, CLASS_ANNOTATION if differs else "")
 
 
 CLASS_READER = ("CPython reads an initially empty class cell here. A read before a write raises NameError. "
                 "A compiled program reads the enclosing binding.")
 CLASS_WRITE = ("CPython redirects this nonlocal assignment to an initially empty class cell. "
                "A compiled program writes to the enclosing variable.")
-TYPE_PARAMETER = ("After the class comprehension CPython looks in the module and then builtins here. "
-                  "If neither defines the name it raises NameError. A compiled program reads the type parameter.")
+TYPE_PARAMETER = ("After the class comprehension both programs look in the class namespace first. "
+                  "If the name is absent there, CPython searches the module and then builtins (raising NameError "
+                  "if neither defines it), while a compiled program reads the type parameter.")
 
 
 @pytest.mark.parametrize(("generate", "message", "count"), [
     (class_reader_cases, CLASS_READER, 5255),
     (type_parameter_cases, TYPE_PARAMETER, 883),
-    (class_write_cases, CLASS_WRITE, 20),
+    (class_write_cases, CLASS_WRITE, 400),
 ])
 def test_class_reads(generate: Callable[[], Iterator[ClassRead]], message: str, count: int) -> None:
     programs = list(generate())
@@ -413,6 +417,109 @@ def test_class_reads(generate: Callable[[], Iterator[ClassRead]], message: str, 
             assert not control[3] and control[1] in ([37], [None]), case.name
             assert error == "NameError" or message == TYPE_PARAMETER, case.name
         check_target(case, expected if differs else "")
+
+
+def test_enclosing_parameter_reads() -> None:
+    programs = list(enclosing_parameter_cases())
+    assert len(programs) == 242
+    controls = [replace(c, source=c.source.replace(c.comp, "None")) for c in programs]
+    for row, control in zip(observations(programs), observations(controls), strict=True):
+        case, seen, _, error, _ = row
+        assert control[0].name == case.name and control[1] == [None] and not control[3], case.name
+        if error:
+            assert error == "NameError" and not seen, case.name
+            message = TYPE_PARAMETER if case.name == "missing_field" else CLASS_READER
+        elif seen != control[1]:
+            assert seen == (["builtin"] if case.name == "builtin_field" else [53]), case.name
+            message = TYPE_PARAMETER
+        else:
+            message = ""
+        check_target(case, message)
+
+
+def test_stacked_class_annotations() -> None:
+    for outer in (False, True):
+        for inner in (False, True):
+            source = f"""y = 53
+def stacked(y=37):
+    class C:
+        {"[lambda: y for y in ()]" if outer else "None"}
+        class K:
+            {"[y for y in ()]" if inner else "None"}
+            a: y
+            type A = y
+    for read in (lambda: C.K.__annotations__["a"], lambda: C.K.A.__value__):
+        try: print(read())
+        except NameError: print("NameError")
+stacked()
+"""
+            result = subprocess.run([sys.executable, "-P", "-s", "-"], text=True, capture_output=True,
+                                    check=True, input=source)
+            assert result.stdout.splitlines() == ["53" if inner else "NameError" if outer else "37"] * 2
+            expected = []
+            if inner:
+                expected = [(6, 13, "y", CLASS_ANNOTATION)]
+            elif outer:
+                expected = [(7, 16, "y", CLASS_READER), (8, 22, "y", CLASS_READER)]
+            assert [(f.line, f.col, f.target, f.message) for f in lint(source, "p.py", select={"D-68"})] == expected
+
+
+def test_class_namespace_before_parameter_fallback() -> None:
+    for target in (False, True):
+        for write in (False, True):
+            source = f"""class Dynamic:
+    {"[missing for missing in ()]" if target else "None"}
+    type A[missing] = missing
+{"Dynamic.missing = 81" if write else "pass"}
+try:
+    v = Dynamic.A.__value__
+    print("parameter" if v is Dynamic.A.__type_params__[0] else v)
+except NameError: print("NameError")
+"""
+            result = subprocess.run([sys.executable, "-P", "-s", "-"], text=True, capture_output=True,
+                                    check=True, input=source)
+            assert result.stdout.strip() == ("81" if write else "NameError" if target else "parameter")
+            expected = [(3, 23, "missing", TYPE_PARAMETER)] if target else []
+            assert [(f.line, f.col, f.target, f.message) for f in lint(source, "p.py", select={"D-68"})] == expected
+
+
+def _class_output(source: str) -> list[str]:
+    result = subprocess.run([sys.executable, "-P", "-s", "-"], text=True, capture_output=True,
+                            env={**os.environ, "PYTHONHASHSEED": "0"}, check=True, input=source)
+    return result.stdout.splitlines()
+
+
+@pytest.mark.parametrize("name", ["__module__", "__qualname__", "__doc__"])
+@pytest.mark.parametrize("capture", [False, True])
+@pytest.mark.parametrize("use", ["field", "alias", "fallback"])
+def test_implicit_class_bindings(name: str, capture: bool, use: str) -> None:
+    fallback = use == "fallback"
+    cls, doc = ("Store", "goods") if fallback else ("Box", "shop")
+    statement, read = {
+        "field": ("cost: ", 'Box.__annotations__["cost"]'),
+        "alias": ("type Receipt = ", "Box.Receipt.__value__"),
+        "fallback": ("type Ticket = ", "Store.Ticket.__value__"),
+    }[use]
+    head = "" if fallback else f"{name} = 83\n"
+    for has_doc in (True, False):
+        source = f"""{head}class {cls}[{name}]:
+    {repr(doc) if has_doc else "pass"}
+    [{"lambda: " if capture else ""}{name}+1 for {name} in (7,9)]
+    {statement}{name}
+print({name!r} in {cls}.__dict__)
+try:
+    v = {read}
+    print("P" if v is {cls}.__type_params__[0] else v)
+except NameError: print("NameError")
+"""
+        value = {"__module__": "__main__", "__qualname__": "NameError" if fallback else "83",
+                 "__doc__": doc if has_doc and not capture else "None"}[name]
+        assert _class_output(source) == [str(name != "__qualname__"), value]
+        expected = []
+        if name == "__doc__" and capture and has_doc:
+            expected = [("D-68", 4 if fallback else 5, 5 + len(statement), name, TYPE_PARAMETER)]
+        found = lint(source, "p.py", select={"D-68"})
+        assert [(f.id, f.line, f.col, f.target, f.message) for f in found] == expected, source
 
 
 def test_class_read_sites() -> None:
@@ -457,7 +564,93 @@ def test_class_write_sites() -> None:
     assert [(f.line, f.message) for f in lint(head + body, "p.py")] == [(6, CLASS_WRITE), (7, CLASS_READER)]
     body = "            y += 1\n            return y"
     assert [(f.line, f.col, f.message) for f in lint(head + body, "p.py")] == [(6, 13, CLASS_READER)]
+    # A conditional expression or a loop may skip the assignment. A
+    # lambda body or generator result can run after some other write.
+    for expr in ("flag and (y := 99)", "(y := 99) if flag else 0", "for y in xs: pass",
+                 "y = 99\n            change()"):
+        body = f"            {expr}\n            return y"
+        assert [f.message for f in lint(head + body, "p.py")] == [CLASS_WRITE, CLASS_READER]
+    for expr in ("lambda: y", "(y for i in [1])"):
+        body = f"            y = 99\n            return {expr}"
+        assert [f.message for f in lint(head + body, "p.py")] == [CLASS_WRITE, CLASS_READER]
     assert not sites(head + "            y = 99  # bella: allow D-68\n            return y")
+
+
+@pytest.mark.parametrize("body", [
+    "(coin := 62)\n[touch() for i in (0,)]\nreturn coin",
+    "for coin in (62,):\n    {i: touch() for i in (0,)}\n    return coin",
+    "if (coin := 62):\n    {touch() for i in (0,)}\n    return coin",
+    "while (coin := 62):\n    [i for i in (0,) if touch()]\n    return coin",
+    "coin = 62\n[touch() for i in (0,)]\nreturn (lambda val=coin: val)()",
+    "coin = 62\n[touch() for i in (0,)]\nreturn next(j for j in (coin,))",
+    "return ((coin := 62), [touch() for i in (0,)], coin)[2]",
+    "if (coin := 62) and gate: return coin",
+    "if (coin := 62) == gate: return coin",
+    "for coin, dst[0] in [(62,0)]: return coin",
+    "coin = 62\n[i for i in (0,) for j in (touch(),)]\nreturn coin",
+    "coin = 62\n[i for i in (0,) for j in gate]\nreturn coin",
+    "coin = 62\n{touch(): i for i in (0,)}\nreturn coin",
+    "coin = 62\n[i for i in (0,) if gate]\nreturn coin",
+    "coin = 62\nreturn coin if gate else 0",
+    "coin = 62\nreturn gate and coin",
+    "coin = 62\nreturn (gate == 0 < (echo := coin), echo)[1]",
+    "coin, dst[0] = (62,0)\nreturn coin",
+    "for coin, (other,) in [(62,gate)]: return coin",
+    "for coin, dst.value in [(62,0)]: return coin",
+])
+def test_class_readback_effects(body: str) -> None:
+    trigger = "lambda: coin+1 for coin in (7,9)"
+    for captured in (True, False):
+        head = f"""def trial(coin=24):
+    def touch():
+        nonlocal coin
+        print(coin)
+        coin = 91
+        return True
+    class Gate:
+        def __bool__(self): return touch()
+        def __eq__(self, value): return touch()
+        def __setitem__(self, index, value): touch()
+        def __setattr__(self, name, value): touch()
+        def __iter__(self): yield touch()
+    gate = dst = Gate()
+    class Box:
+        {f"[{trigger}]" if captured else f"({trigger})"}
+        def edit():
+            nonlocal coin
+"""
+        method = indent(body, " " * 12)
+        source = head + method + "\n    print(Box.edit())\ntrial()\n"
+        assert _class_output(source) == (["24", "62"] if captured else ["62", "91"])
+        store, read = [(line, match.start() + 1) for line, text in enumerate(method.splitlines(), head.count("\n") + 1)
+                       for match in re.finditer(r"\bcoin\b", text)]
+        expected = [("D-68", *store, "coin", CLASS_WRITE), ("D-68", *read, "coin", CLASS_READER)] if captured else []
+        found = lint(source, "p.py", select={"D-68"})
+        assert [(f.id, f.line, f.col, f.target, f.message) for f in found] == expected, source
+
+
+def test_class_readback_without_callback() -> None:
+    for expr in ("(touch() for i in (0,))", "(i for i in (0,) if touch())",
+                 "(i for i in (0,) for j in (touch(),))", "[lambda: touch() for i in (0,)]",
+                 "return coin if 1 and True else 0", "return coin if not False else 0",
+                 "return coin if touch is not None else 0"):
+        source = f"""def trial(coin=24):
+    def touch():
+        nonlocal coin
+        coin = 91
+    class Box:
+        [lambda: coin for coin in (7,9)]
+        def edit():
+            nonlocal coin
+            coin = 62
+            {expr}
+            return coin
+    print(Box.edit(), coin)
+trial()
+"""
+        assert _class_output(source) == ["62 24"]
+        found = lint(source, "p.py", select={"D-68"})
+        assert [(f.line, f.col, f.target, f.message) for f in found] == [(9, 13, "coin", CLASS_WRITE)]
 
 
 def test_class_annotation_sites() -> None:
@@ -472,7 +665,9 @@ def test_class_annotation_sites() -> None:
     # A later alias is now covered by the type parameter clause, at the read.
     line = "[y for y in ()]; type A[y] = y"
     assert [(f.col, f.message) for f in lint(head + line, "p.py")] == [(9 + line.rindex("y"), TYPE_PARAMETER)]
-    assert not sites("class C[y]:\n    [y for y in ()]\n    a: y")
+    field = "class C[y]:\n    [y for y in ()]\n    a: y"
+    assert [(f.id, f.line, f.col, f.target, f.message) for f in lint(field, "p.py")] == [
+        ("D-68", 3, 8, "y", TYPE_PARAMETER)]
 
 
 def test_other_use_sites() -> None:

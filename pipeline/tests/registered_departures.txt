@@ -511,11 +511,6 @@ def more_readers(y=37):
             y += 1
             return 38
 
-        def write():
-            nonlocal y
-            y = 99
-            return y
-
     print("class, before nested function:", result(Readers.nested))
     print("class, before lambda:", result(Readers.attr))
     print("class, before property:", result(lambda: Readers().value))
@@ -529,7 +524,20 @@ def more_readers(y=37):
     print("class, alias in method:", result(Readers.alias))
     print("class, annotation in method:", result(Readers.annotation))
     print("class, augmented assignment:", result(Readers.increment), y)
-    print("class, read after write:", Readers.write(), Readers.method())
+
+
+def writer(y=37):
+    class Setter:
+        [lambda: y for y in ()]
+
+        def write():
+            nonlocal y
+            y = 99
+            return y
+
+        def read(): return y
+
+    print("class, read after write:", Setter.write(), Setter.read())
     print("class, enclosing variable after write:", y)
 
 
@@ -570,6 +578,7 @@ def generic_reader[y]():
 
 
 more_readers()
+writer()
 local_reader()
 global_reader()
 parameter("class, enclosing class parameter:", TypeReader, TypeReader.read)
@@ -624,9 +633,35 @@ class MoreParameters:
     class SelfBound[y: y]: pass
     class SelfDefault[y = y]: pass
     class Forward[T: y, y]: pass
-    type Nested[y] = ((lambda: y)(), [y for i in [1]][0], next(y for i in [1]))
+
+
+class LambdaAlias:
+    [y for y in ()]
+    type A[y] = (lambda: y)()
+
+
+class ListAlias:
+    [y for y in ()]
+    type A[y] = [y for i in [1]][0]
+
+
+class GeneratorAlias:
+    [y for y in ()]
+    type A[y] = next(y for i in [1])
+
+
+class FunctionBody:
+    [y for y in ()]
     def body[y](): return y
+
+
+class ClassKeyword:
+    [y for y in ()]
     class Keyword[y](KeywordBase, value=y): pass
+
+
+class MethodBody:
+    [y for y in ()]
     class Method[y]:
         def read(): return y
 
@@ -638,12 +673,12 @@ parameter("self bound:", MoreParameters.SelfBound, lambda: MoreParameters.SelfBo
 parameter("self default:", MoreParameters.SelfDefault, lambda: MoreParameters.SelfDefault.__type_params__[0].__default__)
 forward, later = MoreParameters.Forward.__type_params__
 print("forward bound:", "parameter" if forward.__bound__ is later else forward.__bound__)
-parameter("alias lambda:", MoreParameters.Nested, lambda: MoreParameters.Nested.__value__[0])
-parameter("alias list:", MoreParameters.Nested, lambda: MoreParameters.Nested.__value__[1])
-parameter("alias generator:", MoreParameters.Nested, lambda: MoreParameters.Nested.__value__[2])
-parameter("generic function body:", MoreParameters.body, MoreParameters.body)
-parameter("generic class keyword:", MoreParameters.Keyword, lambda: MoreParameters.Keyword.value)
-parameter("generic class method body:", MoreParameters.Method, MoreParameters.Method.read)
+parameter("alias lambda:", LambdaAlias.A, lambda: LambdaAlias.A.__value__)
+parameter("alias list:", ListAlias.A, lambda: ListAlias.A.__value__)
+parameter("alias generator:", GeneratorAlias.A, lambda: GeneratorAlias.A.__value__)
+parameter("generic function body:", FunctionBody.body, FunctionBody.body)
+parameter("generic class keyword:", ClassKeyword.Keyword, lambda: ClassKeyword.Keyword.value)
+parameter("generic class method body:", MethodBody.Method, MethodBody.Method.read)
 
 
 class Builtin:
@@ -681,22 +716,30 @@ def inside_parameters(y=37):
 inside_parameters()
 
 
-class BeforeTarget:
+class BeforeTargetMethod:
     def m[y](a: y): pass
+    [y for y in ()]
+
+
+class BeforeTargetClass:
     class K[y, T: y]: pass
     [y for y in ()]
 
 
-class AfterGenerator:
+class AfterGeneratorMethod:
     (y for y in ())
     def m[y](a: y): pass
+
+
+class AfterGeneratorClass:
+    (y for y in ())
     class K[y, T: y]: pass
 
 
-parameter("earlier method:", BeforeTarget.m, lambda: BeforeTarget.m.__annotations__["a"])
-parameter("earlier class:", BeforeTarget.K, lambda: BeforeTarget.K.__type_params__[1].__bound__)
-parameter("generator before method:", AfterGenerator.m, lambda: AfterGenerator.m.__annotations__["a"])
-parameter("generator before class:", AfterGenerator.K, lambda: AfterGenerator.K.__type_params__[1].__bound__)
+parameter("earlier method:", BeforeTargetMethod.m, lambda: BeforeTargetMethod.m.__annotations__["a"])
+parameter("earlier class:", BeforeTargetClass.K, lambda: BeforeTargetClass.K.__type_params__[1].__bound__)
+parameter("generator before method:", AfterGeneratorMethod.m, lambda: AfterGeneratorMethod.m.__annotations__["a"])
+parameter("generator before class:", AfterGeneratorClass.K, lambda: AfterGeneratorClass.K.__type_params__[1].__bound__)
 
 
 # Compare GenericReads.A with one additional class use at a time.
@@ -798,6 +841,294 @@ parameter("earlier inner iterable:", EarlierInnerIterable.A, lambda: EarlierInne
 parameter("later inner iterable:", LaterInnerIterable.A, lambda: LaterInnerIterable.A.__value__)
 parameter("assignment and target:", Assigned.A, lambda: Assigned.A.__value__)
 parameter("deletion and target:", Deleted.A, lambda: Deleted.A.__value__)
+
+
+# A class parameter is free in the annotation scopes of its fields and declarations.
+class OwnFieldAfterList[y]:
+    [y for y in ()]
+    a: y
+
+
+class OwnFieldAfterCapture[y]:
+    [lambda: y for y in ()]
+    a: y
+
+
+class OwnFieldBeforeList[y]:
+    a: y
+    [y for y in ()]
+
+
+class OwnFieldBeforeCapture[y]:
+    a: y
+    [lambda: y for y in ()]
+
+
+parameter("own field after list:", OwnFieldAfterList, lambda: OwnFieldAfterList.__annotations__["a"])
+parameter("own field after capture:", OwnFieldAfterCapture, lambda: OwnFieldAfterCapture.__annotations__["a"])
+parameter("own field before list:", OwnFieldBeforeList, lambda: OwnFieldBeforeList.__annotations__["a"])
+parameter("own field before capture:", OwnFieldBeforeCapture, lambda: OwnFieldBeforeCapture.__annotations__["a"])
+
+
+class OwnAliasAfterList[y]:
+    [y for y in ()]
+    type A = y
+
+
+class OwnAliasAfterCapture[y]:
+    [lambda: y for y in ()]
+    type A = y
+
+
+class OwnAliasBeforeList[y]:
+    type A = y
+    [y for y in ()]
+
+
+class OwnAliasBeforeCapture[y]:
+    type A = y
+    [lambda: y for y in ()]
+
+
+parameter("own alias after list:", OwnAliasAfterList, lambda: OwnAliasAfterList.A.__value__)
+parameter("own alias after capture:", OwnAliasAfterCapture, lambda: OwnAliasAfterCapture.A.__value__)
+parameter("own alias before list:", OwnAliasBeforeList, lambda: OwnAliasBeforeList.A.__value__)
+parameter("own alias before capture:", OwnAliasBeforeCapture, lambda: OwnAliasBeforeCapture.A.__value__)
+
+
+class OwnArgumentAfterList[y]:
+    [y for y in ()]
+    def f(a: y): pass
+
+
+class OwnArgumentAfterCapture[y]:
+    [lambda: y for y in ()]
+    def f(a: y): pass
+
+
+class OwnArgumentBeforeList[y]:
+    def f(a: y): pass
+    [y for y in ()]
+
+
+class OwnArgumentBeforeCapture[y]:
+    def f(a: y): pass
+    [lambda: y for y in ()]
+
+
+parameter("own argument after list:", OwnArgumentAfterList, lambda: OwnArgumentAfterList.f.__annotations__["a"])
+parameter("own argument after capture:", OwnArgumentAfterCapture, lambda: OwnArgumentAfterCapture.f.__annotations__["a"])
+parameter("own argument before list:", OwnArgumentBeforeList, lambda: OwnArgumentBeforeList.f.__annotations__["a"])
+parameter("own argument before capture:", OwnArgumentBeforeCapture, lambda: OwnArgumentBeforeCapture.f.__annotations__["a"])
+
+
+class OwnReturnAfterList[y]:
+    [y for y in ()]
+    def f() -> y: pass
+
+
+class OwnReturnAfterCapture[y]:
+    [lambda: y for y in ()]
+    def f() -> y: pass
+
+
+class OwnReturnBeforeList[y]:
+    def f() -> y: pass
+    [y for y in ()]
+
+
+class OwnReturnBeforeCapture[y]:
+    def f() -> y: pass
+    [lambda: y for y in ()]
+
+
+parameter("own return after list:", OwnReturnAfterList, lambda: OwnReturnAfterList.f.__annotations__["return"])
+parameter("own return after capture:", OwnReturnAfterCapture, lambda: OwnReturnAfterCapture.f.__annotations__["return"])
+parameter("own return before list:", OwnReturnBeforeList, lambda: OwnReturnBeforeList.f.__annotations__["return"])
+parameter("own return before capture:", OwnReturnBeforeCapture, lambda: OwnReturnBeforeCapture.f.__annotations__["return"])
+
+
+class OwnBoundAfterList[y]:
+    [y for y in ()]
+    type A[T: y] = T
+
+
+class OwnBoundAfterCapture[y]:
+    [lambda: y for y in ()]
+    type A[T: y] = T
+
+
+class OwnBoundBeforeList[y]:
+    type A[T: y] = T
+    [y for y in ()]
+
+
+class OwnBoundBeforeCapture[y]:
+    type A[T: y] = T
+    [lambda: y for y in ()]
+
+
+parameter("own bound after list:", OwnBoundAfterList, lambda: OwnBoundAfterList.A.__type_params__[0].__bound__)
+parameter("own bound after capture:", OwnBoundAfterCapture, lambda: OwnBoundAfterCapture.A.__type_params__[0].__bound__)
+parameter("own bound before list:", OwnBoundBeforeList, lambda: OwnBoundBeforeList.A.__type_params__[0].__bound__)
+parameter("own bound before capture:", OwnBoundBeforeCapture, lambda: OwnBoundBeforeCapture.A.__type_params__[0].__bound__)
+
+
+class OwnDefaultAfterList[y]:
+    [y for y in ()]
+    def f[T = y](): pass
+
+
+class OwnDefaultAfterCapture[y]:
+    [lambda: y for y in ()]
+    def f[T = y](): pass
+
+
+class OwnDefaultBeforeList[y]:
+    def f[T = y](): pass
+    [y for y in ()]
+
+
+class OwnDefaultBeforeCapture[y]:
+    def f[T = y](): pass
+    [lambda: y for y in ()]
+
+
+parameter("own default after list:", OwnDefaultAfterList, lambda: OwnDefaultAfterList.f.__type_params__[0].__default__)
+parameter("own default after capture:", OwnDefaultAfterCapture, lambda: OwnDefaultAfterCapture.f.__type_params__[0].__default__)
+parameter("own default before list:", OwnDefaultBeforeList, lambda: OwnDefaultBeforeList.f.__type_params__[0].__default__)
+parameter("own default before capture:", OwnDefaultBeforeCapture, lambda: OwnDefaultBeforeCapture.f.__type_params__[0].__default__)
+
+
+class OwnConstraintAfterList[y]:
+    [y for y in ()]
+    class K[T: (y, int)]: pass
+
+
+class OwnConstraintAfterCapture[y]:
+    [lambda: y for y in ()]
+    class K[T: (y, int)]: pass
+
+
+class OwnConstraintBeforeList[y]:
+    class K[T: (y, int)]: pass
+    [y for y in ()]
+
+
+class OwnConstraintBeforeCapture[y]:
+    class K[T: (y, int)]: pass
+    [lambda: y for y in ()]
+
+
+parameter("own constraint after list:", OwnConstraintAfterList, lambda: OwnConstraintAfterList.K.__type_params__[0].__constraints__[0])
+parameter("own constraint after capture:", OwnConstraintAfterCapture, lambda: OwnConstraintAfterCapture.K.__type_params__[0].__constraints__[0])
+parameter("own constraint before list:", OwnConstraintBeforeList, lambda: OwnConstraintBeforeList.K.__type_params__[0].__constraints__[0])
+parameter("own constraint before capture:", OwnConstraintBeforeCapture, lambda: OwnConstraintBeforeCapture.K.__type_params__[0].__constraints__[0])
+
+
+class OwnBodyAfterList[y]:
+    [y for y in ()]
+    def f(): return y
+
+
+class OwnBodyAfterCapture[y]:
+    [lambda: y for y in ()]
+    def f(): return y
+
+
+class OwnBodyBeforeList[y]:
+    def f(): return y
+    [y for y in ()]
+
+
+class OwnBodyBeforeCapture[y]:
+    def f(): return y
+    [lambda: y for y in ()]
+
+
+parameter("own body after list:", OwnBodyAfterList, lambda: OwnBodyAfterList.f())
+parameter("own body after capture:", OwnBodyAfterCapture, lambda: OwnBodyAfterCapture.f())
+parameter("own body before list:", OwnBodyBeforeList, lambda: OwnBodyBeforeList.f())
+parameter("own body before capture:", OwnBodyBeforeCapture, lambda: OwnBodyBeforeCapture.f())
+
+
+class OwnLambdaAfterList[y]:
+    [y for y in ()]
+    type A = (lambda: y)()
+
+
+class OwnLambdaAfterCapture[y]:
+    [lambda: y for y in ()]
+    type A = (lambda: y)()
+
+
+class OwnLambdaBeforeList[y]:
+    type A = (lambda: y)()
+    [y for y in ()]
+
+
+class OwnLambdaBeforeCapture[y]:
+    type A = (lambda: y)()
+    [lambda: y for y in ()]
+
+
+parameter("own lambda after list:", OwnLambdaAfterList, lambda: OwnLambdaAfterList.A.__value__)
+parameter("own lambda after capture:", OwnLambdaAfterCapture, lambda: OwnLambdaAfterCapture.A.__value__)
+parameter("own lambda before list:", OwnLambdaBeforeList, lambda: OwnLambdaBeforeList.A.__value__)
+parameter("own lambda before capture:", OwnLambdaBeforeCapture, lambda: OwnLambdaBeforeCapture.A.__value__)
+
+
+class OwnSet[y]:
+    {y for y in ()}
+    a: y
+
+
+class OwnDict[y]:
+    {y: y for y in ()}
+    a: y
+
+
+class OwnGenerator[y]:
+    (y for y in ())
+    a: y
+
+
+class OwnProtected[y]:
+    z = y
+    [y for y in ()]
+    a: y
+
+
+class OwnDirect[y]:
+    [y for y in ()]
+    a = y
+
+
+class OwnMissing[missing]:
+    [missing for missing in ()]
+    a: missing
+
+
+class OwnBuiltin[len]:
+    [len for len in ()]
+    a: len
+
+
+def generic_field[y]():
+    class Field:
+        [y for y in ()]
+        a: y
+    return Field.__annotations__["a"]
+
+
+parameter("own field after set:", OwnSet, lambda: OwnSet.__annotations__["a"])
+parameter("own field after dict:", OwnDict, lambda: OwnDict.__annotations__["a"])
+parameter("own field after generator:", OwnGenerator, lambda: OwnGenerator.__annotations__["a"])
+parameter("own protected field:", OwnProtected, lambda: OwnProtected.__annotations__["a"])
+parameter("own direct use:", OwnDirect, lambda: OwnDirect.a)
+parameter("own missing global:", OwnMissing, lambda: OwnMissing.__annotations__["a"])
+parameter("own builtin:", OwnBuiltin, lambda: "builtin" if OwnBuiltin.__annotations__["a"] is len else OwnBuiltin.__annotations__["a"])
+parameter("generic function field:", generic_field, generic_field)
 
 
 # D-63 (a class pattern's attributes), D-43 (a dict comprehension's key and value), D-69 (a slice's two bounds): what is let go

@@ -18,9 +18,10 @@ follows the documentation.
   reach the enclosing function's variable. A compiled program reads and writes the enclosing function's variable.
   In a class body a captured target can redirect free reads and nonlocal writes through functions defined
   on either side of the comprehension. CPython gives them an initially empty class cell. A read before a
-  write raises NameError. Direct annotation-scope reads of a later declaration's type parameter can instead
-  look in the module and builtins, including in bounds, constraints and defaults. A compiled program keeps
-  the enclosing binding and the type parameter respectively. Other class uses can prevent either change.
+  write raises NameError. A later annotation scope can lose a type parameter of its own declaration
+  or of an enclosing class or function. If the class namespace does not supply the name, CPython looks in the
+  module and builtins, including in bounds, constraints and defaults. A compiled program keeps the enclosing
+  binding and the type parameter respectively. Other class uses can prevent either change.
 
 Three orders in which values are let go of when something raises (RL-1348, RL-1350, RL-1354), where a compiled program's is
 the reverse of CPython's and no exact fix is free:
@@ -159,6 +160,36 @@ DEPARTURES = {
     "annotation:": ("53", "parameter"),
     "later use:": ("53", "parameter"),
     "later inner iterable:": ("53", "parameter"),
+    "own field after list:": ("53", "parameter"),
+    "own field after capture:": ("53", "parameter"),
+    "own field before capture:": ("NameError", "parameter"),
+    "own alias after list:": ("53", "parameter"),
+    "own alias after capture:": ("53", "parameter"),
+    "own alias before capture:": ("NameError", "parameter"),
+    "own argument after list:": ("53", "parameter"),
+    "own argument after capture:": ("53", "parameter"),
+    "own argument before capture:": ("NameError", "parameter"),
+    "own return after list:": ("53", "parameter"),
+    "own return after capture:": ("53", "parameter"),
+    "own return before capture:": ("NameError", "parameter"),
+    "own bound after list:": ("53", "parameter"),
+    "own bound after capture:": ("53", "parameter"),
+    "own bound before capture:": ("NameError", "parameter"),
+    "own default after list:": ("53", "parameter"),
+    "own default after capture:": ("53", "parameter"),
+    "own default before capture:": ("NameError", "parameter"),
+    "own constraint after list:": ("53", "parameter"),
+    "own constraint after capture:": ("53", "parameter"),
+    "own constraint before capture:": ("NameError", "parameter"),
+    "own body after capture:": ("NameError", "parameter"),
+    "own body before capture:": ("NameError", "parameter"),
+    "own lambda after capture:": ("NameError", "parameter"),
+    "own lambda before capture:": ("NameError", "parameter"),
+    "own field after set:": ("53", "parameter"),
+    "own field after dict:": ("53", "parameter"),
+    "own missing global:": ("NameError", "parameter"),
+    "own builtin:": ("builtin", "parameter"),
+    "generic function field:": ("53", "parameter"),
     "class pattern, wildcards, the guard raises:": ("subject a b handler", "subject b a handler"),  # D-63
     "dict comprehension, the key's hash raises:": ("key value handler", "value key handler"),       # D-43
     "two bounds, the right side raises:": ("old hi lo box handler", "old lo hi box handler"),       # D-69
@@ -230,6 +261,20 @@ CONTROLS = {
     "earlier inner iterable: parameter",
     "assignment and target: 81",
     "deletion and target: 53",
+    "own field before list: parameter",
+    "own alias before list: parameter",
+    "own argument before list: parameter",
+    "own return before list: parameter",
+    "own bound before list: parameter",
+    "own default before list: parameter",
+    "own constraint before list: parameter",
+    "own body after list: parameter",
+    "own body before list: parameter",
+    "own lambda after list: parameter",
+    "own lambda before list: parameter",
+    "own field after generator: parameter",
+    "own protected field: parameter",
+    "own direct use: parameter",
 }
 LATE = "socket init late failure:"
 EARLY = "socket init early failure: False True"
@@ -287,7 +332,7 @@ def test_the_first_evaluator_on_class_scopes(tmp_path: Path) -> None:
     expected = _expected(reference)
     # Later rows include lifetime observations specific to L2.
     first = expected.index("class, method: 37")
-    end = expected.index("deletion and target: 53") + 1
+    end = expected.index("generic function field: parameter") + 1
     run = RUN.parents[1] / "l1" / "run.py"
     assert _lines(sys.executable, str(run), str(source), cwd=tmp_path)[first:end] == expected[first:end]
 
@@ -295,7 +340,7 @@ def test_the_first_evaluator_on_class_scopes(tmp_path: Path) -> None:
 def test_the_second_evaluator_follows_the_documentation(tmp_path: Path) -> None:
     source = _program(tmp_path)
     reference = _lines(sys.executable, "-P", "-s", str(source), cwd=tmp_path)
-    assert len(reference) == 177
+    assert len(reference) == 221
     assert AS_CPYTHON <= set(DEPARTURES)
     assert _lines(sys.executable, str(RUN), str(source), cwd=tmp_path) == _expected(reference, evaluator=True)
 

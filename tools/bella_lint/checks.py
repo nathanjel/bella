@@ -211,8 +211,9 @@ class Checks(_Finder):
                 self.emit(site, "D-68", "CPython redirects this nonlocal assignment to an initially empty class cell. "
                           "A compiled program writes to the enclosing variable.", target)
             elif reason == "type_parameter":
-                self.emit(site, "D-68", "After the class comprehension CPython looks in the module and then builtins here. "
-                          "If neither defines the name it raises NameError. A compiled program reads the type parameter.", target)
+                self.emit(site, "D-68", "After the class comprehension both programs look in the class namespace first. "
+                          "If the name is absent there, CPython searches the module and then builtins (raising NameError "
+                          "if neither defines it), while a compiled program reads the type parameter.", target)
             elif reason == "annotation":
                 self.emit(site, "D-68", "In later annotation scopes of this class CPython looks for this name in the "
                           "class and module. A compiled program reads the enclosing function's variable.", target)

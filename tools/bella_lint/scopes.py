@@ -93,34 +93,160 @@ def _readbacks(tree: ast.Module) -> set[ast.Name]:
 
     Diagnose the redirected store itself. A subsequent read of the value
     just stored gives the same answer. Don't carry this fact into deferred
-    scopes, across calls, or out of a conditional.
+    scopes, across operations that can call back, or out of a conditional.
     """
     known: set[ast.Name] = set()
+    in_comp = False
+
+    def store(target: ast.expr, written: set[str]) -> None:
+        # Unpack before assigning each group left to right. A nested
+        # unpack can iterate user code after an earlier name was stored.
+        if isinstance(target, (ast.List, ast.Tuple)):
+            written.clear()
+            for part in target.elts:
+                store(part, written)
+        elif isinstance(target, ast.Starred):
+            store(target.value, written)
+        elif isinstance(target, ast.Name):
+            written.add(target.id)
+        else:
+            written.clear()  # __setitem__ or __setattr__
+
+    def result(expr: ast.expr) -> ast.expr:
+        while isinstance(expr, ast.NamedExpr):
+            expr = expr.value
+        return expr
+
+    containers = (ast.List, ast.Tuple, ast.Dict, ast.Set, *_INLINED)
+
+    def truth(expr: ast.expr, written: set[str]) -> None:
+        value(expr, written)
+        # Earlier operands have already been truth tested. Comparisons
+        # that could return a user value already invalidated the facts.
+        expr = result(expr)
+        while isinstance(expr, ast.BoolOp):
+            expr = result(expr.values[-1])
+        if isinstance(expr, ast.UnaryOp) and isinstance(expr.op, ast.Not):
+            return
+        if not isinstance(expr, (ast.Constant, ast.Compare, *containers, ast.GeneratorExp, ast.Lambda)):
+            # A truth test can dispatch __bool__ or __len__.
+            written.clear()
 
     def value(expr: ast.AST, written: set[str]) -> None:
-        if isinstance(expr, _SCOPES) or not written:
+        nonlocal in_comp
+        if isinstance(expr, ast.Lambda):
+            for default in (*expr.args.defaults, *expr.args.kw_defaults):
+                if default is not None:
+                    value(default, written)
             return
-        if isinstance(expr, ast.Name) and isinstance(expr.ctx, ast.Load) and expr.id in written:
+        if isinstance(expr, (*_INLINED, ast.GeneratorExp)):
+            value(expr.generators[0].iter, written)
+            if isinstance(expr, _INLINED) and written:
+                # Advancing an arbitrary iterable can itself call back.
+                if any(not isinstance(result(g.iter), (ast.Constant, *containers)) for g in expr.generators):
+                    written.clear()
+                    return
+                # The body can invalidate an outer store. Its own stores
+                # and reads belong to a separate, possibly repeated scope.
+                outer = in_comp
+                in_comp = True
+                filters = {test for clause in expr.generators for test in clause.ifs}
+                for part in _inside(expr):
+                    if part in filters:
+                        truth(part, written)
+                    else:
+                        value(part, written)
+                in_comp = outer
+            return
+        if isinstance(expr, ast.NamedExpr):
+            value(expr.value, written)
+            if not in_comp:
+                written.add(expr.target.id)
+            return
+        if isinstance(expr, ast.UnaryOp) and isinstance(expr.op, ast.Not):
+            truth(expr.operand, written)
+            return
+        if isinstance(expr, ast.IfExp):
+            truth(expr.test, written)
+            alternate = written.copy()
+            value(expr.body, written)
+            value(expr.orelse, alternate)
+            written.intersection_update(alternate)
+            return
+        if isinstance(expr, ast.BoolOp):
+            truth(expr.values[0], written)
+            branch = written.copy()
+            for operand in expr.values[1:-1]:
+                truth(operand, branch)
+                written.intersection_update(branch)
+            value(expr.values[-1], branch)
+            written.intersection_update(branch)
+            return
+        if isinstance(expr, ast.Compare):
+            # Compare after both operands, before the next operand in
+            # a chain. Only the first comparison is unconditional.
+            left = expr.left
+            value(left, written)
+            branch = written
+            for op, right in zip(expr.ops, expr.comparators, strict=True):
+                value(right, branch)
+                if not isinstance(op, (ast.Is, ast.IsNot)) and not (
+                    isinstance(result(left), ast.Constant) and isinstance(result(right), ast.Constant)
+                ):
+                    branch.clear()
+                if branch is written:
+                    branch = written.copy()
+                else:
+                    written.intersection_update(branch)
+                left = right
+            return
+        if isinstance(expr, ast.Dict):
+            for key, item in zip(expr.keys, expr.values, strict=True):
+                if key is not None:
+                    value(key, written)
+                value(item, written)
+            return
+        if not in_comp and isinstance(expr, ast.Name) and isinstance(expr.ctx, ast.Load) and expr.id in written:
             known.add(expr)
         # A call may change the cell, but its arguments are read first.
         for child in ast.iter_child_nodes(expr):
             value(child, written)
         if isinstance(expr, (ast.Call, ast.Yield, ast.YieldFrom, ast.Await)):
             written.clear()
+        if isinstance(expr, (ast.Attribute, ast.Subscript)) and isinstance(expr.ctx, ast.Store):
+            written.clear()
 
+    # ast.walk reaches a test in its containing block before either branch.
+    entries: dict[ast.If | ast.While, set[str]] = {}
     for node in ast.walk(tree):
-        for _, block in ast.iter_fields(node):
+        for field, block in ast.iter_fields(node):
             if not isinstance(block, list) or not block or not isinstance(block[0], ast.stmt):
                 continue
             written: set[str] = set()
+            if isinstance(node, (ast.If, ast.While)):
+                written.update(entries[node])
+            elif isinstance(node, (ast.For, ast.AsyncFor)) and field == "body":
+                # The target is assigned on entry to each iteration, but
+                # there need not be an iteration before the else or exit.
+                store(node.target, written)
             for stmt in block:
                 if isinstance(stmt, (ast.Assign, ast.AugAssign, ast.Return, ast.Expr)):
                     if stmt.value is not None:
                         value(stmt.value, written)
+                elif isinstance(stmt, (ast.If, ast.While)):
+                    if isinstance(stmt, ast.While):
+                        written.clear()  # a later iteration re-evaluates the test
+                    truth(stmt.test, written)
+                    entries[stmt] = written.copy()
+                    written.clear()
+                elif isinstance(stmt, (ast.For, ast.AsyncFor)):
+                    value(stmt.iter, written)
+                    written.clear()
                 else:
                     written.clear()
                 if isinstance(stmt, ast.Assign):
-                    written.update(t.id for target in stmt.targets for t in _stores(target) if isinstance(t, ast.Name))
+                    for target in stmt.targets:
+                        store(target, written)
                 elif isinstance(stmt, ast.AugAssign) and isinstance(stmt.target, ast.Name):
                     written.add(stmt.target.id)
     return known
@@ -134,20 +260,22 @@ def _read_sites(source: str, prefix: str, root: symtable.SymbolTable,
     preserves the scope tree, so match children in symbol analysis order.
     Use this copy for locations only. All bindings come from the other two.
     """
-    tree = _SeparateScopes().visit(ast.parse(source))
-    nodes = list(ast.walk(tree))
-    has_nonlocal = any(isinstance(n, ast.Nonlocal) for n in nodes)
+    tree = ast.parse(source)
+    has_nonlocal = any(isinstance(n, ast.Nonlocal) for n in ast.walk(tree))
+    # Keep eager bodies distinguishable until their effects have been
+    # visited. The scope transformation reuses the original Name nodes.
     readbacks = _readbacks(tree) if has_nonlocal else set()
+    _SeparateScopes().visit(tree)
     reads: dict[str, ast.Name] = {}
     writes: dict[str, ast.Name] = {}
-    for node in nodes:
+    for node in list(ast.walk(tree)):
         if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load) and node not in readbacks:
             tag = f"{prefix}read_{len(reads)}"
             reads[tag] = ast.copy_location(ast.Name(id=node.id, ctx=node.ctx), node)
             node.id = tag
-        elif has_nonlocal and isinstance(node, (ast.Assign, ast.AugAssign)):
+        elif has_nonlocal and isinstance(node, (ast.Assign, ast.AugAssign, ast.NamedExpr, ast.For, ast.AsyncFor)):
             # Keep the original binding intact for nonlocal declarations.
-            # Mark its table on the RHS. Augmented assignment reads first.
+            # Mark its table on the RHS or iterable. Augmented assignment reads first.
             targets = node.targets if isinstance(node, ast.Assign) else [node.target]
             markers: list[ast.expr] = []
             for target in targets:
@@ -158,7 +286,10 @@ def _read_sites(source: str, prefix: str, root: symtable.SymbolTable,
                         sites[tag] = store
                         markers.append(ast.Name(id=tag, ctx=ast.Load()))
             if markers:
-                node.value = ast.Tuple(elts=[*markers, node.value], ctx=ast.Load())
+                if isinstance(node, (ast.For, ast.AsyncFor)):
+                    node.iter = ast.Tuple(elts=[*markers, node.iter], ctx=ast.Load())
+                else:
+                    node.value = ast.Tuple(elts=[*markers, node.value], ctx=ast.Load())
 
     def visit(scope: symtable.SymbolTable, marked: symtable.SymbolTable, cls: str | None,
               parameters: set[str] | None = None) -> Iterator[ClassFinding]:
@@ -230,6 +361,9 @@ def _tables(source: str, nodes: Sequence[ast.expr]) -> tuple[
     class_owners: dict[symtable.SymbolTable, symtable.Class] = {}
     findings: list[ClassFinding] = []
     wanted: dict[symtable.SymbolTable, dict[str, Reason]] = {}
+    # Visit inner classes first. An annotation that now looks up a global
+    # cannot also read an enclosing class's empty cell.
+    globals_after: set[tuple[symtable.SymbolTable, str]] = set()
     parents: list[symtable.SymbolTable] = []
 
     def separate(table: symtable.SymbolTable, owner: symtable.SymbolTable) -> None:
@@ -251,7 +385,9 @@ def _tables(source: str, nodes: Sequence[ast.expr]) -> tuple[
             separate(child, owner)
         parents.pop()
         if table in class_owners:
-            for site, name, reason in _class_targets(class_owners[table], table, comprehensions, parents):
+            owner_class = class_owners[table]
+            has_doc = owner_class.get_lineno() in docstrings
+            for site, name, reason in _class_targets(owner_class, table, comprehensions, parents, globals_after, has_doc):
                 if isinstance(site, symtable.SymbolTable):
                     wanted.setdefault(site, {})[name] = reason
                 else:
@@ -263,7 +399,10 @@ def _tables(source: str, nodes: Sequence[ast.expr]) -> tuple[
         index(symtable.symtable(tagged, "<lint>", "exec"), None)
         if any(isinstance(node, _INLINED) and isinstance(table, (symtable.Function, symtable.Class))
                for node, table in tables.items()):
-            separate_source = ast.unparse(_SeparateScopes().visit(ast.parse(tagged)))
+            tree = ast.parse(tagged)
+            # The tagged source retains the original class line numbers.
+            docstrings = {n.lineno for n in ast.walk(tree) if isinstance(n, ast.ClassDef) and ast.get_docstring(n) is not None}
+            separate_source = ast.unparse(_SeparateScopes().visit(tree))
             root = symtable.symtable(separate_source, "<lint>", "exec")
             separate(root, root)
             if wanted:
@@ -377,7 +516,9 @@ def _annotations(scope: symtable.SymbolTable) -> Iterator[symtable.SymbolTable]:
 
 
 def _class_targets(owner: symtable.Class, lexical: symtable.SymbolTable, sites: Sites,
-                   parents: Sequence[symtable.SymbolTable]) -> Iterator[tuple[Inlined | symtable.SymbolTable, str, Reason]]:
+                   parents: Sequence[symtable.SymbolTable],
+                   globals_after: set[tuple[symtable.SymbolTable, str]],
+                   has_doc: bool) -> Iterator[tuple[Inlined | symtable.SymbolTable, str, Reason]]:
     """Compare corresponding class-visible tables in symbol analysis order.
 
     Inlining removes comprehension tables but leaves annotation tables in order.
@@ -391,22 +532,22 @@ def _class_targets(owner: symtable.Class, lexical: symtable.SymbolTable, sites: 
             for child in scope.get_children():
                 yield from inlined(child)
 
-    def from_function(name: str) -> bool:
-        # The existing class-annotation warning is for function variables.
+    def enclosing(name: str) -> symtable.Symbol | None:
+        # A class namespace does not bind a free name. Its type parameters
+        # live in a separate enclosing table, as do a generic function's.
         for parent in reversed(parents):
             if isinstance(parent, symtable.Class):
                 continue
             if name in parent.get_identifiers() and parent.lookup(name).is_local():
-                return isinstance(parent, symtable.Function)
-        return False
+                return parent.lookup(name)
+        return None
 
     def readers(scope: symtable.SymbolTable, name: str) -> Iterator[symtable.SymbolTable]:
         if name not in scope.get_identifiers():
             return
         symbol = scope.lookup(name)
         if symbol.is_free():
-            # A class-visible annotation may have switched to global
-            # lookup instead. The comprehension gets that diagnostic.
+            # A class-visible annotation may have switched to global lookup instead.
             if (symbol.is_referenced() or symbol.is_assigned()) and (scope, name) not in globals_after:
                 yield scope
         elif not symbol.is_free_class():
@@ -422,7 +563,6 @@ def _class_targets(owner: symtable.Class, lexical: symtable.SymbolTable, sites: 
              if s.is_cell() and s.is_comp_cell() and s.get_name() in lexical.get_identifiers()
              and lexical.lookup(s.get_name()).is_free()]
     actual = iter(_annotations(owner))
-    globals_after: set[tuple[symtable.SymbolTable, str]] = set()
     pending: dict[str, list[Inlined]] = {}
     for child in lexical.get_children():
         if isinstance(sites.get(child), _INLINED):
@@ -439,17 +579,26 @@ def _class_targets(owner: symtable.Class, lexical: symtable.SymbolTable, sites: 
                 if not (symbol.is_referenced() and symbol.is_free() and observed.lookup(name).is_global()):
                     continue
                 binding = child.lookup(name)
-                if binding.is_type_parameter():
-                    # For a generic class only bounds and defaults can
-                    # pass this test. Bases see a local type parameter,
-                    # and _annotations stops at the class body.
+                globals_after.add((expected, name))
+                # The declaration may introduce the parameter itself or
+                # close over a parameter of an enclosing class or function.
+                origin = enclosing(name) if binding.is_free() else binding
+                if origin is not None and origin.is_type_parameter():
+                    # Bella's class prologue binds both names. __module__
+                    # survives in the class dict, while type creation removes
+                    # __qualname__ and both lookups fall through to globals.
+                    if name in {"__module__", "__qualname__"}:
+                        continue
+                    # type supplies None when the namespace lacks __doc__.
+                    # Only a captured target redirects a real docstring to
+                    # a cell on CPython, leaving Bella's dict entry different.
+                    if name == "__doc__" and not (has_doc and owner.lookup(name).is_cell()):
+                        continue
                     yield expected, name, "type_parameter"
-                elif binding.is_free():
-                    globals_after.add((expected, name))
-                    if from_function(name):
-                        for comp in pending[name]:
-                            yield comp, name, "annotation"
-                        pending[name].clear()
+                elif binding.is_free() and origin is not None:
+                    for comp in pending[name]:
+                        yield comp, name, "annotation"
+                    pending[name].clear()
 
     for child in lexical.get_children():
         if isinstance(sites.get(child), _INLINED):
