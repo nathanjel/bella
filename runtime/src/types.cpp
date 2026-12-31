@@ -15,6 +15,7 @@ namespace bella {
 bool alias_keeps(const Str* name);               // ops.cpp: ga_getattro's attr_exceptions and attr_blocked
 Ref module_getattr_given(Obj obj, const Str* name, bool suppress, const Str* given);   // imports.cpp: the name as given goes to __getattr__
 Ref dict_optional_subscript(Obj self, Obj key);   // ops.cpp: dict's slot, Unset only on its own miss
+void delattr_given(Obj obj, const Str* name, const Str* given);   // ops.cpp: lookup key and original name for AttributeError
 std::size_t own_size(Obj v);                     // runtime/src/sizes.cpp: the compiled object's own bytes
 void require_utf8(Obj text);                     // runtime/src/bytes.cpp: PyUnicode_AsUTF8AndSize's UnicodeEncodeError
 void refuse_own_hash_name(Obj v);                // runtime/src/call.cpp: a str subclass's name whose hash or equality is its own
@@ -321,6 +322,31 @@ ClassObject* descriptor_owner(Obj self) {
     return static_cast<GetSet*>(self.object())->owner;
 }
 Ref descriptor_name(Obj self) { return str_new(descriptor_text(self)); }
+// A type or a descriptor in CPYTHON_DOCS: assemble the full key in one allocation.
+std::string doc_key(std::string_view prefix, const ClassObject* c) {
+    std::string key;
+    std::string_view type = c->table_key;
+    const auto size = prefix.size() + type.size();
+    key.resize_and_overwrite(size, [&](char* out, std::size_t) {
+        std::memcpy(out, prefix.data(), prefix.size());
+        if (!type.empty()) std::memcpy(out + prefix.size(), type.data(), type.size());
+        return size;
+    });
+    return key;
+}
+std::string doc_key(std::string_view prefix, const ClassObject* c, std::string_view member) {
+    std::string key;
+    std::string_view type = c->table_key;
+    const auto size = prefix.size() + type.size() + 1 + member.size();
+    key.resize_and_overwrite(size, [&](char* out, std::size_t) {
+        std::memcpy(out, prefix.data(), prefix.size());
+        if (!type.empty()) std::memcpy(out + prefix.size(), type.data(), type.size());
+        out[prefix.size() + type.size()] = '.';
+        std::memcpy(out + prefix.size() + type.size() + 1, member.data(), member.size());
+        return size;
+    });
+    return key;
+}
 // member_get_doc / getset_get_doc: the def's doc, None for none. One the runtime's own definition does not carry is the names
 // table's, recorded from CPython's type (`member:<tp_name>.<name>`, an empty row for None): a struct sequence's fields, a C
 // type's members. A program's own __slots__ member has none (case C-3-56).
@@ -330,7 +356,7 @@ Ref descriptor_doc(Obj self) {
     ClassObject* owner = descriptor_owner(self);
     std::string name = descriptor_text(self);
     if (!c_type(owner)) return none_ref();
-    Obj recorded = cpython_doc("member:" + owner->name + "." + name);
+    Obj recorded = cpython_doc(doc_key("member:", owner, name));
     if (recorded == None()) throw NotImplemented(type_of(self)->name + ".__doc__ of '" + name + "' (CPython has it; the runtime does not yet)");
     return name_arg(recorded)->text.empty() ? none_ref() : Ref::share(recorded);
 }
@@ -461,6 +487,7 @@ Ref type_getattr(ClassObject* cls, const Str* name, bool suppress) {
 }
 
 namespace {
+bool retire_omission(const ClassObject* c, std::string_view name);
 Obj type_method(const char* name) { return type_lookup(types().type, N(name)); }
 // a metaclass's own __setattr__ or __delattr__ (one that is not type's): it decides
 bool meta_overrides(ClassObject* meta, const char* name) {
@@ -585,7 +612,10 @@ void type_setattr_generic(ClassObject* cls, const Str* name, Obj value) {
     // class), which is not written: the store stops as type_new does for a class made with one (review F48, RL-1038)
     if (name == BELLA_NAME("__del__") && program_class(cls) && is_subclass(cls, types().type))
         throw NotImplemented("__del__ stored on the metaclass '" + cls->name + "' (its finaliser at its classes' deaths)");
-    cls->set_attr(name, value);                  // the new version before the old value dies (type_setattro)
+    Obj old = cls->exchange_attr(name, value);
+    // RefClass.set_attr: both stores succeeded. A finaliser may now delete the new entry.
+    if (cls->writable_native && old.is_unset()) retire_omission(cls, name->text);
+    decref(old);
     if (name == BELLA_NAME("__new__")) update_new_slot(cls);
     if (name == BELLA_NAME("__buffer__") || name == BELLA_NAME("__release_buffer__")) refuse_buffer_hook_below(cls);
 }
@@ -603,9 +633,13 @@ void type_delattr_generic(ClassObject* cls, const Str* name) {
         raise_new("TypeError", "cannot set '" + name->text + "' attribute of immutable type '" + cls->name + "'");
     if (meta_descriptor_store(cls, name, Obj{})) return;
     if (type_lookup(type_of(Obj::of(cls)), name).is_unset()) refuse_absent_data_descriptor(Obj::of(cls), name);
-    if (!cls->attrs.contains(name))
-        raise_attribute_error(Obj::of(cls), name, "type object '" + name_cut(cls->name, 50) + "' has no attribute '" + name->text + "'");
-    cls->del_attr(name);
+    if (cls->attrs.contains(name)) {
+        cls->del_attr(name);
+    } else {
+        if (!cls->writable_native || !retire_omission(cls, name->text))
+            raise_attribute_error(Obj::of(cls), name, "type object '" + name_cut(cls->name, 50) + "' has no attribute '" + name->text + "'");
+        cls->bump();                             // no ClassAttrs::pop to invalidate the class and its subclasses
+    }
     if (name == BELLA_NAME("__new__")) update_new_slot(cls);
 }
 void type_delattr(ClassObject* cls, const Str* name) {
@@ -708,7 +742,7 @@ Obj object_init_fn() { return type_lookup(types().object, BELLA_NAME("__init__")
     if (cpython_attribute_kind(cls, "__new__").empty())   // no tp_new of its own on object: Py_TPFLAGS_DISALLOW_INSTANTIATION
         raise_new("TypeError", "cannot create '" + cls->name + "' instances");
     // where an exclusion names the type's construction (a code object, E-02; a function from one, E-07), the stop says which
-    throw NotImplemented("creating an instance of the built-in type '" + cls->name + "' (" + std::string(absent_why(cls->name, "__new__")) + ")");
+    throw NotImplemented("creating an instance of the built-in type '" + cls->name + "' (" + std::string(absent_why(cls->table_key, "__new__")) + ")");
 }
 
 // solid_base and best_base (Objects/typeobject.c): the layout a class extends is the nearest class
@@ -725,7 +759,7 @@ ClassObject* solid_base(ClassObject* c) {
     // A type CPython writes in C has a struct of its own or shares its base's, whatever the runtime writes it in: a prelude's
     // class whose own struct holds only a dict or a weak list (types.SimpleNamespace, _io._IOBase) is solid in CPython, and
     // a class with several bases takes it for its __base__. The names table says which (`solid:` rows, RL-599)
-    if (!exception && c_type(c) && cpython_has("flags", c->name)) own_shape = cpython_has("solid", c->name);
+    if (!exception && c_type(c) && cpython_has("flags", c->table_key)) own_shape = cpython_has("solid", c->table_key);
     if (own_shape || own_slots) return c;
     return solid_base(c->bases.empty() ? types().object : tp_base(c));
 }
@@ -1155,7 +1189,7 @@ Ref type_new(ClassObject* meta, Obj name_obj, Obj bases_obj, Obj ns_obj, Args kw
     ClassSpec spec{.name = name->text, .bases = bases};
     spec.mro_hook = meta != types().type;         // mro_internal calls the metaclass's mro() with tp_mro NULL (RL-940)
     Ref slot_names;                              // ht_slots, where a name is an object of a str subclass's (RL-939)
-    std::string qualname = name->text;
+    const Str* qualname = name;
     Obj qualname_obj = name_obj;                 // ht_qualname: the namespace's __qualname__, else the name itself
     // ns owns the values through the hooks below. Its keys must be exact strs, so one
     // scan can also find the special entries. Process their values at the usual steps.
@@ -1267,7 +1301,7 @@ Ref type_new(ClassObject* meta, Obj name_obj, Obj bases_obj, Obj ns_obj, Args kw
         const Str* q = as_str(qualname_obj);
         if (q == nullptr) raise_new("TypeError", "type __qualname__ must be a str, not " + type_of(qualname_obj)->name);
         if (!is_exact_str(qualname_obj)) throw NotImplemented("a subclass of str as a class's __qualname__ (CPython keeps the object; the runtime keeps text)");
-        qualname = q->text;
+        qualname = q;
     }
     std::optional<std::string> made_doc;
     if (!doc.is_unset())
@@ -1329,7 +1363,7 @@ Ref type_new(ClassObject* meta, Obj name_obj, Obj bases_obj, Obj ns_obj, Args kw
     if (!slot_names.get().is_unset()) c->slot_names = slot_names.release();
     incref(meta);                                           // a heap type's object holds its type: a metaclass of the program's
     c->cls = meta;
-    c->qualname = qualname;
+    c->qualname = qualname->text;
     c->heap_type = true;
     // ht_name and ht_qualname: the objects given, read back as they are; one intern has (a literal's) is found by its text
     if (!interned_str(name_obj)) given_names()[c] = Ref::share(name_obj);
@@ -1751,17 +1785,60 @@ Ref type_subclasscheck_m(Obj self, Args a) {       // type.__subclasscheck__: _P
     return Ref::steal(boolean(real_issubclass(a.pos(0), self)));
 }
 Ref type_prepare(Obj, Args) { return dict_new(); }
-// merge_class_dict: a class's names and its bases', for dir(). A built-in type has CPython's whole
-// list in the names table, where the runtime has only those it has written; __weakref__ is a name
-// every class has that makes room for it, though its dict has none until step 3c (RL-323).
+// RefClass.register_native_names. The keys are immortal classes, even when
+// two share a tp_name. Each sorted set borrows the table's strings. A replacement
+// or deletion removes an entry permanently, preserving the order for binary_search.
+using Omissions = std::unordered_map<const ClassObject*, std::vector<std::string_view>>;
+Omissions& native_omissions() {
+    static Omissions missing;
+    return missing;
+}
+std::vector<std::string_view>* omitted_names(const ClassObject* c) {
+    auto& missing = native_omissions();
+    auto it = missing.find(c);
+    return it == missing.end() ? nullptr : &it->second;
+}
+bool retire_omission(const ClassObject* c, std::string_view name) {
+    auto* active = omitted_names(c);
+    return active && std::erase(*active, name) != 0;
+}
+void register_native_names(ClassObject* c) {
+    if (immutable_type(c)) return;
+    c->writable_native = true;
+    for (std::string_view n : cpython_names_of(c->table_key))
+        if (!c->attrs.contains(intern(n))) native_omissions()[c].push_back(n);
+}
+// PyDict_Update from a mappingproxy takes the keys first, then reads each
+// one. In object.__dir__ a key in the instance dict can run __eq__ during
+// dict_set and delete a later name. Never hold an iterator across that call.
+void merge_omissions(Dict* d, const ClassObject* c) {
+    const auto* active = omitted_names(c);
+    if (!active) return;
+    const auto keys = *active;
+    for (std::string_view n : keys) {
+        const Str* key = intern(n);
+        if (keys.size() != active->size() && !std::ranges::binary_search(*active, n) && !c->attrs.contains(key)) {
+            Ref exc = invoke(Obj::of(exception_class("KeyError")), {Obj::of(key)});
+            raise(exc.get());
+        }
+        dict_set(d, Obj::of(key), None());
+    }
+}
+// merge_class_dict: a class's names and its bases', for dir(). A writable
+// type contributes its live dictionary plus the remaining omissions.
 void merge_class_dict(Obj names, Obj aclass) {
     auto* d = static_cast<Dict*>(names.object());
     if (ClassObject* c = as_class(aclass)) {
-        std::vector<std::string_view> table;
-        if (c_type(c)) table = cpython_names_of(c->name);
-        for (std::string_view n : table) dict_set(d, Obj::of(intern(n)), None());
+        bool live = true;
+        if (c->writable_native) {
+            merge_omissions(d, c);
+        } else if (c_type(c)) {
+            auto table = cpython_names_of(c->table_key);
+            for (std::string_view n : table) dict_set(d, Obj::of(intern(n)), None());
+            live = table.empty();
+        }
         if (c == types().type) dict_set(d, Obj::of(BELLA_NAME("__abstractmethods__")), None());   // left out of the table: most classes raise
-        if (table.empty())
+        if (live)
             for (auto& [k, v] : c->attrs.items()) dict_set(d, Obj::of(k), None());
         for (ClassObject* base : c->bases) merge_class_dict(names, Obj::of(base));
         return;
@@ -1937,7 +2014,7 @@ Ref object_init_subclass(Obj self, Args a) {
 static bool generic_setattro(Obj self) {
     for (const ClassObject* c : type_of(self)->mro) {
         if (cpython_attribute_kind(c, "__setattr__").empty() && cpython_attribute_kind(c, "__delattr__").empty()) continue;
-        return cpython_has("generic_setattro", c->name);
+        return cpython_has("generic_setattro", c->table_key);
     }
     return false;
 }
@@ -1979,7 +2056,7 @@ Ref object_delattr(Obj self, Args a) {
     }
     if (!is_kind(self, Kind::Instance) && !is_subclass_instance(self)) {
         if (!generic_setattro(self)) throw NotImplemented("object.__delattr__ on a C++ type's object");
-        delattr(self, intern(n->text));
+        delattr_given(self, intern(n->text), n);
         return none_ref();
     }
     refuse_readonly_member(self, intern(n->text), Obj{});
@@ -2094,6 +2171,9 @@ void set_type_name(Obj self, Obj v) {
     if (s == nullptr) raise_new("TypeError", "can only assign string to " + c->name + ".__name__, not '" + type_of(v)->name + "'");
     if (!s->ascii) require_utf8(v);              // type_set_name: tp_name is the name's UTF-8 (RL-1121)
     if (s->text.find('\0') != std::string::npos) raise_new("ValueError", "type name must not contain null characters");
+    // A native key initially views name. Give it immortal storage before
+    // overwriting even a short string, without interning the user's new name.
+    if (!c->table_key.empty()) c->table_key = intern(c->table_key)->text;
     c->name = s->text;
     keep_given(given_names(), c, v);
     c->name_prefix = 0;
@@ -2115,13 +2195,16 @@ void set_type_qualname(Obj self, Obj v) {
 }
 Ref optional_type_module(Obj self) {
     ClassObject* c = self_class(self);
-    if (c_type(c)) {                     // a C type's module: its tp_name's prefix, else builtins
-        const Obj* m = c->attrs.find(BELLA_NAME("__module__"));
-        if (m != nullptr && as_str(*m) != nullptr) return Ref::share(*m);
-        return str_new(c->name_prefix > 0 ? c->name.substr(0, c->name_prefix - 1) : "builtins");
+    if (const Obj* m = c->attrs.find(BELLA_NAME("__module__"))) {
+        // Only a type's own C descriptor for its instances hides the module.
+        // A value assigned to the type, even a descriptor or None, is returned as is.
+        if (!is_kind(*m, Kind::GetSet)) return Ref::share(*m);
+        auto* g = static_cast<GetSet*>(m->object());
+        if (g->owner != c || std::strcmp(g->name, "__module__") != 0) return Ref::share(*m);
+    } else if (!c_type(c)) {
+        return Ref{};
     }
-    if (const Obj* m = c->attrs.find(BELLA_NAME("__module__"))) return Ref::share(*m);
-    return Ref{};
+    return str_new(c->name_prefix > 0 ? std::string_view(c->name).substr(0, c->name_prefix - 1) : "builtins");
 }
 Ref type_module(Obj self) {
     Ref v = optional_type_module(self);
@@ -2199,9 +2282,9 @@ void set_type_annotations(Obj self, Obj v) {
         if (c->attrs.contains(N(n))) c->del_attr(N(n));
 }
 Ref type_doc(Obj self) {
-    ClassObject* c = self_class(self);
-    if (c_type(c))                               // type_get_doc: a static type's tp_doc (the names table's type: scope), whatever its dict holds (property's member)
-        if (Obj d = cpython_doc("type:" + c->name); d != None() && !name_arg(d)->text.empty()) return Ref::share(d);
+    auto* c = static_cast<ClassObject*>(self.object());   // type's getset has checked its receiver
+    if (!c->heap_type || (c->prelude_class && !c->writable_native))   // type_get_doc: keep static tp_doc even over property's member
+        if (Obj d = cpython_doc(doc_key("type:", c)); d != None() && !name_arg(d)->text.empty()) return Ref::steal(d);   // interned
     if (const Obj* d = c->attrs.find(BELLA_NAME("__doc__"))) return descr_get(*d, None(), self);
     return none_ref();
 }
@@ -2234,11 +2317,17 @@ Ref text_signature_of(std::string_view name, std::string_view doc) {
     }
     return none_ref();
 }
+// find_signature checks the last component of the current tp_name against
+// the name in the original tp_doc. Only a rename can separate the two.
+[[gnu::cold]] bool signature_name_matches(const ClassObject* c) {
+    auto last = [](std::string_view name) { return name.substr(name.rfind('.') + 1); };
+    return last(c->name) == last(c->table_key);
+}
 Ref type_text_signature(Obj self) {
     ClassObject* c = self_class(self);
     if (c_type(c)) {
-        Obj recorded = cpython_doc("sig:" + c->name);
-        return recorded == None() ? none_ref() : Ref::share(recorded);
+        if (c->table_key.data() != c->name.data() && !signature_name_matches(c)) return none_ref();
+        return Ref::steal(cpython_doc(doc_key("sig:", c)));   // interned str or None, both immortal
     }
     if (made_docs().empty()) return none_ref();
     auto made = made_docs().find(c);
@@ -2390,7 +2479,7 @@ std::pair<std::int64_t, std::int64_t> type_offsets(ClassObject* c) {
     }
     auto [d, w] = type_offsets(tp_base(c));
     if (d == 0 && c->has_dict) d = -1;
-    if (w == 0 && c->has_weakref && !cpython_has("itemsize", static_base(c)->name)) w = -32;
+    if (w == 0 && c->has_weakref && !cpython_has("itemsize", static_base(c)->table_key)) w = -32;
     return {d, w};
 }
 // how many slot cells a class's objects have: one for each declaration on its line of bases, a name a subclass declares
@@ -2419,6 +2508,10 @@ Ref type_itemsize(Obj self) { return int_from_i64(type_sizes(self_class(self)).s
 Ref type_dictoffset(Obj self) { return int_from_i64(type_offsets(self_class(self)).first); }
 Ref type_weakrefoffset(Obj self) { return int_from_i64(type_offsets(self_class(self)).second); }
 }  // namespace
+bool active_native_omission(const ClassObject* c, std::string_view name) {
+    const auto* active = omitted_names(c);
+    return active && std::ranges::binary_search(*active, name);
+}
 Ref int_from_decimal_text(const std::string& t) {   // PyLong_FromString(t, NULL, 10) of a text the caller has matched
     return int_from_text(t, 10, [] { raise_new("SystemError", "int_from_decimal_text: not a decimal integer"); });
 }
@@ -2724,7 +2817,7 @@ Ref builtin_signature(Obj self) {
         if (b->cls == types().wrapper_descriptor || b->cls == types().method_wrapper)
             key = "wrapper:" + b->name;
         else if (b->owner != nullptr)
-            key = "method:" + b->owner->name + "." + b->name;
+            key = doc_key("method:", b->owner, b->name);
         else if (b->home != nullptr)
             key = name_arg(b->home->name.get())->text + "." + b->name;
         else key = "." + b->name;
@@ -2743,7 +2836,7 @@ Ref builtin_doc(Obj self) {                      // from the table, for the ones
         // a method the prelude writes with a docstring: the C's ml_doc as CPython shows it (one without: the C may have one, so it stops below)
         if (Obj written = b->written.get(); is_kind(written, Kind::PyFunction) && fn_doc(written).get() != None()) return fn_doc(written);
         if (b->owner != nullptr)                 // a type's own method: the table's method:<tp_name>.<name> row
-            if (auto text = cpython_doc_text("method:" + b->owner->name + "." + b->name)) {
+            if (auto text = cpython_doc_text(doc_key("method:", b->owner, b->name))) {
                 if (text->empty()) return none_ref();
                 return Ref::share(Obj::of(intern(std::string(*text))));
             }
@@ -2753,7 +2846,7 @@ Ref builtin_doc(Obj self) {                      // from the table, for the ones
     if (name_arg(name.get())->text == "__new__") {     // tp_new's builtin, bound to its type: the table's new:<tp_name> row
         Ref bound = builtin_self(self);
         if (is_kind(bound.get(), Kind::Class))
-            if (auto text = cpython_doc_text("new:" + static_cast<ClassObject*>(bound.get().object())->name)) {
+            if (auto text = cpython_doc_text(doc_key("new:", static_cast<ClassObject*>(bound.get().object())))) {
                 if (text->empty()) return none_ref();
                 return Ref::share(Obj::of(intern(std::string(*text))));
             }
@@ -2772,7 +2865,7 @@ Ref wrapper_doc(Obj self) {
     auto* b = static_cast<Builtin*>(self.object());
     auto answer = [](std::string_view text) { return text.empty() ? none_ref() : Ref::share(Obj::of(intern(std::string(text)))); };
     if (b->owner != nullptr)
-        if (auto text = cpython_doc_text("wrapper:" + b->owner->name + "." + b->name)) return answer(*text);
+        if (auto text = cpython_doc_text(doc_key("wrapper:", b->owner, b->name))) return answer(*text);
     if (auto text = cpython_doc_text("wrapper:" + b->name)) return answer(*text);
     throw NotImplemented("the __doc__ of the slot wrapper '" + b->name + "' (CPython has it; the runtime does not yet)");
 }
@@ -4301,6 +4394,9 @@ void present_native_class(ClassObject* c, const std::string& module) {
     // a C type whose + is sq_concat (and * sq_repeat) has __add__ and no __radd__ in CPython: the right operand's __radd__ goes first
     // (binary_op1 tries nb_add on both sides before concatenation); deque, Template (G13 #2)
     if (cpython_has(c->name, "__add__") && !cpython_has(c->name, "__radd__")) c->sequence_slots = true;
+    // All public names are in place, including the struct sequence's field
+    // names whose placeholders i_bella_structseq_finish replaces in place.
+    register_native_names(c);
 }
 
 // _PyErr_FormatNote calls BaseException.add_note directly, even on a subclass.

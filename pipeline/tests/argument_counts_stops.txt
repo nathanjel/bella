@@ -2,4 +2,3 @@ bytearray __alloc__
 function __new__
 module __new__
 super __init__
-super __new__

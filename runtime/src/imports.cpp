@@ -386,8 +386,17 @@ EntryHit search_entry(const std::string& entry, const std::string& name) {
     }
     for (const std::string& suffix : suffixes)
         if (fs::is_regular_file(dir / (name + suffix), ec)) return {EntryHit::File, dir / (name + suffix), {}};
-    if (portion) return {EntryHit::Portion, package, "a namespace package (step 3b)"};
+    if (portion) return {EntryHit::Portion, package, {}};
     return {};
+}
+[[noreturn, gnu::cold, gnu::noinline]] void namespace_package(const Str* name, const std::string& directory) {
+    throw NotImplemented("importing '" + name->text + "', a namespace package (its directory " + directory +
+                         " has no __init__.py: add an empty one; a package spread over several directories is not supported yet)");
+}
+[[noreturn, gnu::cold, gnu::noinline]] void namespace_portions(const Str* name, const EntryHit& first, std::size_t count) {
+    std::string directory = first.file.string();
+    if (count > 1) directory += " and " + std::to_string(count - 1) + " more";
+    namespace_package(name, directory);
 }
 void search_changed_path(const Str* name, const Compiled* compiled) {
     Obj path = dict_get(sys_module()->dict, Obj::of(BELLA_NAME("path")));
@@ -411,7 +420,7 @@ void search_changed_path(const Str* name, const Compiled* compiled) {
         found_in_own = same_directory(compiled->package ? where.parent_path() : where, own);
     }
     bool seen = false;
-    const EntryHit* portion = nullptr;           // a namespace portion met on the way, which a regular module further on overrides
+    std::size_t portions = 0;                    // a regular module further on overrides all previous portions
     EntryHit first_portion;
     std::vector<Ref> entries;                    // held: a key of the cache compared on the way may run a program's __eq__
     for (Obj e : static_cast<List*>(path.object())->items) entries.push_back(Ref::share(e));
@@ -433,10 +442,7 @@ void search_changed_path(const Str* name, const Compiled* compiled) {
         EntryHit hit = search_entry(entry, name->text);
         if (hit.kind == EntryHit::None) continue;
         if (hit.kind == EntryHit::Portion) {
-            if (portion == nullptr) {
-                first_portion = hit;
-                portion = &first_portion;
-            }
+            if (++portions == 1) first_portion = hit;
             continue;
         }
         std::error_code ec;
@@ -447,7 +453,7 @@ void search_changed_path(const Str* name, const Compiled* compiled) {
                                             : "a file the build did not compile", hit.file);
     }
     if (!seen) stop("the program's directory is no longer on it");
-    if (portion != nullptr && compiled == nullptr) stop_at(portion->what, portion->file);   // the portions are the module
+    if (portions && compiled == nullptr) namespace_portions(name, first_portion, portions);
 }
 }  // namespace
 namespace {
@@ -501,7 +507,7 @@ Ref i_bella_find(Obj, Args a) {                  // the registry's (origin, is_p
         throw NotImplemented("importing '" + name->text + "' (the standard library: step 3b)");
     }
     if (it->second.kind == ModuleKind::Namespace)              // CPython's NamespaceLoader
-        throw NotImplemented("importing '" + name->text + "', a namespace package (step 3b)");
+        namespace_package(name, it->second.origin);
     Ref origin = str_new(it->second.origin);
     return tuple_new({origin.get(), boolean(it->second.package), boolean(it->second.kind == ModuleKind::Frozen)});
 }
@@ -1962,6 +1968,28 @@ static void remove_importlib_frames(Obj exc) {
 }
 
 // ---- PyImport_ImportModuleLevelObject ----
+// Only the invalid-value display can use the runtime's own printer on a miss.
+// Make that decision at import's first lookup: even looking in sys.modules can run Python.
+template<bool for_display>
+[[gnu::always_inline]] static inline Ref load_absolute(const Ref& abs_name) {
+    Ref mod = get_module(abs_name.get());
+    if constexpr (for_display) {
+        Obj name = abs_name.get();
+        if (mod.get().is_unset() && i_bella_holds(Obj{}, Args{&name, 1}).get() == boolean(false)) return mod;
+    }
+    if (!mod.get().is_unset() && mod.get() != None()) {
+        bool initializing = ensure_initialized(mod.get(), abs_name.get());
+        if (get_module(abs_name.get()).get() == mod.get()) {
+            if (!initializing && has_lazy_submodules()) clear_lazy_submodule(name_arg(abs_name.get())->text, true);
+            return mod;
+        }
+        // The recheck temporary is gone. Drop the old module before the retry too.
+    }
+    mod = Ref{};
+    mod = call_bootstrap("_find_and_load", {abs_name.get(), import_func()});
+    return mod;
+}
+
 static Ref import_level(Obj name, Obj globals, Obj fromlist, std::int64_t level);
 Ref import_module_level(Obj name, Obj globals, Obj locals, Obj fromlist, std::int64_t level) {
     (void)locals;
@@ -1978,15 +2006,7 @@ static Ref import_level(Obj name, Obj globals, Obj fromlist, std::int64_t level)
     if (level < 0) raise_new("ValueError", "level must be >= 0");
     refuse_hooked_name(name);
     Ref abs_name = absolute_name(name, globals, level);
-    Ref mod = get_module(abs_name.get());
-    if (!mod.get().is_unset() && mod.get() != None()) {
-        bool initializing = ensure_initialized(mod.get(), abs_name.get());
-        Ref check = get_module(abs_name.get());
-        if (check.get() != mod.get()) mod = call_bootstrap("_find_and_load", {abs_name.get(), import_func()});
-        else if (!initializing && has_lazy_submodules()) clear_lazy_submodule(name_arg(abs_name.get())->text, true);
-    } else {
-        mod = call_bootstrap("_find_and_load", {abs_name.get(), import_func()});
-    }
+    Ref mod = load_absolute<false>(abs_name);
     bool has_from = !fromlist.is_unset() && fromlist != None() && truth(fromlist);
     if (!has_from) {
         const std::string& n = name_arg(name)->text;
@@ -1994,12 +2014,12 @@ static Ref import_level(Obj name, Obj globals, Obj fromlist, std::int64_t level)
             std::size_t dot = n.find('.');
             if (dot == std::string::npos) return mod;
             if (level == 0) {
-                Ref front = str_new(n.substr(0, dot));
+                Ref front = str_new(std::string_view(n).substr(0, dot));
                 return import_module_level(front.get(), Obj{}, Obj{}, Obj{}, 0);
             }
             std::size_t cut_off = n.size() - dot;
             const std::string& abs = name_arg(abs_name.get())->text;
-            Ref to_return = str_new(abs.substr(0, abs.size() - cut_off));
+            Ref to_return = str_new(std::string_view(abs).substr(0, abs.size() - cut_off));
             Ref final_mod = get_module(to_return.get());
             if (final_mod.get().is_unset()) {
                 Ref text = str_new(quoted(to_return.get()) + " not in sys.modules as expected");
@@ -2018,7 +2038,8 @@ static Ref import_level(Obj name, Obj globals, Obj fromlist, std::int64_t level)
 // Python/import.c, PyImport_ImportModule -> PyImport_Import. Call the
 // current import function for its side effect, then take the qualified
 // module from the interpreter's cache. Its parent need not have it yet.
-Ref native_import(const char* name) {
+template<bool for_display>
+[[gnu::always_inline]] static inline Ref native_import_impl(const char* name) {
     Ref key = str_new(name);
     Ref fromlist = list_new({});
     auto* frame = detail::current_frame();
@@ -2030,11 +2051,25 @@ Ref native_import(const char* name) {
                                                              : getitem(globals.get(), Obj::of(BELLA_NAME("__builtins__")));
     Ref importer = is_dict(builtins.get()) ? getitem(builtins.get(), Obj::of(BELLA_NAME("__import__")))
                                            : getattr(builtins.get(), BELLA_NAME("__import__"));
-    invoke(importer.get(), {key.get(), globals.get(), globals.get(), fromlist.get(), Obj::small(0)});
-    Ref module = get_module(key.get());
-    if (module.get().is_unset()) raise(invoke(Obj::of(exception_class("KeyError")), {key.get()}).get());
+    bool unlinked = false;
+    if (for_display && importer.get() == import_func()) {
+        // The default importer, a top-level name and an empty fromlist. Drop its
+        // result before looking up the module whose printer we will actually use.
+        try {
+            unlinked = load_absolute<true>(key).get().is_unset();
+        } catch (const PyError& e) {
+            remove_importlib_frames(e.exc.get());
+            rethrow(e);
+        }
+    } else {
+        invoke(importer.get(), {key.get(), globals.get(), globals.get(), fromlist.get(), Obj::small(0)});
+    }
+    Ref module = unlinked ? Ref{} : get_module(key.get());
+    if (!unlinked && module.get().is_unset()) raise(invoke(Obj::of(exception_class("KeyError")), {key.get()}).get());
     return module;
 }
+Ref native_import(const char* name) { return native_import_impl<false>(name); }
+[[gnu::cold]] Ref import_display_traceback() { return native_import_impl<true>("traceback"); }
 
 // builtins.__import__(name, globals=None, locals=None, fromlist=(), level=0)
 Ref b_import(Obj, Args a) {

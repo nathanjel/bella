@@ -49,10 +49,16 @@ Ref make_super(Obj type, Obj obj) {
     return su;
 }
 
+// Only super itself can get here successfully: a subclass declaration still stops in type_new.
+[[noreturn, gnu::cold, gnu::noinline]] void other_super_class(Args a) {
+    new_wrapper_class(a, types().super_);         // tp_new_wrapper: missing, not a type, not a subtype
+    throw NotImplemented("allocating an instance of a subclass of super");
+}
+
 // super.__new__: an empty super (PyType_GenericNew takes any arguments)
 Ref super_new_m(Obj, Args a) {
     if (a.npos < 1 || !is_kind(a.pos(0), Kind::Class) || a.pos(0).object() != types().super_)
-        throw NotImplemented("super.__new__ for a class other than super");
+        other_super_class(a);
     return own(new SuperObject());
 }
 // super.__init__ called on its own (Argument Clinic's checks, worded as super_init's)

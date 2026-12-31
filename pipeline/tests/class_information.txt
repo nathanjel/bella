@@ -113,3 +113,78 @@ else:
     row("pattern", pattern)
     row("handler", handler)
     row("register", dispatch.register, empty, pattern)
+
+
+class First:
+    def __init__(self, bases):
+        self.bases = bases
+
+    @property
+    def __bases__(self):
+        events.append("first")
+        if self.bases is None:
+            raise LookupError("first")
+        return self.bases
+
+
+class Accept:
+    def __subclasscheck__(self, x):
+        events.append("hook")
+        return True
+
+
+class Info:
+    @property
+    def __bases__(self):
+        events.append("second")
+        return ()
+
+
+class Meta(type):
+    @property
+    def __bases__(cls):
+        events.append("meta")
+        return cls.answer
+
+
+class Real(metaclass=Meta):
+    answer = (object,)
+
+
+class Masked:
+    @property
+    def __bases__(self):
+        events.append("missing")
+        raise AttributeError()
+
+
+class Changing:
+    @property
+    def __bases__(self):
+        events.append("change")
+        return (int,) if len(events) == 1 else []
+
+
+if len(sys.argv) == 1:
+    for label, x, info in (("empty", First(()), int), ("base", First((int,)), int),
+                           ("indirect", First((str, First((bool,)))), int), ("list", First([]), int),
+                           ("raises", First(None), int), ("hook", First(()), Accept()), ("blank", First(None), ()),
+                           ("bad-second", First(()), Info()), ("bad-both", First([]), Info()),
+                           ("tuple-first", First((int,)), (str, int)), ("union", First((int,)), str | int),
+                           ("skip", First(Pair((int, Raises()))), int), ("error", First((str, Raises(), int)), int),
+                           ("changing", Changing(), int), ("meta", Real, Info()), ("target", First((Real,)), Real),
+                           ("real-base", First((Real,)), object)):
+        row("walk-" + label, issubclass, x, info)
+    Real.answer = []
+    row("meta-list", issubclass, Real, Info())
+    row("target-list", issubclass, First(()), Real)
+    row("real-real", issubclass, Real, object)
+    row("masked", issubclass, Masked(), int)
+    row("masked-base", issubclass, First((Masked(), List(), int)), int)
+    cycle = Absent()
+    cycle.__bases__ = (cycle, int)
+    try:
+        print("cycle", issubclass(cycle, int))
+    except RecursionError:
+        print("cycle RecursionError")
+    cycle.__bases__ = ()

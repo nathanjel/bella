@@ -1,0 +1,304 @@
+# mypy: ignore-errors
+import atexit
+import binascii
+import sys
+import weakref
+
+
+def check(label, fn, *args, **kw):
+    try:
+        result = fn(*args, **kw)
+    except AttributeError as exc:
+        print(label, type(exc).__name__, exc.name, exc.obj is args[0])
+    except TypeError as exc:
+        print(label, type(exc).__name__)
+    else:
+        print(label, result)
+
+
+class SubInt(int):
+    pass
+
+
+def construction():
+    for args in ((), (0,), (int,), (SubInt,), (super, 1, 2)):
+        try:
+            obj = super.__new__(*args)
+        except TypeError as exc:
+            print("new", type(exc).__name__)
+        else:
+            print("new", type(obj).__name__, obj.__self__, obj.__thisclass__)
+    check("near", sys._getframemodulename, dept=0)
+    check("far", sys._getframemodulename, wrong=0)
+    check("two", sys._getframemodulename, depth=0, dept=0)
+    check("both", sys._getframemodulename, 0, depth=0)
+    check("right", sys._getframemodulename, depth=0)
+
+
+class Name(str):
+    pass
+
+
+def attributes():
+    try:
+        del binascii.crc32.missing
+    except AttributeError as exc:
+        print("del", exc.name, exc.obj is binascii.crc32)
+    check("object", object.__delattr__, binascii.crc32, "missing")
+    key = Name("missing")
+    for f in (binascii.crc32, binascii.hexlify, binascii.b2a_base64, binascii.a2b_base32, len):
+        for op in ("delattr", "object", "bound"):
+            try:
+                if op == "delattr":
+                    delattr(f, key)
+                elif op == "object":
+                    object.__delattr__(f, key)
+                else:
+                    f.__delattr__(key)
+            except AttributeError as exc:
+                print(op, type(exc.name).__name__, exc.name is key, exc.obj is f)
+    for f in (binascii.crc32, len, [].append, list.append, object.__str__, (1).__str__, dict.__dict__["fromkeys"]):
+        print(type(f).__name__)
+        check("store", setattr, f, "missing", 1)
+        for name in ("missing", "__name__", "__doc__", "__qualname__", "__module__", "__class__"):
+            check(name, delattr, f, name)
+        print("module", getattr(f, "__module__", "absent"))
+
+
+class Stream:
+    def write(self, text):
+        print("write", repr(text))
+
+    def flush(self):
+        print("flush")
+
+
+class Watch:
+    def __init__(self, label):
+        self.label = label
+
+    def __del__(self):
+        print("drop", self.label)
+
+
+class Word(str):
+    def __del__(self):
+        print("drop word")
+
+
+class Label(Watch):
+    def __format__(self, spec):
+        print("format", repr(spec))
+        return Word("word")
+
+
+class Meta(type):
+    @property
+    def __name__(cls):
+        print("name")
+        return Label("name")
+
+
+class Spy(metaclass=Meta):
+    @property
+    def __class__(self):
+        print("class read")
+        return int
+
+
+def display():
+    old = sys.stderr
+    for stream in (old, None, Stream()):
+        sys.stderr = stream
+        for hook in (sys.excepthook, sys.__excepthook__):
+            for value in (42, None, TypeError, Spy()):
+                print("return", hook(TypeError, value, None))
+            print("tb", hook(TypeError, ValueError("valid"), 42))
+    sys.stderr = old
+    sys.modules["traceback"] = None
+    print("fallback", sys.excepthook(TypeError, None, None))
+
+
+class Writer(Watch):
+    def __call__(self, text):
+        print("write", repr(text))
+        if mode == "switch" and text:
+            stream.which += 1
+        if mode == "firstfail" and not stream.failed:
+            stream.failed = True
+            raise RuntimeError
+        return Watch("result")
+
+
+class RecordingStream:
+    which = 0
+    failed = False
+
+    @property
+    def write(self):
+        print("getwrite", self.which)
+        return Writer("writer")
+
+    def flush(self):
+        print("flush")
+        if mode == "flushfail":
+            raise ValueError
+        return Watch("flush")
+
+
+class Printer(Watch):
+    def __call__(self, value):
+        print("show", value is current)
+        if mode == "broken":
+            raise KeyError
+        return Watch("hook")
+
+
+class Trace:
+    @property
+    def __spec__(self):
+        print("spec")
+        return None
+
+    @property
+    def _print_exception_bltin(self):
+        print("fetch")
+        if mode == "missing":
+            raise AttributeError
+        if mode == "noncall":
+            return Watch("noncall")
+        return Printer("printer")
+
+
+class ModuleKey:
+    reads = 0
+    ready = False
+
+    def __hash__(self):
+        return hash("traceback")
+
+    def __eq__(self, other):
+        self.reads += 1
+        print("lookup", self.reads, self.ready)
+        if self.reads == 2 and mode == "choice" and not self.ready:
+            raise LookupError
+        if (mode, self.reads) in (("second", 2), ("third", 3)):
+            raise LookupError
+        return other == "traceback"
+
+
+class Entry:
+    def __init__(self, label, key=None):
+        self.label = label
+        self.key = key
+
+    @property
+    def __spec__(self):
+        print("spec", self.label)
+        if self.key is not None:
+            self.key.ready = True
+        elif self.label == "first":
+            sys.modules["traceback"] = Entry("next")
+        return None
+
+    def __del__(self):
+        print("retired", self.label)
+        if self.label == "first" and mode in ("retire", "stale"):
+            sys.modules["traceback"] = Entry("last")
+
+    @property
+    def _print_exception_bltin(self):
+        print("fetch", self.label)
+        if mode == "stale" and self.label == "next":
+            return None
+        return Printer("printer")
+
+
+def cache_hooks():
+    global current
+    for hook in (sys.excepthook, sys.__excepthook__):
+        for current in (42, None):
+            if mode in ("replace", "retire", "stale"):
+                key = "traceback"
+                sys.modules[key] = Entry("first")
+            else:
+                key = ModuleKey()
+                sys.modules[key] = None if mode == "negative" else Entry("entry", key)
+            print("return", hook(int, current, None))
+            del sys.modules[key]
+
+
+def hooks():
+    global current
+    if mode in ("trace", "missing", "noncall", "broken"):
+        sys.modules["traceback"] = Trace()
+    try:
+        raise ValueError
+    except ValueError as exc:
+        tb = exc.__traceback__
+    old = sys.stderr
+    for hook, third in ((sys.excepthook, Spy()), (sys.__excepthook__, tb)):
+        for current in (None, Spy()):
+            sys.stderr = stream
+            try:
+                result = hook(Spy(), current, third)
+            finally:
+                sys.stderr = old
+            print("return", result)
+
+
+def namespaces():
+    class C:
+        marker = 17
+        print(locals()["marker"], vars() is locals(), "marker" in dir())
+
+    print(C.marker, locals()["C"] is C, locals() is vars())
+
+
+class Compare:
+    def __init__(self, func):
+        self.func = func
+
+    def __eq__(self, result):
+        print(self.func.__name__, type(result).__name__, result is None, result is globals())
+        return False
+
+
+def report(args):
+    print("ignored", args.exc_type.__name__, type(args.exc_value).__name__,
+          args.exc_traceback is None, args.err_msg, args.object is None)
+
+
+def at_exit():
+    sys.unraisablehook = report
+    for f in (globals, locals, vars, dir):
+        atexit.register(f)
+        atexit.register(next, iter(f, Compare(f)))
+        weakref.finalize(Compare, f)
+        weakref.finalize(Compare, next, iter(f, Compare(f)))
+
+
+def subclass():
+    class Child(super):
+        pass
+
+    print(type(super.__new__(Child)).__name__)
+
+
+mode = sys.argv[1]
+if mode == "flush":
+    # The first flush happens with main running but no Python frame. The last is at shutdown.
+    sys.stderr = Stream()
+    sys.stderr.flush = iter(globals, Compare(globals)).__next__
+elif mode == "subclass":
+    subclass()
+elif mode in ("spy", "switch", "trace", "missing", "noncall", "broken", "firstfail", "flushfail"):
+    stream = RecordingStream()
+    hooks()
+elif mode in ("choice", "key", "second", "third", "negative", "stale", "replace", "retire"):
+    cache_hooks()
+elif mode == "namespaces":
+    namespaces()
+    print(locals() is globals())
+else:
+    {"new": construction, "attributes": attributes, "display": display, "exit": at_exit}[mode]()

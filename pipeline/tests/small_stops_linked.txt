@@ -1,0 +1,15 @@
+# Appended to small_stops_runtime.txt after the first calls to both hooks.
+if mode == "switch":  # noqa: F821
+    import traceback
+
+    traceback._print_exception_bltin = Printer("replacement")  # noqa: F821
+    hooks()  # noqa: F821
+    del traceback._print_exception_bltin
+elif mode in ("replace", "retire"):  # noqa: F821
+    # Exercise the retry through an ordinary import as well.
+    sys.modules["traceback"] = Entry("first")  # noqa: F821
+    import traceback
+
+    print("imported", traceback.label)
+    del sys.modules["traceback"]  # noqa: F821
+    del traceback

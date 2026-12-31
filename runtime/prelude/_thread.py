@@ -468,7 +468,7 @@ class _ThreadHandle:
         _wait(ns, _never, self)
 
 
-class _ExceptHookArgs:
+class _ExceptHookArgs(tuple):  # type: ignore[type-arg]
     def __new__(cls, *args: object, **kwds: object) -> _ExceptHookArgs:
         _bella_refuse("_thread._ExceptHookArgs, a struct sequence (the threads milestone, [P2+])")
 

@@ -1,0 +1,274 @@
+# mypy: ignore-errors
+import _ast, _csv, _hmac, _interpreters, _json, _queue, _thread
+import abc, ast, binascii, builtins, decimal, grp, io, json, locale, os, posix, pwd
+import signal, socket, struct, sys, time, types, typing, zlib
+
+
+# PICKLE
+
+
+def metadata(t):
+    return (t.__basicsize__, t.__itemsize__, t.__dictoffset__, t.__weakrefoffset__, t.__flags__)
+
+
+def patterns(x):
+    match x:
+        case []:
+            sequence = "empty"
+        case [*_]:
+            sequence = "sequence"
+        case _:
+            sequence = "neither"
+    match x:
+        case {}:
+            return sequence, True
+    return sequence, False
+
+
+def instance(t):
+    if t is private:
+        return abc.ABC._abc_impl
+    if issubclass(t, ast.AST):
+        x = ast.AST.__new__(t)
+        for field in t._fields:
+            setattr(x, field, None)
+        return x
+    if t is _json.make_encoder:
+        return t(None, None, str, None, ": ", ", ", False, False, True)
+    if t is _json.make_scanner:
+        return t(json.JSONDecoder())
+    if t is posix.sched_param:
+        return t(0)
+    if t is decimal.DecimalTuple:
+        return t(0, (1,), 1)
+    if issubclass(t, tuple):
+        return t((0,) * t.n_sequence_fields)
+    if t is ExceptionGroup:
+        return t("group", [ValueError()])
+    if issubclass(t, BaseException):
+        return t()
+    return object.__new__(t)
+
+
+T = typing.TypeVar("T")
+
+
+def child(t):
+    try:
+        if t is typing.Generic:
+            class Child(typing.Generic[T]):
+                pass
+        else:
+            class Child(t):
+                pass
+        return Child
+    except TypeError:
+        return None
+
+
+def observe(t):
+    before = child(t)
+    saved = vars(t).get("__dict__") if t is ast.AST else None
+    original = t.__name__, t.__qualname__, t.__module__
+    size = metadata(t)
+    for name in ("Elsewhere", original[0], "list"):
+        t.__name__ = name
+        print(original[2], original[0], name, t.__name__, t.__qualname__, t.__module__, repr(t), flush=True)
+        after = child(t)
+        names = dir(t)
+        # _abc_data's private layout is outside the table (test_type_metadata.PRIVATE).
+        print(metadata(t) if t is not private else metadata(t) == size,
+              before and metadata(before), after and metadata(after),
+              "_fields" in names, "append" in names, "__new__" in names,
+              hasattr(t, "append"), getattr(t, "__text_signature__", None))
+        if saved is not None:
+            print(saved.__doc__)
+        if t is not _thread._ExceptHookArgs:
+            x = instance(t)
+            print(patterns(x), hasattr(x, "append"), repr(x) if issubclass(t, ast.AST) else None)
+        t.__qualname__ = "AbsentGlobal"
+        t.__module__ = "builtins"
+        print(t.__name__, t.__qualname__, t.__module__, repr(t), metadata(t) == size, by_name(t))
+        t.__module__ = "ast"
+        t.__qualname__ = "Add" if t is not ast.Add else "Sub"
+        print(t.__name__, t.__qualname__, t.__module__, repr(t), metadata(t) == size, by_name(t))
+        t.__module__ = None
+        print(t.__module__, repr(t), metadata(t) == size)
+        t.__module__ = original[2]
+        t.__qualname__ = original[1]
+    t.__name__ = original[0]
+
+
+def writable_types():
+    return (
+        # ROUTES
+    )
+
+
+def sweep():
+    for t in writable_types():
+        observe(t)
+
+    # Two unrelated types can keep the same visible name at once.
+    ast.Add.__name__ = ast.AST.__name__ = "A_very_long_shared_name"
+    print(metadata(ast.Add), metadata(ast.AST), ast.AST.__dict__["__dict__"].__doc__)
+    print(repr(ast.Add()), patterns(ast.Add()))
+    print(by_name(ast.Add), ast.Add.__doc__, ast.AST.__doc__)
+    for method in (ast.AST.__reduce__, ast.AST.__replace__, ast.AST.__repr__, ast.AST.__new__):
+        print(method.__doc__, method.__text_signature__)
+
+    for name in ("other.sched_param", "x.y.sched_param", "dict", "", "posix.sched_param"):
+        posix.sched_param.__name__ = name
+        print(name, posix.sched_param.__text_signature__, posix.sched_param.__doc__, metadata(posix.sched_param))
+    for value in (None, 42, vars(type)["__module__"], vars(ast.AST)["__dict__"]):
+        ast.AST.__module__ = value
+        print(ast.AST.__module__ is value, metadata(ast.AST))
+    for t in (type, types.FunctionType, types.BuiltinFunctionType, typing.TypeAliasType, sentinel):
+        print(t.__module__)
+
+
+class Doc:
+    def __get__(self, instance, owner):
+        return instance is None, owner.__qualname__
+
+
+def remove_member(t, field):
+    x = instance(t)
+    member = vars(t)[field]
+    delattr(t, field)
+    print(field in dir(t), field in dir(x), hasattr(t, field), hasattr(x, field))
+    try:
+        setattr(x, field, 3)
+    except AttributeError as exc:
+        print(type(exc).__name__)
+    setattr(t, field, member)
+    print(getattr(t, field) is member, getattr(x, field))
+
+
+def live(mode):
+    for t in writable_types():
+        original = t.__name__
+        for name in (None, "Away_From_The_Table_258", "list"):
+            if name is not None:
+                t.__name__ = name
+            if mode == "extra":
+                print(original, name, t.__doc__ if name is not None else None)
+                for doc in (Doc(), None, "revised"):
+                    t.__doc__ = doc
+                    print(vars(t)["__doc__"] is doc, t.__doc__, t.__text_signature__)
+            elif mode == "attrs":
+                t.a258_new = 71
+                print(original, name, t.a258_new, "a258_new" in dir(t), "append" in dir(t))
+                del t.a258_new
+                print("a258_new" in dir(t))
+                if t is _thread._ExceptHookArgs:
+                    print("thread" in dir(t), "exc_type" in dir(t))
+            if mode != "extra" and issubclass(t, ast.AST) and "_field_types" in vars(t):
+                saved = t._field_types
+                del t._field_types
+                print(original, name, "_field_types" in vars(t), "_field_types" in dir(t))
+                if mode == "delete":
+                    print(hasattr(t, "_field_types"))
+                t._field_types = saved
+                print(t._field_types is saved, "_field_types" in dir(t))
+            if mode == "delete" and t in (ast.Add, ast.BinOp):
+                # Deleting an implemented override exposes the base's attribute.
+                saved = t._fields
+                del t._fields
+                print("_fields" in dir(t), t._fields is t.__base__._fields)
+                t._fields = saved
+            if mode == "delete" and t is time.struct_time:
+                remove_member(t, "tm_year")
+            if mode == "delete" and t is posix.sched_param:
+                remove_member(t, "sched_priority")
+        t.__name__ = original
+
+
+def reentrant():
+    t = _thread._ExceptHookArgs
+    view = vars(t)
+
+    class Observer:
+        def __del__(self):
+            print(t.exc_value, view["exc_value"])
+            del t.exc_value
+            print("exc_value" in dir(t), "exc_value" in view, hasattr(t, "exc_value"))
+
+    type.__setattr__(t, "exc_value", Observer())
+    t.__name__ = "Elsewhere_264"
+    type.__setattr__(t, "exc_value", 42)
+
+    # object.__dir__ merges the class keys into a copy of the instance dict.
+    # A comparison there can delete a key that has yet to be merged.
+    class Fake:
+        @property
+        def __class__(self):
+            return t
+
+    class Key:
+        def __hash__(self):
+            return hash("exc_type")
+
+        def __eq__(self, value):
+            if value == "exc_type":
+                del t.thread
+                return True
+            return False
+
+    f = Fake()
+    vars(f)[Key()] = 123
+    try:
+        object.__dir__(f)
+    except KeyError as exc:
+        print(type(exc).__name__, exc.args[0])
+
+
+def omissions(mode):
+    # Each mode starts with the original native entries in a fresh process.
+    t = _thread._ExceptHookArgs
+    original = t.__name__
+    if not mode.endswith("0"):
+        t.__name__ = "Elsewhere_264"
+    if mode.endswith("2"):
+        t.__name__ = original
+    if mode == "untouched":
+        t.thread = 42
+        del t.thread
+        t.__name__ = original
+        print(hasattr(t, "exc_type"))
+        return
+    fields = ("thread", "exc_type", "exc_value", "exc_traceback", "n_fields",
+              "n_sequence_fields", "n_unnamed_fields", "__match_args__", "__replace__",
+              "__repr__", "__reduce__")
+    view = vars(t)
+    for field in fields:
+        if mode.startswith("replace"):
+            setattr(t, field, 42)
+            print(field, getattr(t, field), view[field], field in dir(t), flush=True)
+        delattr(t, field)
+        try:
+            delattr(t, field)
+        except AttributeError as exc:
+            print(field, type(exc).__name__, field in view, field in dir(t), flush=True)
+    for name in (None, "Elsewhere_264", original):
+        if name is not None:
+            t.__name__ = name
+        for field in fields:
+            print(t.__name__, field, field in dir(t), field in view, hasattr(t, field))
+        print(t.__repr__ is tuple.__repr__, t.__reduce__ is object.__reduce__)
+
+
+# This constructor is still a named stop in the runtime. Exercise it
+# separately so the stop cannot hide a failure in the sweep.
+private = type(abc.ABC._abc_impl)
+if len(sys.argv) == 1:
+    sweep()
+elif sys.argv[1] == "thread":
+    _thread._ExceptHookArgs.__name__ = "dict"
+    print(patterns(_thread._ExceptHookArgs((None,) * 4)))
+elif sys.argv[1] in ("attrs", "delete", "extra"):
+    live(sys.argv[1])
+elif sys.argv[1] == "reentrant":
+    reentrant()
+else:
+    omissions(sys.argv[1])

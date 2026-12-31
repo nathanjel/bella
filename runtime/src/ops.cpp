@@ -249,7 +249,7 @@ bool repeatable(Obj v) { return as_str(v) != nullptr || is_kind(v, Kind::List) |
 bool has_sequence_methods(Obj v) {
     const ClassObject* c = type_of(v);
     if (c->heap_type && !is_prelude_class(c)) return true;
-    if (cpython_type_number("flags", c)) return cpython_has("sequence", c->name);
+    if (cpython_type_number("flags", c)) return cpython_has("sequence", c->table_key);
     return repeatable(v) || is_kind(v, Kind::Dict) || is_kind(v, Kind::Set) || is_kind(v, Kind::Range) || is_kind(v, Kind::DictView);
 }
 // Whether `size` items `count` times (count > 0) are more than `most`: by division, since the product may not fit a word
@@ -513,7 +513,7 @@ bool generic_slot(const ClassObject* t, const Str* method, const Str* reflected)
         for (const ClassObject* c : t->mro) {
             if (c->heap_type && !is_prelude_class(c)) {
                 if (c->attrs.contains(name)) return true;
-            } else if (c->attrs.contains(name) || cpython_has(c->name, name->text)) {
+            } else if (c->attrs.contains(name) || cpython_has(c->table_key, name->text)) {
                 break;
             }
         }
@@ -1421,7 +1421,7 @@ bool overrides_builtin(Obj v, const char* name) {
     ClassObject* builtin = builtin_of(v);
     for (ClassObject* c : type_of(v)->mro) {
         if (c == builtin) {
-            if (c->attrs.contains(n) || cpython_has(c->name, name)) return false;
+            if (c->attrs.contains(n) || cpython_has(c->table_key, name)) return false;
             continue;
         }
         if (c == types().object) return false;
@@ -1876,7 +1876,7 @@ static void refuse_without_dict(Obj obj, const Str* given, const std::string& wh
         if (!c->attrs.contains(set) && !c->attrs.contains(del)) continue;
         if (c_type(c)) {                         // a C type's own slot where CPython's type has one: generic, or its own (context_setattr, RL-1175)
             if (cpython_attribute_kind(c, "__setattr__").empty() && cpython_attribute_kind(c, "__delattr__").empty()) continue;
-            if (cpython_has("generic_setattro", c->name)) return;
+            if (cpython_has("generic_setattro", c->table_key)) return;
         }
         raise_attribute_error(obj, given, "'" + name_cut(cls->name, 100) + "' object has no attribute '" + name->text + "'");
     }
@@ -2048,10 +2048,9 @@ void delattr_given(Obj obj, const Str* name, const Str* given) {
         return;
     }
     read_only_attribute(obj, name, type_lookup(type_of(obj), name));
-    if (!is_kind(obj, Kind::PyFunction))
-        raise_attribute_error(obj, given, "'" + name_cut(type_of(obj)->name, 100) + "' object has no attribute '" + name->text +
-                                             "' and no __dict__ for setting new attributes");
-    throw NotImplemented("del of an attribute of a '" + type_of(obj)->name + "' object");
+    // A prelude function presented as a builtin has no attribute dictionary either.
+    raise_attribute_error(obj, given, "'" + name_cut(type_of(obj)->name, 100) + "' object has no attribute '" + name->text +
+                                      "' and no __dict__ for setting new attributes");
 }
 
 void delattr(Obj obj, const Str* name) { delattr_given(obj, name, name); }

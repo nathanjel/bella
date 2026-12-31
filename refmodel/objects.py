@@ -710,6 +710,10 @@ class RefClass:
         mro_hook: bool = False,
     ) -> None:
         self.name = name
+        # A C type keeps its original table identity across writes to __name__.
+        self.table_key = name if static else None
+        self.writable_native = False
+        self.native_omissions: set[str] = set()
         # type_new sorts a class's slot names as objects (PyList_Sort), which for plain strs is their order by code point.
         # A name that is an instance of a str subclass has its own __lt__ asked, and that decides: the slots are then
         # given in the order that sort left them, and the members and the release follow it (RL-588)
@@ -963,6 +967,23 @@ class RefClass:
         return new
 
     # -- lookup along the MRO -----------------------------------------------------------------
+    def register_native_names(self, names: set[str]) -> None:
+        """A writable C type, once the runtime has installed its own attributes.
+
+        A missing implementation stands for an own entry until the program
+        replaces or deletes it. A later deletion cannot bring it back.
+        """
+        self.table_key = self.name
+        self.writable_native = True
+        self.native_omissions = names.difference(self.attrs)
+
+    def dir_names(self) -> set[str]:
+        """The names merged by type.__dir__, including unimplemented C attributes."""
+        names = self.attrs.keys() | self.native_omissions
+        for base in self.bases:
+            names.update(base.dir_names())
+        return names
+
     def lookup(self, name: str) -> tuple[Any, RefClass] | None:
         """_PyType_Lookup: the walk along the MRO, which the type cache's entry must equal (TypeCache)."""
         if self.cleared:                         # find_name_in_mro with no tp_mro: nothing
@@ -972,6 +993,8 @@ class RefClass:
             if name in c.attrs:
                 walked = c.attrs[name], c
                 break
+            if name in c.native_omissions:
+                raise NotImplementedError(f"{c.table_key}.{name}")
         if self.version != NO_VERSION:
             TYPE_CACHE.check(self, name, walked)
         return walked
@@ -994,6 +1017,7 @@ class RefClass:
         self.attrs[name] = value
         incref(value)
         self.bump()
+        stale = None
         if self.dict_view is not None:
             stale = self.dict_view.get(name)
             try:
@@ -1006,12 +1030,18 @@ class RefClass:
                 decref(value)
                 raise
             incref(value)
-            decref(stale)
+        # Both stores succeeded. A finaliser may now delete the new entry.
+        self.native_omissions.discard(name)
+        decref(stale)
         decref(old)
 
     def del_attr(self, name: str) -> None:
         if name not in self.attrs:
-            raise AttributeError(name)
+            if name not in self.native_omissions:
+                raise AttributeError(name)
+            self.native_omissions.remove(name)
+            self.bump()
+            return
         old = self.attrs.pop(name)
         self.bump()
         if self.dict_view is not None:

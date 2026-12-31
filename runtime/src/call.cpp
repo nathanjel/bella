@@ -24,9 +24,11 @@
 
 namespace bella {
 
+bool active_native_omission(const ClassObject* c, std::string_view name);   // types.cpp: the set also used by dir
 void clear_asyncio_thread();                     // asyncio.cpp
 void clear_asyncio_tasks();
 void finalize_asyncio_caches();
+Ref import_display_traceback();                  // imports.cpp: unset for an absent, unlinked traceback
 [[noreturn]] void raise_exception_object(Obj cls, Obj value);  // generator.cpp: _PyErr_SetObject
 
 namespace {
@@ -877,16 +879,47 @@ namespace {
 [[noreturn, gnu::cold, gnu::noinline]] void invalid_classinfo(const char* message) {
     raise_new("TypeError", message);
 }
-// Only issubclass's first argument still uses CPython's abstract class protocol.
-[[noreturn, gnu::cold, gnu::noinline]] void check_derived(Obj v) {
+// Objects/abstract.c: abstract_get_bases masks AttributeError and ignores a non-tuple.
+[[gnu::cold, gnu::noinline]] Ref abstract_bases(Obj v) {
+    Ref bases = optional_getattr(v, BELLA_NAME("__bases__"));
+    if (!is_kind(bases.get(), Kind::Tuple)) return {};
+    return bases;
+}
+[[gnu::cold, gnu::noinline]] bool abstract_issubclass(Obj derived, Obj cls) {
     Ref bases;
-    try {
-        bases = getattr(v, BELLA_NAME("__bases__"));
-    } catch (const PyError& e) {
-        if (!is_attribute_error(e)) rethrow(e);
+    while (derived != cls) {
+        // The previous tuple may own the only reference to derived. Replace it after the read.
+        bases = abstract_bases(derived);
+        if (bases.get().is_unset()) return false;
+        const auto& items = static_cast<Tuple*>(bases.get().object())->items;
+        if (items.empty()) return false;
+        if (items.size() == 1) {
+            derived = items[0];
+            continue;
+        }
+        check_native_stack(" in __issubclass__");
+        for (Obj base : items)
+            if (abstract_issubclass(base, cls)) return true;
+        return false;
     }
-    if (!is_kind(bases.get(), Kind::Tuple)) raise_new("TypeError", "issubclass() arg 1 must be a class");
-    throw NotImplemented("issubclass with a first argument that is not a class but has __bases__");
+    return true;
+}
+// check_class releases each tuple before the next check. Even a real class can have a metaclass
+// property here. D-80 rejects non-class information without reading its bases.
+constexpr const char* SUBCLASS_INFO = "issubclass() arg 2 must be a class, a tuple of classes, or a union";
+[[gnu::cold, gnu::noinline]] void check_derived(Obj derived) {
+    if (abstract_bases(derived).get().is_unset()) invalid_classinfo("issubclass() arg 1 must be a class");
+}
+[[noreturn, gnu::cold, gnu::noinline]] void invalid_subclass_info(Obj derived) {
+    check_derived(derived);
+    invalid_classinfo(SUBCLASS_INFO);
+}
+// Keep the int result of the abstract protocol at this boundary. GCC 16 then keeps
+// real_issubclass's original prologue and tail jump for two classes.
+[[gnu::cold, gnu::noinline]] int check_abstract_subclass(Obj derived, Obj cls) {
+    check_derived(derived);
+    if (abstract_bases(cls).get().is_unset()) invalid_classinfo(SUBCLASS_INFO);
+    return abstract_issubclass(derived, cls);
 }
 }  // namespace
 
@@ -908,8 +941,8 @@ bool real_isinstance(Obj inst, Obj cls) {
 bool real_issubclass(Obj derived, Obj cls) {
     if (is_kind(cls, Kind::Class) && is_kind(derived, Kind::Class))
         return is_subclass(static_cast<ClassObject*>(derived.object()), static_cast<ClassObject*>(cls.object()));
-    if (!is_kind(derived, Kind::Class)) check_derived(derived);
-    invalid_classinfo("issubclass() arg 2 must be a class, a tuple of classes, or a union");
+    if (!is_kind(cls, Kind::Class)) invalid_subclass_info(derived);
+    return check_abstract_subclass(derived, cls);
 }
 
 // An attribute name of a subclass of str whose __hash__ or __eq__ is its own: CPython's dict calls them in the lookup, and the
@@ -1023,10 +1056,30 @@ Ref b_id(Obj, Args a) {
     onearg(a, "id");
     return object_id(a.pos(0));
 }
+// _PyEval_GetGlobalsFromRunningMain: e.g. sys.stderr.flush may call a builtin
+// directly, both at the end of the script and again during finalization.
+bool running_main = false;
+[[gnu::cold, gnu::noinline]] Ref without_frame(const char* asked) {
+    if (running_main) {
+        Obj name = Obj::of(BELLA_NAME("__main__"));
+        Obj main = dict_get(sys_modules(), name);
+        if (!is_kind(main, Kind::Module) || type_of(main) != types().module) {
+            bool missing = main.is_unset() || main == None();
+            Ref msg = str_new(missing ? "__main__ module not found" : "invalid __main__ module");
+            raise(invoke_kw(Obj::of(exception_class(missing ? "ModuleNotFoundError" : "ImportError")),
+                            {msg.get()}, {BELLA_NAME("name")}, {name}).get());
+        }
+        return Ref::share(Obj::of(static_cast<Module*>(main.object())->dict));
+    }
+    // Only vars and dir go on to _PyEval_GetFrameLocals with no frame.
+    if (std::strcmp(asked, "vars()") == 0 || std::strcmp(asked, "dir()") == 0)
+        raise_new("SystemError", "frame does not exist");
+    return none_ref();
+}
 Ref b_globals(Obj, Args a) {                     // globals(): the calling frame's module's namespace
-    noargs(a, "globals");                        // METH_NOARGS
+    if (a.nkw != 0 || a.npos != 0) [[unlikely]] noargs(a, std::string("globals"));   // METH_NOARGS
     detail::FrameRecord* f = detail::current_frame();
-    if (f == nullptr) throw NotImplemented("globals() outside any frame");
+    if (f == nullptr) return without_frame("globals()");
     return Ref::share(Obj::of(f->module->dict));
 }
 // _PyEval_GetFrameLocals: what locals(), vars() and dir() without an argument read, of the frame that called (the nearest
@@ -1072,13 +1125,14 @@ Ref function_locals(const Code& code, At at) {
 }  // namespace
 Ref frame_locals(const char* asked) {
     detail::FrameRecord* f = detail::current_frame();
-    if (f == nullptr) throw NotImplemented(std::string(asked) + " outside any frame");
+    if (f == nullptr) return without_frame(asked);
     if (f->comprehensions > 0)                   // _PyFrame_HasHiddenLocals: the comprehension's variables are the frame's, for as long as it runs
         throw NotImplemented(std::string(asked) + " inside a list, set or dict comprehension (its variables are the frame's around it, PEP 709)");
     const Code& code = *f->code;
     if ((code.flags & 0x1) == 0) {               // not CO_OPTIMIZED: frame->f_locals as it is
-        if (!f->ns.is_unset()) return Ref::share(f->ns);
-        return Ref::share(Obj::of(f->module->locals != nullptr ? f->module->locals : f->module->dict));
+        Obj ns = f->ns;
+        if (ns.is_unset()) ns = Obj::of(f->module->locals != nullptr ? f->module->locals : f->module->dict);
+        return Ref::share(ns);
     }
     return function_locals(code, [f](int slot) { return f->slots == nullptr ? Obj{} : f->slots[slot]->get(); });
 }
@@ -1637,11 +1691,12 @@ Ref sys_unraisablehook(Obj, Args a) {             // sys_unraisablehook: the def
     write_unraisable(items[0], items[1], items[2], items[3], items[4]);
     return none_ref();
 }
+Ref display_invalid_exception(Obj value);
 Ref sys_excepthook(Obj, Args a) {                 // sys_excepthook_impl: PyErr_Display on stderr, for an exception with its traceback
     clinic(a, "excepthook", "sys.excepthook", 3, 3);
     Obj value = a.pos(1);
     if (!is_kind(value, Kind::Instance) || !is_subclass(type_of(value), exception_class("BaseException")))
-        throw NotImplemented("sys.excepthook with a value that is no exception instance");
+        return display_invalid_exception(value);
     Obj tb = a.pos(2);                           // _PyErr_Display: a traceback given for a value that has none becomes the value's
     if (is_kind(tb, Kind::Traceback) && traceback_of(value).is_unset()) set_exception_field(value, "__traceback__", tb);
     print_traceback(value);
@@ -2015,11 +2070,16 @@ Ref i_bella_caller_module(Obj, Args) {
     return name.is_unset() ? none_ref() : Ref::share(name);
 }
 namespace {
+[[noreturn, gnu::cold, gnu::noinline]] void frame_module_arguments(Args a) {
+    if (a.npos + a.nkw > 1)
+        raise_new("TypeError", std::string("_getframemodulename() takes at most 1 ") + (a.npos ? "" : "keyword ") +
+                               "argument (" + std::to_string(a.npos + a.nkw) + " given)");
+    unexpected_keyword("_getframemodulename()", a.kwnames[0], {"depth"});
+}
 Ref sys_getframemodulename(Obj, Args a) {         // sys__getframemodulename_impl: the function's __module__ at that depth
-    std::vector<Obj> given;
-    if (a.npos > 1 || a.npos + a.nkw > 1) raise_new("TypeError", "_getframemodulename() takes at most 1 argument (" + std::to_string(a.npos + a.nkw) + " given)");
+    if (a.npos + a.nkw > 1) frame_module_arguments(a);
     Obj depth_arg = a.npos == 1 ? a.pos(0) : a.nkw == 1 ? a.kw(0) : Obj::small(0);
-    if (a.nkw == 1 && a.kwnames[0]->text != "depth") throw NotImplemented("_getframemodulename() with an unexpected keyword argument (the suggestion in its message)");
+    if (a.nkw == 1 && a.kwnames[0]->text != "depth") frame_module_arguments(a);
     std::int64_t depth = clipped_index(depth_arg);
     detail::FrameRecord* f = detail::current_frame();
     while (f != nullptr && !f->code->shown) f = f->caller;
@@ -2479,8 +2539,6 @@ std::unordered_map<std::string, Module*>& native_modules() {
 // ---- names CPython has and the runtime lacks yet ----
 #include "cpython_names.inc"
 
-// the table knows a built-in type by its tp_name, which is the runtime's name for it
-std::string_view table_name(const ClassObject* c) { return c->name; }
 namespace {
 // data_descriptor_names needs the whole run beginning with "scope:" (RL-1084).
 struct ScopeHash {
@@ -2547,10 +2605,6 @@ const CPythonName* cpython_find(std::string_view scope, std::string_view name) {
         slot = (slot + 1) % NameIndex::capacity;
     }
     return nullptr;
-}
-std::unordered_set<const ClassObject*>& prelude_classes() {     // the prelude's builtins (property, ...)
-    static std::unordered_set<const ClassObject*> classes;
-    return classes;
 }
 // Names CPython has that the runtime leaves out by a registered difference or an exclusion, not for want of work: the stop
 // says which entry (docs/deviations.toml, spec section 4), where any other absent name says "not yet". Sorted by key, as
@@ -2622,10 +2676,16 @@ static_assert(std::ranges::is_sorted(ABSENT_BY_ENTRY, {}, &AbsentByEntry::key));
 std::string absent_name(std::string_view scope, std::string_view name) {
     return std::string(scope).append(".").append(name).append(" (").append(absent_why(scope, name)).append(")");
 }
+// Only reached when the class lacks a name in its original table. Deleting
+// an entry, even an omitted one or its replacement, lets lookup continue.
+[[gnu::cold]] void refuse_omission(const ClassObject* c, const Str* name) {
+    if (!c->writable_native || active_native_omission(c, name->text))
+        throw NotImplemented(absent_name(c->table_key, name->text));
+}
 void refuse_in(const std::vector<ClassObject*>& mro, const Str* name) {
     for (const ClassObject* c : mro) {
-        if ((!c->heap_type || prelude_classes().contains(c)) && cpython_has(table_name(c), name->text))
-            throw NotImplemented(absent_name(c->name, name->text));
+        if ((!c->heap_type || c->prelude_class) && cpython_has(c->table_key, name->text))
+            refuse_omission(c, name);
         if (c->heap_type)                        // a class of the import system's two modules: its own names are the table's too
             if (std::string scope = bootstrap_class_scope(c); !scope.empty() && cpython_has(scope, name->text))
                 throw NotImplemented(absent_name(scope, name->text));
@@ -2664,12 +2724,12 @@ Obj cpython_doc(std::string_view name) {
 }
 
 std::optional<std::string_view> cpython_type_text(std::string_view scope, const ClassObject* c) {
-    const CPythonName* e = cpython_find(scope, table_name(c));
+    const CPythonName* e = cpython_find(scope, c->table_key);
     if (e == nullptr) return std::nullopt;
     return e->kind;
 }
 std::optional<std::int64_t> cpython_type_number(std::string_view scope, const ClassObject* c) {
-    const CPythonName* e = cpython_find(scope, table_name(c));
+    const CPythonName* e = cpython_find(scope, c->table_key);
     if (e == nullptr) return std::nullopt;
     std::int64_t value = 0;
     std::from_chars(e->kind.data(), e->kind.data() + e->kind.size(), value);
@@ -2705,8 +2765,9 @@ void allocated_state(const ClassObject* cls, Obj made) {
         if (auto found = allocated_states().find(*k); found != allocated_states().end()) invoke(found->second.get(), {made});
 }
 void note_prelude_class(const ClassObject* c) {
-    prelude_classes().insert(c);
     auto* cls = const_cast<ClassObject*>(c);
+    cls->prelude_class = true;
+    cls->table_key = cls->name;
     cls->flags |= IMMORTAL;                      // a C type's: never let go of (the runtime keeps some by their address)
     // a type of CPython's has its own tp_new or its base's, never slot_tp_new: what its class statement noted of the __new__ it
     // was written with (as of a class of the program's, which it looked like until now) does not hold for it (RL-810, RL-841)
@@ -2774,7 +2835,7 @@ void note_prelude_class(const ClassObject* c) {
         if (name_arg(*m)->text == derived) cls->del_attr(module);
     }
 }
-bool is_prelude_class(const ClassObject* c) { return prelude_classes().contains(c); }   // one the prelude writes for C (ops.cpp)
+bool is_prelude_class(const ClassObject* c) { return c->prelude_class; }   // one the prelude writes for C (ops.cpp)
 std::vector<std::string_view> cpython_names_of(std::string_view scope) {   // its rows, in the table's order
     std::string prefix = std::string(scope) + ":";
     std::vector<std::string_view> out;
@@ -2814,11 +2875,11 @@ void order_as_cpython(Module* m, std::string_view module) {
 // A name found on a later class of the MRO that an earlier built-in type has its own of in CPython:
 // a base's method would be the wrong answer (`(5).__lt__` is not object's), so it is refused (RL-310).
 void refuse_shadowed(const std::vector<ClassObject*>& mro, std::size_t from, const Str* name) {
-    for (std::size_t i = from; i < mro.size(); ++i) {
-        const ClassObject* c = mro[i];
+    for (auto it = mro.begin() + from, end = mro.end(); it != end; ++it) {
+        const ClassObject* c = *it;
         if (c->attrs.contains(name)) return;
-        if ((!c->heap_type || prelude_classes().contains(c)) && cpython_has(table_name(c), name->text))
-            throw NotImplemented(absent_name(c->name, name->text));
+        if ((!c->heap_type || c->prelude_class) && cpython_has(c->table_key, name->text))
+            refuse_omission(c, name);
     }
 }
 // A native module's names once it was filled. One of them that is absent later is one the program deleted, by `del`, delattr or
@@ -2869,27 +2930,18 @@ void refuse_absent_store(const Module* m, const Str* name) {
 // its type's C has as a member or a getset the class lacks (`functools.partial`'s `__vectorcalloffset__` was stored and
 // kept, where CPython says "readonly attribute"; review F48 follow-up, RL-1108)
 namespace {
-// The member and getset descriptors CPython's table gives a C type, by the class: its run of the table, filtered once and kept
-// with the name it was found under, so a class whose __name__ the program sets (ast's nodes allow it) is looked up again under
-// the new one. Every store of an attribute the instance's type lacks asks, and a search of the table by the scope's text at
-// each was 6 per cent of the methods row (the batch of docs/phase2-work-list.md, 2026-12-05). The classes asked about are
-// static or immortal, so a class's address names it for the program's life.
-struct DataDescriptors {
-    std::string name;
-    std::vector<std::string_view> names;
-};
+// The member and getset descriptors of an immortal C type never change tables.
+// Filter its run once, even when the program later assigns __name__.
 const std::vector<std::string_view>& data_descriptor_names(const ClassObject* c) {
-    static std::unordered_map<const ClassObject*, DataDescriptors> found;
+    static std::unordered_map<const ClassObject*, std::vector<std::string_view>> found;
     auto [it, made] = found.try_emplace(c);
-    DataDescriptors& d = it->second;
-    if (made || d.name != c->name) {
-        d.name = c->name;
-        d.names.clear();
-        std::string_view scope = table_name(c);
+    auto& names = it->second;
+    if (made) {
+        std::string_view scope = c->table_key;
         for (const CPythonName& e : scope_entries(scope))
-            if (e.kind == "member_descriptor" || e.kind == "getset_descriptor") d.names.push_back(e.key.substr(scope.size() + 1));
+            if (e.kind == "member_descriptor" || e.kind == "getset_descriptor") names.push_back(e.key.substr(scope.size() + 1));
     }
-    return d.names;
+    return names;
 }
 }  // namespace
 void refuse_absent_data_descriptor(Obj obj, const Str* name) {
@@ -2897,16 +2949,16 @@ void refuse_absent_data_descriptor(Obj obj, const Str* name) {
         if (c->heap_type && !(c->flags & IMMORTAL)) continue;
         if (!c_type(c)) continue;                // cpython_attribute_kind's test: a program's class named after a built-in is not it
         for (std::string_view n : data_descriptor_names(c))
-            if (n == name->text) throw NotImplemented(absent_name(c->name, name->text));
+            if (n == name->text) refuse_omission(c, name);
     }
 }
 std::string_view cpython_attribute_kind(const ClassObject* owner, std::string_view name) {
     if (!c_type(owner)) return {};               // a program's class named after a built-in is not that built-in
-    const CPythonName* e = cpython_find(table_name(owner), name);
+    const CPythonName* e = cpython_find(owner->table_key, name);
     return e != nullptr ? e->kind : std::string_view{};
 }
 bool presents_as_builtin(Obj f) { return is_kind(f, Kind::PyFunction) && f.object()->cls == types().builtin; }
-bool c_type(const ClassObject* c) { return !c->heap_type || prelude_classes().contains(c); }
+bool c_type(const ClassObject* c) { return !c->heap_type || c->prelude_class; }
 bool immutable_type(const ClassObject* c) {      // Py_TPFLAGS_IMMUTABLETYPE: every static type, and a type of CPython's whose flags say so (ast's node classes do not)
     if (!c_type(c)) return false;
     auto flags = cpython_type_number("flags", c);
@@ -4405,10 +4457,68 @@ void print_plain(ErrSink& err, Obj value, std::unordered_set<const Object*>& see
 // write_unraisable_exc_file tries to import traceback._print_exception_bltin. A None entry
 // halts the import (_find_and_load). After finalize_modules disables the finders, only
 // a cached module can still be imported (_find_spec).
+bool traceback_can_load() {
+    return !shutting_down() && dict_get(native_module_named("sys")->dict, Obj::of(BELLA_NAME("meta_path"))) != None();
+}
 bool traceback_available() {
     Obj module = dict_get(sys_modules(), Obj::of(BELLA_NAME("traceback")));
     if (!module.is_unset()) return module != None();
-    return !shutting_down() && dict_get(native_module_named("sys")->dict, Obj::of(BELLA_NAME("meta_path"))) != None();
+    return traceback_can_load();
+}
+// _PyErr_Display tries traceback._print_exception_bltin(value) first. Use the
+// program's module when supplied or compiled in, including import's __spec__ check.
+[[gnu::cold]] bool try_invalid_printer(Obj file, Obj value) {
+    Ref module = import_display_traceback();
+    if (!module.get().is_unset()) {
+        Ref printer = getattr(module.get(), BELLA_NAME("_print_exception_bltin"));
+        module = Ref{};                          // PyImport_ImportModuleAttr releases it before the call
+        if (!is_callable(printer.get())) return false;
+        Ref result = invoke(printer.get(), {value});
+        printer = Ref{};                         // before the result, as in Python/pythonrun.c
+        return true;
+    }
+    // The runtime's own report when the program does not hold traceback.
+    // _parse_value_tb accepts None, otherwise it tests isinstance before formatting the error.
+    if (!traceback_can_load()) return false;
+    if (value == None()) {
+        write_object(str_new("NoneType: None\n").get(), file, true);
+        write_object(Obj::of(BELLA_NAME("")), file, true);   // TracebackException.print uses end=""
+        return true;
+    }
+    if (instance_of(value, Obj::of(exception_class("BaseException")))) {
+        getattr(value, BELLA_NAME("__traceback__"));
+        throw NotImplemented("sys.excepthook with a proxy for an exception that supplies a traceback");
+    }
+    Ref name = getattr(Obj::of(type_of(value)), BELLA_NAME("__name__"));
+    Ref word = object_format(name.get(), BELLA_NAME(""));
+    name = Ref{};                                // FORMAT_SIMPLE consumes its input before BUILD_STRING
+    return false;
+}
+[[gnu::cold, gnu::noinline]] Ref display_invalid_exception(Obj value) {
+    HoldLooks hold;
+    Obj file = std_stream("stderr");
+    if (file.is_unset())
+        throw NotImplemented("the report of an exception after sys.stderr was deleted (CPython writes the object's address and reference count to the C stream)");
+    if (file == None()) return none_ref();
+    Ref held = Ref::share(file);
+    try {
+        if (try_invalid_printer(file, value)) return none_ref();
+    } catch (const PyError&) {
+        // _PyErr_Display clears traceback's error.
+    }
+    try {
+        // print_exception_invalid_type: each PyFile_WriteString gets and releases its own writer.
+        write_object(str_new("TypeError: print_exception(): Exception expected for value, ").get(), file, true);
+        write_object(str_new(type_of(value)->name).get(), file, true);
+        write_object(str_new(" found\n").get(), file, true);
+    } catch (const PyError&) {
+        throw NotImplemented("the report of an exception when sys.stderr cannot be written (CPython writes the object's address and reference count to the C stream)");
+    }
+    try {
+        Ref result = invoke(getattr(file, BELLA_NAME("flush")).get(), {});
+    } catch (const PyError&) {
+    }
+    return none_ref();
 }
 // PyErr_Display. `chain` is false for the unraisable hook's own fallback, which prints the one exception
 template<bool try_traceback = true>
@@ -5036,8 +5146,6 @@ int run_program(int argc, char** argv, ModuleBody main_body, const char* main_fi
         std::setvbuf(stderr, nullptr, _IONBF, BUFSIZ);
     }
     bool interrupted = false;                    // _PyRuntime.signals.unhandled_keyboard_interrupt: the process ends by SIGINT
-    bool exited = false;                         // Py_Exit from inside the report: no look after the program
-    bool ran = false;                            // the program's first line was reached
     Module* main_module = nullptr;               // the program's __main__, once made
     Ref main_held;                               // _PyRun_SimpleFile's `main_module`: held while the program runs
     std::unordered_set<Module*> runtime_own;
@@ -5078,7 +5186,7 @@ int run_program(int argc, char** argv, ModuleBody main_body, const char* main_fi
             } else if (isinstance(failed.exc.get(), exception_class("SystemExit"))) {
                 status = exit_status(failed.exc.get());
                 interrupted = false;
-                exited = true;
+                running_main = false;           // Py_Exit from inside the report: no look after the program
                 return;
             }
             write_stderr("Error in sys.excepthook:\n");
@@ -5458,7 +5566,7 @@ int run_program(int argc, char** argv, ModuleBody main_body, const char* main_fi
             // pymain_check_signals before the program (Modules/main.c:737, Py_MakePendingCalls): a signal that came while the
             // runtime started. If its handler raises, that is reported below and the program is not run
             look_for_signals_now();
-            ran = true;
+            running_main = true;
             {   // pycore_init_builtins' interp->builtins_copy, which finalize_restore_builtins puts back at exit: the builtins as they
                 // were before init_set_builtins_open (no `open`) and before the import system named their module (C-9-13)
                 Ref copy = dict_copy(builtins_module()->dict);
@@ -5505,13 +5613,14 @@ int run_program(int argc, char** argv, ModuleBody main_body, const char* main_fi
         // pymain_check_signals again (Modules/main.c:757), however the program ended: a handler whose signal no look has met
         // yet runs now, with no frame (None), before threading's shutdown and atexit. What it raises is reported as an
         // uncaught exception is, and its status replaces the program's (SystemExit(9) is 9, anything else 1)
-        if (ran && !exited) {
+        if (running_main) {
             try {
                 look_for_signals_now();
             } catch (const PyError& e) {
                 report_uncaught(e);
             }
         }
+        running_main = false;                    // _PyInterpreterState_SetNotRunningMain, before pre-finalization
         // Py_FinalizeEx, on every way out of the program but a refusal. First make_pre_finalization_calls, while the
         // program is whole: threading._shutdown if threading is among sys.modules (wait_for_thread_shutdown; what it
         // raises is reported as ignored), then atexit's handlers (_PyAtExit_Call: the prelude's, there once atexit was

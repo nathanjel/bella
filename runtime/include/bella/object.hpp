@@ -1498,6 +1498,11 @@ struct ClassObject : Object {
     std::string name;
     std::string qualname;                        // __qualname__ (the name unless the class body set one)
     bool heap_type = false;                      // a class a program made (Py_TPFLAGS_HEAPTYPE)
+    bool prelude_class = false;                  // note_prelude_class: a class standing for a C type
+    bool writable_native = false;                // RefClass.writable_native: a C type whose own dict a program can change
+    // The collector's view of a C type written in Python: not tracked (no Py_TPFLAGS_HAVE_GC: the collection never walks its
+    // objects, and their counts of others are held from outside; RL-909, RL-911).
+    bool gc_untracked = false;
     std::vector<ClassObject*> bases;
     std::vector<ClassObject*> mro;               // C3, self first
     ClassObject* layout_base = nullptr;          // tp_base, kept once worked out as type_new keeps it: a class's bases do not
@@ -1610,10 +1615,7 @@ struct ClassObject : Object {
     std::uint32_t repeated_slots = 0;            // names its own __slots__ has more than once: CPython makes a cell for each, which
                                                  // nothing can reach and only the size test of the default pickling state sees (RL-591)
     bool final_type = false;                     // a built-in type a class cannot derive from (no Py_TPFLAGS_BASETYPE)
-    // The collector's view of a C type written in Python: not tracked (no Py_TPFLAGS_HAVE_GC: the collection never walks its
-    // objects, and their counts of others are held from outside), and the fields its tp_traverse does not visit (RL-909, RL-911)
-    bool gc_untracked = false;
-    std::vector<const Str*> untraversed;
+    std::vector<const Str*> untraversed;        // fields tp_traverse does not visit (RL-909, RL-911)
     // attrs as a dict, made when a program first asks for a view of __dict__ (class_dict) and kept
     // equal to attrs from then on; its counts are dropped first, so attrs decides when a value dies
     DictObject* dict_view = nullptr;
@@ -1647,7 +1649,13 @@ struct ClassObject : Object {
     // ht_slots: the names of its __slots__ as the program gave them, where one is an object of a str subclass's, sorted as
     // type_new sorts them and held to the class's dealloc, after its names (RL-939); plain strs need no holding
     Obj slot_names;
+    // RefClass.table_key. A C type's original tp_name, including any module prefix.
+    // Borrows name until the first rename (set_type_name); a class of the program's
+    // has no key. The prelude gives a type its final C name at registration.
+    std::string_view table_key;
     ClassObject() : Object(Kind::Class) { flags |= IMMORTAL; }
+    ClassObject(const std::string& initial, const std::vector<ClassObject*>& parents)
+        : Object(Kind::Class), name(initial), bases(parents) { flags |= IMMORTAL; }
 
     std::vector<const Str*> own_slot_names() const {
         std::vector<const Str*> out;
@@ -1718,7 +1726,8 @@ struct ClassObject : Object {
         for (ClassObject* c : mro) incref(c);
         for (auto it = old.rbegin(); it != old.rend(); ++it) decref(*it);
     }
-    void set_attr(const Str* n, Obj v) {
+    // Hold the old value until the caller has committed any change to the native omissions.
+    [[nodiscard]] Obj exchange_attr(const Str* n, Obj v) {
         Obj old = attrs.set(n, v);              // modified first (ClassAttrs)
         incref(v);
         if (dict_view != nullptr) {
@@ -1732,8 +1741,9 @@ struct ClassObject : Object {
                 throw;
             }
         }
-        decref(old);
+        return old;
     }
+    void set_attr(const Str* n, Obj v) { decref(exchange_attr(n, v)); }
     void del_attr(const Str* n) {
         if (!attrs.contains(n)) throw AttributeError(n->text);
         Obj old = attrs.pop(n);
@@ -1796,8 +1806,9 @@ inline ClassObject* builtin_class(const char* name) {
     auto it = made.find(key);
     if (it == made.end()) {
         auto c = std::make_unique<ClassObject>();
-        c->name = name;
-        c->qualname = name;                      // a built-in type's __qualname__ is its name
+        c->name = key;
+        c->qualname = key;
+        c->table_key = c->name;
         c->mro = {c.get()};
         it = made.emplace(std::string(key), std::move(c)).first;
     }
@@ -2005,15 +2016,15 @@ inline void lay_out_fields(ClassObject* c, const std::vector<ClassObject*>& orde
 
 // RefClass.__init__
 inline ClassObject* make_class(const ClassSpec& spec) {
-    auto* c = new ClassObject();
+    auto* c = new ClassObject(spec.name, spec.bases);
     if (!spec.static_type) {                     // counted: the creator's count (type_new returns a new reference)
         c->flags &= ~IMMORTAL;
         c->refs = 1;
+    } else {
+        c->qualname = spec.name;                 // a counted class gets its actual __qualname__ in type_new_builtin
+        c->table_key = c->name;
     }
     c->cls = BELLA_CLASS("type");
-    c->name = spec.name;
-    c->qualname = spec.name;
-    c->bases = spec.bases;
     c->mro = layout_order(c, spec.mro_hook);     // the layout's order; a class made for its metaclass's mro() has no MRO
     c->mro_hook = spec.mro_hook;                 // until the hook gives one (set_mro)
     if (!spec.mro_hook)

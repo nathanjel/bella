@@ -28,6 +28,16 @@ def expected(*, bella: bool) -> str:
                   "pattern TypeError class pattern must refer to a class",
                   "handler TypeError catching classes that do not inherit from BaseException is not allowed",
                   "register TypeError Invalid first argument to `register()`. empty is not a class or union type."])
+    first = "TypeError issubclass() arg 1 must be a class"
+    lines.extend(["walk-empty first first False", "walk-base first first True", "walk-indirect first first first True",
+                  f"walk-list first {first}", "walk-raises first LookupError first", "walk-hook hook True", "walk-blank False",
+                  "walk-bad-second first " + (SUBCLASS if bella else "second first False"), f"walk-bad-both first {first}",
+                  "walk-tuple-first first first first first True", "walk-union first first first first True",
+                  "walk-skip first first True", "walk-error first first bases LookupError bases", "walk-changing change change False",
+                  "walk-meta meta " + (SUBCLASS if bella else "second meta False"), "walk-target first meta first True",
+                  "walk-real-base first first meta True", f"meta-list meta {first}", f"target-list first meta {SUBCLASS}",
+                  "real-real True", f"masked missing {first}", "masked-base first first missing True",
+                  "cycle RecursionError"])
     return "\n".join(lines) + "\n"
 
 
@@ -40,10 +50,5 @@ def test_isinstance_issubclass_class_information(tmp_path: Path) -> None:
         if cmd != reference:
             # the evaluators call the host's built-in: the difference is the compiled program's alone (D-80)
             assert run(cmd) == (0, expected(bella=len(cmd) == 1), ""), cmd
-        # A non-class first argument with tuple bases still stops the compiled program.
         for arg, result in (("empty", "False"), ("base", "True")):
-            got = run([*cmd, arg])
-            if len(cmd) == 1:
-                assert got[0] == 70 and "not a class but has __bases__" in got[2], got
-            else:
-                assert got == (0, f"first {result}\n", ""), cmd
+            assert run([*cmd, arg]) == (0, f"first {result}\n", ""), cmd

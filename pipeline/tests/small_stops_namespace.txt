@@ -1,0 +1,7 @@
+# mypy: ignore-errors
+import sys
+
+if sys.argv[1] == "one_part":
+    import one_part  # noqa: F401
+else:
+    import many_parts  # noqa: F401

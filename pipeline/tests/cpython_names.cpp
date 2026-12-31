@@ -36,12 +36,13 @@ const CPythonName* reference(std::string_view scope, std::string_view name) {
 }  // namespace
 
 int main() {
-    // The two public views of cpython_find. type_text passes c.name verbatim and returns
+    // The two public views of cpython_find. type_text passes the table key verbatim and returns
     // the row's kind, including the distinction between an empty kind and a missing row.
     bella::ClassObject c;
+    c.name = "visible";
     auto check = [&](std::string_view scope, std::string_view name) {
         const CPythonName* expected = reference(scope, name);
-        c.name = name;
+        c.table_key = name;
         assert(bella::cpython_has(scope, name) == (expected != nullptr));
         auto text = bella::cpython_type_text(scope, &c);
         if (expected) assert(text && *text == expected->kind);
