@@ -109,6 +109,13 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, cast
 
+from refmodel import histories as histories
+from refmodel.histories import (
+    History as History, Fixture as Fixture, Result as Result, Transitions as Transitions,
+    check_publish as check_publish, decode_history as decode_history, encode_history as encode_history,
+)
+from refmodel.thread_last import check_last as check_last
+
 NO_VERSION = 0
 
 

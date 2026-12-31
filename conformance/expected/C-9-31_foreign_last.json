@@ -1,0 +1,12 @@
+{
+ "case": "C-9-31_foreign_last.py",
+ "clause": "C-9-31",
+ "spec": "section 9 (Finalisation and resources)",
+ "status": "P2+",
+ "source": "Last acyclic release, synchronous finalisation and weak reference callbacks",
+ "recorded_with": "3.15.2",
+ "authoritative": true,
+ "stdout": "['before', ('del', True), ('newer', True, True), ('older', True, True), 'successor', ('after', True)] False\n",
+ "stderr": "",
+ "exit_code": 0
+}
