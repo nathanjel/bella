@@ -5,10 +5,21 @@ directory goes when the test ends but the binary stayed, and over a thousand of 
 night of 2026-12-05. pipeline/build.py writes what it builds for a program outside the repository to the file named by
 BELLA_BUILD_NOTES (_note_scratch), which this fixture gives each test and reads after it: the binary's directory and the
 program's note. The repository's programs (the corpus, the targets) keep theirs, for the next leg to reuse; the shared
-units and the runtime stay. A module's or session's fixture is set up before this one, so what it builds is kept as before."""
+units and the runtime stay. A module's or session's fixture is set up before this one, so what it builds is kept as before.
+
+And an interrupt the run inherited ignored is taken again. A shell without job control starts a background job with
+SIGINT ignored (`make check &` in a script), CPython installs its handler only where it finds the signal at its default,
+and what is ignored stays ignored across exec: every program such a run's tests start, CPython's own included, would
+ignore the interrupt its test sends it (pipeline/tests/test_asyncio_runner.py::test_sigint waited out its limit so on
+2026-12-30). The run's own process takes CPython's handler below; a program it starts then finds the signal at its
+default, since exec resets a signal that is caught. SIGQUIT and SIGHUP stay as inherited: the tests that send them set
+their programs' dispositions themselves (pipeline/tests/test_signals.py, `_dispositions`), and a run under nohup is
+meant to outlive its terminal."""
 import os
 import shutil
+import signal
 import tempfile
+import threading
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -18,6 +29,9 @@ BUILD = Path(__file__).resolve().parent / "build" / "compiled"
 # the test suite's ad-hoc programs are no dialect programs: their builds have no types and the checker refuses none of them (the
 # author's answer of 2026-12-09 for C1, "Test-only switch"; pipeline/oracle.py); a test of the oracle clears it
 os.environ.setdefault("BELLA_ORACLE", "off")
+
+if threading.current_thread() is threading.main_thread() and signal.getsignal(signal.SIGINT) is signal.SIG_IGN:
+    signal.signal(signal.SIGINT, signal.default_int_handler)   # see the module's last paragraph
 
 
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
