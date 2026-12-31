@@ -4,8 +4,9 @@ import _warnings
 import sys
 from _warnings import _warnings_context  # type: ignore[attr-defined]  # pinned CPython 3.15.2 accelerator
 from collections.abc import Iterator
-from contextlib import contextmanager
 from typing import Any, SupportsIndex
+
+from pipeline.host import __builtins__ as __builtins__, contextlib
 
 # Capture before the program can rebind builtins. The parser's DeprecationWarning
 # for an invalid escape applies only to feature versions before 3.12.
@@ -83,7 +84,7 @@ class _CompileContext:
         return _py_warnings._global_context.copy()
 
 
-@contextmanager
+@contextlib.contextmanager
 def quiet_compile() -> Iterator[None]:
     """Suppress host compiler warnings without mutating filters, their version or the C fallback caches.
 

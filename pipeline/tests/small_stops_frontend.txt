@@ -1,0 +1,299 @@
+# mypy: ignore-errors
+import sys
+
+# An otherwise unused type parameter must not capture a hidden default argument.
+def choose[_default1](a=42, b=2, c=3, *, d=4, e=5):
+    match (11, 12):
+        case [_default2, *_default3]: pass
+    match {"k": 13, "other": 14}:
+        case {"k": _default4, **_default5}: pass
+    match 15:
+        case int() as _default6: pass
+    return a
+
+
+print("hygiene", choose())
+# No Name nodes for these captures. A collision hides the program's binding even
+# in a different scope from the generated helper.
+match (21, 22):
+    case [_default2, *_default3]: pass
+match {"k": 23, "other": 24}:
+    case {"k": _default4, **_default5}: pass
+match 25:
+    case int() as _default6: pass
+print("captures", choose.__code__.co_varnames, [globals().get("_default" + str(i)) for i in range(2, 7)])
+T = 53
+
+
+def mark(label, value):
+    print(label, value if isinstance(value, int) else type(value).__name__)
+    return value
+
+
+def decorator(label, value):
+    mark(label, value)
+
+    def apply(f):
+        print("apply", label, f.__defaults__, list(f.__kwdefaults__), f.__type_params__[0].__name__)
+        return f
+
+    return apply
+
+
+@decorator("outer", T)
+@decorator("inner", T)
+def f[T: mark("bound", int) = mark("default type", bool)](
+    a: mark("annotation", T) = mark("a", T), /, b=mark("b", T), *, c=mark("c", T), required, d=mark("d", T)
+):
+    return a, b, c, required, d, T
+
+
+p = f.__type_params__[0]
+print("defined", f(required=8)[:-1], f(required=8)[-1] is p)
+print("annotated", f.__annotations__["a"] is p)
+print("bound", p.__bound__ is int)
+print("default", p.__default__ is bool)
+
+
+def enclosing():
+    T = 71
+
+    @decorator("local", T)
+    def local[T](a=T, *, b=lambda: T):
+        return a, b()
+
+    T = 72
+    print("nested", local())
+
+
+enclosing()
+
+
+class Box[U]:
+    T = 61
+
+    @decorator("method", T)
+    def method[T](self, a=T, *, b=T):
+        return a, b
+
+    @decorator("async method", T)
+    async def later[T](self, a=T, *, b=T):
+        return a, b
+
+    def outer_parameter[V](self, a=U):
+        return a
+
+    plain = lambda a=T, *, b=T: (a, b)
+
+
+print("class", Box().method(), Box.later.__defaults__, Box.later.__kwdefaults__, Box.plain())
+print("outer parameter", Box().outer_parameter() is Box.__type_params__[0], "typing" in sys.modules)
+
+
+@decorator("async", T)
+async def later[T](a=T, *, b=T):
+    return a, b
+
+
+print("async", later.__defaults__, later.__kwdefaults__)
+
+
+class Base:
+    def value(self):
+        return 17
+
+
+class Derived(Base):
+    def save(receiver, /):
+        proxy = super()
+        del receiver
+        return proxy.value()
+
+    def branch(self, delete):
+        if delete:
+            del self
+            return -1
+        return super().value()
+
+    def conditional(self, delete):
+        if delete:
+            del self
+        return super().value()
+
+    def bare(self, delete):
+        if delete:
+            del self
+        proxy = super()
+        return proxy.value()
+
+    def rebind(self, other):
+        del self
+        self = other
+        proxy = super()
+        return proxy.__self__ is other
+
+    @classmethod
+    def saved_class(cls):
+        proxy = super()
+        del cls
+        return proxy.__self__ is Derived
+
+
+obj = Derived()
+print("saved", obj.save(), obj.saved_class())
+print("branch", obj.branch(False), obj.branch(True))
+print("conditional", obj.conditional(False), obj.bare(False))
+try:
+    obj.conditional(True)
+except Exception as exc:
+    print("optimized load", type(exc).__name__)
+print("rebind", obj.rebind(Derived()))
+
+
+def from_root():
+    from __builtins__ import x
+
+
+def root():
+    import __builtins__
+
+
+def dotted():
+    import __builtins__.x
+
+
+def from_dotted():
+    from __builtins__.x import y
+
+
+print("imports defined")
+for run in (from_root, root, dotted, from_dotted):
+    try:
+        run()
+    except ModuleNotFoundError as exc:
+        print(run.__name__, exc.name)
+
+
+original = globals()["__builtins__"]
+try:
+    from __builtins__ import x
+except ModuleNotFoundError as exc:
+    print("module from", exc.name)
+
+
+class Imports:
+    try:
+        from __builtins__ import x
+    except ModuleNotFoundError as exc:
+        print("class from", exc.name)
+    import builtins as __builtins__
+
+
+print("class binding", "__builtins__" in vars(Imports), original is globals()["__builtins__"])
+
+
+class Paths(Base):
+    def exit(self, delete):
+        if delete:
+            del self
+            return -1
+        proxy = super()
+        return proxy.value()
+
+    def rebound(self, other):
+        del self
+        self = other
+        saved = self
+        proxy = super()
+        return proxy.__self__ is saved
+
+    def captured_rebound(self, other):
+        def read():
+            return self
+
+        del self
+        self = other
+        proxy = super()
+        return proxy.__self__ is read() is other
+
+    def shadow(self):
+        def inner(self):
+            def erase():
+                nonlocal self
+                del self
+            erase()
+
+        def read():
+            return self
+
+        inner(None)
+        proxy = super()
+        del self
+        return proxy.value()
+
+    def nested(self):
+        def read(proxy=super()):
+            return proxy.value()
+
+        del self
+        return read()
+
+    def captured(self):
+        def get():
+            return self
+
+        proxy = super()
+        print("cell", proxy.__self__ is get())
+        del self
+        return proxy.value()
+
+    def repeat(__receiver, delete):
+        if delete:
+            del __receiver
+        first = super()
+        second = super()
+        return first.value(), second.value()
+
+    def default(self):
+        def read[T](a=super().value()):
+            return a
+        del self
+        return read()
+
+    def protected(self):
+        try:
+            proxy = super()
+        finally:
+            del self
+        return proxy.value()
+
+    def direct(self):
+        del self
+        return super().value
+
+
+paths = Paths()
+print("exit", paths.exit(False), paths.exit(True))
+print("combined store", paths.rebound(Paths()))
+print("cells", paths.captured_rebound(Paths()), paths.shadow())
+print("nested and captured", paths.nested(), paths.captured())
+print("repeat", paths.repeat(False), paths.protected(), paths.default())
+try:
+    paths.direct()
+except Exception as exc:
+    print("attribute", type(exc).__name__)
+
+
+def stamp(value):
+    def apply(fn):
+        print(fn.__qualname__, value, fn.__defaults__, fn.__kwdefaults__)
+        return fn
+    return apply
+
+
+# Run again with this branch taken to check the phase-1 stop on just the deleted path.
+if len(sys.argv) > 1:
+    try:
+        obj.bare(True)
+    except RuntimeError as exc:
+        print(type(exc).__name__)

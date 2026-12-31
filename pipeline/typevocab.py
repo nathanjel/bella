@@ -13,7 +13,6 @@ value's class's MRO by each class's module and qualified name, read through `typ
 program's runs. wf2 does not hold one program class below another (mypy did), as it holds containers leniently."""
 from __future__ import annotations
 
-import ast
 from sys import int_info
 from collections import defaultdict
 from collections.abc import Iterable
@@ -21,6 +20,7 @@ from dataclasses import dataclass
 from functools import lru_cache
 from typing import cast
 
+from pipeline.host import __builtins__ as __builtins__, ast
 from pipeline.quiet import quiet_compile
 
 OBJECT = "object"

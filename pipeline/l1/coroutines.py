@@ -13,6 +13,7 @@ import weakref
 from collections.abc import Iterator
 from typing import Any
 
+from pipeline.host import __builtins__ as __builtins__
 from pipeline.l1 import grammar as L
 
 enabled = False
@@ -227,7 +228,8 @@ def at_site(operation: Any) -> Any:
     return types.FunctionType(code, namespace)
 
 
-def store(mapping: Any, key: Any, value: Any) -> None: mapping[key] = value
+# Move value off the frame before STORE_SUBSCR can fail (RL-1929).
+def store(mapping: Any, key: Any, value: Any) -> None: mapping[key] = (value, (value := None))[0]
 
 
 def delete(mapping: Any, key: Any) -> None: del mapping[key]

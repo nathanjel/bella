@@ -7,19 +7,15 @@ it does not cover, naming it, so the gap is visible rather than approximated.
 from __future__ import annotations
 
 import __future__
-import ast
 from builtins import compile, exec  # the host's own, whatever a program stores in builtins
-import dataclasses
-import dis
 import itertools
 import sys
 import tomllib
-from pathlib import Path
 from types import CodeType
 from collections.abc import Iterator, Sequence
 from typing import Any
 
-
+from pipeline.host import Path, __builtins__ as __builtins__, ast, dataclasses, dis
 from pipeline.quiet import quiet_compile
 from pipeline.l1 import grammar as L
 from pipeline.l1.constants import constant_key
@@ -69,14 +65,17 @@ def _identifiers(tree: ast.AST) -> set[str]:
             out.add(node.id)
         elif isinstance(node, ast.arg):
             out.add(node.arg)
-        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef,
+                               ast.TypeVar, ast.TypeVarTuple, ast.ParamSpec)):
             out.add(node.name)
         elif isinstance(node, (ast.Global, ast.Nonlocal)):
             out.update(node.names)
         elif isinstance(node, ast.alias):
             out.add((node.asname or node.name).split(".")[0])
-        elif isinstance(node, ast.ExceptHandler) and node.name:
+        elif isinstance(node, (ast.ExceptHandler, ast.MatchAs, ast.MatchStar)) and node.name is not None:
             out.add(node.name)
+        elif isinstance(node, ast.MatchMapping) and node.rest is not None:
+            out.add(node.rest)
         elif isinstance(node, ast.keyword) and node.arg:
             out.add(node.arg)
     return out
@@ -144,7 +143,9 @@ class _BuiltinsBinding(ast.NodeVisitor):
             self.refuse(node, "importing a submodule named")
 
     def visit_ImportFrom(self, node: ast.ImportFrom) -> None:
-        if node.module is not None and self.NAME in node.module.split("."):
+        # An absolute import's first component has no parent package to write to.
+        # The alias visitor checks the name actually bound by the statement.
+        if node.module is not None and self.NAME in node.module.split(".")[0 if node.level else 1:]:
             self.refuse(node, "importing a submodule named")
         self.generic_visit(node)
 
@@ -823,10 +824,10 @@ def desugar_annotations(tree: ast.Module) -> ast.Module:
 class _TypeParams:
     """PEP 695 as 3.15.2 compiles it: a generic function, class or alias runs in a hidden scope
     "<generic parameters of NAME>" that binds its type parameters, transparent to qualnames,
-    able to see a class's namespace; the decorators are evaluated before it runs and applied
-    to what it returns, stored once. The parameters' bounds, constraints and defaults, and an
-    alias's value, are lazy thunks (annotation scopes). The objects themselves (TypeVar,
-    TypeVarTuple, ParamSpec, Generic[...], TypeAliasType) are made by the type_params,
+    able to see a class's namespace. Decorator expressions and then function defaults are
+    evaluated outside it. Decorators are applied to what it returns, stored once. The parameters'
+    bounds, constraints and defaults, and an alias's value, are lazy thunks (annotation scopes).
+    The objects (TypeVar, TypeVarTuple, ParamSpec, Generic[...], TypeAliasType) are made by the type_params,
     generic_class and typealias intrinsics from a text that names the thunks; a generic
     class gets Generic[...] after its bases and __type_params__ in its namespace."""
 
@@ -980,8 +981,24 @@ class _TypeParams:
 
     def scope(self, name: str, body: list[ast.stmt], decorators: list[ast.expr], node: ast.AST, in_class: bool,
               mangle_only: tuple[str, frozenset[str]] | None = None) -> list[ast.stmt]:
+        # codegen_function evaluates defaults before entering the annotation scope.
+        # Pass each value as a hidden argument, leaving the inner definition to build
+        # its defaults from those values. A required keyword-only slot stays empty.
+        defaults: list[ast.expr] = []
+        arguments: list[ast.arg] = []
+
+        def capture(expr: ast.expr) -> ast.Name:
+            name = _tmp("default")
+            arguments.append(ast.arg(arg=name))
+            defaults.append(expr)
+            return _copy_loc(ast.Name(id=name, ctx=ast.Load()), expr)
+
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            node.args.defaults = [capture(d) for d in node.args.defaults]
+            node.args.kw_defaults = [capture(d) if d is not None else None for d in node.args.kw_defaults]
+
         helper = ast.FunctionDef(name=f"<generic parameters of {name}>",
-                                 args=ast.arguments(posonlyargs=[], args=[], kwonlyargs=[], kw_defaults=[], defaults=[]),
+                                 args=ast.arguments(posonlyargs=arguments, args=[], kwonlyargs=[], kw_defaults=[], defaults=[]),
                                  body=body, decorator_list=[], returns=None, type_params=[])
         if mangle_only is not None:
             helper.bella_mangle_only = mangle_only  # type: ignore[attr-defined]  # a generic class (desugar-private-names)
@@ -989,7 +1006,7 @@ class _TypeParams:
         helper.bella_store = store  # type: ignore[attr-defined]
         helper.bella_transparent = True  # type: ignore[attr-defined]
         helper.bella_classdict = in_class  # type: ignore[attr-defined]
-        value: ast.expr = ast.Call(func=ast.Name(id=store, ctx=ast.Load()), args=[], keywords=[])
+        value: ast.expr = ast.Call(func=ast.Name(id=store, ctx=ast.Load()), args=defaults, keywords=[])
         for d in reversed(decorators):
             value = ast.copy_location(ast.Call(func=d, args=[value], keywords=[]), d)   # CALL at the decorator's line (E1)
         out: list[ast.stmt] = [helper, ast.Assign(targets=[ast.Name(id=name, ctx=ast.Store())], value=value),
@@ -1007,11 +1024,11 @@ def _assign_tuple(names: list[str], value: ast.expr) -> ast.stmt:
     produces=frozenset({Fact.NO_TYPE_PARAMS}),
     obligations=(
         Obligation("wf", "no type parameter list or type alias statement remains"),
-        Obligation("semantics", "the generic scope as 3.15.2 compiles it: decorators first, type parameters with lazy bounds, constraints and defaults, Generic[...] after a class's bases, __type_params__ set, an alias's value lazy"),
+        Obligation("semantics", "the generic scope as 3.15.2 compiles it: decorators then function defaults outside, type parameters with lazy bounds, constraints and defaults, Generic[...] after a class's bases, __type_params__ set, an alias's value lazy"),
         Obligation("terminates", "one rewrite per generic definition or alias"),
     ),
     discharge=Discharge.TESTED, status="tested",
-    evidence=("pipeline/tests/test_l1_annotations.py", "conformance/cases/C-3-24", "conformance/cases/C-3-25", "make eval1-corpus", "make targets-eval1", "make compiled-corpus"),
+    evidence=("pipeline/tests/test_l1_annotations.py", "conformance/cases/C-3-24", "conformance/cases/C-3-25", "conformance/cases/C-3-142", "make eval1-corpus", "make targets-eval1", "make compiled-corpus"),
 ))
 def desugar_type_params(tree: ast.Module) -> ast.Module:
     return ast.fix_missing_locations(_TypeParams().run(tree))
@@ -1284,6 +1301,80 @@ def _needs_classdict(cls: ast.ClassDef, future: bool) -> bool:
     return walk(cls.body)
 
 
+_DELETED_SUPER = "super() after deletion of the first argument"
+
+
+def _nested_deletes_cell(code: CodeType, name: str) -> bool:
+    """Follow only scopes closing over this cell. A nested parameter of the same
+    name starts a different binding, even if it too is captured and deleted."""
+    for child in code.co_consts:
+        if isinstance(child, CodeType) and name in child.co_freevars:
+            if any(i.opname == "DELETE_DEREF" and i.argval == name for i in dis.get_instructions(child)):
+                return True
+            if _nested_deletes_cell(child, name):
+                return True
+    return False
+
+
+def _mark_deleted_super(tree: ast.AST, code: CodeType) -> None:
+    """RL-319 concerns a bare call. CPython's LOAD_SUPER_ATTR already loads the
+    argument itself and raises the same UnboundLocalError as our explicit load.
+    Follow the pin's branches to each actual CALL, including copies in finally.
+    Slot zero can also be deleted through a nested function's nonlocal."""
+    todo = [code]
+    while todo:
+        c = todo.pop()
+        todo.extend(k for k in c.co_consts if isinstance(k, CodeType))
+        if not c.co_argcount or "super" not in (*c.co_names, *c.co_freevars, *c.co_cellvars, *c.co_varnames):
+            continue
+        first = c.co_varnames[0]
+        listing = dis.Bytecode(c)
+        ops = {i.offset: i for i in listing}
+        deletes = {i.offset for i in ops.values() if i.opname in ("DELETE_FAST", "DELETE_DEREF") and i.argval == first}
+        nested_delete = first in c.co_cellvars and _nested_deletes_cell(c, first)
+        if not deletes and not nested_delete:
+            continue
+        stores = {i.offset for i in ops.values()
+                  if (i.opname in ("STORE_FAST", "STORE_DEREF") and i.argval == first)
+                  or (i.opname == "STORE_FAST_LOAD_FAST" and i.argval[0] == first)
+                  or (i.opname == "STORE_FAST_STORE_FAST" and first in i.argval)}
+        calls: dict[object, set[bool]] = {}
+        pending = [(0, False)]
+        seen: set[tuple[int, bool]] = set()
+        while pending:
+            offset, deleted = pending.pop()
+            if (offset, deleted) in seen or offset not in ops:
+                continue
+            seen.add((offset, deleted))
+            op = ops[offset]
+            if op.opname == "CALL" and op.arg == 0:
+                calls.setdefault(op.positions, set()).add(deleted)
+            for entry in listing.exception_entries:  # type: ignore[attr-defined]  # dis has it, typeshed not
+                if entry.start <= offset < entry.end:
+                    pending.append((entry.target, deleted))
+            if offset in deletes:
+                deleted = True
+            elif offset in stores:
+                deleted = False
+            if op.jump_target is not None:
+                pending.append((op.jump_target, deleted))
+            if op.opname not in _STRAIGHT_LINE_ENDS:
+                pending.append((op.end_offset, deleted))
+        for node in ast.walk(tree):
+            if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "super"
+                    and not node.args and not node.keywords):
+                continue
+            states = calls.get((node.lineno, node.end_lineno, node.col_offset, node.end_col_offset))
+            # Local control flow cannot prove the cell live across calls to a
+            # nested eraser. Keep RL-319 for bare calls in that scope.
+            if states and (nested_delete or True in states):
+                # A definite deletion is still a build stop. For a conditional deletion
+                # of a plain local with no other writes we can guard just this call.
+                if False not in states or first in c.co_cellvars or stores:
+                    raise L.Unsupported(_DELETED_SUPER)
+                node.bella_check_first = {ops[d].positions for d in deletes}  # type: ignore[attr-defined]
+
+
 class _ClassBodies:
     """Records CPython's qualname on every definition and lambda (compiler_set_qualname), and
     makes each class body explicit, as CPython's compiler does: it starts by storing
@@ -1298,6 +1389,7 @@ class _ClassBodies:
         self.future = future                 # PEP 563
         # (kind, qualname, names declared global there, first positional parameter, in a class)
         self.stack: list[tuple[str, str, frozenset[str], str | None, bool]] = [("module", "", frozenset(), None, False)]
+        self.deleted: dict[int, tuple[str, set[object]]] = {}  # function depth -> flag and deletion positions
         self.module_generic = 0              # inside a module-level generic scope, at this depth of the stack (0: not)
 
     def qualname(self, name: str) -> str:
@@ -1352,6 +1444,13 @@ class _ClassBodies:
             ln = n
             cell: ast.expr = _intrinsic("classcell") if in_class else _intrinsic("missing")
             arg: ast.expr = ast.Name(id=first, ctx=ast.Load()) if first else _intrinsic("missing")
+            if positions := getattr(n, "bella_check_first", None):
+                depth = len(self.stack)
+                if depth not in self.deleted:
+                    self.deleted[depth] = _tmp("deleted"), positions.copy()
+                flag, _ = self.deleted[depth]
+                # The existing P-1 refusal intrinsic stops without raising a catchable exception.
+                arg = ast.IfExp(ast.Name(flag, ast.Load()), _call("refuse_async", ast.Constant(_DELETED_SUPER)), arg)
             return ast.fix_missing_locations(_copy_loc(ast.Call(func=_intrinsic("super"), args=[
                 _copy_loc(ast.Name(id="super", ctx=ast.Load()), ln), _copy_loc(cell, ln), _copy_loc(arg, ln)],
                 keywords=[]), ln))
@@ -1382,16 +1481,33 @@ class _ClassBodies:
         globals_, _ = declarations(f.body)
         params = [*f.args.posonlyargs, *f.args.args]
         own = list(_own_scope(f.body))
-        calls_super = any(isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == "super" and not n.args and not n.keywords for n in own)
-        if calls_super and params and any(isinstance(n, ast.Name) and n.id == params[0].arg and isinstance(n.ctx, ast.Del) for n in own):
-            # CPython's RuntimeError reads the frame's first slot; a load of it here would raise UnboundLocalError
-            raise L.Unsupported("super() in a function that deletes its first argument")
         # a function binding __class__ itself has no such free variable: super() finds no cell
         binds_class = any(a.arg == "__class__" for a in (*params, *f.args.kwonlyargs, f.args.vararg, f.args.kwarg) if a is not None) or \
             any(isinstance(n, ast.Name) and n.id == "__class__" and not isinstance(n.ctx, ast.Load) for n in own)
         in_class = (self.stack[-1][4] or self.stack[-1][0] == "class") and not binds_class
         self.stack.append(("function", f.bella_qualname, frozenset(globals_), params[0].arg if params else None, in_class))  # type: ignore[union-attr]
         f.body = self.block(f.body)
+        conditional = self.deleted.pop(len(self.stack), None)
+        if conditional is not None:
+            flag, targets = conditional
+
+            # Only simple deletions have one point at which the flag can be set.
+            def mark(value: bool, at: ast.stmt) -> ast.stmt:
+                return ast.fix_missing_locations(_copy_loc(ast.Assign([ast.Name(flag, ast.Store())], ast.Constant(value)), at))
+
+            class MarkDeletes(ast.NodeTransformer):
+                def visit_Delete(self, node: ast.Delete) -> ast.stmt | list[ast.stmt]:
+                    target = node.targets[0]
+                    at = (target.lineno, target.end_lineno, target.col_offset, target.end_col_offset)
+                    if len(node.targets) == 1 and isinstance(target, ast.Name) and at in targets:
+                        targets.remove(at)
+                        return [node, mark(True, node)]
+                    return node
+
+            MarkDeletes().visit(f)
+            if targets:
+                raise L.Unsupported(_DELETED_SUPER)
+            f.body.insert(int(_docstring(f.body) is not None), mark(False, f))
         self.stack.pop()
         return f
 
@@ -1456,7 +1572,7 @@ class _ClassBodies:
         Obligation("terminates", "one rewrite per class and per super() call"),
     ),
     discharge=Discharge.TESTED, status="tested",
-    evidence=("pipeline/tests/test_l1_classes.py", "conformance/cases/C-3-27", "make eval1-corpus", "make targets-eval1", "make compiled-corpus"),
+    evidence=("pipeline/tests/test_l1_classes.py", "pipeline/tests/test_small_stops_frontend.py", "conformance/cases/C-3-27", "make eval1-corpus", "make targets-eval1", "make compiled-corpus"),
 ))
 def desugar_class_body(tree: ast.Module) -> ast.Module:
     return ast.fix_missing_locations(_ClassBodies("annotations" in getattr(tree, "bella_future", ())).run(tree))
@@ -3252,11 +3368,12 @@ def check_compile(tree: ast.Module | ast.Expression | ast.Interactive, filename:
     a class pattern, ...), raised as the SyntaxError CPython raises (review 2026-11-02, G6 2.4.3,
     2.6.2, 2.7.2, 2.7.3). The host is the pinned interpreter (check_host_grammar), so "what does
     CPython reject?" is answered by asking it. The parsed tree is compiled, before any pass
-    rewrites it; the code is read once more (mark_looking_breaks) and dropped; the parser's
+    rewrites it; the code is read for _mark_deleted_super and mark_looking_breaks and dropped; the parser's
     warnings were already given by ast.parse, and the compiler's are not repeated here."""
     flags = _future_flags(inherit_future)
     with quiet_compile():
         code: CodeType = compile(tree, filename, mode, flags=flags, dont_inherit=True)
+    _mark_deleted_super(tree, code)
     return code
 
 
@@ -3353,13 +3470,15 @@ _STRAIGHT_LINE_ENDS = frozenset({"JUMP_FORWARD", "JUMP_BACKWARD", "JUMP_BACKWARD
                                  "RERAISE"})
 
 
+_GRAMMAR = tomllib.loads((Path(__file__).resolve().parents[2] / "bella.toml").read_text(encoding="utf-8"))["reference"]["grammar"]
+
+
 def check_host_grammar() -> None:
     """L0 is the host interpreter's own ast, so the host's minor version *is* the accepted grammar.
     The three settings stay distinct -- host interpreter (pyproject), semantic reference
     (bella.toml [reference].python), accepted grammar ([reference].grammar) -- and this is the one
     place their coupling is enforced (review 2026-11-01, astra-low-02, gate step 1)."""
-    pinned = tomllib.loads((Path(__file__).resolve().parents[2] / "bella.toml").read_text(encoding="utf-8"))
-    grammar = str(pinned["reference"]["grammar"])
+    grammar = str(_GRAMMAR)
     host = f"{sys.version_info.major}.{sys.version_info.minor}"
     if host != grammar:
         raise RuntimeError(f"the frontend parses with the host ast: host Python {host} != bella.toml grammar {grammar}")

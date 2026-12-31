@@ -1,0 +1,39 @@
+class Value:
+    def __init__(self, label):
+        self.label = label
+    def __del__(self):
+        print('drop', self.label)
+
+class Items:
+    def __iter__(self):
+        return self
+    def __next__(self):
+        return Value('for')
+
+box = (0,)
+kept = []
+try:
+    for box[0] in Items():
+        pass
+except TypeError as exc:
+    kept.append(exc)
+    print('handler for')
+
+ROWS
+print('retained', len(kept))
+kept.clear()
+print('done')
+
+class Groups(Items):
+    def __next__(self):
+        return Value(0), Value(1), Value(2), Value(3), Value(4)
+
+try:
+    for box[0], *a, b, c in Groups():
+        pass
+except TypeError:
+    print('handler group')
+try:
+    (box[0], *a, b, c), d = (Value(0), Value(1), Value(2), Value(3), Value(4)), Value(5)
+except TypeError:
+    print('handler nested')

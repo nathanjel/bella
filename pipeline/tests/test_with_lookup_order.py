@@ -51,7 +51,7 @@ TAIL = {
 }
 
 
-def expected(side: int, *, eval1: bool = False) -> list[str]:
+def expected(side: int) -> list[str]:
     out = ["plain 7"]
     places = ("class", "instance", "missing", "raises", "retains")
     for statement in ("sync", "async"):
@@ -71,11 +71,7 @@ def expected(side: int, *, eval1: bool = False) -> list[str]:
                 else:
                     events = f"{a} -value1 {b} -value2 {end}"
             else:
-                tail = TAIL[mode]
-                # Pre-existing in eval1 only. A failed tuple item store holds the value through the handler.
-                if mode == "bad-target" and eval1:
-                    tail = "-enter exit TypeError -exit TypeError -value"
-                events = f"make {GET[side]} -manager enter {tail}"
+                events = f"make {GET[side]} -manager enter {TAIL[mode]}"
             out.append(f"{statement} {mode} class class {events} end")
     return out
 
@@ -136,8 +132,8 @@ def program() -> str:
     return "\n".join(path.read_text() for path in paths)
 
 
-def output(side: int, *, eval1: bool = False) -> tuple[int, str, str]:
-    lines = expected(side, eval1=eval1) + lookup_lines(side) + handle_lines(side)
+def output(side: int) -> tuple[int, str, str]:
+    lines = expected(side) + lookup_lines(side) + handle_lines(side)
     return 0, "\n".join(lines) + "\n", ""
 
 
@@ -147,6 +143,6 @@ def test_with_lookup_order(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> N
     source.write_text(program())
     assert run([*PY, str(source)]) == output(0)
     first, second, compiled = legs(source)
-    assert run(first) == output(1, eval1=True)
+    assert run(first) == output(1)
     assert run(second) == output(1)
     assert run(compiled) == output(1)

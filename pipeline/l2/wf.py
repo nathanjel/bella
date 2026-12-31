@@ -22,8 +22,9 @@ proof, backwards from the load to the stores or parameters that supply it (`_Che
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field, is_dataclass
+from dataclasses import dataclass, field
 
+from pipeline.host import __builtins__ as __builtins__, is_dataclass
 from pipeline.l2 import grammar as G
 from pipeline.l2.resolve import moved_on_use
 from pipeline.typevocab import parse, subtype, well_formed

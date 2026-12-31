@@ -31,9 +31,9 @@ import os
 import sys
 import types
 from collections.abc import Sequence
-from pathlib import Path
 from typing import Any
 
+from pipeline.host import Path, __builtins__ as __builtins__
 from pipeline.l1 import coroutines, grammar as L
 from pipeline.l1.frontend import lower
 from pipeline.l1.grammar import DialectError, Refused, Unsupported
@@ -63,6 +63,25 @@ def lower_file(path: Path, library: bool, typed: list[Typed] | None = None) -> L
     return module
 
 
+class _LowerSource(Exception):
+    pass
+
+
+class _ProgramLoader(importlib.machinery.SourceFileLoader):
+    """Keep importlib's cache checks and the program's compile/exec hooks.
+
+    On a cache miss the frontend does the normal source compilation itself.
+    Letting importlib compile it too would double the parser's warnings.
+    """
+    custom_compile = False
+
+    def source_to_code(self, *args: Any, **kwargs: Any) -> types.CodeType:  # type: ignore[override]  # instance method on 3.15
+        self.custom_compile = vars(builtins).get("compile") is not compile
+        if not self.custom_compile and vars(builtins).get("exec") is exec:
+            raise _LowerSource
+        return super().source_to_code(*args, **kwargs)
+
+
 def eval1_loader(system: ModuleSystem, fullname: str, path: Path) -> importlib.machinery.SourceFileLoader:
     """CPython's own loader for a source file, as the path finder makes it (so the module's
     __loader__ and __spec__.loader are what a program sees under CPython: its type, name and
@@ -71,7 +90,30 @@ def eval1_loader(system: ModuleSystem, fullname: str, path: Path) -> importlib.m
     loader = importlib.machinery.SourceFileLoader(fullname, str(path))
 
     def exec_module(module: types.ModuleType) -> None:
-        lowered = system.lowered(path)
+        lowered: L.Module | None = None
+        if system.mode == "program":
+            reader = _ProgramLoader(fullname, str(path))
+            try:
+                code = reader.get_code(fullname)
+            except _LowerSource:
+                pass
+            else:
+                if code is None:
+                    raise ImportError(f"cannot load module {fullname!r} when get_code() returns None")
+                if vars(builtins).get("exec") is not exec:
+                    # _LoaderBasics.exec_module reads the program's exec.
+                    if "exec" not in vars(builtins):
+                        raise NameError("name 'exec' is not defined", name="exec")
+                    builtins.exec(code, module.__dict__)  # noqa: S102
+                    return
+                if reader.custom_compile:
+                    # A program's compiler can supply different code. Use
+                    # exactly that staged body, as for an explicit exec.
+                    if system.interp.staged is None:
+                        raise Unsupported(f"unstaged replacement compiler result for import {fullname}")
+                    lowered = system.interp.staged.code(code, "exec", f"import {fullname}")
+        if lowered is None:
+            lowered = system.lowered(path)
         if not coroutines.enabled and coroutines.needs_sites(lowered):
             # The first async definition can be in an imported module.
             coroutines.enabled = True

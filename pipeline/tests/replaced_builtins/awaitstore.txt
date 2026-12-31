@@ -1,0 +1,39 @@
+class Value:
+    def __del__(self):
+        print('drop')
+
+async def new():
+    return Value()
+
+async def run():
+    box = (1,)
+    try:
+        box[0] = await new()
+    except TypeError as exc:
+        print('handler', type(exc).__name__)
+
+try:
+    run().send(None)
+except StopIteration:
+    print('done')
+
+class Item:
+    def __init__(self, n):
+        self.n = n
+    def __del__(self):
+        print('drop', self.n)
+
+async def group():
+    return Item(0), Item(1), Item(2), Item(3), Item(4)
+
+async def unpack():
+    box = (1,)
+    try:
+        box[0], *a, b, c = await group()
+    except TypeError:
+        print('handler group')
+
+try:
+    unpack().send(None)
+except StopIteration:
+    print('done')

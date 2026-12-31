@@ -1,0 +1,9 @@
+import builtins
+alternate = compile('answer = 123', 'alternate.py', 'exec')
+
+def use_alternate(*args, **kwargs):
+    return alternate
+
+builtins.compile = use_alternate
+import cold
+print(cold.answer)

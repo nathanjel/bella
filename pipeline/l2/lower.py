@@ -13,9 +13,9 @@ The output has no `Release`s yet (that is the `lifetimes` pass): it satisfies `w
 """
 from __future__ import annotations
 
-import dataclasses
 from dataclasses import dataclass, field
 
+from pipeline.host import __builtins__ as __builtins__, dataclasses
 from pipeline.l1 import grammar as L
 from pipeline.l1.captures import store_order
 from pipeline.l2 import grammar as G

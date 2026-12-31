@@ -1006,9 +1006,13 @@ def main_unit(main_file: Path, modules: list[ProgramModule], staged: tuple[str, 
                          for m in modules if m.path is not None)])
     def entry(m: ProgramModule) -> str:
         kind = "Namespace" if m.path is None else "Frozen" if m.frozen else "Source"
-        file = m.origin or m.path
+        file = str(m.origin or m.path)
+        if m.path is None:                     # Namespace has no file. Carry its directory in the same column.
+            file = str(m.portions[0])
+            if len(m.portions) > 1:
+                file += f" and {len(m.portions) - 1} more"
         body = "nullptr" if m.path is None else f"::{namespace_of(m.name)}::module_body"
-        return (f"    {{{c_string(m.name)}, {body}, {c_string(str(file) if file is not None else '')}, "
+        return (f"    {{{c_string(m.name)}, {body}, {c_string(file)}, "
                 f"{'true' if m.package else 'false'}, ::bella::ModuleKind::{kind}}}")
     known = {m.name for m in modules}
     rows = [entry(m) for m in modules]

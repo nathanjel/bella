@@ -1,0 +1,39 @@
+def outer():
+    token = 'old'
+    def f(x: token):
+        pass
+    cell = f.__annotate__.__closure__[0]
+    cell.cell_contents = 'new'
+    print(eval('token'))
+    def reader():
+        print('reader', token)
+        try:
+            print('implicit', eval('token'))
+        except NameError:
+            print('missing')
+    reader()
+    del cell.cell_contents
+    try:
+        print(eval('token'))
+    except NameError as exc:
+        print(type(exc).__name__)
+
+outer()
+
+async def stream():
+    yield 1
+
+async def snapshots():
+    token = 'old'
+    def f(x: token):
+        pass
+    cell = f.__annotate__.__closure__[0]
+    cell.cell_contents = 'new'
+    print([locals().get('token') async for i in stream()])
+    del cell.cell_contents
+    print('token' in locals())
+
+try:
+    snapshots().send(None)
+except StopIteration:
+    pass

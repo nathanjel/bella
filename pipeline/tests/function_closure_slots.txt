@@ -1,0 +1,73 @@
+from dataclasses import dataclass
+
+
+class Base:
+    def total(self):
+        return self.value
+
+
+def record(Z, extra):
+    @dataclass(slots=True)
+    class Record(Base):
+        value: int
+
+        def total(self):
+            return super().total() + Z + extra
+
+        def owner(self):
+            return __class__
+
+    return Record
+
+
+Record = record(5, 2)
+r = Record(7)
+for method in (Record.total, Record.owner):
+    names = method.__code__.co_freevars
+    cells = method.__closure__
+    print(method.__name__, names, len(cells), cells[names.index("__class__")].cell_contents is Record)
+print("shared", Record.total.__closure__[1] is Record.owner.__closure__[0])
+print("slots", Record.__slots__, r.owner() is Record, r.total())
+
+
+def second_record():
+    @dataclass(slots=True)
+    class Simple(Base):
+        value: int
+
+        def total(self):
+            return super().total()
+
+    return Simple
+
+
+Simple = second_record()
+print("super alone", Simple(9).total(), Simple.total.__closure__[0].cell_contents is Simple)
+
+
+@dataclass(slots=True)
+class Owner:
+    @classmethod
+    def owner(cls):
+        return __class__
+
+
+print("class alone", Owner.owner() is Owner, Owner.owner.__closure__[0].cell_contents is Owner)
+Other = record(8, 3)
+print("independent", Record.total.__closure__[1] is Other.total.__closure__[1],
+      Other(1).total(), Other(1).owner() is Other, r.owner() is Record)
+
+
+@dataclass(slots=True)
+class AsyncRecord(Base):
+    value: int
+
+    async def total(self):
+        return super().total()
+
+
+print("async class", AsyncRecord.total.__closure__[0].cell_contents is AsyncRecord)
+try:
+    AsyncRecord(12).total().send(None)
+except StopIteration as result:
+    print("async total", result.value)

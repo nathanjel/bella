@@ -23,9 +23,9 @@ Both are ports, function by function, of CPython 3.15.2; pipeline/tests/test_mat
 """
 from __future__ import annotations
 
-import ast
 from collections.abc import Sequence
 
+from pipeline.host import __builtins__ as __builtins__, ast
 from pipeline.l1 import grammar as L
 
 _SWAP, _POP, _STORE, _HELD, _NOP = "swap", "pop", "store", "held", "nop"

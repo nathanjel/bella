@@ -32,8 +32,7 @@ write (E-02). The test for an unbound local stays where the load stood.
 """
 from __future__ import annotations
 
-from dataclasses import replace
-
+from pipeline.host import __builtins__ as __builtins__, replace
 from pipeline.l2 import grammar as G
 from pipeline.l2.wf import _operands
 from pipeline.passes.spec import Discharge, Fact, Level, Obligation, PassSpec, register

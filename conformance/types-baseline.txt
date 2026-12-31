@@ -78,6 +78,7 @@ C-3-55_property_staticmethod_classmethod_members.py: main, line 146: a list wher
 C-3-55_property_staticmethod_classmethod_members.py: main, line 163: a NoneType where the oracle's type is str
 C-3-69_the_callables_own_slots.py: <module>, line 51: a NotImplementedType where the oracle's type is bool
 C-3-69_the_callables_own_slots.py: <module>, line 57: a NotImplementedType where the oracle's type is bool
+C-3-70_a_closures_cell.py: <module>, line 27: a NotImplementedType where the oracle's type is bool
 C-3-73_a_mappingproxys_operators.py: <module>, line 113: a frozendict where the oracle's type is dict[str, int]
 C-3-73_a_mappingproxys_operators.py: <module>, line 114: a tuple where the oracle's type is dict[object, object]
 C-3-77_the_members_a_built_in_type_shows.py: <module>, line 78: a str where the oracle's type is tuple[int]
@@ -139,7 +140,13 @@ C-6-38_floats_in_every_place.py: asked.<locals>.<lambda>, line 125: a float wher
 C-6-38_floats_in_every_place.py: asked.<locals>.<lambda>, line 126: a float where the oracle's type is str
 C-6-38_floats_in_every_place.py: asked.<locals>.<lambda>, line 126: a list where the oracle's type is list[str]
 C-6-41_a_for_over_range_where_it_stands.py: plain, line 330: a str where the oracle's type is int
+C-6-43_range_given_another_object_in_the_builtins.py: nested, line 37: a str where the oracle's type is int
+C-6-43_range_given_another_object_in_the_builtins.py: nested, line 38: a str where the oracle's type is int
+C-6-43_range_given_another_object_in_the_builtins.py: nested, line 38: a tuple where the oracle's type is tuple[int, int]
+C-6-43_range_given_another_object_in_the_builtins.py: other, line 17: a tuple where the oracle's type is tuple[int, ...]
 C-6-43_range_given_another_object_in_the_builtins.py: plain, line 30: a str where the oracle's type is int
+C-6-43_range_given_another_object_in_the_builtins.py: swapped_inside, line 50: a str where the oracle's type is int
+C-6-43_range_given_another_object_in_the_builtins.py: swapped_inside, line 50: a tuple where the oracle's type is tuple[str, int]
 C-6-46_an_iteration_by_getitem_ends.py: <module>, line 104: a str where the oracle's type is int
 C-7-105_decimal_as_the_c_module.py: <lambda>, line 249: a SignalDict where the oracle's type is dict[object, bool]
 C-7-105_decimal_as_the_c_module.py: <lambda>, line 250: a SignalDict where the oracle's type is dict[object, bool]

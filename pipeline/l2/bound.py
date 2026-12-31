@@ -11,8 +11,9 @@ The same rule gives the state for all copies of a finally together. Where it fal
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 
+from pipeline.host import __builtins__ as __builtins__, replace
 from pipeline.l2 import grammar as G
 from pipeline.l2.resolve import moved_on_use
 from pipeline.l2.views import lists

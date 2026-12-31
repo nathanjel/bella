@@ -13,7 +13,12 @@ from dataclasses import dataclass
 from opcode import opmap
 from typing import Any
 
+from pipeline.host import __builtins__ as __builtins__
 from pipeline.l1.grammar import Refused, Unsupported
+
+
+PUBLIC_FIELDS = frozenset(("co_varnames", "co_freevars", "co_cellvars", "co_nlocals", "co_argcount", "__closure__"))
+_GETCLOSUREVARS = inspect.getclosurevars
 
 
 @dataclass(frozen=True, eq=False)
@@ -30,6 +35,33 @@ def _body(code: types.CodeType) -> Body | None:
     if code.co_consts and type(code.co_consts[-1]) is Body:
         return code.co_consts[-1]
     return None
+
+
+def _closure(fn: Any) -> Any:
+    """The tuple belongs to the function, even when its code is shared."""
+    cells = fn.__closure__
+    if cells is None:
+        return None
+    code = fn.__code__
+    body = _body(code)
+    if body is None:
+        return cells
+    if not body.freevars:
+        return None
+    if code.co_freevars[-1] == ".run":
+        return cells[-1].cell_contents.public_closure
+    if code.co_freevars == body.freevars:
+        return cells
+    return cells[code.co_freevars.index("_l2_closure")].cell_contents
+
+
+def _getclosurevars(func: Any) -> inspect.ClosureVars:
+    """Host inspect reads the native layout without going through read()."""
+    fn = func.__func__ if type(func) is types.MethodType else func
+    if type(fn) is not types.FunctionType or (body := _body(fn.__code__)) is None:
+        return _GETCLOSUREVARS(func)
+    nonlocals = {name: cell.cell_contents for name, cell in zip(body.freevars, _closure(fn) or (), strict=True)}
+    return _GETCLOSUREVARS(fn)._replace(nonlocals=nonlocals)
 
 
 def read(obj: Any, name: str, /, *default: Any) -> Any:
@@ -49,7 +81,14 @@ def read(obj: Any, name: str, /, *default: Any) -> Any:
     # A descriptor may delete its receiver before raising. Its traceback
     # must not keep an extra reference in this helper (RL-1331).
     try:
-        return getattr(obj, name, *default)
+        value = getattr(obj, name, *default)
+        # Let the host do the lookup first. Even a str subclass used with
+        # getattr may define its own hash and comparison.
+        if type(value) is tuple and (type(obj) is types.FunctionType or type(obj) is types.MethodType):
+            fn = obj.__func__ if type(obj) is types.MethodType else obj
+            if type(fn) is types.FunctionType and value is fn.__closure__:
+                return _closure(fn)
+        return value
     finally:
         del default, name, obj
 
@@ -84,6 +123,8 @@ def _replace(code: types.CodeType, /, *args: Any, **kw: Any) -> types.CodeType:
 
 def callee(fn: Any) -> Any:
     """Check bound and unbound calls alike, including saved aliases."""
+    if type(fn) is types.FunctionType:
+        return _getclosurevars if fn is _GETCLOSUREVARS else fn
     if fn is types.CodeType.replace:
         return _replace
     if type(fn) is types.BuiltinMethodType and type(fn.__self__) is types.CodeType and fn.__name__ == "replace":

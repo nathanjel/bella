@@ -1,0 +1,12 @@
+{
+ "case": "C-3-142_generic_function_defaults.py",
+ "clause": "C-3-142",
+ "spec": "section 3",
+ "status": "P1",
+ "source": "Language Reference, Generic functions (PEP 695), Python/codegen.c codegen_function",
+ "recorded_with": "3.15.2",
+ "authoritative": true,
+ "stdout": "decorator first 53\ndecorator second 53\napply second 1 (53,) {'b': 53}\napply first 1 (53,) {'b': 53}\norder ['first', 'second', 'positional', 'keyword', 'apply second', 'apply first']\nannotation True\nresult 11\nnested ('value', 71, 71)\nmethod (13, 61, 61)\nasync {'b': 61}\n",
+ "stderr": "",
+ "exit_code": 0
+}

@@ -1,0 +1,32 @@
+class Value:
+    def __del__(self):
+        print('del')
+
+class Manager:
+    def __enter__(self):
+        return Value()
+    def __exit__(self, t, v, tb):
+        print('exit', t.__name__)
+    async def __aenter__(self):
+        return Value()
+    async def __aexit__(self, t, v, tb):
+        print('aexit', t.__name__)
+
+box = (0,)
+m = Manager()
+try:
+    with m as box[0]:
+        print('body')
+except TypeError:
+    print('handler')
+
+async def run():
+    try:
+        async with m as box[0]:
+            print('body')
+    except TypeError:
+        print('ahandler')
+try:
+    run().send(None)
+except StopIteration:
+    print('end')

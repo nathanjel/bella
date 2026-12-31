@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from pipeline.host import __builtins__ as __builtins__
 from pipeline.passes.spec import REGISTRY, Fact, Level, PassSpec, RegisteredPass
 
 

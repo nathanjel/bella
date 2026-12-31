@@ -1,0 +1,26 @@
+import builtins
+import ast as library
+from pipeline.host import ast
+
+source = 'def f():\n    """hey\\n    there"""\n    return [a + b, 3]'
+ref = library.parse(source, feature_version=(3, 15), type_comments=True, optimize=1, module="a")
+expected = library.dump(ref), library.unparse(ref), [type(x) for x in library.walk(ref)]
+table = vars(builtins)
+# Restore before the test can look up the name, even on failure.
+for name in sorted(table):
+    saved = table[name]
+    try:
+        table[name] = None
+        tree = ast.parse(source, feature_version=(3, 15), type_comments=True, optimize=1, module="a")
+        ast.NodeVisitor().visit(tree)
+        ast.NodeTransformer().visit(tree)
+        ast.fix_missing_locations(tree)
+        dumped, unparsed = ast.dump(tree), ast.unparse(tree)
+        walked = [x for x in ast.walk(tree)]
+        doc = ast.get_docstring(tree.body[0])
+        segment = ast.get_source_segment(source, tree.body[0])
+        literal = ast.literal_eval("[1, 2]")
+    finally:
+        table[name] = saved
+    assert (dumped, unparsed, [type(x) for x in walked]) == expected, name
+    assert doc == "hey\nthere" and literal == [1, 2] and segment == source, name

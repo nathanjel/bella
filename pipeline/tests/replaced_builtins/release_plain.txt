@@ -1,0 +1,20 @@
+class Value:
+    def __del__(self):
+        print('del')
+
+class Manager:
+    def __enter__(self):
+        return Value()
+    def __exit__(self, t, v, tb):
+        print('exit', t.__name__)
+        return suppress
+
+box = (0,)
+for suppress in (False, True):
+    try:
+        with Manager() as box[0]:
+            print('body')
+    except TypeError as caught:
+        retained = caught
+        print('handler')
+    print('after')

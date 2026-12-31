@@ -1,0 +1,10 @@
+class Context:
+    def __enter__(self):
+        return 42
+    def __exit__(self, t, v, tb):
+        pass
+
+with Context() as value:
+    match {'a': value}:
+        case {'a': answer}:
+            pass

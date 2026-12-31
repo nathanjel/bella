@@ -23,10 +23,8 @@ Names beginning `_l2_` are reserved for the translation.
 """
 from __future__ import annotations
 
-import ast
 import builtins
 from builtins import compile  # the host's own, whatever a program stores in builtins
-import contextlib
 import gc
 import operator
 import os
@@ -39,15 +37,21 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
+from pipeline.host import BUILTINS, __builtins__ as __builtins__, annotate_rt, ast, contextlib, unparser
 from pipeline.quiet import quiet_compile
 from pipeline.l1 import code_objects, coroutines, eval1 as E1
 from pipeline.l1.grammar import Refused, Unsupported
 from pipeline.l1.staged import flags_of
 from pipeline.l2 import grammar as G
+from pipeline.l2.bound import bound
+from pipeline.l2.views import views
+from pipeline.l2.lower import to_l2
+from pipeline.l2.lifetimes import lifetimes
 from pipeline.l2.resolve import moved_on_use, synthetic_unwind
 from pipeline.l2.wf import _operands, _statement_lists
-from pipeline.staging import annotate_rt
 from pipeline.typevocab import admits
+
+unparser()  # Bind typevocab's helpers before a program can change builtins or sys.path.
 
 # the oracle's types checked (phase 2's C1, the author's 4 A+C): with BELLA_CHECK_TYPES=1 every value a temporary with a type is
 # given is held to it, which discharges attach-types' fact_sound obligation at rung 1 over what the runs reach; what fails is
@@ -71,7 +75,9 @@ _CMP = {"<": "<", "<=": "<=", "==": "==", "!=": "!=", ">": ">", ">=": ">=", "in"
 # the program reached them (review 2026-11-02, A8-7); globals() needs nothing, the generated
 # functions' globals being the module's own
 _HOST_STATE = (builtins.locals, builtins.vars, builtins.dir, builtins.eval, builtins.exec, builtins.compile)
-_FACTORY_PARAMS = ", ".join(RESERVED + n for n in ("R", "codes", "END", "locals_", "K", "BE",
+# Reserve a placeholder for the per-function public closure. Get the
+# exception type from R on exceptional edges, freeing its old factory slot.
+_FACTORY_PARAMS = ", ".join(RESERVED + n for n in ("R", "codes", "END", "locals_", "K", "closure",
                                                    *(f"h{i}" for i in range(len(_HOST_STATE)))))
 _IMPLEMENTATION = frozenset({__file__, E1.__file__})
 
@@ -109,6 +115,7 @@ class _Runtime:
     """One per module: its namespace (the globals of every function it defines) and the helpers."""
 
     refusal = Refused
+    base_exception = E1.FIXED_EXCEPTIONS["BaseException"]
 
     @staticmethod
     def refusing() -> bool:
@@ -136,6 +143,12 @@ class _Runtime:
     def capture(fn: Any, cells: dict[str, Any]) -> Any:
         """Replace lexical placeholders by the cells supplied to MAKE_FUNCTION."""
         co = fn.__code__
+        # MAKE_FUNCTION supplies cells in the program's co_freevars order.
+        # Keep that tuple with the function. A global cache would retain a
+        # recursive closure through its own cell. Annotation functions already
+        # have exactly their public cells for annotationlib to substitute.
+        if RESERVED + "closure" in co.co_freevars:
+            cells[RESERVED + "closure"] = types.CellType(tuple(cells.values()))
         closure = tuple(cells.get(name, cell) for name, cell in zip(co.co_freevars, fn.__closure__, strict=True))
         return types.FunctionType(co, fn.__globals__, fn.__name__, None, closure)
     callee = staticmethod(coroutines.callee)
@@ -162,7 +175,7 @@ class _Runtime:
         self.suspension_codes: dict[int, types.CodeType] = {}
         self.annotation_codes: dict[int, types.CodeType] = {}
         self.factory_args: tuple[Any, ...] = ()
-        self.B = interp.builtins
+        self.B = BUILTINS if dict.get(g, "__builtins__") is BUILTINS else interp.builtins
         self.frame_ns: Any = g                   # the module frame's mapping (run_code sets it): a text's locals, else the globals
 
     # names ------------------------------------------------------------------------------------
@@ -302,16 +315,18 @@ class _Runtime:
                 consts = tuple(factory if c is Ellipsis else c for c in fn.__code__.co_consts)
                 self.annotation_codes[id(code)] = fn.__code__.replace(co_consts=consts)
             fn.__code__ = self.annotation_codes[id(code)]
-        if code.kind == "coroutine" and not inspect.iscoroutinefunction(fn):
+        if code.kind == "coroutine" and not fn.__code__.co_flags & inspect.CO_COROUTINE:
             if id(code) not in self.suspension_codes:
                 params = tuple((p.name, p.kind) for p in code.params)
                 names = dict(code.meta)["co_varnames"]
                 assert isinstance(names, tuple)
                 flags |= flags_of(self.interp.future.get(id(self.G), frozenset()))
                 wrapper = E1.suspension_code(code.kind, code.name, code.qualname, code.first_line,
-                                             params, names, fn.__code__.co_filename, flags, code.docstring)
+                                             params, names, fn.__code__.co_filename, flags, code.docstring,
+                                             classcell="__class__" in code.freevars)
                 self.suspension_codes[id(code)] = code_objects.Body(names, (), code.freevars).attach(wrapper)
-            fn = types.FunctionType(self.suspension_codes[id(code)], fn.__globals__, code.name, None, (types.CellType(fn),))
+            fn = E1.wrapper_function(self.suspension_codes[id(code)], fn.__globals__, fn, code.freevars,
+                                     code_objects.read(fn, "__closure__") or ())
         elif code.kind in ("generator", "async generator"):
             # The translated def is always nested in the module factory.
             # Use the program's enclosing scopes, preserving code identity.
@@ -348,14 +363,14 @@ class _Runtime:
     def host_state(self, fn: Any, ns: Any, frame_locals: Any, hidden: frozenset[str], *args: Any, **kwargs: Any) -> Any:
         """locals(), vars(), dir() and globals() called by name with no arguments: the frame's
         own variables (PEP 667: a fresh dict in a function), never the translation's."""
-        if fn in (builtins.eval, builtins.exec, builtins.compile):
+        if fn is eval or fn is exec or fn is compile:
             return self.interp.staged_call(fn, args, kwargs, sys._getframe(1), ns, frame_locals, hidden)
         if args or kwargs:
             return fn(*args, **kwargs)          # vars(obj), dir(obj), locals(x): the builtin's own result or error
         if ns is not None:
-            return sorted(ns.keys()) if fn is builtins.dir else ns
+            return sorted(ns.keys()) if fn is dir else ns
         snapshot = {k: v for k, v in frame_locals.items() if not k.startswith(RESERVED) and k not in hidden}
-        return sorted(snapshot) if fn is builtins.dir else snapshot
+        return sorted(snapshot) if fn is dir else snapshot
 
     unbound = UnboundLocalError
 
@@ -451,7 +466,7 @@ def _pep695(kind: str, args: tuple[Any, ...], g: dict[str, Any]) -> Any:
     through a global thunk would stringify the call itself."""
     text, *thunks = args
     if not thunks:
-        return E1._pep695(kind, list(args), g.get("__name__", "__main__"))
+        return E1._pep695(kind, list(args), g)
     alias = kind == "typealias"
     result = text.split()[1].split("[")[0] if alias else "__bella_tp__"
 
@@ -640,7 +655,7 @@ class _Translator:
                 return f"(True if {a(x)} else False)"
             case G.Compare(op_, x, y):
                 return f"{a(x)} {_CMP[op_]} {a(y)}"
-            case G.GetAttr(obj, name, _) if name in ("co_varnames", "co_freevars", "co_cellvars", "co_nlocals", "co_argcount"):
+            case G.GetAttr(obj, name, _) if name in code_objects.PUBLIC_FIELDS:
                 return f"{R}.code_read({a(obj)}, {name!r})"
             case G.SetAttr(obj, "__code__", value):
                 return f"{R}.code_store({a(obj)}, '__code__', {a(value)})"
@@ -817,6 +832,8 @@ class _Translator:
             # every free variable L2 records is one for the host too, stored to (a comprehension's
             # walrus target) or not (`super` alone makes __class__ free, symtable.c)
             self.out.add(body_indent, f"nonlocal {', '.join(map(E1.host_name, code.freevars))}", first)
+            if not code.annotation and not dict(code.meta).get("inlined"):
+                self.out.add(body_indent, f"nonlocal {RESERVED}closure", first)
         if code.qualname in self.refused:
             # S-4: the call stops the program; the body (and what it would capture) is not run
             self.out.add(body_indent, f"raise {RESERVED}R.refused({self.refused[code.qualname]!r})", first)
@@ -880,7 +897,7 @@ class _Translator:
         """Leave the host handler before unwinding. This restores the previous handled
         exception, even for a generator resumed under a different caller's handler."""
         add = self.out.add
-        add(indent, f"except {RESERVED}BE as {RESERVED}u:", line)
+        add(indent, f"except {RESERVED}R.base_exception as {RESERVED}u:", line)
         add(indent + 1, f"{RESERVED}pending = {RESERVED}u", line)
         add(indent, "else:", line)
         add(indent + 1, f"{RESERVED}pending = None", line)
@@ -894,7 +911,7 @@ class _Translator:
         add(indent, f"{RESERVED}saved = {RESERVED}R.metadata({RESERVED}pending)", line)
         add(indent, "try:", line)
         add(indent + 1, f"raise {RESERVED}pending", line)
-        add(indent, f"except {RESERVED}BE:", line)
+        add(indent, f"except {RESERVED}R.base_exception:", line)
         add(indent + 1, f"{RESERVED}R.restore({RESERVED}pending, {RESERVED}saved)", line)
         add(indent + 1, f"del {RESERVED}pending, {RESERVED}saved", line)
         add(indent + 1, "raise", line)
@@ -1026,12 +1043,14 @@ class _Translator:
                         add(indent, f"def {factory}({', '.join(map(E1.host_name, captured))}):", line)
                         fname = self.function(o.code, indent + 1, line)
                         add(indent + 1, f"return {fname}", line)
-                        cells = ", ".join(f"{n!r}: {v}" for n, v in captured.items())
                         args = ", ".join("None" for _ in captured)
-                        add(indent, f"{fname} = {RESERVED}R.capture({factory}({args}), {{{cells}}})", line)
+                        add(indent, f"{fname} = {factory}({args})", line)
                         add(indent, f"del {factory}", line)
                     else:
                         fname = self.function(o.code, indent, line)
+                    if captured or (o.closure and not o.code.annotation):
+                        cells = ", ".join(f"{n!r}: {a(v)}" for n, v in zip(o.code.freevars, o.closure, strict=True))
+                        add(indent, f"{fname} = {RESERVED}R.capture({fname}, {{{cells}}})", line)
                     extra = ""
                     if o.code.kind in ("generator", "coroutine", "async generator"):
                         flags = inspect.CO_METHOD if code.kind == "classbody" else 0
@@ -1114,7 +1133,7 @@ class _Translator:
                     # unwind the body's stack values outside the host exception handler.
                     # The enclosing region owns all three if there are no synthetic stores.
                     synthetic = _synthetic_stored(body, self.hidden)
-                    add(indent, f"except {RESERVED}BE as {RESERVED}u:", line)
+                    add(indent, f"except {RESERVED}R.base_exception as {RESERVED}u:", line)
                     add(indent + 1, f"{left} = False", line)
                     if synthetic:
                         add(indent + 1, f"{RESERVED}pending = {RESERVED}u", line)
@@ -1228,7 +1247,7 @@ class _Translator:
         if s.handlers:
             exc = self.fresh("x")
             add(indent, f"except {RESERVED}R.refusal: raise", line)
-            add(indent, f"except {RESERVED}BE as {exc}:", line)
+            add(indent, f"except {RESERVED}R.base_exception as {exc}:", line)
             add(indent + 1, f"{RESERVED}R.strip({exc})", line)
             inner = indent + 1
             for h in s.handlers:
@@ -1356,19 +1375,8 @@ class _Compiled:
     consts: list[Any]
 
 
-def _walk(tree: ast.AST) -> list[ast.AST]:
-    """ast.walk without its lazy `from collections import deque`: eval2 compiles while a closure
-    program runs, when sys.modules holds the program's collections, not the host's."""
-    out, stack = [], [tree]
-    while stack:
-        node = stack.pop()
-        out.append(node)
-        stack.extend(ast.iter_child_nodes(node))
-    return out
-
-
 def _fix_lines(tree: ast.AST, linemap: list[int]) -> None:
-    for node in _walk(tree):
+    for node in ast.walk(tree):
         if hasattr(node, "lineno"):
             n = node.lineno
             node.lineno = linemap[n - 1] if 0 < n <= len(linemap) else 1
@@ -1436,7 +1444,7 @@ class Interpreter:
     """Runs L2 modules (as eval1's Interpreter runs L1 ones)."""
 
     def __init__(self, builtins_: dict[str, Any] | None = None, audit: bool = False) -> None:
-        self.builtins = dict(vars(builtins)) if builtins_ is None else builtins_
+        self.builtins = vars(builtins) if builtins_ is None else builtins_
         self.audit = audit
         self.prelude: dict[str, Any] | None = None
         self.helper_globals: list[dict[str, Any]] = []
@@ -1490,10 +1498,6 @@ class Interpreter:
             return m
         cached = self.l2.get(id(m))
         if cached is None or cached[0] is not m:      # the L1 module is kept, so its id is never reused
-            from pipeline.l2.lifetimes import lifetimes
-            from pipeline.l2.lower import to_l2
-            from pipeline.l2.bound import bound
-            from pipeline.l2.views import views
             cached = (m, bound(views(lifetimes(to_l2(m)))))
             self.l2[id(m)] = cached
         return cached[1]
@@ -1510,7 +1514,7 @@ class Interpreter:
         rt = _Runtime(self, g)
         rt.frame_ns = ns                         # the module frame's mapping: the locals a text was given, else its globals
         factory = types.FunctionType(compiled.factory, g, f"{RESERVED}factory")
-        rt.factory_args = (compiled.codes, END, _caller_locals, compiled.consts, E1.FIXED_EXCEPTIONS["BaseException"], *_HOST_STATE)
+        rt.factory_args = (compiled.codes, END, _caller_locals, compiled.consts, None, *_HOST_STATE)
         body = factory(rt, *rt.factory_args)
         try:
             return body(ns)
@@ -1529,7 +1533,7 @@ class Interpreter:
         if self.staged is None:
             raise Refused(f"{fn.__name__}() of source text is excluded (E-01)")
         caller_flags = flags_of(self.future.get(id(frame.f_globals), frozenset()))
-        if fn is builtins.compile:
+        if fn is compile:
             return self._staged_compile(site, caller_flags, *args, **kwargs)
         kind = fn.__name__
         source, *namespaces = args
@@ -1567,7 +1571,7 @@ class Interpreter:
         if outcome is None:
             raise Refused(self.staged.unstaged.get(site) or self.staged.not_staged(f"E-01: compile at {site} of a text the dry run did not stage"))
         if outcome[0] == "raises":
-            cls = getattr(builtins, outcome[1], None)
+            cls = BUILTINS.get(outcome[1])
             if not (isinstance(cls, type) and issubclass(cls, BaseException)):
                 raise Refused(f"E-01: compile at {site} raised {outcome[1]}, which is not a built-in exception")
             raise cls(*outcome[2])
@@ -1617,7 +1621,7 @@ class Interpreter:
             return self.runtime(name)
         if name in E1.FIXED_EXCEPTIONS:
             return E1.FIXED_EXCEPTIONS[name]
-        return getattr(builtins, name)
+        return BUILTINS[name]
 
     def call_intrinsic(self, rt: _Runtime, name: str, ns: Any, args: tuple[Any, ...], kwargs: dict[str, Any]) -> Any:
         if name in ("type_params", "generic_class", "typealias"):
@@ -1647,14 +1651,10 @@ class Interpreter:
     def runtime(self, name: str) -> Any:
         """The Python half of the runtime (runtime/prelude), run by this interpreter."""
         if self.prelude is None:
-            from pipeline.l2.lifetimes import lifetimes
-            from pipeline.l2.lower import to_l2
-            from pipeline.l2.bound import bound
-            from pipeline.l2.views import views
             loaded: dict[str, Any] = {}
             for module in ("build_class", "match"):
                 lowered = E1._lowered(E1._PRELUDE / f"{module}.py")
-                namespace = {"__name__": f"bella.{module}", **E1._PRIMITIVES}
+                namespace = {"__name__": f"bella.{module}", "__builtins__": BUILTINS, **E1._PRIMITIVES}
                 self.helper_globals.append(namespace)
                 self.run_in(bound(views(lifetimes(to_l2(lowered)))), namespace)
                 loaded.update(namespace)

@@ -1,0 +1,25 @@
+import builtins
+import warnings
+
+exec('pass')
+for name, replacement in [('len', None), ('SyntaxError', RuntimeError)]:
+    saved = vars(builtins)[name]
+    vars(builtins)[name] = replacement
+    try:
+        exec('if')
+    except Exception as exc:
+        print(name, type(exc).__name__)
+    finally:
+        vars(builtins)[name] = saved
+
+with warnings.catch_warnings(record=True) as seen:
+    warnings.simplefilter('always')
+    saved = builtins.SyntaxWarning
+    builtins.SyntaxWarning = UserWarning
+    try:
+        namespace = {}
+        exec('a = 1 is 1', namespace)
+        print(namespace['__builtins__'] is vars(builtins))
+    finally:
+        builtins.SyntaxWarning = saved
+    print([w.category.__name__ for w in seen])

@@ -4,6 +4,8 @@ the same object, a tuple by its items' keys. The fold-constants pass gives each 
 the C++ emitter keys its module constants by it (Question 37, RL-978)."""
 from __future__ import annotations
 
+from pipeline.host import __builtins__ as __builtins__
+
 
 def constant_key(value: object) -> tuple[object, ...]:
     if type(value) is float:

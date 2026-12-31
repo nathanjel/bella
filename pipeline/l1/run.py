@@ -46,6 +46,7 @@ try:
 
     ROOT = Path(__file__).resolve().parents[2]
     sys.path.insert(0, str(ROOT))
+    from pipeline.host import Path as HostPath, __builtins__ as __builtins__
     from pipeline.l1 import coroutines
     from pipeline.l1.eval1 import Interpreter
     from pipeline.l1.frontend import lower
@@ -193,7 +194,9 @@ def main(argv: list[str], level: int = 1, startup: list[str] | None = None) -> i
             typed = program_types_apart(path)
         # Drop only the launcher's imports before the main parse. A parser
         # warning can itself import warnings, which then belongs to the program.
-        for name in ("warnings", "_py_warnings"):
+        # subprocess pulled in threading. Otherwise the host runs an
+        # extra threading._shutdown using the program's reversed at exit.
+        for name in ("warnings", "_py_warnings", "threading"):
             if name not in startup:
                 sys.modules.pop(name, None)
         program = lower(script, str(path.resolve()), typed=typed.get(path.resolve()))
@@ -209,7 +212,7 @@ def main(argv: list[str], level: int = 1, startup: list[str] | None = None) -> i
             return _refuse(str(exc), unsupported)
         interp = Interpreter2()
     system = ModuleSystem(interp, modules, lock)
-    system.typed = typed
+    system.typed = {HostPath(p): value for p, value in typed.items()}
     blocked: list[str] = []
     if modules != "closure":
         # the program's own staged texts (spec section 8: a text its modules' bodies hand to exec, eval or compile), made at its

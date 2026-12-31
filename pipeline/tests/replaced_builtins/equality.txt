@@ -1,0 +1,8 @@
+import builtins
+class Hook:
+    def __eq__(self, other):
+        print('comparison')
+        return False
+
+builtins.eval = builtins.exec = Hook()
+print(locals()['Hook'] is Hook)

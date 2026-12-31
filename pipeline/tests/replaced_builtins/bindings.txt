@@ -1,0 +1,17 @@
+import builtins
+builtins.compile = None
+def gen():
+    yield 1
+print(*gen())
+print(*(i for i in [1]))
+import sibling
+print(sibling.answer)
+builtins.issubclass = None
+try:
+    raise ValueError
+except ValueError:
+    print('caught')
+try:
+    import cold
+except TypeError:
+    print('cold')

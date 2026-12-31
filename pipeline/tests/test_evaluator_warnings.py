@@ -164,6 +164,9 @@ def test_observed_compiles(name: str, tmp_path: Path) -> None:
         after = "" if name == "wrap" else "x:2: UserWarning: after\n"
         return 0, "compile\n" * count, "x:1: UserWarning: callback\n" * count + after
 
+    if name == "wrap":
+        assert first == second == ref == observed(1)
+        return
     # The evaluators have extra host compiles. Every callback's warning must survive.
     assert ref == observed(1)
     assert first == observed(2)

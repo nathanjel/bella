@@ -1,0 +1,11 @@
+import builtins
+out = print
+saved = len
+builtins.len = lambda x: 101
+out(len([]), saved([]), [x for x in [1]])
+del builtins.len
+try:
+    len([])
+except NameError:
+    out('gone')
+builtins.len = saved

@@ -1,0 +1,186 @@
+import functools
+import inspect
+import types
+
+
+def describe(value):
+    if type(value) is int:
+        return value
+    if type(value) is types.FunctionType or type(value) is type:
+        return value.__name__
+    return type(value).__name__
+
+
+def contents(cell):
+    try:
+        return describe(cell.cell_contents)
+    except ValueError as exc:
+        return type(exc).__name__
+
+
+def observe(label, f):
+    cells = f.__closure__
+    names = f.__code__.co_freevars
+    print(label, names, cells is None, cells is getattr(f, "__closure__", None),
+          len(cells or ()), [(type(c).__name__, contents(c)) for c in cells or ()])
+
+
+def inspect_cells(f):
+    try:
+        found = inspect.getclosurevars(f)
+        print("inspect", [(key, describe(value)) for key, value in found.nonlocals.items()])
+    except ValueError as exc:
+        print("inspect", type(exc).__name__)
+
+
+def plain():
+    return 17
+
+
+def family(z, a):
+    def read():
+        return z, a
+
+    def change(n):
+        nonlocal a
+        a = n
+
+    def discard():
+        nonlocal a
+        del a
+
+    def middle():
+        def nested():
+            return a
+        return nested
+
+    def generate():
+        yield a
+
+    async def coro():
+        return a
+
+    async def async_generate():
+        yield a
+
+    return read, change, discard, middle, lambda: a, generate, coro, async_generate
+
+
+observe("plain", plain)
+inspect_cells(plain)
+read, change, discard, middle, sibling, generate, coro, async_generate = family(7, 3)
+nested = middle()
+for fn in (read, change, discard, middle, nested, sibling, generate, coro, async_generate):
+    observe(fn.__name__, fn)
+inspect_cells(read)
+cell = read.__closure__[0]
+print("shared", [cell is f.__closure__[0] for f in
+                 (change, discard, middle, nested, sibling, generate, coro, async_generate)])
+other = family(8, 4)[0]
+print("distinct", cell is other.__closure__[0], read.__code__ is other.__code__)
+cell.cell_contents = 11
+print("write", read(), sibling(), nested(), next(generate()), other())
+inspect_cells(read)
+change(13)
+print("nonlocal", cell.cell_contents)
+discard()
+print("empty", contents(cell))
+inspect_cells(read)
+try:
+    sibling()
+except NameError as error:
+    print("deleted", type(error).__name__, error.name)
+cell.cell_contents = 19
+print("refilled", read(), sibling())
+del cell.cell_contents
+print("cleared", contents(cell))
+change(21)
+print("restored", contents(cell))
+
+
+def make_empty():
+    def inner():
+        return missing
+
+    if False:
+        missing = 1
+    return inner
+
+
+observe("never bound", make_empty())
+
+
+def decorator(original):
+    @functools.wraps(original)
+    def wrapped():
+        return original()
+
+    return wrapped
+
+
+wrapped = decorator(read)
+observe("wraps", wrapped)
+print("wrapped", wrapped.__closure__[0].cell_contents is wrapped.__wrapped__, wrapped())
+
+
+class Owner:
+    def method(self):
+        return __class__
+
+
+observe("method", Owner.method)
+observe("bound", Owner().method)
+print("owner", Owner.method.__closure__[0].cell_contents is Owner, Owner().method() is Owner)
+funcs = [lambda: i for i in range(3)]  # noqa: B023  # one cell across iterations
+observe("comprehension", funcs[0])
+print("loop", funcs[0].__closure__[0] is funcs[1].__closure__[0], [f() for f in funcs])
+
+
+def local_update(token):
+    def annotated(x: token):
+        return token
+    cell = annotated.__closure__[0]
+    print("annotation", cell is annotated.__annotate__.__closure__[0])
+    cell.cell_contents = 17
+    print("live local", token, annotated(None), annotated.__annotations__["x"])
+    token = 18
+    print("local store", contents(cell))
+    del token
+    print("local del", contents(cell))
+    token = 20
+    print("local rebound", contents(cell))
+
+
+local_update(9)
+
+
+def advance(awaitable):
+    try:
+        awaitable.send(None)
+    except StopIteration as result:
+        return result.value
+
+
+print("resume", advance(coro()), advance(anext(async_generate())))
+
+
+def forwarded(fn):
+    async def suspended():
+        return (await fn()).__closure__[0]
+
+    return suspended
+
+
+async def return_reader():
+    return read
+
+
+print("await", advance(forwarded(return_reader)()) is cell)
+
+
+class Attribute(str):
+    pass
+
+
+print("getattr", getattr(read, Attribute("__closure__")) is read.__closure__,
+      getattr(plain, Attribute("__closure__")) is None)

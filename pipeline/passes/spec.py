@@ -12,6 +12,8 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Any
 
+from pipeline.host import __builtins__ as __builtins__
+
 
 class Level(Enum):
     L0 = "L0 CPython ast"

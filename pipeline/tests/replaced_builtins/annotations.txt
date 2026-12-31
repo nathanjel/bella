@@ -1,0 +1,37 @@
+import annotationlib
+
+Token = int
+def f(arg: Token) -> list[Token]:
+    pass
+print(annotationlib.get_annotations(f, format=annotationlib.Format.STRING))
+del Token
+print(annotationlib.get_annotations(f, format=annotationlib.Format.STRING))
+entry = f.__annotate__
+del f
+print(annotationlib.call_annotate_function(entry, annotationlib.Format.STRING))
+
+def outer():
+    local = int
+    def inner(x: local):
+        pass
+    local = str
+    print(inner.__annotate__(1)['x'] is str)
+    print(annotationlib.get_annotations(inner, format=annotationlib.Format.STRING))
+    del local
+    return inner.__annotate__
+
+print(annotationlib.call_annotate_function(outer(), annotationlib.Format.STRING))
+
+def enclosing():
+    token = 2
+    def inner(x: [token for i in [1, 2]]):
+        pass
+    def change():
+        nonlocal token
+        token = 3
+    change()
+    return inner
+
+nested = enclosing()
+print(annotationlib.get_annotations(nested))
+print(annotationlib.get_annotations(nested, format=annotationlib.Format.STRING))

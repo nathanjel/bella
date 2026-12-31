@@ -9,10 +9,7 @@ It is the oracle each later level is tested against: eval2(P(x)) must equal eval
 """
 from __future__ import annotations
 
-import _suggestions  # type: ignore[import-not-found]  # CPython's own, private: the hint it prints
-import ast
 import builtins
-import dataclasses
 import inspect
 import keyword
 import operator
@@ -24,11 +21,13 @@ import weakref
 from builtins import AssertionError, BaseException, compile, exec  # the host's own, whatever a program stores in builtins
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from functools import cache
 from importlib._bootstrap import _calc___package__, _resolve_name  # type: ignore[attr-defined]  # the import system's own
 from opcode import opmap
 from pathlib import Path
 from typing import Any, TypeGuard, cast
 
+from pipeline.host import BUILTINS, __builtins__ as __builtins__, annotate_rt, ast, dataclasses
 from pipeline.quiet import quiet_compile
 from pipeline.l1 import code_objects, coroutines, grammar as L
 from pipeline.l1.frontend import _BINOPS, _CMPOPS, _UNOPS, lower
@@ -36,7 +35,6 @@ from pipeline.l1.staged import flags_of
 from pipeline.l1.wf import _bound_in, _walrus, check
 from pipeline.l1.captures import store_order
 from pipeline.l2.resolve import co_cellvars, co_varnames, moved_on_use, resolve   # the names' kinds are level 2's (L.Assign.swapped)
-from pipeline.staging import annotate_rt
 
 _BIN: dict[str, Callable[[Any, Any], Any]] = {
     "+": operator.add, "-": operator.sub, "*": operator.mul, "/": operator.truediv,
@@ -95,8 +93,20 @@ class Scope:
     l1: Any = None                         # on a module scope: the L1 module it runs (for the names' kinds, L.Assign.swapped)
     node: Any = None                       # on a function's scope: its L1 node
 
+    cells: dict[str, types.CellType] | None = None  # bindings captured by nested functions
+    annotation_cells: dict[str, Any] | None = None  # cells given to this __annotate__ call
+
     def is_module(self) -> bool:
         return self.module is None
+
+    def local(self, name: str) -> Any:
+        """A captured local lives only in its cell, which the program can empty."""
+        if self.cells and name in self.cells:
+            try:
+                return self.cells[name].cell_contents
+            except ValueError:
+                return _MISSING
+        return self.vars.get(name, _MISSING)
 
 
 _MISSING = object()            # the `missing` intrinsic: what super() finds absent
@@ -230,7 +240,7 @@ def zero_arg_super(s: Any, cell: Any, first: Any) -> Any:
     """super() with no arguments in a function (super_init_without_args, Objects/typeobject.c):
     a `super` that is not the builtin is called with no arguments; the builtin reads the
     function's first argument and its __class__ cell, with CPython's errors in its order."""
-    if s is not builtins.super:
+    if s is not super:
         return s()
     if first is _MISSING:
         raise RuntimeError("super(): no arguments")
@@ -245,7 +255,7 @@ def zero_arg_super(s: Any, cell: Any, first: Any) -> Any:
         raise RuntimeError("super(): empty __class__ cell")
     if not issubclass(type(cls), type):
         raise RuntimeError(f"super(): __class__ is not a type ({_tp_name(type(cls))})")
-    return builtins.super(cls, first)
+    return super(cls, first)
 
 
 # ---- imports ---------------------------------------------------------------------------------
@@ -261,13 +271,17 @@ with quiet_compile():
 
 
 def _handing_over(value: Any) -> dict[str, Any]:
-    real = builtins.__import__
+    # IMPORT_NAME has finished. The hook it called may have deleted
+    # itself; IMPORT_FROM does not require the hook a second time.
+    real = vars(builtins).get("__import__", _MISSING)
     handed = [False]
 
     def __import__(*args: Any, **kwargs: Any) -> Any:
         if not handed[0]:
             handed[0] = True
             return value
+        if real is _MISSING:
+            raise ImportError("__import__ not found")
         return real(*args, **kwargs)
     return {**vars(builtins), "__import__": __import__}
 
@@ -391,36 +405,74 @@ def _lowered(path: Path) -> L.Module:
     return _LOWERED[path]
 
 
-class _ResumeLocals(dict[str, Any]):
-    """The host traceback owns this mapping on escape. Release as fast slots, not in dict order."""
-    order: tuple[str, ...]
+class _FrameLocals(dict[str, Any]):
+    """The host traceback owns this mapping on escape. Release as fast slots, not in dict order.
+
+    No value may be finalised while `__del__` runs: CPython releases a frame's slots with the releasing code's
+    frame current, and with none at exit, where a finaliser's warning names `<sys>:0`. So `__del__` only puts the
+    entries into the order of release, the slots in reverse and then what else the mapping held, and the host
+    lets them go in that order when it frees or clears the mapping, after `__del__` has returned. Nothing new
+    holds a value then, so a mapping in cyclic garbage goes in the collection that found it."""
+    order: tuple[str, ...] = ()
 
     def __del__(self) -> None:
-        for name in reversed(self.order):
-            self.pop(name, None)
+        if not self:
+            return
+        order = self.order
+        entries = [(name, self[name]) for name in reversed(order) if name in self]
+        entries += [entry for entry in self.items() if entry[0] not in order]
+        self.clear()
+        self.update(entries)
 
 
-def suspension_code(kind: str, name: str, qualname: str, line: int, params: tuple[tuple[str, str], ...],
-               names: tuple[str, ...], filename: str, flags: int, doc: str | None, *, body: list[ast.stmt] | None = None) -> types.CodeType:
-    """Lend the evaluators CPython's binding, code identity and coroutine protocol.
-    A suspending L1 body supplies its control around calls to the evaluator.
-    Use private placeholders, then give the slots their public names (also for binding).
-    Move each binding off the wrapper frame at entry so a reassignment can release it."""
+def _entry_parameters(kinds: tuple[str, ...]) -> tuple[list[str], str]:
+    """Declare in signature order and move to L1 in co_varnames order.
+    Clear the wrapper's copy before the body can reassign or delete a parameter."""
     order = ("positional-only", "positional-or-keyword", "keyword-only", "*args", "**kwargs")
-    slots = sorted(params, key=lambda p: order.index(p[1]))
+    slots = sorted(kinds, key=order.index)
     args = [f"p{i}" for i in range(len(slots))]
     parts: list[str] = []
     for k in L.PARAM_KINDS:
-        group = [arg for arg, (_, tag) in zip(args, slots, strict=True) if tag == k]
-        if k == "keyword-only" and group and not any(tag == "*args" for _, tag in slots):
+        group = [arg for arg, tag in zip(args, slots, strict=True) if tag == k]
+        if k == "keyword-only" and group and "*args" not in slots:
             parts.append("*")
         parts.extend({"*args": "*", "**kwargs": "**"}.get(k, "") + arg for arg in group)
         if k == "positional-only" and group:
             parts.append("/")
     transferred = ", ".join(f"({a}, ({a} := None))[0]" for a in args)
+    return parts, transferred
+
+
+@cache
+def _plain_template(kinds: tuple[str, ...], nlocals: int, classcell: bool) -> types.CodeType:
+    """One host template per slot layout. Only placeholders enter the parser."""
+    parts, transferred = _entry_parameters(kinds)
+    lines = ["def factory(run, cls):", f" def entry({', '.join(parts)}):"]
+    if classcell:
+        lines.append("  nonlocal cls")
+    lines.extend(f"  if False: v{i} = None" for i in range(len(kinds), nlocals))
+    values = f"({transferred},)" if kinds else "()"
+    lines.append(f"  return run({values})")
+    with quiet_compile():
+        template = compile("\n".join(lines), "<function>", "exec", dont_inherit=True)
+    factory, = (c for c in template.co_consts if isinstance(c, types.CodeType))
+    entry, = (c for c in factory.co_consts if isinstance(c, types.CodeType))
+    return entry
+
+
+def suspension_code(kind: str, name: str, qualname: str, line: int, params: tuple[tuple[str, str], ...],
+               names: tuple[str, ...], filename: str, flags: int, doc: str | None, *,
+               body: list[ast.stmt] | None = None, classcell: bool = False) -> types.CodeType:
+    """Lend the evaluators CPython's binding, code identity and coroutine protocol.
+    A suspending L1 body supplies its control around calls to the evaluator.
+    Use private placeholders, then give the slots their public names (also for binding).
+    Move each binding off the wrapper frame at entry so a reassignment can release it."""
+    parts, transferred = _entry_parameters(tuple(tag for _, tag in params))
     prefix = "" if kind == "generator" else "async "
-    lines = ["def factory(run):", f" {prefix}def entry({', '.join(parts)}):"]
-    lines.extend(f"  if False: v{i} = None" for i in range(len(slots), len(names)))
+    lines = ["def factory(run, cls):", f" {prefix}def entry({', '.join(parts)}):"]
+    if classcell:
+        lines.append("  nonlocal cls")
+    lines.extend(f"  if False: v{i} = None" for i in range(len(params), len(names)))
     if kind in ("generator", "async generator"):
         lines.append("  if False: yield")
     if body is not None:
@@ -440,13 +492,15 @@ def suspension_code(kind: str, name: str, qualname: str, line: int, params: tupl
         assert isinstance(entry, (ast.FunctionDef, ast.AsyncFunctionDef))
         # Keep the statement lines below absolute when co_firstlineno is replaced.
         entry.lineno = entry.end_lineno = line
-        entry.body.extend(body)
+        # A close that suspends again can resurrect the generator. Detach
+        # only when control actually leaves the native suspension body.
+        entry.body.append(ast.Try(body, [], [], [ast.Expr(_frame_call("finish"))]))
         template = ast.fix_missing_locations(tree)
     space: dict[str, Any] = {}
     with quiet_compile():
         module_code = compile(template, filename, "exec", dont_inherit=True)
     exec(module_code, space)  # noqa: S102  # fixed template and L1 callbacks
-    code: types.CodeType = space["factory"](None).__code__
+    code: types.CodeType = space["factory"](None, None).__code__
     flags |= code.co_flags & ~inspect.CO_NESTED
     if doc is not None:
         flags |= inspect.CO_HAS_DOCSTRING
@@ -455,19 +509,109 @@ def suspension_code(kind: str, name: str, qualname: str, line: int, params: tupl
     # Inlined clauses may also give the frame cell a fast slot.
     private = tuple("." + n for n in code.co_varnames[len(names):])
     return code.replace(co_name=name, co_qualname=qualname, co_varnames=names + private, co_firstlineno=line, co_flags=flags,
-                        co_cellvars=tuple("." + n for n in code.co_cellvars), co_freevars=(".run",))
+                        co_cellvars=tuple("." + n for n in code.co_cellvars), co_freevars=("__class__", ".run") if classcell else (".run",))
 
 
 def refuse_async(message: str) -> None:
     raise L.Refused(message)
 
 
+@dataclass(eq=False)
+class _Annotation:
+    """annotationlib can run __annotate__.__code__ with new globals and
+    cells. Carry the L1 definition as a code constant, never a program
+    namespace or closure. The lambda captures the cells of *this* call,
+    including an empty cell which must not be read until its name is used.
+    """
+    interpreter: weakref.ReferenceType[Interpreter]
+    source: L.Module
+    node: L.FunctionDef
+    free: tuple[str, ...]
+
+    def run(self, capture: types.FunctionType, fmt: Any) -> Any:
+        interp = self.interpreter()
+        if interp is None:
+            # run_source's returned functions may outlive the interpreter.
+            interp = Interpreter()
+        module = Scope(capture.__globals__, synthetic=self.source.synthetic, l1=self.source)
+        cells = dict(zip(self.free, capture.__closure__ or (), strict=True))
+        scope = Scope({}, module, _local_names(self.node), module=module, node=self.node,
+                      temps={self.node.params[0].name: fmt}, annotation_cells=cells)
+        if interp.staged is not None:
+            interp._check_entry(module, self.node.qualname)
+        return interp.execute_body(self.node, scope)
+
+
+def _closure_cell(scope: Scope, name: str) -> types.CellType:
+    """Share a live cell with every function capturing this binding."""
+    while not scope.is_module():
+        if scope.is_class:
+            if name == "__classdict__" and scope.classdict is not None:
+                return cast(types.CellType, scope.classdict)
+            if name == "__class__" and scope.cell is not None:
+                return cast(types.CellType, scope.cell)
+        if scope.annotation_cells is not None and name in scope.annotation_cells:
+            return cast(types.CellType, scope.annotation_cells[name])
+        if name in scope.temps or (not scope.is_class and name in scope.locals_):
+            if scope.cells is None:
+                scope.cells = {}
+            if name not in scope.cells:
+                if name in scope.temps:
+                    scope.cells[name] = types.CellType(scope.temps[name])
+                else:
+                    scope.cells[name] = types.CellType(scope.vars.pop(name)) if name in scope.vars else types.CellType()
+            return scope.cells[name]
+        assert scope.parent is not None
+        scope = scope.parent
+    raise L.Unsupported(f"missing closure cell {name!r}")
+
+
+@cache
+def _annotation_template(count: int) -> types.CodeType:
+    # Sort the placeholders like the resolved free names. No implementation
+    # cell may appear here: annotationlib substitutes every one of them.
+    slots = ", ".join(f"v{i:08}" for i in range(count))
+    text = (f"def outer({slots}):\n"
+            " def entry(format, /):\n"
+            f"  return (...).run(lambda: ({slots}), format)\n")
+    with quiet_compile():
+        template = compile(text, "<annotation>", "exec", dont_inherit=True)
+    outer, = (c for c in template.co_consts if isinstance(c, types.CodeType))
+    entry, = (c for c in outer.co_consts if isinstance(c, types.CodeType))
+    return entry
+
+
+def _annotation_function(interp: Interpreter, node: L.FunctionDef, module: Scope, closure: Scope,
+                         free: tuple[str, ...]) -> types.FunctionType:
+    if id(node) not in interp.plain_codes:
+        entry = _annotation_template(len(free))
+        plan = _Annotation(weakref.ref(interp), module.l1, node, free)
+        consts = tuple(plan if c is Ellipsis else c for c in entry.co_consts)
+        interp.plain_codes[id(node)] = entry.replace(co_consts=consts, co_freevars=free, co_name=node.name,
+                                                     co_filename=module.l1.source, co_qualname=node.qualname,
+                                                     co_firstlineno=node.first_line or node.line)
+    cells = tuple(_closure_cell(closure, name) for name in free)
+    return types.FunctionType(interp.plain_codes[id(node)], module.vars, node.name, None, cells or None)
+
+
+def wrapper_function(code: types.CodeType, namespace: Any, callback: Any, free: tuple[str, ...],
+                     cells: tuple[types.CellType, ...]) -> types.FunctionType:
+    # Keep the public tuple on the private callback, per function, never
+    # on the shared code or in the dictionary copied by functools.wraps.
+    # Host dataclasses also reads __class__ directly, outside the evaluator.
+    native: tuple[types.CellType, ...] = (types.CellType(callback),)
+    if cells:
+        callback.public_closure = cells
+        if "__class__" in free:
+            native = (cells[free.index("__class__")], *native)
+    return types.FunctionType(code, namespace, code.co_name, None, native)
+
+
 def make_function(interp: Interpreter, node: L.FunctionDef | L.Lambda, closure: Scope) -> types.FunctionType:
     """A real CPython function object for an L1 function, so that binding as a method,
     ``staticmethod``, ``functools.wraps`` and ``type.__new__``'s checks see CPython's function
-    type (the oracle delegates objects to CPython; the compiled runtime has its own). Calling it
-    enters ``Interpreter.call``, which binds the arguments as CPython does, with
-    ``__defaults__`` and ``__kwdefaults__`` read when the call happens."""
+    type. The host binds the arguments from the very slots and live defaults that
+    ``inspect.signature`` reads."""
     module = closure if closure.is_module() else closure.module
     assert module is not None
     name = node.name if isinstance(node, L.FunctionDef) else "<lambda>"
@@ -476,6 +620,12 @@ def make_function(interp: Interpreter, node: L.FunctionDef | L.Lambda, closure: 
     if id(source) not in _RESOLVED:
         _RESOLVED[id(source)] = (source, resolve(source))
     resolved = _RESOLVED[id(source)][1].of(node)
+
+    if isinstance(node, L.FunctionDef) and node.annotation and node.name == "__annotate__":
+        return _annotation_function(interp, node, module, closure, resolved.freevars)
+
+    classcell = "__class__" in resolved.freevars
+    cells = tuple(_closure_cell(closure, n) for n in resolved.freevars)
 
     # A generator function must itself own the native suspension code. The
     # genexpr helper still takes a separate, eagerly acquired iterator.
@@ -495,13 +645,13 @@ def make_function(interp: Interpreter, node: L.FunctionDef | L.Lambda, closure: 
                 first, doc = node.first_line or node.line, node.docstring
             layout = code_objects.Body(co_varnames(resolved), co_cellvars(resolved), resolved.freevars)
             code = layout.attach(suspension_code(node.kind, name, node.qualname or name, first, params, layout.varnames,
-                                            module.vars.get("__file__") or "<async>", flags, doc, body=body))
+                                            module.vars.get("__file__") or "<async>", flags, doc, body=body, classcell=classcell))
             interp.suspension_codes[id(node)] = code, plan.nodes
         code, nodes = interp.suspension_codes[id(node)]
         names = code.co_varnames
 
         def resume(*values: Any) -> Any:
-            bindings = _ResumeLocals(zip(names[:len(node.params)], values, strict=True))
+            bindings = _FrameLocals(zip(names[:len(node.params)], values, strict=True))
             bindings.order = names
             scope = Scope(bindings, closure, _local_names(node),
                           node.globals if isinstance(node, L.FunctionDef) else frozenset(),
@@ -511,27 +661,73 @@ def make_function(interp: Interpreter, node: L.FunctionDef | L.Lambda, closure: 
                 interp._check_entry(module, node.qualname)
             if suspends:
                 return _Frame(interp, scope, nodes)
-            return interp.execute_body(node, scope)
+            try:
+                return interp.execute_body(node, scope)
+            finally:
+                if resolved.children:
+                    scope.vars = {}
 
-        return types.FunctionType(code, module.vars, name, None, (types.CellType(resume),))
+        return wrapper_function(code, module.vars, resume, resolved.freevars, cells)
 
-    def __bella_l1__(*args: Any, **kwargs: Any) -> Any:
-        try:
-            return interp.call(fn, node, closure, args, kwargs)
-        finally:
-            # The program may have deleted a parameter before raising. Its
-            # traceback must not keep another copy in the wrapper.
-            del args, kwargs
-
+    # The resolver includes private parameters (e.g. a comprehension's iterator)
+    # in params, but leaves them out of the program's co_varnames.
+    slots = tuple(resolved.params)
+    hidden = tuple(n for n in slots if n in module.synthetic)
     if id(node) not in interp.plain_codes:
         layout = code_objects.Body(co_varnames(resolved), co_cellvars(resolved), resolved.freevars)
-        interp.plain_codes[id(node)] = layout.attach(__bella_l1__.__code__)
-    made = types.FunctionType(interp.plain_codes[id(node)], module.vars, name, None, __bella_l1__.__closure__)
-    made.__qualname__ = node.qualname or name
-    # _genexpr holds its helper through the call. A strong back reference from the
-    # wrapper would keep the helper and its enclosing scope alive until cyclic GC.
-    fn = cast(types.FunctionType, weakref.proxy(made)) if name == "<genexpr>" else made
-    return made
+        public = {p.name: p.public or p.name for p in node.params}
+        names = tuple(public[n] for n in slots) + layout.varnames[len(slots) - len(hidden):]
+        entry = _plain_template(tuple(p.kind for p in node.params), len(names), classcell)
+        flags = interp.suspension_flags(resolved.parent) | (entry.co_flags & ~inspect.CO_NESTED)
+        first = node.line
+        if isinstance(node, L.FunctionDef):
+            first = node.first_line or first
+            if node.docstring is not None:
+                flags |= inspect.CO_HAS_DOCSTRING
+        code = entry.replace(co_name=name, co_qualname=node.qualname or name, co_varnames=names,
+                             co_filename=source.source, co_firstlineno=first, co_flags=flags,
+                             co_freevars=("__class__", ".run") if classcell else (".run",))
+        interp.plain_codes[id(node)] = layout.attach(code)
+
+    def run(values: tuple[Any, ...]) -> Any:
+        bindings = _FrameLocals(zip(slots, values, strict=True))
+        del values
+        scope = Scope(bindings, closure, _local_names(node),
+                      node.globals if isinstance(node, L.FunctionDef) else frozenset(),
+                      node.nonlocals if isinstance(node, L.FunctionDef) else frozenset(), module=module,
+                      module_frame=isinstance(node, L.FunctionDef) and node.module_frame,
+                      classdict_scope=_nearest_class(closure) if isinstance(node, L.FunctionDef) and node.classdict else None, node=node)
+        for key in hidden:
+            scope.temps[key] = bindings.pop(key)
+        if interp.staged is not None:
+            interp._check_entry(module, node.qualname)
+        if name == "<genexpr>":
+            assert isinstance(node, L.FunctionDef)
+            bindings.order = co_varnames(resolved)
+            if node.kind == "async generator" and not resolved.freevars:
+                # An uncaptured enclosing frame can itself hold the result.
+                scope.parent = module
+            return interp.run_genexpr(node, scope)
+        bindings.order = _fast_slots(scope)
+        try:
+            result = interp.execute_body(node, scope)
+        finally:
+            # Nested definitions keep their cells. Only this frame, including
+            # when retained by a traceback, should keep its fast slots.
+            if resolved.children:
+                scope.vars = {}
+        if coroutines.enabled:
+            # A nested definition may keep the lexical Scope alive. Only cells
+            # survive normal return. A warning here belongs to the caller.
+            for local in reversed(bindings.order):
+                coroutines.at_site(coroutines.release)(bindings, local)
+        # A traceback that is the result reaches this frame through f_back: this frame must not keep it.
+        try:
+            return result
+        finally:
+            del result
+
+    return wrapper_function(interp.plain_codes[id(node)], module.vars, run, resolved.freevars, cells)
 
 
 _NEW_HEAD, _NEW_TAIL = "NoneType.__new__(", " is not a subtype of NoneType"
@@ -567,94 +763,6 @@ def _fully_qualified(t: type) -> str:
     if issubclass(type(module), str) and str.__str__(module) not in ("builtins", "__main__"):
         return f"{str.__str__(module)}.{qualname}"
     return qualname
-
-
-def _names(names: list[str]) -> str:
-    """format_missing (Python/ceval.c): 'a', 'a' and 'b', 'a', 'b', and 'c'."""
-    quoted = [repr(n) for n in names]
-    if len(quoted) == 1:
-        return quoted[0]
-    if len(quoted) == 2:
-        return f"{quoted[0]} and {quoted[1]}"
-    return ", ".join(quoted[:-2]) + f", {quoted[-2]}, and {quoted[-1]}"
-
-
-def bind_arguments(fn: types.FunctionType, node: L.FunctionDef | L.Lambda,
-                   args: tuple[Any, ...], kwargs: dict[str, Any]) -> dict[str, Any]:
-    """CPython's initialize_locals (Python/ceval.c), in its order and with its messages:
-    positional arguments, ``*args``, keywords (multiple values, positional-only names passed as
-    keywords, unexpected names with CPython's suggestion), too many positional arguments, then
-    the missing positional and keyword-only ones from ``__defaults__`` and ``__kwdefaults__``."""
-    qual = fn.__qualname__
-    params = node.params
-    # matching and messages use the name CPython has; the binding is made under the L1 name
-    internal = {p.public or p.name: p.name for p in params}
-    posonly = [p.public or p.name for p in params if p.kind == "positional-only"]
-    positional = [p.public or p.name for p in params if p.kind in ("positional-only", "positional-or-keyword")]
-    kwonly = [p.public or p.name for p in params if p.kind == "keyword-only"]
-    star = next((p.public or p.name for p in params if p.kind == "*args"), None)
-    dstar = next((p.public or p.name for p in params if p.kind == "**kwargs"), None)
-    bound: dict[str, Any] = {}
-    extra: dict[str, Any] | None = {} if dstar is not None else None
-    n = min(len(args), len(positional))
-    for i in range(n):
-        bound[positional[i]] = args[i]
-    if star is not None:
-        bound[star] = tuple(args[n:])
-    by_keyword = positional[len(posonly):] + kwonly
-    for k, v in kwargs.items():
-        if k in by_keyword:
-            if k in bound:
-                raise TypeError(f"{qual}() got multiple values for argument '{k}'")
-            bound[k] = v
-        elif extra is not None:
-            extra[k] = v
-        else:
-            passed = [p for p in posonly if p in kwargs]
-            if passed:
-                raise TypeError(f"{qual}() got some positional-only arguments passed as keyword arguments: "
-                                f"'{', '.join(passed)}'")
-            hint = _suggestions._generate_suggestions(by_keyword, k) if by_keyword else None
-            if hint:
-                raise TypeError(f"{qual}() got an unexpected keyword argument '{k}'. Did you mean '{hint}'?")
-            raise TypeError(f"{qual}() got an unexpected keyword argument '{k}'")
-    defaults = fn.__defaults__ or ()
-    if len(args) > len(positional) and star is None:
-        given_kwonly = sum(1 for k in kwonly if k in bound)
-        if defaults:
-            sig, plural = f"from {len(positional) - len(defaults)} to {len(positional)}", True
-        else:
-            sig, plural = str(len(positional)), len(positional) != 1
-        kw = (f" positional argument{'s' if len(args) != 1 else ''} (and {given_kwonly} keyword-only "
-              f"argument{'s' if given_kwonly != 1 else ''})") if given_kwonly else ""
-        was = "was" if len(args) == 1 and not given_kwonly else "were"
-        raise TypeError(f"{qual}() takes {sig} positional argument{'s' if plural else ''} but {len(args)}{kw} {was} given")
-    if len(args) < len(positional):
-        first_default = len(positional) - len(defaults)
-        missing = [name for name in positional[len(args):max(first_default, 0)] if name not in bound]
-        if missing:
-            raise TypeError(f"{qual}() missing {len(missing)} required positional argument{'s' if len(missing) != 1 else ''}: "
-                            f"{_names(missing)}")
-        for i, name in enumerate(positional):
-            if name not in bound and i - first_default >= 0:
-                bound[name] = defaults[i - first_default]
-    if kwonly:
-        kwdefaults = fn.__kwdefaults__
-        missing = []
-        for name in kwonly:
-            if name in bound:
-                continue
-            if kwdefaults is not None and name in kwdefaults:
-                bound[name] = kwdefaults[name]
-            else:
-                missing.append(name)
-        if missing:
-            raise TypeError(f"{qual}() missing {len(missing)} required keyword-only argument{'s' if len(missing) != 1 else ''}: "
-                            f"{_names(missing)}")
-    if dstar is not None:
-        assert extra is not None
-        bound[dstar] = extra
-    return {internal[k]: v for k, v in bound.items()}
 
 
 # LOAD_COMMON_CONSTANT and the implicit handler of a with statement use
@@ -814,7 +922,17 @@ def _store_order(s: L.Assign, scope: Scope) -> tuple[int, ...] | None:
     return tuple(reversed(range(len(are_fast)))) if all(are_fast) else None
 
 
+_LOCAL_NAMES: dict[int, tuple[Any, frozenset[str]]] = {}
+
+
 def _local_names(f: L.FunctionDef | L.Lambda) -> frozenset[str]:
+    held = _LOCAL_NAMES.get(id(f))
+    if held is None or held[0] is not f:
+        _LOCAL_NAMES[id(f)] = held = f, _find_local_names(f)
+    return held[1]
+
+
+def _find_local_names(f: L.FunctionDef | L.Lambda) -> frozenset[str]:
     out: set[str] = {p.name for p in f.params}
     if isinstance(f, L.Lambda):
         _walrus(f.body, out)
@@ -871,8 +989,13 @@ class _Frame:
 
     def __init__(self, interp: Interpreter, scope: Scope, nodes: list[L.Node]) -> None:
         self.interp, self.scope, self.nodes = interp, scope, nodes
+        self.bindings = scope.vars
         self.site = (_module_of(scope), scope.node.qualname)
         self.matches: list[bool] = []
+
+    def finish(self) -> None:
+        # Keep the mapping in self.bindings until the host frees this frame.
+        self.scope.vars = {}
 
     def expr(self, index: int) -> Any:
         self.interp.frames.append(self.site)
@@ -890,11 +1013,11 @@ class _Frame:
 
     def comprehension(self, index: int, iterator: Any) -> _Frame:
         node = cast(L.FunctionDef, self.nodes[index])
-        bindings = _ResumeLocals()
+        bindings = _FrameLocals()
         bindings.order = co_varnames(_RESOLVED[id(_module_of(self.scope).l1)][1].of(node))
         scope = Scope(bindings, self.scope, _local_names(node), node.globals, node.nonlocals,
                       module=_module_of(self.scope), node=node, temps={node.params[0].name: iterator})
-        return _Frame(self.interp, scope, self.nodes)
+        return _ComprehensionFrame(self.interp, scope, self.nodes)
 
     def declare(self, index: int) -> bool:
         self.stmt(index)
@@ -911,9 +1034,12 @@ class _Frame:
     def __setitem__(self, index: int, value: Any) -> None:
         dest = self.nodes[index]
         if isinstance(dest, L.Assign):
-            self.interp.assign(dest.target, value, self.scope, _store_order(dest, self.scope))
+            self.interp.assign(dest.target, value.pop(), self.scope, _store_order(dest, self.scope))
         else:
-            self.interp.assign(cast(L.Target, dest), value, self.scope)
+            try:
+                self.interp.assign(cast(L.Target, dest), value, self.scope)
+            finally:
+                del value
 
     def __delitem__(self, index: int) -> None:
         self.interp.delete(cast(L.NameTarget, self.nodes[index]).id, self.scope)
@@ -929,6 +1055,8 @@ class _Frame:
             return self.interp.make_with_defaults(node, self.scope, defaults, kwdefaults)
         finally:
             self.interp.frames.pop()
+
+    code_read = staticmethod(code_objects.read)
 
     def callee(self, index: int, fn: Any) -> Any:
         if not any(fn is h for h in _HOST_STATE):
@@ -969,6 +1097,12 @@ class _Frame:
     @staticmethod
     def run_finally() -> bool:
         return not issubclass(type(sys.exception()), L.Refused)
+
+
+class _ComprehensionFrame(_Frame):
+    # Comprehensions have no suspension_code wrapper.
+    def __del__(self) -> None:
+        self.finish()
 
 
 _BINARY = {op: cls for cls, op in _BINOPS.items()}
@@ -1123,6 +1257,8 @@ class _Suspensions:
         if isinstance(e, L.IfExp):
             return ast.IfExp(x(e.test), x(e.body), x(e.orelse))
         if isinstance(e, L.GetAttr):
+            if e.name in code_objects.PUBLIC_FIELDS:
+                return _frame_call("code_read", x(e.obj), ast.Constant(e.name))
             return ast.Attribute(x(e.obj), e.name, ast.Load())
         if isinstance(e, L.GetItem):
             return ast.Subscript(x(e.obj), x(e.key), ast.Load())
@@ -1130,7 +1266,7 @@ class _Suspensions:
             if isinstance(e.func, L.Name) and e.func.id == "__bind__":
                 return _frame_call("bind", x(e.args[0]), x(e.args[1]))
             fn: ast.expr
-            if method_form(e) and isinstance(e.func, L.GetAttr) and e.func.name != "replace":
+            if method_form(e) and isinstance(e.func, L.GetAttr) and e.func.name not in ("replace", "getclosurevars"):
                 fn = ast.Attribute(x(e.func.obj), e.func.name, ast.Load())
             else:
                 fn = _frame_call("callee", self.index(e), x(e.func))
@@ -1228,8 +1364,11 @@ class _Suspensions:
         if isinstance(s, L.ExprStmt):
             return ast.Expr(x(s.value))
         if isinstance(s, L.Assign):
-            target = self.target(s.target, ast.Store()) if _has_yield(s.target) else self.slot(s, ast.Store())
-            return ast.Assign([target], x(s.value))
+            if _has_yield(s.target):
+                return ast.Assign([self.target(s.target, ast.Store())], x(s.value))
+            # STORE_SUBSCR keeps its argument until __setitem__ returns.
+            # Pass a stack the frame can pop before unpacking or raising.
+            return ast.Assign([self.slot(s, ast.Store())], ast.List([x(s.value)], ast.Load()))
         if isinstance(s, L.AugAssign):
             dest = self.target(s.target, ast.Store())
             assert isinstance(dest, (ast.Attribute, ast.Subscript))
@@ -1245,7 +1384,7 @@ class _Suspensions:
 
 class Interpreter:
     def __init__(self, builtins_: dict[str, Any] | None = None) -> None:
-        self.builtins = dict(vars(builtins)) if builtins_ is None else builtins_
+        self.builtins = vars(builtins) if builtins_ is None else builtins_
         self.plain_codes: dict[int, types.CodeType] = {}
         self.suspension_codes: dict[int, tuple[types.CodeType, list[L.Node]]] = {}
         self.genexpr_codes: dict[int, tuple[types.CodeType, list[L.Node]]] = {}
@@ -1328,7 +1467,8 @@ class Interpreter:
         if self.prelude is None:
             loaded: dict[str, Any] = {}
             for module in ("build_class", "match"):    # match.py is given the runtime's primitive, as the compiled one is
-                loaded.update(self.run_in(_lowered(_PRELUDE / f"{module}.py"), {"__name__": f"bella.{module}", **_PRIMITIVES}).vars)
+                namespace = {"__name__": f"bella.{module}", "__builtins__": BUILTINS, **_PRIMITIVES}
+                loaded.update(self.run_in(_lowered(_PRELUDE / f"{module}.py"), namespace).vars)
             self.prelude = loaded
 
     def runtime(self, name: str) -> Any:
@@ -1362,6 +1502,19 @@ class Interpreter:
             if type(code := scope.temps.get(name)) is L.FunctionDef:  # isinstance can read a decorator's __class__
                 return self.function(code, scope)
             return self._load_synthetic(name, scope)
+        if scope.annotation_cells is not None and name not in scope.locals_:
+            assert scope.module is not None
+            g, cells = scope.module.vars, scope.annotation_cells
+            scopes = _RESOLVED[id(scope.module.l1)][1]
+            ref = scopes.ref(scopes.of(scope.node), name)
+            if ref.kind == "classdict":
+                mapping = cells["__classdict__"].cell_contents
+                if ref.then == "free":
+                    return annotate_rt.load_dict_or_deref(mapping, cells, name)
+                return annotate_rt.load_dict_or_global(mapping, g, annotate_rt.builtins_of(g), name)
+            if ref.kind == "free":
+                return annotate_rt.load_deref(cells, name)
+            return annotate_rt.load_global(g, annotate_rt.builtins_of(g), name)
         if name == "__conditional_annotations__" and not scope.is_module():
             walk: Scope | None = scope   # a class's cell (above), read by the class body and its __annotate__ (RL-1142)
             while walk is not None and not walk.is_module():
@@ -1369,10 +1522,14 @@ class Interpreter:
                     return walk.temps[name]
                 walk = walk.parent
         if scope.is_module():
+            if type(scope.vars) is not dict:
+                # A nested helper shares the annotation's substitute globals.
+                return annotate_rt.load_global(scope.vars, annotate_rt.builtins_of(scope.vars), name)
             if name in scope.vars:
                 return _reify(scope.vars[name], name, scope.vars)
-            if name in self.builtins:
-                return _reify(self.builtins[name], name, self.builtins)   # fall-through to builtins (C-8-02)
+            fallback = BUILTINS if dict.get(scope.vars, "__builtins__") is BUILTINS else self.builtins
+            if name in fallback:
+                return _reify(fallback[name], name, fallback)   # fall-through to builtins (C-8-02)
             raise NameError(f"name '{name}' is not defined", name=name)
         module = scope.module or scope
         if name in scope.globals_:
@@ -1390,8 +1547,8 @@ class Interpreter:
             if name in scope.locals_:
                 return self.load(name, module, line)   # bound in the body: globals, builtins
         elif name in scope.locals_:
-            if name in scope.vars:
-                return scope.vars[name]
+            if (value := scope.local(name)) is not _MISSING:
+                return value
             # CPython 3.15 leaves UnboundLocalError.name as None (measured; NameError carries it)
             raise UnboundLocalError(f"cannot access local variable '{name}' where it is not associated with a value")
         elif scope.classdict_scope is not None and scope.classdict_scope.classdict is not None:
@@ -1452,8 +1609,12 @@ class Interpreter:
                 # is nested in it (symtable.c, analyze_name: the declaration takes the name out of the bound set);
                 # a class body's declaration does not, and is passed above (C-3-137)
                 return self.load(name, module, line)
-            if name in s.vars:
-                return s.vars[name]
+            if s.annotation_cells is not None and name in s.annotation_cells:
+                # A comprehension or lambda in the annotation closes over
+                # the same cell that annotationlib gave its enclosing frame.
+                return annotate_rt.load_deref(s.annotation_cells, name)
+            if (value := s.local(name)) is not _MISSING:
+                return value
             if name in s.locals_ and s is frame and frame is not scope:
                 raise UnboundLocalError(f"cannot access local variable '{name}' where it is not associated with a value")
             if name in s.locals_:
@@ -1480,9 +1641,14 @@ class Interpreter:
             assert scope.module is not None
             dest = scope.module.vars
         elif name in scope.nonlocals_:
-            dest = self._enclosing_binding(name, scope).vars
+            scope = self._enclosing_binding(name, scope)
+            dest = scope.vars
         else:
             dest = scope.vars              # a class body stores through its mapping
+        if scope.cells and name in scope.cells:
+            scope.cells[name].cell_contents = value
+            if dest is scope.vars and not scope.is_class:
+                return
         if coroutines.enabled:
             coroutines.at_site(coroutines.store)(dest, name, value)
         else:
@@ -1502,8 +1668,9 @@ class Interpreter:
                 raise NameError(f"name '{name}' is not defined", name=name)
             dest = module.vars
         elif name in scope.nonlocals_:
-            dest = self._enclosing_binding(name, scope).vars
-            if name not in dest:
+            scope = self._enclosing_binding(name, scope)
+            dest = scope.vars
+            if scope.local(name) is _MISSING:
                 raise NameError(f"cannot access free variable '{name}' where it is not associated with a value "
                                 "in enclosing scope", name=name)
         elif scope.is_class:
@@ -1518,9 +1685,11 @@ class Interpreter:
             raise NameError(f"name '{name}' is not defined", name=name)
         else:
             dest = scope.vars
-            if name not in dest:
+            if scope.local(name) is _MISSING:
                 raise UnboundLocalError(f"cannot access local variable '{name}' where it is not associated with a value")
-        if coroutines.enabled:
+        if scope.cells and name in scope.cells and dest is scope.vars:
+            del scope.cells[name].cell_contents
+        elif coroutines.enabled:
             coroutines.at_site(coroutines.delete)(dest, name)
         else:
             del dest[name]
@@ -1540,19 +1709,33 @@ class Interpreter:
             else:
                 setter(self.expr(t.obj, scope), t.name, value)
         elif isinstance(t, L.ItemTarget):
-            if coroutines.enabled:
-                coroutines.at_site(coroutines.store)(self.expr(t.obj, scope), self.expr(t.key, scope), value)
-            else:
-                self.expr(t.obj, scope)[self.expr(t.key, scope)] = value
+            # STORE_SUBSCR consumes its value even when the target fails.
+            # The handler (including __exit__) can keep the traceback alive.
+            try:
+                if coroutines.enabled:
+                    coroutines.at_site(coroutines.store)(self.expr(t.obj, scope), self.expr(t.key, scope), value)
+                else:
+                    self.expr(t.obj, scope)[self.expr(t.key, scope)] = value
+            finally:
+                del value
         elif isinstance(t, L.TupleTarget):
             star = next((i for i, x in enumerate(t.elts) if isinstance(x, L.StarTarget)), None)
             before = len(t.elts) if star is None else star
             after = -1 if star is None else len(t.elts) - star - 1
-            pairs = list(zip(t.elts, unpack_iterable(value, before, after), strict=True))
-            if order is not None:              # CPython's order of the stores (_store_order; RL-825, a pattern's captures)
-                pairs = [pairs[i] for i in order]
-            for sub, v in pairs:
-                self.assign(sub.target if isinstance(sub, L.StarTarget) else sub, v, scope)
+            values = unpack_iterable(value, before, after)
+            del value
+            # UNPACK has consumed the RHS. On a failed store unwind the
+            # remaining stack in store order, including a pattern's swaps.
+            indices = range(len(t.elts)) if order is None else order
+            if order is not None:
+                values = [values[i] for i in order]
+            values.reverse()
+            try:
+                for i in indices:
+                    sub = t.elts[i]
+                    self.assign(sub.target if isinstance(sub, L.StarTarget) else sub, values.pop(), scope)
+            finally:
+                values.clear()  # list.clear releases from the end
         else:
             raise TypeError(f"unknown target {t}")
 
@@ -1606,8 +1789,8 @@ class Interpreter:
                         v = coroutines.callee(_unpack_next)(it) if coroutines.enabled else next(it)
                     except StopIteration:
                         break
-                    self.assign(s.target, v, scope)
-                    del v  # FOR_ITER has handed the item to the target
+                    # FOR_ITER hands the item to the target, even an unpack.
+                    self.assign(s.target, (v, (v := None))[0], scope)
                     try:
                         self.block(s.body, scope)
                     except _Break:
@@ -1762,7 +1945,7 @@ class Interpreter:
             self.genexpr_codes[id(node)] = code, plan.nodes
         code, nodes = self.genexpr_codes[id(node)]
         entry_fn = types.FunctionType(code, _module_of(scope).vars)
-        frame = _Frame(self, scope, nodes)
+        frame = _ComprehensionFrame(self, scope, nodes)
         if node.kind == "async generator":
             return entry_fn(frame, scope.temps.pop(node.params[1].name))
         return entry_fn(frame)
@@ -1805,50 +1988,6 @@ class Interpreter:
                 fn.__annotate__ = self.function(node.annotate, scope)
         return fn
 
-    def call(self, fn: types.FunctionType, node: L.FunctionDef | L.Lambda, closure: Scope,
-             args: tuple[Any, ...], kwargs: dict[str, Any]) -> Any:
-        module = closure if closure.is_module() else closure.module
-        scope = Scope(vars={}, parent=closure, locals_=_local_names(node),
-                      globals_=node.globals if isinstance(node, L.FunctionDef) else frozenset(),
-                      nonlocals_=node.nonlocals if isinstance(node, L.FunctionDef) else frozenset(), module=module,
-                      module_frame=isinstance(node, L.FunctionDef) and node.module_frame,
-                      classdict_scope=_nearest_class(closure) if isinstance(node, L.FunctionDef) and node.classdict else None, node=node)
-        synthetic = self._syn(closure)
-        try:
-            bound = bind_arguments(fn, node, args, kwargs)
-        finally:
-            del args, kwargs
-        for name in bound:
-            # a parameter the frontend generated (a comprehension's iterator, the annotate
-            # function's format) is a real binding, invisible to the program
-            (scope.temps if name in synthetic else scope.vars)[name] = bound[name]
-        del bound
-        if self.staged is not None:
-            self._check_entry(module, node.qualname)
-        if node.kind in ("generator", "async generator"):
-            if module is not None and module.l1 is not None:
-                source = module.l1
-                if id(source) not in _RESOLVED:
-                    _RESOLVED[id(source)] = (source, resolve(source))
-                bindings = _ResumeLocals(scope.vars)
-                resolved = _RESOLVED[id(source)][1].of(node)
-                bindings.order = co_varnames(resolved)
-                scope.vars = bindings
-                if node.kind == "async generator" and not resolved.freevars:
-                    # An uncaptured enclosing frame can itself hold the result.
-                    scope.parent = module
-            assert isinstance(node, L.FunctionDef) and node.name == "<genexpr>"
-            gen = self.run_genexpr(node, scope)
-            gen.__name__, gen.__qualname__ = fn.__name__, fn.__qualname__
-            return gen
-        result = self.execute_body(node, scope)
-        if coroutines.enabled:
-            # A nested definition may keep the lexical Scope alive. Only cells
-            # survive normal return. A warning here belongs to the caller.
-            for local in reversed(_fast_slots(scope)):
-                coroutines.at_site(coroutines.release)(scope.vars, local)
-        return result
-
     def execute_body(self, node: L.FunctionDef | L.Lambda, scope: Scope) -> Any:
         module = scope.module
         assert module is not None
@@ -1883,7 +2022,7 @@ class Interpreter:
             self.staged = self.stage()
         if self.staged is None:
             raise L.Refused(f"{fn.__name__}() of source text is excluded (E-01) (line {e.line})")
-        if fn is builtins.compile:
+        if fn is compile:
             return self._staged_compile(site, *args, **kwargs)
         kind = fn.__name__
         source, *namespaces = args
@@ -1900,7 +2039,7 @@ class Interpreter:
         if g is None:
             g = _module_of(scope).vars
             if loc is None and not scope.is_module():
-                loc = scope.vars if scope.is_class else dict(scope.vars)   # PEP 667: a function's snapshot
+                loc = scope.vars if scope.is_class else _snapshot(scope)
         value = self.run_text(text, g, loc)
         return value if kind == "eval" else None
 
@@ -1915,7 +2054,7 @@ class Interpreter:
         if outcome is None:
             raise L.Refused(self.staged.unstaged.get(site) or self.staged.not_staged(f"E-01: compile at {site} of a text the dry run did not stage"))
         if outcome[0] == "raises":
-            cls = getattr(builtins, outcome[1], None)
+            cls = BUILTINS.get(outcome[1])
             if not (isinstance(cls, type) and issubclass(cls, BaseException)):
                 raise L.Refused(f"E-01: compile at {site} raised {outcome[1]}, which is not a built-in exception")
             raise cls(*outcome[2])
@@ -2103,7 +2242,7 @@ class Interpreter:
         if isinstance(e, L.Call):
             if isinstance(e.func, L.Intrinsic) and e.func.name in ("type_params", "generic_class", "typealias"):
                 args, _ = self.arguments(e, e.func, scope)
-                return _pep695(e.func.name, args, _module_of(scope).vars.get("__name__", "__main__"))
+                return _pep695(e.func.name, args, _module_of(scope).vars)
             if isinstance(e.func, L.Intrinsic) and e.func.name == "class_module":
                 # a class body's LOAD_NAME __name__: its namespace, then the globals and the builtins (RL-1130)
                 assert scope.is_class, "the __module__ prologue runs in a class body"
@@ -2167,7 +2306,7 @@ class Interpreter:
                 return self.class_cell(scope)
             if e.name == "classdictcell":
                 assert scope.is_class and scope.classdict is not None
-                return scope.classdict
+                return cast(types.CellType, scope.classdict)
             if e.name == "super":
                 return zero_arg_super
             if e.name == "missing":
@@ -2208,7 +2347,7 @@ class Interpreter:
                 return self.runtime(e.name)
             if e.name in FIXED_EXCEPTIONS:
                 return FIXED_EXCEPTIONS[e.name]
-            return getattr(builtins, e.name)
+            return BUILTINS[e.name]
         if isinstance(e, L.ClassBody):
             return ClassBodyFunction(self, e, scope)
         if isinstance(e, L.GetAttr):
@@ -2482,6 +2621,9 @@ def _matches(exc: BaseException, spec: Any) -> bool:
     return _exception_matches(exc, _except_classes(spec))
 
 
+_IDENTIFIER = re.compile(r"[^][ ():*,=]+")
+
+
 def generic_source(text: str) -> str:
     """Quote names only in the frontend's PEP 695 skeleton. Between the
     leading keyword and the closing bracket (or end of a plain alias)
@@ -2489,17 +2631,20 @@ def generic_source(text: str) -> str:
     Split on that punctuation so combining marks stay part of a name."""
     kind, _, declaration = text.partition(" ")
     header, bracket, tail = declaration.partition("]")
-    header = re.sub(r"[^][ ():*,=]+", lambda m: host_name(m[0]), header)
+    header = _IDENTIFIER.sub(lambda m: host_name(m[0]), header)
     return f"{kind} {header}{bracket}{tail}"
 
 
-def _pep695(kind: str, args: list[Any], module_name: str) -> Any:
+def _pep695(kind: str, args: list[Any], g: dict[str, Any]) -> Any:
     """PEP 695's objects, made by CPython (the oracle lends them; the compiled runtime has its
     own): the text is a generic function, class or alias whose lazy expressions call the
     thunks, so TypeVar bounds, constraints and defaults and an alias's value stay lazy and are
     eval1's to compute; __module__ is the program's."""
     text, *rest = args
-    ns: dict[str, Any] = {"__name__": module_name, "__builtins__": vars(builtins)}
+    module_name = g.get("__name__", "__main__")
+    # PyImport_Import reads __import__ as an attribute for a module,
+    # as a key for a dict. Preserve the program frame's representation.
+    ns: dict[str, Any] = {"__name__": module_name, "__builtins__": dict.get(g, "__builtins__", vars(builtins))}
     if kind == "typealias":
         ns["__bella_v__"], *thunks = rest
     else:
@@ -2663,18 +2808,37 @@ def _module_of(scope: Scope) -> Scope:
     return scope if scope.is_module() else (scope.module or scope)
 
 
+def _snapshot(scope: Scope) -> dict[str, Any]:
+    """PEP 667, in code order. An active inner binding masks its outer
+    name even before STORE. Omit empty cells, including free variables."""
+    frame = scope
+    while getattr(frame.node, "inlined", False) and frame.parent is not None:
+        frame = frame.parent
+    resolved = _RESOLVED[id(_module_of(frame).l1)][1].of(frame.node)
+    snapshot = {}
+    for name in (*co_varnames(resolved), *co_cellvars(resolved), *resolved.freevars):
+        local: Scope | None = scope
+        while local is not None and not local.is_module():
+            if not local.is_class and name in local.locals_:
+                if (value := local.local(name)) is not _MISSING:
+                    snapshot[name] = value
+                break
+            local = local.parent
+    return snapshot
+
+
 def _host_state_impl(interp: Interpreter, fn: Any, e: L.Call, scope: Scope) -> Any:
-    if fn in (builtins.eval, builtins.exec, builtins.compile):
+    if fn is eval or fn is exec or fn is compile:
         return interp.staged_call(fn, e, scope)
     if e.args or e.kwargs:
-        if fn is builtins.globals or fn is builtins.locals:
+        if fn is globals or fn is locals:
             raise TypeError(f"{fn.__name__}() takes no arguments")
         args, kwargs = interp.arguments(e, fn, scope)
         return fn(*args, **kwargs)
-    if fn is builtins.globals:
+    if fn is globals:
         return _module_of(scope).vars
     if scope.is_class:
-        if fn is builtins.dir:
+        if fn is dir:
             return sorted(scope.vars.keys())
         return scope.vars                                  # locals() and vars() in a class body: the namespace
     if not scope.is_module():
@@ -2682,21 +2846,11 @@ def _host_state_impl(interp: Interpreter, fn: Any, e: L.Call, scope: Scope) -> A
         while getattr(frame.node, "inlined", False) and frame.parent is not None:
             frame = frame.parent
         if (getattr(frame.node, "kind", "") in ("coroutine", "async generator")
-                and (resolved := _RESOLVED[id(_module_of(frame).l1)][1].of(frame.node)).inlined_at):
-            # PEP 667 takes a snapshot of the enclosing frame in code order.
-            # An active inner binding masks its outer name even before STORE.
-            snapshot = {}
-            for name in (*co_varnames(resolved), *co_cellvars(resolved), *resolved.freevars):
-                local: Scope | None = scope
-                while local is not None and not local.is_module():
-                    if not local.is_class and name in local.locals_:
-                        if name in local.vars:
-                            snapshot[name] = local.vars[name]
-                        break
-                    local = local.parent
-            return sorted(snapshot) if fn is builtins.dir else snapshot
+                and _RESOLVED[id(_module_of(frame).l1)][1].of(frame.node).inlined_at):
+            snapshot = _snapshot(scope)
+            return sorted(snapshot) if fn is dir else snapshot
         raise L.Refused(f"{fn.__name__}() inside a function is not modelled by eval1 yet (line {e.line})")
-    if fn is builtins.dir:
+    if fn is dir:
         return sorted(scope.vars)
     return scope.vars                                      # locals() and vars() at module level
 

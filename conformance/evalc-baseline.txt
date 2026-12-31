@@ -142,6 +142,7 @@ C-3-137_a_global_declaration_over_nested_scopes.py
 C-3-138_lines_of_decisions_and_class_exits.py
 C-3-140_source_encoding.py
 C-3-141_patterns_meet_instances_of_every_kind.py
+C-3-142_generic_function_defaults.py
 C-6-01_int_exactness.py
 C-6-02_float_int_exact_comparison.py
 C-6-03_container_order.py

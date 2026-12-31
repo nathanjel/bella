@@ -58,7 +58,7 @@ def _run(*command: str) -> list[str]:
     return done.stdout.splitlines()
 
 
-def _expected(reference: list[str], level: str) -> list[str]:
+def _expected(reference: list[str]) -> list[str]:
     # D-68: after an eager comprehension captures its target, CPython reads the
     # last value in place of the free variable. D-71 (Question 121): a guard
     # before the target is bound can see the enclosing cell on CPython
@@ -87,10 +87,6 @@ def _expected(reference: list[str], level: str) -> list[str]:
             cpython, bella = departures[label]
             assert trace == cpython, line
             line = f"{label} {bella}"
-        if level == "l1" and (label.startswith("stage/") or label.endswith("/method")):
-            # RL-1516: STRING on eval1. Leave VALUE, FORWARDREF and the cell tuple intact.
-            assert "'x'" in line
-            line = line.replace("'x'", "'ValueError'", 1)
         expected.append(line)
     return expected
 
@@ -195,7 +191,7 @@ def _program(tmp_path: Path, name: str, items: list[tuple[str, str]]) -> tuple[P
 def test_scopes(batch: int, tmp_path: Path) -> None:
     program, reference = _program(tmp_path, f"scope{batch}", _partition()[0][batch::BATCHES])
     for level in ("l1", "l2"):
-        assert _run(sys.executable, "-P", str(PIPELINE / level / "run.py"), str(program)) == _expected(reference, level)
+        assert _run(sys.executable, "-P", str(PIPELINE / level / "run.py"), str(program)) == _expected(reference)
 
 
 @pytest.mark.skipif(not shutil.which("g++"), reason="no C++ compiler")
@@ -206,7 +202,7 @@ def test_compiled_scopes(batch: int, tmp_path: Path, monkeypatch: pytest.MonkeyP
     if os.environ.get("BELLA_SCOPE_FULL") != "1":
         monkeypatch.setattr(builder, "PROGRAM_FLAGS", [*builder.PROGRAM_FLAGS, "-O0"])
     program, reference = _program(tmp_path, f"scope_native{batch}", _selection()[batch::NATIVE_BATCHES])
-    assert _run(str(builder.build(program, program.name, notes=False))) == _expected(reference, "compiled")
+    assert _run(str(builder.build(program, program.name, notes=False))) == _expected(reference)
 
 
 @pytest.mark.parametrize("name", ("scope_implicit", "scope_formats"))
@@ -215,8 +211,6 @@ def test_reductions(name: str, tmp_path: Path) -> None:
     shutil.copyfile(Path(__file__).with_name(f"{name}.txt"), program)
     reference = _run(sys.executable, "-P", "-s", str(program))
     for level in ("l1", "l2"):
-        # RL-1516 is independent of the namespace selected for the load.
-        expected = ["ValueError"] * 4 if name == "scope_formats" and level == "l1" else reference
-        assert _run(sys.executable, "-P", str(PIPELINE / level / "run.py"), str(program)) == expected
+        assert _run(sys.executable, "-P", str(PIPELINE / level / "run.py"), str(program)) == reference
     if shutil.which("g++"):
         assert _run(str(builder.build(program, program.name, notes=False))) == reference

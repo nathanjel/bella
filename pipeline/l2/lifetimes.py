@@ -19,8 +19,9 @@ The output satisfies wf2 with `lifetimes=True`.
 from __future__ import annotations
 
 from collections.abc import Iterable
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 
+from pipeline.host import __builtins__ as __builtins__, replace
 from pipeline.l2 import grammar as G
 from pipeline.l2.wf import _operands
 from pipeline.passes.spec import Discharge, Fact, Level, Obligation, PassSpec, register

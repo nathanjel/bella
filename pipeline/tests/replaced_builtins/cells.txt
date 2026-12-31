@@ -1,0 +1,51 @@
+class Value:
+    def __del__(self):
+        print('drop')
+
+def family():
+    token = Value()
+    def read():
+        return token
+    def remove():
+        nonlocal token
+        del token
+    def change():
+        nonlocal token
+        token = 'D'
+    def first(x: token):
+        pass
+    def second(y: token):
+        pass
+    entry = first.__annotate__
+    cell = entry.__closure__[0]
+    print('shared', cell is second.__annotate__.__closure__[0])
+    cell.cell_contents = 'B'
+    print('write', token == 'B', read() == 'B', entry(1), second.__annotate__(1))
+    del cell.cell_contents
+    try:
+        print('read', read() == 'B')
+    except NameError as exc:
+        print(type(exc).__name__, exc.name)
+    try:
+        remove()
+    except NameError as exc:
+        print('delete', type(exc).__name__, exc.name)
+    try:
+        print('local', token == 'B')
+    except NameError as exc:
+        print('read', type(exc).__name__, exc.name)
+    try:
+        del token
+    except NameError as exc:
+        print('delete', type(exc).__name__, exc.name)
+    token = 'C'
+    print('reset', read(), cell.cell_contents, entry(1))
+    change()
+    print('change', token, cell.cell_contents, entry(1))
+    remove()
+    try:
+        print(cell.cell_contents)
+    except ValueError:
+        print('empty')
+
+family()

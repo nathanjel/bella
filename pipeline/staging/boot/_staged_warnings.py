@@ -6,6 +6,11 @@ TYPE_CHECKING = False
 if TYPE_CHECKING:
     from typing import Any, NoReturn
 
+# This file also runs at interpreter start-up, without pipeline.host.
+# Bind the replay functions and their categories before program code runs.
+# before_text still gives the program the live builtins dictionary.
+_HOST = vars(builtins).copy()
+globals()["__builtins__"] = _HOST
 _ABSENT = object()
 
 
@@ -35,7 +40,7 @@ def fail(filename: str, kind: str, args: tuple[Any, ...], columns: tuple[Any, ..
             args = (args[0], (filename, line, start, text, end_line, end))
         except (OSError, SyntaxError, UnicodeError, LookupError):
             pass
-    exc = getattr(builtins, kind)(*args)
+    exc = _HOST[kind](*args)
     if separate:
         exc.args = args[:1]
     raise exc
@@ -43,7 +48,7 @@ def fail(filename: str, kind: str, args: tuple[Any, ...], columns: tuple[Any, ..
 
 def replay(table: tuple[Any, ...], filename: str, module: Any = _ABSENT) -> None:
     for name, message, line, failure, after in table:
-        category = getattr(builtins, name)
+        category = _HOST[name]
         try:
             if module is _ABSENT:
                 warn_explicit(message, category, filename, line)

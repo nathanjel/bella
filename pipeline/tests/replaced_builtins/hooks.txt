@@ -1,0 +1,14 @@
+import builtins
+import sys
+original = builtins.__import__
+
+def hook(*args):
+    del builtins.__import__
+    return sys
+
+builtins.__import__ = hook
+try:
+    from pretend import version_info
+    print(version_info is sys.version_info)
+finally:
+    builtins.__import__ = original

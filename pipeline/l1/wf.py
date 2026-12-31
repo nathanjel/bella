@@ -6,9 +6,9 @@ compile-time NameError.
 """
 from __future__ import annotations
 
-import builtins
 from dataclasses import dataclass, field
 
+from pipeline.host import BUILTINS, __builtins__ as __builtins__
 from pipeline.l1 import grammar as L
 
 
@@ -205,7 +205,7 @@ class _Checker:
         scope = _Scope(bound=set(), star=_imports_star(m.body))
         _bound_in(m.body, scope.bound)
         _declared_global(m.body, scope.bound)
-        scope.bound |= set(dir(builtins)) | {"__bind__", "__name__"} | set(self.extra_names)
+        scope.bound |= set(BUILTINS) | {"__bind__", "__name__"} | set(self.extra_names)
         self.block(m.body, scope)
 
     def block(self, stmts: tuple[L.Stmt, ...], scope: _Scope) -> None:

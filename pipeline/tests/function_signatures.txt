@@ -1,0 +1,166 @@
+import dataclasses
+import functools
+import inspect
+import typing
+
+
+def observe(label, f, receiver=None):
+    sig = inspect.signature(f)
+    print(label, str(sig), inspect.getfullargspec(f))
+    for p in sig.parameters.values():
+        print(p.name, p.kind.name, p.default, p.annotation)
+    if hasattr(f, "__code__"):
+        code = f.__code__
+        flags = code.co_flags & 0x0C
+        n = code.co_argcount + code.co_kwonlyargcount + flags.bit_count()
+        print(code.co_argcount, code.co_posonlyargcount, code.co_kwonlyargcount,
+              code.co_varnames[:n], flags, f.__defaults__, f.__kwdefaults__)
+    for args, kw in (((), {}), ((10,), {}), ((10, 20, 30), {"c": 31}),
+                     ((), {"a": 11, "b": 21}), ((10,), {"b": 22, "c": 32}),
+                     ((10, 20), {"b": 23, "other": 40})):
+        try:
+            bound = sig.bind(*args, **kw)
+        except TypeError:
+            print("bind error")
+        else:
+            print("bound", bound.arguments)
+            bound.apply_defaults()
+            print("filled", bound.arguments)
+        try:
+            actual = (receiver, *args[1:]) if receiver is not None and args else args
+            result = f(*actual, **kw)
+        except TypeError as exc:
+            name, marker, reason = exc.args[0].partition("()")
+            assert marker
+            print(type(exc).__name__, name, repr(reason))
+        else:
+            if inspect.iscoroutine(result) or inspect.isgenerator(result):
+                result.close()
+            if isinstance(result, (tuple, list)):
+                print("values", result)
+            else:
+                print("call", type(result).__name__)
+
+
+def plain(a=1, *, b=2):
+    return a, b
+
+
+def mixed(a: int, b: int = 2, /, d=4, *args: str, c: int, e=5, **kw: float) -> tuple:
+    return a, b, d, args, c, e, kw
+
+
+observe("plain", plain)
+observe("mixed", mixed)
+print(typing.get_type_hints(mixed))
+plain.__defaults__ = (7,)
+plain.__kwdefaults__ = {"b": 8}
+observe("rebound", plain)
+plain.__kwdefaults__["b"] = 9
+observe("mutated", plain)
+plain.__defaults__ = plain.__kwdefaults__ = None
+observe("cleared", plain)
+mixed.__defaults__ = (6, 7, 8)
+mixed.__kwdefaults__ = {"c": 9}
+observe("changed count", mixed)
+
+
+class Example:
+    def __init__(self, a=1, /, b=2, *, c=3):
+        pass
+
+    def method(self, a, /, b=2, *, c=3):
+        return a, b, c
+
+    @staticmethod
+    def static(a=1, *args, c=3):
+        return a, args, c
+
+    @classmethod
+    def make(cls, a, **kw):
+        return cls.__name__, a, kw
+
+    def private(self, __a, *, __b=2):
+        return __a, __b
+
+
+@dataclasses.dataclass
+class Record:
+    a: int
+    b: str = "two"
+    c: int = dataclasses.field(default=3, kw_only=True)
+
+
+obj = Example()
+observe("class", Example)
+observe("init", Example.__init__)
+observe("method", Example.method)
+observe("bound", obj.method)
+observe("static", Example.static)
+observe("static instance", obj.static)
+observe("class method", Example.make)
+observe("class method instance", obj.make)
+observe("private", obj.private)
+observe("dataclass", Record)
+observe("dataclass init", Record.__init__, Record(10))
+observe("lambda", lambda a=1, /, b=2, *args, c=3, **kw: (a, b, args, c, kw))
+
+
+def outer(offset):
+    def inner(a, b=offset, *, c=3):
+        return offset, a, b, c
+    return inner
+
+
+def captured(run=1, /, p0=2, *args, frame=3, **values):
+    def inner():
+        return run, p0, args, frame, values
+    return inner()
+
+
+def gen(a, /, b=2, *args, c=3, **kw):
+    yield a, b, args, c, kw
+
+
+async def coro(a, /, b=2, *args, c=3, **kw):
+    return a, b, args, c, kw
+
+
+async def suspending(a, /, *, c=3):
+    return await coro(a, c=c)
+
+
+async def agen(a, /, b=2, *args, c=3, **kw):
+    yield a, b, args, c, kw
+
+
+def generic[T](x: T) -> T:
+    return x
+
+
+def decorate(fn):
+    @functools.wraps(fn)
+    def wrapper(*args, **kwargs):
+        return fn(*args, **kwargs)
+    return wrapper
+
+
+@decorate
+def decorated(a: int, b: int = 2, *, c: int = 3) -> tuple:
+    return a, b, c
+
+
+observe("nested", outer(12))
+observe("nested again", outer(13))
+observe("captured", captured)
+observe("generator", gen)
+observe("generator lambda", lambda a, *, c=3: (yield a + c))
+observe("coroutine", coro)
+observe("suspending coroutine", suspending)
+observe("async generator", agen)
+observe("generic", generic)
+observe("wraps", decorated)
+print(inspect.signature(decorated, follow_wrapped=False))
+observe("wrapped", decorated.__wrapped__)
+observe("partial", functools.partial(decorated, 1, c=7))
+observe("partial method", functools.partial(obj.method, 1))

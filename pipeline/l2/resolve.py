@@ -18,8 +18,9 @@ from __future__ import annotations
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 
+from pipeline.host import __builtins__ as __builtins__
 from pipeline.l1 import grammar as L
-from pipeline.l2 import grammar as G
+from pipeline.l2.name_ref import NameRef
 
 LOCAL, CELL, FREE, GLOBAL_EXPLICIT, GLOBAL_IMPLICIT = "LOCAL", "CELL", "FREE", "GLOBAL_EXPLICIT", "GLOBAL_IMPLICIT"
 _CLASS_IMPLICIT = ("__class__", "__classdict__", "__conditional_annotations__")
@@ -595,36 +596,36 @@ class Scopes:
     def of(self, node: object) -> Scope:
         return self.by_node[id(node)]
 
-    def ref(self, s: Scope, name: str, ctx: str = "load") -> G.NameRef:
+    def ref(self, s: Scope, name: str, ctx: str = "load") -> NameRef:
         """The NameRef CPython's compiler_nameop would emit for `name` in scope `s`."""
         sc = s.scopes.get(name)
         if sc is None:
             raise KeyError(f"resolve-names: {name!r} was never seen in {s.qualname}")
         if sc == LOCAL:
             if s.function_like or name in s.synthetic:
-                return G.NameRef("local", name)
-            return G.NameRef("name", name)
+                return NameRef("local", name)
+            return NameRef("name", name)
         if sc == CELL:
-            return G.NameRef("cell", name)
+            return NameRef("cell", name)
         if sc == FREE:
             if name == "__conditional_annotations__":    # LOAD_DEREF, never the class namespace first (codegen_annotations)
-                return G.NameRef("free", name)
+                return NameRef("free", name)
             if ctx == "load" and s.kind == "class":
-                return G.NameRef("classdict", name, then="free", mapping="locals")
+                return NameRef("classdict", name, then="free", mapping="locals")
             if ctx == "load" and s.can_see_class:
-                return G.NameRef("classdict", name, then="free", mapping="__classdict__")
-            return G.NameRef("free", name)
+                return NameRef("classdict", name, then="free", mapping="__classdict__")
+            return NameRef("free", name)
         if sc == GLOBAL_EXPLICIT:
             # codegen_nameop uses LOAD_FROM_DICT_OR_GLOBALS only for an implicit global.
-            return G.NameRef("global", name)
+            return NameRef("global", name)
         # GLOBAL_IMPLICIT
         if s.function_like:
             if ctx == "load" and s.can_see_class:
-                return G.NameRef("classdict", name, then="global", mapping="__classdict__")
+                return NameRef("classdict", name, then="global", mapping="__classdict__")
             if ctx == "load" and s.module_frame:      # inlined into module code, where an implicit global is OP_NAME (review F17 #2)
-                return G.NameRef("name", name, mapping="module")
-            return G.NameRef("global", name)
-        return G.NameRef("name", name)
+                return NameRef("name", name, mapping="module")
+            return NameRef("global", name)
+        return NameRef("name", name)
 
 
 def resolve(m: L.Module) -> Scopes:

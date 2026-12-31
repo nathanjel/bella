@@ -166,6 +166,20 @@ def _compile(source: Any, filename: Any, mode: str, flags: int = 0, dont_inherit
     return result
 
 
+def _loader_compile(*args: Any, **kwargs: Any) -> Any:
+    """Only a program hook can turn loader work into a staged compile.
+    Its call of the saved _compile records the hook's own site and inputs.
+    """
+    if _started and not _ours():
+        namespace = builtins.__dict__
+        if "compile" not in namespace:
+            raise NameError("name 'compile' is not defined", name="compile")
+        hook = namespace["compile"]
+        if hook is not _compile:
+            return hook(*args, **kwargs)
+    return _REAL_COMPILE(*args, **kwargs)
+
+
 def _loader_exec(code: Any, globals: dict[str, Any], /) -> None:
     """The import system's exec of a module body: real, and bracketed so that what the body
     does is attributed to it."""
@@ -181,7 +195,7 @@ builtins.exec = _exec          # type: ignore[assignment]
 builtins.eval = _eval          # type: ignore[assignment]
 builtins.compile = _compile
 for _loader in ("_frozen_importlib", "_frozen_importlib_external"):
-    vars(sys.modules[_loader]).update(exec=_loader_exec, compile=_REAL_COMPILE)
+    vars(sys.modules[_loader]).update(exec=_loader_exec, compile=_loader_compile)
 
 
 _LOADER = ("_frozen_importlib", "importlib._bootstrap", "zipimport")

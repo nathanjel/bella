@@ -75,6 +75,7 @@ class ProgramModule:
     package: bool                  # an __init__.py: its directory is __path__
     frozen: bool = False           # CPython finds it frozen: FrozenImporter's spec, `<frozen name>` frames
     origin: Path | None = None     # a shim's `__file__`: the standard library's file it stands for
+    portions: tuple[Path, ...] = ()  # a namespace package's directories, in search order, for the refusal
 
 
 @cache
@@ -206,6 +207,10 @@ def _imports(tree: ast.Module, package: str | None) -> list[tuple[str, tuple[str
             base = _resolve(node.module or "", package, node.level)
             if base is not None:
                 out.append((base, tuple(a.name for a in node.names)))
+        elif isinstance(node, ast.ClassDef) and node.type_params:
+            # _Py_subscript_generic asks typing for the implicit Generic base
+            # (tools/closure.py, _typing_request). The class statement does the import.
+            out.append(("typing", ()))
         elif isinstance(node, ast.Call):
             called = _called_import(node, package)
             if called is not None:
@@ -363,7 +368,9 @@ def find_program_modules(program: Path, also: tuple[str, ...] = ()) -> list[Prog
             elif (where / f"{tail}.py").is_file():
                 result = ProgramModule(name, (where / f"{tail}.py").resolve(), False)
             elif (where / tail).is_dir() and tail.isidentifier() and (parent or not _regular_in_stdlib(tail)):
-                result = ProgramModule(name, None, True)
+                portions = dict.fromkeys((root / tail).resolve() for root in wheres if (root / tail).is_dir()
+                                         and not (root / tail / "__init__.py").is_file())
+                result = ProgramModule(name, None, True, portions=tuple(portions))
             if result is not None:
                 break
         if result is None and (not parent or library_parent or name in FROZEN):

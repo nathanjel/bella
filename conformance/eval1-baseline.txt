@@ -24,6 +24,7 @@ C-3-108_a_programs_class_through_its_methods.py
 C-3-10_attribute_hooks_run_once.py
 C-3-11_class_attribute_becomes_descriptor.py
 C-3-12_dead_class_cache_entries.py
+C-3-13_annotations_at_runtime.py
 C-3-14_comprehension_unpacking.py
 C-3-15_generator_close_and_throw.py
 C-3-16_except_star.py
@@ -44,6 +45,9 @@ C-3-127_async_define.py
 C-3-128_await_a_token.py
 C-3-129_throw_and_close_into_delegation.py
 C-3-20_copy_protocol.py
+C-3-21_annotate_formats.py
+C-3-22_forwardref_unbound_name.py
+C-3-24_signatures_at_runtime.py
 C-3-25_calls_and_parameters.py
 C-3-26_function_objects.py
 C-3-27_class_statements.py
@@ -64,6 +68,7 @@ C-3-42_c_types_present_their_methods.py
 C-3-43_object_reduce.py
 C-3-44_type_flags.py
 C-3-45_str_subclasses.py
+C-3-46_code_objects.py
 C-3-47_future_annotations.py
 C-3-48_iterator_next_attribute.py
 C-3-49_exception_groups.py
@@ -83,6 +88,7 @@ C-3-64_subclasses_of_bytes_and_bytearray.py
 C-3-66_match_runtime_half.py
 C-3-68_mro_and_bases_objects.py
 C-3-69_the_callables_own_slots.py
+C-3-70_a_closures_cell.py
 C-3-71_the_iterators_own_methods.py
 C-3-72_reduce_of_the_callables.py
 C-3-73_a_mappingproxys_operators.py
@@ -100,6 +106,10 @@ C-3-95_a_name_gone_and_a_nested_check.py
 C-3-96_the_containers_repr.py
 C-3-97_plain_missing_names.py
 C-3-98_operator_turns.py
+C-3-99_class_making_order.py
+C-3-110_a_loop_over_range_with_its_builtins_replaced.py
+C-3-112_calls_cpython_specialises_in_a_typed_body_with_its_builtins_replaced.py
+C-3-113_a_special_method_whose_descriptor_goes_while_it_is_bound.py
 C-3-130_async_with.py
 C-3-131_async_for.py
 C-3-132_async_generator.py
@@ -109,6 +119,7 @@ C-3-135_async_comprehensions.py
 C-3-137_a_global_declaration_over_nested_scopes.py
 C-3-140_source_encoding.py
 C-3-141_patterns_meet_instances_of_every_kind.py
+C-3-142_generic_function_defaults.py
 C-6-01_int_exactness.py
 C-6-02_float_int_exact_comparison.py
 C-6-03_container_order.py
@@ -117,6 +128,7 @@ C-6-05_frozendict.py
 C-6-06_sentinel.py
 C-6-07_hash_seed_zero.py
 C-6-08_dict_mutation_during_iteration.py
+C-6-09_dict_callbacks.py
 C-6-10_big_ints.py
 C-6-11_frozendict_itself.py
 C-6-12_float_itself.py
@@ -132,6 +144,7 @@ C-6-21_unicode_database_in_the_builtins.py
 C-6-22_input_and_breakpoint.py
 C-6-24_a_tuple_keeps_its_hash.py
 C-6-25_a_view_of_bytes.py
+C-6-26_writes_to_the_builtins.py
 C-6-27_a_views_own_methods.py
 C-6-28_the_buffer_protocol_of_octets.py
 C-6-29_an_object_given_back.py
@@ -146,6 +159,7 @@ C-6-37_a_comparison_that_changes_the_dict.py
 C-6-38_floats_in_every_place.py
 C-6-40_strs_compared_and_walked.py
 C-6-42_float_power_and_an_int_with_a_float.py
+C-6-43_range_given_another_object_in_the_builtins.py
 C-6-45_comprehensions_over_range.py
 C-7-01_hash_and_hmac_surface.py
 C-7-02_traceback_formats_module_not_found.py
@@ -253,6 +267,7 @@ C-7-96_secrets.py
 C-7-97_uuid.py
 C-7-98_unittests_loader_and_runner.py
 C-7-99_loggings_handlers_and_formatters.py
+C-7-101_inspect_source.py
 C-7-115_types_coroutine.py
 C-7-116_aiter_anext.py
 C-7-123_socket_addresses.py
@@ -286,15 +301,18 @@ C-9-01_cyclic_disposal_order.py
 C-9-02_cyclic_resurrection.py
 C-9-03_refcount_disposal_order.py
 C-9-04_refcount_resurrection_keeps_weakref.py
+C-9-05_default_argument_lifetime.py
 C-9-06_generator_closed_on_last_reference.py
 C-9-07_weakref_callback_cleared_before_finaliser.py
 C-9-08_attribute_value_lifetimes.py
 C-9-09_finalisers_at_exit.py
 C-9-10_weakref_objects.py
+C-9-14_when_a_module_dies.py
 C-9-17_an_instances_death_after_its_class_changes.py
 C-9-18_the_order_of_an_instances_attributes.py
 C-9-19_rings_through_containers.py
 C-9-21_operands_read_while_their_local_holds_them.py
+C-9-22_an_exception_while_locals_are_read.py
 C-9-23_a_generators_locals_across_its_suspensions.py
 C-9-25_paired_reads_of_locals.py
 C-9-27_a_local_that_is_always_assigned.py

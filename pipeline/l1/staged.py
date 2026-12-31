@@ -19,6 +19,7 @@ import tokenize
 from pathlib import Path
 from typing import Any
 
+from pipeline.host import __builtins__ as __builtins__
 from pipeline.quiet import quiet_compile
 from pipeline.l1 import grammar as L
 from pipeline.l1.frontend import lower
