@@ -107,6 +107,7 @@ import warnings
 import weakref
 from collections.abc import Callable
 from dataclasses import dataclass
+from types import BuiltinFunctionType
 from typing import Any, cast
 
 from refmodel import histories as histories
@@ -721,6 +722,8 @@ class RefClass:
         self.table_key = name if static else None
         self.writable_native = False
         self.native_omissions: set[str] = set()
+        self.native_order: dict[str, None] = {}
+        self.native_allocator: tuple[Any, RefClass] | None = None
         # type_new sorts a class's slot names as objects (PyList_Sort), which for plain strs is their order by code point.
         # A name that is an instance of a str subclass has its own __lt__ asked, and that decides: the slots are then
         # given in the order that sort left them, and the members and the release follow it (RL-588)
@@ -974,7 +977,7 @@ class RefClass:
         return new
 
     # -- lookup along the MRO -----------------------------------------------------------------
-    def register_native_names(self, names: set[str]) -> None:
+    def register_native_names(self, names: set[str] | tuple[str, ...]) -> None:
         """A writable C type, once the runtime has installed its own attributes.
 
         A missing implementation stands for an own entry until the program
@@ -982,13 +985,41 @@ class RefClass:
         """
         self.table_key = self.name
         self.writable_native = True
-        self.native_omissions = names.difference(self.attrs)
+        self.native_omissions = set(names).difference(self.attrs)
+        # A tuple gives the pin's initial order, including supplied keys.
+        # With membership alone keep the old omissions-first order.
+        self.native_order = dict.fromkeys(names if isinstance(names, tuple) else sorted(self.native_omissions))
+        if "__new__" not in self.native_omissions:
+            found = self.lookup("__new__")
+            if found and self._new_wrapper(found[0]):
+                self.native_allocator = found
+
+    @staticmethod
+    def _new_wrapper(value: object) -> bool:
+        # the value's actual type, as the runtime reads the kind of the object: a callable whose `__class__` reports
+        # the built-in function type is a replacement (review A289)
+        return type(value) is BuiltinFunctionType and value.__name__ == "__new__"
+
+    def allocator(self) -> tuple[Any, RefClass] | None:
+        """A native tp_new survives deletion and stores of built-in wrappers.
+        Once a Python replacement selects slot_tp_new, calls follow lookup."""
+        return self.native_allocator or self.lookup("__new__")
+
+    def merge_dir(self, add: Callable[[str], None]) -> None:
+        """The mappingproxy supplies its keys once. A comparison in add can
+        remove a later key before the merge reads it, or add a new one."""
+        keys = dict.fromkeys((*self.native_order, *self.attrs))
+        for key in keys:
+            if key not in self.attrs and key not in self.native_omissions:
+                raise KeyError(key)
+            add(key)
+        for base in self.bases:
+            base.merge_dir(add)
 
     def dir_names(self) -> set[str]:
         """The names merged by type.__dir__, including unimplemented C attributes."""
-        names = self.attrs.keys() | self.native_omissions
-        for base in self.bases:
-            names.update(base.dir_names())
+        names: set[str] = set()
+        self.merge_dir(names.add)
         return names
 
     def lookup(self, name: str) -> tuple[Any, RefClass] | None:
@@ -1039,6 +1070,8 @@ class RefClass:
             incref(value)
         # Both stores succeeded. A finaliser may now delete the new entry.
         self.native_omissions.discard(name)
+        if name == "__new__" and not self._new_wrapper(value):
+            self.native_allocator = None
         decref(stale)
         decref(old)
 
@@ -1047,9 +1080,11 @@ class RefClass:
             if name not in self.native_omissions:
                 raise AttributeError(name)
             self.native_omissions.remove(name)
+            self.native_order.pop(name, None)
             self.bump()
             return
         old = self.attrs.pop(name)
+        self.native_order.pop(name, None)
         self.bump()
         if self.dict_view is not None:
             decref(self.dict_view.pop(name))
@@ -2782,7 +2817,7 @@ class Runtime:
         the entry says is no object's."""
         if cls.version == NO_VERSION or cls.static:
             return None
-        hit = cls.lookup("__init__") if cls.lookup("__new__") is None else None
+        hit = cls.lookup("__init__") if cls.allocator() is None else None
         if hit is None or not (isinstance(hit[0], RefObject) and hit[0].cls.method_descriptor):
             return InitEntry(cls.version, None)
         return InitEntry(cls.version, hit[0])
@@ -2808,7 +2843,7 @@ class Runtime:
         else:
             cls.init_entry = self._init_entry(cls)
         self.init_misses += 1
-        new = cls.lookup("__new__")
+        new = cls.allocator()
         if new is not None:                      # slot_tp_new: the function the class's attribute gives, called with the class
             made = call(new[0], (cls, *args))
             if isinstance(made, RefObject) and cls in made.cls.mro:

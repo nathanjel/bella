@@ -37,12 +37,28 @@ ClassObject* as_class(Obj v);
 ClassObject* tp_base(ClassObject* c);
 
 bool statement_class(const ClassObject* c);
-// The __new__ that is a class's tp_new where a built-in's wrapper is stored in a class of the program's: CPython's slot keeps
-// the allocator it had (update_one_slot), which is the first __new__ of the MRO that no class statement's class holds
+// The registered classes and their built-in __new__ wrappers are immortal.
+// Only the omissions need the names table's search order. initial holds
+// the keys whose original positions survive, even after replacement.
+struct NativeEntries {
+    std::vector<std::string_view> omissions;
+    std::vector<const Str*> initial;
+    Obj allocator;
+};
+NativeEntries& native_entries(const ClassObject* c) {
+    static std::unordered_map<const ClassObject*, NativeEntries> entries;
+    return entries[c];
+}
+// update_one_slot keeps the allocator it had when lookup finds a built-in
+// wrapper. A writable C type can have lost its own wrapper altogether.
 Obj allocator_attr(const ClassObject* c) {
-    for (const ClassObject* k : c->mro)
+    for (const ClassObject* k : c->mro) {
+        if (k->writable_native) {
+            if (Obj f = native_entries(k).allocator; !f.is_unset()) return f;
+        }
         if (!statement_class(k))
             if (const Obj* v = k->attrs.find(BELLA_NAME("__new__")); v != nullptr) return *v;
+    }
     return Obj{};
 }
 const void* new_slot(ClassObject* c) {           // tp_new, as far as the runtime can tell it apart
@@ -487,7 +503,6 @@ Ref type_getattr(ClassObject* cls, const Str* name, bool suppress) {
 }
 
 namespace {
-bool retire_omission(const ClassObject* c, std::string_view name);
 Obj type_method(const char* name) { return type_lookup(types().type, N(name)); }
 // a metaclass's own __setattr__ or __delattr__ (one that is not type's): it decides
 bool meta_overrides(ClassObject* meta, const char* name) {
@@ -552,25 +567,26 @@ bool program_class(const ClassObject* c) {       // a class statement's class, w
     const Obj* own = c->attrs.find(BELLA_NAME("__new__"));
     return own == nullptr || !is_kind(*own, Kind::Builtin) || static_cast<Builtin*>(own->object())->owner != c;
 }
-bool new_is_a_wrapper(const ClassObject* cls) {
-    static const Str* const name = intern("__new__");
-    for (const ClassObject* c : cls->mro)
-        if (const Obj* v = c->attrs.find(name); v != nullptr) return !c->heap_type || c_type(c) || is_new_wrapper(*v);
-    return true;
-}
-// What a class's dict and its bases' say of tp_new now: slot_tp_new once a __new__ that is no wrapper is found (and kept), and
-// whether the name finds a wrapper that a class of the program's holds, which the slot ignores (RL-841)
+// A Python replacement selects slot_tp_new permanently. Otherwise a
+// wrapper found after changing a native type can differ from its allocator,
+// just as a wrapper stored in a class of the program's can (RL-841).
 void note_new_state(ClassObject* cls) {
     static const Str* const name = intern("__new__");
-    if (!program_class(cls)) return;
-    if (!new_is_a_wrapper(cls)) cls->slot_tp_new = true;
+    if (!program_class(cls) && !cls->writable_native) return;
     cls->stored_new_wrapper = false;
     if (cls->slot_tp_new) return;
-    for (const ClassObject* c : cls->mro)
-        if (c->attrs.contains(name)) {
-            cls->stored_new_wrapper = program_class(c);
-            return;
-        }
+    bool retained = cls->writable_native;
+    for (const ClassObject* c : cls->mro) {
+        // Even when the name was deleted, a subclass inherits the slot.
+        if (c->stored_new_wrapper && c->writable_native) retained = true;
+        const Obj* v = c->attrs.find(name);
+        if (!v) continue;
+        if (c->heap_type && (!c_type(c) || c->writable_native) && !is_new_wrapper(*v))
+            cls->slot_tp_new = true;
+        else
+            cls->stored_new_wrapper = retained || program_class(c);
+        return;
+    }
 }
 void update_new_slot(ClassObject* cls, bool top = true) {
     static const Str* const name = intern("__new__");
@@ -614,9 +630,9 @@ void type_setattr_generic(ClassObject* cls, const Str* name, Obj value) {
         throw NotImplemented("__del__ stored on the metaclass '" + cls->name + "' (its finaliser at its classes' deaths)");
     Obj old = cls->exchange_attr(name, value);
     // RefClass.set_attr: both stores succeeded. A finaliser may now delete the new entry.
-    if (cls->writable_native && old.is_unset()) retire_omission(cls, name->text);
-    decref(old);
+    if (cls->writable_native && old.is_unset()) std::erase(native_entries(cls).omissions, name->text);
     if (name == BELLA_NAME("__new__")) update_new_slot(cls);
+    decref(old);
     if (name == BELLA_NAME("__buffer__") || name == BELLA_NAME("__release_buffer__")) refuse_buffer_hook_below(cls);
 }
 void type_setattr(ClassObject* cls, const Str* name, Obj value) {
@@ -633,13 +649,22 @@ void type_delattr_generic(ClassObject* cls, const Str* name) {
         raise_new("TypeError", "cannot set '" + name->text + "' attribute of immutable type '" + cls->name + "'");
     if (meta_descriptor_store(cls, name, Obj{})) return;
     if (type_lookup(type_of(Obj::of(cls)), name).is_unset()) refuse_absent_data_descriptor(Obj::of(cls), name);
-    if (cls->attrs.contains(name)) {
-        cls->del_attr(name);
-    } else {
-        if (!cls->writable_native || !retire_omission(cls, name->text))
-            raise_attribute_error(Obj::of(cls), name, "type object '" + name_cut(cls->name, 50) + "' has no attribute '" + name->text + "'");
-        cls->bump();                             // no ClassAttrs::pop to invalidate the class and its subclasses
+    bool supplied = cls->attrs.contains(name);
+    if (cls->writable_native) {
+        auto& entries = native_entries(cls);
+        // Forget the original position before del_attr can run a finaliser
+        // which appends this key again.
+        if (supplied || std::erase(entries.omissions, name->text)) {
+            std::erase(entries.initial, name);
+            if (!supplied) {
+                cls->bump();                     // no ClassAttrs::pop to invalidate the class and its subclasses
+                return;
+            }
+        }
     }
+    if (!supplied)
+        raise_attribute_error(Obj::of(cls), name, "type object '" + name_cut(cls->name, 50) + "' has no attribute '" + name->text + "'");
+    cls->del_attr(name);
     if (name == BELLA_NAME("__new__")) update_new_slot(cls);
 }
 void type_delattr(ClassObject* cls, const Str* name) {
@@ -998,7 +1023,7 @@ Ref type_call(ClassObject* cls, Args a) {
     if (cls == types().type && a.npos != 3) raise_new("TypeError", "type() takes 1 or 3 arguments");
     if (cls == types().super_) return super_call(a);                  // super's own vectorcall
     if (cls->heap_type) refuse_getattribute_override(cls);
-    // tp_new: the name's lookup, except where that finds a wrapper a class of the program's holds, which the slot ignores
+    // tp_new: the visible name, or the allocator retained across a wrapper change.
     Obj new_attr = cls->stored_new_wrapper ? allocator_attr(cls) : type_lookup(cls, BELLA_NAME("__new__"));
     if (new_attr.is_unset()) raise_new("TypeError", "cannot create '" + cls->name + "' instances");
     if (new_attr == object_new_fn() && (!cls->heap_type || cls->disallow_instantiation) && cls != types().object &&
@@ -1785,39 +1810,35 @@ Ref type_subclasscheck_m(Obj self, Args a) {       // type.__subclasscheck__: _P
     return Ref::steal(boolean(real_issubclass(a.pos(0), self)));
 }
 Ref type_prepare(Obj, Args) { return dict_new(); }
-// RefClass.register_native_names. The keys are immortal classes, even when
-// two share a tp_name. Each sorted set borrows the table's strings. A replacement
-// or deletion removes an entry permanently, preserving the order for binary_search.
-using Omissions = std::unordered_map<const ClassObject*, std::vector<std::string_view>>;
-Omissions& native_omissions() {
-    static Omissions missing;
-    return missing;
-}
-std::vector<std::string_view>* omitted_names(const ClassObject* c) {
-    auto& missing = native_omissions();
-    auto it = missing.find(c);
-    return it == missing.end() ? nullptr : &it->second;
-}
-bool retire_omission(const ClassObject* c, std::string_view name) {
-    auto* active = omitted_names(c);
-    return active && std::erase(*active, name) != 0;
-}
+// RefClass.register_native_names, after presentation of the native wrappers.
 void register_native_names(ClassObject* c) {
     if (immutable_type(c)) return;
     c->writable_native = true;
+    auto& entries = native_entries(c);
+    Obj f = type_lookup(c, BELLA_NAME("__new__"));
+    if (is_new_wrapper(f)) entries.allocator = f;
     for (std::string_view n : cpython_names_of(c->table_key))
-        if (!c->attrs.contains(intern(n))) native_omissions()[c].push_back(n);
+        if (!c->attrs.contains(intern(n))) entries.omissions.push_back(n);
+    if (c->table_key == "_thread._ExceptHookArgs") {
+        // vars(_thread._ExceptHookArgs) on the pin. The table records
+        // module insertion order but only membership for types.
+        for (auto n : {"__new__", "__repr__", "__reduce__", "__replace__", "exc_type", "exc_value", "exc_traceback",
+                       "thread", "__doc__", "__module__", "n_sequence_fields", "n_fields", "n_unnamed_fields", "__match_args__"})
+            entries.initial.push_back(intern(n));
+    } else {
+        for (auto n : entries.omissions) entries.initial.push_back(intern(n));
+    }
 }
 // PyDict_Update from a mappingproxy takes the keys first, then reads each
 // one. In object.__dir__ a key in the instance dict can run __eq__ during
 // dict_set and delete a later name. Never hold an iterator across that call.
-void merge_omissions(Dict* d, const ClassObject* c) {
-    const auto* active = omitted_names(c);
-    if (!active) return;
-    const auto keys = *active;
-    for (std::string_view n : keys) {
-        const Str* key = intern(n);
-        if (keys.size() != active->size() && !std::ranges::binary_search(*active, n) && !c->attrs.contains(key)) {
+void merge_native_keys(Dict* d, const ClassObject* c) {
+    const auto& entries = native_entries(c);
+    auto keys = entries.initial;
+    for (auto [key, value] : c->attrs.items())
+        if (std::ranges::find(entries.initial, key) == entries.initial.end()) keys.push_back(key);
+    for (const Str* key : keys) {
+        if (!c->attrs.contains(key) && !std::ranges::binary_search(entries.omissions, std::string_view(key->text))) {
             Ref exc = invoke(Obj::of(exception_class("KeyError")), {Obj::of(key)});
             raise(exc.get());
         }
@@ -1831,7 +1852,8 @@ void merge_class_dict(Obj names, Obj aclass) {
     if (ClassObject* c = as_class(aclass)) {
         bool live = true;
         if (c->writable_native) {
-            merge_omissions(d, c);
+            merge_native_keys(d, c);
+            live = false;
         } else if (c_type(c)) {
             auto table = cpython_names_of(c->table_key);
             for (std::string_view n : table) dict_set(d, Obj::of(intern(n)), None());
@@ -2509,8 +2531,7 @@ Ref type_dictoffset(Obj self) { return int_from_i64(type_offsets(self_class(self
 Ref type_weakrefoffset(Obj self) { return int_from_i64(type_offsets(self_class(self)).second); }
 }  // namespace
 bool active_native_omission(const ClassObject* c, std::string_view name) {
-    const auto* active = omitted_names(c);
-    return active && std::ranges::binary_search(*active, name);
+    return std::ranges::binary_search(native_entries(c).omissions, name);
 }
 Ref int_from_decimal_text(const std::string& t) {   // PyLong_FromString(t, NULL, 10) of a text the caller has matched
     return int_from_text(t, 10, [] { raise_new("SystemError", "int_from_decimal_text: not a decimal integer"); });
@@ -4229,6 +4250,21 @@ constexpr auto PYTHON_SETTERS = python_setter_table(std::make_index_sequence<48>
 static Ref generic_new(Obj self, Args a) {        // PyType_GenericNew, under tp_new_wrapper: the arguments are __init__'s
     return own(allocate_instance(new_wrapper_class(a, as_class(self))));
 }
+// structseq_new checks the required sequence and its length before
+// PyStructSequence_New. Only the original counts and exact tuple/list
+// require no further protocol or field support here.
+static Ref except_hook_args_new(Obj self, Args a) {
+    ClassObject* cls = new_wrapper_class(a, as_class(self));
+    if (a.nkw == 0 && a.npos == 1) raise_new("TypeError", "structseq() missing required argument 'sequence' (pos 1)");
+    if (a.nkw == 0 && a.npos == 2 && (type_of(a.pos(1)) == types().tuple || type_of(a.pos(1)) == types().list) &&
+        active_native_omission(cls, "n_sequence_fields") && active_native_omission(cls, "n_fields") && active_native_omission(cls, "n_unnamed_fields")) {
+        Obj seq = a.pos(1);
+        auto size = is_kind(seq, Kind::Tuple) ? static_cast<Tuple*>(seq.object())->items.size() : static_cast<List*>(seq.object())->items.size();
+        if (size != 4)
+            raise_new("TypeError", name_cut(cls->name, 500) + "() takes a 4-sequence (" + std::to_string(size) + "-sequence given)");
+    }
+    throw NotImplemented("_thread._ExceptHookArgs, a struct sequence (the threads milestone, [P2+])");
+}
 // METH_METHOD in the C (defining_class): bound, a builtin_method (PyCMethod_Type), as the names table's cmethod rows say (RL-1178)
 void mark_cmethods(ClassObject* c) {
     // The cmethod rows are sorted by their qualified names. Most owners have
@@ -4241,7 +4277,8 @@ void mark_cmethods(ClassObject* c) {
         if (is_kind(v, Kind::Builtin) && cpython_has("cmethod", prefix + name->text)) static_cast<Builtin*>(v.object())->bound = Builtin::Bound::CMethod;
 }
 void present_methods(ClassObject* c) {
-    if (!c->attrs.contains(BELLA_NAME("__new__")) && cpython_attribute_kind(c, "__new__") == "builtin_function_or_method") new_method(c, generic_new);   // its type has a tp_new of its own
+    if (!c->attrs.contains(BELLA_NAME("__new__")) && cpython_attribute_kind(c, "__new__") == "builtin_function_or_method")
+        new_method(c, c->table_key == "_thread._ExceptHookArgs" ? except_hook_args_new : generic_new);
     Obj staticmethod = dict_get(builtins_module()->dict, Obj::of(BELLA_NAME("staticmethod")));
     Obj classmethod = dict_get(builtins_module()->dict, Obj::of(BELLA_NAME("classmethod")));
     for (auto& [name, v] : c->attrs.items()) {

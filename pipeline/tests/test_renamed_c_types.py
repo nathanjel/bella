@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import _ast
+import _thread
 import ast
 import decimal
 import inspect
@@ -73,6 +74,14 @@ def test_renamed_c_types(tmp_path: Path) -> None:
     modes = ["attrs", "delete", "extra"]
     modes.extend(f"{action}{phase}" for action in ("replace", "direct") for phase in range(3))
     modes.append("reentrant")
+    modes.extend(f"merge:{field}:remove" for field in vars(vars(_thread)["_ExceptHookArgs"]) if field != "thread")
+    modes.extend(f"merge:{hit}:{change}" for hit in ("exc_type", "n_fields") for change in ("replace", "reinsert", "keep"))
+    changes = ("original", "delete", "wrapper")
+    modes.extend(f"{action}:{change}" for action in ("explicit", "call", "python") for change in changes)
+    constructors = [f"valid:{change}" for change in changes]
+    for mode in constructors:
+        valid = subprocess.run([sys.executable, "-P", "-s", src, mode], cwd=tmp_path, env=env, capture_output=True, check=True)
+        assert valid.stdout == b"(1, 2, 3, 4)\n"
     live = {mode: subprocess.run([sys.executable, "-P", "-s", src, mode], cwd=tmp_path, env=env,
                                  capture_output=True, check=True) for mode in modes}
     assert live["reentrant"].stdout == b"42 42\nFalse False False\nKeyError thread\n"
@@ -87,9 +96,10 @@ def test_renamed_c_types(tmp_path: Path) -> None:
         result = subprocess.run([binary, mode], cwd=tmp_path, env=env, capture_output=True, timeout=60)
         assert result.returncode == 0, (mode, result.stdout[-600:], result.stderr[-500:])
         assert (result.stdout, result.stderr) == (reference.stdout, reference.stderr), mode
-    stopped = subprocess.run([binary, "thread"], cwd=tmp_path, env=env, capture_output=True, timeout=60)
-    assert stopped.returncode == 70 and not stopped.stdout
-    assert stopped.stderr.endswith(b"bella: not implemented: _thread._ExceptHookArgs, a struct sequence (the threads milestone, [P2+])\n")
+    for mode in ["thread", *constructors]:
+        stopped = subprocess.run([binary, mode], cwd=tmp_path, env=env, capture_output=True, timeout=60)
+        assert stopped.returncode == 70 and not stopped.stdout, mode
+        assert stopped.stderr.endswith(b"bella: not implemented: _thread._ExceptHookArgs, a struct sequence (the threads milestone, [P2+])\n")
     stopped = subprocess.run([binary, "untouched"], cwd=tmp_path, env=env, capture_output=True, timeout=60)
     assert stopped.returncode == 70 and not stopped.stdout
     assert stopped.stderr.startswith(b"bella: not implemented: _thread._ExceptHookArgs.exc_type ")

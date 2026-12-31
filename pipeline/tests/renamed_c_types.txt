@@ -223,6 +223,68 @@ def reentrant():
         print(type(exc).__name__, exc.args[0])
 
 
+def merge(hit, change):
+    t = _thread._ExceptHookArgs
+    if change == "replace":
+        t.thread = 7
+    if change == "reinsert":
+        del t.thread
+        t.thread = 7
+
+    class Fake:
+        @property
+        def __class__(self):
+            return t
+
+    class Key:
+        def __hash__(self):
+            return hash(hit)
+
+        def __eq__(self, value):
+            if value != hit:
+                return False
+            t.thread = 42
+            if change != "keep":
+                del t.thread
+            t.late = 73
+            return True
+
+    f = Fake()
+    vars(f)[Key()] = 123
+    try:
+        keys = object.__dir__(f)
+        print("ok", "thread" in keys, "late" in keys)
+    except KeyError as exc:
+        print(type(exc).__name__, exc.args[0])
+
+
+def allocator(action, change):
+    t = _thread._ExceptHookArgs
+    if change == "delete":
+        del t.__new__
+    elif change == "wrapper":
+        t.__new__ = tuple.__new__
+    if action == "explicit":
+        print(t.__new__ is tuple.__new__)
+        try:
+            print("made", type(tuple.__new__(t, (1, 2, 3, 4))) is t)
+        except TypeError as exc:
+            print(type(exc).__name__)
+    elif action == "call":
+        for args in ((), ((1, 2, 3),)):
+            try:
+                print("made", type(t(*args)) is t)
+            except TypeError as exc:
+                print(type(exc).__name__)
+    elif action == "python":
+        t.__new__ = lambda cls, items: (cls is t, items)
+        print(t((1, 2, 3)))
+        del t.__new__
+        print(tuple(t((1, 2, 3))))
+    else:
+        print(tuple(t((1, 2, 3, 4))))
+
+
 def omissions(mode):
     # Each mode starts with the original native entries in a fresh process.
     t = _thread._ExceptHookArgs
@@ -270,5 +332,11 @@ elif sys.argv[1] in ("attrs", "delete", "extra"):
     live(sys.argv[1])
 elif sys.argv[1] == "reentrant":
     reentrant()
+elif sys.argv[1].startswith("merge:"):
+    _, hit, change = sys.argv[1].split(":")
+    merge(hit, change)
+elif ":" in sys.argv[1]:
+    action, change = sys.argv[1].split(":")
+    allocator(action, change)
 else:
     omissions(sys.argv[1])
