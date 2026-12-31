@@ -1102,6 +1102,9 @@ class _Frame:
 class _ComprehensionFrame(_Frame):
     # Comprehensions have no suspension_code wrapper.
     def __del__(self) -> None:
+        node = self.scope.node
+        if node.name == "<genexpr>":
+            self.bindings[".0"] = self.scope.temps.pop(node.params[0].name)
         self.finish()
 
 
