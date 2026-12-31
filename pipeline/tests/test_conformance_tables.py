@@ -81,7 +81,7 @@ class Tables(unittest.TestCase):
         self.assertEqual(Counter(r["disposition"] for r in language),
                          Counter(supported=315, later=15, excluded=35, partial=30, background=20))
         self.assertEqual(Counter(r["disposition"] for r in library),
-                         Counter({"present": 200, "absent": 197, "partial": 93, "not-applicable": 19, "later": 1}))
+                         Counter({"present": 202, "absent": 197, "partial": 91, "not-applicable": 19, "later": 1}))
         self.assertEqual(Counter(c["reference"] for k, g in render.load().items() if int(k[2:]) <= 77 for c in g),
                          Counter(silent=112, open=79, departs=41, requires=16))
         self.assertEqual([units[k]["disposition"] for k in ("030.1", "queue", "ssl")], ["supported", "present", "later"])
@@ -92,7 +92,7 @@ class Tables(unittest.TestCase):
         summary = (DOCS / "conformance.md").read_text().split("### Counts by chapter\n")[1].split("\n#")[0]
         compiled_promises = sum(r["how"] == "compiled" and r["promised"] in {"[P1]", "[P4]"} for r in library)
         for line in ("Language · Compound statements | 38 | 36 | — | 1 | 0 | 0 | 1 | 0",
-                     "Built-ins · functions | 73 | — | 46 | 26 | 0 | 0 | 0 | 1",
+                     "Built-ins · functions | 73 | — | 48 | 24 | 0 | 0 | 0 | 1",
                      f"Modules · compiled from source | 84 | {compiled_promises} | 45 | 38 | 1 | 0 | 0 | 0"):
             self.assertIn(line, summary)
 
@@ -174,22 +174,38 @@ class Tables(unittest.TestCase):
             ("{**xs for xs in ()}", grammar.Unsupported, "PEP 798"),
             ("(*xs for xs in ())", grammar.Unsupported, "PEP 798"),
             ("def f():\n    global __builtins__\n", grammar.DialectError, "a global declaration"),
-            ("def f():\n    from __builtins__ import x\n", grammar.DialectError, "importing a submodule"),
-            ("class C:\n    def f(self):\n        del self\n        super()\n", grammar.Unsupported, "first argument"),
-            ("class C:\n    def f(self, flag):\n        if flag: del self\n        super()\n", grammar.Unsupported, "first argument"),
-            ("class C:\n    def f(self):\n        super()\n        del self\n", grammar.Unsupported, "first argument"),
+            ("def f():\n    from pkg.__builtins__ import x\n", grammar.DialectError, "importing a submodule"),
+            ("class C:\n    def f(self):\n        del self\n        super()\n", grammar.Unsupported, "after deletion of the first argument"),
+            ("class C:\n    def f(self, flag):\n        if flag: del self, flag\n        super()\n",
+             grammar.Unsupported, "after deletion of the first argument"),
         ]:
             compile(source, "example.py", "exec")
             with self.assertRaisesRegex(error, text):
                 frontend.lower(source, "example.py")
+        for source in (
+            "def f():\n    from __builtins__ import x\n",
+            "class C:\n    def f(self, flag):\n        if flag: del self\n        super()\n",
+            "class C:\n    def f(self):\n        super()\n        del self\n",
+        ):
+            frontend.lower(source, "example.py")
 
     def test_review_predicates(self) -> None:
         stops = render.read_map("stops")
         def cases(message: str) -> set[tuple[str, str]]:
             return {(r["standing"], r["condition"]) for r in stops if message in r["message"]}
-        self.assertEqual(cases("super() in a function that deletes"), {
+        self.assertEqual(cases("super() after deletion of the first argument"), {
             ("later", "Zero-argument super() after deleting the first argument"),
-            ("open", "Zero-argument super() before deletion or when a conditional deletion never runs"),
+            ("open", "Zero-argument super() with a live first argument when deletion cannot be ruled out"),
+        })
+        self.assertEqual(cases("allocating an instance of a subclass of super"), {
+            ("internal", "Allocate an instance of a subclass of super"),
+        })
+        self.assertEqual(cases("sys.excepthook with"), {
+            ("open", "Pass an exception proxy with __traceback__ to sys.excepthook"),
+        })
+        self.assertEqual({r["condition"]: r["standing"] for r in stops if "display_invalid_exception" in r["site"]}, {
+            "Report an exception after deleting sys.stderr": "decided",
+            "Report an exception with unwritable sys.stderr": "later",
         })
         self.assertEqual(cases("locals() inside a list"), {
             ("later", "locals() inside an inlined list, set or dict comprehension in a function"),
@@ -214,35 +230,61 @@ class Tables(unittest.TestCase):
         run_only = next(r for r in stops if r["condition"].startswith("Compile run-only source"))
         self.assertIn("E-01", run_only["spec"])
         units = {r["unit"]: r for rows in render.maps()[:2] for r in rows}
-        for key, words in {"269.1": "without binding", "273.1": "declaration alone",
-                           "072.3": "custom mro", "102.2": "before deletion"}.items():
+        for key, words in {"269.1": "ModuleNotFoundError", "273.1": "declaration alone",
+                           "072.3": "custom mro", "102.2": "UnboundLocalError"}.items():
             self.assertIn(words, units[key]["note"])
-        self.assertEqual(units["function/globals"]["disposition"], "partial")
-        for name in ("globals", "locals", "vars", "dir"):
-            self.assertIn("outside any frame", units["function/" + name]["stops"])
+        self.assertFalse(cases("outside any frame"))
         for name in ("_fix_co_filename", "_override_frozen_modules_for_tests", "_contextvars", "Invalid replacement builtins"):
             self.assertTrue(any(name in r["condition"] and r["standing"] == "tracked" for r in stops))
         self.assertTrue(any("io.StringIO.__new__" in r["note"] and r["standing"] == "open" for r in stops))
         self.assertTrue(any("operators, calls or branches" in r["message"] and r["standing"] == "build" for r in stops))
 
+    def test_repaired_stops_in_maps(self) -> None:
+        language, library, *_ = render.maps()
+        units = {r["unit"]: r for r in language + library}
+        self.assertIn("__classcell__", units["102.1"]["note"])
+        self.assertIn("test_small_stops_frontend.py", units["102.2"]["evidence"])
+        self.assertIn("test_namespace_package_stop", units["190.1"]["evidence"])
+        self.assertIn("test_small_stops_frontend.py", units["269.1"]["evidence"])
+        for name in ("globals", "issubclass"):
+            row = units["function/" + name]
+            self.assertEqual((row["disposition"], row["stops"]), ("present", ""), name)
+        self.assertIn("D-80b", units["function/issubclass"]["differences"])
+        # A refusal shared with another unit can still limit a built-in.
+        for unit, site in (("function/delattr", "refuse_own_hash_name"), ("function/super", "_mark_deleted_super"),
+                           ("type/type", "type_new"), ("sys", "try_invalid_printer")):
+            self.assertEqual(units[unit]["disposition"], "partial", unit)
+            self.assertIn(site, units[unit]["stops"])
+        self.assertNotIn("delattr_given", units["function/delattr"]["stops"])
+        self.assertNotIn("#unresolved-scope", units["type/type"]["stops"])
+        for name in ("locals", "vars", "dir"):
+            row = units["function/" + name]
+            self.assertEqual(row["disposition"], "partial", name)
+            self.assertIn("frame_locals", row["stops"])
+            self.assertNotIn("outside any frame", row["stops"])
+            self.assertNotIn("#open-stops", row["stops"])
+
     def test_metadata_and_class_information_stops(self) -> None:
         from pipeline.tests.test_type_metadata import STOPS
 
         stops = render.read_map("stops")
-        sites = {"runtime/src/types.cpp:" + name for name in ("type_sizes", "type_offsets", "type_flags")}
+        sites = {"runtime/src/types.cpp:" + name for name in ("type_sizes", "type_offsets", "type_flags", "descriptor_doc")}
         metadata = [r for r in stops if r["site"] in sites]
-        self.assertEqual(len(metadata), 4)
+        self.assertEqual(len(metadata), 5)
         for row in metadata:
-            self.assertEqual(row["standing"], "unresolved")
-            self.assertIn("E-06", row["spec"])
-            self.assertIn("Add.__name__", row["note"])
+            self.assertEqual(row["standing"], "internal")
+            self.assertIn("control", row["witness"])
+            self.assertIn("test_renamed_c_types.py", row["witness"])
         witnesses = [r for r in stops if "pipeline/tests/test_type_metadata.py" in r["witness"]]
         for name, message in STOPS.items():
             with self.subTest(name=name):
                 self.assertTrue(any(r["message"].replace("{name}", name.removeprefix("builtins.")) == message
                                     and name in r["witness"] for r in witnesses))
-        self.assertEqual([(r["unit"], r["standing"]) for r in stops if "test_class_information.py" in r["witness"]],
-                         [("function/issubclass", "open")])
+        self.assertFalse(any(r["unit"] == "function/issubclass" for r in stops))
+        omissions = [r for r in stops if r["site"] == "runtime/src/call.cpp:refuse_omission"]
+        self.assertEqual(Counter(r["standing"] for r in omissions), Counter(excluded=35, decided=2))
+        self.assertEqual({r["via"].split()[0] for r in omissions},
+                         {"runtime/src/call.cpp:" + f for f in ("refuse_in", "refuse_shadowed", "refuse_absent_data_descriptor")})
 
     def test_inventory_sites(self) -> None:
         from tools import stop_sites
@@ -463,6 +505,21 @@ class Tables(unittest.TestCase):
                     self.assertTrue(any("gone" in e and path in e for e in errors))
                     (root / path).write_text(source)
 
+    def test_stop_sweep_skips_only_the_evaluator_loader(self) -> None:
+        from tools import stop_sites
+
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = root / "pipeline/l1/modules.py"
+            path.parent.mkdir(parents=True)
+            path.write_text(
+                'def eval1_loader():\n    def exec_module():\n        raise Unsupported("evaluator only")\n'
+                'def lower_file():\n    raise Unsupported("shared lowering")\n'
+            )
+            self.assertEqual(stop_sites.differences(root, [
+                {"site": "pipeline/l1/modules.py:lower_file", "message": "shared lowering"},
+            ]), [])
+
     def test_stop_sweep_shared_messages(self) -> None:
         from tools import stop_sites
 
@@ -511,9 +568,12 @@ class Tables(unittest.TestCase):
         from pipeline.tests import test_excluded_names as native
 
         stops = render.read_map("stops")
-        names = {r["message"].split(" (")[0] for r in stops}
+        names = {r["message"].split(" (")[0]: r["message"] for r in stops}
         for key in set(native.rows()) - native.READS.keys():
-            self.assertIn(key.replace(":", "."), names)
+            name = key.replace(":", ".")
+            self.assertIn(name, names)
+            suffix = f" {native.EXCLUDED[key]})" if key in native.EXCLUDED else native.NOT_YET
+            self.assertTrue(names[name].endswith(suffix), name)
         manifest = tomllib.loads((ROOT / "manifest.toml").read_text())
         for table in ("refused", "unstaged", "entry_stops"):
             for name, message in manifest[table].items():
@@ -536,7 +596,8 @@ class Tables(unittest.TestCase):
             with self.subTest(row=row), self.assertRaises(ValueError):
                 render.validate_stops([{**stop, **row}], render.maps(), render.load())
         opened = [r for r in stops if r["standing"] == "open"]
-        self.assertIn("269.1", {r["unit"] for r in opened})
+        self.assertEqual(Counter(r["standing"] for r in stops if r["unit"] == "269.1"),
+                         Counter(excluded=3, decided=2))
         self.assertEqual({(r["condition"], r["standing"]) for r in stops if r["unit"] == "273.1"}, {
             ("global __builtins__ without a write", "decided"),
             ("global __builtins__ followed by assignment", "excluded"),
@@ -546,12 +607,17 @@ class Tables(unittest.TestCase):
         self.assertIn("“and any `global __builtins__`”", declaration["decided_by"])
         namespace = {r["condition"]: r for r in stops if r["unit"] == "190.1"}
         self.assertEqual(set(namespace), {"Discover children of namespace package", "Import namespace package"})
-        for row in namespace.values():
-            self.assertEqual(row["standing"], "decided")
-            self.assertTrue(row["decided_by"].startswith("2026-11-12 — the path finder's discovery"))
-            self.assertIn("“A namespace package, whose portions the registry does not keep, stops by name.”",
-                          row["decided_by"])
-        evidence = namespace["Import namespace package"]["note"]
+        self.assertEqual({r["standing"] for r in namespace.values()}, {"decided"})
+        discovery = namespace["Discover children of namespace package"]
+        self.assertTrue(discovery["decided_by"].startswith("2026-11-12 — the path finder's discovery"))
+        self.assertIn("“A namespace package, whose portions the registry does not keep, stops by name.”",
+                      discovery["decided_by"])
+        imported = namespace["Import namespace package"]
+        self.assertTrue(imported["decided_by"].startswith("2026-12-30 — importing a namespace package"))
+        self.assertIn("add an empty one", imported["message"])
+        self.assertEqual({(r["standing"], r["message"]) for r in stops if r["site"] == "runtime/src/imports.cpp:namespace_package"},
+                         {("decided", imported["message"]), ("specified", imported["message"])})
+        evidence = imported["note"]
         self.assertIn("docs/emitter.md §4a", evidence)
         self.assertIn("“A namespace package is refused when imported.”", evidence)
         for unit, state, source in (
@@ -579,9 +645,9 @@ class Tables(unittest.TestCase):
     def test_stop_evidence(self) -> None:
         stops = render.read_map("stops")
         self.assertEqual(Counter(r["standing"] for r in stops), Counter({
-            "open": 26, "decided": 106, "internal": 30, "build": 2, "relay": 4,
+            "open": 19, "decided": 106, "internal": 36, "build": 2, "relay": 4,
             "later": 116, "excluded": 113, "registered": 63, "specified": 15,
-            "tracked": 4, "runtime-only": 1, "observed": 3, "unresolved": 10,
+            "tracked": 4, "runtime-only": 1, "observed": 3, "unresolved": 5,
         }))
         self.assertEqual({r["standing"] for r in stops
                           if r["message"] == "_socket.sendmsg (sockets: step 3 or later)"}, {"later"})
@@ -590,6 +656,7 @@ class Tables(unittest.TestCase):
         for method in ("FrozenImporter.get_source", "FileFinder.discover"):
             deleted = next(r for r in stops if method in r["message"] and r["unit"] == "importlib")
             self.assertEqual(deleted["standing"], "decided")
+            self.assertEqual(deleted["site"], "runtime/src/call.cpp:refuse_in")
             self.assertTrue(deleted["decided_by"].startswith("RL-419 "))
         inputs, data = render.maps(), render.load()
         render.validate_stops(stops, inputs, data)
@@ -616,7 +683,7 @@ class Tables(unittest.TestCase):
         counts = {line.split(" | ")[0][2:]: int(line.split(" | ")[-1].rstrip(" |"))
                   for line in summary.splitlines() if line.startswith("| ") and line.split(" | ")[1].isdigit()}
         self.assertEqual(Counter(counts), expected)
-        self.assertEqual(counts["Language · Simple statements"], 1)
+        self.assertEqual(counts["Language · Simple statements"], 0)
         self.assertEqual(counts["Language · The import system"], 0)
         detail = (DOCS / "conformance.md").read_text()
         body = detail.split("### Decided stops by part\n")[1].split("\n#")[0]
@@ -757,15 +824,20 @@ class Tables(unittest.TestCase):
         self.assertIn("Files matching pattern (stdlib/packages)", detail)
         self.assertIn("694/904 files searched", detail)
         for unit in ("037.1", "072.3", "102.2", "190.1", "269.1", "273.1", "278.1", "280.1",
-                     "function/isinstance", "function/issubclass", "function/globals", "function/locals",
-                     "function/dir", "function/vars", "gc", "sys"):
+                     "function/isinstance", "function/issubclass", "function/delattr", "function/globals",
+                     "function/locals", "function/dir", "function/vars", "gc", "sys"):
             line = next(line for line in detail.splitlines() if line.startswith(f"| {unit} |"))
+            inventory = line.split(" | ")[4 if unit[0].isdigit() else 3]
             if unit == "072.3":
                 self.assertIn("#decided-stops-by-part", line)
                 self.assertIn("#scheduled-work", line)
-            elif unit == "function/isinstance":
-                self.assertNotIn("#open-stops", line)
-                self.assertIn("D-80a", line)
+            elif unit in {"function/isinstance", "function/issubclass", "function/delattr", "function/globals"}:
+                self.assertEqual(inventory, "", unit)
+                if unit in {"function/isinstance", "function/issubclass"}:
+                    self.assertIn("D-80a" if unit == "function/isinstance" else "D-80b", line)
+            elif unit in {"function/dir", "function/locals", "function/vars", "269.1"}:
+                self.assertNotIn("#open-stops", inventory)
+                self.assertIn("#excluded-operations" if unit == "269.1" else "#decided-stops-by-part", inventory)
             elif unit in {"190.1", "273.1"}:
                 self.assertNotIn("#open-stops", line)
                 if unit == "190.1":

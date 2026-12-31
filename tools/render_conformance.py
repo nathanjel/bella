@@ -456,7 +456,7 @@ def stop_tables(inputs: Maps, stops: list[Row]) -> str:
         table("Standing|Rows", counts.items()),
         "694/904 files searched in the standard library and installed packages respectively. Tests excluded, "
         "comments and strings included. Patterns overlap and can miss dynamic uses. The 121/0 IncrementalEncoder "
-        "matches count base mentions. The 0/0 Add.__name__ search counts direct assignments only. "
+        "matches count base mentions. "
         "No count measures how often a guard fires. Source only indicates a source finding without a direct "
         "retained program test. A control exercises a related path. A reference observation alone supplies no paired run.",
         "### Unregistered comprehension stops",

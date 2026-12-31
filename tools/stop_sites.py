@@ -218,14 +218,16 @@ def source_sites(root: Path) -> Iterator[tuple[Path, int, Site]]:
     for path in sorted(files):
         if not path.exists() or path.name in {"eval1.py", "run.py"}:
             continue  # evaluator limits
+        file = path.relative_to(root)
         counts: Counter[Site] = Counter()
         for line, owner, message in sorted(python_sites(path) if path.suffix == ".py" else cpp_sites(path)):
+            if file == Path("pipeline/l1/modules.py") and owner.partition(".")[0] == "eval1_loader":
+                continue  # the loader executes imported bodies under the evaluator
             if path.name == "int.hpp" and message in {
                 "BigInt: value outside the 63-bit immediate range",
                 "BigInt: {} left the 63-bit immediate range", "int ** negative exponent returns float",
             }:
                 continue  # immediate arithmetic signals for the differential driver
-            file = path.relative_to(root)
             site = Site(f"{file}:{owner}", message)
             counts[site] += 1
             if counts[site] > 1:

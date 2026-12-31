@@ -220,13 +220,13 @@ Language Reference 3.15.2 · Library Reference 3.15.2 · PEP repository at e003f
 
 The Language Reference takes precedence over the Library Reference. Final PEPs fill gaps. Promised counts full commitments in the language and PEP maps and modules marked [P1] or [P4]. [P1] is in the constrained first release. [P4] arrived with phase 4 and is available now. Available counts library units marked present. Module promises can overlap availability or partial support. A dash means the map gives no such count. Each open stop counts only at its primary unit. Each retained Final PEP counts once, with mixed dispositions counted as partial.
 
-An open stop is a known implementation gap in a promised operation. It grants no exception to the specification. Only the author’s register records accepted deviations. Unresolved scope questions, private interfaces and CPython-only observations are listed separately. A decision to issue a diagnostic does not by itself change the promise. The stop inventory includes front-end refusals, build limits, runtime conditions, relays and defensive guards. Of its 493 rows, 26 are open stops and 10 are unresolved scope questions.
+An open stop is a known implementation gap in a promised operation. It grants no exception to the specification. Only the author’s register records accepted deviations. Unresolved scope questions, private interfaces and CPython-only observations are listed separately. A decision to issue a diagnostic does not by itself change the promise. The stop inventory includes front-end refusals, build limits, runtime conditions, relays and defensive guards. Of its 487 rows, 19 are open stops and 5 are unresolved scope questions.
 
 | Part | Units | Promised | Available | Partial | Open stops |
 | --- | --- | --- | --- | --- | --- |
-| Language | 415 | 315 | — | 30 | 2 |
-| Library modules | 297 | 74 | 54 | 49 | 10 |
-| Built-ins | 212 | — | 146 | 44 | 14 |
+| Language | 415 | 315 | — | 30 | 1 |
+| Library modules | 297 | 74 | 54 | 49 | 9 |
+| Built-ins | 212 | — | 148 | 42 | 9 |
 | Library topics | 1 | — | 0 | 0 | 0 |
 | Retained Final PEPs | 233 | 140 | — | 59 | 0 |
 
